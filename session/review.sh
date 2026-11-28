@@ -228,6 +228,19 @@ runAntigravity() {
       return 0
     fi
   done
+  # agy reads AGENTS.md and GEMINI.md into its first request by itself: one the pull request made a link to a file outside the
+  # checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
+  local checkout real
+  checkout=$(realpath -m "$REPO_DIR")
+  for path in AGENTS.md GEMINI.md; do
+    [ -L "$REPO_DIR/$path" ] || continue
+    real=$(realpath -m "$REPO_DIR/$path")
+    case "$real/" in "$checkout"/*) continue ;; esac
+    say "The pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it does not review"
+    echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+    mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+    return 0
+  done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
   mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"

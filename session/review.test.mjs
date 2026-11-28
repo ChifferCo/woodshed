@@ -158,7 +158,9 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   // Files the pull request's branch carries, committed: a planted .review folder, say.
   for (const [file, text] of Object.entries(committed)) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-    fs.writeFileSync(path.join(repo, file), text);
+    // `{ link: target }` is a symlink the branch carries.
+    if (typeof text === 'object' && text?.link) fs.symlinkSync(text.link, path.join(repo, file));
+    else fs.writeFileSync(path.join(repo, file), text);
   }
   if (Object.keys(committed).length) execFileSync('bash', ['-c', `cd "${repo}" && git add -A -f && git -c user.email=t@t -c user.name=t commit -qm branch`]);
   const reports = [];
@@ -370,6 +372,25 @@ test('a pull request that ships an .agents folder is not reviewed by agy, which 
   const { body } = reports.find((r) => r.path === '/review-report');
   assert.deepEqual(body.agents, ['claude']);
   assert.match(body.summary, /ships a \.agents folder/);
+});
+
+test('a pull request whose AGENTS.md links outside the checkout is not reviewed by agy, which would read it into its request', async (t) => {
+  const outside = path.join(os.tmpdir(), `agy-outside-${process.pid}.md`);
+  fs.writeFileSync(outside, 'not for Google');
+  t.after(() => fs.rmSync(outside, { force: true }));
+  for (const file of ['AGENTS.md', 'GEMINI.md']) {
+    const { reports, output } = await runReview(t, { agents: 'claude antigravity', committed: { [file]: { link: outside } } });
+    assert.match(output, new RegExp(`${file} points outside the checkout`));
+    assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'agy never ran');
+    const { body } = reports.find((r) => r.path === '/review-report');
+    assert.deepEqual(body.agents, ['claude']);
+    assert.match(body.summary, new RegExp(`${file} points outside the checkout`));
+  }
+});
+
+test('an AGENTS.md link that stays inside the checkout does not stop agy', async (t) => {
+  const { reports } = await runReview(t, { agents: 'claude antigravity', committed: { 'docs/rules.md': 'rules', 'AGENTS.md': { link: 'docs/rules.md' } } });
+  assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude', 'antigravity']);
 });
 
 test('with Grok Build beside Claude Code, grok reaches the console with only the session\'s token, and both verdicts merge', async (t) => {
