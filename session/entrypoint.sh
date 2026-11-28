@@ -562,7 +562,7 @@ writeRules() {
   local rules setup notes tag qaLabel apps added
   leaveOutConsoleLinks
   # Woodshed's own rules, then the project's: its skills, checks and review workflow.
-  rules=$(cat "$SESSION_DIR/prompt.md"; printf '\n'; project file rules) || die "the project's rules could not be read"
+  rules=$(promptText session-rules prompt.md; printf '\n'; project file rules) || die "the project's rules could not be read"
   appRules
   # Plain substitution, not sed: a branch name is chosen by whoever opened the PR.
   rules=${rules//"{{BRANCH}}"/"$BRANCH"}
@@ -892,6 +892,45 @@ fetchRepoSettings() {
   fi
   said=$(REPO_SETTINGS_FILE=$REPO_SETTINGS_JSON project repo-settings) || { rm -f "$REPO_SETTINGS_JSON"; die "the console's repo settings could not be read"; }
   log "Repo settings fetched" "($said)"
+}
+
+# The prompts an installation's admins (or, for the coding rules, the session's owner) replaced: POST /prompts
+# (console/promptOverrides.mjs) answers {"prompts": {"<id>": "<text>"}, "sources": {"<id>": "team"|"personal"}} for the
+# ids this kind of session reads, each written to $PROMPTS_DIR/<id>.txt, which promptText here and readPrompt
+# (shared/prompts.mjs, for review.sh's and qa.sh's) read before the built-in file. With none replaced, or on a console
+# from before the route (404), nothing is written and every prompt is the built-in. The log has ids and sources, never a text.
+PROMPTS_DIR=${WOODSHED_PROMPTS_DIR:-/tmp/woodshed-prompts}
+export WOODSHED_PROMPTS_DIR=$PROMPTS_DIR
+fetchPrompts() {
+  [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
+  local out=/tmp/woodshed-prompts.json code id said
+  rm -rf "$PROMPTS_DIR"
+  code=$(consoleCall /prompts "$out" --max-time 15)
+  if [ "$code" = 404 ]; then
+    rm -f "$out"
+    log "Prompts not offered by the console, every prompt is the built-in"
+    return 0
+  fi
+  if [ "$code" != 200 ]; then
+    said=$(jq -r '.error // empty' "$out" 2>/dev/null || true)
+    rm -f "$out"
+    # A session that ran on the built-in text when its team replaced it would break the team's rules without a word.
+    die "could not get the prompts from the console (status $code)${said:+: $said}"
+  fi
+  mkdir -p "$PROMPTS_DIR"
+  chmod 700 "$PROMPTS_DIR"
+  for id in $(jq -r '.prompts // {} | keys[]' "$out"); do
+    [[ $id =~ ^[a-z][a-z-]*$ ]] || die "the console named a prompt that is no prompt's id"
+    jq -j --arg id "$id" '.prompts[$id]' "$out" > "$PROMPTS_DIR/$id.txt"
+  done
+  said=$(jq -r '[.sources // {} | to_entries[] | "\(.key): \(.value)"] | join(", ")' "$out")
+  rm -f "$out"
+  log "Prompts fetched" "(replaced: ${said:-none})"
+}
+
+# A prompt's text: the one the console handed out for this session, else the built-in file next to this script.
+promptText() {
+  if [ -s "$PROMPTS_DIR/$1.txt" ]; then cat "$PROMPTS_DIR/$1.txt"; else cat "$SESSION_DIR/$2"; fi
 }
 
 # The owner's own files (My settings, "Your own files") into the checkout, after the env files. session/ownFiles.mjs
@@ -1441,7 +1480,7 @@ startClaude() {
 # The rules as the system prompt, written at every start as writeRules does, and the question as the first message.
 writeAskPrompt() {
   local rules
-  rules=$(cat "$SESSION_DIR/ask.md")
+  rules=$(promptText ask-rules ask.md)
   rules=${rules//"{{ANSWER}}"/"$SESSION_DIR/answer.sh"}
   rules=${rules//"{{ISSUE}}"/"$SESSION_DIR/issue.sh"}
   rules=${rules//"{{REPO}}"/"$(git -C "$REPO_DIR" remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')"}
@@ -1493,6 +1532,7 @@ runAsk() {
   chooseClaudeAuth
   configureClaude
   if resumable; then log "Resuming claude's conversation" "(id: $RESUME_SESSION)"; fi
+  fetchPrompts
   writeAskPrompt
   restorePlugins
   progress env
@@ -1529,6 +1569,7 @@ runSession() {
   restoring=$!
   fetchOwnerSettings
   fetchRepoSettings
+  fetchPrompts
   progress settings
   wait "$restoring" || log "WARNING: restoring the Claude home failed, starting without it"
   pullSettings

@@ -933,6 +933,14 @@ URL on top of each env file's Repo settings values
   the repo. Its option 2, "No, and block", writes `permissions.blockReadsOutsideWorkingDirectories` to the owner's
   `~/.claude/settings.json`, which `settingsSync.mjs` carries to every private session of theirs: those refuse such
   reads from then on, until it is taken out of that file.
+- **A session runs on Woodshed's built-in prompt though an admin (or the owner) replaced it, or its start stops at `could not get the prompts`.**
+  The session's log says `Prompts fetched` with `replaced: <id>: team|personal` for each text it was handed, or `Prompts not
+  offered by the console` (a console from before the route, which gives every prompt its built-in text). A start whose call
+  failed stops with `could not get the prompts from the console (status …)` rather than run on the wrong text: the console's
+  own log says why (`sessionApi:` lines). The texts are on the Prompts page (`promptOverrides: team prompt saved` or `own
+  prompt saved` says who and when, never the text); a person's own layer reaches only their private coding sessions, and a
+  review, QA run or question from Slack only ever reads the installation's. In the session, `ls /tmp/woodshed-prompts` lists the
+  ids it got. A text with a `{{NAME}}` the built-in does not have is refused when saved, since nothing would fill it.
 - **A session says Waiting for input while Claude is working, or the reverse.**
   statusd logs `statusd: claude state changed` with `source`: `hook` is
   Claude's own hooks, `interrupt` an Esc read from the transcript, `silent` a

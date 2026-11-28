@@ -50,6 +50,8 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     fn('leaveOutConsoleLinks'),
     fn('readProjectFrom'),
     fn('appRules'),
+    fn('promptText'),
+    `PROMPTS_DIR=${tmp}/no-prompts`,
     fn('writeRules').replaceAll('/tmp/', `${tmp}/`),
     'writePrompt',
     'writeRules',
@@ -1850,4 +1852,51 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(claudeBeside(''), /--mcp-config/);
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
+});
+
+// The prompts a team (or a private session's owner) replaced: fetchPrompts writes each to the prompts folder for
+// promptText and shared/prompts.mjs's readPrompt, and a start never runs on the built-in text when the console failed.
+function promptsStart(t, { answer, built = 'built-in rules' }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'prompt.md'), built);
+  const result = spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }',
+    `consoleCall() { printf '%s' '${answer.body.replaceAll("'", "'\\''")}' > "$2"; printf '%s' '${answer.status}'; }`,
+    `SESSION_DIR=${dir}`, `PROMPTS_DIR=${dir}/prompts`, `export WOODSHED_PROMPTS_DIR=$PROMPTS_DIR`,
+    fn('fetchPrompts'), fn('promptText'), 'fetchPrompts', 'echo "rules=$(promptText session-rules prompt.md)"',
+    `ls ${dir}/prompts 2>/dev/null | tr "\\n" " " || true`,
+  ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, WOODSHED_CONSOLE_URL: 'http://console:7691' } });
+  return { ...result, dir };
+}
+
+test('fetchPrompts writes the replaced prompts, which promptText reads before the built-in file', (t) => {
+  const answer = { status: 200, body: JSON.stringify({ prompts: { 'session-rules': 'Team rules for {{BRANCH}}\n\nSecond paragraph.', 'ask-rules': 'Ask rules' }, sources: { 'session-rules': 'personal', 'ask-rules': 'team' } }) };
+  const run = promptsStart(t, { answer });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /Prompts fetched \(replaced: session-rules: personal, ask-rules: team\)/);
+  assert.match(run.stdout, /rules=Team rules for \{\{BRANCH\}\}\n\nSecond paragraph\./);
+  assert.doesNotMatch(run.stdout, /built-in rules/);
+  assert.equal(fs.readFileSync(path.join(run.dir, 'prompts', 'ask-rules.txt'), 'utf8'), 'Ask rules');
+  assert.equal(fs.statSync(path.join(run.dir, 'prompts')).mode & 0o777, 0o700);
+});
+
+test('fetchPrompts with nothing replaced, or a console from before the route, leaves the built-in text', (t) => {
+  const none = promptsStart(t, { answer: { status: 200, body: '{"prompts":{},"sources":{}}' } });
+  assert.equal(none.status, 0, none.stdout + none.stderr);
+  assert.match(none.stdout, /Prompts fetched \(replaced: none\)/);
+  assert.match(none.stdout, /rules=built-in rules/);
+  const old = promptsStart(t, { answer: { status: 404, body: '{"error":"not found"}' } });
+  assert.equal(old.status, 0, old.stdout + old.stderr);
+  assert.match(old.stdout, /Prompts not offered by the console, every prompt is the built-in/);
+  assert.match(old.stdout, /rules=built-in rules/);
+});
+
+test('fetchPrompts stops the start when the console fails, and refuses a name that is no prompt\'s id', (t) => {
+  const down = promptsStart(t, { answer: { status: 503, body: '{"error":"try again"}' } });
+  assert.notEqual(down.status, 0);
+  assert.match(down.stdout, /ERROR: could not get the prompts from the console \(status 503\): try again/);
+  const evil = promptsStart(t, { answer: { status: 200, body: JSON.stringify({ prompts: { '../../etc/x': 'x' }, sources: {} }) } });
+  assert.notEqual(evil.status, 0);
+  assert.match(evil.stdout, /ERROR: the console named a prompt that is no prompt's id/);
 });

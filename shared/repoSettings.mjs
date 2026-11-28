@@ -172,6 +172,11 @@ const CREDENTIAL_SHAPES = [
   ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
 ];
 
+/** @returns {string|null}  what kind of credential the text looks like to hold ("an API key"), or null; never the value */
+export function credentialShape(text) {
+  return CREDENTIAL_SHAPES.find(([, shape]) => shape.test(String(text ?? '')))?.[0] ?? null;
+}
+
 /**
  * Why a layer's instructions cannot be saved, or null: too long for the prompt, or holding what looks like a credential.
  * Names the kind, never the value.

@@ -5,6 +5,7 @@
 //   GET  /s/<id>                 one session: the rail and its terminal
 //   GET  /events                 the webhook events page
 //   GET  /secrets                the secrets and webhook settings page
+//   GET  /prompts                            the Prompts page (public/prompts.js), for everyone: the team's layer is an admin's to change
 //   GET  /console-settings/repos/<project>   a repo's settings page (public/repoSettings.js), for admins: its API says so
 //   GET  /                       My Woodshed: your private sessions, and New session
 //   GET  /settings               My settings: your Claude token
@@ -46,6 +47,8 @@
 //                                bash-aliases: your own lines for those (shared/dotfiles.mjs)
 //   POST /api/my/files/<key> {"text": "..."}   your own lines, for your next sessions; empty clears them
 //   POST /api/my/files/<key>/reset             clears them: the image's file alone again
+//   GET  /api/prompts                      the built-in prompts with the team's and your own replacements (promptOverrides.mjs)
+//   POST /api/my/prompts/<id>              {"text"}  your own replacement of a prompt that allows one (the coding rules); "" clears
 //   GET  /api/my/repos[/<project>[/env/<key>|/instructions|/files]]   your own repo settings, for a repo you can write to (repoSettings.mjs)
 //   POST /api/my/repos/<project>/env/<key>|/instructions   {"text": "..."}   yours; empty clears them
 //   POST /api/my/repos/<project>/files   {"path": "app/.env.production", "text": "..."}   one of your own whole files, which your
@@ -170,6 +173,7 @@
 //   POST /api/console-settings/projects         {"repo": "owner/name", "name": "optional"}   add a repo sessions can start on (addedProjects.mjs)
 //   GET  /api/console-settings/projects/repos   the repos the GitHub App may reach that are not projects yet, for Add a repo
 //   POST /api/console-settings/projects/remove  {"name": "<project>"}   take an added repo off, with its repo settings
+//   POST /api/console-settings/prompts/<id>   {"text"}   the installation's replacement of a prompt; "" puts the built-in back
 //   GET  /api/console-settings/repos/<project>[/env/<key>|/instructions]   a repo's settings, the installation's values (repoSettings.mjs)
 //   POST /api/console-settings/repos/<project>/env/<key>[/remove]|/instructions   {"text": "..."}   the installation's; empty clears
 //   POST /api/console-settings/projects/triggers   {"name": "<project>", "label": "woodshed"|null, "labels": bool, "comments": bool}
@@ -285,6 +289,7 @@ import projectColorsShared from './public/projectColors.cjs';
 import { allProjects, defaultProject, hasRepo, projectFor, projectNamed } from './projects.mjs';
 import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
+import { createPromptsApi, promptsRoute } from './promptOverrides.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
 import { DISCOVERY_PATH, JWKS_PATH } from './oidcIssuer.mjs';
@@ -309,7 +314,7 @@ const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, fil
 // address names, then moves between them in place (settingsPage), so switching pages never reloads.
 // The most one message to an agent may be: statusd's own limit (session/statusd.mjs, MAX_SEND_CHARS).
 export const MAX_MESSAGE_CHARS = 8000;
-const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
+const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'prompts.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
 const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
@@ -358,6 +363,7 @@ const STATIC_FILES = {
   'dbRestoreStates.js': 'text/javascript; charset=utf-8',
   'consoleSettings.js': 'text/javascript; charset=utf-8',
   'repoSettings.js': 'text/javascript; charset=utf-8',
+  'prompts.js': 'text/javascript; charset=utf-8',
   'repoLayers.js': 'text/javascript; charset=utf-8',
   'myRepoSettings.js': 'text/javascript; charset=utf-8',
   'people.js': 'text/javascript; charset=utf-8',
@@ -403,7 +409,7 @@ const SESSION_PAGE_RE = /^\/s\/([0-9a-f]{8})$/;
 // A repo's settings page: its project's name, as Console settings' Repos card links it.
 const REPO_SETTINGS_PAGE_RE = /^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The console's own settings pages, served as one page with /settings (SETTINGS_SCRIPTS).
-const SETTINGS_PAGE_RE = new RegExp(`^/(?:events|secrets|people|console-settings|analytics)$|${REPO_SETTINGS_PAGE_RE.source}`);
+const SETTINGS_PAGE_RE = new RegExp(`^/(?:events|secrets|people|console-settings|analytics|prompts)$|${REPO_SETTINGS_PAGE_RE.source}`);
 const MY_CODEX_AUTH_RE = /^\/api\/my\/codex-auth(?:\/(remove|reviews))?$/;
 // An agent that runs on its owner's own sign-in alone (shared/agents.cjs, OWN_SIGN_IN_AGENTS): any other id is a 404.
 const MY_AGENT_AUTH_RE = /^\/api\/my\/agent-auth\/([a-z]+)(?:\/(remove|reviews))?$/;
@@ -965,12 +971,13 @@ export function createHandler({
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, grokLogin = null, appPorts = null,
-  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, promptOverrides = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
   cli = null, reviewReadiness = null, analytics = null,
 }) {
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
+  const promptsApi = promptOverrides ? createPromptsApi({ promptOverrides }) : null;
   const hosts = knownHosts(config);
   const soloLogin = soloLoginOf(config);
   // A config made in a test or by a program embedding the console may not have been through loadConfig.
@@ -3093,6 +3100,8 @@ export function createHandler({
     if (pathname === '/api/my/databases/restore') return restoreUpload(req, res, login);
     const repoRoute = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRoute) return repoSettingsApi(req, res, { route: repoRoute, login });
+    const promptRoute = promptsApi && promptsRoute(pathname);
+    if (promptRoute) return promptsApi(req, res, { route: promptRoute, login });
     const terminalWrite = TERMINAL_RE.exec(pathname);
     if (terminalWrite && ['upload', 'scroll', 'send', 'interrupt', 'answer'].includes(terminalWrite[2])) return terminalAction(req, res, terminalWrite, login);
     const agentWrite = AGENTS_RE.exec(pathname);
@@ -3361,6 +3370,8 @@ export function createHandler({
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'method not allowed' });
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });
+    const promptRead = promptsApi && promptsRoute(pathname);
+    if (promptRead) return promptsApi(req, res, { route: promptRead, login: user.login });
     // One page for the three: session.js moves between them in place, so each loads what any of them needs.
     if (pathname === '/' || pathname === '/all' || SESSION_PAGE_RE.test(pathname)) return html(res, pageShell({ title: consoleName, script: SHELL_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }));
     if (pathname === '/settings' || SETTINGS_PAGE_RE.test(pathname)) return html(res, pageShell({ title: consoleName, script: SETTINGS_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }));

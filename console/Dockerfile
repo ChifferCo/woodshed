@@ -35,6 +35,8 @@ COPY --chown=node:node woodshed/shared/ /opt/woodshed/shared/
 COPY --chown=node:node woodshed/providers/ /opt/woodshed/providers/
 # Each person's ~/.tmux.conf on My settings starts as a copy of the session image's.
 COPY --chown=node:node woodshed/session/tmux.conf /opt/woodshed/session/tmux.conf
+# The built-in prompts the Prompts page shows beside a replaced one (promptOverrides.mjs); shared/'s are copied above.
+COPY --chown=node:node woodshed/session/prompt.md woodshed/session/ask.md /opt/woodshed/session/
 # The desktop app's rule for what notifies, which the console serves to a browser's bell (server.mjs, STATIC_ELSEWHERE).
 COPY --chown=node:node woodshed/desktop/attention.mjs /opt/woodshed/desktop/attention.mjs
 

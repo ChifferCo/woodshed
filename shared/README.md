@@ -16,6 +16,9 @@ Woodshed can embed them too.
   YAML reader's cases, each beside the JSON js-yaml reads it as.
 - `qa/`: QA's prompts and rubric (`.txt`, so the images ship them) and `qa.mjs`, which builds the prompts and reads a
   run's report into its verdict. The QA actions in `.github/actions/qa/` and a QA session both use it, so they agree.
+- `prompts.mjs`: the prompts Woodshed's agents start from (the session rules, the Slack question's, the review's, QA's), which of them
+  an installation or a person may replace, what a replacement may hold, and `readPrompt`, which `qa.mjs` and `codeReview/` read
+  through so a session's replaced text is used (console/README.md, "Prompts").
 - `reservedNames.mjs`: the variables, secrets and ports Woodshed keeps for itself in a session.
 - `repoSettings.mjs`: a repo's settings in layers (the repo's, the installation's, a person's, the session's): an env
   file's text from them, which keys a later layer replaces, which the session wires, and a session's rules with the
