@@ -43,10 +43,10 @@
   const MODES = [['auto', 'auto', 'Works unattended; refuses what looks risky'], ['acceptEdits', 'acceptEdits', 'Edits freely, asks before commands'],
     ['plan', 'plan', 'Plans only, changes nothing'], ['default', 'default', 'Asks before every tool']];
 
-  // For + Another agent on a session's pane bar (session.js), which offers the same choices.
   // Antigravity CLI's models, as agy names them for --model; the console reads no list of them.
   const ANTIGRAVITY_MODELS = [['', 'default', 'Antigravity\u2019s own default'], ['gemini-3.1-pro-low', 'gemini-3.1-pro-low', 'Gemini 3.1 Pro, low reasoning'],
     ['gemini-3.1-pro-high', 'gemini-3.1-pro-high', 'Gemini 3.1 Pro, high reasoning'], ['gemini-3-flash', 'gemini-3-flash', 'Gemini 3 Flash, fastest']];
+  // For + Another agent on a session's pane bar (session.js), which offers the same choices.
   W.agentChoices = { AGENTS, MODELS, EFFORTS, MODES, CODEX_MODES };
 
   // New session's agent, as choice cards (designSystem/components/ChoiceCards): every agent stays shown, each saying what
