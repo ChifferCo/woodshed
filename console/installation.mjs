@@ -436,7 +436,12 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgents = createReviewAgents({
     userSettings, grokLogin,
     connected: async () => {
-      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), gemini.teamCredential()]);
+      // A Gemini read that fails leaves only Antigravity out: the other two keys still count.
+      const geminiKey = gemini.teamCredential().catch((err) => {
+        console.warn('reviewAgents: the team Gemini key could not be read', { message: err?.message });
+        return null;
+      });
+      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), geminiKey]);
       return { claude: Boolean(claude), codex: Boolean(codex), antigravity: Boolean(antigravity) };
     },
   });
