@@ -6,7 +6,7 @@
 //       [--agent Codex]
 //       writes <dir>/review-prompt.md, pointing at <dir>/context.md, <dir>/base-rules/, <dir>/instructions.md and
 //       <dir>/risk-areas.md, which session/review.sh fills from the base branch
-//   node codeReview.mjs verdict <dir> [codex|grok|opencode]
+//   node codeReview.mjs verdict <dir> [codex|grok|opencode|antigravity]
 //       prints {conclusion, summary, comment, mergeRisk: {tier, reason, summary}, inlineComments, resolved, agents} as
 //       JSON, or exits 3 when the session wrote no verdict
 //   node codeReview.mjs merge <dir> <codexDir>

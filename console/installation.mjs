@@ -436,8 +436,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgents = createReviewAgents({
     userSettings, grokLogin,
     connected: async () => {
-      const [claude, codex] = await Promise.all([anthropic.teamCredential(), openai.teamCredential()]);
-      return { claude: Boolean(claude), codex: Boolean(codex) };
+      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), gemini.teamCredential()]);
+      return { claude: Boolean(claude), codex: Boolean(codex), antigravity: Boolean(antigravity) };
     },
   });
   const qaRecordings = provider.recordings ? createQaRecordings({ store: provider.recordings }) : null;

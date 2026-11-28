@@ -557,3 +557,10 @@ test('codex runs in a Codex session, and in a private one whose owner started a 
   assert.equal(runsCodex({ owner: 'octocat', extraAgents: ['codex'], taintedAt: '2026-11-23T10:00:00Z' }), false, 'nor one that has seen production data');
   assert.equal(runsCodex({}), false);
 });
+
+test('a review runs Antigravity CLI on the team key only when it was chosen for the review', async () => {
+  const { runsAntigravity } = await import('./sessions.mjs');
+  assert.equal(runsAntigravity({ review: { agents: ['claude', 'antigravity'] } }), true);
+  assert.equal(runsAntigravity({ review: { agents: ['claude', 'codex'] } }), false);
+  assert.equal(runsAntigravity({ options: { agent: 'antigravity' }, review: { agents: ['claude'] } }), false);
+});

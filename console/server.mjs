@@ -2168,7 +2168,7 @@ export function createHandler({
           // and replacing one already saved leaves the switch as it is.
           const id = agentMatch[1];
           const had = Boolean(userSettings.view(login).agentAuth?.[id]?.set);
-          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.agent(id).reviews;
+          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.OWN_SIGN_IN_REVIEWERS.includes(id);
           await userSettings.setAgentAuth(login, id, body.value, reviewsOff ? { reviews: false } : undefined);
           await firstDatabases(login);
         }
