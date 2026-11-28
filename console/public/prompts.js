@@ -78,12 +78,13 @@ window.Woodshed.settingsPage('/prompts', (app, life) => {
       size.className = `layer-count${bytes > view.maxBytes ? ' is-over' : ''}`;
     }
     const save = saves.get(key);
-    if (save) save.disabled = busy.has(key) || !dirty(key) || overBy(el) || !el.value.trim();
+    if (save) save.disabled = busy.size > 0 || !dirty(key) || overBy(el) || !el.value.trim();
   }
 
   async function write(layer, p, text, said) {
     const key = keyOf(layer, p.id);
-    if (busy.has(key)) return;
+    // One save at a time: an older answer arriving last would put back a stale page.
+    if (busy.size) return;
     busy.add(key);
     notes.delete(key);
     render();
@@ -119,7 +120,7 @@ window.Woodshed.settingsPage('/prompts', (app, life) => {
     const size = h('p', { class: `layer-count${bytes > view.maxBytes ? ' is-over' : ''}`, role: 'status' }, `${bytes.toLocaleString()} of ${view.maxBytes.toLocaleString()} bytes`);
     counts.set(key, size);
     const save = h('button', {
-      type: 'button', class: 'btn btn-open', disabled: busy.has(key) || !dirty(key) || overBy(el) || !el.value.trim(),
+      type: 'button', class: 'btn btn-open', disabled: busy.size > 0 || !dirty(key) || overBy(el) || !el.value.trim(),
       onclick: () => write(layer, p, el.value, () => (layer === TEAM
         ? 'Saved. The next session that reads it uses this text for everyone; running ones keep theirs.'
         : 'Saved. Your next private session uses this text; running ones keep theirs.')),
@@ -131,7 +132,7 @@ window.Woodshed.settingsPage('/prompts', (app, life) => {
       el, size,
       h('div', { class: 'set-actions' }, save,
         record && h('button', {
-          type: 'button', class: 'btn btn-quiet', disabled: busy.has(key),
+          type: 'button', class: 'btn btn-quiet', disabled: busy.size > 0,
           onclick: () => {
             if (!window.confirm(layer === TEAM ? `Put the built-in ${p.title} back for everyone?` : `Put ${p.team ? 'the team\'s' : 'the built-in'} ${p.title} back for you?`)) return;
             write(layer, p, '', () => (layer === TEAM ? 'Back to the built-in text.' : 'Back to the text under it.'));
@@ -193,6 +194,7 @@ window.Woodshed.settingsPage('/prompts', (app, life) => {
     } catch (err) {
       loadError = err;
     }
+    if (life.ended) return;
     render();
     if (view && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView?.({ block: 'start' });
   }
