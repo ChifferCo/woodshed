@@ -208,6 +208,8 @@ function main([command, dir, other, ...more]) {
     // reason <agent-dir> <log> [exit]: writes <agent-dir>/why-no-verdict.txt when the reviewer wrote no verdict.
     const [log, exit] = [other, more[0]];
     if (verdictIn(dir).conclusion) return;
+    // A reason the run already wrote (a reviewer that was skipped, not one that failed) is kept.
+    if (fs.existsSync(path.join(dir, 'why-no-verdict.txt'))) return;
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* no log: said so in the reason */ }
     const why = failureReason({ log: text, exit: exit === undefined || exit === '' ? null : Number(exit) });

@@ -993,7 +993,7 @@ The first successful `/settings` answer of a run stands for every personal crede
 
 An extra Antigravity agent (**+ Another agent**) is started with the owner's login in the start itself
 (`antigravityAuth`), or on the team key, which the console allows only once the agent started, and not once the session
-has seen production data. Antigravity does not review pull requests yet (`reviews: false`), and gets none of the console's
+has seen production data. Antigravity reviews pull requests only on the team key, in a review session (see Reviews, below), and gets none of the console's
 MCP servers. Its **Model** is a name its own `--model` takes (`agy models` lists them); **Effort** is its `--effort`.
 The console logs `geminiProxy: team key read`, `first call on the team key`, `refused, not an Antigravity session`,
 `refused a path Antigravity does not need`, `refused, a call named something stored under the team key`,

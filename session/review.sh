@@ -39,7 +39,7 @@ CODEX_MINUTES=${REVIEW_CODEX_MINUTES:-20}
 GROK_DIR=$DIR/grok
 OPENCODE_DIR=$DIR/opencode
 ANTIGRAVITY_DIR=$DIR/antigravity
-ANTIGRAVITY_REVIEW_HOME=${REVIEW_ANTIGRAVITY_HOME:-$HOME/.antigravity-review}
+ANTIGRAVITY_REVIEW_HOME=$HOME/.antigravity-review
 # Grok Build's and OpenCode's homes for a review: a config pointing at the console and the session's token, nothing else.
 GROK_REVIEW_HOME=${REVIEW_GROK_HOME:-$HOME/.grok-review}
 OPENCODE_REVIEW_HOME=${REVIEW_OPENCODE_HOME:-$HOME/.opencode-review}
@@ -223,6 +223,8 @@ runAntigravity() {
     if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
       say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
       echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      # The reason for the note on the pull request (sendReport keeps a why-no-verdict.txt already written).
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request ships a $path folder, which Antigravity CLI would run as it opens, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
       return 0
     fi
   done
