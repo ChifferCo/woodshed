@@ -166,7 +166,7 @@ window.Woodshed.settingsPage('/prompts', (app, life) => {
         ? h('div', { class: 'layered' }, h('div', { class: 'layer is-personal' },
           h('div', { class: 'layer-head' }, h('span', { class: 'layer-tag' }, 'Person'), h('h3', null, 'Yours')),
           h('p', { class: 'layer-meta' }, `${savedWord(p.mine)} In your private sessions only.`), editorBlock(MINE, p)))
-        : h('p', { class: 'sub' }, 'Only an admin replaces this one, for everyone: it decides what a pull request\'s review or check says, so no one changes it for themselves.'),
+        : h('p', { class: 'sub' }, (p.sessions === 'ask' ? 'Only an admin replaces this one, for everyone: a question from Slack has no owner whose own text it could use.' : 'Only an admin replaces this one, for everyone: it decides what a pull request\'s review or check says, so no one changes it for themselves.')),
       h('details', { class: 'set-how' }, h('summary', null, 'Built-in text'), h('pre', { class: 'layer-pre' }, p.builtin ?? 'This console does not carry the built-in text.')));
   }
 

@@ -140,6 +140,8 @@ export function promptsRoute(pathname) {
 
 async function readText(req) {
   let raw = '';
+  // A stream of text, so a character split between two chunks is decoded whole.
+  req.setEncoding('utf8');
   for await (const chunk of req) {
     raw += chunk;
     if (raw.length > PROMPT_MAX_BYTES * 8) throw shown('the text is too long for a prompt', 413);

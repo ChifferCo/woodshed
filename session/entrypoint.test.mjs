@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null }) {
+function writePrompt({ attachments, rulesOverride = null, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -57,6 +57,10 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     'writeRules',
     'echo "after writePrompt"',
   ].join('\n');
+  if (rulesOverride !== null) {
+    fs.mkdirSync(path.join(tmp, 'no-prompts'));
+    fs.writeFileSync(path.join(tmp, 'no-prompts', 'session-rules.txt'), rulesOverride);
+  }
   if (attachments) fs.writeFileSync(path.join(tmp, 'woodshed-attachments.md'), '\n[Attached file 1: /tmp/uploads/1-notes.md]\n');
   try {
     const out = execFileSync('bash', ['-c', script], {
@@ -1899,4 +1903,38 @@ test('fetchPrompts stops the start when the console fails, and refuses a name th
   const evil = promptsStart(t, { answer: { status: 200, body: JSON.stringify({ prompts: { '../../etc/x': 'x' }, sources: {} }) } });
   assert.notEqual(evil.status, 0);
   assert.match(evil.stdout, /ERROR: the console named a prompt that is no prompt's id/);
+});
+
+test('a coding session\'s rules are the replaced text with its placeholders filled in, then the project\'s rules, and not the built-in', () => {
+  const { rules } = writePrompt({ attachments: false, rulesOverride: 'TEAM RULES: branch {{BRANCH}} off {{DEFAULT_BRANCH}} for {{STARTED_BY}}.\n' });
+  assert.match(rules, /^TEAM RULES: branch woodshed\/x off main for octocat\./);
+  assert.match(rules, /Run `make check` before every push\./, 'the repo\'s own rules still follow');
+  assert.doesNotMatch(rules, /You are running in a Woodshed session/);
+  assert.doesNotMatch(rules, /\{\{[A-Z_]+\}\}/, 'nothing is left unfilled');
+});
+
+test('a Slack question\'s system prompt is the replaced text with its placeholders filled in, and the built-in without one', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+  const run = (override) => {
+    const prompts = path.join(dir, 'prompts');
+    fs.rmSync(prompts, { recursive: true, force: true });
+    fs.mkdirSync(prompts);
+    if (override !== null) fs.writeFileSync(path.join(prompts, 'ask-rules.txt'), override);
+    fs.rmSync(path.join(dir, 'woodshed-rules.md'), { force: true });
+    execFileSync('bash', ['-c', [
+      'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }', 'resumable() { return 0; }',
+      `PROMPTS_DIR=${prompts}`, fn('promptText'), fn('writeAskPrompt').replaceAll('/tmp/', `${dir}/`), 'writeAskPrompt',
+    ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, REPO_DIR: repo, DEFAULT_BRANCH: 'main', PROMPT: 'q', ASKED_BY: 'sam' } });
+    return fs.readFileSync(path.join(dir, 'woodshed-rules.md'), 'utf8');
+  };
+  const replaced = run('TEAM ASK: {{REPO}} on {{DEFAULT_BRANCH}}, answer with {{ANSWER}}, issue with {{ISSUE}}, url {{REPO_URL}}.\n');
+  assert.match(replaced, /^TEAM ASK: acme\/app on main, answer with .*\/answer\.sh, issue with .*\/issue\.sh, url https:\/\/github\.com\/acme\/app\.$/m);
+  assert.doesNotMatch(replaced, /You are running in a Woodshed ask session/);
+  assert.doesNotMatch(replaced, /\{\{[A-Z_]+\}\}/);
+  assert.match(run(null), /You are running in a Woodshed ask session/, 'with nothing replaced it is the built-in');
 });
