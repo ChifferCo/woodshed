@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -3487,6 +3487,21 @@ test('with a reviewer App, the verdict is submitted as it and not as the console
   assert.ok(calls.checks.some((c) => c.name === 'Merge risk'), 'the Merge risk check is still the console App\'s');
 });
 
+test('a review the reviewer App cannot submit says so on the pull request, with the step to take', async () => {
+  const step = 'An owner of o installs the reviewer App on o/r: https://github.com/apps/rev/installations/new.';
+  const reviewerApp = { configured: () => true, async submitReview() { throw new Error('the reviewer App is not installed on o/r'); } };
+  const { fleet, calls } = reviewSetup({ reviewerApp, reviewSetup: async () => [{ key: 'reviewer-installed', step }] });
+  await fleet.reviewOnTag({ number: 7 });
+  await fleet.reviewFinished(fleet.sessions()[0], { ...REVIEW_RESULT, comment: 'The review.' });
+  const text = calls.comments.map((c) => c.body ?? c).join('\n');
+  assert.match(text, /not a review on GitHub/);
+  assert.ok(text.includes(step), 'the console\'s own check names the step and link');
+  const ok = reviewSetup({ reviewerApp: { configured: () => true, async submitReview() { return 1; } }, reviewSetup: async () => [] });
+  await ok.fleet.reviewOnTag({ number: 7 });
+  await ok.fleet.reviewFinished(ok.fleet.sessions()[0], { ...REVIEW_RESULT, comment: 'The review.' });
+  assert.doesNotMatch(ok.calls.comments.map((c) => c.body ?? c).join('\n'), /not a review on GitHub/, 'nothing is added when nothing is missing');
+});
+
 test('the inline comments go on the diff\'s lines with the verdict, and into its body when GitHub refuses a line', async () => {
   const comments = [{ path: 'console/a.mjs', line: 12, body: 'Throws on an empty list.' }];
   const { fleet, calls } = reviewSetup();
@@ -5014,7 +5029,7 @@ test('a reviewer the author chose and the console left out is said so on the rev
   assert.doesNotMatch(JSON.stringify(fleet.sessions()), /expired/, 'nothing of why in the record other people can list');
   assert.match(calls.comments[0].body, /Grok Build was left out of this review\./, 'the running comment');
   await fleet.reviewFinished(session, { ...REVIEW_RESULT, summary: 'Looks good. Grok Build was left out: and so I say.' });
-  assert.match(calls.reviews[0].body, /Looks good\.[\s\S]*\n\nGrok Build was left out of this review\. The author can see why on My settings\.$/);
+  assert.match(calls.reviews[0].body, /Looks good\.[\s\S]*\n\nGrok Build was left out of this review\. The author can see why on My settings \(https?:\/\/[^)]+\/settings\)\.$/);
   assert.match(calls.comments.at(-1).body, /Grok Build was left out of this review\./);
   assert.ok(![calls.reviews[0].body, ...calls.comments.map((c) => c.body)].some((b) => /expired|login/.test(b)), 'nothing of the author\'s sign-in state');
   assert.ok(![calls.reviews[0].body, ...calls.comments.map((c) => c.body)].some((b) => b.includes('SECRET-LOG-TEXT')), 'the console\'s log reason never reaches GitHub');

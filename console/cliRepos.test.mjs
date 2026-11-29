@@ -13,7 +13,7 @@ const REPOS = '/api/cli/repos';
 const GRANT = 'https://github.com/organizations/acme/settings/installations/1';
 const INSTALL = 'https://github.com/apps/woodshed-example/installations/new';
 
-async function consoleFor(t, { hosted = false, roster = true, hostComplete = false } = {}) {
+async function consoleFor(t, { hosted = false, roster = true, hostComplete = false, reviewReadiness = null, settingsPage = false } = {}) {
   const app = {
     repos: new Set(['acme/app', 'acme/web', 'acme/private']),
     installations: async () => [{ id: '1', account: 'acme', settingsUrl: GRANT }],
@@ -64,8 +64,9 @@ async function consoleFor(t, { hosted = false, roster = true, hostComplete = fal
     return [login, cli.poll(deviceCode).token];
   }));
   const handle = createHandler({
-    config, cli, members, addedProjects, fleet: { sessions: () => [] },
-    auth: hosted ? null : { enabled: () => true, sessionFor: async () => null },
+    config, cli, members, addedProjects, fleet: { sessions: () => [] }, reviewReadiness,
+    ...(settingsPage && { consoleSettings: { view: () => [], check() {}, setMany() {} } }),
+    auth: hosted ? null : { enabled: () => true, available: () => true, sessionFor: async () => (settingsPage ? { login: 'octocat' } : null) },
     trusted: hosted ? { userFor: () => ({ login: 'octocat', role: 'owner' }) } : null,
     repoSettings: { async forget(name) { calls.push(['forget', name]); } },
     projectAccess: { view: async () => ({ projects: [{ name: 'app', repo: 'acme/app' }] }) },
@@ -233,4 +234,43 @@ test('a hosted console without an admin roster refuses CLI changes even with bro
   const c = await consoleFor(t, { hosted: true, roster: false });
   assert.equal((await c.change('acme/web')).code, 403);
   assert.deepEqual(c.calls, []);
+});
+
+const STEPS = [
+  { key: 'repo', by: 'admin', step: 'An admin adds the repo.' },
+  { key: 'reviewer-installed', by: 'admin', step: 'An owner of acme installs the reviewer App on acme/web: https://github.com/apps/r/installations/new.' },
+];
+
+test('repo add through the command line returns the readiness check\'s steps for the repo just added, without the repo step', async (t) => {
+  const asked = [];
+  const reviewReadiness = { async check(repo, { projects }) {
+    asked.push([repo, projects.map((p) => p.repo)]);
+    return { missing: STEPS };
+  } };
+  const c = await consoleFor(t, { reviewReadiness });
+  const added = await c.change('acme/web');
+  assert.equal(added.code, 200);
+  assert.deepEqual(added.body, { repo: 'acme/web', name: 'web', nextSteps: [STEPS[1]] });
+  assert.deepEqual(asked, [['acme/web', ['acme/app', 'acme/old', 'acme/web']]], 'asked about the new repo, which the check already sees as a project');
+});
+
+test('repo add still answers 200, with no nextSteps, when the readiness check throws or says nothing is missing', async (t) => {
+  const throwing = await consoleFor(t, { reviewReadiness: { async check() { throw new Error('GitHub down'); } } });
+  assert.deepEqual((await throwing.change('acme/web')).body, { repo: 'acme/web', name: 'web' });
+  const clean = await consoleFor(t, { reviewReadiness: { async check() { return { missing: [] }; } } });
+  assert.deepEqual((await clean.change('acme/web')).body, { repo: 'acme/web', name: 'web' });
+  const none = await consoleFor(t);
+  assert.deepEqual((await none.change('acme/web')).body, { repo: 'acme/web', name: 'web' }, 'a console with no readiness check');
+});
+
+test('repo add on Console settings returns the same steps, and none when the check throws', async (t) => {
+  const reviewReadiness = { async check() { return { missing: STEPS }; } };
+  const c = await consoleFor(t, { reviewReadiness, settingsPage: true });
+  const added = await c.request('/api/console-settings/projects', { login: null, method: 'POST', body: { repo: 'acme/web' }, headers: { 'x-woodshed': '1', 'content-type': 'application/json' } });
+  assert.equal(added.code, 200, JSON.stringify(added.body));
+  assert.deepEqual(added.body.nextSteps, [STEPS[1]]);
+  const down = await consoleFor(t, { reviewReadiness: { async check() { throw new Error('x'); } }, settingsPage: true });
+  const again = await down.request('/api/console-settings/projects', { login: null, method: 'POST', body: { repo: 'acme/web' }, headers: { 'x-woodshed': '1', 'content-type': 'application/json' } });
+  assert.equal(again.code, 200);
+  assert.deepEqual(again.body.nextSteps, [], "the add went through, with nothing to show");
 });
