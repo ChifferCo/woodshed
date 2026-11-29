@@ -181,36 +181,6 @@
     return preset ?? ids.join('+');
   }
 
-  // Who evaluates a session's plan before it builds (console/README.md, "Plan first"): agents running beside the session's
-  // own (session/agents.mjs), each told to read the plan and answer. A person's `pool` names the agents they let do it;
-  // whichever one the session itself runs is left out of it, so the others review, and every one of them that can run
-  // does. With no pool the console picks one, a different provider's where there is one: the first of the order below that
-  // is not the session's own. An agent counts only while `available` says something can run it. Nothing left means no
-  // other agent can review: the session's own agent then asks a sub-agent of its own, as the rules say.
-  const PLAN_AUTO_ORDER = Object.freeze(['codex', 'claude', 'antigravity', 'grok', 'opencode']);
-
-  /**
-   * @param {{own: string, pool: string[]|null, available: Record<string, boolean>}} input
-   * @returns {string[]}  agent ids: the registry's order for a pool, the preferred one alone for the automatic pick
-   */
-  function planReviewers({ own, pool, available }) {
-    const can = (id) => id !== own && Boolean(available?.[id]);
-    if (Array.isArray(pool) && pool.length) return AGENT_IDS.filter((id) => pool.includes(id) && can(id));
-    const first = PLAN_AUTO_ORDER.find(can);
-    return first ? [first] : [];
-  }
-
-  /**
-   * A saved pool, checked: each agent once, in the registry's order; null for none (the automatic pick).
-   * @param {unknown} pool
-   * @returns {string[]|null}
-   */
-  function planPoolOf(pool) {
-    if (!Array.isArray(pool) || !pool.length) return null;
-    if (pool.some((id) => !AGENT_IDS.includes(id)) || new Set(pool).size !== pool.length) return null;
-    return AGENT_IDS.filter((id) => pool.includes(id));
-  }
-
   /**
    * The model each reviewer runs on when its author picked none: Claude Code's `opus`, as reviews always ran. The others
    * run on their own default (no entry), which each agent's own sign-in decides.
@@ -368,5 +338,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, planReviewers, planPoolOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

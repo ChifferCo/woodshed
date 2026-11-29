@@ -290,7 +290,6 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // False while a Grok Build or OpenCode sign-in saved before the wider default is still kept out of it.
       expandedReviewDefault: usesExpandedReviewDefault(login),
       terminal: terminal(login),
-      planning: planning(login),
       limits: { ...record?.limits },
       github: { connected: Boolean(github?.connectedAt), connectedAt: github?.connectedAt ?? null, name: github?.name ?? null, email: github?.email ?? null },
       home: { saved: Boolean(record?.home?.savedAt), savedAt: record?.home?.savedAt ?? null, bytes: record?.home?.bytes ?? 0 },
@@ -683,40 +682,6 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     return TERMINALS.includes(saved) ? saved : 'tmux';
   }
 
-  /**
-   * Plan first, for the person's private sessions (console/README.md, "Plan first"): whether a new task starts with a
-   * written plan, whether other agents evaluate it, and the pool they are taken from (null: the console picks one, of
-   * another provider where it can). Both switches are on until turned off. A running session keeps what it started with.
-   * @returns {{step: boolean, review: boolean, pool: string[]|null}}
-   */
-  function planning(login) {
-    const record = recordFor(login);
-    return { step: record?.planStep !== false, review: record?.planReview !== false, pool: agents.planPoolOf(record?.planPool) };
-  }
-
-  /**
-   * @param {string} login
-   * @param {{step?: unknown, review?: unknown, pool?: unknown}} change  only the keys given change
-   * @throws {Error}  shown on the page, for a value that is not a switch or a list of agents
-   */
-  function setPlanning(login, change) {
-    const bad = (message) => Object.assign(new Error(message), { shown: true, status: 400 });
-    if (typeof change !== 'object' || change === null || Array.isArray(change)) throw bad('send {step, review, pool}');
-    const fields = {};
-    for (const [key, field] of [['step', 'planStep'], ['review', 'planReview']]) {
-      if (change[key] === undefined) continue;
-      if (typeof change[key] !== 'boolean') throw bad(`${key} must be true or false`);
-      // Kept only when off, as the default is on.
-      fields[field] = change[key] ? null : false;
-    }
-    if (change.pool !== undefined) {
-      if (change.pool !== null && (!Array.isArray(change.pool) || change.pool.some((id) => !agents.AGENT_IDS.includes(id)))) throw bad(`the pool is a list of ${agents.AGENT_IDS.join(', ')}, or null`);
-      fields.planPool = change.pool === null ? null : agents.planPoolOf(change.pool);
-    }
-    touch(login, fields);
-    console.log('userSettings: plan first changed', { login, ...planning(login) });
-  }
-
   /** Replaces the person's own idle and lifetime hours; an empty object goes back to the console's numbers. */
   function setLimits(login, values) {
     const limits = checkLimits(values);
@@ -754,7 +719,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, setTerminal, terminal, planning, setPlanning, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

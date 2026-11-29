@@ -1049,32 +1049,6 @@ that it fetches no managed settings or organization policy with a custom base
 URL (`/status` says so). The docker launcher's sessions, which get the team key
 in their env file, use it directly.
 
-### Plan first
-
-A private session starts a new task with a written plan, and has other agents evaluate it before it builds. Both are on until
-a person turns them off, on **Plan first** under My settings' Sessions (`POST /api/my/planning {"step"?, "review"?, "pool"?}`,
-kept per person in `state.json` as `planStep`, `planReview` and `planPool`, `userSettings: plan first changed` in the log).
-It is rules, not a gate: the session's agent writes the plan to `/tmp/woodshed-plan.md` (what the request asks for, the files
-it expects to change, how it will prove each requirement), skips it for a question or a one-line fix or when the message says
-to, then builds from it and puts the requirements in the PR's `## Proof`.
-
-The evaluation is done by agents started beside the session's own (`woodshed-session agent new --agent <agent> --wait`, "Sessions
-that start sessions"), which read the plan, change no file and answer with what is missing or wrong and a verdict. A person's
-**pool** names the agents allowed to do it (any of Claude Code, Codex, Grok Build, OpenCode and Antigravity CLI): whichever one a
-session runs is left out of the pool for that session, and every other one in it that can run reviews, so a Claude session in a
-pool of Claude Code, Codex and Antigravity is evaluated by Codex and Antigravity, and a Codex session by Claude Code and
-Antigravity. With no pool the console picks one agent, of another provider than the session's where the person has one
-(`shared/agents.cjs`, `planReviewers`: Codex, Claude Code, Antigravity, Grok Build, OpenCode, in that order, the session's own
-skipped). An agent counts only while something can run it: the person's own sign-in, or the team's key for Codex and Antigravity
-(`agentsAvailable` in `console/installation.mjs`, the rule New session's menu uses). With none left, the session's own agent
-asks a sub-agent of its own, which is Claude Code's Agent tool, on another model where it can, or an agent beside it for the rest.
-
-The session API's `/settings` answer carries it as `plan: {step, review, reviewers}`, worked out for the agent the session runs
-(`sessionApi: plan first decided` in the console's log); the entrypoint's `planRules` writes it into the rules after the
-project's own (`session/planning.md`, `planningReviewers.md`; `Owner's settings fetched` says `plan first` and `plan review`).
-A running session keeps what it started with. It reaches private coding sessions alone: a shared session, a question, QA and a
-review have no owner's setting, and no agent can start beside them.
-
 ### Sessions that start sessions
 
 Claude in a My Woodshed session can hand a piece of work to a new session of the same person's: asked to "open a

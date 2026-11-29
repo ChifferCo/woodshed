@@ -89,7 +89,7 @@ test('a private session gets its own owner\'s settings and Claude token, and a s
       files: { 'tmux-conf': 'set -g mouse on # octocat' },
       ownFiles: { 'app/.env.production': 'NOTION_TOKEN=x # octocat bbbbbbbb' },
       git: { name: 'Mona Octocat', email: '1+octocat@users.noreply.github.com' }, database: null, claudeToken: 'sk-ant-joel',
-      terminal: 'tmux', plan: { step: true, review: true, reviewers: [] },
+      terminal: 'tmux',
     },
   });
   assert.equal((await settings('Bearer shared-token')).status, 404, 'a shared session has no owner to ask for');

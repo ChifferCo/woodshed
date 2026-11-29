@@ -1,2 +1,0 @@
-- Have the plan evaluated before you build, by {{PLAN_WHO}}. Ask each for what is missing or wrong in the plan, risks, a simpler way, and a verdict (`approve` or `revise`), and say it must change no file. Read the answers, change the plan where they are right, and write in a line what you did not take and why. One round: do not go back and forth, and ask your person only when the reviewers disagree on something they should decide.
-  {{PLAN_HOW}}

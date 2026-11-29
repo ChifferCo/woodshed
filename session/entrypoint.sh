@@ -558,41 +558,8 @@ appRules() {
   rules+=$'\n'"${address//"{{WHAT_IS_MISSING}}"/"$missing"}"
 }
 
-# The plan step a private session's owner turned on (My settings, Plan first): the rules of planning.md, and its review
-# when they want one, by the agents the console named (agents beside this one, `woodshed-session agent new --agent X`)
-# or, with none that can run, by a sub-agent of this session's own agent. Nothing for a shared session, a question, QA or
-# a review, which have no owner's setting, or for a console that sent none.
-planRules() {
-  [ "${SESSION_KIND:-}" = private ] && [ "${OWNER_PLAN_STEP:-}" = yes ] || return 0
-  local text review who how id=${AGENT:-claude} one
-  text=$(cat "$SESSION_DIR/planning.md")
-  if [ "${OWNER_PLAN_REVIEW:-}" = yes ]; then
-    review=$(cat "$SESSION_DIR/planningReviewers.md")
-    if [ -n "${OWNER_PLAN_REVIEWERS:-}" ]; then
-      who=
-      how="Start each as \`woodshed-session agent new --agent <agent> --wait \"<prompt>\"\` (the prompt names \`/tmp/woodshed-plan.md\` and the request, and asks for the review above), one after the other or together; an agent the console refuses to start, skip."
-      for one in $OWNER_PLAN_REVIEWERS; do who+="${who:+, }$one"; done
-      who="${who}, agents of another model or provider than yours, so they do not share your blind spots"
-      how+=" Stop each when it answered (\`woodshed-session agent stop <agent-N>\`)."
-    else
-      who="a sub-agent of your own, since no other agent can run for your person"
-      if [ "$id" = claude ]; then
-        how="Start it with the Agent tool, on a different model than yours where you can, with the plan and the request in its prompt, and the plan's file for it to read."
-      else
-        how="Start it as \`woodshed-session agent new --agent $id --wait \"<prompt>\"\` with the plan and the request in its prompt, on a different model than yours where \`--model\` offers one, and stop it when it answered (\`woodshed-session agent stop <agent-N>\`)."
-      fi
-    fi
-    review=${review//"{{PLAN_WHO}}"/"$who"}
-    review=${review//"{{PLAN_HOW}}"/"$how"}
-    text=${text//"{{PLAN_REVIEW}}"/"$review"$'\n'}
-  else
-    text=${text//"{{PLAN_REVIEW}}"/}
-  fi
-  printf '%s' "$text"
-}
-
 writeRules() {
-  local rules setup notes tag qaLabel apps added plan
+  local rules setup notes tag qaLabel apps added
   leaveOutConsoleLinks
   # Woodshed's own rules, then the project's: its skills, checks and review workflow.
   rules=$(cat "$SESSION_DIR/prompt.md"; printf '\n'; project file rules) || die "the project's rules could not be read"
@@ -647,8 +614,6 @@ writeRules() {
     rules=${rules//"{{SHARED_ONLY}}"/}
   fi
   [ -z "${setup:-}" ] || rules+=$'\n'"$setup"
-  plan=$(planRules) || plan=
-  [ -z "$plan" ] || rules+=$'\n'"$plan"
   # A project of several apps names each, how it starts and how to prove a change in it; one app adds nothing.
   apps=$(project apps-rules) || die "the project's apps could not be read"
   [ -z "$apps" ] || rules+=$'\n'"$apps"
@@ -872,11 +837,7 @@ fetchOwnerSettings() {
   OWNER_GIT_EMAIL=$(jq -r '.git.email // empty' <<< "$answer")
   # What the owner picked on My settings for the agent's terminal (agentTerminal); a console from before it sends none.
   OWNER_TERMINAL=$(jq -r '.terminal // empty' <<< "$answer")
-  # Plan first (planning.md): a console from before it sends none, and the session then plans nothing.
-  OWNER_PLAN_STEP=$(jq -r 'if .plan.step == true then "yes" else empty end' <<< "$answer")
-  OWNER_PLAN_REVIEW=$(jq -r 'if .plan.review == true then "yes" else empty end' <<< "$answer")
-  OWNER_PLAN_REVIEWERS=$(jq -r '(.plan.reviewers // []) | map(select(test("^[a-z]+$"))) | join(" ")' <<< "$answer")
-  log "Owner's settings fetched" "(started_by: ${STARTED_BY:-unknown}, database: ${WOODSHED_DB_NAME:-none}, own lines in: ${owned:-none}, commits as owner: $([ -n "$OWNER_GIT_EMAIL" ] && echo yes || echo no), terminal: ${OWNER_TERMINAL:-tmux}, plan first: ${OWNER_PLAN_STEP:-no}, plan review: ${OWNER_PLAN_REVIEWERS:-${OWNER_PLAN_REVIEW:+sub-agent}})"
+  log "Owner's settings fetched" "(started_by: ${STARTED_BY:-unknown}, database: ${WOODSHED_DB_NAME:-none}, own lines in: ${owned:-none}, commits as owner: $([ -n "$OWNER_GIT_EMAIL" ] && echo yes || echo no), terminal: ${OWNER_TERMINAL:-tmux})"
 }
 
 # The owner's own lines for a few dotfiles from My settings (shared/dotfiles.mjs, which the console checks them with):

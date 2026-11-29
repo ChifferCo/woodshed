@@ -32,8 +32,6 @@
       words: 'opencode open code sst providers auth.json api key token login log in credentials sign in agent anthropic openai copilot' },
     { page: '/settings', id: 'my-reviews', title: 'Reviews of my pull requests', note: 'Who reviews the pull requests you open: Claude Code, Codex, both, or no code review.',
       words: 'review reviewer reviews codex openai claude code both none no off agents second opinion verdict approve merge risk pull request pr' },
-    { page: '/settings', id: 'my-planning', title: 'Plan first', note: 'Whether your private sessions write a plan before a new task, and which agents evaluate it.',
-      words: 'plan planning step review reviewer evaluate second opinion agents pool codex claude antigravity grok opencode sub-agent subagent different model provider' },
     { page: '/settings', id: 'my-terminal', title: 'Agent terminal', note: 'Whether your private sessions run their agent in tmux or in Herdr.',
       words: 'terminal tmux herdr hc runtime attach agent claude codex grok opencode tui laptop' },
     { page: '/settings', id: 'my-project', title: 'My default project', note: 'The repo New session starts on for you.',

@@ -72,6 +72,20 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   }
 }
 
+test('a private session is told to plan first and have other agents review the plan, up to 3 rounds, and a shared one is not', () => {
+  const rules = writePrompt({ kind: 'private' }).rules;
+  const plan = rules.split('\n').find((line) => line.includes('/tmp/woodshed-plan.md'));
+  assert.ok(plan, 'the plan-first rule is in a private session\'s rules');
+  assert.ok(!plan.includes('{{'), 'its marker is filled in');
+  assert.match(plan, /woodshed-session agent new --agent <name>/, 'it shows how to pick the reviewer\'s agent');
+  for (const agent of ['claude', 'codex', 'antigravity', 'grok', 'opencode']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
+  assert.match(plan, /at most 3 times/);
+  assert.match(plan, /sub-agent/, 'it falls back to a sub-agent when no other agent can start');
+  assert.match(plan, /change no file/, 'a reviewer is told to change nothing: it shares the checkout');
+  assert.ok(rules.indexOf('/tmp/woodshed-plan.md') < rules.indexOf('prove it does what the request asked'), 'the plan comes before the proof');
+  assert.ok(!writePrompt({ kind: 'shared' }).rules.includes('woodshed-plan.md'), 'a shared session has no agents beside it, so no plan review');
+});
+
 test('a session with no files attached still gets its prompt written, under the entrypoint\'s set -e', () => {
   const { out, prompt } = writePrompt({ attachments: false });
   assert.match(out, /Prompt written/);
@@ -340,7 +354,7 @@ test('every file outside the repo that Woodshed points claude at is one claude r
   ].join('\n');
   const paths = [...new Set([...told.matchAll(/\/tmp\/[\w.\-/]+/g)].map((m) => m[0]))];
   paths.push(ENTRYPOINT.match(/^DEPS_STATUS=(\S+)$/m)[1]);
-  assert.deepEqual(paths.sort(), ['/tmp/answer.md', '/tmp/issue.json', '/tmp/woodshed-deps', '/tmp/woodshed-docker-ports.log', '/tmp/woodshed-dockerd.log', '/tmp/woodshed-setup.md']);
+  assert.deepEqual(paths.sort(), ['/tmp/answer.md', '/tmp/issue.json', '/tmp/woodshed-deps', '/tmp/woodshed-docker-ports.log', '/tmp/woodshed-dockerd.log', '/tmp/woodshed-plan.md', '/tmp/woodshed-setup.md']);
   for (const p of paths) {
     const allowed = hooks.permissions.allow.includes(`Read(/${p})`) || addDirs.some((dir) => p.startsWith(`${dir}/`));
     assert.ok(allowed, `${p} has a Read rule in claudeHooks.json (an absolute path is written //${p.slice(1)})`);
@@ -1850,37 +1864,4 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(claudeBeside(''), /--mcp-config/);
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
-});
-
-function planRulesRun(env) {
-  const result = spawnSync('bash', ['-c', `${fn('planRules')}\nplanRules`], {
-    encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, SESSION_KIND: 'private', ...env },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout;
-}
-
-test('Plan first: the plan step and its review go into a private session\'s rules as its owner set them', () => {
-  const fetch = fn('fetchOwnerSettings');
-  assert.match(fetch, /OWNER_PLAN_STEP=\$\(jq -r 'if \.plan\.step == true/);
-  assert.match(fetch, /OWNER_PLAN_REVIEWERS=/);
-  assert.match(fn('writeRules'), /planRules/);
-
-  // Others review: each started beside the session's own agent, the pool's names only as the console sent them.
-  const others = planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', OWNER_PLAN_REVIEWERS: 'codex antigravity', AGENT: 'claude' });
-  assert.match(others, /write a plan to `\/tmp\/woodshed-plan\.md`/);
-  assert.match(others, /by codex, antigravity, agents of another model or provider than yours/);
-  assert.match(others, /woodshed-session agent new --agent <agent> --wait/);
-  assert.doesNotMatch(others, /\{\{/, 'every placeholder is filled');
-
-  // Nobody else can run: a sub-agent, the Agent tool in claude and an agent beside it in the others.
-  assert.match(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', AGENT: 'claude' }), /sub-agent of your own[^]*Agent tool/);
-  assert.match(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', AGENT: 'codex' }), /woodshed-session agent new --agent codex --wait/);
-
-  // A plan with no review, and none at all: a shared session, a console that sent nothing, the switch off.
-  const alone = planRulesRun({ OWNER_PLAN_STEP: 'yes', AGENT: 'claude' });
-  assert.match(alone, /Then build from the plan/);
-  assert.doesNotMatch(alone, /evaluated/);
-  assert.equal(planRulesRun({ AGENT: 'claude' }), '');
-  assert.equal(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', SESSION_KIND: 'shared' }), '');
 });

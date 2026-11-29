@@ -148,25 +148,3 @@ test('review models: Claude Code takes its named models, the others a model name
   assert.equal(agents.parseReviewModels('claude'), null);
   assert.deepEqual(agents.REVIEW_DEFAULT_MODELS, { claude: 'opus' });
 });
-
-test('plan reviewers: the pool without the session\'s own agent, else one of another provider, else none', () => {
-  const all = { claude: true, codex: true, grok: true, opencode: true, antigravity: true };
-  // With no pool, one agent: another provider's where there is one.
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool: null, available: all }), ['codex']);
-  assert.deepEqual(agents.planReviewers({ own: 'codex', pool: null, available: all }), ['claude']);
-  assert.deepEqual(agents.planReviewers({ own: 'grok', pool: null, available: all }), ['codex']);
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool: null, available: { claude: true, antigravity: true } }), ['antigravity']);
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool: null, available: { claude: true } }), [], 'nothing else: a sub-agent');
-  // A pool: every one of it that can run, whichever agent the session is, never the session's own.
-  const pool = ['claude', 'codex', 'antigravity'];
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool, available: all }), ['codex', 'antigravity']);
-  assert.deepEqual(agents.planReviewers({ own: 'codex', pool, available: all }), ['claude', 'antigravity']);
-  assert.deepEqual(agents.planReviewers({ own: 'grok', pool, available: all }), ['claude', 'codex', 'antigravity']);
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool, available: { codex: true } }), ['codex'], 'an agent that cannot run is skipped');
-  assert.deepEqual(agents.planReviewers({ own: 'claude', pool: ['claude'], available: all }), [], 'a pool of only the session\'s own agent');
-});
-
-test('a saved plan pool is checked: known agents once each, in the registry\'s order, else none', () => {
-  assert.deepEqual(agents.planPoolOf(['antigravity', 'claude']), ['claude', 'antigravity']);
-  for (const bad of [null, [], 'claude', ['claude', 'claude'], ['claude', 'gpt']]) assert.equal(agents.planPoolOf(bad), null);
-});

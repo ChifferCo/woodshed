@@ -185,7 +185,7 @@ export function sessionForToken(given, sessions) {
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
   reviewAgentProxy = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, repoSettings = null, sessionStarts = null,
-  ownerTokenRepos = null, mcpRelay = null, egress = null, agentsAvailable = null,
+  ownerTokenRepos = null, mcpRelay = null, egress = null,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
   // logged when it is first made and when it changes, not each time. Ended sessions are dropped once it grows.
@@ -241,7 +241,7 @@ export function createSessionApi({
       console.warn('sessionApi: request refused, no active session has that token', { pathname, from: req.socket.remoteAddress });
       return reply(res, 401, { error: 'unauthorized' });
     }
-    if (pathname === '/settings') return settingsReply(res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet, agentsAvailable });
+    if (pathname === '/settings') return settingsReply(res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet });
     if (pathname === '/repo-settings') return repoSettingsReply(req, res, session, repoSettings);
     if (pathname === '/codex-auth') return codexAuthReply(req, res, session, userSettings, fleet);
     if (pathname === '/agent-auth') return agentAuthReply(req, res, session, userSettings, fleet);
@@ -374,29 +374,9 @@ async function repoSettingsReply(req, res, session, repoSettings) {
   return reply(res, 200, answer);
 }
 
-// Plan first for a private coding session (console/README.md, "Plan first"): what its owner set on My settings, with who
-// evaluates the plan worked out here, since only the console knows what each agent can run on. `reviewers` is empty when
-// no other agent can, and the session's own agent then asks a sub-agent of its own. A running session keeps what it got.
-async function planFor(session, userSettings, agentsAvailable) {
-  const own = session.options?.agent ?? 'claude';
-  const set = userSettings.planning?.(session.owner) ?? { step: true, review: true, pool: null };
-  let reviewers = [];
-  if (set.step && set.review) {
-    let available = {};
-    try {
-      available = agentsAvailable ? await agentsAvailable(session.owner) : {};
-    } catch (err) {
-      console.warn('sessionApi: what agents can run was not read, the plan is reviewed by a sub-agent', { sessionId: session.id, message: String(err?.message ?? err).split('\n')[0] });
-    }
-    reviewers = agents.planReviewers({ own, pool: set.pool, available });
-  }
-  console.log('sessionApi: plan first decided', { sessionId: session.id, owner: session.owner, step: set.step, review: set.step && set.review, reviewers, pool: set.pool });
-  return { step: set.step, review: set.step && set.review, reviewers };
-}
-
 // The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
 // the console created it.
-async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null, agentsAvailable = null } = {}) {
+async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
   // A review session has no databases; it asks /settings only for the plan it runs on.
   if (isReview(session)) {
     const onPlan = Boolean(await starterToken(session, userSettings));
@@ -465,8 +445,7 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   else if (own) console.log(`sessionApi: ${own.product} runs on the team key, the owner saved no sign-in`, { sessionId: session.id, owner: session.owner, agent: own.id });
   // What this answer hands out is what the run holds from now on (fleet.rememberCredentials: the first one stands).
   fleet?.rememberCredentials?.(session, { claude: Boolean(claudeToken), codex: Boolean(codexAuth), agent: Boolean(agentAuth) });
-  const plan = await planFor(session, userSettings, agentsAvailable);
-  return reply(res, 200, { files, ownFiles, git: userSettings.gitIdentity(session.owner), database, claudeToken, terminal, plan, ...(codex ? { codexAuth } : {}), ...(agentAuth ? { agentAuth } : {}) });
+  return reply(res, 200, { files, ownFiles, git: userSettings.gitIdentity(session.owner), database, claudeToken, terminal, ...(codex ? { codexAuth } : {}), ...(agentAuth ? { agentAuth } : {}) });
 }
 
 // Whether the login a session sends back was refreshed before the saved one: a refresh token rotates, so the older is dead.
