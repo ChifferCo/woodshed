@@ -43,6 +43,7 @@ import { createReviewAgentProxy } from './reviewAgentProxy.mjs';
 import { createCodexModels } from './codexModels.mjs';
 import { createGrokModels } from './grokModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
+import agents from '../shared/agents.cjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
 import { createSessionStarts, sessionForStartToken } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
@@ -638,10 +639,22 @@ export async function createInstallation({ config: loaded, store, provider, trus
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
     canWrite: (login) => startsWriteAccess.allowed(login),
   });
+  // The agents a person can start beside a session of theirs, as New session offers them: each with something to run it on
+  // (their own sign-in, or the team's key for Codex and Antigravity). Plan first reads it to pick who evaluates a plan.
+  async function agentsAvailable(login) {
+    const view = userSettings?.view(login);
+    const teamKey = async (key) => { try { return Boolean(await key?.()); } catch { return false; } };
+    return {
+      claude: Boolean(view?.claudeToken?.set),
+      codex: Boolean(view?.codexAuth?.set) || await teamKey(openai.teamCredential),
+      ...Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.map((id) => [id, Boolean(view?.agentAuth?.[id]?.set)])),
+      antigravity: Boolean(view?.agentAuth?.antigravity?.set) || await teamKey(gemini.teamCredential),
+    };
+  }
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, attachments, askTokens: tokens?.asks ?? null, asks,
     githubAccess: (name) => readerOf(name).githubAccess(),
-    mcpRelay, egress: access.egress, sessionStarts,
+    mcpRelay, egress: access.egress, sessionStarts, agentsAvailable,
     ownerTokenRepos: hostConnect ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
   }) : null;
   const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, pulls: pullWebhooks, events, appIdentity, webhookSwitch });

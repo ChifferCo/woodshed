@@ -1851,3 +1851,36 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
 });
+
+function planRulesRun(env) {
+  const result = spawnSync('bash', ['-c', `${fn('planRules')}\nplanRules`], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, SESSION_KIND: 'private', ...env },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test('Plan first: the plan step and its review go into a private session\'s rules as its owner set them', () => {
+  const fetch = fn('fetchOwnerSettings');
+  assert.match(fetch, /OWNER_PLAN_STEP=\$\(jq -r 'if \.plan\.step == true/);
+  assert.match(fetch, /OWNER_PLAN_REVIEWERS=/);
+  assert.match(fn('writeRules'), /planRules/);
+
+  // Others review: each started beside the session's own agent, the pool's names only as the console sent them.
+  const others = planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', OWNER_PLAN_REVIEWERS: 'codex antigravity', AGENT: 'claude' });
+  assert.match(others, /write a plan to `\/tmp\/woodshed-plan\.md`/);
+  assert.match(others, /by codex, antigravity, agents of another model or provider than yours/);
+  assert.match(others, /woodshed-session agent new --agent <agent> --wait/);
+  assert.doesNotMatch(others, /\{\{/, 'every placeholder is filled');
+
+  // Nobody else can run: a sub-agent, the Agent tool in claude and an agent beside it in the others.
+  assert.match(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', AGENT: 'claude' }), /sub-agent of your own[^]*Agent tool/);
+  assert.match(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', AGENT: 'codex' }), /woodshed-session agent new --agent codex --wait/);
+
+  // A plan with no review, and none at all: a shared session, a console that sent nothing, the switch off.
+  const alone = planRulesRun({ OWNER_PLAN_STEP: 'yes', AGENT: 'claude' });
+  assert.match(alone, /Then build from the plan/);
+  assert.doesNotMatch(alone, /evaluated/);
+  assert.equal(planRulesRun({ AGENT: 'claude' }), '');
+  assert.equal(planRulesRun({ OWNER_PLAN_STEP: 'yes', OWNER_PLAN_REVIEW: 'yes', SESSION_KIND: 'shared' }), '');
+});

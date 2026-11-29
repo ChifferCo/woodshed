@@ -600,3 +600,21 @@ test('a credential pasted into a review model box is refused and never logged', 
   assert.ok(lines.some((l) => l.includes('review models') && l.includes('"reviewers":["codex"]')));
   assert.ok(!lines.join('').includes('gpt-5.5') && !lines.join('').includes(pat), 'the log names reviewers, never a model');
 });
+
+test('Plan first is on until a person turns it off, and their pool is kept as a checked list', () => {
+  const store = { state: {}, save() {} };
+  const settings = createUserSettings({ store, secrets: fakeSecrets() });
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: true, pool: null });
+  assert.deepEqual(settings.view('octocat').planning, { step: true, review: true, pool: null });
+  settings.setPlanning('octocat', { review: false });
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: false, pool: null });
+  settings.setPlanning('octocat', { review: true, pool: ['antigravity', 'codex'] });
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: true, pool: ['codex', 'antigravity'] });
+  assert.equal(store.state.people.octocat.planReview, null, 'on is the default, so nothing is kept for it');
+  settings.setPlanning('octocat', { step: false, pool: null });
+  assert.deepEqual(settings.planning('octocat'), { step: false, review: true, pool: null });
+  assert.deepEqual(settings.planning('mia-dev'), { step: true, review: true, pool: null }, 'each person\'s own');
+  for (const bad of [{ step: 'no' }, { review: 1 }, { pool: ['gpt'] }, { pool: 'codex' }, null, []]) {
+    assert.throws(() => settings.setPlanning('octocat', bad), (err) => err.shown === true && err.status === 400);
+  }
+});

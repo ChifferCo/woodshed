@@ -933,6 +933,13 @@ URL on top of each env file's Repo settings values
   the repo. Its option 2, "No, and block", writes `permissions.blockReadsOutsideWorkingDirectories` to the owner's
   `~/.claude/settings.json`, which `settingsSync.mjs` carries to every private session of theirs: those refuse such
   reads from then on, until it is taken out of that file.
+- **A private session did not plan first, or nobody evaluated its plan.** The setting is My settings' Plan first
+  (console/README.md, "Plan first"): the console logs `sessionApi: plan first decided` with `step`, `review`,
+  `reviewers` (empty: no other agent can run for the owner, so the rules say a sub-agent) and `pool`, and the session's
+  log `Owner's settings fetched` with `plan first` and `plan review`. A console from before it sends no `plan`, and the
+  session plans nothing. It is rules in `/tmp/woodshed-rules.md` (`session/planning.md`), which the agent follows, not a
+  gate; a reviewer the console refused to start (`console: another agent asked for` then the 409's reason, such as no
+  sign-in saved) is skipped by the rules. A running session keeps its start's setting.
 - **A session says Waiting for input while Claude is working, or the reverse.**
   statusd logs `statusd: claude state changed` with `source`: `hook` is
   Claude's own hooks, `interrupt` an Esc read from the transcript, `silent` a

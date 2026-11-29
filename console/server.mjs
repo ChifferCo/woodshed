@@ -36,6 +36,7 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/planning             {"step"?, "review"?, "pool"?}   plan first, who evaluates the plan (shared/agents.cjs, planReviewers)
 //   POST /api/my/claude-token/remove
 //   POST /api/my/claude-token/shared {"on": true}   shared sessions you start from GitHub run on your token
 //   POST /api/my/remove          {"confirm": "<your login>"}  Remove My Woodshed: stops your sessions, deletes your settings
@@ -2895,6 +2896,24 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
+  async function myPlanningWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setPlanning(login, body);
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { planning: userSettings.planning(login) });
+  }
+
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
   async function mySessionViewWrite(req, res, login) {
     if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
@@ -3106,6 +3125,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/planning') return myPlanningWrite(req, res, login);
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
     if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);

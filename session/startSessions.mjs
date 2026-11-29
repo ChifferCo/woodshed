@@ -13,7 +13,7 @@
 //   woodshed-session read <id> [--last N] [--since <time>]
 //   woodshed-session stop <id> | resume <id>
 //   woodshed-session rename [<id>] "<name>"
-//   woodshed-session agent new [--agent claude|codex] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
+//   woodshed-session agent new [--agent claude|codex|grok|opencode|antigravity] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
 //   woodshed-session agent list | send <agent-N> "<message>" [--wait] | read <agent-N> [--last N] | stop <agent-N>
 
 import fs from 'node:fs';
@@ -61,7 +61,7 @@ Commands:
                          what it was asked and said, newest last (default the last 10)
   stop <id>, resume <id> as Stop and Resume on the console
   rename [<id>] "<name>" rename this session on the console, or another of your person's
-  agent new ("<prompt>" | --prompt-file <file> | -) [--agent claude|codex] [--model <model>] [--effort <effort>] [--wait]
+  agent new ("<prompt>" | --prompt-file <file> | -) [--agent claude|codex|grok|opencode|antigravity] [--model <model>] [--effort <effort>] [--wait]
                          a helper beside this session's own agent, in this session and checkout: for a side task of
                          this same work (look into something, review, write the tests). --wait prints what it said
   agent list             the agents beside this one, with their state
@@ -198,7 +198,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     }
     if (sub === 'new') {
       const prompt = await words2text(rest, 'give the agent its first prompt: in quotes, --prompt-file <file>, or - to read it from stdin');
-      if (flags.agent && !['claude', 'codex'].includes(flags.agent)) throw new Refused('--agent is claude or codex');
+      if (flags.agent && !AGENT_IDS.includes(flags.agent)) throw new Refused(`--agent is ${AGENT_IDS.join(', ')}`);
       const sentAt = new Date().toISOString();
       const { agent } = await call('POST', '/agents', {
         prompt, ...(flags.agent ? { agent: flags.agent } : {}), ...(flags.model ? { model: flags.model } : {}), ...(flags.effort ? { effort: flags.effort } : {}),
