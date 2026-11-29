@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { githubRequestRule, graphqlRule, nodesRefusal, repoRefusal } from './githubEgress.mjs';
+import { ALLOWED_MUTATIONS, githubRequestRule, graphqlRule, nodesRefusal, parsePushCommands, pushRefusal, repoRefusal } from './githubEgress.mjs';
 
 const rule = (host, method, path) => githubRequestRule({ host, method, path });
 
 test('git over HTTPS is a call on its repo, fetch and push alike; nothing else on github.com is', () => {
   assert.deepEqual(rule('github.com', 'GET', '/acme/api.git/info/refs'), { kind: 'repo', owner: 'acme', name: 'api', write: false });
   assert.deepEqual(rule('github.com', 'POST', '/acme/api/git-upload-pack'), { kind: 'repo', owner: 'acme', name: 'api', write: false });
-  assert.deepEqual(rule('github.com', 'POST', '/acme/api.git/git-receive-pack'), { kind: 'repo', owner: 'acme', name: 'api', write: true });
+  assert.deepEqual(rule('github.com', 'POST', '/acme/api.git/git-receive-pack'), { kind: 'repo', owner: 'acme', name: 'api', write: true, push: true });
   assert.deepEqual(rule('github.com', 'GET', '/acme/my.repo.git/info/refs'), { kind: 'repo', owner: 'acme', name: 'my.repo', write: false });
   for (const path of ['/acme/api', '/acme/api/settings', '/login', '/acme/api/archive/main.zip', '/new']) assert.equal(rule('github.com', 'GET', path).kind, 'deny', path);
   assert.equal(rule('github.com', 'POST', '/acme/api.git/info/refs').kind, 'deny');
@@ -99,4 +99,42 @@ test('a mutation\'s ids must each be the organization\'s private repo\'s, or a p
   assert.match(nodesRefusal({ data: { nodes: [null] } }, 1, 'acme'), /cannot see/);
   assert.match(nodesRefusal({ data: { nodes: [{ __typename: 'Gist' }] } }, 1, 'acme'), /Gist/);
   assert.match(nodesRefusal({ errors: [{}] }, 1, 'acme'), /did not say/);
+});
+
+const ZERO = '0'.repeat(40);
+const A = 'a'.repeat(40);
+const B = 'b'.repeat(40);
+const pkt = (text) => Buffer.from(`${(Buffer.byteLength(text) + 4).toString(16).padStart(4, '0')}${text}`);
+const push = (...lines) => Buffer.concat([...lines.map(pkt), Buffer.from('0000'), Buffer.from('PACK\0\0\0\x02')]);
+
+test('a push\'s commands are read from its pkt-lines, and only its own branch is let through', () => {
+  const own = parsePushCommands(push(`${A} ${B} refs/heads/woodshed/x-1\0report-status side-band-64k agent=git/2.45\n`));
+  assert.deepEqual(own, { done: true, commands: [{ old: A, new: B, ref: 'refs/heads/woodshed/x-1' }] });
+  assert.equal(pushRefusal(own.commands, 'woodshed/x-1'), null, 'a new or updated own branch, forced or not');
+  assert.equal(pushRefusal(parsePushCommands(push(`${ZERO} ${B} refs/heads/woodshed/x-1\0report-status`)).commands, 'woodshed/x-1'), null);
+  assert.equal(parsePushCommands(push(`shallow ${A}\n`, `${A} ${B} refs/heads/f\0x`)).commands.length, 1, 'a shallow clone\'s push');
+  assert.deepEqual(parsePushCommands(pkt('x').subarray(0, 3)), { done: false }, 'more to come');
+  for (const [commands, why] of [
+    [`${A} ${B} refs/heads/main\0r`, /not refs\/heads\/main/],
+    [`${A} ${B} refs/heads/woodshed/x-10\0r`, /not refs\/heads\/woodshed\/x-10/],
+    [`${A} ${B} refs/tags/v1\0r`, /tags/],
+    [`${A} ${B} refs/heads/woodshed/x-1/../main\0r`, /not refs/],
+    [`${A} ${ZERO} refs/heads/woodshed/x-1\0r`, /delete/],
+  ]) assert.match(pushRefusal(parsePushCommands(push(commands)).commands, 'woodshed/x-1'), why, commands);
+  assert.match(pushRefusal(parsePushCommands(push(`${A} ${B} refs/heads/woodshed/x-1\0r`, `${A} ${B} refs/heads/main`)).commands, 'woodshed/x-1'), /main/, 'one bad ref among good ones');
+  assert.match(pushRefusal([], null), /no branch/);
+  for (const bad of [Buffer.from('PACK....'), pkt('push-cert\0report-status\n'), pkt('nonsense'), Buffer.from('0003x'), pkt(`${A} ${B.slice(1)} refs/heads/f`)]) {
+    assert.throws(() => parsePushCommands(bad), undefined, String(bad));
+  }
+});
+
+test('no API write or GraphQL mutation a locked session may make merges a pull request or moves a branch', () => {
+  for (const path of ['/pulls/1/merge', '/merges', '/git/refs', '/git/refs/heads/main', '/contents/README.md', '/pulls/1/update-branch', '/branches/main/rename', '/branches/main/protection']) {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) assert.equal(githubRequestRule({ host: 'api.github.com', method, path: `/repos/acme/api${path}` }).kind, 'deny', `${method} ${path}`);
+  }
+  for (const name of ALLOWED_MUTATIONS) assert.doesNotMatch(name, /merge|autoMerge|Ref$|Branch$|Commit|Protection/i, name);
+  for (const name of ['mergePullRequest', 'enablePullRequestAutoMerge', 'updateRef', 'createRef', 'deleteRef', 'mergeBranch', 'updatePullRequestBranch', 'createCommitOnBranch', 'createBranchProtectionRule']) {
+    const doc = { query: `mutation($id:ID!){ ${name}(input:{pullRequestId:$id}){ clientMutationId } }`, variables: { id: 'PR_1' } };
+    assert.equal(graphqlRule(doc).kind, 'deny', name);
+  }
 });

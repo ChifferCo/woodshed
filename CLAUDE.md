@@ -163,6 +163,12 @@ URL on top of each env file's Repo settings values
   declare` is a mutation document shaped otherwise than `gh` makes them. Its Anthropic calls are refused for an image
   or document given by URL, and for a body that is not JSON (`anthropicProxy: refused, a tainted session's call the
   console cannot read`).
+- **A locked session's `git push` is refused with `a locked session pushes only its own branch`.** The egress proxy reads
+  each push's ref updates (`parsePushCommands`, `console/githubEgress.mjs`) and lets through only `refs/heads/<the
+  session's branch>`, never another branch, a tag or a delete; a push it cannot read (a signed push, a gzipped body) is
+  refused, and so is any push when the session has no branch (a question, `branch: null`). The console logs `egress:
+  refused` with the reason. Repo settings' Default branch row says whether GitHub itself would stop a session that does
+  not go through the proxy (`branchGuard: not read` when GitHub did not answer).
 - **An MCP server from Console settings fails in `/mcp`, or a session does not have it.** First press **Test** on its row:
   it calls the server as the relay would and says what failed in one sentence (`mcpServers: server tested` with `ok` and
   `status`). A server at a link-local address, or a name resolving to one, is refused by both (`mcpRelay: refused, a

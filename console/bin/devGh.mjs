@@ -67,7 +67,14 @@ for arg in "$@"; do
   case "$arg" in
     "query=query OpenPulls"*) cat '${path.join(dir, 'open-pulls.json')}'; exit 0 ;;
     "query=query RecentPulls"*) cat '${path.join(dir, 'recent-pulls.json')}'; exit 0 ;;
-${projectCases}${mongoCase}${mineCases}    repos/*) if printf '%s' "$arg" | grep -Eq '^repos/[^/]+/[^/]+$'; then echo '{"default_branch":"main"}'; exit 0; fi ;;
+${projectCases}${mongoCase}${mineCases}    # The default branch's protection (branchGuard.mjs): none on example-repo, a ruleset that asks for a review on example-tools.
+    repos/example-org/example-repo/branches/main) echo '{"name":"main","protected":false}'; exit 0 ;;
+    repos/example-org/example-repo/rules/branches/main) echo '[]'; exit 0 ;;
+    repos/example-org/example-repo/branches/main/protection) echo '{"message":"Branch not protected"}' >&2; echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
+    repos/example-org/example-tools/branches/main) echo '{"name":"main","protected":true}'; exit 0 ;;
+    repos/example-org/example-tools/rules/branches/main) echo '[{"type":"pull_request","parameters":{"required_approving_review_count":1}}]'; exit 0 ;;
+    repos/example-org/example-tools/branches/main/protection) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+    repos/*) if printf '%s' "$arg" | grep -Eq '^repos/[^/]+/[^/]+$'; then echo '{"default_branch":"main"}'; exit 0; fi ;;
   esac
 done
 self=$(cd "$(dirname "$0")" && pwd)

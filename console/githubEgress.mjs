@@ -46,6 +46,59 @@ export const MAX_GRAPHQL_BYTES = 1024 * 1024;
 
 const deny = (why) => ({ kind: 'deny', why });
 
+// What a push may update: the session's own branch and nothing else. Nothing but a push can move or merge a branch: no
+// merge, ref, contents or update-branch call is among the API writes and GraphQL mutations above (githubEgress.test.mjs
+// pins it), so the ref updates a push carries are all there is to check.
+export const MAX_PUSH_COMMANDS_BYTES = 256 * 1024;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The ref updates at the start of a git-receive-pack request body (git's pkt-lines: `shallow <oid>` lines, then
+ * `<old> <new> <ref>`, the first followed by NUL and capabilities, then a flush `0000`; the pack comes after).
+ * @param {Buffer} buffer  the start of the body, as much as has come
+ * @returns {{done: false} | {done: true, commands: {old: string, new: string, ref: string}[]}}
+ * @throws {Error}  for anything it cannot read, such as a signed push (`push-cert`), which is refused
+ */
+export function parsePushCommands(buffer) {
+  const commands = [];
+  let at = 0;
+  for (;;) {
+    if (buffer.length - at < 4) return { done: false };
+    const head = buffer.toString('latin1', at, at + 4);
+    if (!/^[0-9a-f]{4}$/i.test(head)) throw new Error('not git pkt-lines');
+    const length = parseInt(head, 16);
+    if (length === 0) return { done: true, commands };
+    if (length < 5 || length > 65520) throw new Error('a pkt-line of a length git does not send in a push');
+    if (buffer.length - at < length) return { done: false };
+    let line = buffer.toString('utf8', at + 4, at + length);
+    at += length;
+    if (line.endsWith('\n')) line = line.slice(0, -1);
+    const nul = line.indexOf('\0');
+    if (nul >= 0) line = line.slice(0, nul);
+    if (line.startsWith('shallow ') && !commands.length) continue;
+    const parts = line.split(' ');
+    if (parts.length < 3) throw new Error('a push command the proxy does not read, a signed push among them');
+    const [old, next, ...ref] = parts;
+    if (!OID.test(old) || !OID.test(next) || old.length !== next.length) throw new Error('a push command with no object ids');
+    commands.push({ old, new: next, ref: ref.join(' ') });
+  }
+}
+
+/**
+ * @param {{old: string, new: string, ref: string}[]} commands  from parsePushCommands
+ * @param {string|null} branch  the session's own branch
+ * @returns {string|null}  why the push is refused, or null when it updates `refs/heads/<branch>` and nothing else
+ */
+export function pushRefusal(commands, branch) {
+  if (!branch) return 'this session has no branch of its own to push to';
+  const own = `refs/heads/${branch}`;
+  for (const command of commands) {
+    if (command.ref !== own) return `a locked session pushes only its own branch (${branch}), not ${command.ref}`;
+    if (/^0+$/.test(command.new)) return `a locked session does not delete its branch (${branch})`;
+  }
+  return null;
+}
+
 /**
  * @param {{host: string, method: string, path: string}} request  path without the query
  * @returns {{kind: 'repo', owner: string, name: string, write: boolean} | {kind: 'open'} | {kind: 'graphql'} |
@@ -60,7 +113,8 @@ export function githubRequestRule({ host, method, path }) {
     const [, owner, name, what] = git;
     const write = what === 'git-receive-pack';
     if (what === 'info/refs' ? !read : m !== 'POST') return deny('not a git call');
-    return { kind: 'repo', owner, name, write };
+    // `push`: the request's body names the refs it updates, which egressProxy.mjs reads and checks (pushRefusal).
+    return { kind: 'repo', owner, name, write, ...(write ? { push: true } : {}) };
   }
   if (host === 'codeload.github.com') {
     const archive = CODELOAD_RE.exec(path);

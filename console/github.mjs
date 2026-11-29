@@ -305,6 +305,22 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       }
       return branches.get(repo);
     },
+    /** @returns {Promise<object>}  what protects the default branch (branchGuard.mjs): its flag, rulesets and classic protection (null where GitHub would not say) */
+    async branchGuard() {
+      const repo = currentRepo();
+      const branch = await this.defaultBranch();
+      const at = encodeURIComponent(branch);
+      const optional = async (path) => {
+        try {
+          return await ghApi([path]);
+        } catch (err) {
+          if (/HTTP (403|404)/.test(`${err?.stderr ?? ''}${err?.message ?? ''}`)) return null;
+          throw err;
+        }
+      };
+      const [info, rules, protection] = await Promise.all([ghApi([`repos/${repo}/branches/${at}`]), optional(`repos/${repo}/rules/branches/${at}`), optional(`repos/${repo}/branches/${at}/protection`)]);
+      return { branch, protected: Boolean(info?.protected), rules: Array.isArray(rules) ? rules : null, protection };
+    },
     /** @returns {Promise<string|null>}  a file on the repo's default branch, null when it has none */
     async defaultBranchFile(filePath) {
       try {

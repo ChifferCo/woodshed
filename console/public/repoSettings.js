@@ -434,6 +434,17 @@ window.Woodshed.settingsPage(/^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+
     }), { id });
   }
 
+  // Whether a session's token could push to the default branch or merge into it (branchGuard.mjs): a word first, then why.
+  const GUARD_WORDS = { protected: 'Protected', weak: 'Not enough', none: 'Unprotected', unverified: 'Not checked' };
+  function branchGroup() {
+    const g = view.branchGuard;
+    if (!g) return null;
+    return group({
+      id: 'branch-protection', label: 'Default branch',
+      note: 'Woodshed cannot stop a session that reaches GitHub itself from pushing to this branch or merging into it: only GitHub\'s own protection can. A locked-down session is held to its own branch by the console.',
+    }, line('Protection against a session', `${GUARD_WORDS[g.status] ?? g.status}: ${g.message}`, null, { id: 'branch-guard', 'data-status': g.status }));
+  }
+
   function githubGroup() {
     const t = view.triggers;
     if (!t) return null;
@@ -575,6 +586,7 @@ window.Woodshed.settingsPage(/^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+
       envGroup(),
       promptGroup(),
       githubGroup(),
+      branchGroup(),
       slackGroup(),
       hostGroups()));
     // A script loaded once listens on the document, or for this: the program's groups were drawn anew, and are in the page.
