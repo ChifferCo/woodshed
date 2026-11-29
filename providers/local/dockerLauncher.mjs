@@ -141,7 +141,8 @@ export function createDockerLauncher({
     // The machine's Docker is root on the machine, from which a session could join any network again and undo its
     // lockdown: a session that may use production (mcpRelay.mjs) never has it. Its own, under Sysbox, runs inside the
     // session's network, so what it starts is locked down with it.
-    const production = env.WOODSHED_PROD_MCP === '1' || env.WOODSHED_TAINTED === '1';
+    // A session whose lockdown is chosen is held to the same: it never has the machine's Docker.
+    const production = env.WOODSHED_PROD_MCP === '1' || env.WOODSHED_TAINTED === '1' || env.WOODSHED_LOCKED === '1' || Boolean(env.WOODSHED_LOCK_AFTER_SETUP);
     if (ownDocker) {
       let answer;
       try {
@@ -252,6 +253,8 @@ export function createDockerLauncher({
 
   return {
     kind: 'docker',
+    // The levels a session can be locked down to by choice (console/lockdown.mjs): its own isolated network and a gateway.
+    lockdownLevels: ['sealed'],
 
     refFor(sessionId) {
       return `woodshed-${sessionId}`;
@@ -274,7 +277,7 @@ export function createDockerLauncher({
       const env = mounts.repos.length ? { ...named, ...bothNames('PROJECT_FILES_DIR', PROJECT_FILES_MOUNT) } : named;
       // A tainted session starts locked down: on its isolated network alone, its destinations its gateway's, and its
       // ports published by the gateway (lockDown says how a running one gets there).
-      const locked = given.WOODSHED_TAINTED === '1';
+      const locked = given.WOODSHED_TAINTED === '1' || given.WOODSHED_LOCKED === '1';
       let lockedStart = null;
       try {
         if (locked) {

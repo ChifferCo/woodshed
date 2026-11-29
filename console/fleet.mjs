@@ -21,7 +21,8 @@ import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
 import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
-import { isLockedDown } from './lockdown.mjs';
+import { isLockedDown, levelOf, rank, tighter } from './lockdown.mjs';
+import { LOCK_MESSAGE } from './lockdownMessages.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
@@ -298,14 +299,15 @@ const MESSAGE_PREVIEW_CHARS = 200;
  *   `projectBlocker(project)`: why no session that gets databases can start on that project, a blocker, or null
  *   (databaseGate.mjs)
  *   `repoTriggers`: each repo's label and its switches for labels and /woodshed comments (repoTriggers.mjs); without
- *   it, every repo has the console's label and both on
+ *   it, every repo has the console's label and both on. `repoLockdown`: the least each repo's sessions are locked down
+ *   to, set by an admin (repoLockdown.mjs); without it every repo is open
  */
 export function createFleet({
   config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null,
-  mcpServers = null, appShares = null, egress = null,
+  mcpServers = null, appShares = null, egress = null, repoLockdown = null,
 }) {
   const { state } = store;
   // Each repo's label and whether its label and /woodshed comments start anything (repoTriggers.mjs).
@@ -365,6 +367,12 @@ export function createFleet({
   const failingProjects = new Map();
   // Lockdowns in flight (taint): a session is treated as locked from the moment its lockdown starts.
   const locking = new Map();
+  // Taints in flight: the session may be reading production data now, which a chosen lockdown under way never means.
+  const tainting = new Set();
+  // How many times a session's lockdown at its start failed; after LOCK_START_TRIES its start is given up.
+  const lockStartTries = new Map();
+  // When each locked session's notice to its statusd was last tried, so the tick tries again until it lands.
+  const lockNoticeTriedAt = new Map();
   // When each tainted session's notice to its statusd was last tried, so the tick tries again until it lands.
   const taintNoticeTriedAt = new Map();
 
@@ -500,7 +508,10 @@ export function createFleet({
     // The network's lockdown (console/lockdown.mjs), which a taint brings but is not the same thing as: the session's
     // entrypoint reads the lockdown for what its network reaches and the taint for what it may keep.
     if (isLockedDown(session)) env.WOODSHED_LOCKED = '1';
-    if (production && egress?.sessionUrl && (session.taintedAt || launcher.guardsEgress)) env.WOODSHED_EGRESS_PROXY = egress.sessionUrl;
+    // A lockdown chosen at New session starts open and is applied once the setup is done, before the agent has its
+    // prompt (lockStartedSessions): the entrypoint holds the prompt until then.
+    if (session.lockAfterSetup && !isLockedDown(session)) env.WOODSHED_LOCK_AFTER_SETUP = session.lockAfterSetup;
+    if (egress?.sessionUrl && ((production && (session.taintedAt || launcher.guardsEgress)) || isLockedDown(session))) env.WOODSHED_EGRESS_PROXY = egress.sessionUrl;
     return env;
   }
 
@@ -523,14 +534,52 @@ export function createFleet({
     lockingListeners.push(fn);
   }
 
+  /** @returns {boolean}  whether the session has seen production data, or its taint is under way (a chosen lockdown is neither) */
+  function isTainting(session) {
+    return Boolean(session?.taintedAt) || tainting.has(session?.id);
+  }
+
+  /** @returns {string[]}  the levels this console's launcher can apply to a session, by choice */
+  function lockdownLevels() {
+    return Array.isArray(launcher.lockdownLevels) ? launcher.lockdownLevels : [];
+  }
+
+  /** @returns {string}  the least a project's sessions are locked down to */
+  function lockdownMinimum(project) {
+    return repoLockdown?.minimumOf(project?.name ?? null) ?? 'open';
+  }
+
+  /**
+   * The level a new session starts to be locked to: the repo's minimum, or a stricter one the person picked, never a
+   * looser one. Refused when this console cannot apply it to that session (the stricter choice: such a session does not
+   * start open instead).
+   * @param {{project: object, wanted?: string|null, agent?: string, kind: string}} args
+   * @returns {string}
+   */
+  function chosenLockdown({ project, wanted = null, agent = 'claude', kind }) {
+    const minimum = lockdownMinimum(project);
+    if (wanted !== null && wanted !== undefined && wanted !== '' && !['open', ...lockdownLevels()].includes(wanted)) {
+      throw shown(`this console cannot lock a session down to ${wanted}`);
+    }
+    if (wanted && rank(wanted) < rank(minimum)) throw shown(`${project.name} requires sessions to be locked down to at least ${minimum}`);
+    const level = tighter(minimum, wanted || 'open');
+    if (level === 'open') return 'open';
+    // A question, a QA run and a review are the console's own and run on their own network rules (unsettled: not covered yet).
+    if (kind === 'ask' || kind === 'qa' || kind === 'review') return 'open';
+    if (!lockdownLevels().includes(level)) throw shown(`${level === minimum && !wanted ? `${project.name} requires` : 'You asked for'} a ${level} lockdown, which this console's sessions (${launcher.kind}) cannot apply yet`);
+    if (agent !== 'claude') throw shown(`a ${level} lockdown is for Claude sessions only so far: ${agents.agent(agent).product} sessions cannot be locked down yet`);
+    return level;
+  }
+
   /**
    * Locks a session's network down, outside its container: what a taint and, later, a chosen lockdown share. It marks
    * nothing: the caller records the result once it is in place, so one that fails leaves the session as it was.
    * @param {object} session  running, with its machine
-   * @param {{why?: string|null}} [opts]
+   * @param {{why?: string|null, already?: boolean}} [opts]  `already`: its network is locked already (a taint on a chosen
+   *   lockdown), so only what the new reason adds is done
    * @returns {Promise<object|null>}  what the launcher changed of the session's endpoint, if anything
    */
-  async function engageLockdown(session, { why = null } = {}) {
+  async function engageLockdown(session, { why = null, already = false } = {}) {
     // The agents its owner started beside its own lose what they were allowed (a Codex one's sign-in and the team's
     // OpenAI key) from the moment the lockdown starts, whether or not it succeeds: statusd stops them at its lockdown.
     if (session.extraAgents?.length) {
@@ -546,6 +595,7 @@ export function createFleet({
         console.warn('fleet: a cut at the lockdown failed', { id: session.id, message: firstLine(err) });
       }
     }
+    if (already) return null;
     // Root on the machine could join the session to any network again: only a session without it is locked down.
     if (session.endpoint.docker === 'host') {
       throw shown('this session holds the machine\'s Docker socket, which could undo a lockdown: start a new My Woodshed session, which production access starts without it');
@@ -562,8 +612,12 @@ export function createFleet({
 
   function taint(session, { why = null } = {}) {
     if (session.taintedAt) return Promise.resolve(session);
-    if (locking.has(session.id)) return locking.get(session.id);
+    // A chosen lockdown under way is waited for, then the taint goes on over it.
+    if (locking.has(session.id) && tainting.has(session.id)) return locking.get(session.id);
+    const underway = locking.get(session.id) ?? null;
+    tainting.add(session.id);
     const run = (async () => {
+      if (underway) await underway.catch(() => {});
       // A hand-off reads the conversation into a session that outlives this one (handoff.mjs): never both at once.
       if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
       if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
@@ -573,18 +627,87 @@ export function createFleet({
         throw shown('this session started before it could use production, so it holds its owner\'s databases: start a new My Woodshed session, which starts ready for it');
       }
       // The network's lockdown first, then the taint is recorded with it: a lockdown that fails leaves the session as it was.
-      const endpoint = await engageLockdown(session, { why });
-      const lockedAt = nowIso();
-      // A taint is always sealed (console/lockdown.mjs).
-      update(session, { lockedAt, lockLevel: 'sealed', lockedWhy: why, taintedAt: lockedAt, taintedWhy: why, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
+      // Already locked by choice: the launcher has nothing more to do, but what the taint ends (open streams, other agents) is.
+      const endpoint = await engageLockdown(session, { why, already: isLockedDown(session) });
+      const at = nowIso();
+      // A taint is always sealed (console/lockdown.mjs); one that came after a chosen lockdown keeps when that began.
+      update(session, { lockedAt: session.lockedAt ?? at, lockLevel: 'sealed', lockedWhy: session.lockedWhy ?? why, taintedAt: at, taintedWhy: why, lockAfterSetup: null, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
       console.log('fleet: session tainted', { id: session.id, owner: session.owner ?? null, taintedAt: session.taintedAt, launcher: launcher.kind, why });
       // Nobody outside the session's people sees its app from now on.
       appShares?.clearSession(session.id);
       tellTainted(session).catch(() => {});
       return session;
-    })().finally(() => locking.delete(session.id));
+    })().finally(() => { if (locking.get(session.id) === run) locking.delete(session.id); tainting.delete(session.id); });
     locking.set(session.id, run);
     return run;
+  }
+
+  /**
+   * Locks a session's network down by choice, at the level asked or tighter, and never looser. Not a taint: nothing of
+   * production data's rules follows. Called for a running session (the Lock down action) and for one that asked for
+   * it at New session, once its setup is done (lockStartedSessions). Called again while a lockdown is under way, it
+   * waits for that one.
+   * @param {object} session
+   * @param {{level?: string, why?: string|null, by?: string|null}} [opts]
+   * @returns {Promise<object>}  the session, locked
+   */
+  function lockDown(session, { level = 'sealed', why = null, by = null } = {}) {
+    if (!lockdownLevels().includes(level)) return Promise.reject(shown(`this console cannot lock a session down to ${level}`));
+    if (session.taintedAt || rank(levelOf(session)) >= rank(level)) return Promise.resolve(session);
+    if (locking.has(session.id)) return locking.get(session.id);
+    const run = (async () => {
+      if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
+      if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
+      if (agents.agentOfSession(session) !== 'claude') throw shown(`${agents.agent(agents.agentOfSession(session)).product} sessions cannot be locked down yet`);
+      const endpoint = await engageLockdown(session, { why });
+      update(session, { lockedAt: nowIso(), lockLevel: level, lockedWhy: why, lockedBy: by, lockAfterSetup: null, lockNoticedAt: null, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
+      console.log('fleet: session locked down', { id: session.id, owner: session.owner ?? null, level, by, why, launcher: launcher.kind });
+      tellLocked(session).catch(() => {});
+      return session;
+    })().finally(() => { if (locking.get(session.id) === run) locking.delete(session.id); });
+    locking.set(session.id, run);
+    return run;
+  }
+
+  // Its statusd is told so claude reopens on the console's proxy with the lockdown's rules, as for a taint (tellTainted).
+  // Tried again on each tick until it lands. A taint's own notice covers it: it does the same and more.
+  async function tellLocked(session) {
+    if (!isLockedDown(session) || session.taintedAt || session.lockNoticedAt || session.status !== 'running' || !session.endpoint) return;
+    if (now() - (lockNoticeTriedAt.get(session.id) ?? -Infinity) < 20_000) return;
+    lockNoticeTriedAt.set(session.id, now());
+    try {
+      const ca = egress?.caPem ? await egress.caPem() : null;
+      await statusd(session, 'POST', '/lockdown', { body: { proxy: egress?.sessionUrl ?? null, ca, message: LOCK_MESSAGE }, timeoutMs: 15_000 });
+    } catch (err) {
+      console.warn('fleet: the locked session was not told yet', { id: session.id, message: firstLine(err) });
+      return;
+    }
+    lockNoticeTriedAt.delete(session.id);
+    update(session, { lockNoticedAt: nowIso() });
+    console.log('fleet: locked session told', { id: session.id, level: levelOf(session) });
+  }
+
+  // A session that asked for a lockdown at New session (or whose repo requires one) starts open with the prompt held
+  // back, and is locked once its setup is done: it is running, so its checkout is cloned and its installs ran
+  // (session/entrypoint.sh). One that cannot be locked is stopped, never left open with a task.
+  const LOCK_START_TRIES = 3;
+  async function lockStartedSessions() {
+    for (const session of [...state.sessions]) {
+      if (!session.lockAfterSetup || isLockedDown(session) || session.status !== 'running' || !session.endpoint || locking.has(session.id)) continue;
+      try {
+        await lockDown(session, { level: session.lockAfterSetup, why: 'chosen at New session', by: session.owner ?? session.startedBy ?? null });
+        lockStartTries.delete(session.id);
+      } catch (err) {
+        const tries = (lockStartTries.get(session.id) ?? 0) + 1;
+        lockStartTries.set(session.id, tries);
+        console.warn('fleet: lockdown at the start failed', { id: session.id, tries, message: firstLine(err) });
+        if (tries >= LOCK_START_TRIES) {
+          lockStartTries.delete(session.id);
+          update(session, { error: `it could not be locked down: ${firstLine(err)}` });
+          await stop(session, 'could not be locked down', {});
+        }
+      }
+    }
   }
 
   // The session's statusd is told, so claude reopens on the console's Anthropic proxy with the lockdown's rules and the
@@ -833,7 +956,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false,
+    herdrParent = false, startedFrom = null, startedApart = false, lockdown = null,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -851,6 +974,8 @@ export function createFleet({
       console.warn('fleet: session refused, its project is not ready', { kind, number, trigger, why, ...projectField(project) });
       throw shown(`Not started: ${why}`);
     }
+    // The repo's minimum lockdown, or a stricter one the person picked (never looser), applied once its setup is done.
+    const lockAfterSetup = chosenLockdown({ project, wanted: lockdown, agent: agents.agentOfSession({ options }), kind: qa ? 'qa' : review ? 'review' : kind });
     const id = newId();
     const attached = attach ? await attach(id) : 0;
     const defaultBranch = kind === 'issue' ? `woodshed/${number}-${id}` : kind === 'task' ? `woodshed/${owner}-${id}` : null;
@@ -865,6 +990,7 @@ export function createFleet({
       token: newSessionToken(), terminalToken: newSessionToken(), ref: null, endpoint: null, pendingMessages: [],
       ...(attached ? { attachments: attached } : {}),
       ...(reviewOnly ? { reviewOnly: true } : {}),
+      ...(lockAfterSetup !== 'open' ? { lockAfterSetup } : {}),
       ...(owner && herdrParent ? { herdrParent: true } : {}),
       // The session of the same person's that started this one (sessionStarts.mjs), for the pages to link both ways.
       // `startedApart`: started on its own (woodshed-session new --separate), not as a piece of the starting session's
@@ -1518,6 +1644,8 @@ export function createFleet({
       await safely('ended pull request runs', () => pruneEndedRuns());
       for (const session of [...state.sessions]) await safely('tainted session removal', () => removeTainted(session));
       for (const session of [...state.sessions]) await safely('taint notice', () => tellTainted(session));
+      for (const session of [...state.sessions]) await safely('lock notice', () => tellLocked(session));
+      await safely('lockdown at the start', () => lockStartedSessions());
       await safely('tainted homes', () => retryTaintedHomes());
       await safely('launcher forgets', () => retryForgets());
       await sweepDatabases();
@@ -2225,7 +2353,7 @@ export function createFleet({
    * @param {{owner: string, prompt: string, name?: string, workOn?: string, model?: string, effort?: string,
    *          permissionMode?: string, background?: boolean}} args  `workOn` is the form's optional issue, pull request or branch
    */
-  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, ...picked }) {
+  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, lockdown = null, ...picked }) {
     refuseWithoutRepo(project, { kind: 'task', trigger: 'my-woodshed' });
     const on = parseWorkOn(workOn, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
     const reviewOnly = !String(prompt ?? '').trim() && on.kind !== 'task';
@@ -2248,7 +2376,7 @@ export function createFleet({
     } : null;
     const session = await createSession({
       ...target, title: given || titleFrom(text), startedBy: owner, owner, trigger: 'my-woodshed', prompt: text, options, attach, background, reviewOnly, project,
-      herdrParent, startedFrom, startedApart,
+      herdrParent, startedFrom, startedApart, lockdown,
     });
     if (naming) renameWhenNamed(session, naming);
     return session;
@@ -2394,6 +2522,7 @@ export function createFleet({
       announcedPrUrl: null,
       // A tainted session starts locked down, its entrypoint told so (WOODSHED_TAINTED): its statusd needs no notice.
       ...(session.taintedAt ? { taintNoticedAt: nowIso() } : {}),
+      ...(isLockedDown(session) && !session.taintedAt ? { lockNoticedAt: nowIso() } : {}),
     });
     // Or, when its stop was not read yet, the watch starts a new run for this one.
     announcer.renew(session.id);
@@ -3601,7 +3730,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, createSession, lockDown, refuseUnlessTheirs: refuseUnlessLimitsAreTheirs, isTainting, lockdownLevels, lockdownMinimum, chosenLockdown, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

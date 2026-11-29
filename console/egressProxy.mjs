@@ -179,15 +179,16 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     const refuse = (why) => {
       req.resume();
       noteRefusal(session, host, why);
-      refuseHttp(res, 403, `refused by this session's lockdown: ${why}. This session has seen production data, so it reaches only its organization's private repos on GitHub.`);
+      refuseHttp(res, 403, `refused by this session's lockdown: ${why}. ${session.taintedAt ? 'This session has seen production data, so it' : 'This session\'s network is locked down, so it'} reaches only its organization's private repos on GitHub${session.taintedAt ? '' : ' and its own project\'s repo'}.`);
     };
     if (rule.kind === 'deny') return refuse(rule.why);
     const org = orgOf(session);
     if (rule.kind === 'repo') {
       // Its own project's repo it may always read, public or not: fetching code anyone can read takes nothing out, and a
-      // resumed session needs its branch. Writes to it are checked as any repo's.
+      // resumed session needs its branch. A session locked down by choice may push to it too, public or not; one that has
+      // seen production data may not: its writes are checked as any repo's.
       const own = String(repoOf(session) ?? '').toLowerCase();
-      if (!rule.write && own && own === `${rule.owner}/${rule.name}`.toLowerCase()) return send(req, res, host);
+      if ((!rule.write || !session.taintedAt) && own && own === `${rule.owner}/${rule.name}`.toLowerCase()) return send(req, res, host);
       let seen;
       try {
         seen = await visibilityOf(rule.owner, rule.name, session);
@@ -223,7 +224,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
       } catch (err) {
         return refuse(`could not check what the mutation acts on (${String(err?.message ?? err).split('\n')[0]})`);
       }
-      const refusal = nodesRefusal(answer, graphql.ids.length, org);
+      const refusal = nodesRefusal(answer, graphql.ids.length, org, session.taintedAt ? null : repoOf(session));
       if (refusal) return refuse(refusal);
     }
     return send(req, res, host, body);
@@ -302,7 +303,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     if (isLocked(session)) {
       req.resume();
       noteRefusal(session, target.hostname, 'plain HTTP');
-      return refuseHttp(res, 403, `refused by this session's lockdown: ${target.hostname} is not reachable from a session that has seen production data`);
+      return refuseHttp(res, 403, `refused by this session's lockdown: ${target.hostname} is not reachable from ${session.taintedAt ? 'a session that has seen production data' : 'a session whose network is locked down'}`);
     }
     if (target.protocol !== 'http:') {
       req.resume();
@@ -365,7 +366,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     }
     if (!GITHUB_HOSTS.has(target.host) || target.port !== 443) {
       noteRefusal(session, target.host, 'not GitHub');
-      return fail(403, 'Forbidden', '', `Woodshed: refused by this session's lockdown: ${target.host} is not reachable from a session that has seen production data (only the console, its own databases and its organization's private GitHub repos are).\n`);
+      return fail(403, 'Forbidden', '', `Woodshed: refused by this session's lockdown: ${target.host} is not reachable from ${session.taintedAt ? 'a session that has seen production data' : 'a session whose network is locked down'} (only the console, its own databases and its organization's private GitHub repos are${session.taintedAt ? '' : ', and its own project\'s repo'}).\n`);
     }
     contextFor(target.host).then((secureContext) => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');

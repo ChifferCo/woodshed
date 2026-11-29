@@ -326,6 +326,50 @@
   }
 
   /**
+   * The mark of a session whose network is locked down by choice (console/lockdown.mjs), not by production data: after a
+   * taint it is the production tag that shows. Once its lockdown is to come, it says so.
+   * @param {object} s
+   * @param {{long?: boolean}} [o]
+   * @returns {HTMLElement|null}
+   */
+  function lockTag(s, { long = false } = {}) {
+    if (s.taintedAt) return null;
+    if (s.lockedAt) {
+      const level = s.lockLevel === 'sealed' ? 'Sealed' : (s.lockLevel ?? 'Locked');
+      return h('span', { class: 'otag', title: `Network locked down (${level.toLowerCase()}) since ${new Date(s.lockedAt).toLocaleString()}, for good. It reaches only what that level allows.` }, long ? `Locked down: ${level.toLowerCase()}` : 'Locked down');
+    }
+    if (s.lockAfterSetup && ['queued', 'starting', 'running'].includes(s.status)) {
+      return h('span', { class: 'otag', title: 'Its network is locked down once its setup is done, before the agent reads its prompt.' }, 'Locking down…');
+    }
+    return null;
+  }
+
+  /** @returns {boolean}  whether to offer Lock down: the viewer's call, a running Claude session not locked yet, on a console that can */
+  function canLockDown(s, data) {
+    if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockedAt || s.lockAfterSetup || !ownsLimits(s, data)) return false;
+    if (agentOf(s) !== 'claude') return false;
+    const levels = data.projects?.find((p) => p.name === s.project)?.lockdown?.levels ?? [];
+    return levels.includes('sealed');
+  }
+
+  /** Lock down: sealed, for good, after a typed confirmation (levels only ever tighten). */
+  function lockDownSession(s, { onDone = () => {} } = {}) {
+    confirmChange({
+      title: 'Lock this session\'s network down?',
+      before: 'open: it reaches the network as any session does',
+      after: 'sealed: only the console, GitHub (its own repo, and the organization\'s private repos) and its own databases',
+      effect: 'This cannot be undone. Package registries, other websites and other MCP servers are refused outside the container, and claude reopens on the same conversation. It does not make this session a production one: its databases and Claude home stay as they are.',
+      word: 'lock down',
+      goLabel: 'Lock down',
+      run: async () => {
+        await postJson(`/api/sessions/${s.id}/lockdown`, { level: 'sealed' });
+        notify('Locked down');
+        onDone();
+      },
+    });
+  }
+
+  /**
    * Why sessions cannot start on a repo, and how to fix it (`projectBlockers` in /api/my, databaseGate.mjs). An admin
    * gets the fix's numbered steps with their links; anyone else who to ask, and a message to send them with Copy.
    * @param {{repo: string, reason: string, fix?: {text: string, href?: string, label?: string}[], ask?: {who: string[], text?: string}}} blocker
@@ -2201,7 +2245,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, lockTag, canLockDown, lockDownSession, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

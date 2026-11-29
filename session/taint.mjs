@@ -2,7 +2,9 @@
 // reaches only the console, which this cannot change. What this does is make the session work within it: every tool
 // goes through the console's egress proxy (git, gh, curl, Node), trusting the proxy's own authority for GitHub, claude
 // reopens on the console's Anthropic proxy with web search and fetch off, and the woodshed-prod MCP server is on.
+// A lockdown chosen at New session or by Lock down does the same without the taint (console/lockdown.mjs).
 //
+//   node taint.mjs lockdown <egress.json>  a locked session's start, not tainted: the same, without the taint marker
 //   node taint.mjs apply <egress.json>   a tainted session's start (session/entrypoint.sh): writes the marker, the
 //                                        egress variables and the CA bundle from the session API's /egress answer
 //   node taint.mjs proxy <proxy URL>     a guarded session's start (AWS): its egress variables, no CA, no marker
@@ -23,6 +25,8 @@ import { isMain } from '../shared/isMain.mjs';
 // (TAINT_MARKER: what it may keep). A taint writes both; today nothing else locks a session.
 export const LOCK_MARKER = '/tmp/woodshed-locked';
 export const TAINT_MARKER = '/tmp/woodshed-tainted';
+// Written once a chosen lockdown's setup is all in place (statusd's POST /lockdown), as TAINT_SET_UP is for a taint.
+export const LOCK_SET_UP = '/tmp/woodshed-lock-set-up';
 // Written once the session's side of the taint is all in place (statusd's POST /taint): the marker alone says only that
 // it began, so a notice after a setup that failed partway finishes it rather than answering that it was done.
 export const TAINT_SET_UP = '/tmp/woodshed-taint-set-up';
@@ -47,6 +51,16 @@ export function isLocked(marker = LOCK_MARKER, taintMarker = TAINT_MARKER) {
 /** @returns {boolean}  whether the session's side of its taint was all set up */
 export function isTaintSetUp(file = TAINT_SET_UP) {
   return existsSync(file);
+}
+
+/** @returns {boolean}  whether the session's side of its chosen lockdown was all set up */
+export function isLockSetUp(file = LOCK_SET_UP) {
+  return existsSync(file);
+}
+
+/** Says the session's side of its chosen lockdown is all in place. */
+export async function markLockSetUp(file = LOCK_SET_UP) {
+  await fs.writeFile(file, `${JSON.stringify({ at: new Date().toISOString() })}\n`);
 }
 
 /** Says the session's side of its taint is all in place. */
@@ -249,6 +263,12 @@ if (isMain(import.meta.url)) {
     // A resumed tainted session's start sets the rest up itself, before claude opens: statusd has nothing to finish.
     await markTaintSetUp();
     console.log(`egress: ${egress ? 'through the console' : 'none'}`);
+  } else if (what === 'lockdown') {
+    // A resumed session whose network was locked down by choice, not by production data: no taint marker.
+    const answer = JSON.parse(await fs.readFile(arg, 'utf8'));
+    const { egress } = await applyLockdown({ proxy: answer.proxy, ca: answer.ca, token, env: process.env, repoDir });
+    await markLockSetUp();
+    console.log(`egress: ${egress ? 'through the console' : 'none'}`);
   } else if (what === 'proxy') {
     await fs.writeFile(EGRESS_ENV_FILE, egressEnvText({ proxy: arg, token, env: process.env }), { mode: 0o600 });
     console.log('egress: through the console');
@@ -256,7 +276,7 @@ if (isMain(import.meta.url)) {
     const { servers, production } = await writeMcpConfig({ env: process.env, repoDir, tainted: isLocked() || process.env.WOODSHED_LOCKED === '1' || process.env.WOODSHED_TAINTED === '1' });
     console.log(JSON.stringify({ servers, production }));
   } else {
-    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config');
+    console.error('usage: taint.mjs apply <egress.json> | lockdown <egress.json> | proxy <url> | mcp-config');
     process.exit(2);
   }
 }

@@ -1347,6 +1347,35 @@ test('a Chat message sent while the lockdown restarts claude is refused as busy,
   assert.match(await fs.readFile(path.join(taintDir, 'tainted'), 'utf8'), /"at"/, 'the taint\'s files in the test\'s folder');
 });
 
+test('POST /lockdown locks the session without tainting it, and gives claude the prompt it was held back from after the lockdown\'s message', { skip: spawnSync('tmux', ['-V']).status !== 0 && 'no tmux here' }, async (t) => {
+  const taintDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-lock-'));
+  t.after(() => fs.rm(taintDir, { recursive: true, force: true }));
+  const launcher = path.join(taintDir, 'claude-launch');
+  const flags = path.join(taintDir, 'flags');
+  const reopened = path.join(taintDir, 'reopened');
+  const { call, tmux, program, script, setState } = await promptPane(t, 'done', {
+    asClaude: true, inShell: true, env: { WOODSHED_TAINT_DIR: taintDir, WOODSHED_CLAUDE_BIN: launcher, WOODSHED_CLAUDE_FLAGS_FILE: flags },
+  });
+  await fs.writeFile(launcher, `#!/bin/sh\nprintf '%s' "$*" > ${reopened}\nexec ${program} ${script}\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(taintDir, 'rules.md'), 'Woodshed rules\n');
+  await fs.writeFile(path.join(taintDir, 'held-prompt.md'), 'Fix the login bug\n');
+  await setState('done');
+
+  assert.deepEqual((await call('POST', '/lockdown', 'sess', JSON.stringify({ message: 'LOCKED NOW' }))).body, { locked: true, egress: false });
+  for (let i = 0; i < 100 && !(await fs.readFile(reopened, 'utf8').catch(() => '')); i++) await new Promise((r) => setTimeout(r, 100));
+  const typed = await fs.readFile(reopened, 'utf8');
+  assert.match(typed, /LOCKED NOW/);
+  assert.match(typed, /Fix the login bug/, 'the held prompt is the first thing claude reads after the notice');
+  assert.ok(typed.indexOf('LOCKED NOW') < typed.indexOf('Fix the login bug'));
+  assert.match(typed, /--strict-mcp-config/);
+  assert.ok((await fs.stat(path.join(taintDir, 'locked'))).isFile(), 'the lock marker');
+  assert.equal(await fs.stat(path.join(taintDir, 'tainted')).catch(() => null), null, 'no taint marker: a lockdown is not a taint');
+  assert.match(await fs.readFile(path.join(taintDir, 'rules.md'), 'utf8'), /This session's network is locked down/);
+  assert.equal(await fs.stat(path.join(taintDir, 'held-prompt.md')).catch(() => null), null, 'the prompt is given once');
+  assert.deepEqual((await call('POST', '/lockdown', 'sess', '{}')).body, { already: true });
+  assert.ok(await tmux('display', '-p', '-t', 'claude', '#{pane_current_command}'));
+});
+
 // A stand-in hc for a session whose claude runs in Herdr: its terminal `claude` is the test's own tmux pane of that name,
 // so the stand-in claude and the waits are the tmux test's. It answers what statusd's Herdr adapter calls (agentPane.mjs,
 // hcPane): get, read, keys and send, each with its options before `--`, and records every call.

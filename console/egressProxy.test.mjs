@@ -55,10 +55,12 @@ async function setup(t, { passThrough = () => true, names = {}, connect: connect
   const sessions = [
     { id: 'aaaa1111', token: 'tok-tainted', status: 'running', taintedAt: '2026-11-19T10:00:00Z' },
     { id: 'bbbb2222', token: 'tok-guarded', status: 'running' },
+    // Locked down by choice: not a taint (console/lockdown.mjs).
+    { id: 'cccc3333', token: 'tok-locked', status: 'running', lockedAt: '2026-11-19T10:00:00Z', lockLevel: 'sealed' },
   ];
   const lookup = (host, opts, cb) => (opts?.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4));
   const proxy = createEgressProxy({
-    sessions: () => sessions, isLocked: (s) => Boolean(s.taintedAt), orgOf: () => 'acme', repoOf, certs,
+    sessions: () => sessions, isLocked: (s) => Boolean(s.taintedAt || s.lockedAt), orgOf: () => 'acme', repoOf, certs,
     visibility: async (owner, name) => (name === 'site' || owner === 'octocat' ? 'public' : 'unknown'),
     upstream: { ca: github.ca, port: github.port, lookup, ...(connectTo && { connect: connectTo }) },
     passThrough,
@@ -215,4 +217,30 @@ test('a tainted session\'s GraphQL mutation goes on only once GitHub says it act
   assert.equal(github.seen.length, 3, 'the check went, the mutation did not');
   const query = await viaProxy({ port, ca, host: 'api.github.com', method: 'POST', path: '/graphql', body: JSON.stringify({ query: '{ viewer { login } }' }) });
   assert.equal(query.status, 200);
+});
+
+test('a session locked down by choice pushes to its own project\'s repo even when public, and reaches no other public repo', async (t) => {
+  const { port, ca, github } = await setup(t, { repoOf: () => 'acme/site' });
+  const as = (extra) => ({ port, ca, token: 'tok-locked', ...extra });
+  assert.equal((await viaProxy(as({ host: 'github.com', path: '/acme/site.git/info/refs?service=git-upload-pack' }))).status, 200);
+  const push = await viaProxy(as({ host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: 'PACK' }));
+  assert.equal(push.status, 200, 'a push to its own public repo, which a taint refuses');
+  assert.equal((await viaProxy(as({ host: 'api.github.com', method: 'POST', path: '/repos/acme/site/pulls', body: '{}' }))).status, 200, 'its pull request');
+  const other = await viaProxy(as({ host: 'github.com', path: '/octocat/Hello-World.git/info/refs?service=git-upload-pack' }));
+  assert.equal(other.status, 403, 'another public repo stays refused');
+  assert.match(other.body, /locked down/);
+  assert.doesNotMatch(other.body, /production/, 'it has seen none');
+  assert.equal((await viaProxy(as({ host: 'github.com', method: 'POST', path: '/octocat/Hello-World.git/git-receive-pack', body: 'PACK' }))).status, 403);
+  const mutation = JSON.stringify({
+    query: 'mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { url } } }',
+    variables: { input: { repositoryId: 'R_public', baseRefName: 'main', headRefName: 'fix', title: 'Fix' } },
+  });
+  assert.equal((await viaProxy(as({ host: 'api.github.com', method: 'POST', path: '/graphql', body: mutation }))).status, 200, 'gh pr create on its own public repo');
+  // The same push from a tainted session is refused (the test above): the lockdown never loosens the taint's.
+  assert.equal((await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: 'PACK' })).status, 403);
+  assert.ok(github.seen.length >= 4);
+  // Not GitHub: refused, and said as a lockdown's, not a taint's.
+  const web = await connect(port, 'example.com:443', 'tok-locked');
+  assert.equal(web.status, 403);
+  assert.match(web.body, /network is locked down/);
 });

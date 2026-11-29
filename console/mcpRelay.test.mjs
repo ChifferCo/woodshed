@@ -70,8 +70,12 @@ test('an ordinary server goes to whom it names, a shared session only when it sa
 
 test('checkServer keeps what a server may be, and refuses the rest', () => {
   assert.deepEqual(checkServer({ name: 'Sentry', url: 'https://mcp.sentry.test/mcp/', auth: 'header' }), {
-    name: 'sentry', url: 'https://mcp.sentry.test/mcp', production: false, shared: false, people: '*', repos: '*', auth: 'header', audience: null, header: 'authorization',
+    name: 'sentry', url: 'https://mcp.sentry.test/mcp', production: false, shared: false, people: '*', repos: '*', auth: 'header', audience: null, header: 'authorization', allowedAt: null,
   });
+  assert.equal(checkServer({ name: 'docs', url: 'https://docs.test', allowedAt: 'sealed' }).allowedAt, 'sealed');
+  assert.equal(checkServer({ name: 'docs', url: 'https://docs.test', allowedAt: 'open' }).allowedAt, null, 'open is the same as none');
+  assert.throws(() => checkServer({ name: 'docs', url: 'https://docs.test', allowedAt: 'tight' }), /allowedAt must be one of/);
+  assert.throws(() => checkServer({ name: 'orders', url: 'https://orders.test', production: true, allowedAt: 'sealed' }), /production server/);
   const prod = checkServer({ name: 'orders', url: 'https://orders.test', production: true, shared: true, people: 'joel', repos: ['o/r'] });
   assert.equal(prod.shared, false, 'a production server is never a shared session\'s');
   assert.equal(prod.auth, 'oidc');

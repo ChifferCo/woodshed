@@ -188,9 +188,16 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
     if (!allowed.ok) {
       return refuse(403, allowed.why, { message: 'mcpRelay: refused', fields: { sessionId: session.id, server: server.name, production: server.production, owner: session.owner ?? null, why: allowed.why } });
     }
-    // An ordinary server while the session's lockdown is under way: it is as good as tainted.
-    if (!server.production && fleet.isLocked?.(session)) {
-      return refuse(403, 'this session is being locked down for production data, so only its production servers are open to it',
+    // An ordinary server once the session's lockdown is on or under way: a taint is for production servers alone, and one
+    // locked down by choice has the servers its admin let through at its level (serverEligibility), or at every level.
+    const blockedByLockdown = () => {
+      if (server.production) return false;
+      if (session.taintedAt || fleet.isTainting?.(session)) return true;
+      if (!isLockedDown(session) && !fleet.isLocked?.(session)) return false;
+      return !(isLockedDown(session) || server.allowedAt === 'sealed') || !serverEligibility(server, session, repoOf(session)).ok;
+    };
+    if (blockedByLockdown()) {
+      return refuse(403, 'this session\'s network is locked down, or being locked down, and this server is not let through at that level',
         { message: 'mcpRelay: refused', fields: { sessionId: session.id, server: server.name, production: false, owner: session.owner ?? null, why: 'locking down' } });
     }
     // A production server's taint comes first, whatever the call: the body is not read until the session is locked down.
@@ -218,13 +225,13 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
       console.log('mcpRelay: first call relayed', { sessionId: session.id, server: server.name, production: server.production, owner: session.owner ?? null, repo: repoOf(session), taintedAt: session.taintedAt ?? null });
     }
     // A lockdown that started while the auth was made: the call does not go.
-    if (!server.production && (isLockedDown(session) || fleet.isLocked?.(session))) {
-      return refuse(403, 'this session is being locked down for production data, so only its production servers are open to it');
+    if (blockedByLockdown()) {
+      return refuse(403, 'this session\'s network is locked down, or being locked down, and this server is not let through at that level');
     }
     // The server changed while the auth was made (made production, moved, its auth changed): the call was decided on a
     // record that is no longer it, and does not go. The next one is decided on the new record.
     const latest = servers.get(server.name);
-    const fields = (s) => s && JSON.stringify([s.url, s.production, s.shared, s.people, s.repos, s.auth, s.audience, s.header, s.headerSavedAt ?? null]);
+    const fields = (s) => s && JSON.stringify([s.url, s.production, s.shared, s.people, s.repos, s.auth, s.audience, s.header, s.headerSavedAt ?? null, s.allowedAt ?? null]);
     if (fields(latest) !== fields(server)) {
       return refuse(409, `${server.name} changed while this call was made: try it again`,
         { message: 'mcpRelay: refused, the server changed during the call', fields: { sessionId: session.id, server: server.name } });

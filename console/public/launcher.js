@@ -489,6 +489,8 @@
       el,
       /** @returns {string}  the picked project, empty with one project: the server starts on the default */
       value: () => ((view?.projects.length ?? 0) < 2 ? '' : picker.value),
+      /** @returns {{minimum: string, levels: string[]}|null}  the lockdowns the picked project's sessions may start with */
+      lockdown: () => view?.projects.find((p) => p.name === (picker.value || view.defaultProject))?.lockdown ?? null,
       /** @returns {string}  the picked project's repo, the only one's with one project */
       repo: () => view?.projects.find((p) => p.name === picker.value)?.repo ?? '',
       /** @returns {object|null}  why the picked project cannot start sessions, or null */
@@ -828,8 +830,27 @@
     modelText.addEventListener('input', showPicked);
     showAgent();
     showOtherCards();
+    // The network the session may reach (console/lockdown.mjs): open as any session, or sealed once its setup is done, for
+    // good. Offered only where this console can lock a session down and the agent can be (Claude so far); a repo's admin
+    // may require the least, so a looser one is not offered. Never in the project file: an agent can edit that.
+    const lockdownSelect = select('l-lockdown', [['open', 'Open', 'The network as any session has it'],
+      ['sealed', 'Sealed', 'Only the console, GitHub and its own databases, once its setup is done; for good']]);
+    const lockdownNote = h('p', { class: 'sub', role: 'status' });
+    const lockdownField = h('div', { class: 'lfield', hidden: true }, field('l-lockdown', 'Network', lockdownSelect), lockdownNote);
+    function showLockdown() {
+      const offered = projects.lockdown();
+      const levels = offered?.levels ?? ['open'];
+      const can = levels.includes('sealed') && agent.value === 'claude';
+      lockdownField.hidden = !can;
+      const must = offered?.minimum ?? 'open';
+      for (const option of lockdownSelect.options) option.disabled = option.value === 'open' && must !== 'open';
+      if (can && must !== 'open' && lockdownSelect.value === 'open') lockdownSelect.value = must;
+      lockdownNote.textContent = must !== 'open' ? `This repo\u2019s admin requires at least ${must}. It can be made stricter, never looser.`
+        : lockdownSelect.value === 'sealed' ? 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.' : '';
+    }
+    lockdownSelect.addEventListener('change', showLockdown);
     const options = h('div', { class: 'lsettings', role: 'group', 'aria-label': 'The agent\u2019s model, effort and permissions' }, settingsHead,
-      h('div', { class: 'lgrid3' }, field('l-model', 'Model', h('div', { class: 'lmodel' }, model, modelText)), effortField, field('l-mode', 'Permissions', mode)), catalogNote);
+      h('div', { class: 'lgrid3' }, field('l-model', 'Model', h('div', { class: 'lmodel' }, model, modelText)), effortField, field('l-mode', 'Permissions', mode)), catalogNote, lockdownField);
     // Where a blocked repo's fix card goes, in place of the rest of the form: the picker above stays.
     const blockedSlot = h('div', { class: 'launch-setup', hidden: true });
     const body = h('div', { class: 'launch-body' },
@@ -887,6 +908,8 @@
         const session = await W.postJson('/api/my/sessions', {
           prompt: prompt.value, workOn: workOn.value, agent: agent.value, model: modelValue(), effort: effortField.hidden ? '' : effort.value, permissionMode: mode.value,
           ...(projects.value() ? { project: projects.value() } : {}),
+          // Only what the form offers: a hidden field sends none, and the console applies the repo's minimum.
+          ...(lockdownField.hidden ? {} : { lockdown: lockdownSelect.value }),
           attachments: attachments.ids(),
         });
         // The page stays: the form is emptied for the next one, whose files those were not.
@@ -905,6 +928,7 @@
 
     function update(next) {
       me = next;
+      showLockdown();
       showDefaults(me?.agentDefaults);
       // Only the agents set up to run are offered (`agents` in /api/my): a Claude token, a Codex sign-in or the team's
       // OpenAI key, or the person's own sign-in for the others. A console from before `agents` offers Claude and Codex,

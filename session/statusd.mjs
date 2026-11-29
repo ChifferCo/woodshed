@@ -15,6 +15,8 @@
 //   POST /checkpoint  commit whatever is uncommitted and push the branch, after saving the Claude home
 //                     (~/.claude and ~/.claude.json) to the console, for the session's next run, and before it the
 //                     conversation as the Chat tab draws it, for its Chat while it is stopped (saveConversation)
+//   POST /lockdown    {"proxy", "ca", "message"}: the console locked this session's network down by choice, not for
+//                     production data (console/fleet.mjs, lockDown): the same as /taint, without the taint
 //   POST /taint       {"proxy", "ca", "message"}: the console locked this session down (console/mcpRelay.mjs). Every tool
 //                     is pointed at the console's egress proxy, the settings sync stops, the rules gain tainted.md, and
 //                     claude reopens its conversation on the console's Anthropic proxy once its turn ends, with
@@ -86,7 +88,7 @@ import { readDisk, readUsage, usageBetween } from './usage.mjs';
 import { readPlanUsage } from './planUsage.mjs';
 import { readCodexPlanUsage } from './codexPlanUsage.mjs';
 import { readGrokPlanUsage } from './grokPlanUsage.mjs';
-import { TAINTED_CLAUDE_FLAGS, applyTaint, isLocked, isTaintSetUp, isTainted, markTaintSetUp } from './taint.mjs';
+import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLockSetUp, isLocked, isTaintSetUp, isTainted, markLockSetUp, markTaintSetUp } from './taint.mjs';
 import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
@@ -1836,10 +1838,12 @@ async function checkpointNow() {
 const TAINT_DIR = process.env.WOODSHED_TAINT_DIR || null;
 const inTaintDir = (name) => path.join(TAINT_DIR, name);
 const TAINT_FILES = TAINT_DIR
-  ? { marker: inTaintDir('tainted'), lock: inTaintDir('locked'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json') }
+  ? { marker: inTaintDir('tainted'), lock: inTaintDir('locked'), lockSetUp: inTaintDir('lock-set-up'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json') }
   : {};
 const RULES_FILE = TAINT_DIR ? inTaintDir('rules.md') : '/tmp/woodshed-rules.md';
 const TAINT_MESSAGE_FILE = TAINT_DIR ? inTaintDir('message.md') : '/tmp/woodshed-taint-message.md';
+// The prompt a session with a lockdown to come was started without (session/entrypoint.sh, lockPending).
+const HELD_PROMPT_FILE = TAINT_DIR ? inTaintDir('held-prompt.md') : '/tmp/woodshed-held-prompt.md';
 const CLAUDE_BIN = process.env.WOODSHED_CLAUDE_BIN || path.join(import.meta.dirname, 'bin', 'claude');
 // Two questions a taint answers together: has the session seen production data (what it may keep), and is its network
 // locked down (what it reaches). Today only a taint locks it.
@@ -1848,6 +1852,29 @@ const locked = () => isLocked(TAINT_FILES.lock, TAINT_FILES.marker);
 // How long claude's turn may run before it is reopened anyway, and how long it has to stop.
 const TAINT_TURN_WAIT_MS = 5 * 60_000;
 let tainting = null;
+// Its own, so a taint on a session already locked down by choice still reopens claude with the taint's message.
+let lockReopening = null;
+
+// The session's side of a lockdown chosen at New session or by Lock down: the taint's without the taint (no marker of
+// it, no production rules, and the settings sync goes on). claude reopens on the console's proxy with the lockdown's
+// message, and the prompt it was held back from, if it was, after it.
+async function lockdown({ proxy = null, ca = null, message = '' }) {
+  if (isLockSetUp(TAINT_FILES.lockSetUp)) return { already: true };
+  const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, files: TAINT_FILES });
+  Object.assign(process.env, variables);
+  const rules = await fs.readFile(RULES_FILE, 'utf8').catch(() => '');
+  if (!rules.includes("This session's network is locked down")) await fs.appendFile(RULES_FILE, await fs.readFile(path.join(import.meta.dirname, 'locked.md'), 'utf8'));
+  const flags = await fs.readFile(CLAUDE_FLAGS_FILE, 'utf8').catch(() => '');
+  if (!flags.includes('--strict-mcp-config')) await fs.writeFile(CLAUDE_FLAGS_FILE, `${TAINTED_CLAUDE_FLAGS}${flags.trimEnd()}`);
+  const held = await fs.readFile(HELD_PROMPT_FILE, 'utf8').catch(() => '');
+  await fs.writeFile(TAINT_MESSAGE_FILE, `${String(message || 'This session\'s network is now locked down.')}${held.trim() ? `\n\n${held.trim()}` : ''}`);
+  await fs.rm(HELD_PROMPT_FILE, { force: true });
+  await markLockSetUp(TAINT_FILES.lockSetUp);
+  await agents?.stopAll('locked down');
+  console.log('statusd: locked down', { egress, reopens: CLAUDE, heldPrompt: Boolean(held.trim()) });
+  if (CLAUDE) lockReopening ??= reopenClaude().catch((err) => console.warn('statusd: claude not reopened after the lockdown', { message: err?.message }));
+  return { locked: true, egress };
+}
 
 async function taint({ proxy = null, ca = null, message = '' }) {
   // Done only once every step below was: a setup that failed partway is finished by the console's next notice.
@@ -2245,6 +2272,15 @@ async function handle(req, res) {
       // with a status of its own (a session that has seen production data) keeps it.
       return reply(res, err.status ?? 409, { error: err.message });
     }
+  }
+  if (route === 'POST /lockdown') {
+    let body;
+    try {
+      body = JSON.parse(await readBody(req) || '{}');
+    } catch {
+      return reply(res, 400, { error: 'not JSON' });
+    }
+    return reply(res, 200, await lockdown(body));
   }
   if (route === 'POST /taint') {
     let body;

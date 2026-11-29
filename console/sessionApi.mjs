@@ -812,7 +812,7 @@ async function claudeSettingsReply(req, res, session, { claudeSettings, userSett
   if (!body) return reply(res, 400, { error: 'expected {"version", "changed", "removed"}' });
   // Its lockdown may have started while the body came in: what came after it may hold what it saw. Production data
   // reaches a session only once its lockdown has started, so a body read whole before then cannot carry any.
-  if (session.taintedAt || fleet?.isLocked?.(session)) {
+  if (session.taintedAt || fleet?.isTainting?.(session)) {
     console.log('sessionApi: shared Claude settings refused, the session was being locked down', { sessionId: session.id });
     return reply(res, 409, { error: 'this session has seen production data, so its settings stay its own' });
   }
@@ -855,7 +855,7 @@ async function conversationReply(req, res, session, { homes, userSettings, fleet
   const conversation = parseSavedConversation(Buffer.concat(chunks).toString('utf8'));
   if (!conversation) return reply(res, 400, { error: 'expected {"agent", "entries", "partial", "writtenAt"}' });
   // Checked once it is all in: what came after a lockdown began may hold what the session saw.
-  if (session.taintedAt || fleet?.isLocked?.(session)) {
+  if (session.taintedAt || fleet?.isTainting?.(session)) {
     console.log('sessionApi: conversation refused, the session has seen production data', { sessionId: session.id });
     return reply(res, 409, { error: 'this session has seen production data, so its conversation is not kept' });
   }
@@ -905,7 +905,7 @@ async function homeReply(req, res, session, { homes, userSettings, restore, peri
     // a session's empty home over theirs when its restore failed.
     // Never a tainted session's: what it saw stays in its own home, which goes when it is removed.
     // Checked once the home is all in: a lockdown that started while it came in counts, as what came after may hold it.
-    const locked = Boolean(session.taintedAt) || Boolean(fleet?.isLocked?.(session));
+    const locked = Boolean(session.taintedAt) || Boolean(fleet?.isTainting?.(session));
     if (session.owner && !periodic && !locked) {
       await homes.copy(own, session.owner).catch((err) => console.warn('sessionApi: owner\'s Claude home not updated', {
         sessionId: session.id, owner: session.owner, message: String(err?.message ?? err).split('\n')[0],
