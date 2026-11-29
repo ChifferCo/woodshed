@@ -14,7 +14,7 @@ import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
 import { finishedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
-import { reviewDoneComment, reviewEndedComment, leftOutNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
+import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
@@ -306,7 +306,7 @@ export function createFleet({
   config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
-  consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null,
+  consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
   mcpServers = null, appShares = null, egress = null, repoLockdown = null,
 }) {
   const { state } = store;
@@ -3308,10 +3308,18 @@ export function createFleet({
     const scheduled = session.review.agents;
     const heading = reviewHeading(session.review.heading, agents ?? (scheduled?.length === 1 ? scheduled : null));
     // The console's own sentence for a reviewer it left out, never the session's (reviewSessions.mjs leftOutNote).
-    const note = leftOutNote(session.review.leftOut);
+    const note = leftOutNote(session.review.leftOut, { consoleUrl: session.review.leftOut?.length ? await consoleUrlOf(project) : null });
     if (note) {
       summary = [summary, note].filter(Boolean).join('\n\n');
       if (comment) comment = `${comment}\n\n${note}`;
+    }
+    // A verdict the reviewer App cannot submit (not installed on the repo) lands as a plain comment: say so, with the step.
+    // reviewSetup is the readiness check's missing steps, so the note and `woodshed review status` never disagree.
+    const setup = conclusion && reviewSetup ? await safely('reviewer App setup', () => reviewSetup(project)) : null;
+    const setupNote = notFormalReviewNote(setup?.filter((m) => m.key === 'reviewer-installed'));
+    if (setupNote) {
+      console.warn('fleet: review will not be a formal review, the reviewer App is not installed', { id: session.id, number: session.number, ...projectField(project) });
+      comment = `${comment || reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut })}\n\n${setupNote}`;
     }
     const ours = conclusion ? await submitReview(session, gh, { conclusion, heading, summary, comment, mergeRisk, inlineComments, sha, hold }) : false;
     if (ours && conclusion === 'APPROVE' && !hold) await resolveFixedThreads(session, gh, resolved);

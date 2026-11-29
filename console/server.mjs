@@ -2179,7 +2179,7 @@ export function createHandler({
           // and replacing one already saved leaves the switch as it is.
           const id = agentMatch[1];
           const had = Boolean(userSettings.view(login).agentAuth?.[id]?.set);
-          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.agent(id).reviews;
+          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.OWN_SIGN_IN_REVIEWERS.includes(id);
           await userSettings.setAgentAuth(login, id, body.value, reviewsOff ? { reviews: false } : undefined);
           await firstDatabases(login);
         }
@@ -2725,12 +2725,13 @@ export function createHandler({
     return { channel: slack.projectChannel(project), consoleChannel: channel, canPost };
   }
 
-  async function consoleSettingsReply(res) {
+  async function consoleSettingsReply(res, extra = {}) {
     if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
     const colors = new Map(projectsWithColors().map((p) => [p.name, p.color]));
     // Each repo's readiness, so an admin sees which one cannot start sessions and how to fix it.
     const blockers = databaseGate ? await databaseGate.blockers(allProjects(config)) : {};
     return reply(res, 200, {
+      ...extra,
       settings: consoleSettings.view(),
       slack: slack?.view() ?? null,
       webhooks: webhookState(),
@@ -2927,6 +2928,18 @@ export function createHandler({
     }
   }
 
+  // What is still missing for a repo that was just added, from the same check `woodshed review status` reads
+  // (reviewReadiness.mjs): each step says what to do, where and who does it. Never fails the add.
+  async function repoNextSteps(repo, login) {
+    if (!reviewReadiness) return [];
+    try {
+      return (await reviewReadiness.check(repo, { projects: allProjects(config), login })).missing.filter((m) => m.key !== 'repo');
+    } catch (err) {
+      console.warn('console: next steps for a new repo not read', { repo, message: String(err?.message ?? err).split('\n')[0] });
+      return [];
+    }
+  }
+
   async function removeRepo(name, by) {
     // Clear the repo's values first, so a failed delete can be retried. A repo that Remove would refuse keeps them.
     if (addedProjects.view().some((p) => p.name === name && p.removable && !p.sessions)) await repoSettings?.forget(name);
@@ -2970,8 +2983,11 @@ export function createHandler({
       } else if (pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove`) {
         if (!addedProjects) return reply(res, 404, { error: 'this console keeps no list of repos' });
         const by = login ?? 'console';
-        if (pathname === PROJECTS_PATH) await addedProjects.add({ repo: body.repo, name: body.name, by });
-        else await removeRepo(body.name, by);
+        if (pathname === PROJECTS_PATH) {
+          const added = await addedProjects.add({ repo: body.repo, name: body.name, by });
+          return consoleSettingsReply(res, { nextSteps: await repoNextSteps(added?.repo ?? body.repo, login) });
+        }
+        await removeRepo(body.name, by);
       } else if (pathname === '/api/console-settings') {
         const by = login ?? 'console';
         const values = body.values ?? {};
@@ -3329,7 +3345,7 @@ export function createHandler({
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
       if (url.pathname === CLI_CONFIG_PATH) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
-        return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, roleFor: cliRepoRole, projectsView, removeRepo });
+        return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
       if (await handleCliSettings({ req, res, url, cli, claudeSettings, repoSettingsApi, userSettings })) return;
       return handleCliApi({ req, res, url, cli, publicUrl: config.publicUrl, about: cliAbout, sessionSignIns: sessionSignInsOf(userSettings) });

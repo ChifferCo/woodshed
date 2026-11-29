@@ -439,8 +439,13 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgents = createReviewAgents({
     userSettings, grokLogin,
     connected: async () => {
-      const [claude, codex] = await Promise.all([anthropic.teamCredential(), openai.teamCredential()]);
-      return { claude: Boolean(claude), codex: Boolean(codex) };
+      // A Gemini read that fails leaves only Antigravity out: the other two keys still count.
+      const geminiKey = gemini.teamCredential().catch((err) => {
+        console.warn('reviewAgents: the team Gemini key could not be read', { message: err?.message });
+        return null;
+      });
+      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), geminiKey]);
+      return { claude: Boolean(claude), codex: Boolean(codex), antigravity: Boolean(antigravity) };
     },
   });
   const qaRecordings = provider.recordings ? createQaRecordings({ store: provider.recordings }) : null;
@@ -464,6 +469,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewGatesOf = async (name) => withAppLogins(withDefaultReview(await readerOf(name).pullRequests()), await logins());
   // Made below, once sign-in and the view prefs are; the fleet asks it only on status reads, after the start.
   let projectAccess = null;
+  let readiness = null;
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
@@ -478,6 +484,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     repoTriggers,
     repoLockdown,
     reviewAgents,
+    // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
+    reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
     mcpServers,
     appShares,
     egress: access.egress,
@@ -615,7 +623,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // The Analytics page: the fleet's sessions and those kept since they left its list, and each repo's pull requests.
     analytics,
     // Whether a repo's review can run in a session, for `woodshed review`: none with no GitHub App to run it.
-    reviewReadiness: config.githubApp || hostApp ? createReviewReadiness({
+    reviewReadiness: readiness = config.githubApp || hostApp ? createReviewReadiness({
       publicUrl: config.publicUrl, reviewer: reviewerApp, ownReviewer: !hostApp, appLogin: () => appIdentity.login(),
       pullRequestsOf: fileGatesOf,
       runsOnName: config.runsOnName ?? null,

@@ -99,14 +99,27 @@ export function reviewDoneComment({ conclusion, tier, leftOut = null }) {
  * @param {{agent: string}[]|null|undefined} leftOut  from the review session's record
  * @returns {string}  a note for the review, a fixed sentence for each reviewer the author chose and the console left out, or ''
  */
-export function leftOutNote(leftOut) {
+export function leftOutNote(leftOut, { consoleUrl = null } = {}) {
   if (!Array.isArray(leftOut)) return '';
+  const where = (path) => (consoleUrl ? ` (${consoleUrl.replace(/\/+$/, '')}${path})` : '');
   return leftOut
     .filter((l) => agentsRegistry.REVIEW_AGENT_IDS.includes(l?.agent))
     // Grok Build and OpenCode run on the author's own sign-in, which My settings explains; Claude Code and Codex on the
-    // team's keys, whose reason belongs to the installation.
-    .map((l) => `${productOf(l.agent)} was left out of this review.${['grok', 'opencode'].includes(l.agent) ? ' The author can see why on My settings.' : ''}`)
+    // team's keys, whose reason belongs to the installation: an admin reads it on Console settings. A link only where the
+    // project file lets a comment name the console.
+    .map((l) => `${productOf(l.agent)} was left out of this review.${['grok', 'opencode'].includes(l.agent)
+      ? ` The author can see why on My settings${where('/settings')}.`
+      : consoleUrl ? ` An admin of the console can see why on Console settings${where('/console-settings')}.` : ''}`)
     .join(' ');
+}
+
+/**
+ * @param {{step: string}[]|null|undefined} steps  the readiness check's missing reviewer App steps (reviewReadiness.mjs)
+ * @returns {string}  a note for a review that could not go out as a formal one, naming the step and who takes it, or ''
+ */
+export function notFormalReviewNote(steps) {
+  const step = Array.isArray(steps) ? steps.find((m) => typeof m?.step === 'string' && m.step) : null;
+  return step ? `⚠️ **This is a comment, not a review on GitHub, so it does not count toward approval.** ${step.step}` : '';
 }
 
 const WHY_PRODUCTS = new Set(agentsRegistry.REVIEW_AGENT_IDS.map((id) => agentsRegistry.agent(id).product));
