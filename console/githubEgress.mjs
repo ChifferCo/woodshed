@@ -357,9 +357,11 @@ const ACTORS = new Set(['User', 'Team', 'Bot']);
  * @param {unknown} answer  GitHub's answer to NODES_QUERY
  * @param {number} count  how many ids were asked about
  * @param {string} org  the owner the session's repos belong to
+ * @param {string|null} [own]  the session's own project's repo, owner/name, which is let through even when public: for a
+ *   session locked down by choice, never one that has seen production data
  * @returns {string|null}  why the mutation is refused, or null when every id is the org's private repo's or a person
  */
-export function nodesRefusal(answer, count, org) {
+export function nodesRefusal(answer, count, org, own = null) {
   const nodes = answer?.data?.nodes;
   if (!Array.isArray(nodes) || nodes.length !== count) return 'GitHub did not say what the mutation acts on';
   for (const node of nodes) {
@@ -367,6 +369,7 @@ export function nodesRefusal(answer, count, org) {
     if (ACTORS.has(node.__typename)) continue;
     const repo = node.__typename === 'Repository' ? node : node.repository;
     if (!repo?.nameWithOwner) return `the mutation acts on a ${node.__typename}, which a tainted session may not change`;
+    if (own && repo.nameWithOwner.toLowerCase() === String(own).toLowerCase()) continue;
     const refusal = repoRefusal({ owner: repo.nameWithOwner.split('/')[0], name: repo.nameWithOwner.split('/')[1], org, visibility: String(repo.visibility ?? '').toLowerCase() });
     if (refusal) return refusal;
   }

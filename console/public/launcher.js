@@ -489,6 +489,8 @@
       el,
       /** @returns {string}  the picked project, empty with one project: the server starts on the default */
       value: () => ((view?.projects.length ?? 0) < 2 ? '' : picker.value),
+      /** @returns {string[]}  the lockdowns this console can give a session (open is always there) */
+      lockdownLevels: () => view?.lockdownLevels ?? ['open'],
       /** @returns {string}  the picked project's repo, the only one's with one project */
       repo: () => view?.projects.find((p) => p.name === picker.value)?.repo ?? '',
       /** @returns {object|null}  why the picked project cannot start sessions, or null */
@@ -828,8 +830,35 @@
     modelText.addEventListener('input', showPicked);
     showAgent();
     showOtherCards();
+    // The network the session may reach (console/lockdown.mjs), chosen for this session alone and folded away: open as any
+    // session, sealed (nothing to set) or limited (the domains it may also reach), applied once its setup is done, for good.
+    // Offered only where this console can lock a session down and the agent can be (Claude so far). Never in the project
+    // file: an agent can edit that.
+    const lockdownSelect = select('l-lockdown', [['open', 'Open', 'The network as any session has it'],
+      ['limited', 'Limited', 'GitHub, the models, package registries and the domains you list; once its setup is done, for good'],
+      ['sealed', 'Sealed', 'Only the console, GitHub and its own databases; once its setup is done, for good']]);
+    const lockdownNote = h('p', { class: 'sub', role: 'status' });
+    const domainsInput = h('textarea', { id: 'l-lockdown-domains', class: 'field mono', rows: '3', spellcheck: 'false', autocomplete: 'off', placeholder: 'registry.corp.test\n*.internal-packages.test' });
+    const domainsField = h('div', { class: 'lfield', hidden: true }, field('l-lockdown-domains', 'Domains it may also reach (one a line; *.example.com for every name under it)', domainsInput));
+    const lockdownField = h('details', { class: 'lfield lockdown-field', hidden: true }, h('summary', null, 'Network lockdown'),
+      field('l-lockdown', 'Network', lockdownSelect), domainsField, lockdownNote);
+    function showLockdown() {
+      const levels = projects.lockdownLevels();
+      const can = levels.length > 1 && agent.value === 'claude';
+      lockdownField.hidden = !can;
+      for (const option of lockdownSelect.options) option.disabled = !levels.includes(option.value);
+      if (can && lockdownSelect.selectedOptions[0]?.disabled) lockdownSelect.value = 'open';
+      domainsField.hidden = lockdownSelect.value !== 'limited';
+      const words = {
+        limited: 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt: it keeps GitHub, the models, package registries and the domains you list. Any host it keeps is a way out, so this is not airtight. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.',
+        sealed: 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.',
+      };
+      lockdownNote.textContent = words[lockdownSelect.value] ?? '';
+      lockdownField.open = lockdownField.open || lockdownSelect.value !== 'open';
+    }
+    lockdownSelect.addEventListener('change', showLockdown);
     const options = h('div', { class: 'lsettings', role: 'group', 'aria-label': 'The agent\u2019s model, effort and permissions' }, settingsHead,
-      h('div', { class: 'lgrid3' }, field('l-model', 'Model', h('div', { class: 'lmodel' }, model, modelText)), effortField, field('l-mode', 'Permissions', mode)), catalogNote);
+      h('div', { class: 'lgrid3' }, field('l-model', 'Model', h('div', { class: 'lmodel' }, model, modelText)), effortField, field('l-mode', 'Permissions', mode)), catalogNote, lockdownField);
     // Where a blocked repo's fix card goes, in place of the rest of the form: the picker above stays.
     const blockedSlot = h('div', { class: 'launch-setup', hidden: true });
     const body = h('div', { class: 'launch-body' },
@@ -887,6 +916,9 @@
         const session = await W.postJson('/api/my/sessions', {
           prompt: prompt.value, workOn: workOn.value, agent: agent.value, model: modelValue(), effort: effortField.hidden ? '' : effort.value, permissionMode: mode.value,
           ...(projects.value() ? { project: projects.value() } : {}),
+          // Only what the form offers: a hidden field sends none, and the session starts open.
+          ...(lockdownField.hidden || lockdownSelect.value === 'open' ? {} : { lockdown: lockdownSelect.value }),
+          ...(!lockdownField.hidden && lockdownSelect.value === 'limited' ? { lockDomains: domainsInput.value.split(/[\s,]+/).filter(Boolean) } : {}),
           attachments: attachments.ids(),
         });
         // The page stays: the form is emptied for the next one, whose files those were not.
@@ -905,6 +937,7 @@
 
     function update(next) {
       me = next;
+      showLockdown();
       showDefaults(me?.agentDefaults);
       // Only the agents set up to run are offered (`agents` in /api/my): a Claude token, a Codex sign-in or the team's
       // OpenAI key, or the person's own sign-in for the others. A console from before `agents` offers Claude and Codex,

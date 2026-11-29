@@ -88,6 +88,8 @@
 //                                   or take it out of its group (fleet.regroup)
 //   POST /api/sessions/<id>/extend  its pause or stop, whichever comes first, an hour later. These two are a private
 //                                session's owner's and a shared one's assignee's alone: 403 for anyone else
+//   POST /api/sessions/<id>/lockdown  {"level": "limited"|"sealed", "domains": ["example.com", "*.corp.test"]}   lock its network
+//                                down, for good (levels only tighten; domains are for limited alone): its owner's, or its assignee's
 //   POST /api/sessions/<id>/limits  {"idleHours": 2, "lifetimeHours": 12}   this session's own pause and stop; a key
 //                                left out or null goes back to its owner's or the console's
 //   POST /api/my/uploads?name=<file>   one file for your next New session, as the body; {"id"} names it in
@@ -441,7 +443,7 @@ const STOP_RE = /^\/api\/sessions\/([0-9a-f]{8})\/stop$/;
 const ASSIGN_RE = /^\/api\/sessions\/([0-9a-f]{8})\/assign$/;
 const SHARED_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(resume|delete|remove)$/;
 const VIEW_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(pin|rename|group)$/;
-const LIMIT_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(extend|limits)$/;
+const LIMIT_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(extend|limits|lockdown)$/;
 const QA_LOG_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(qa|review)-log$/;
 const TERMINAL_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(upload|image|scroll|send|interrupt|answer|prompt|applog|diff|transcript)$/;
 // The agents started beside a private session's own (session/agents.mjs): the list, a start, and each one's Chat routes.
@@ -1558,6 +1560,8 @@ export function createHandler({
       // Each with its own label (repoTriggers.mjs), which a session's details name; `label` is the default project's.
       projects: projectsWithColors().map(({ name, color, default: main }) => ({ name, color, default: main, ...(repoTriggers ? { label: repoTriggers.of(name).label } : {}) })),
       label: repoTriggers?.of(defaultProject(config).name).label ?? config.label,
+      // The lockdowns this console can give a session (its launcher's), for the Lock down action.
+      lockdownLevels: fleet.lockdownLevels?.() ?? [],
       maxRunning: config.maxRunning,
       login,
       // Whether session apps are on: their name's domain, or with app ports the console's own name.
@@ -1757,6 +1761,13 @@ export function createHandler({
 
   // The projects for New session and My settings. A console made without projectAccess (tests, old callers) has one.
   async function projectsView(login) {
+    const view = await projectsViewOf(login);
+    // The lockdowns a person may pick at New session: what this console's launcher can apply (open is always there).
+    const levels = fleet.lockdownLevels?.() ?? [];
+    return levels.length ? { ...view, lockdownLevels: ['open', ...levels] } : view;
+  }
+
+  async function projectsViewOf(login) {
     if (projectAccess) return projectAccess.view(login);
     const { name, repo } = defaultProject(config);
     if (!repo) return { projects: [], defaultProject: null, saved: false };
@@ -1954,7 +1965,7 @@ export function createHandler({
    * @returns {Promise<{status: number, body: object}>}  201 and the session, or the refusal the caller answers with
    */
   async function startMine(login, body, { startedFrom = null, startedApart = false } = {}) {
-    const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds } = body;
+    const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds, lockdown, lockDomains } = body;
     const herdrParent = body.herdrParent === true;
     const refused = await startRefusal(login, { agent, model, effort });
     if (refused) return refused;
@@ -1964,7 +1975,7 @@ export function createHandler({
       return { status: 403, body: { error: `you cannot start sessions on a project named ${String(body.project ?? '').slice(0, 40)}: it is not one of this console's, or you have no write access to its repo` } };
     }
     try {
-      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart });
+      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart, lockdown, lockDomains });
       return { status: 201, body: publicSession(session) };
     } catch (err) {
       // The page's own refusals (a branch name git would refuse, a project not ready), as myWrite answers them.
@@ -2683,7 +2694,11 @@ export function createHandler({
     }
     try {
       if (action === 'extend') fleet.extend(session, login);
-      else fleet.setLimits(session, body ?? {}, login);
+      else if (action === 'lockdown') {
+        // A private session's owner and a shared one's assignee alone, as for its limits. Levels only tighten.
+        fleet.refuseUnlessTheirs(session, login);
+        await fleet.lockDown(session, { level: String(body?.level ?? ''), domains: body?.domains, why: 'asked on the session\'s page', by: login });
+      } else fleet.setLimits(session, body ?? {}, login);
       return reply(res, 200, { ...publicSession(session), ...limitView(session) });
     } catch (err) {
       if (err.shown) return reply(res, err.forbidden ? 403 : 400, { error: err.message });
@@ -3269,7 +3284,7 @@ export function createHandler({
     if (transcriptRead?.[2] === 'transcript') {
       const id = transcriptRead[1];
       const found = findFor(id, login);
-      if (found?.taintedAt || (found && fleet.isLocked?.(found))) {
+      if (found?.taintedAt || (found && fleet.isTainting?.(found))) {
         console.log('cliSessions: refused, a tainted session\'s conversation', { login, id, locking: !found.taintedAt });
         return reply(res, 409, { error: 'this session has seen production data: its conversation is read on the console only' });
       }

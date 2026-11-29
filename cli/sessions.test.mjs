@@ -206,6 +206,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
     // The agents beside a session's own (server.mjs, agentAction): allowed once statusd started one. A lockdown as the
     // fleet's starts one: locking until the test taints it, its listeners told at once.
     isLocked: (s) => Boolean(s.taintedAt) || locking.has(s.id),
+    isTainting: (s) => Boolean(s.taintedAt) || locking.has(s.id),
     onLocking: (fn) => lockingListeners.push(fn),
     allowAgent: (s, agent) => { calls.push(['allowAgent', { id: s.id, agent }]); return true; },
     removePrivateSession: async ({ owner, id }) => {

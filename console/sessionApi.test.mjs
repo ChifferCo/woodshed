@@ -860,7 +860,7 @@ test('a Codex agent beside claude sends a refreshed sign-in back, and a tainted 
     ownFiles: async () => ({}),
     gitIdentity: () => null,
   };
-  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'dddddddd' };
+  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'dddddddd', isTainting: (s) => s.id === 'dddddddd' };
   const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, userSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1302,7 +1302,7 @@ test('a session\'s conversation is kept beside its own home, never a tainted one
     removeKey: async (key) => { texts.delete(key); },
   };
   const userSettings = { view: (login) => ({ setUp: login !== 'mia-dev' }) };
-  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'eeeeeeee', conversationSaved: (s, at) => marked.push([s.id, at]) };
+  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'eeeeeeee', isTainting: (s) => s.id === 'eeeeeeee', conversationSaved: (s, at) => marked.push([s.id, at]) };
   const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, userSettings, homes });
   const server = http.createServer((req, res) => { handle(req, res); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

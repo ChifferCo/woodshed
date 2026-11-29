@@ -131,6 +131,11 @@ readProjectFrom() {
 # seen production data (tainted: what it may keep). A taint brings the lockdown; nothing else does yet.
 tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ] || [ -f /tmp/woodshed-tainted ]; }
 locked() { [ "${WOODSHED_LOCKED:-}" = 1 ] || [ -f /tmp/woodshed-locked ] || tainted; }
+# A lockdown chosen at New session (WOODSHED_LOCK_AFTER_SETUP, console/fleet.mjs) is applied by the console once the
+# setup is done, which for a Claude session is: the checkout cloned, the installs run, claude open. Until then claude
+# gets no prompt: it is held in /tmp/woodshed-held-prompt.md, and statusd types it as the first thing claude reads
+# after the lockdown (session/statusd.mjs, POST /lockdown). Not for a QA run, a review or another agent.
+lockPending() { [ -n "${WOODSHED_LOCK_AFTER_SETUP:-}" ] && ! locked && [ "${AGENT:-claude}" = claude ] && [ -z "${SESSION_MODE:-}" ]; }
 
 # A POST to the console's session API, its answer into <file>, and the status code on stdout: 000 when the console
 # never answered whole. Only for a call that is safe to repeat. The console is away for a few seconds on each
@@ -401,7 +406,12 @@ configureEgress() {
   if [ "${WOODSHED_TAINTED:-}" = 1 ] || [ "${WOODSHED_LOCKED:-}" = 1 ]; then
     code=$(consoleCall /egress /tmp/woodshed-egress.json --max-time 15)
     [ "$code" = 200 ] || die "could not get the egress proxy's certificate from the console (status $code)"
-    node "$SESSION_DIR/taint.mjs" apply /tmp/woodshed-egress.json >/dev/null || die "the session's egress could not be set up"
+    # A taint writes the taint's marker too; a lockdown chosen without one does not.
+    if [ "${WOODSHED_TAINTED:-}" = 1 ]; then
+      node "$SESSION_DIR/taint.mjs" apply /tmp/woodshed-egress.json >/dev/null || die "the session's egress could not be set up"
+    else
+      node "$SESSION_DIR/taint.mjs" lockdown /tmp/woodshed-egress.json >/dev/null || die "the session's egress could not be set up"
+    fi
     rm -f /tmp/woodshed-egress.json
   else
     node "$SESSION_DIR/taint.mjs" proxy "$WOODSHED_EGRESS_PROXY" >/dev/null || die "the session's egress could not be set up"
@@ -628,7 +638,10 @@ writeRules() {
     own) docker=$(cat "$SESSION_DIR/ownDocker.md") ;;
   esac
   [ -z "$docker" ] || rules+=$'\n'"$docker"
-  if tainted; then rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"; fi
+  if tainted; then rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"; elif locked; then
+    # The level the console locked it to (WOODSHED_LOCK_LEVEL): limited has its own, anything else is sealed.
+    if [ "${WOODSHED_LOCK_LEVEL:-sealed}" = limited ]; then rules+=$'\n'"$(cat "$SESSION_DIR/limited.md")"; else rules+=$'\n'"$(cat "$SESSION_DIR/locked.md")"; fi
+  fi
   printf '%s\n' "$rules" > /tmp/woodshed-rules.md
   # The installation's instructions for the repo and the owner's own go after all of it, with which of them win.
   if [ -f "${REPO_SETTINGS_JSON:-}" ]; then
@@ -958,9 +971,13 @@ chooseClaudeAuth() {
   grep -qxF "$line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$HOME/.profile"
   [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
   # A tainted session reaches Anthropic only through the console, which reads each of its calls (anthropicProxy.mjs).
-  if locked; then
+  if locked && [ "${SESSION_KIND:-}" != private ] && [ -z "${STARTER_PLAN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+    # A shared session on the team key is already through the console, and has no plan to call on: it stays on the key.
+    export WOODSHED_CLAUDE_AUTH=key
+    log "claude runs on the team key, through the console: the session's network is locked down"
+  elif locked; then
     export WOODSHED_CLAUDE_AUTH=plan
-    log "claude runs on the owner's Claude plan, through the console: the session is tainted"
+    log "claude runs on the owner's Claude plan, through the console: the session's network is locked down"
   elif [ "${SESSION_KIND:-}" = private ] && [ -s "$OWN_CLAUDE_TOKEN_FILE" ]; then
     export WOODSHED_CLAUDE_AUTH=own WOODSHED_CLAUDE_TOKEN_FILE=$OWN_CLAUDE_TOKEN_FILE
     log "claude runs on the owner's own Claude token, directly"
@@ -1371,6 +1388,10 @@ startAgent() {
     else
       agentRun "$(agentCommand)$(promptFlag) \"\$(cat /tmp/woodshed-prompt.md)\""
     fi
+  elif lockPending; then
+    log "Prompt held until the network is locked down" "(level: $WOODSHED_LOCK_AFTER_SETUP)"
+    [ ! -f /tmp/woodshed-prompt.md ] || mv /tmp/woodshed-prompt.md /tmp/woodshed-held-prompt.md
+    if resumable; then agentRun "$SESSION_DIR/bin/claude$(claudeFlags) --resume $RESUME_SESSION"; else agentRun "$SESSION_DIR/bin/claude$(claudeFlags)"; fi
   elif resumable; then
     agentRun "$SESSION_DIR/bin/claude$(claudeFlags) --resume $RESUME_SESSION"
   elif [ "${REVIEW_ONLY:-}" = 1 ]; then
@@ -1582,10 +1603,15 @@ runSession() {
   # Both have read it: the env files are written, and the instructions are in the rules (and each agent's own copy).
   rm -f "$REPO_SETTINGS_JSON"
   progress env
+  # The installs run first when a lockdown is coming: after it no registry is reachable, and the prompt is not given
+  # until it is applied, so the agent never works on a half-installed checkout.
+  if lockPending; then ( refreshDeps ); fi
   startClaude
   progress claude
   # Handed to the init like progress's reports: it outlives this shell. A tainted session reaches no registry.
-  if locked; then
+  if lockPending; then
+    log "Dependencies installed before the lockdown"
+  elif locked; then
     echo "skipped: this session has seen production data, so nothing is installed again (its network refuses package registries)" > "$DEPS_STATUS"
     log "Dependencies not refreshed: the session is tainted"
   else

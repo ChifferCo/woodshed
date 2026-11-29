@@ -213,6 +213,61 @@ requests and issues, no workflows.
   WOODSHED_PROD_MCP_URL), a My Woodshed session of a person and repo it lists has it, turned off until its person turns
   it on in `/mcp`. Its first call taints the session, for good: "Production access", below.
 
+## Network lockdown
+
+A session's network can be locked down by choice, without production data. Two levels can be chosen, **limited** and
+**sealed**; `console/lockdown.mjs` has the levels (`open`, `limited`, `sealed`) and the rule that they only ever tighten.
+
+- **Open** is a session as it has always been. **Sealed** is the network a tainted session gets (below): the console
+  (models, session API), the session's own databases and shared services, and git and the GitHub API through the
+  console's egress proxy. No package registry, other website, web search or fetch, Docker or Remote Control, and no MCP
+  server but a production one. Nothing to configure.
+- **Limited** is sealed plus the package registries (npm, Yarn, PyPI, crates.io, RubyGems, Go, Maven, Gradle, Packagist,
+  NuGet: `console/lockdownHosts.mjs`) and the domains listed for that session (names or `*.example.com`, never an
+  address, port or a whole top-level domain), reached by HTTPS (port 443) through the console's egress proxy as a tunnel
+  it does not read. GitHub keeps the rules it has at sealed: the proxy reads it, whatever is listed. The only level
+  with anything to set, and the only one with no MCP servers either (a lockdown by choice leaves a production server,
+  which taints on its first call, and no other).
+  **Limited is not airtight.** Every host it allows is a way out for anything the session holds: a registry accepts
+  uploads and its request paths and names carry data, and a listed domain is whatever runs there. Use it where the
+  alternative is no network at all, not as a barrier against a session that means to leak.
+- **Who chooses: whoever starts or runs the session, for that session alone.** There is no per-repo or admin setting: the
+  level and its domains belong to the session (`lockAfterSetup`, `lockDomains` on its record), so an agent editing the
+  project file changes nothing. It is chosen at New session (a folded Network lockdown section: Open, Limited with a
+  domains box, or Sealed), from the command line (`woodshed session new --lockdown sealed`, `--lockdown limited
+  --allow-domains registry.corp.test,*.internal.test`), or by an agent in a session (`woodshed-session new --lockdown …`).
+  It applies to My Woodshed sessions; a question from Slack, a QA run, a review and a session started by a label or a
+  comment are not covered. A session the console cannot give the level to is refused at start, never started open
+  instead: so far that is any agent but Claude, and any launcher but the local docker one.
+- **Lock down.** A running Claude session can be locked down by its owner (a shared one's assignee) from its page after
+  typing `lock down`, with `woodshed session lockdown <id> --level limited|sealed [--allow-domains …]`, or by a session of
+  the same person's with `woodshed-session lockdown [<id>] --level …` (`POST /api/sessions/<id>/lockdown`). Levels only
+  tighten: open to limited or sealed, limited to sealed or to **fewer** domains, never more, never back. A locked
+  session cannot start, message or lock another (its start token is refused), so only an open session can use the
+  agent's route. Resume starts the session locked, at its level.
+- **What was refused.** The session's page (Details, Refused) lists the hosts and MCP servers its lockdown refused and why,
+  each with a count, the newest 50, kept on the session and gone with it: the egress proxy and the MCP relay tell the
+  fleet (`fleet.noteRefused`), as well as the console's log (`egress: refused`).
+- **When it applies.** A lockdown chosen at New session starts the session open, runs its setup (clone, dependency
+  installs, which need the network), then the console locks the network and only then does claude get its prompt: until
+  then claude is open with no task, and the prompt is held back (`/tmp/woodshed-held-prompt.md`) and typed as the first
+  thing it reads after the lockdown's notice (statusd `POST /lockdown`). A lockdown that cannot be applied after three
+  tries stops the session rather than leave it open with its task.
+  **This does not protect against an untrusted branch's setup code**: the clone, the project file's installs and any
+  script they run happen before the lockdown, with the network and the session's credentials. Lock down sessions on
+  branches you trust, or lock down a running session once you have read what the branch does.
+- **A chosen lockdown is not production data.** None of production data's rules follow it: no databases or Claude home of
+  its own, no automatic removal, settings sync and the saved conversation go on, and the app can be shared. Only a taint
+  brings those, and a taint still forces sealed. A tainted session keeps its stricter rules whatever was chosen:
+  it reaches only production MCP servers, and it cannot push to a public repo.
+- **Pushing.** A session locked down by choice can push to its own project's repo, public or not, and open pull requests
+  on it. A tainted session cannot push to a public repo. Nothing else changes: other public repos, gists, forks and
+  settings changes stay refused.
+- **Enforcement** stays outside the container, as for a taint: the launcher moves the session to a network of its own with
+  no route out (local: `providers/local/README.md`), and the console's proxies and relay refuse a locked session what it
+  may not have. Nothing inside the container can undo it: a locked session's start token (`woodshed-session`) is refused
+  too, so it cannot hand a prompt or a message to a session of its person's that has the open network.
+
 ## Production access
 
 Debugging a real production bug from a My Woodshed session, without the data leaving through it. Two layers: woodshed-prod-mcp

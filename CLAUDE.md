@@ -148,6 +148,13 @@ URL on top of each env file's Repo settings values
 
 ## By symptom
 
+- **A session cannot reach something since it was locked down by choice.** `fleet: session locked down` in the console's
+  log says who and why (`by`, `why`), `fleet: locked session told` that its statusd took the notice (`statusd: locked down`
+  in the session's log, with `heldPrompt` true when claude got its prompt after it); `fleet: lockdown at the start failed`
+  is a session that asked for one at New session and could not get it (three tries stop it, with `could not be locked
+  down` as its error). A refusal reads `refused by this session's lockdown` with `network is locked down`, where a taint's
+  says production data. `/tmp/woodshed-locked` in the session is its lockdown, `/tmp/woodshed-tainted` its taint:
+  a locked session with no taint file is one that has seen no production data, and keeps its databases and Claude home.
 - **A session cannot reach something since it was tainted.** That is the lockdown (docs/reference.md, "Production
   access"): the console logged `fleet: session tainted`, and its card says Production. A call through the egress proxy
   answers 403 `refused by this session's lockdown: <why>`, and the console logs `egress: refused` with the session, the

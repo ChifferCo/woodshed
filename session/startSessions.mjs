@@ -4,6 +4,7 @@
 // which nothing's environment holds.
 //
 //   woodshed-session new [--separate] [--branch B] [--repo R] [--name N] [--agent claude|codex|grok|opencode|antigravity] [--model M] [--effort E]
+//                        [--lockdown limited|sealed [--allow-domains a.test,*.b.test]]
 //                        (--prompt-file F | "prompt" | - for stdin)
 //   woodshed-session list [--all] [--json]
 //   woodshed-session get <id> [--json]
@@ -13,6 +14,7 @@
 //   woodshed-session read <id> [--last N] [--since <time>]
 //   woodshed-session stop <id> | resume <id>
 //   woodshed-session rename [<id>] "<name>"
+//   woodshed-session lockdown [<id>] --level limited|sealed [--allow-domains a.test,*.b.test]
 //   woodshed-session agent new [--agent claude|codex] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
 //   woodshed-session agent list | send <agent-N> "<message>" [--wait] | read <agent-N> [--last N] | stop <agent-N>
 
@@ -45,6 +47,10 @@ Commands:
       --separate         work of its own, not a piece of this session's: at the top of the rail, and not in list
       --agent claude|codex|grok|opencode|antigravity, --model <model>, --effort <effort>
                          (Grok Build and OpenCode only once your person saved their sign-in for it on My settings)
+      --lockdown sealed|limited [--allow-domains <hosts>]
+                         lock its network down once its setup is done, before its agent reads the prompt, for good:
+                         sealed reaches only the console, GitHub and its own databases; limited also the package
+                         registries and the hosts listed (comma separated, *.example.com for a domain's names)
   list                   the sessions this session started, with their state, branch, pull request and link
       --all              every private session of your person's, whoever started it
   get <id>               one of them
@@ -61,6 +67,9 @@ Commands:
                          what it was asked and said, newest last (default the last 10)
   stop <id>, resume <id> as Stop and Resume on the console
   rename [<id>] "<name>" rename this session on the console, or another of your person's
+  lockdown [<id>] --level <limited|sealed> [--allow-domains <hosts>]
+                         lock this session's network down, or another of your person's, for good. It only
+                         tightens. A locked session cannot start, message or lock others
   agent new ("<prompt>" | --prompt-file <file> | -) [--agent claude|codex] [--model <model>] [--effort <effort>] [--wait]
                          a helper beside this session's own agent, in this session and checkout: for a side task of
                          this same work (look into something, review, write the tests). --wait prints what it said
@@ -75,7 +84,7 @@ export function parseArgs(argv) {
   const [command = null, ...words] = argv;
   const flags = { json: false };
   const args = [];
-  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since']);
+  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--level', '--lockdown', '--allow-domains']);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === '--') {
@@ -129,7 +138,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     say(USAGE);
     return command || flags.help ? 0 : 2;
   }
-  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'agent'].includes(command)) {
+  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'lockdown', 'agent'].includes(command)) {
     stderr.write(`woodshed-session: unknown command ${command}\n\n${USAGE}\n`);
     return 2;
   }
@@ -376,6 +385,17 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       say(flags.json ? JSON.stringify({ session }) : `Renamed ${session.id}: ${session.title}`);
       return 0;
     }
+    if (command === 'lockdown') {
+      // lockdown [<id>] --level limited|sealed [--allow-domains a.test,*.b.test]: this session's own, or another of your person's
+      const other = ID_RE.test(args[0] ?? '') ? args[0] : null;
+      if (!['limited', 'sealed'].includes(flags.level)) throw new Refused('give --level limited or --level sealed');
+      if (flags.allowDomains && flags.level !== 'limited') throw new Refused('--allow-domains goes with --level limited');
+      const { session } = await call('POST', other ? `/sessions/${other}/lockdown` : '/lockdown', {
+        level: flags.level, ...(flags.allowDomains ? { domains: flags.allowDomains.split(',').filter(Boolean) } : {}),
+      });
+      say(flags.json ? JSON.stringify({ session }) : `Locked down ${session.id}: ${flags.level}. It stays so for good.`);
+      return 0;
+    }
     if (command === 'stop' || command === 'resume') {
       const [id] = args;
       if (!ID_RE.test(id ?? '') || args.length > 1) throw new Refused(`give the id of one session: woodshed-session ${command} <id>`);
@@ -389,6 +409,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       prompt, ...(flags.branch ? { branch: flags.branch } : {}), ...(flags.repo ? { project: flags.repo } : {}), ...(flags.name ? { name: flags.name } : {}),
       ...(flags.agent ? { agent: flags.agent } : {}), ...(flags.model ? { model: flags.model } : {}), ...(flags.effort ? { effort: flags.effort } : {}),
       ...(flags.separate ? { separate: true } : {}),
+      ...(flags.lockdown ? { lockdown: flags.lockdown, ...(flags.allowDomains ? { lockDomains: flags.allowDomains.split(',').filter(Boolean) } : {}) } : {}),
     });
     if (flags.json) return say(JSON.stringify({ session })), 0;
     say(`Started session ${session.id}${session.title ? `: ${session.title}` : ''}, ${session.separate ? 'on its own' : 'as part of this session\'s work'}`);

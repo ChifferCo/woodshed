@@ -21,14 +21,17 @@ export CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
 real=${WOODSHED_REAL_CLAUDE:-$HOME/.local/bin/claude}
 # A tainted session (session/taint.mjs) reaches Anthropic only through the console, which reads each call, and the
 # rest of the world only through its egress proxy: whatever started this claude, the Terminal tab's included.
-if [ -f "${WOODSHED_TAINT_MARKER:-/tmp/woodshed-tainted}" ] && [ -n "${WOODSHED_CONSOLE_URL:-}" ]; then
+# A lockdown chosen without production data (/tmp/woodshed-locked) is held to the same.
+if { [ -f "${WOODSHED_TAINT_MARKER:-/tmp/woodshed-tainted}" ] || [ -f "${WOODSHED_LOCK_MARKER:-/tmp/woodshed-locked}" ]; } && [ -n "${WOODSHED_CONSOLE_URL:-}" ]; then
   if [ -n "${WOODSHED_AGENT_ID:-}" ]; then
-    echo "This session has seen production data: extra agents cannot start." >&2
+    echo "This session is locked down: extra agents cannot start." >&2
     exit 1
   fi
   # shellcheck disable=SC1091
   [ ! -f /tmp/woodshed-egress.env ] || . /tmp/woodshed-egress.env
-  WOODSHED_CLAUDE_AUTH=plan
+  # Through the console, as before: a session on the team key already is, and stays on it (it has no plan to call on).
+  # Any other (its own token, called directly, or none) goes through the console on the plan.
+  [ "${WOODSHED_CLAUDE_AUTH:-}" = key ] || WOODSHED_CLAUDE_AUTH=plan
 fi
 case "${WOODSHED_CLAUDE_AUTH:-}" in
   key) export ANTHROPIC_API_KEY=$SESSION_TOKEN ANTHROPIC_BASE_URL=$WOODSHED_CONSOLE_URL/anthropic ;;

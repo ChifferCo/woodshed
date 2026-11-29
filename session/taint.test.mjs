@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLocked, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
+import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLockSetUp, isLocked, markLockSetUp, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
 
 const ENV = {
   WOODSHED_CONSOLE_URL: 'http://host.docker.internal:7691', PGHOST: 'postgres', WOODSHED_MONGO_HOST: 'mongo:27017',
@@ -39,6 +39,24 @@ test('claude\'s MCP config points each server at the console\'s relay with the s
   const open = mcpConfig({ servers, consoleUrl: 'http://host.docker.internal:7691/', token: 'tok', tainted: false });
   assert.deepEqual(open.mcpServers.docs, { type: 'http', url: 'http://host.docker.internal:7691/mcp/docs', headers: { Authorization: 'Bearer tok' } });
   assert.deepEqual(Object.keys(mcpConfig({ servers, consoleUrl: 'http://c', token: 'tok', tainted: true }).mcpServers), ['woodshed-prod']);
+});
+
+test('a session locked down by choice has production servers alone, off until its person turns one on; a taint turns it on', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lockmcp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const list = [{ name: 'woodshed-prod', production: true }, { name: 'docs', production: false }];
+  const servers = serversOf({ WOODSHED_MCP_SERVERS: JSON.stringify(list) });
+  const names = (config) => Object.keys(config.mcpServers);
+  assert.deepEqual(names(mcpConfig({ servers, consoleUrl: 'http://c', token: 't', tainted: false })), ['woodshed-prod', 'docs'], 'not locked: all');
+  assert.deepEqual(names(mcpConfig({ servers, consoleUrl: 'http://c', token: 't', tainted: false, locked: true })), ['woodshed-prod']);
+  const files = { marker: path.join(dir, 'tainted'), lock: path.join(dir, 'locked'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), claudeJson: path.join(dir, 'claude.json'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [] };
+  const env = { ...ENV, SESSION_TOKEN: 'tok', WOODSHED_MCP_SERVERS: JSON.stringify(list) };
+  await applyLockdown({ proxy: 'http://gw:7693', ca: '-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----', token: 'tok', env, repoDir: '/work/r', tainted: false, level: 'sealed', files });
+  assert.deepEqual(names(JSON.parse(fs.readFileSync(files.mcpConfig, 'utf8'))), ['woodshed-prod']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(files.claudeJson, 'utf8')).projects['/work/r'].disabledMcpServers, ['woodshed-prod'], 'production stays off until a person turns it on: no taint');
+  await applyLockdown({ proxy: null, ca: null, token: 'tok', env, repoDir: '/work/r', files });
+  assert.deepEqual(names(JSON.parse(fs.readFileSync(files.mcpConfig, 'utf8'))), ['woodshed-prod']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(files.claudeJson, 'utf8')).projects['/work/r'].disabledMcpServers ?? [], [], 'a taint has it on');
 });
 
 test('applyTaint writes the marker, the egress variables readable by the session alone, a bundle of both authorities, and turns woodshed-prod on', async (t) => {
@@ -111,4 +129,17 @@ test('a lockdown writes its own marker and not the taint\'s; a taint writes both
   // A session tainted before the lock marker existed has only the taint's.
   fs.rmSync(files.lock);
   assert.equal(isLocked(files.lock, files.marker), true);
+});
+
+test('a lockdown\'s setup is done at its level or a tighter one: limited is not sealed, sealed covers both', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'lock-set-up');
+  assert.equal(isLockSetUp(file, 'limited'), false);
+  await markLockSetUp(file, 'limited');
+  assert.equal(isLockSetUp(file, 'limited'), true);
+  assert.equal(isLockSetUp(file, 'sealed'), false, 'tightening does the rest');
+  await markLockSetUp(file, 'sealed');
+  assert.equal(isLockSetUp(file, 'sealed'), true);
+  assert.equal(isLockSetUp(file, 'limited'), true, 'never back');
 });

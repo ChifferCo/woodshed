@@ -42,7 +42,8 @@ export function proxyTokenOf(headers) {
 
 function splitTarget(authority) {
   const m = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(String(authority ?? ''));
-  return m ? { host: m[1].toLowerCase(), port: Number(m[2]) } : null;
+  // No trailing dot: `api.github.com.` is the same name, and must meet the same rules as `api.github.com`.
+  return m ? { host: m[1].toLowerCase().replace(/\.+$/, ''), port: Number(m[2]) } : null;
 }
 
 /**
@@ -74,11 +75,13 @@ export function anonymousVisibility({ request = https.request } = {}) {
  *                      port?: number, lookup?: Function},
  *          now?: () => number}} opts
  *   `isLocked` is the fleet's: true from the moment a lockdown starts. `repoOf` names the session's own project's repo,
- *   which it may always read (fetch, clone, API reads), public or not. `orgOf` names the owner whose private repos a
+ *   which it may always read (fetch, clone, API reads), public or not. `allowHost(session, host, port)` says whether a
+ *   locked session may still tunnel to a host (the limited level's registries and listed domains, lockdownHosts.mjs);
+ *   `onRefusal(session, host, why)` is told of each refusal, for the session's own list of them. `orgOf` names the owner whose private repos a
  *   session may reach: its project's. `upstream` is where calls go, the real GitHub and internet but in tests
  * @returns {http.Server}  not yet listening
  */
-export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup }) {
+export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup, allowHost = () => false, onRefusal = () => {} }) {
   const request = upstream.request ?? https.request;
   const connect = upstream.connect ?? ((port, host) => net.connect(port, host));
   const plainRequest = upstream.plainRequest ?? http.request;
@@ -127,6 +130,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
   const contexts = new Map();
 
   function noteRefusal(session, host, why) {
+    try { onRefusal(session, host, why); } catch { /* a list that cannot be kept never stops a refusal */ }
     const key = `${session?.id}\n${host}\n${why}`;
     if (refusals.has(key)) return;
     if (refusals.size >= 5000) refusals.clear();
@@ -179,15 +183,16 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     const refuse = (why) => {
       req.resume();
       noteRefusal(session, host, why);
-      refuseHttp(res, 403, `refused by this session's lockdown: ${why}. This session has seen production data, so it reaches only its organization's private repos on GitHub.`);
+      refuseHttp(res, 403, `refused by this session's lockdown: ${why}. ${session.taintedAt ? 'This session has seen production data, so it' : 'This session\'s network is locked down, so it'} reaches only its organization's private repos on GitHub${session.taintedAt ? '' : ' and its own project\'s repo'}.`);
     };
     if (rule.kind === 'deny') return refuse(rule.why);
     const org = orgOf(session);
     if (rule.kind === 'repo') {
       // Its own project's repo it may always read, public or not: fetching code anyone can read takes nothing out, and a
-      // resumed session needs its branch. Writes to it are checked as any repo's.
+      // resumed session needs its branch. A session locked down by choice may push to it too, public or not; one that has
+      // seen production data may not: its writes are checked as any repo's.
       const own = String(repoOf(session) ?? '').toLowerCase();
-      if (!rule.write && own && own === `${rule.owner}/${rule.name}`.toLowerCase()) return send(req, res, host);
+      if ((!rule.write || !session.taintedAt) && own && own === `${rule.owner}/${rule.name}`.toLowerCase()) return send(req, res, host);
       let seen;
       try {
         seen = await visibilityOf(rule.owner, rule.name, session);
@@ -223,7 +228,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
       } catch (err) {
         return refuse(`could not check what the mutation acts on (${String(err?.message ?? err).split('\n')[0]})`);
       }
-      const refusal = nodesRefusal(answer, graphql.ids.length, org);
+      const refusal = nodesRefusal(answer, graphql.ids.length, org, session.taintedAt ? null : repoOf(session));
       if (refusal) return refuse(refusal);
     }
     return send(req, res, host, body);
@@ -302,7 +307,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     if (isLocked(session)) {
       req.resume();
       noteRefusal(session, target.hostname, 'plain HTTP');
-      return refuseHttp(res, 403, `refused by this session's lockdown: ${target.hostname} is not reachable from a session that has seen production data`);
+      return refuseHttp(res, 403, `refused by this session's lockdown: ${target.hostname} is not reachable from ${session.taintedAt ? 'a session that has seen production data' : 'a session whose network is locked down'}`);
     }
     if (target.protocol !== 'http:') {
       req.resume();
@@ -339,17 +344,21 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     };
     if (!session) return fail(407, 'Proxy Authentication Required', 'proxy-authenticate: Basic realm="woodshed"\r\n');
     if (!target) return fail(400, 'Bad Request');
-    if (!isLocked(session)) {
-      // Untainted: wherever on the public internet it asks, for a session whose launcher guards its egress.
-      if (!passThrough(session)) return fail(403, 'Forbidden', '', 'Woodshed: this session reaches the internet itself, not through the console\n');
+    // A locked session is let through to a host its level allows (limited: registries and listed domains), as a tunnel.
+    // Never GitHub's own hosts, which the proxy reads and holds to its rules whatever is listed.
+    const listed = isLocked(session) && !GITHUB_HOSTS.has(target.host) && allowHost(session, target.host, target.port);
+    if (!isLocked(session) || listed) {
+      // Unlocked: wherever on the public internet it asks, for a session whose launcher guards its egress.
+      if (!listed && !passThrough(session)) return fail(403, 'Forbidden', '', 'Woodshed: this session reaches the internet itself, not through the console\n');
+      // Its lockdown may have started (or tightened) while the name resolved or the tunnel opened.
+      const closed = () => (isLocked(session) && !allowHost(session, target.host, target.port)) || socket.destroyed;
       publicAddress(target.host).then((address) => {
-        // Its lockdown may have started while the name resolved.
-        if (isLocked(session) || socket.destroyed) return socket.destroy();
+        if (closed()) return socket.destroy();
         track(session.id, socket);
         const out = connect(target.port, address);
         track(session.id, out);
         out.on('connect', () => {
-          if (isLocked(session)) return socket.destroy();
+          if (closed()) return socket.destroy();
           socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
           if (head?.length) out.write(head);
           out.pipe(socket);
@@ -364,8 +373,9 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
       return;
     }
     if (!GITHUB_HOSTS.has(target.host) || target.port !== 443) {
-      noteRefusal(session, target.host, 'not GitHub');
-      return fail(403, 'Forbidden', '', `Woodshed: refused by this session's lockdown: ${target.host} is not reachable from a session that has seen production data (only the console, its own databases and its organization's private GitHub repos are).\n`);
+      const limited = !session.taintedAt && session.lockLevel === 'limited';
+      noteRefusal(session, target.host, limited ? 'not a registry or a listed domain' : 'not GitHub');
+      return fail(403, 'Forbidden', '', `Woodshed: refused by this session's lockdown: ${target.host} is not reachable from ${session.taintedAt ? 'a session that has seen production data' : `a session whose network is locked down${limited ? ' to limited' : ''}`} (only the console, its own databases and its organization's private GitHub repos are${session.taintedAt ? '' : ', and its own project\'s repo'}${limited ? ', and package registries and the domains an admin listed for this repo, over HTTPS' : ''}).\n`);
     }
     contextFor(target.host).then((secureContext) => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');

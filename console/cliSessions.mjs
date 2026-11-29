@@ -69,7 +69,7 @@ const ROUTES = [
   ['POST', /^\/api\/my\/pulls\/[1-9][0-9]{0,8}\/review$/],
   ['POST', /^\/api\/my\/sessions$/],
   ['POST', /^\/api\/my\/sessions\/[0-9a-f]{8}\/(resume|remove|handoff)$/],
-  ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/(stop|extend|limits|send|rename)$/],
+  ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/(stop|extend|limits|lockdown|send|rename)$/],
   ['GET', /^\/api\/sessions\/[0-9a-f]{8}\/transcript$/],
   ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/app\/(start|stop)$/],
   ['GET', /^\/api\/sessions\/[0-9a-f]{8}\/app-share$/],

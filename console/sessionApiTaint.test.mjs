@@ -155,7 +155,7 @@ test('a settings sync or a home whose body came in while the session was being l
   const claudeSettings = { async sync(args) { synced.push(args); return { version: 2 }; } };
   const homes = { async put(name, req) { for await (const _ of req) { locking = true; } return 10; }, async copy(from, to) { copies.push([from, to]); } };
   const userSettings = { view: () => ({ setUp: true }), noteHome() {} };
-  const fleet = { sessions: () => [session], isLocked: () => locking };
+  const fleet = { sessions: () => [session], isLocked: () => locking, isTainting: () => locking };
   const base = await serve(t, createSessionApi({ fleet, tokens: null, claudeSettings, homes, userSettings }));
   // The lockdown starts while the settings body is on its way.
   const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"version":1,')); setTimeout(() => { locking = true; c.enqueue(new TextEncoder().encode('"changed":{},"removed":[]}')); c.close(); }, 30); } });

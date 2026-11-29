@@ -57,6 +57,8 @@ import { createClaudeSettings } from './claudeSettings.mjs';
 import { createProjectReader } from './projectFile.mjs';
 import { checkEnvSources, createRepoSettings } from './repoSettings.mjs';
 import { createRepoTriggers } from './repoTriggers.mjs';
+import { limitedAllows } from './lockdownHosts.mjs';
+import { levelOf, isTainted } from './lockdown.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
@@ -403,6 +405,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const userSettings = createUserSettings({ store, secrets });
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
+  // The least each repo's sessions are locked down to: the admin's, by the levels this launcher can apply.
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
   const people = createGitHubPeople({ store, github });
   // Behind a hosting proxy the host says who is in: no write access asked of those it signs in, and no People list
@@ -495,6 +498,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // Untainted sessions use it only where their launcher sends them out through it: AWS's guarded network, which only a
     // session that may use production starts on.
     passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && Boolean(session.mayUseProduction),
+    // The limited level's registries and its repo's listed domains; never a taint's, which is sealed.
+    allowHost: (session, host, port) => !isTainted(session) && levelOf(session) === 'limited' && limitedAllows({ host, port, domains: session.lockDomains ?? [] }),
+    onRefusal: (session, host, why) => fleet.noteRefused(session, host, why),
   }) : null;
   // What a session has open that its lockdown would not close goes the moment it starts.
   if (egressProxy) fleet.onLocking((id) => egressProxy.cut(id));

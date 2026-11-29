@@ -1851,3 +1851,30 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
 });
+
+// The one-line functions that say what a session is: tainted (it saw production data), locked (its network is locked
+// down) and lockPending (a lockdown chosen at New session is still to come, so claude gets no prompt yet).
+test('the entrypoint tells a lockdown from a taint, and holds the prompt only for a Claude session whose lockdown is to come', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-lock-'));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const line = (name) => {
+    const found = ENTRYPOINT.split('\n').find((l) => l.startsWith(`${name}() {`));
+    assert.ok(found, `${name} is in entrypoint.sh`);
+    return found.replaceAll('/tmp/woodshed-', `${dir}/`);
+  };
+  const ask = (env, files = []) => {
+    for (const f of files) fs.writeFileSync(path.join(dir, f), '');
+    const out = spawnSync('bash', ['-c', [line('tainted'), line('locked'), line('lockPending'),
+      'echo "tainted=$(tainted && echo 1 || echo 0) locked=$(locked && echo 1 || echo 0) pending=$(lockPending && echo 1 || echo 0)"'].join('\n')], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+    for (const f of files) fs.rmSync(path.join(dir, f));
+    return out.stdout.trim();
+  };
+  assert.equal(ask({}), 'tainted=0 locked=0 pending=0');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed' }), 'tainted=0 locked=0 pending=1', 'a lockdown to come: the prompt is held');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', AGENT: 'codex' }), 'tainted=0 locked=0 pending=0', 'another agent: not yet');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', SESSION_MODE: 'review' }), 'tainted=0 locked=0 pending=0', 'a review is the console\'s own');
+  assert.equal(ask({ WOODSHED_LOCKED: '1' }), 'tainted=0 locked=1 pending=0', 'locked by choice is not tainted');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed' }, ['locked']), 'tainted=0 locked=1 pending=0', 'once locked, nothing is held');
+  assert.equal(ask({ WOODSHED_TAINTED: '1' }), 'tainted=1 locked=1 pending=0', 'a taint is a lockdown too');
+  assert.equal(ask({}, ['tainted']), 'tainted=1 locked=1 pending=0');
+});

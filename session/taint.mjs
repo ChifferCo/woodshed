@@ -2,7 +2,9 @@
 // reaches only the console, which this cannot change. What this does is make the session work within it: every tool
 // goes through the console's egress proxy (git, gh, curl, Node), trusting the proxy's own authority for GitHub, claude
 // reopens on the console's Anthropic proxy with web search and fetch off, and the woodshed-prod MCP server is on.
+// A lockdown chosen at New session or by Lock down does the same without the taint (console/lockdown.mjs).
 //
+//   node taint.mjs lockdown <egress.json>  a locked session's start, not tainted: the same, without the taint marker
 //   node taint.mjs apply <egress.json>   a tainted session's start (session/entrypoint.sh): writes the marker, the
 //                                        egress variables and the CA bundle from the session API's /egress answer
 //   node taint.mjs proxy <proxy URL>     a guarded session's start (AWS): its egress variables, no CA, no marker
@@ -23,6 +25,8 @@ import { isMain } from '../shared/isMain.mjs';
 // (TAINT_MARKER: what it may keep). A taint writes both; today nothing else locks a session.
 export const LOCK_MARKER = '/tmp/woodshed-locked';
 export const TAINT_MARKER = '/tmp/woodshed-tainted';
+// Written once a chosen lockdown's setup is all in place (statusd's POST /lockdown), as TAINT_SET_UP is for a taint.
+export const LOCK_SET_UP = '/tmp/woodshed-lock-set-up';
 // Written once the session's side of the taint is all in place (statusd's POST /taint): the marker alone says only that
 // it began, so a notice after a setup that failed partway finishes it rather than answering that it was done.
 export const TAINT_SET_UP = '/tmp/woodshed-taint-set-up';
@@ -47,6 +51,23 @@ export function isLocked(marker = LOCK_MARKER, taintMarker = TAINT_MARKER) {
 /** @returns {boolean}  whether the session's side of its taint was all set up */
 export function isTaintSetUp(file = TAINT_SET_UP) {
   return existsSync(file);
+}
+
+const LOCK_RANK = { limited: 1, sealed: 2 };
+const lockRank = (level) => LOCK_RANK[level] ?? 2;
+
+/** @returns {boolean}  whether the session's side of its chosen lockdown was all set up, at this level or a tighter one */
+export function isLockSetUp(file = LOCK_SET_UP, level = 'sealed') {
+  try {
+    return lockRank(JSON.parse(readFileSync(file, 'utf8')).level) >= lockRank(level);
+  } catch {
+    return false;
+  }
+}
+
+/** Says the session's side of its chosen lockdown is all in place, at `level`. */
+export async function markLockSetUp(file = LOCK_SET_UP, level = 'sealed') {
+  await fs.writeFile(file, `${JSON.stringify({ at: new Date().toISOString(), level })}\n`);
 }
 
 /** Says the session's side of its taint is all in place. */
@@ -160,13 +181,15 @@ export function serversOf(env) {
 
 /**
  * claude's --mcp-config: each server at the console's relay, with the session's own token, which no server ever sees.
- * @param {{servers: {name: string, production: boolean}[], consoleUrl: string, token: string, tainted: boolean}} args
- * @returns {object}  a tainted session's has its production servers alone
+ * @param {{servers: {name: string, production: boolean}[], consoleUrl: string, token: string, tainted: boolean,
+ *          locked?: boolean}} args  `locked`: the network is locked down, by choice or by a taint
+ * @returns {object}  a locked session's has its production servers alone: a lockdown leaves no ordinary MCP server
  */
-export function mcpConfig({ servers, consoleUrl, token, tainted }) {
+export function mcpConfig({ servers, consoleUrl, token, tainted, locked = false }) {
   const mcpServers = {};
-  for (const { name, production } of servers) {
-    if (tainted && !production) continue;
+  for (const server of servers) {
+    const { name, production } = server;
+    if ((tainted || locked) && !production) continue;
     mcpServers[name] = { type: 'http', url: `${consoleUrl.replace(/\/+$/, '')}/mcp/${name}`, headers: { Authorization: `Bearer ${token}` } };
   }
   return { mcpServers };
@@ -190,27 +213,30 @@ export function withProdServers(text, repoDir, names, on) {
 }
 
 /** Writes claude's --mcp-config and turns the production servers on or off: off until the person turns one on. */
-export async function writeMcpConfig({ env, repoDir, tainted, file = MCP_CONFIG_FILE, claudeJson = path.join(os.homedir(), '.claude.json') }) {
+export async function writeMcpConfig({ env, repoDir, tainted, locked = false, file = MCP_CONFIG_FILE, claudeJson = path.join(os.homedir(), '.claude.json') }) {
   const servers = serversOf(env);
   if (!servers.length || !env.WOODSHED_CONSOLE_URL) return { servers: [], production: [] };
-  await fs.writeFile(file, `${JSON.stringify(mcpConfig({ servers, consoleUrl: env.WOODSHED_CONSOLE_URL, token: env.SESSION_TOKEN ?? '', tainted }), null, 2)}\n`, { mode: 0o600 });
+  await fs.writeFile(file, `${JSON.stringify(mcpConfig({ servers, consoleUrl: env.WOODSHED_CONSOLE_URL, token: env.SESSION_TOKEN ?? '', tainted, locked }), null, 2)}\n`, { mode: 0o600 });
   const production = servers.filter((s) => s.production).map((s) => s.name);
   if (production.length) {
     const before = await fs.readFile(claudeJson, 'utf8').catch(() => null);
     await fs.writeFile(claudeJson, withProdServers(before, repoDir, production, tainted));
   }
-  return { servers: servers.filter((s) => !tainted || s.production).map((s) => s.name), production };
+  return { servers: servers.filter((s) => !(tainted || locked) || s.production).map((s) => s.name), production };
 }
 
 /**
  * The session's side of the network's lockdown: the lock marker, the egress variables, the CA bundle, and its MCP
  * servers cut to what a locked session gets.
+ * `tainted` (the default, the stricter) is a session that has seen production data. A session locked down by choice
+ * (`tainted: false`) keeps the production servers off until its person turns one on; either has no ordinary server.
  * @param {{proxy: string|null, ca: string|null, token: string, env: Record<string, string|undefined>, repoDir: string,
+ *          tainted?: boolean, level?: string,
  *          files?: {lock?: string, envFile?: string, bundle?: string, claudeJson?: string, mcpConfig?: string, profiles?: string[]}}} args
  * @returns {Promise<{egress: boolean, variables: Record<string, string>}>}  whether the egress variables were written
  *   (there was a proxy and a CA), and them, for the caller's own process
  */
-export async function applyLockdown({ proxy, ca, token, env, repoDir, files = {} }) {
+export async function applyLockdown({ proxy, ca, token, env, repoDir, tainted = true, level = 'sealed', files = {} }) {
   const lock = files.lock ?? LOCK_MARKER;
   const envFile = files.envFile ?? EGRESS_ENV_FILE;
   const bundle = files.bundle ?? EGRESS_CA_BUNDLE;
@@ -224,8 +250,8 @@ export async function applyLockdown({ proxy, ca, token, env, repoDir, files = {}
     await fs.writeFile(envFile, egressEnvText({ proxy, token, env, caBundle: bundle }), { mode: 0o600 });
     await addProfileLine(profiles);
   }
-  // Its production servers on, and the others out of claude's config: the relay refuses them now anyway.
-  await writeMcpConfig({ env, repoDir, tainted: true, file: files.mcpConfig ?? MCP_CONFIG_FILE, claudeJson });
+  // The production servers alone, on for a taint and off for a lockdown by choice; the others are out of claude's config.
+  await writeMcpConfig({ env, repoDir, tainted, locked: true, file: files.mcpConfig ?? MCP_CONFIG_FILE, claudeJson });
   return { egress: Boolean(proxy && ca), variables };
 }
 
@@ -249,14 +275,23 @@ if (isMain(import.meta.url)) {
     // A resumed tainted session's start sets the rest up itself, before claude opens: statusd has nothing to finish.
     await markTaintSetUp();
     console.log(`egress: ${egress ? 'through the console' : 'none'}`);
+  } else if (what === 'lockdown') {
+    // A resumed session whose network was locked down by choice, not by production data: no taint marker.
+    const answer = JSON.parse(await fs.readFile(arg, 'utf8'));
+    const level = process.env.WOODSHED_LOCK_LEVEL || 'sealed';
+    const { egress } = await applyLockdown({ proxy: answer.proxy, ca: answer.ca, token, env: process.env, repoDir, tainted: false, level });
+    await markLockSetUp(LOCK_SET_UP, level);
+    console.log(`egress: ${egress ? 'through the console' : 'none'}`);
   } else if (what === 'proxy') {
     await fs.writeFile(EGRESS_ENV_FILE, egressEnvText({ proxy: arg, token, env: process.env }), { mode: 0o600 });
     console.log('egress: through the console');
   } else if (what === 'mcp-config') {
-    const { servers, production } = await writeMcpConfig({ env: process.env, repoDir, tainted: isLocked() || process.env.WOODSHED_LOCKED === '1' || process.env.WOODSHED_TAINTED === '1' });
+    const tainted = isTainted() || process.env.WOODSHED_TAINTED === '1';
+    const locked = tainted || isLocked() || process.env.WOODSHED_LOCKED === '1';
+    const { servers, production } = await writeMcpConfig({ env: process.env, repoDir, tainted, locked });
     console.log(JSON.stringify({ servers, production }));
   } else {
-    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config');
+    console.error('usage: taint.mjs apply <egress.json> | lockdown <egress.json> | proxy <url> | mcp-config');
     process.exit(2);
   }
 }
