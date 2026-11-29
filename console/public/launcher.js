@@ -848,7 +848,7 @@
     const noToken = h('div', { class: 'launch-setup', hidden: true });
     const tokenHelp = h('p', { class: 'sub' }, 'For Claude, run ', h('code', null, 'claude setup-token'),
       ' on your laptop. For Codex, run ', h('code', null, 'codex login'), ' and copy ', h('code', null, '~/.codex/auth.json'),
-      ', or use an OpenAI API key. Save it on My settings: your sessions run on your own plan or sign-in. Grok Build, OpenCode and Antigravity CLI run on your own sign-in too: ',
+      ', or use an OpenAI API key. Save it on My settings: your sessions run on your own plan or sign-in. Grok Build, OpenCode, Antigravity CLI and Pi run on your own sign-in too: ',
       ...A.OWN_SIGN_IN_AGENTS.flatMap((id, i) => [i ? ', ' : '', h('a', { href: `/settings#${id}` }, A.agent(id).product)]), '.');
     const el = h('section', { class: 'launch' },
       // On a phone New session is a screen of its own (/?new=1), and this is the way back to the list.
