@@ -325,6 +325,9 @@ export async function reviewCommand({ origin, rest }, deps) {
         : 'Review is on: the console reviews each new commit of a pull request.');
       return EXIT.done;
     }
+    if (review?.runner === 'woodshed' && findings.missing.length) {
+      say('Reviews run in a Woodshed session now, but until the steps above are done a verdict is posted as a plain comment, not a review.');
+    }
     if (!signIn && readiness && !findings.missing.length) {
       say(review && review.runner !== 'woodshed'
         ? `Review runs ${words(review)}, by the repo's project file: woodshed review enable, in a pull request, moves it to a Woodshed session.`

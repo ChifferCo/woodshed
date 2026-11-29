@@ -165,7 +165,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // The repos sessions can start on: the installation's own (read-only here), and the ones added on this page.
   // `error` is {message, link?}: the server's refusal, shown under the field with the page that fixes it. `typing` is
   // true once Another repo is picked from the list: the field then takes owner/name typed in.
-  const repoForm = { repo: '', name: '', error: null, notice: null, busy: false, typing: false };
+  const repoForm = { repo: '', name: '', error: null, notice: null, busy: false, typing: false, steps: [] };
   // The list's last option, which swaps it for the field: a value no repo can have.
   const TYPE_ONE = ':type';
   // What Add a repo offers (GET /api/console-settings/projects/repos): `repos` the App may reach and that are not
@@ -291,10 +291,13 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     if (name && !NAME_RE.test(name)) { repoForm.error = { message: 'The name is lowercase letters and digits, in words joined by single dashes.' }; render(); return; }
     repoForm.error = null;
     repoForm.notice = null;
+    repoForm.steps = [];
     repoForm.busy = true;
     render();
     try {
-      data = { ...data, ...(await W.postJson('/api/console-settings/projects', { repo, name })) };
+      const out = await W.postJson('/api/console-settings/projects', { repo, name });
+      data = { ...data, ...out };
+      repoForm.steps = Array.isArray(out.nextSteps) ? out.nextSteps : [];
       repoForm.repo = '';
       repoForm.name = '';
       repoForm.typing = false;
@@ -360,6 +363,17 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // Where the App is given more repos: each account's installation settings, or the App's install page for another
   // account. A repo granted there shows here once the list is read again, on List again or when the tab comes back.
   // Shown with the typed field too: a repo typed in that the App cannot reach is given to it there.
+  // What the repo just added still needs (the readiness check's missing steps): each says what to do, where and who.
+  // A link in a step opens on GitHub or this console only.
+  function repoNextSteps() {
+    if (!repoForm.steps?.length) return null;
+    const linked = (text) => String(text).split(/(https:\/\/[^\s)]*[^\s).,;:])/).map((part, i) => (i % 2
+      ? h('a', { href: part, target: '_blank', rel: 'noopener' }, `${part.replace(/^https:\/\//, '')} ↗`) : part));
+    return h('div', { class: 'sub', role: 'status', style: 'grid-column: 1 / -1; margin: 0' },
+      h('strong', null, 'Still to do before reviews count as reviews on GitHub'),
+      h('ul', null, repoForm.steps.map((m) => h('li', null, linked(m.step)))));
+  }
+
   function repoAccessNote() {
     const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, `${text} ↗`);
     const again = h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => loadRepoChoices() }, 'List again');
@@ -411,6 +425,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
             onkeydown: (e) => { if (e.key === 'Enter') addRepo(); },
           })),
         repoAccessNote(),
+        repoNextSteps(),
         repoForm.error && h('p', { class: 'form-error', role: 'alert' }, W.errorParts(repoForm.error))),
       h('div', { class: 'card-foot' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: repoForm.busy, onclick: addRepo }, repoForm.busy ? 'Checking with GitHub…' : 'Add repo'),

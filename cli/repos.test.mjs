@@ -69,6 +69,17 @@ test('repo add and remove send owner/name and report the saved name', async (t) 
   ]);
 });
 
+test('repo add says what is still missing, with the step and who takes it, and still succeeds', async (t) => {
+  const steps = [{ key: 'reviewer-installed', by: 'admin', step: 'An owner of acme installs the reviewer App on acme/web: https://github.com/apps/r/installations/new.' }];
+  const c = cliFor(t, { body: { repo: 'acme/web', name: 'web', nextSteps: steps } });
+  const { code, out } = await c.run('add', 'acme/web');
+  assert.equal(code, 0);
+  assert.match(out, /Added acme\/web \(web\)\./);
+  assert.match(out, /Still to do before reviews count as reviews on GitHub:\n  - An owner of acme installs the reviewer App on acme\/web: https:\/\/github\.com\/apps\/r\/installations\/new\./);
+  assert.match(out, /woodshed review status --repo acme\/web/);
+  assert.deepEqual(JSON.parse((await c.run('add', 'acme/web', '--json')).out).nextSteps, steps);
+});
+
 test('GitHub App access exits 2, prints the link and retry, and opens only from a terminal with browser allowed', async (t) => {
   const options = { status: 409, body: { status: 'needs-github-app', error: 'Install the App on acme.', url: install } };
   const c = cliFor(t, options);
