@@ -48,7 +48,7 @@ async function fakeGitHub(t) {
   return { seen, port, ca: await certs.caPem() };
 }
 
-async function setup(t, { passThrough = () => true, names = {}, connect: connectTo = null, repoOf = () => 'acme/api' } = {}) {
+async function setup(t, { passThrough = () => true, names = {}, connect: connectTo = null, repoOf = () => 'acme/api', domains = ['pkgs.corp.test'] } = {}) {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
   const github = await fakeGitHub(t);
@@ -67,7 +67,7 @@ async function setup(t, { passThrough = () => true, names = {}, connect: connect
     visibility: async (owner, name) => (name === 'site' || owner === 'octocat' ? 'public' : 'unknown'),
     upstream: { ca: github.ca, port: github.port, lookup, ...(connectTo && { connect: connectTo }) },
     passThrough,
-    allowHost: (session, host, port) => session.lockLevel === 'limited' && !session.taintedAt && limitedAllows({ host, port, domains: ['pkgs.corp.test'] }),
+    allowHost: (session, host, port) => session.lockLevel === 'limited' && !session.taintedAt && limitedAllows({ host, port, domains }),
     onRefusal: (session, host, why) => refused.push([session.id, host, why]),
     // Names as the session's pass-through resolves them.
     lookup: (host, opts, cb) => (names[host] ? cb(null, names[host].map((address) => ({ address, family: net.isIP(address) }))) : cb(new Error('ENOTFOUND'))),
@@ -279,4 +279,19 @@ test('a session locked down to limited tunnels to a registry or a listed domain 
   assert.equal((await connect(port, 'registry.npmjs.org:443', 'tok-locked')).status, 403);
   assert.equal((await connect(port, 'registry.npmjs.org:443', 'tok-tainted')).status, 403);
   assert.deepEqual(dialed, ['93.184.216.34:443', '93.184.216.35:443']);
+});
+
+test('a limited session never gets a raw tunnel to GitHub, with or without the trailing dot, whatever is listed', async (t) => {
+  const dialed = [];
+  const { port, ca } = await setup(t, { domains: ['github.com', '*.github.com'], connect: (p, address) => { dialed.push(`${address}:${p}`); return net.connect(1, '127.0.0.1'); }, names: { 'api.github.com': ['140.82.112.5'], 'github.com': ['140.82.112.3'] } });
+  for (const host of ['api.github.com', 'api.github.com.', 'github.com.', 'API.GITHUB.COM..']) {
+    const tunnel = await connect(port, `${host}:443`, 'tok-limited');
+    assert.equal(tunnel.status, 200, host);
+    // The proxy's own authority answers the handshake: the proxy reads what goes through, as for any session.
+    const servername = host.replace(/\.+$/, '').toLowerCase();
+    const secure = tls.connect({ socket: tunnel.socket, servername, ca });
+    await new Promise((resolve, reject) => { secure.once('secureConnect', resolve); secure.once('error', reject); });
+    secure.destroy();
+  }
+  assert.deepEqual(dialed, [], 'nothing was dialed raw');
 });

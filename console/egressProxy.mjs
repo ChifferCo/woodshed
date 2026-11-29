@@ -42,7 +42,8 @@ export function proxyTokenOf(headers) {
 
 function splitTarget(authority) {
   const m = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(String(authority ?? ''));
-  return m ? { host: m[1].toLowerCase(), port: Number(m[2]) } : null;
+  // No trailing dot: `api.github.com.` is the same name, and must meet the same rules as `api.github.com`.
+  return m ? { host: m[1].toLowerCase().replace(/\.+$/, ''), port: Number(m[2]) } : null;
 }
 
 /**
