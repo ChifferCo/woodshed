@@ -62,7 +62,7 @@ export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
 // A first prompt is the whole brief for a session that knows nothing else: room for a long one, not for a dump.
 export const MAX_PROMPT_CHARS = 20_000;
-const SESSION_PATH_RE = /^\/sessions\/([0-9a-f]{8})(?:\/(messages|wait|transcript|stop|resume|rename))?$/;
+const SESSION_PATH_RE = /^\/sessions\/([0-9a-f]{8})(?:\/(messages|wait|transcript|stop|resume|rename|lockdown))?$/;
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
 // statusd types no more in one go (session/statusd.mjs, MAX_SEND_CHARS), less the line that says who sent it.
 export const MAX_MESSAGE_CHARS = 7500;
@@ -102,7 +102,7 @@ export function sessionForStartToken(given, sessions) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === '/rename' || pathname === '/lockdown' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -191,6 +191,12 @@ export function createSessionStarts({
       if (read.tooLarge || read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
       return rename(res, session, session, read.body);
     }
+    if (pathname === '/lockdown') {
+      if (req.method !== 'POST') return notFound(req, res);
+      const read = await readJson(req);
+      if (read.tooLarge || read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+      return lockDown(res, session, session, read.body);
+    }
     if (pathname === '/sessions') {
       if (req.method === 'GET') {
         req.resume();
@@ -241,6 +247,7 @@ export function createSessionStarts({
     if (read.tooLarge) return reply(res, 413, { error: 'too large' });
     if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
     if (action === 'rename') return rename(res, session, other, read.body);
+    if (action === 'lockdown') return lockDown(res, session, other, read.body);
     return message(res, session, other, read.body);
   }
 
@@ -284,6 +291,19 @@ export function createSessionStarts({
     if (!said) return reply(res, 400, { error: 'nothing to send' });
     if (said.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
     return agentAction(req, res, route, login, { body: { text: `[Message from this session's own agent]\n\n${said}` } });
+  }
+
+  // Lock another session of the same person's down, or this one itself: it only tightens (fleet.lockDown), so an agent can
+  // give a session fewer ways out and never more. A locked session cannot call this at all (mayStartSessions).
+  async function lockDown(res, from, session, body) {
+    try {
+      await fleet.lockDown(session, { level: String(body?.level ?? ''), domains: body?.domains, why: `asked by session ${from.id}`, by: from.owner });
+    } catch (err) {
+      if (!err?.shown) throw err;
+      return reply(res, 400, { error: err.message });
+    }
+    console.log('sessionStarts: session locked down', { from: from.id, id: session.id, level: session.lockLevel ?? null });
+    return reply(res, 200, { session: summary(session) });
   }
 
   function rename(res, from, session, body) {
@@ -486,6 +506,8 @@ export function createSessionStarts({
       model: typeof body.model === 'string' ? body.model : '', effort: typeof body.effort === 'string' ? body.effort : '', permissionMode,
       project: typeof body.project === 'string' && body.project ? body.project : from.project, startedFrom: from.id,
       ...(body.separate === true ? { startedApart: true } : {}),
+      // How far the new session's network may reach: this session is open (a locked one cannot start sessions), so any level.
+      ...(typeof body.lockdown === 'string' && body.lockdown ? { lockdown: body.lockdown, lockDomains: body.lockDomains } : {}),
     });
     if (answer.status !== 201) {
       console.log('sessionStarts: start refused', { from: from.id, owner: login, why: 'start checks', status: answer.status });

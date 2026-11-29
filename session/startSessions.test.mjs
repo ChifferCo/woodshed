@@ -247,3 +247,23 @@ test('a question ends the turn: --question with --wait is refused, and nothing i
   assert.match(out.stderr, /--question asks and ends the turn/);
   assert.equal(out.calls.filter((c) => c.method === 'POST').length, 0);
 });
+
+test('lockdown tightens this session or another, and new passes --lockdown and its domains on', async () => {
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [
+    [200, { session: { id: 'aaaa0001', title: 'Billing' } }],
+    [200, { session: { id: 'c0c0c0c0', title: 'Totals' } }],
+    [201, { session: { ...started, id: 'd0d0d0d0' } }],
+  ] });
+  assert.equal(await run({ ...args, argv: ['lockdown', '--level', 'sealed'] }), 0);
+  assert.equal(await run({ ...args, argv: ['lockdown', 'c0c0c0c0', '--level', 'limited', '--allow-domains', 'a.test,*.b.test'] }), 0);
+  assert.equal(await run({ ...args, argv: ['new', '--lockdown', 'limited', '--allow-domains', 'a.test', 'do it'] }), 0);
+  const sent = out.calls.map((c) => [c.url.replace('http://10.8.0.1:7691', ''), c.body]);
+  assert.deepEqual(sent[0], ['/lockdown', { level: 'sealed' }]);
+  assert.deepEqual(sent[1], ['/sessions/c0c0c0c0/lockdown', { level: 'limited', domains: ['a.test', '*.b.test'] }]);
+  assert.equal(sent[2][1].lockdown, 'limited');
+  assert.deepEqual(sent[2][1].lockDomains, ['a.test']);
+  const bad = io({ files: { '/tmp/token': TOKEN }, answers: [] });
+  assert.equal(await run({ ...bad.args, argv: ['lockdown', '--level', 'open'] }), 1);
+  assert.equal(await run({ ...bad.args, argv: ['lockdown', '--level', 'sealed', '--allow-domains', 'a.test'] }), 1);
+  assert.equal(bad.out.calls.length, 0, 'nothing sent for a level that is not a lockdown');
+});

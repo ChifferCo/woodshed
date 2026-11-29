@@ -307,7 +307,7 @@ the network is the same whichever asked. Nothing else of production access comes
 though an admin could add one afterwards on Console settings, which this network holds exactly as it would have with
 `prod_mcp`.
 
-- **What starts there.** A session that asks for a lockdown at New session, or whose repo's minimum requires one, starts
+- **What starts there.** A session that asks for a lockdown at New session (or its agent does, from the command line), starts
   on the guarded network, open, its traffic through the console's egress proxy (which lets an unlocked session go anywhere
   over HTTP(S)); the console locks it once its setup is done and the proxy then holds it to its level. A session started
   anywhere else cannot be moved there, so it cannot be locked down later: Lock down is offered only on a session that

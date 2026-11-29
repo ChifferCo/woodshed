@@ -88,10 +88,8 @@
 //                                   or take it out of its group (fleet.regroup)
 //   POST /api/sessions/<id>/extend  its pause or stop, whichever comes first, an hour later. These two are a private
 //                                session's owner's and a shared one's assignee's alone: 403 for anyone else
-//   POST /api/sessions/<id>/lockdown  {"level": "sealed"}   lock its network down, for good (levels only tighten): its owner's, or
-//                                its assignee's. A repo's minimum is set on its settings page: POST
-//                                /api/console-settings/projects/lockdown {"name", "minimum": "open"|"limited"|"sealed",
-//                                "domains": ["example.com", "*.corp.test"]}, admin
+//   POST /api/sessions/<id>/lockdown  {"level": "limited"|"sealed", "domains": ["example.com", "*.corp.test"]}   lock its network
+//                                down, for good (levels only tighten; domains are for limited alone): its owner's, or its assignee's
 //   POST /api/sessions/<id>/limits  {"idleHours": 2, "lifetimeHours": 12}   this session's own pause and stop; a key
 //                                left out or null goes back to its owner's or the console's
 //   POST /api/my/uploads?name=<file>   one file for your next New session, as the body; {"id"} names it in
@@ -422,7 +420,6 @@ const PROJECT_CHANNEL_PATH = `${PROJECTS_PATH}/slack-channel`;
 const SLACK_SETUP_PATH = '/api/console-settings/slack';
 const SLACK_SETUP_WRITE_RE = /^\/api\/console-settings\/slack(?:\/(check|recheck|channels|disconnect))?$/;
 const PROJECT_TRIGGERS_PATH = `${PROJECTS_PATH}/triggers`;
-const PROJECT_LOCKDOWN_PATH = `${PROJECTS_PATH}/lockdown`;
 const MCP_SERVERS_PATH = '/api/console-settings/mcp-servers';
 const MCP_SERVERS_TEST_PATH = `${MCP_SERVERS_PATH}/test`;
 const MCP_SERVERS_WRITES = new Set([MCP_SERVERS_PATH, `${MCP_SERVERS_PATH}/remove`, `${MCP_SERVERS_PATH}/header`, MCP_SERVERS_TEST_PATH]);
@@ -971,12 +968,12 @@ export function createHandler({
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, grokLogin = null, appPorts = null,
-  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, repoLockdown = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
   cli = null, reviewReadiness = null, analytics = null,
 }) {
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
-  const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, lockdownOf: (project) => repoLockdown?.view(project) ?? null, myView: (login) => myView(login), hostGroups: repoPage }) : null;
+  const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
   const hosts = knownHosts(config);
   const soloLogin = soloLoginOf(config);
   // A config made in a test or by a program embedding the console may not have been through loadConfig.
@@ -1561,8 +1558,11 @@ export function createHandler({
       repo: defaultProject(config).repo,
       // The rail marks each session's project, in its colour, only when there is more than one to tell apart.
       // Each with its own label (repoTriggers.mjs), which a session's details name; `label` is the default project's.
-      projects: projectsWithColors().map(({ name, color, default: main }) => ({ name, color, default: main, ...(repoTriggers ? { label: repoTriggers.of(name).label } : {}), ...(repoLockdown ? { lockdown: repoLockdown.view(name) } : {}) })),
+      projects: projectsWithColors().map(({ name, color, default: main }) => ({ name, color, default: main, ...(repoTriggers ? { label: repoTriggers.of(name).label } : {}) })),
       label: repoTriggers?.of(defaultProject(config).name).label ?? config.label,
+      // The lockdowns this console can give a session (its launcher's), for the Lock down action.
+      lockdownLevels: fleet.lockdownLevels?.() ?? [],
+      lockdownLive: fleet.lockdownLive?.() ?? true,
       maxRunning: config.maxRunning,
       login,
       // Whether session apps are on: their name's domain, or with app ports the console's own name.
@@ -1763,8 +1763,9 @@ export function createHandler({
   // The projects for New session and My settings. A console made without projectAccess (tests, old callers) has one.
   async function projectsView(login) {
     const view = await projectsViewOf(login);
-    // The lockdowns a session on each repo may start with: from its admin's minimum, up (repoLockdown.mjs).
-    return repoLockdown ? { ...view, projects: view.projects.map((p) => ({ ...p, lockdown: repoLockdown.view(p.name) })) } : view;
+    // The lockdowns a person may pick at New session: what this console's launcher can apply (open is always there).
+    const levels = fleet.lockdownLevels?.() ?? [];
+    return levels.length ? { ...view, lockdownLevels: ['open', ...levels] } : view;
   }
 
   async function projectsViewOf(login) {
@@ -1965,7 +1966,7 @@ export function createHandler({
    * @returns {Promise<{status: number, body: object}>}  201 and the session, or the refusal the caller answers with
    */
   async function startMine(login, body, { startedFrom = null, startedApart = false } = {}) {
-    const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds, lockdown } = body;
+    const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds, lockdown, lockDomains } = body;
     const herdrParent = body.herdrParent === true;
     const refused = await startRefusal(login, { agent, model, effort });
     if (refused) return refused;
@@ -1975,7 +1976,7 @@ export function createHandler({
       return { status: 403, body: { error: `you cannot start sessions on a project named ${String(body.project ?? '').slice(0, 40)}: it is not one of this console's, or you have no write access to its repo` } };
     }
     try {
-      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart, lockdown });
+      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart, lockdown, lockDomains });
       return { status: 201, body: publicSession(session) };
     } catch (err) {
       // The page's own refusals (a branch name git would refuse, a project not ready), as myWrite answers them.
@@ -2697,7 +2698,7 @@ export function createHandler({
       else if (action === 'lockdown') {
         // A private session's owner and a shared one's assignee alone, as for its limits. Levels only tighten.
         fleet.refuseUnlessTheirs(session, login);
-        await fleet.lockDown(session, { level: String(body?.level ?? ''), why: 'asked on the session\'s page', by: login });
+        await fleet.lockDown(session, { level: String(body?.level ?? ''), domains: body?.domains, why: 'asked on the session\'s page', by: login });
       } else fleet.setLimits(session, body ?? {}, login);
       return reply(res, 200, { ...publicSession(session), ...limitView(session) });
     } catch (err) {
@@ -2947,7 +2948,6 @@ export function createHandler({
     await addedProjects.remove({ name, by });
     projectColors?.forget({ name });
     repoTriggers?.forget(name);
-    repoLockdown?.forget(name);
     slack?.setProjectChannel({ project: name, channel: '', by });
   }
 
@@ -2970,14 +2970,6 @@ export function createHandler({
         if (!allProjects(config).some((p) => p.name === body.name)) return reply(res, 400, { error: `There is no project called ${body.name}.` });
         await repoTriggers.set({ project: body.name, label: body.label, labels: body.labels, comments: body.comments, by: login ?? 'console' });
         return reply(res, 200, { triggers: repoTriggersView(body.name) });
-      } else if (pathname === PROJECT_LOCKDOWN_PATH) {
-        // The least a repo's sessions are locked down to: the console's, never the project file's, which an agent can edit.
-        if (!repoLockdown) return reply(res, 404, { error: 'this console keeps no lockdown settings for its repos' });
-        if (!allProjects(config).some((p) => p.name === body.name)) return reply(res, 400, { error: `There is no project called ${body.name}.` });
-        if (body.minimum !== undefined) repoLockdown.set({ project: body.name, minimum: body.minimum, by: login ?? 'console' });
-        // The domains a limited session may reach, beside the registries: a list, or text one to a line.
-        if (body.domains !== undefined) repoLockdown.setDomains({ project: body.name, domains: body.domains, by: login ?? 'console' });
-        return reply(res, 200, { lockdown: repoLockdown.view(body.name) });
       } else if (pathname === PROJECT_CHANNEL_PATH) {
         if (!addedProjects) return reply(res, 404, { error: 'this console keeps no list of repos' });
         if (!slack) return reply(res, 404, { error: 'this console posts nothing to Slack' });
@@ -3148,7 +3140,7 @@ export function createHandler({
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
-    if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH || pathname === PROJECT_LOCKDOWN_PATH) return consoleSettingsWrite(req, res, pathname, login);
+    if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);
     if (pathname === '/api/my/sessions' || pathname === '/api/my/remove' || pathname === MY_DEFAULT_PROJECT_PATH || MY_TOKEN_RE.test(pathname) || pathname === MY_LIMITS_PATH || MY_CODEX_AUTH_RE.test(pathname) || MY_AGENT_AUTH_RE.test(pathname) || MY_FILE_RE.test(pathname)
       || MY_GITHUB_RE.test(pathname) || MY_SESSION_ACTION_RE.test(pathname) || pathname === '/api/my/home/forget' || pathname === '/api/my/databases'

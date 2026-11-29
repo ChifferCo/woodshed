@@ -858,7 +858,7 @@ async function readBody(req, limit = MAX_BODY_BYTES) {
  *   and the page shows them after its own groups. A hook that throws, or answers anything but markup or null, adds
  *   none, and the page is shown without them.
  */
-export function createRepoSettingsApi({ repoSettings, config, projectAccess = null, slackOf = null, triggersOf = null, lockdownOf = null, myView = null, hostGroups = null }) {
+export function createRepoSettingsApi({ repoSettings, config, projectAccess = null, slackOf = null, triggersOf = null, myView = null, hostGroups = null }) {
   async function canWrite(login, name) {
     if (projectAccess) return Boolean(await projectAccess.forStart(login, name));
     return projectNamed(config, name)?.default === true;
@@ -872,7 +872,7 @@ export function createRepoSettingsApi({ repoSettings, config, projectAccess = nu
 
   async function adminView(project, headers) {
     const [view, host] = await Promise.all([repoSettings.view(project, { headers, controls: true }), hostGroupsOf(project, headers)]);
-    return { ...view, slack: slackOf?.(project) ?? null, triggers: triggersOf?.(project) ?? null, lockdown: lockdownOf?.(project) ?? null, host };
+    return { ...view, slack: slackOf?.(project) ?? null, triggers: triggersOf?.(project) ?? null, host };
   }
 
   // The program's groups for the repo's page, as the page puts them in: its markup, and the scripts (paths on the

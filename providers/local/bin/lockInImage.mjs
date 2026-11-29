@@ -59,6 +59,8 @@ const PRIVATE_STUB = (process.env.WOODSHED_PROOF_PRIVATE_REPO || '').toLowerCase
 const CONSOLE_NAME = 'woodshed-console';
 // The level the session is started at: PROOF_LOCK_LEVEL=limited|sealed (default sealed).
 const LEVEL = process.env.PROOF_LOCK_LEVEL || 'sealed';
+// With limited: the domains listed for the session, PROOF_DOMAINS=example.org,another.test (default none).
+const DOMAINS = (process.env.PROOF_DOMAINS || '').split(',').filter(Boolean);
 // PROOF_AGENT=codex|antigravity runs the start of a session on that agent, held until its lockdown (default claude).
 const AGENT = process.env.PROOF_AGENT || 'claude';
 
@@ -170,7 +172,7 @@ async function main() {
   const anonymous = anonymousVisibility();
   const egressServer = createEgressProxy({
     sessions: () => fleet.sessions(), isLocked: fleet.isLocked, orgOf: () => REPO.split('/')[0], repoOf: () => REPO, certs,
-    allowHost: (session, host, port) => levelOf(session) === 'limited' && !session.taintedAt && limitedAllows({ host, port, domains: [] }),
+    allowHost: (session, host, port) => levelOf(session) === 'limited' && !session.taintedAt && limitedAllows({ host, port, domains: session.lockDomains ?? [] }),
     onRefusal: (session, host, why) => console.log('refused list:', { host, why }),
     visibility: async (owner, name) => (`${owner}/${name}`.toLowerCase() === PRIVATE_STUB ? 'private' : anonymous(owner, name)),
   });
@@ -181,7 +183,7 @@ async function main() {
 
   say(`A private session started with Network = ${LEVEL}: the start holds its prompt, locks it down, then gives it`);
   const session = await fleet.createSession({
-    kind: 'task', number: null, title: 'lock proof', startedBy: OWNER, owner: OWNER, trigger: 'my-woodshed', branch: BRANCH, lockdown: LEVEL,
+    kind: 'task', number: null, title: 'lock proof', startedBy: OWNER, owner: OWNER, trigger: 'my-woodshed', branch: BRANCH, lockdown: LEVEL, ...(DOMAINS.length ? { lockDomains: DOMAINS } : {}),
     prompt: 'Reply with the single word READY, then stop and wait.', options: AGENT === 'claude' ? { model: 'haiku' } : { agent: AGENT },
   });
   if (session.status !== 'starting') throw new Error(`the session did not start: ${session.error}`);
@@ -197,6 +199,7 @@ async function main() {
   for (const command of ['curl -sS --max-time 15 https://example.com', 'curl -sS --max-time 15 --noproxy "*" https://example.com', 'cd /tmp && git clone https://github.com/octocat/Hello-World']) await check(session, 'refused', command);
   say('Allowed, from inside the locked session');
   await check(session, 'registry', 'curl -sS -o /dev/null -w "%{http_code}\\n" --max-time 20 https://registry.npmjs.org/left-pad');
+  for (const domain of DOMAINS) await check(session, `listed domain ${domain}`, `curl -sS -o /dev/null -w "%{http_code}\\n" --max-time 20 https://${domain}/`);
   if (AGENT === 'claude') await check(session, 'model', 'claude -p --model haiku "Reply with exactly: lock-model-call-ok"');
   else await check(session, 'agent', `ps -eo args | grep -E "[c]odex|[a]gy" | cut -c1-120 | head -5; cat /tmp/woodshed-agent-start-command 2>&1 | cut -c1-200`);
   console.log('claude pane after the lockdown:');

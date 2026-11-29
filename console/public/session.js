@@ -2147,6 +2147,7 @@
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.lockedAt && !s.taintedAt && row('Network', `Locked down (${s.lockLevel ?? 'sealed'}) since ${W.ago(s.lockedAt)}${s.lockedBy ? `, by @${s.lockedBy}` : ''}: it reaches only what that level allows, for good. It has not seen production data`),
+      s.lockedAt && s.lockLevel === 'limited' && row('Allowed', `The package registries${s.lockDomains?.length ? `, and ${s.lockDomains.join(', ')}` : ''}`),
       s.lockedAt && s.refused?.length && row('Refused', h('ul', { class: 'refused-list' }, s.refused.slice(0, 20).map((r) => h('li', null,
         h('code', null, r.host), ` \u2014 ${r.why}${r.count > 1 ? ` (\u00d7${r.count})` : ''}, last ${W.ago(r.lastAt)}`)))),
       s.lockAfterSetup && !s.lockedAt && row('Network', `Locked down (${s.lockAfterSetup}) once its setup is done, before the agent reads its prompt`),

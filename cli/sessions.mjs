@@ -15,6 +15,7 @@
 //   woodshed session remove <id> [--yes]
 //   woodshed session prune
 //   woodshed session extend <id>
+//   woodshed session lockdown <id> --level limited|sealed [--allow-domains a.test,*.b.test]
 //   woodshed session limits <id> [--idle-hours <n>|default] [--lifetime-hours <n>|default]
 //   woodshed session watch [--kind review,qa,...] [--everyone] [--every <seconds>] [--herdr] [--add]
 //
@@ -95,6 +96,13 @@ Commands:
       --agent <agent>        the agent it runs: claude, codex, grok, opencode, antigravity (default claude). Grok Build and
                              OpenCode run on your own sign-in from My settings
       --model <model>        the agent's model (default the agent's own)
+      --lockdown <limited|sealed>
+                             lock its network down once its setup is done, before the agent reads its prompt, for
+                             good: sealed reaches only the console, GitHub and its own databases; limited also the
+                             package registries and --allow-domains
+      --allow-domains <hosts>
+                             with --lockdown limited: the hosts it may also reach, comma separated;
+                             *.example.com for every name under it
       --no-wait              print the session and return once the console has it
       --connect              once it runs, put this terminal on its agent's, as connect does
       --herdr                once it runs, add it to Herdr as herdr does. Inside a Woodshed session nothing is added:
@@ -160,6 +168,13 @@ Commands:
   prune                      forget the woodshed-<id> machines in Herdr whose session is no longer on this console
                              (removed on the page, or cleaned up); paused and stopped sessions' machines stay
   extend <id>                put its pause or stop off by an hour; the console allows it in the last 15 minutes
+  lockdown <id> --level <limited|sealed> [--allow-domains <hosts>]
+                             lock a running session's network down, for good: sealed reaches only the console,
+                             GitHub and its own databases; limited also the package registries and the hosts
+                             listed (comma separated, *.example.com for every name under it). Never loosens.
+      --level <level>        limited or sealed
+      --allow-domains <hosts>
+                             with limited: the hosts it may also reach; a limited session may only be given fewer
   limits <id> [options]      its own idle pause and lifetime, in place of yours or the console's
       --idle-hours <n>       pause after this many hours with nothing to do; default goes back to yours
       --lifetime-hours <n>   stop this many hours after it started; default goes back to yours
@@ -858,6 +873,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
     const project = opts.repo ? await projectFor(opts.repo) : await defaultProjectName();
     const body = {
       prompt: opts.prompt, workOn: opts.branch ?? '', agent: opts.agent ?? 'claude', model: opts.model ?? '', ...(project ? { project } : {}),
+      // Locked down once its setup is done, before the agent reads its prompt (console/lockdown.mjs).
+      ...(opts.lockdown ? { lockdown: opts.lockdown, ...(opts['allow-domains'] ? { lockDomains: opts['allow-domains'].split(',').filter(Boolean) } : {}) } : {}),
       // The session then waits for its agent's terminal from here, rather than make its own (startAgentTerminal).
       ...(parent ? { herdrParent: true } : {}),
     };
@@ -1584,6 +1601,15 @@ export async function sessionCommand({ origin, rest }, ctx) {
     return EXIT.done;
   }
 
+  if (sub === 'lockdown') {
+    if (s.status !== 'running') throw fail(`Session ${id} is not running: it is ${stateOf(s).word}. Only a running session can be locked down.`, { code: EXIT.refused, status: 'refused' });
+    const body = { level: opts.level, ...(opts['allow-domains'] ? { domains: opts['allow-domains'].split(',').filter(Boolean) } : {}) };
+    const after = summary({ ...s, ...(await ask(`/api/sessions/${id}/lockdown`, { method: 'POST', body, policy400: true })) }, { origin, login, appsOn });
+    if (json) emit({ event: 'locked-down', session: after });
+    say(`Session ${id} is locked down: ${opts.level}. It stays so for good.`);
+    return EXIT.done;
+  }
+
   if (sub === 'limits') {
     // The session's own, with what was asked changed: a key left out would go back to its owner's or the console's.
     const own = s.limits && typeof s.limits === 'object' ? s.limits : {};
@@ -1689,7 +1715,7 @@ export function parseSessionArgs(sub, words, fail) {
   // Each command's options are the catalogue's (commands.mjs); how it reads its words is its own.
   const wordsOf = {
     new: 'prompt', connect: 'id', agents: 'id', agent: 'id-agent', herdr: 'id', list: null, get: 'id', app: 'id-action',
-    extend: 'id', limits: 'id', stop: 'id', resume: 'id', handoff: 'id', remove: 'id', prune: null, watch: null,
+    extend: 'id', lockdown: 'id', limits: 'id', stop: 'id', resume: 'id', handoff: 'id', remove: 'id', prune: null, watch: null,
     send: 'id-text', wait: 'id', read: 'id', rename: 'id-text',
   };
   const commands = Object.fromEntries(Object.entries(wordsOf).map(([name, w]) => [name, { ...sessionOptions(name), words: w }]));
@@ -1730,6 +1756,8 @@ export function parseSessionArgs(sub, words, fail) {
   for (const flag of PARENT_FLAGS) if (out[flag] && !out.parent) throw fail(`--${flag} goes with --parent`);
   if (sub === 'resume' && out.herdr && out.wait === false) throw fail('--herdr waits for the session to run: leave out --no-wait');
   if (sub === 'read' && out.last !== undefined && !/^(100|[1-9][0-9]?)$/.test(out.last)) throw fail('--last needs a number from 1 to 100');
+  if (sub === 'lockdown' && !['limited', 'sealed'].includes(out.level)) throw fail('session lockdown needs --level limited or --level sealed');
+  if (out['allow-domains'] !== undefined && (sub === 'lockdown' ? out.level !== 'limited' : out.lockdown !== 'limited')) throw fail('--allow-domains goes with limited');
   if (sub === 'limits' && out['idle-hours'] === undefined && out['lifetime-hours'] === undefined) throw fail('session limits needs --idle-hours or --lifetime-hours (a number, or default)');
   if (sub === 'connect' && out.agent !== undefined) {
     if (!AGENT_ID_RE.test(out.agent)) throw fail(`--agent needs an agent beside the session's own, agent-2 to agent-9, as woodshed session agents lists them`);

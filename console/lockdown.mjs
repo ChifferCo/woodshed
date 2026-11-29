@@ -8,8 +8,8 @@
 // Today only a taint locks a session, so the two always come together; every place that reads `taintedAt` for the
 // network asks isLockedDown here instead, and the places about the data keep asking taintedAt. Levels only tighten.
 
-// Open: as an ordinary session. Limited: GitHub, the models, package registries and the domains an admin lists
-// (not yet offered). Sealed: only the console, the session's own databases and its organization's private GitHub repos.
+// Open: as an ordinary session. Limited: GitHub, the models, package registries and the domains its person lists
+//. Sealed: only the console, the session's own databases and its organization's private GitHub repos.
 export const LEVELS = Object.freeze(['open', 'limited', 'sealed']);
 
 /** @returns {number}  how tight a level is: open 0, limited 1, sealed 2; an unknown one counts as sealed */
