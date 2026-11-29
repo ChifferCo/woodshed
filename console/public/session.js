@@ -2163,7 +2163,7 @@
           s.mcpToolCalls.asked ? `${s.mcpToolCalls.asked} asked a person` : null,
           s.mcpToolCalls.wouldBlock ? `${s.mcpToolCalls.wouldBlock} would have been held back (log only)` : null,
         ].filter(Boolean).join(', '),
-        h('ul', { class: 'msg-lines' }, s.mcpToolCalls.recent.slice(0, 10).map((c) => h('li', null,
+        h('ul', { class: 'msg-lines' }, [...s.mcpToolCalls.recent.filter((c) => c.approval), ...s.mcpToolCalls.recent.filter((c) => !c.approval)].slice(0, 10).map((c) => h('li', null,
           h('span', { class: 'msg-dir' }, toolCallWord(c)),
           `${c.server}: ${c.tool}`,
           h('span', { class: 'msg-at' }, ` · ${c.rule ? `rule ${c.rule}` : 'no rule names it'} · ${W.ago(c.settledAt ?? c.at)}${c.by ? ` · by @${c.by}` : ''}`),

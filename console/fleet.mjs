@@ -417,7 +417,7 @@ export function createFleet({
         blocked: held.blocked + (outcome === 'blocked' ? 1 : 0),
         wouldBlock: held.wouldBlock + (outcome === 'would-block' || outcome === 'would-ask' ? 1 : 0),
         asked: (held.asked ?? 0) + (outcome === 'asked' ? 1 : 0),
-        recent: [entry, ...held.recent].slice(0, MAX_TOOL_CALLS),
+        recent: (() => { const all = [entry, ...held.recent]; const waiting = all.filter((e) => e.approval); return [...waiting, ...all.filter((e) => !e.approval)].slice(0, Math.max(MAX_TOOL_CALLS, waiting.length)); })(),
       },
     });
     return id;
