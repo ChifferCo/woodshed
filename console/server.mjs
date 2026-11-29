@@ -3125,15 +3125,15 @@ export function createHandler({
     }
   }
 
-  async function write(req, res, pathname, login) {
+  async function write(req, res, pathname, login, user = { login }) {
     if (req.headers['x-woodshed'] !== '1') return reply(res, 403, { error: 'missing x-woodshed header' });
     if (!isSameOrigin(req.headers)) return reply(res, 403, { error: 'cross-origin request refused' });
-    return writeRoute(req, res, pathname, login);
+    return writeRoute(req, res, pathname, login, user);
   }
 
   // A write past its sign-in and the page's own checks: the page's, through write(), and the command line's few
   // (cliSessions.mjs).
-  async function writeRoute(req, res, pathname, login) {
+  async function writeRoute(req, res, pathname, login, user = { login }) {
     if (pathname === '/api/analytics/refresh') return analyticsRefresh(res, login);
     if (pathname === '/api/secrets-manager') return managerWrite(req, res, login);
     if (SECRET_RE.test(pathname) || WEBHOOK_RE.test(pathname)) return settingsWrite(req, res, pathname);
@@ -3228,7 +3228,7 @@ export function createHandler({
     const viewMatch = VIEW_ACTION_RE.exec(pathname);
     if (viewMatch) return viewAction(req, res, viewMatch, login);
     const approvalMatch = TOOL_APPROVAL_RE.exec(pathname);
-    if (approvalMatch) return toolApprovalAction(req, res, approvalMatch, { login });
+    if (approvalMatch) return toolApprovalAction(req, res, approvalMatch, user);
     const limitMatch = LIMIT_ACTION_RE.exec(pathname);
     if (limitMatch) return limitAction(req, res, limitMatch, login);
     const assignMatch = ASSIGN_RE.exec(pathname);
@@ -3415,7 +3415,7 @@ export function createHandler({
       console.log('console: admin call refused', { login: user.login, pathname, method: req.method });
       return reply(res, 403, { error: 'only an admin can do this' });
     }
-    if (req.method === 'POST') return write(req, res, pathname, user.login);
+    if (req.method === 'POST') return write(req, res, pathname, user.login, user);
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'method not allowed' });
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });

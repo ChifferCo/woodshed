@@ -5162,3 +5162,24 @@ test('a refused tool call is kept on the session, newest first, with a count for
   assert.equal(session.mcpToolCalls.recent.length, 30, 'the newest 30 are kept');
   assert.equal(session.mcpToolCalls.blocked, 41, 'and the count goes on');
 });
+
+test('a call held for a person is settled on its record, and one held when the console stopped is marked given up at the next start', async () => {
+  const { fleet } = setup();
+  await fleet.handleTrigger({ number: 44, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const id = fleet.noteToolCall(session, { server: 'linear', tool: 'close_issue', rule: 'close_issue', layer: 'server', outcome: 'asked', args: '{}', approval: 'abc', expiresInMinutes: 10 });
+  const held = session.mcpToolCalls.recent[0];
+  assert.deepEqual([held.id, held.outcome, held.approval, session.mcpToolCalls.asked], [id, 'asked', 'abc', 1]);
+  assert.ok(held.expiresAt);
+  fleet.settleToolCall(session, id, 'approved', 'ana');
+  assert.deepEqual([held.outcome, held.by, held.approval, held.expiresAt, held.args], ['approved', 'ana', undefined, undefined, '{}'], 'no buttons are left on a decided call, and its arguments stay as the record of what was approved');
+  assert.ok(held.settledAt);
+  fleet.settleToolCall(session, 'unknown', 'denied', 'x');
+  assert.equal(held.outcome, 'approved');
+  // The console restarts with a call still held: its request is gone with the process.
+  const id2 = fleet.noteToolCall(session, { server: 'linear', tool: 'close_issue', rule: null, layer: 'default', outcome: 'asked', approval: 'zzz', expiresInMinutes: 10 });
+  fleet.settleLostToolCalls();
+  const lost = session.mcpToolCalls.recent.find((e) => e.id === id2);
+  assert.deepEqual([lost.outcome, lost.approval, lost.expiresAt], ['abandoned', undefined, undefined]);
+  assert.equal(held.outcome, 'approved', 'a settled call stays as it was');
+});

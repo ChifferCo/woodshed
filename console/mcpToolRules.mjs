@@ -194,6 +194,7 @@ function differences(before, after) {
       for (const [t, a] of Object.entries(v.tools)) out.set(`${r} ${t}`, a);
     }
     if (rules.default) out.set('server (default)', rules.default);
+    if (rules.askMinutes) out.set('server (ask minutes)', String(rules.askMinutes));
     return out;
   };
   const was = flat(before);
