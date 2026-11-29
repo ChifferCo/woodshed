@@ -1860,7 +1860,7 @@ let lockReopening = null;
 // message, and the prompt it was held back from, if it was, after it.
 async function lockdown({ proxy = null, ca = null, message = '' }) {
   if (isLockSetUp(TAINT_FILES.lockSetUp)) return { already: true };
-  const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, files: TAINT_FILES });
+  const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, tainted: false, level: 'sealed', files: TAINT_FILES });
   Object.assign(process.env, variables);
   const rules = await fs.readFile(RULES_FILE, 'utf8').catch(() => '');
   if (!rules.includes("This session's network is locked down")) await fs.appendFile(RULES_FILE, await fs.readFile(path.join(import.meta.dirname, 'locked.md'), 'utf8'));

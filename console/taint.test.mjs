@@ -67,7 +67,7 @@ test('an eligible private session is handed the MCP server and nothing else of p
   assert.equal(joel.WOODSHED_LOCKED, undefined);
   assert.equal(joel.WOODSHED_EGRESS_PROXY, undefined, 'a launcher that can lock a running session down needs no proxy before the taint');
   for (const env of [ana, shared, codex]) assert.equal(env.WOODSHED_PROD_MCP, undefined);
-  assert.deepEqual(JSON.parse(joel.WOODSHED_MCP_SERVERS), [{ name: 'woodshed-prod', production: true }]);
+  assert.deepEqual(JSON.parse(joel.WOODSHED_MCP_SERVERS), [{ name: 'woodshed-prod', production: true, allowedAt: null }]);
   for (const env of [ana, shared, codex]) assert.equal(env.WOODSHED_MCP_SERVERS, undefined);
 });
 
@@ -91,7 +91,7 @@ test('ordinary servers go to the sessions they name, a shared session only when 
   await fleet.taint(session);
   Object.assign(session, { status: 'stopped', stoppedAt: '2026-11-19T11:00:00.000Z' });
   await fleet.resumePrivate({ owner: 'joel', id: session.id });
-  assert.deepEqual(JSON.parse(calls.started.at(-1).env.WOODSHED_MCP_SERVERS), [{ name: 'woodshed-prod', production: true }]);
+  assert.deepEqual(JSON.parse(calls.started.at(-1).env.WOODSHED_MCP_SERVERS), [{ name: 'woodshed-prod', production: true, allowedAt: null }]);
 });
 
 test('taint locks the session down before it marks it, ends its shares, tells its statusd, and is one-way', async (t) => {

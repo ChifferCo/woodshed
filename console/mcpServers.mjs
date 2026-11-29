@@ -195,13 +195,13 @@ export function createMcpServers({ store, settings, secrets = null, host = null,
   const get = (name) => list().find((s) => s.name === name) ?? null;
 
   /**
-   * @returns {{name: string, production: boolean}[]}  the servers a session gets, for its environment
+   * @returns {{name: string, production: boolean, allowedAt: string|null}[]}  the servers a session gets, for its environment
    *   (WOODSHED_MCP_SERVERS); a tainted session only its production ones
    */
   function forSession(session, repo) {
     // A production server only where a session can be locked down: its first call would be refused otherwise.
     const production = lockdown().available;
-    return list().filter((s) => (production || !s.production) && serverEligibility(s, session, repo).ok).map((s) => ({ name: s.name, production: s.production }));
+    return list().filter((s) => (production || !s.production) && serverEligibility(s, session, repo).ok).map((s) => ({ name: s.name, production: s.production, allowedAt: s.allowedAt ?? null }));
   }
 
   /** What the page and the API show: never a header's value. */
