@@ -292,6 +292,7 @@ import { createMcpTester } from './mcpTest.mjs';
 import { ROLES, roleById, roleDiffers, roleOf } from './peopleRoles.mjs';
 import { savedChoices } from './claudeSettings.mjs';
 import logins from './public/logins.cjs';
+import { isLockedDown } from './lockdown.mjs';
 const { sameLogin } = logins;
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -2358,7 +2359,7 @@ export function createHandler({
       } catch (err) {
         return reply(res, 400, { error: err.message });
       }
-      if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+      if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       let picked;
       try {
         picked = sessionOptions({ agent: body?.agent, model: body?.model ?? '', effort: body?.effort ?? '', permissionMode: body?.permissionMode || 'auto' });
@@ -2386,7 +2387,7 @@ export function createHandler({
           return reply(res, 502, { error: `the console could not read your ${extra.product} sign-in: try again` });
         }
         if (!/^xai-[0-9A-Za-z_-]{10,200}$/.test(agentAuth ?? '')) return reply(res, 409, { error: 'save an xAI API key on My settings to run Grok alongside another agent' });
-        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       // An Antigravity CLI in the session runs its repo's startup code as the session's user (statusd reports it, sessions.mjs
       // `startupCodeRuns`): no personal sign-in of the owner's is sent into it, since the code could watch it arrive at statusd or
@@ -2418,7 +2419,7 @@ export function createHandler({
           return reply(res, 502, { error: 'the console could not read your Claude token: try again' });
         }
         if (!claudeToken) return reply(res, 409, { error: 'save your Claude token on My settings first' });
-        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       // An extra Codex agent runs on its owner's own Codex sign-in, handed to the session with the start itself and
       // never asked for by it; with none, on the team's key through the console's proxy, which the session may use only
@@ -2433,7 +2434,7 @@ export function createHandler({
           return reply(res, 502, { error: 'the console could not read your Codex sign-in: try again' });
         }
         // Asked again after the read: a lockdown that started meanwhile gets no sign-in sent into the session.
-        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
         if (codexAuth) {
           let held;
           try {
@@ -2443,7 +2444,7 @@ export function createHandler({
           }
           if (held) return startupCodeRefusal('the owner\'s Codex sign-in');
           // Asked again after the read: a lockdown that started while statusd was asked gets no sign-in sent into the session.
-          if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+          if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
         }
       }
       // An extra Antigravity agent runs on its owner's own Google login, handed to the session with the start itself, as
@@ -2466,11 +2467,11 @@ export function createHandler({
             return startupCodeUnknown();
           }
           if (held) return startupCodeRefusal('the owner\'s Google login');
-          if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+          if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
         }
         if (!antigravityAuth && !(await readTeamGeminiKey())) return reply(res, 409, { error: 'save your Antigravity sign-in on My settings first: the console has no Gemini key' });
         // Asked again after the read: a lockdown that started meanwhile gets no sign-in sent into the session.
-        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        if (isLockedDown(session) || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       console.log('console: another agent asked for', {
         id: session.id, agent: picked.agent, model: picked.model || null, effort: picked.effort || null, permissionMode: picked.permissionMode,
@@ -2483,7 +2484,7 @@ export function createHandler({
         body: { ...picked, prompt, ...(claudeToken ? { claudeToken } : {}), ...(codexAuth ? { codexAuth } : {}), ...(antigravityAuth ? { antigravityAuth } : {}) },
         onStatus: (code) => {
           finishGrokStart?.(code);
-          if (code === 200 && !session.taintedAt && !fleet.isLocked?.(session)) fleet.allowAgent(session, picked.agent);
+          if (code === 200 && !isLockedDown(session) && !fleet.isLocked?.(session)) fleet.allowAgent(session, picked.agent);
         },
       });
     }
@@ -3573,7 +3574,7 @@ function appTarget({ fleet, login, members, shares, link }) {
 function editorTarget({ fleet, login, members, id }) {
   const session = fleet.find(id);
   // Off for a tainted session: the editor fetches its extensions and the rest from the internet, which its lockdown refuses.
-  if (!session?.endpoint || session.status !== 'running' || session.editor !== true || session.taintedAt || !canOpen(session, login, members)) return null;
+  if (!session?.endpoint || session.status !== 'running' || session.editor !== true || isLockedDown(session) || !canOpen(session, login, members)) return null;
   return { host: session.endpoint.host, statusPort: session.endpoint.statusPort, sessionToken: session.token };
 }
 

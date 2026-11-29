@@ -13,6 +13,7 @@ import http from 'node:http';
 import { ownerOnly } from './execPipe.mjs';
 import { prUrlsOf } from './sessions.mjs';
 import { isSameOrigin } from '../shared/sameOrigin.mjs';
+import { isLockedDown } from './lockdown.mjs';
 
 const SHED_PREFIX = '/shed-review';
 // A session's review is `claude-<id>`, of its checkout, or `claude-<id>-pr<n>`, of another pull request it opened.
@@ -112,7 +113,7 @@ export function createReviewProxy({ findFor, request = http.request, fleet = nul
       why('not theirs', { login, session: target.id });
       return refuse(req, res, 404, 'no session of yours by that id');
     }
-    if (session.taintedAt || fleet.isLocked?.(session)) {
+    if (isLockedDown(session) || fleet.isLocked?.(session)) {
       why('tainted', { login, session: target.id });
       return refuse(req, res, 409, 'this session has seen production data: nothing reads it from outside');
     }

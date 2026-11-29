@@ -127,7 +127,10 @@ readProjectFrom() {
   printf -v "$1" %s "$out"
 }
 
+# Two things a tainted session is, which are not one: its network is locked down (locked: what it reaches), and it has
+# seen production data (tainted: what it may keep). A taint brings the lockdown; nothing else does yet.
 tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ] || [ -f /tmp/woodshed-tainted ]; }
+locked() { [ "${WOODSHED_LOCKED:-}" = 1 ] || [ -f /tmp/woodshed-locked ] || tainted; }
 
 # A POST to the console's session API, its answer into <file>, and the status code on stdout: 000 when the console
 # never answered whole. Only for a call that is safe to repeat. The console is away for a few seconds on each
@@ -395,7 +398,7 @@ refreshDeps() {
 configureEgress() {
   [ -n "${WOODSHED_EGRESS_PROXY:-}" ] || return 0
   local code line='[ -f /tmp/woodshed-egress.env ] && . /tmp/woodshed-egress.env'
-  if [ "${WOODSHED_TAINTED:-}" = 1 ]; then
+  if [ "${WOODSHED_TAINTED:-}" = 1 ] || [ "${WOODSHED_LOCKED:-}" = 1 ]; then
     code=$(consoleCall /egress /tmp/woodshed-egress.json --max-time 15)
     [ "$code" = 200 ] || die "could not get the egress proxy's certificate from the console (status $code)"
     node "$SESSION_DIR/taint.mjs" apply /tmp/woodshed-egress.json >/dev/null || die "the session's egress could not be set up"
@@ -407,7 +410,7 @@ configureEgress() {
   . /tmp/woodshed-egress.env
   local rc
   for rc in "$HOME/.profile" "$HOME/.bashrc"; do grep -qxF "$line" "$rc" 2>/dev/null || printf '\n%s\n' "$line" >> "$rc"; done
-  log "Egress through the console's proxy" "(tainted: $(tainted && echo yes || echo no))"
+  log "Egress through the console's proxy" "(tainted: $(tainted && echo yes || echo no), locked: $(locked && echo yes || echo no))"
 }
 
 # The MCP servers the console hands this session (console/mcpServers.mjs), for claude: each at the console's relay,
@@ -421,7 +424,7 @@ configureMcp() {
   [ -n "${WOODSHED_MCP_SERVERS:-}" ] && [ "${AGENT:-claude}" = claude ] && [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
   local made
   made=$(cd "$REPO_DIR" 2>/dev/null; REPO_DIR=$REPO_DIR node "$SESSION_DIR/taint.mjs" mcp-config) || { log "WARNING: MCP servers not configured"; return 0; }
-  log "MCP servers offered" "$made$(tainted && echo ' (tainted: production only, on)' || true)"
+  log "MCP servers offered" "$made$(locked && echo ' (tainted: production only, on)' || true)"
 }
 
 # Answers the first-run dialogs ahead of time, so claude opens straight into the task.
@@ -955,7 +958,7 @@ chooseClaudeAuth() {
   grep -qxF "$line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$HOME/.profile"
   [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
   # A tainted session reaches Anthropic only through the console, which reads each of its calls (anthropicProxy.mjs).
-  if tainted; then
+  if locked; then
     export WOODSHED_CLAUDE_AUTH=plan
     log "claude runs on the owner's Claude plan, through the console: the session is tainted"
   elif [ "${SESSION_KIND:-}" = private ] && [ -s "$OWN_CLAUDE_TOKEN_FILE" ]; then
@@ -986,7 +989,7 @@ claudeFlags() {
   # DEPS_STATUS, the docker ports' log, an ask's answer): auto mode asks a person before the first read outside the
   # working directories (Claude Code 2.1.325), which held every private session at Needs you on its notes.
   # A tainted session's own first: --disallowedTools takes several values, so a flag must come after it, never the prompt.
-  if tainted; then printf '%s' "$TAINTED_CLAUDE_FLAGS"; fi
+  if locked; then printf '%s' "$TAINTED_CLAUDE_FLAGS"; fi
   printf ' --settings %s' "$SESSION_DIR/claudeHooks.json"
   # Variadic too, so before the next flag.
   [ ! -f "$MCP_CONFIG" ] || printf ' --mcp-config %s' "$MCP_CONFIG"
@@ -1036,7 +1039,7 @@ restorePlugins() {
   local list="$HOME/.claude/plugins/installed_plugins.json" missing plugin scope err tried=0 left
   [ -f "$list" ] || return 0
   # Their marketplaces are on the internet, which a tainted session does not reach.
-  if tainted; then log "Plugins not installed again: the session is tainted"; return 0; fi
+  if locked; then log "Plugins not installed again: the session is tainted"; return 0; fi
   missing=$(node "$SESSION_DIR/missingPlugins.mjs" "$list" "$REPO_DIR")
   [ -n "$missing" ] || return 0
   while read -r plugin scope; do
@@ -1057,7 +1060,7 @@ restorePlugins() {
 # one off. Each is offered once, in the list the saved home keeps, so one its owner uninstalled stays gone. Best effort,
 # like restorePlugins.
 installDefaultPlugins() {
-  [ "${SESSION_KIND:-}" = private ] && ! tainted || return 0
+  [ "${SESSION_KIND:-}" = private ] && ! locked || return 0
   local wanted plugin err installed=0 failed=0 offered="$HOME/.claude/woodshed-default-plugins.json"
   if ! wanted=$(node "$SESSION_DIR/defaultPlugins.mjs" "$HOME/.claude/plugins/installed_plugins.json" "$HOME/.claude/settings.json" "$offered"); then
     log "WARNING: the default plugins could not be read, none installed"
@@ -1086,7 +1089,7 @@ installDefaultPlugins() {
 # list, so one its owner uninstalled or turned off stays that way. Private and untainted only, as the default plugins
 # are: a shared session syncs nothing, and a tainted one reaches no marketplace. Best effort, like restorePlugins.
 installSyncedPlugins() {
-  [ "${SESSION_KIND:-}" = private ] && ! tainted || return 0
+  [ "${SESSION_KIND:-}" = private ] && ! locked || return 0
   local wanted kind plugin market err installed=0 failed=0 skipped=0 offered="$HOME/.claude/woodshed-default-plugins.json"
   if ! wanted=$(node "$SESSION_DIR/syncedPlugins.mjs" "$HOME" "$offered"); then
     log "WARNING: the plugins from your other sessions could not be read, none installed"
@@ -1404,7 +1407,7 @@ startClaude() {
   esac
   # The agents a person starts beside this one (session/agents.mjs, statusd's /agents) take the session's own flags for
   # claude, without the model, effort and mode New session picked: they pick their own.
-  if [ "${SESSION_KIND:-}" = private ] && [ -z "${SESSION_MODE:-}" ] && ! tainted; then
+  if [ "${SESSION_KIND:-}" = private ] && [ -z "${SESSION_MODE:-}" ] && ! locked; then
     extraClaudeFlags > /tmp/woodshed-agent-claude-flags
   fi
   # A terminal its owner's Herdr makes comes once the session runs, after statusd opened the tunnel it comes through:
@@ -1573,7 +1576,7 @@ runSession() {
       ;;
   esac
   # Set up an extra Codex agent's home without interrupting the session's own agent if setup fails.
-  if [ "${AGENT:-claude}" != codex ] && [ "${SESSION_KIND:-}" = private ] && [ -z "${SESSION_MODE:-}" ] && ! tainted; then
+  if [ "${AGENT:-claude}" != codex ] && [ "${SESSION_KIND:-}" = private ] && [ -z "${SESSION_MODE:-}" ] && ! locked; then
     if (configureCodex beside); then touch "$CODEX_READY_FILE"; else log "WARNING: codex not set up, no extra Codex agent can start"; fi
   fi
   # Both have read it: the env files are written, and the instructions are in the rules (and each agent's own copy).
@@ -1582,7 +1585,7 @@ runSession() {
   startClaude
   progress claude
   # Handed to the init like progress's reports: it outlives this shell. A tainted session reaches no registry.
-  if tainted; then
+  if locked; then
     echo "skipped: this session has seen production data, so nothing is installed again (its network refuses package registries)" > "$DEPS_STATUS"
     log "Dependencies not refreshed: the session is tainted"
   else

@@ -21,6 +21,7 @@ import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
 import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
+import { isLockedDown } from './lockdown.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
@@ -496,13 +497,16 @@ export function createFleet({
     const production = Boolean(session.taintedAt) || servers.some((s) => s.production);
     if (production) env.WOODSHED_PROD_MCP = '1';
     if (session.taintedAt) env.WOODSHED_TAINTED = '1';
+    // The network's lockdown (console/lockdown.mjs), which a taint brings but is not the same thing as: the session's
+    // entrypoint reads the lockdown for what its network reaches and the taint for what it may keep.
+    if (isLockedDown(session)) env.WOODSHED_LOCKED = '1';
     if (production && egress?.sessionUrl && (session.taintedAt || launcher.guardsEgress)) env.WOODSHED_EGRESS_PROXY = egress.sessionUrl;
     return env;
   }
 
-  /** @returns {boolean}  whether the session's egress is held to the lockdown's: tainted, or its lockdown under way */
+  /** @returns {boolean}  whether the session's egress is held to the lockdown's: locked down, or its lockdown under way */
   function isLocked(session) {
-    return Boolean(session?.taintedAt) || locking.has(session?.id);
+    return isLockedDown(session) || locking.has(session?.id);
   }
 
   /**
@@ -519,6 +523,43 @@ export function createFleet({
     lockingListeners.push(fn);
   }
 
+  /**
+   * Locks a session's network down, outside its container: what a taint and, later, a chosen lockdown share. It marks
+   * nothing: the caller records the result once it is in place, so one that fails leaves the session as it was.
+   * @param {object} session  running, with its machine
+   * @param {{why?: string|null}} [opts]
+   * @returns {Promise<object|null>}  what the launcher changed of the session's endpoint, if anything
+   */
+  async function engageLockdown(session, { why = null } = {}) {
+    // The agents its owner started beside its own lose what they were allowed (a Codex one's sign-in and the team's
+    // OpenAI key) from the moment the lockdown starts, whether or not it succeeds: statusd stops them at its lockdown.
+    if (session.extraAgents?.length) {
+      console.log('fleet: other agents\' access dropped at the lockdown', { id: session.id, agents: session.extraAgents });
+      update(session, { extraAgents: null });
+    }
+    // Whatever it has open that the lockdown does not cover (the egress proxy's tunnels, an ordinary MCP server's
+    // stream) is cut before anything reaches it.
+    for (const cut of lockingListeners) {
+      try {
+        cut(session.id);
+      } catch (err) {
+        console.warn('fleet: a cut at the lockdown failed', { id: session.id, message: firstLine(err) });
+      }
+    }
+    // Root on the machine could join the session to any network again: only a session without it is locked down.
+    if (session.endpoint.docker === 'host') {
+      throw shown('this session holds the machine\'s Docker socket, which could undo a lockdown: start a new My Woodshed session, which production access starts without it');
+    }
+    if (typeof launcher.lockDown !== 'function') throw shown(`this console's sessions (${launcher.kind}) cannot be locked down`);
+    console.log('fleet: locking a session down', { id: session.id, owner: session.owner ?? null, why });
+    try {
+      return await launcher.lockDown(session.ref, { sessionId: session.id, endpoint: session.endpoint, env: sessionEnv(session), egressUrl: egress?.sessionUrl ?? null });
+    } catch (err) {
+      console.warn('fleet: lockdown failed, the session stays untainted', { id: session.id, message: firstLine(err) });
+      throw shown(`the session could not be locked down: ${firstLine(err)}`);
+    }
+  }
+
   function taint(session, { why = null } = {}) {
     if (session.taintedAt) return Promise.resolve(session);
     if (locking.has(session.id)) return locking.get(session.id);
@@ -531,35 +572,11 @@ export function createFleet({
       if (!session.mayUseProduction) {
         throw shown('this session started before it could use production, so it holds its owner\'s databases: start a new My Woodshed session, which starts ready for it');
       }
-      // The agents its owner started beside its own lose what they were allowed (a Codex one's sign-in and the team's
-      // OpenAI key) from the moment the lockdown starts, whether or not it succeeds: statusd stops them at its taint.
-      if (session.extraAgents?.length) {
-        console.log('fleet: other agents\' access dropped at the lockdown', { id: session.id, agents: session.extraAgents });
-        update(session, { extraAgents: null });
-      }
-      // Whatever it has open that the lockdown does not cover (the egress proxy's tunnels, an ordinary MCP server's
-      // stream) is cut before anything of production reaches it.
-      for (const cut of lockingListeners) {
-        try {
-          cut(session.id);
-        } catch (err) {
-          console.warn('fleet: a cut at the lockdown failed', { id: session.id, message: firstLine(err) });
-        }
-      }
-      // Root on the machine could join the session to any network again: only a session without it is locked down.
-      if (session.endpoint.docker === 'host') {
-        throw shown('this session holds the machine\'s Docker socket, which could undo a lockdown: start a new My Woodshed session, which production access starts without it');
-      }
-      if (typeof launcher.lockDown !== 'function') throw shown(`this console's sessions (${launcher.kind}) cannot be locked down`);
-      console.log('fleet: locking a session down', { id: session.id, owner: session.owner ?? null, why });
-      let endpoint;
-      try {
-        endpoint = await launcher.lockDown(session.ref, { sessionId: session.id, endpoint: session.endpoint, env: sessionEnv(session), egressUrl: egress?.sessionUrl ?? null });
-      } catch (err) {
-        console.warn('fleet: lockdown failed, the session stays untainted', { id: session.id, message: firstLine(err) });
-        throw shown(`the session could not be locked down: ${firstLine(err)}`);
-      }
-      update(session, { taintedAt: nowIso(), taintedWhy: why, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
+      // The network's lockdown first, then the taint is recorded with it: a lockdown that fails leaves the session as it was.
+      const endpoint = await engageLockdown(session, { why });
+      const lockedAt = nowIso();
+      // A taint is always sealed (console/lockdown.mjs).
+      update(session, { lockedAt, lockLevel: 'sealed', lockedWhy: why, taintedAt: lockedAt, taintedWhy: why, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
       console.log('fleet: session tainted', { id: session.id, owner: session.owner ?? null, taintedAt: session.taintedAt, launcher: launcher.kind, why });
       // Nobody outside the session's people sees its app from now on.
       appShares?.clearSession(session.id);

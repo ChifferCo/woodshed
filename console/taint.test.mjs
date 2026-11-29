@@ -64,6 +64,7 @@ test('an eligible private session is handed the MCP server and nothing else of p
   const [joel, ana, shared, codex] = calls.started.map((c) => c.env);
   assert.equal(joel.WOODSHED_PROD_MCP, '1');
   assert.equal(joel.WOODSHED_TAINTED, undefined);
+  assert.equal(joel.WOODSHED_LOCKED, undefined);
   assert.equal(joel.WOODSHED_EGRESS_PROXY, undefined, 'a launcher that can lock a running session down needs no proxy before the taint');
   for (const env of [ana, shared, codex]) assert.equal(env.WOODSHED_PROD_MCP, undefined);
   assert.deepEqual(JSON.parse(joel.WOODSHED_MCP_SERVERS), [{ name: 'woodshed-prod', production: true }]);
@@ -138,6 +139,18 @@ test('calls at once share one lockdown', async (t) => {
   assert.equal(calls.lockDowns.length, 1);
 });
 
+test('a taint records the lockdown with it, sealed, and a failed lockdown records neither', async (t) => {
+  quietly(t);
+  const { fleet, calls } = setup();
+  const session = await runningPrivate(fleet);
+  await fleet.taint(session, { why: 'test' });
+  assert.ok(session.lockedAt);
+  assert.equal(session.lockLevel, 'sealed');
+  assert.equal(session.lockedAt, session.taintedAt);
+  assert.equal(fleet.isLocked(session), true);
+  assert.equal(calls.lockDowns.length, 1);
+});
+
 test('a session holding the machine\'s Docker is never locked down: its root could undo it', async (t) => {
   quietly(t);
   const { fleet, calls } = setup({ docker: 'host' });
@@ -146,6 +159,7 @@ test('a session holding the machine\'s Docker is never locked down: its root cou
   await assert.rejects(fleet.taint(session), /machine's Docker socket/);
   assert.equal(calls.lockDowns.length, 0);
   assert.equal(session.taintedAt, undefined);
+  assert.equal(session.lockedAt, undefined);
 });
 
 test('a resumed tainted session starts locked down, on its own home, and is not told again', async (t) => {
@@ -157,6 +171,7 @@ test('a resumed tainted session starts locked down, on its own home, and is not 
   await fleet.resumePrivate({ owner: 'joel', id: session.id });
   const env = calls.started.at(-1).env;
   assert.equal(env.WOODSHED_TAINTED, '1');
+  assert.equal(env.WOODSHED_LOCKED, '1', 'a taint brings the lockdown');
   assert.equal(env.WOODSHED_PROD_MCP, '1');
   assert.equal(env.WOODSHED_EGRESS_PROXY, 'http://host.docker.internal:7693');
   assert.ok(session.taintedAt, 'Resume never untaints');

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { ASK_DEFAULTS, spanText } from './consoleSettings.mjs';
 import { ENGINE_NAMES } from '../shared/databases/index.mjs';
 import agents from '../shared/agents.cjs';
+import { isLockedDown } from './lockdown.mjs';
 
 /** Sessions that still hold, or are waiting for, one of the slots. */
 export const ACTIVE_STATUSES = new Set(['queued', 'starting', 'running', 'stopping']);
@@ -419,14 +420,14 @@ const MAX_APP_LABEL = 60;
  * (fleet.allowAgent): its owner's Codex sign-in and the team's OpenAI key are for it as for a Codex session. */
 export function runsCodex(session) {
   // Never once the session has seen production data: a Codex session cannot, and a claude session's Codex agent stops.
-  return session.options?.agent === 'codex' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('codex'));
+  return session.options?.agent === 'codex' || (Boolean(session.owner) && !isLockedDown(session) && (session.extraAgents ?? []).includes('codex'));
 }
 
 /** Whether the session runs Antigravity CLI: an Antigravity session, or a private one whose owner started an Antigravity agent
  * in it (fleet.allowAgent): the team's Gemini key (geminiProxy.mjs) is for it as for an Antigravity session. Never once the
  * session has seen production data, for an agent started beside another. */
 export function runsAntigravity(session) {
-  return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('antigravity'));
+  return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !isLockedDown(session) && (session.extraAgents ?? []).includes('antigravity'));
 }
 
 const AGENT_STATES = new Set(['starting', 'working', 'needs-you', 'done', 'not-running']);
