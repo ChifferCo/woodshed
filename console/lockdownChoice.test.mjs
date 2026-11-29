@@ -209,3 +209,27 @@ test('what a lockdown refused a session is kept on it: each host once with a cou
   for (let i = 0; i < 60; i++) fleet.noteRefused(session, `h${i}.test`, 'x');
   assert.equal(session.refused.length, 50);
 });
+
+test('on a launcher that guards egress (AWS), a session with a lockdown to come starts with the proxy in its environment, and one without does not', async (t) => {
+  quietly(t);
+  // A fleet on a launcher that sends a guarded session through the console's proxy from the start.
+  const store = { state: { sessions: [], github: null }, save() {} };
+  const started = [];
+  const launcher = {
+    kind: 'ecs', guardsEgress: true, lockdownLevels: ['limited', 'sealed'], lockdownAtStartOnly: true, refFor: (id) => `c-${id}`,
+    async start(id, env) { started.push(env); return { ref: `c-${id}`, host: '10.0.0.1', termPort: 1, statusPort: 2, shellPort: 3, guarded: true }; },
+    async taskState() { return { alive: true }; }, async logTail() { return ''; }, async stop() {}, async lockDown() { return { locked: true }; },
+  };
+  const config = {
+    projects: [{ name: 'r', repo: 'o/r', default: true }], label: 'woodshed', publicUrl: 'https://console.test', maxRunning: 5,
+    limits: { idleMs: 100 * 3_600_000, lifetimeMs: 100 * 3_600_000, startTimeoutMs: 900_000 }, sessionEnv: {}, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 5,
+  };
+  const aws = createFleet({ config, store, launcher, github: {}, egress: { sessionUrl: 'http://10.0.0.9:7693', caPem: async () => 'CA' }, repoLockdown: createRepoLockdown({ store, offered: () => launcher.lockdownLevels }), statusd: async () => ({}) });
+  await start(aws, { lockdown: 'sealed' });
+  await start(aws);
+  assert.equal(started[0].WOODSHED_EGRESS_PROXY, 'http://10.0.0.9:7693', 'through the proxy from the start, until it is locked');
+  assert.equal(started[0].WOODSHED_LOCK_AFTER_SETUP, 'sealed');
+  assert.equal(started[0].WOODSHED_LOCKED, undefined);
+  assert.equal(started[1].WOODSHED_EGRESS_PROXY, undefined, 'a session with no lockdown is as before');
+  assert.deepEqual(aws.lockdownLevels(), ['limited', 'sealed']);
+});

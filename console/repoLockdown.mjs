@@ -8,12 +8,13 @@ import { REGISTRY_HOSTS, checkDomains } from './lockdownHosts.mjs';
 
 /**
  * @param {{store: {state: object, save: () => void}, offered?: () => string[]}} deps
- *   `offered` is the levels this console can apply (a launcher's), so an admin cannot require one nothing can give
+ *   `offered` is the levels this console can apply (a launcher's), so an admin cannot require one nothing can give.
+ *   `live`: whether a running session can be locked (the docker launcher), or only one that started for it (AWS)
  * @returns {{domainsOf: (project: string|null) => string[], setDomains: (args: {project: string, domains: unknown, by: string}) => number,
  *            minimumOf: (project: string|null) => string, set: (args: {project: string, minimum: string, by: string}) => number,
  *            forget: (project: string) => void, view: (project: string) => {minimum: string, levels: string[]}}}
  */
-export function createRepoLockdown({ store, offered = () => ['open'] }) {
+export function createRepoLockdown({ store, offered = () => ['open'], live = () => true }) {
   const saved = (project) => (project ? store.state.repoLockdown?.[project] : null);
 
   function minimumOf(project) {
@@ -72,7 +73,7 @@ export function createRepoLockdown({ store, offered = () => ['open'] }) {
   }
 
   function view(project) {
-    return { minimum: minimumOf(project), levels: LEVELS.filter((l) => l === 'open' || offered().includes(l)), domains: domainsOf(project), registries: REGISTRY_HOSTS };
+    return { minimum: minimumOf(project), levels: LEVELS.filter((l) => l === 'open' || offered().includes(l)), domains: domainsOf(project), registries: REGISTRY_HOSTS, live: live() };
   }
 
   return { minimumOf, set, domainsOf, setDomains, forget, view };

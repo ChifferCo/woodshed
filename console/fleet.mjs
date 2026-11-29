@@ -514,7 +514,8 @@ export function createFleet({
     // A lockdown chosen at New session starts open and is applied once the setup is done, before the agent has its
     // prompt (lockStartedSessions): the entrypoint holds the prompt until then.
     if (session.lockAfterSetup && !isLockedDown(session)) env.WOODSHED_LOCK_AFTER_SETUP = session.lockAfterSetup;
-    if (egress?.sessionUrl && ((production && (session.taintedAt || launcher.guardsEgress)) || isLockedDown(session))) env.WOODSHED_EGRESS_PROXY = egress.sessionUrl;
+    // Through the console's proxy from the start on a launcher that guards egress, for a session that has a lockdown to come.
+    if (egress?.sessionUrl && ((production && (session.taintedAt || launcher.guardsEgress)) || isLockedDown(session) || (session.lockAfterSetup && launcher.guardsEgress))) env.WOODSHED_EGRESS_PROXY = egress.sessionUrl;
     return env;
   }
 

@@ -145,6 +145,9 @@ services:
       - ${jsonencode("WOODSHED_PROD_MCP_REPOS=${join(",", prod_mcp.repos)}")}
 %{ endif ~}
       - WOODSHED_PROD_MCP_REMOVE_AFTER_HOURS=${prod_mcp.remove_after_hours}
+%{ endif ~}
+%{ if guarded ~}
+      # The guarded network (prodMcp.tf): production debugging and sessions locked down by choice both start on it.
       - WOODSHED_EGRESS_PROXY_URL=http://${private_ip}:7693
       - WOODSHED_ECS_GUARDED_SUBNETS=${guarded_subnets}
       - WOODSHED_ECS_GUARDED_SECURITY_GROUP=${guarded_sg}

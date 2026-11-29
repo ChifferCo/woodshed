@@ -350,7 +350,10 @@
   function lockDownLevels(s, data) {
     if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockAfterSetup || !ownsLimits(s, data)) return [];
     if (agentOf(s) !== 'claude') return [];
-    const offered = data.projects?.find((p) => p.name === s.project)?.lockdown?.levels ?? [];
+    const lockdown = data.projects?.find((p) => p.name === s.project)?.lockdown;
+    // Where a running task cannot be moved (AWS), only a session that started on the guarded network can be locked.
+    if (lockdown && lockdown.live === false && !s.guarded) return [];
+    const offered = lockdown?.levels ?? [];
     const now = LOCK_LEVELS.indexOf(s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open');
     return LOCK_LEVELS.filter((level) => level !== 'open' && offered.includes(level) && LOCK_LEVELS.indexOf(level) > now);
   }

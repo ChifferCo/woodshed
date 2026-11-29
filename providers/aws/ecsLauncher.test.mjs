@@ -337,3 +337,21 @@ test('lockDown on AWS holds only for a task in a guarded subnet, and a tainted s
   await assert.rejects(bare.start('0a1b2c3d', { SESSION_ID: '0a1b2c3d', WOODSHED_TAINTED: '1' }), /no guarded network/);
   assert.equal(taskSubnet(guardedTask('subnet-x')), 'subnet-x');
 });
+
+test('a session with a lockdown to come, or locked already, starts on the guarded network; one without starts as before; with no guarded network it is refused, never started open', async () => {
+  const { aws, calls } = fakeAws({ 'ecs run-task': { tasks: [{ taskArn: ARN }] }, 'ecs describe-tasks': { tasks: [guardedTask('subnet-guarded-a')] } });
+  const l = ecsLauncher({ cluster: 'c', taskDefinition: 'td', subnets: ['subnet-a'], securityGroup: 'sg-sessions', logGroup: 'g', guarded: GUARDED, aws, sleep: async () => {} });
+  assert.deepEqual(l.lockdownLevels, ['limited', 'sealed']);
+  assert.equal(l.lockdownAtStartOnly, true, 'a running task cannot be moved onto it');
+  const networkOf = (n) => JSON.parse(calls.filter((c) => c[1] === 'run-task')[n].find((a, i, all) => all[i - 1] === '--network-configuration')).awsvpcConfiguration;
+  assert.equal((await l.start('0a1b2c3d', { SESSION_ID: '0a1b2c3d', SESSION_KIND: 'private', WOODSHED_LOCK_AFTER_SETUP: 'sealed' })).guarded, true);
+  assert.equal((await l.start('1a1b2c3d', { SESSION_ID: '1a1b2c3d', SESSION_KIND: 'private', WOODSHED_LOCKED: '1', WOODSHED_LOCK_LEVEL: 'limited' })).guarded, true);
+  assert.deepEqual(networkOf(0), { subnets: GUARDED.subnets, securityGroups: ['sg-guarded'], assignPublicIp: 'DISABLED' });
+  assert.deepEqual(networkOf(1).securityGroups, ['sg-guarded']);
+  const names = sessionOverrides({ SESSION_ID: 's', WOODSHED_LOCK_AFTER_SETUP: 'sealed', WOODSHED_LOCKED: '1', WOODSHED_LOCK_LEVEL: 'limited' }).map((o) => o.name);
+  assert.deepEqual([...names].sort(), ['SESSION_ID', 'WOODSHED_LOCKED', 'WOODSHED_LOCK_AFTER_SETUP', 'WOODSHED_LOCK_LEVEL']);
+  const bare = ecsLauncher({ cluster: 'c', taskDefinition: 'td', subnets: ['subnet-a'], securityGroup: 'sg', logGroup: 'g', aws, sleep: async () => {} });
+  assert.deepEqual(bare.lockdownLevels, []);
+  await assert.rejects(bare.start('2a1b2c3d', { SESSION_ID: '2a1b2c3d', WOODSHED_LOCK_AFTER_SETUP: 'sealed' }), /no guarded network.*session_lockdown/);
+  assert.equal(calls.filter((c) => c[1] === 'run-task').length, 2, 'nothing was started open instead');
+});

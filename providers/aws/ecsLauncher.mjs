@@ -154,10 +154,11 @@ function serviceOverrides(env) {
  * @param {{cluster: string, taskDefinition: string, subnets: string[], securityGroup: string,
  *          logGroup: string, guarded?: {subnets: string[], securityGroup: string}|null,
  *          aws?: typeof awsCli, sleep?: (ms: number) => Promise<void>}} opts
- *   `guarded` is Terraform's network for sessions that may use production (providers/aws/README.md, "Production
- *   access"): subnets with no route out and a security group whose only way out is the console's egress proxy. A
- *   Fargate task's security groups cannot change once it runs, so such a session starts there, before it is tainted,
- *   and the proxy holds the taint. Without it no session can be locked down.
+ *   `guarded` is Terraform's network for sessions that may use production or be locked down by choice
+ *   (providers/aws/README.md, "Production access", "Locking sessions down"): subnets with no route out and a security
+ *   group whose only way out is the console's egress proxy. A Fargate task's security groups cannot change once it
+ *   runs, so such a session starts there, before it is tainted or locked, and the proxy holds the level. Without it no
+ *   session can be locked down.
  */
 export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, logGroup, guarded = null, aws = awsCli, sleep }) {
   const wait = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -182,6 +183,12 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
     kind: 'ecs',
     // Its sessions that may use production reach the internet only through the console's egress proxy, from the start.
     guardsEgress: Boolean(guarded),
+    // The levels a session can be locked down to by choice (console/lockdown.mjs): all of them on the guarded network. Only
+    // a session that started there can be locked, since a running task's security groups cannot change: the fleet asks
+    // for the network at the start of one that has a lockdown to come, and a running session started elsewhere cannot be
+    // locked (lockdownAtStartOnly, which the page reads to offer Lock down only on one that started guarded).
+    lockdownLevels: guarded ? ['limited', 'sealed'] : [],
+    lockdownAtStartOnly: true,
 
     // A task's ARN is only known once it runs; until then it is found by the session id it was started with.
     refFor(sessionId) {
@@ -189,9 +196,12 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
     },
 
     async start(sessionId, env) {
-      const production = env.WOODSHED_PROD_MCP === '1' || env.WOODSHED_TAINTED === '1';
-      // A tainted session starts nowhere but the guarded network: there is no other way to hold it to the lockdown.
-      if (env.WOODSHED_TAINTED === '1' && !guarded) throw new Error('this session has seen production data, and the console has no guarded network to start it on (Terraform\'s prod_mcp)');
+      // A session that may use production, one locked down already, and one that asked for a lockdown at New session (or
+      // whose repo requires one) all start on the guarded network.
+      const locked = env.WOODSHED_LOCKED === '1' || Boolean(env.WOODSHED_LOCK_AFTER_SETUP);
+      const production = env.WOODSHED_PROD_MCP === '1' || env.WOODSHED_TAINTED === '1' || locked;
+      // A tainted or locked session starts nowhere but the guarded network: there is no other way to hold it to the lockdown.
+      if ((env.WOODSHED_TAINTED === '1' || locked) && !guarded) throw new Error(`this session ${env.WOODSHED_TAINTED === '1' ? 'has seen production data' : 'is locked down or asked to be'}, and the console has no guarded network to start it on (Terraform's session_lockdown or prod_mcp)`);
       const onGuarded = production && Boolean(guarded);
       const network = onGuarded
         ? { awsvpcConfiguration: { subnets: guarded.subnets, securityGroups: [guarded.securityGroup], assignPublicIp: 'DISABLED' } }
@@ -241,9 +251,9 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
      * @returns {Promise<{locked: true}>}
      */
     async lockDown(taskArn) {
-      if (!guarded) throw new Error('this console has no guarded network for sessions (Terraform\'s prod_mcp)');
+      if (!guarded) throw new Error('this console has no guarded network for sessions (Terraform\'s session_lockdown or prod_mcp)');
       const subnet = taskSubnet(await describe(taskArn));
-      if (!guardedSubnets.has(subnet)) throw new Error(`the session runs outside the guarded network (subnet ${subnet ?? 'unknown'}): start a new My Woodshed session, which starts there`);
+      if (!guardedSubnets.has(subnet)) throw new Error(`the session runs outside the guarded network (subnet ${subnet ?? 'unknown'}), which a running task cannot be moved to: start a new session with a lockdown chosen at New session, which starts there`);
       return { locked: true };
     },
 

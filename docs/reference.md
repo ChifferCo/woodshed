@@ -259,6 +259,10 @@ A session's network can be locked down by choice, without production data. Two l
 - **Pushing.** A session locked down by choice can push to its own project's repo, public or not, and open pull requests
   on it. A tainted session cannot push to a public repo. Nothing else changes: other public repos, gists, forks and
   settings changes stay refused.
+- **On AWS** a chosen lockdown needs the guarded network (Terraform's `session_lockdown`, or `prod_mcp`), and only a session
+  that started on it can be locked (`providers/aws/README.md`, "Locking sessions down", with what it costs). A session
+  that asks for one at New session, or whose repo requires one, starts there; a running session started elsewhere cannot
+  be moved, so it has no Lock down.
 - **Enforcement** stays outside the container, as for a taint: the launcher moves the session to a network of its own with
   no route out (local: `providers/local/README.md`), and the console's proxies and relay refuse a locked session what it
   may not have. Nothing inside the container can undo it.

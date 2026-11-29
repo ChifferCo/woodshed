@@ -299,6 +299,32 @@ the local provider has no such gap (its isolated network has no DNS for the inte
 
 An apply with `prod_mcp` adds all of the above and changes nothing that runs: read its plan first, as for any apply.
 
+### Locking sessions down
+
+The guarded network above is also what a lockdown chosen by a person or an admin runs on (`../../docs/reference.md`,
+"Network lockdown"). `session_lockdown = true` (`variables.tf`) builds it without `prod_mcp`; `prod_mcp` implies it, and
+the network is the same whichever asked. Nothing else of production access comes with it: no production server is added,
+though an admin could add one afterwards on Console settings, which this network holds exactly as it would have with
+`prod_mcp`.
+
+- **What starts there.** A session that asks for a lockdown at New session, or whose repo's minimum requires one, starts
+  on the guarded network, open, its traffic through the console's egress proxy (which lets an unlocked session go anywhere
+  over HTTP(S)); the console locks it once its setup is done and the proxy then holds it to its level. A session started
+  anywhere else cannot be moved there, so it cannot be locked down later: Lock down is offered only on a session that
+  started guarded (`lockdownAtStartOnly`). With no guarded network, a start that needs a lockdown is refused, never made
+  open.
+- **What it costs.** The four interface endpoints (ECR api and dkr, CloudWatch Logs, Secrets Manager) in two zones: 8
+  endpoint-zones x $0.01 an hour x 730 hours, **about $58 a month** in us-east-1, plus $0.01 a GB of what passes through
+  them (image pulls and logs of guarded sessions only). The S3 gateway endpoint, the subnets, route table and security
+  groups cost nothing, and sessions on the ordinary network cost what they did. Fargate time is the same, and an
+  unlocked guarded session goes through the egress proxy on the base box (more traffic on it, no new instance).
+- **What it does not cover.** The VPC's DNS resolver, as above: a locked session can still spell data out in the names it
+  looks up. Limited is not airtight (every allowed host is a way out).
+- **Applying.** An apply adds the guarded subnets, route table, security groups, endpoints and the base box's rules, and
+  rewrites the base box's stack (the console's environment gains `WOODSHED_EGRESS_PROXY_URL` and the guarded subnet and
+  security group), which restarts the console. It changes no running session. Read the plan first, as for any apply; this
+  change was written without running one.
+
 ## Costs
 
 - **Idle:** about $26 a month with no databases, up to $56 with both. The base

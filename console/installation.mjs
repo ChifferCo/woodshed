@@ -238,7 +238,7 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
   const issuer = createOidcIssuer({ issuer: loaded.mcp.issuer, secrets: keyStore, keyFile: keyStore || !loaded.stateDir ? null : path.join(loaded.stateDir, 'oidc-signing-key.pem') });
   const lockdown = () => {
     if (typeof launcher?.lockDown !== 'function') return { available: false, why: 'its launcher cannot move a running session onto a locked network' };
-    if ('guardsEgress' in launcher && !launcher.guardsEgress) return { available: false, why: 'on AWS, sessions that may use production start on the guarded network Terraform makes with prod_mcp, and this installation has none' };
+    if ('guardsEgress' in launcher && !launcher.guardsEgress) return { available: false, why: 'on AWS, sessions that may use production start on the guarded network Terraform makes with prod_mcp or session_lockdown, and this installation has none' };
     if (!loaded.sessionApi?.host) return { available: false, why: 'it has no session API (WOODSHED_SESSION_API_HOST)' };
     if (!loaded.egress.sessionUrl) return { available: false, why: 'it has no address for its egress proxy (WOODSHED_EGRESS_PROXY_URL, or WOODSHED_CONSOLE_URL in the session env)' };
     return { available: true, why: null };
@@ -407,7 +407,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
   // The least each repo's sessions are locked down to: the admin's, by the levels this launcher can apply.
-  const repoLockdown = createRepoLockdown({ store, offered: () => provider.launcher?.lockdownLevels ?? [] });
+  const repoLockdown = createRepoLockdown({ store, offered: () => provider.launcher?.lockdownLevels ?? [], live: () => !provider.launcher?.lockdownAtStartOnly });
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
   const people = createGitHubPeople({ store, github });
   // Behind a hosting proxy the host says who is in: no write access asked of those it signs in, and no People list
@@ -492,7 +492,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     repoOf: (session) => projectFor(config, session).repo ?? null,
     // Untainted sessions use it only where their launcher sends them out through it: AWS's guarded network, which only a
     // session that may use production starts on.
-    passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && Boolean(session.mayUseProduction),
+    // Also one that has a lockdown to come: it starts open on the guarded network, and goes through the proxy until it is locked.
+    passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && (Boolean(session.mayUseProduction) || Boolean(session.lockAfterSetup)),
     // The limited level's registries and its repo's listed domains; never a taint's, which is sealed.
     allowHost: (session, host, port) => !isTainted(session) && levelOf(session) === 'limited' && limitedAllows({ host, port, domains: repoLockdown.domainsOf(session.project) }),
     onRefusal: (session, host, why) => fleet.noteRefused(session, host, why),
