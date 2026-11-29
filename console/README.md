@@ -993,7 +993,7 @@ The first successful `/settings` answer of a run stands for every personal crede
 
 An extra Antigravity agent (**+ Another agent**) is started with the owner's login in the start itself
 (`antigravityAuth`), or on the team key, which the console allows only once the agent started, and not once the session
-has seen production data. Antigravity does not review pull requests yet (`reviews: false`), and gets none of the console's
+has seen production data. Antigravity reviews pull requests only on the team key, in a review session (see Reviews, below), and gets none of the console's
 MCP servers. Its **Model** is a name its own `--model` takes (`agy models` lists them); **Effort** is its `--effort`.
 The console logs `geminiProxy: team key read`, `first call on the team key`, `refused, not an Antigravity session`,
 `refused a path Antigravity does not need`, `refused, a call named something stored under the team key`,
@@ -1439,7 +1439,7 @@ it can, else falls back the same way (Claude Code and Codex, for someone still o
 person's whose session opened it, or its GitHub author otherwise (`pullOwner`); one whose author fails the identity
 checks of their Claude plan (`teamKeyReason`), or a bot, gets every reviewer the team keys can run.
 
-The review gets `review.agents` and `REVIEW_AGENTS` (any of `claude`, `codex`, `grok`, `opencode`), and
+The review gets `review.agents` and `REVIEW_AGENTS` (any of `claude`, `codex`, `grok`, `opencode`, `antigravity`), and
 `session/review.sh` runs each, every one but Claude in the background beside it, in its own `.review/<agent>/`.
 Before any of them starts, it removes the whole `.review/` folder: a branch can commit one, verdict and all, which a
 reviewer that writes none would leave to be reported as its own (the pane says `The pull request carries a .review
@@ -1536,6 +1536,12 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   the refreshed one. xAI refusing a refresh (a 4xx but 408 and 429) is not tried again until a new login is saved,
   since sending a rotated token again can end its whole family; xAI not reached before the call was sent is tried again after a minute, but a call that may have been sent and got no answer (a timeout) is treated as refused, since xAI may have rotated the token; each call waits at most 5 s, so a session's read of its login waits at most about 10 s. The
   refresh keeps every other field of `auth.json`, and nothing of it, no token, is logged.
+- **Antigravity CLI** reviews on the team's `gemini-api-key` alone, through the console's `/gemini` (`geminiProxy.mjs`,
+  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session). It is offered
+  while the console has that key, and is in the default then. It never uses the author's own Google login: a review
+  holds no one's sign-in. `session/review.sh` runs `agy --print` in a home of its own with the session's token as
+  `GEMINI_API_KEY`, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
+  whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
   Its own config points that provider alone at the console's `/opencode/<provider>/v1` (its `baseURL`), with the

@@ -1861,7 +1861,7 @@ let lockReopening = null;
 async function lockdown({ proxy = null, ca = null, message = '', level = 'sealed' }) {
   // Again at a tighter level (limited, then sealed) does the rest; at this level or a tighter one, nothing.
   if (isLockSetUp(TAINT_FILES.lockSetUp, level)) return { already: true };
-  const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, files: TAINT_FILES });
+  const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, tainted: false, level, files: TAINT_FILES });
   Object.assign(process.env, variables);
   const rules = await fs.readFile(RULES_FILE, 'utf8').catch(() => '');
   // The rules of the level, once: a tighter level after a looser one adds its own, which say which holds.

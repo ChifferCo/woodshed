@@ -67,8 +67,15 @@ export async function repoCommand({ origin, args, rest, browser, help }, { stdou
     }
   } else {
     if (typeof body?.repo !== 'string' || typeof body.name !== 'string') throw fail(`${origin} did not confirm the repo change. ${verifyChange}`);
-    if (json) emit({ event: add ? 'repo-added' : 'repo-removed', console: origin, repo: body.repo, name: body.name });
+    const steps = add && Array.isArray(body.nextSteps)
+      ? body.nextSteps.map((m) => ({ key: printable(m?.key, 40), step: printable(m?.step), by: printable(m?.by, 20) })).filter((m) => m.step) : [];
+    if (json) emit({ event: add ? 'repo-added' : 'repo-removed', console: origin, repo: body.repo, name: body.name, ...(steps.length && { nextSteps: steps }) });
     say(`${add ? 'Added' : 'Removed'} ${printable(body.repo)} (${printable(body.name)}).`);
+    if (steps.length) {
+      say('Still to do for this repo:');
+      for (const m of steps) say(`  - ${m.step}`);
+      say(`Check again with woodshed review status --repo ${printable(body.repo)} --console ${origin}.`);
+    }
   }
   return EXIT.done;
 }
