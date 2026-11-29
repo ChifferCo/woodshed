@@ -973,9 +973,13 @@ chooseClaudeAuth() {
   grep -qxF "$line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$HOME/.profile"
   [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
   # A tainted session reaches Anthropic only through the console, which reads each of its calls (anthropicProxy.mjs).
-  if locked; then
+  if locked && [ "${SESSION_KIND:-}" != private ] && [ -z "${STARTER_PLAN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+    # A shared session on the team key is already through the console, and has no plan to call on: it stays on the key.
+    export WOODSHED_CLAUDE_AUTH=key
+    log "claude runs on the team key, through the console: the session's network is locked down"
+  elif locked; then
     export WOODSHED_CLAUDE_AUTH=plan
-    log "claude runs on the owner's Claude plan, through the console: the session is tainted"
+    log "claude runs on the owner's Claude plan, through the console: the session's network is locked down"
   elif [ "${SESSION_KIND:-}" = private ] && [ -s "$OWN_CLAUDE_TOKEN_FILE" ]; then
     export WOODSHED_CLAUDE_AUTH=own WOODSHED_CLAUDE_TOKEN_FILE=$OWN_CLAUDE_TOKEN_FILE
     log "claude runs on the owner's own Claude token, directly"
