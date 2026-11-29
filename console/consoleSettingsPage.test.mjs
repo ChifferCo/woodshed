@@ -779,3 +779,21 @@ test('a link that names a row opens it: the repos open on Add a repo, and the ol
   assert.ok(isOpen(none.app, 'repos-add'), 'with no repo yet, Add a repo is open');
   assert.match(textOf(byId(none.app, 'repos-none')), /^No repo yetSo no session can start\. The first one added becomes the default\.$/);
 });
+
+test('a repo added shows what it still needs, with a link, and the next try clears it even when the browser refuses it', async () => {
+  const { app, posted } = await loadPage(ANSWER);
+  const step = 'An owner of acme installs the reviewer App on acme/web: https://github.com/apps/r/installations/new.';
+  posted.reply = () => ({ ...ANSWER, nextSteps: [{ key: 'reviewer-installed', step }] });
+  const field = () => walk(app).find((e) => e.attrs.id === 'repos-add__repo');
+  const addOf = () => walk(app).find((e) => e.tag === 'button' && /^Add repo$/.test(textOf(e)));
+  field().listeners.input({ target: { value: 'acme/web' } });
+  addOf().listeners.click();
+  await tick();
+  const steps = () => walk(app).filter((e) => e.tag === 'li' && /reviewer App/.test(textOf(e)));
+  assert.equal(steps().length, 1);
+  const a = walk(steps()[0]).find((e) => e.tag === 'a');
+  assert.deepEqual([a.attrs.href, textOf(a)], ['https://github.com/apps/r/installations/new', 'github.com/apps/r/installations/new ↗'], 'the full stop is not part of the link');
+  field().listeners.input({ target: { value: 'not a repo' } });
+  addOf().listeners.click();
+  assert.equal(steps().length, 0, 'the old steps do not sit beside a new error');
+});
