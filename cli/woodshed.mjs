@@ -20,7 +20,7 @@
 //   woodshed config list|get|set                       your choices on My settings, never a secret (config.mjs)
 //   woodshed settings plan|push|pull [...]             Claude and Codex settings, plugins, dotfiles and ignored files
 //                                                     (settings.mjs)
-//   woodshed sign-in push <grok|opencode> [--replace]  this computer's own Grok Build or OpenCode sign-in, saved on
+//   woodshed sign-in push <grok|opencode|pi> [--replace]  this computer's own Grok Build, OpenCode or Pi sign-in, saved on
 //                                                     My settings, never printed (agentSignIns.mjs)
 //
 // Every command takes --json. Exit codes: 0 done, 2 waiting on a person (a sign-in or an approval), 3 refused, 1 any
@@ -100,8 +100,8 @@ Commands:
             sessions. Claude MCP definitions pushed from a computer stay between computers.
             Codex MCP definitions from a computer stay on that computer.
             plan lists each item and sends nothing, and with --pull what pull would write (cli/README.md, "Settings")
-  sign-in   push grok|opencode [--replace]
-            save the Grok Build or OpenCode sign-in this computer's grok login or opencode auth login made as
+  sign-in   push grok|opencode|pi [--replace]
+            save the Grok Build, OpenCode or Pi sign-in this computer's grok login, opencode auth login or pi /login made as
             yours on My settings: checked here, never printed, and replacing a saved one only with --replace
 
 Options:

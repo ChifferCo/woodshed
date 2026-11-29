@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { MAX_DECOMPRESSED_BYTES, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
+import { MAX_DECOMPRESSED_BYTES, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, parsePiSession, piSessionDir, readSessionTranscript } from './sessionTranscript.mjs';
 
 const line = (o) => JSON.stringify(o);
 const at = '2026-11-12T10:00:00.000Z';
@@ -589,4 +589,57 @@ test('the transcript a hook names is read only from agy\'s own brain folder, and
     assert.equal(antigravityRecord({ transcript }, home), null, String(transcript));
   }
   assert.equal(antigravityRecord(null, home), null);
+});
+
+// A Pi session file written by pi 0.74 against a stand-in model that asked for four tools in turn: a command, a write, an edit,
+// and a read of a file that is not there (shared/__fixtures__/transcript-pi.jsonl).
+test('a Pi session keeps what was asked, said and run, edits with their diffs and a failed read as an error', () => {
+  const entries = parsePiSession(fixture('transcript-pi.jsonl'), { root: '/work/repo' });
+  assert.deepEqual(entries.map((e) => [e.role, e.tool ?? null, e.text, e.error ?? false]), [
+    ['user', null, 'run the tools', false],
+    ['tool', 'bash', 'echo hello-pi', false],
+    ['tool', 'write', 'notes.txt', false],
+    ['tool', 'edit', 'notes.txt', false],
+    ['tool', 'read', 'missing.txt', true],
+    ['assistant', null, 'All four tools ran.', false],
+  ]);
+  const [write, edit] = [entries[2], entries[3]];
+  assert.equal(write.diffs[0].path, 'notes.txt');
+  assert.equal(write.diffs[0].op, 'add');
+  assert.equal(edit.diffs[0].op, 'edit');
+  assert.ok(entries.every((e) => typeof e.at === 'string'));
+});
+
+test('a Pi person\'s own shell command is a tool line, and a model that only thought says nothing', () => {
+  const text = [
+    { type: 'message', timestamp: '2026-01-01T00:00:00Z', message: { role: 'bashExecution', command: 'ls\nmore', output: '', exitCode: 2 } },
+    { type: 'message', timestamp: '2026-01-01T00:00:01Z', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }] } },
+    { type: 'model_change', timestamp: '2026-01-01T00:00:02Z' },
+    { type: 'message', timestamp: '2026-01-01T00:00:03Z', message: { role: 'user', content: 'plain string' } },
+  ].map((r) => JSON.stringify(r)).join('\n');
+  assert.deepEqual(parsePiSession(text).map((e) => [e.role, e.tool ?? null, e.text, e.error ?? false]), [['tool', 'bash', 'ls', true], ['user', null, 'plain string', false]]);
+});
+
+test('Pi\'s sessions are in the folder named after the checkout, and the newest is the one read', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-home-'));
+  try {
+    assert.equal(piSessionDir(home, '/work/repo'), path.join(home, 'sessions', '--work-repo--'));
+    const dir = piSessionDir(home, '/work/repo');
+    fs.mkdirSync(dir, { recursive: true });
+    const record = (name, said, mtime) => {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, `${JSON.stringify({ type: 'message', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: said }] } })}\n`);
+      fs.utimesSync(file, mtime, mtime);
+    };
+    assert.deepEqual(await readSessionTranscript({ agent: 'pi', piHome: home, root: '/work/repo', claudeDir: '/none', codexHome: '/none' }), { agent: 'pi', entries: [], partial: false, writtenAt: null });
+    record('a.jsonl', 'older', 1000);
+    record('b.jsonl', 'newer', 2000);
+    const read = await readSessionTranscript({ agent: 'pi', piHome: home, root: '/work/repo', claudeDir: '/none', codexHome: '/none' });
+    assert.deepEqual(read.entries.map((e) => e.text), ['newer']);
+    assert.deepEqual(await readSessionTranscript({ agent: 'pi', piHome: home, root: '/work/repo', claudeDir: '/none', codexHome: '/none', since: read.writtenAt }), { agent: 'pi', unchanged: true, writtenAt: read.writtenAt });
+    // Another checkout's sessions are never this one's.
+    assert.deepEqual((await readSessionTranscript({ agent: 'pi', piHome: home, root: '/work/other', claudeDir: '/none', codexHome: '/none' })).entries, []);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

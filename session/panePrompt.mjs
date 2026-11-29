@@ -859,20 +859,29 @@ export function composerText(colored, agent) {
 }
 
 /**
- * Whether Grok Build's, OpenCode's or Antigravity's input box holds a draft, from a capture with colours: a message is never
+ * Whether Grok Build's, OpenCode's, Antigravity's or Pi's input box holds a draft, from a capture with colours: a message is never
  * typed onto one. None draws its empty box dim, so each is read its own way (captured from grok 1.0.92, opencode 1.19.6 and
  * agy 1.5.18: shared/__fixtures__/pane-{grok,opencode,agy}-box-*.ansi). Grok's box is `│ ❯ ` in a frame, with nothing after its mark
  * when empty, except for a dimmed suggestion. OpenCode's shows its placeholder in the theme's muted colour, and a draft in its text colour, which the
  * model's name on the line under the box has too. agy's is `> ` between two rules, empty or with its mode's hint in bright black
  * (SGR 90), where a draft is in the default colour.
  * @param {string} colored  `tmux capture-pane -e -p`
- * @param {'grok'|'opencode'|'antigravity'} agent
+ * @param {'grok'|'opencode'|'antigravity'|'pi'} agent
  * @returns {boolean|null}  null when its box is not on screen in a shape this reads
  */
 export function draftInBox(colored, agent) {
   if (typeof colored !== 'string') return null;
   const lines = linesOf(colored);
   const plain = lines.map(PLAIN);
+  if (agent === 'pi') {
+    // Pi's box (pi 0.74, shared/__fixtures__/pane-pi-box-*.ansi) is what lies between two rules, the second of them over its
+    // footer, and shows no placeholder: empty, it is a cursor (a reversed space) alone, so any other text is a draft.
+    const rules = [];
+    plain.forEach((line, i) => { if (RULE.test(line)) rules.push(i); });
+    if (rules.length < 2) return null;
+    const [top, bottom] = rules.slice(-2);
+    return plain.slice(top + 1, bottom).join('').trim() !== '';
+  }
   if (agent === 'grok') {
     let at = -1;
     for (let i = 0; i < plain.length; i++) if (/^\s*│\s*❯(\s|$)/.test(plain[i])) at = i;

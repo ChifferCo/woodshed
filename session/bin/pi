@@ -1,0 +1,14 @@
+#!/bin/bash
+# pi (Pi, https://pi.dev), on its owner's own provider sign-ins, which the entrypoint wrote as its own auth.json
+# (configurePi). Run by its full path, so tmux names the pane's command `pi` (session/agentPane.mjs).
+#
+# Nothing of the repo's own is loaded at start, since it would run with the owner's sign-ins beside it: no extensions (code),
+# skills, prompt templates or themes (`--no-…`), and no network at start (PI_OFFLINE), which is what keeps the repo's
+# `.pi/settings.json` from running its `npmCommand` to fetch the `packages` it names (measured with 0.74.2: it runs without
+# PI_OFFLINE, with none of the --no flags stopping it). The repo's AGENTS.md or CLAUDE.md are read as text, as for any agent.
+# Pi's own `rg` and `fd` downloads are what PI_OFFLINE also stops: the image has both. No update check and no telemetry.
+set -euo pipefail
+
+export PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
+
+exec "${WOODSHED_REAL_PI:-/usr/local/bin/pi}" --no-extensions --no-skills --no-prompt-templates --no-themes "$@"

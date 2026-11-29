@@ -5,18 +5,18 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const agents = require('./agents.cjs');
 
-test('every agent is listed, Claude Code first, and only Grok Build and OpenCode need an own sign-in', () => {
-  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
-  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity']);
-  assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode']);
+test('every agent is listed, Claude Code first, and only Grok Build, OpenCode and Pi need an own sign-in', () => {
+  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity', 'pi']);
+  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity', 'pi']);
+  assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode', 'pi']);
   assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode']);
   for (const id of agents.AGENT_IDS) {
     const a = agents.agent(id);
     assert.equal(a.id, id);
     assert.ok(a.processNames.includes(a.command), `${id}: its command is one of its process names`);
     // The agents on no team credential review only on the author's own sign-in, which the console's proxy adds
-    // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity does not review.
-    assert.equal(a.reviews, id !== 'antigravity');
+    // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity and Pi do not review.
+    assert.equal(a.reviews, id !== 'antigravity' && id !== 'pi');
     // An agent with no team credential has an own sign-in; one with both says so: the sign-in is `optional`.
     assert.equal(Boolean(a.signIn) && !a.signIn.optional, !a.teamCredential);
     assert.ok(a.permissionModes.includes('auto'));
@@ -147,4 +147,36 @@ test('review models: Claude Code takes its named models, the others a model name
   assert.equal(agents.parseReviewModels('claude=sonnet,claude=opus'), null);
   assert.equal(agents.parseReviewModels('claude'), null);
   assert.deepEqual(agents.REVIEW_DEFAULT_MODELS, { claude: 'opus' });
+});
+
+test('Pi runs on its owner\'s own sign-in alone, in two modes, and never reviews', () => {
+  const pi = agents.agent('pi');
+  assert.equal(pi.command, 'pi');
+  assert.equal(pi.teamCredential, false);
+  assert.equal(pi.reviews, false);
+  assert.equal(pi.signIn.secret, 'pi-auth');
+  assert.equal(pi.signIn.optional, undefined);
+  assert.deepEqual(pi.permissionModes, ['auto', 'plan']);
+  assert.ok(agents.PROCESS_NAMES.includes('pi'));
+  // Never looser than the session that starts it: a Claude session in default or acceptEdits gives Pi its read-only mode.
+  assert.equal(agents.modeForStartedSession('claude', 'acceptEdits', 'pi'), 'plan');
+  assert.equal(agents.modeForStartedSession('claude', 'auto', 'pi'), 'auto');
+  assert.equal(agents.modeForStartedSession('pi', 'auto', 'claude'), 'auto');
+  assert.equal(agents.modeForStartedSession('pi', 'plan', 'codex'), 'plan');
+});
+
+test('a Pi model is a name, or provider/model, with a thinking level after a colon', () => {
+  for (const ok of ['sonnet', 'sonnet:high', 'anthropic/claude-sonnet-4-5', 'openai/gpt-4o:low']) assert.ok(agents.modelShapeOk('pi', ok), ok);
+  for (const bad of ['a b', 'anthropic/*', 'x"; rm -rf /', '-x', 'a'.repeat(200)]) assert.ok(!agents.modelShapeOk('pi', bad), bad);
+});
+
+test('Pi\'s sign-in is its auth.json: keys and logins, never a key that runs a command', () => {
+  const file = { anthropic: { type: 'api_key', key: 'sk-ant-xxxxxxxxxxxx' }, 'openai-codex': { type: 'oauth', access: 'a', refresh: 'r', expires: 1 } };
+  assert.equal(agents.checkSignIn('pi', JSON.stringify(file, null, 2)), JSON.stringify(file));
+  assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"type": "api_key", "key": "!cat /etc/passwd"}}'), /not a Pi auth.json/);
+  assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"key": "x"}}'), /not a Pi auth.json/);
+  assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"type": "oauth", "access": "a"}}'), /not a Pi auth.json/);
+  assert.throws(() => agents.checkSignIn('pi', 'sk-ant-nope'), /paste the contents of ~\/.pi\/agent\/auth.json/);
+  assert.throws(() => agents.checkSignIn('pi', '{}'), /holds no Pi sign-in/);
+  assert.equal(agents.signInDigest(JSON.stringify(file, null, 2)), agents.signInDigest(JSON.stringify(file)));
 });

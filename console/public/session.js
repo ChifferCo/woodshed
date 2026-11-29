@@ -303,7 +303,7 @@
     const C = W.agentChoices;
     const select = (options) => h('select', { class: 'field' }, options.map(([value, label, title]) => h('option', { value, title }, label)));
     const fill = (el, options) => el.replaceChildren(...options.map(([value, label, title]) => h('option', { value, title }, label)));
-    const agent = select(C.AGENTS.filter(([id]) => id !== 'opencode' || W.agentOf(s) === 'opencode'));
+    const agent = select(C.AGENTS.filter(([id]) => id !== 'pi' && (id !== 'opencode' || W.agentOf(s) === 'opencode')));
     const model = select(C.MODELS);
     const customModel = h('input', { class: 'field', type: 'text', 'aria-label': 'Model', placeholder: 'Default', hidden: true, disabled: true });
     const effort = select(C.EFFORTS);

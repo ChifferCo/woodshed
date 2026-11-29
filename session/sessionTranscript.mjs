@@ -3,7 +3,8 @@
 // agent's own record of the conversation has it all: claude's transcript (~/.claude/projects/<repo>/<id>.jsonl),
 // codex's rollout ($CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl), Grok Build's session log
 // (~/.grok/sessions/<cwd, URL-encoded>/<id>/updates.jsonl), OpenCode's database (~/.local/share/opencode/opencode.db) and Antigravity CLI's
-// transcript_full.jsonl (~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/).
+// transcript_full.jsonl (~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/) and Pi's session file
+// (~/.pi/agent/sessions/--<cwd with / as ->--/<time>_<id>.jsonl).
 // Each is read from its end and shaped the same way: what the person asked, what the agent said, and a line for each
 // tool it ran, marked `error` when the run failed.
 // An edit carries what it changed, a small bounded diff (transcriptDiff.mjs), for the Chat to show each turn's changes.
@@ -567,6 +568,95 @@ export function antigravityRecord(hook, home = os.homedir()) {
     : null;
 }
 
+// ---- Pi: ~/.pi/agent/sessions/--<cwd>--/<time>_<id>.jsonl (pi 0.74, session version 3: docs/session-format.md). A header, then
+// one entry per line, each `{type, id, parentId, timestamp}`; a `message` entry holds an AgentMessage whose `role` is user,
+// assistant (text, thinking and toolCall blocks), toolResult (`isError`) or bashExecution (a `!command` the person ran).
+
+const PI_TOOL_KEYS = ['command', 'path', 'pattern', 'query', 'url'];
+
+function piToolLine(args) {
+  if (!args || typeof args !== 'object') return '';
+  for (const key of PI_TOOL_KEYS) {
+    const value = args[key];
+    if (typeof value === 'string' && value.trim()) return value.split('\n')[0].slice(0, 300);
+  }
+  return '';
+}
+
+// What an edit changed, from the arguments the model gave: edit's `edits` (each an `oldText` and `newText`) and write's `content`.
+function piDiffs(name, args, root) {
+  if (!args || typeof args !== 'object' || typeof args.path !== 'string') return null;
+  if (name === 'edit' && Array.isArray(args.edits)) {
+    const diffs = args.edits.filter((e) => typeof e?.oldText === 'string' && typeof e?.newText === 'string')
+      .map((e) => textDiff(args.path, e.oldText, e.newText, { root })).filter(Boolean);
+    return diffs.length ? diffs : null;
+  }
+  if (name === 'write' && typeof args.content === 'string') {
+    const diff = textDiff(args.path, null, args.content, { root });
+    return diff ? [diff] : null;
+  }
+  return null;
+}
+
+const piText = (content) => (typeof content === 'string' ? content
+  : Array.isArray(content) ? content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n') : '');
+
+/**
+ * @param {string} text  the end of a Pi session file
+ * @param {{partial?: boolean, root?: string}} [opts]
+ * @returns {Entry[]}
+ */
+export function parsePiSession(text, { partial = false, root } = {}) {
+  const entries = [];
+  // The tool entries still waiting for their result, by the call's id.
+  const waiting = new Map();
+  for (const r of records(text, partial)) {
+    if (r?.type !== 'message' || !r.message || typeof r.message !== 'object') continue;
+    const m = r.message;
+    const at = typeof r.timestamp === 'string' ? r.timestamp : null;
+    if (m.role === 'user') {
+      const said = piText(m.content).trim();
+      if (said) entries.push({ role: 'user', text: cut(said), at });
+    } else if (m.role === 'assistant') {
+      const said = piText(m.content).trim();
+      if (said) entries.push({ role: 'assistant', text: cut(said), at });
+      for (const block of Array.isArray(m.content) ? m.content : []) {
+        if (block?.type !== 'toolCall' || typeof block.name !== 'string') continue;
+        const entry = { role: 'tool', tool: block.name.slice(0, 60), text: piToolLine(block.arguments), at };
+        const diffs = piDiffs(block.name, block.arguments, root);
+        if (diffs) entry.diffs = diffs;
+        entries.push(entry);
+        if (typeof block.id === 'string') waiting.set(block.id, entry);
+      }
+    } else if (m.role === 'toolResult') {
+      const entry = waiting.get(m.toolCallId);
+      if (entry && m.isError === true) {
+        entry.error = true;
+        delete entry.diffs;
+      }
+    } else if (m.role === 'bashExecution' && typeof m.command === 'string') {
+      const entry = { role: 'tool', tool: 'bash', text: m.command.split('\n')[0].slice(0, 300), at };
+      if (m.cancelled === true || (typeof m.exitCode === 'number' && m.exitCode !== 0)) entry.error = true;
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
+/** @returns {string}  where Pi keeps this folder's sessions: its folder name is the path with each separator a dash, in dashes */
+export function piSessionDir(piHome, root) {
+  return path.join(piHome, 'sessions', `--${String(root).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
+}
+
+/** @returns {string}  Pi's own folder for this home, where its auth.json and sessions are */
+export function piHomeOf(home, env = process.env) {
+  return env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent');
+}
+
+async function newestPiSession(piHome, root, skip) {
+  return newestIn(piSessionDir(piHome, root), (name) => name.endsWith('.jsonl') && !skip?.has(name));
+}
+
 /** @returns {string}  a folder name as Grok Build makes one from a path (Rust's urlencoding::encode) */
 export function grokFolderName(dir) {
   return [...Buffer.from(String(dir), 'utf8')].map((b) => {
@@ -811,7 +901,7 @@ async function newestRollout(codexHome, skip = null) {
  * @param {{agent: string, claudeDir: string, codexHome: string, home?: string, root?: string,
  *          limit?: number, since?: number, writtenFrom?: number, resume?: string|null, skip?: Set<string>|null,
  *          file?: string|null}} opts
- *   agent: claude, codex, grok, opencode or antigravity (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
+ *   agent: claude, codex, grok, opencode, antigravity or pi (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
  *   the home the other agents keep theirs in. root: the repo, which edits' paths are given relative to, and whose conversations are read.
  *   since: the writtenAt of the caller's last answer. writtenFrom, resume: which of claude's are this session's
  *   (ownClaudeTranscript). skip: the session's other agents' records (agents.mjs): claude's by name, codex's by path.
@@ -820,7 +910,7 @@ async function newestRollout(codexHome, skip = null) {
  *   partial: older entries were left out, by the read or by the limit. unchanged: the newest record is still the
  *   one written at `since`, so the caller's entries stand
  */
-export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, writtenFrom = 0, resume = null, skip = null, file, planPrefix = false }) {
+export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), piHome = piHomeOf(home), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, writtenFrom = 0, resume = null, skip = null, file, planPrefix = false }) {
   const max = Math.max(1, Math.min(MAX_ENTRIES, Math.trunc(Number(limit)) || MAX_ENTRIES));
   if (agent === 'opencode') {
     const read = await readOpenCode({ dbFile: opencodeDb, root, since });
@@ -833,7 +923,8 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   const newest = file !== undefined ? await fileStat(file)
     : agent === 'codex' ? await newestRollout(codexHome, skip)
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })
-        : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
+        : agent === 'pi' ? await newestPiSession(piHome, root, skip)
+          : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
   if (!newest) return { agent, entries: [], partial: false, writtenAt: null };
   if (since !== null && newest.stat.mtimeMs === since) return { agent, unchanged: true, writtenAt: since };
   let text;
@@ -851,7 +942,7 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   } else {
     ({ text, partial } = await tail(newest.file, newest.stat.size));
   }
-  const parse = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
+  const parse = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript, pi: parsePiSession }[agent] ?? parseClaudeTranscript;
   const all = parse(text, { partial, root, planPrefix });
   return {
     agent,

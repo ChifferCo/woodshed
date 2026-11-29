@@ -1,11 +1,11 @@
-// The agents a session can run, in one place: Claude Code, Codex, Grok Build, OpenCode and Antigravity CLI. One file for
+// The agents a session can run, in one place: Claude Code, Codex, Grok Build, OpenCode, Antigravity CLI and Pi. One file for
 // the console (imported), its pages (served as /static/agents.cjs, a script that sets `WoodshedAgents`), the command line
 // and the session image (/opt/woodshed/shared), so each names, offers and checks the same agents the same way.
 //
 // Claude Code, Codex and Antigravity CLI are the three the console can run on a team's credential, through its own proxies
 // (anthropicProxy.mjs, openaiProxy.mjs, geminiProxy.mjs). Antigravity may also run on its owner's own Google login (their
-// Pro or Ultra plan), saved like the two below; it is the one agent with both, so its `signIn` is `optional`. Grok Build
-// and OpenCode run only on their owner's own sign-in, saved on My settings as
+// Pro or Ultra plan), saved like the ones below; it is the one agent with both, so its `signIn` is `optional`. Grok Build,
+// OpenCode and Pi run only on their owner's own sign-in, saved on My settings as
 // `users/<login>/<agent>-auth` and handed to that person's private sessions alone (sessionApi.mjs, /settings): never to a
 // shared session, a question from Slack, a QA run or a review, which hold no one's sign-in. A review of a person's own
 // pull request may still run them on that person's sign-in (console/reviewAgents.mjs), as Codex's does: the console's
@@ -56,6 +56,10 @@
   // its `provider/model`. Never a space or a quote: it ends up on a command line.
   const MODEL_NAME = /^[a-z0-9][a-z0-9._:-]{0,63}$/i;
   const PROVIDER_MODEL = /^[a-z0-9][a-z0-9._-]{0,63}\/[a-z0-9][a-z0-9._:\/-]{0,127}$/i;
+
+  // Pi's `--model`: a bare name or `provider/model`, with the thinking level after a colon (`sonnet:high`). A glob is a
+  // pattern for Ctrl+P cycling, never one model, so `*` is left out.
+  const PI_MODEL = /^[a-z0-9][a-z0-9._:\/-]{0,127}$/i;
 
   /** @type {Record<string, Agent>} */
   const AGENTS = {
@@ -134,6 +138,29 @@
       modeRanks: { plan: RANKS.readOnly, default: RANKS.asksFirst, acceptEdits: RANKS.edits, auto: RANKS.everything },
       efforts: ['', 'low', 'medium', 'high', 'xhigh', 'max'], modelHint: 'gemini-3.1-pro-low', modelRe: MODEL_NAME, reviews: false,
       usageUrl: 'https://antigravity.google/', docsUrl: 'https://antigravity.google/docs/cli/reference/',
+    },
+    pi: {
+      id: 'pi', name: 'Pi', product: 'Pi', command: 'pi', processNames: ['pi'], quit: '/quit',
+      teamCredential: false,
+      signIn: {
+        // Pi's own file, `~/.pi/agent/auth.json`: a map of provider to `{type: 'api_key', key}` or, for a subscription login
+        // (Claude Pro/Max, ChatGPT, Copilot, …), `{type: 'oauth', access, refresh, expires}`, which Pi refreshes by itself
+        // and whose refresh token may change, so a session sends the refreshed file back at stop.
+        secret: 'pi-auth', label: 'Pi', placeholder: 'the contents of ~/.pi/agent/auth.json', maxChars: 20_000, rotates: true,
+        kinds: 'the sign-ins file pi saves',
+        steps: [
+          { text: 'Sign in to a provider with Pi on your laptop (open pi, then type /login), or save an API key there:', command: 'pi' },
+          { text: 'Copy the saved sign-ins without printing them. On Linux, use wl-copy or xclip -selection clipboard from the same file:', command: 'pbcopy < ~/.pi/agent/auth.json' },
+        ],
+      },
+      // Pi has no approval prompts by design (docs: it runs its tools unasked), so only two modes mean something here: every
+      // tool (auto), or the read-only ones alone (plan: --tools read,grep,find,ls).
+      permissionModes: ['auto', 'plan'],
+      modeRanks: { plan: RANKS.readOnly, auto: RANKS.everything },
+      modeWords: { auto: 'Every tool, no asking', plan: 'Read-only tools: read, grep, find, ls' },
+      // Pi's thinking levels (`--thinking`), the default first.
+      efforts: ['', 'minimal', 'low', 'medium', 'high', 'xhigh'], modelHint: 'anthropic/claude-sonnet-4-5', modelRe: PI_MODEL, reviews: false,
+      usageUrl: null, docsUrl: 'https://pi.dev/docs/latest',
     },
   };
 
@@ -299,7 +326,8 @@
       json = JSON.parse(text.replace(/\}\s*%$/, '}'));
     } catch {
       throw fail(id === 'grok' ? 'paste an xAI API key (xai-…) or the contents of ~/.grok/auth.json'
-        : id === 'antigravity' ? 'paste the contents of ~/.gemini/antigravity-cli/antigravity-oauth-token' : 'paste the contents of ~/.local/share/opencode/auth.json');
+        : id === 'antigravity' ? 'paste the contents of ~/.gemini/antigravity-cli/antigravity-oauth-token'
+          : id === 'pi' ? 'paste the contents of ~/.pi/agent/auth.json' : 'paste the contents of ~/.local/share/opencode/auth.json');
     }
     if (typeof json !== 'object' || json === null || Array.isArray(json) || !Object.keys(json).length) throw fail(`that holds no ${a.product} sign-in: paste the whole auth.json`);
     const entries = Object.values(json);
@@ -308,6 +336,15 @@
       // refresh token is what lasts; the access token is refreshed by agy itself.
       if (!json.token || typeof json.token !== 'object' || typeof json.token.refresh_token !== 'string' || !json.token.refresh_token) {
         throw fail('that is not an Antigravity CLI login: sign in with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy, then paste ~/.gemini/antigravity-cli/antigravity-oauth-token');
+      }
+    } else if (id === 'pi') {
+      // A map of provider to an API key or a login. A key that starts with `!` is a command Pi would run to get it: never one
+      // pasted from the page, which would be code in the session with every other provider's key beside it.
+      const ok = (e) => e && typeof e === 'object' && (
+        (e.type === 'api_key' && typeof e.key === 'string' && e.key && !e.key.startsWith('!'))
+        || (e.type === 'oauth' && typeof e.access === 'string' && typeof e.refresh === 'string'));
+      if (!entries.every(ok)) {
+        throw fail('that is not a Pi auth.json (a key that runs a command with ! is not taken): sign in with /login in pi, then paste ~/.pi/agent/auth.json');
       }
     } else if (id === 'grok') {
       // A map of scope to login: each with the token Grok calls with (`key`), and a refresh token for a login.

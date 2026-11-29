@@ -1647,12 +1647,12 @@ test('/api/my names each agent\'s default as the person\'s shared settings have 
   const me = async (login) => JSON.parse(await getBody(port, '/api/my', { cookie: `woodshed_session=${login}` }));
 
   assert.deepEqual((await me('mia-dev')).agentDefaults, {
-    claude: { read: true, model: 'opus', effort: 'high' }, codex: { read: true, model: 'gpt-5.5', effort: null }, grok: null, opencode: null, antigravity: null,
+    claude: { read: true, model: 'opus', effort: 'high' }, codex: { read: true, model: 'gpt-5.5', effort: null }, grok: null, opencode: null, antigravity: null, pi: null,
   });
   assert.deepEqual((await me('octocat')).agentDefaults, {
-    claude: { read: true, model: null, effort: null }, codex: { read: true, model: null, effort: null }, grok: null, opencode: null, antigravity: null,
+    claude: { read: true, model: null, effort: null }, codex: { read: true, model: null, effort: null }, grok: null, opencode: null, antigravity: null, pi: null,
   }, 'nothing saved: each agent picks its own, and nobody else\'s is shown');
-  const unread = { claude: { read: false, model: null, effort: null }, codex: { read: false, model: null, effort: null }, grok: null, opencode: null, antigravity: null };
+  const unread = { claude: { read: false, model: null, effort: null }, codex: { read: false, model: null, effort: null }, grok: null, opencode: null, antigravity: null, pi: null };
   const warned = t.mock.method(console, 'warn', () => {});
   const broken = await me('broken');
   assert.equal(broken.login, 'broken', '/api/my still answers');

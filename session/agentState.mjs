@@ -7,6 +7,7 @@
 //   grok    Grok Build's own hooks (hookState.mjs, which it runs from /etc/grok/requirements.toml), its pane for an
 //           approval and until the first hook, and whether its program runs at all
 //   opencode  its pane alone (paneStates.mjs), and whether its program runs
+//   pi        the same: its pane alone, and whether its program runs
 //   antigravity  its pane first, and its own hooks (hookState.mjs agy) where the pane says nothing: a turn ended with Esc
 //           fires no hook, so a hook's `working` is no better than the screen that shows its prompt again
 //   qa      the QA run's marker file: the run is a script, not an agent
@@ -118,6 +119,18 @@ export function opencodeState(input) {
 }
 
 /**
+ * Pi: its pane, while its program runs. It has no hooks and asks nothing, so a screen is all there is.
+ * @param {StateInput} input
+ * @returns {Reading}
+ */
+export function piState(input) {
+  if (input.agentOpen === false) return notOpen(input);
+  const state = classifyAgentPane('pi', input.paneText);
+  if (state) return { state, source: 'pane' };
+  return input.agentOpen ? { state: 'done', source: 'pane' } : notOpen(input);
+}
+
+/**
  * Antigravity CLI: its screen says what it does (an approval, a turn running, its prompt), and its hooks say it where the
  * screen cannot be read. Never the other way round: Esc ends a turn with no hook, leaving the last one `working`.
  * @param {StateInput} input
@@ -168,7 +181,7 @@ export function withHerdr(herdr, own) {
   return (WEIGHT[own.state] ?? 0) > WEIGHT[herdr.state] ? own : herdr;
 }
 
-const READERS = { claude: claudeState, codex: codexState, grok: grokState, opencode: opencodeState, antigravity: antigravityState };
+const READERS = { claude: claudeState, codex: codexState, grok: grokState, opencode: opencodeState, antigravity: antigravityState, pi: piState };
 
 /**
  * The reader for this session's agent.

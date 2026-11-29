@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-import { classifyAgentPane, classifyAntigravityPane, classifyCodexPane, classifyGrokPane, classifyOpencodePane } from './paneStates.mjs';
+import { classifyAgentPane, classifyAntigravityPane, classifyCodexPane, classifyGrokPane, classifyOpencodePane, classifyPiPane } from './paneStates.mjs';
 import { answerApproval, draftInBox, opencodeHighlight, readApproval, readPrompt } from './panePrompt.mjs';
 
 const fixture = (name) => fs.readFileSync(new URL(`../shared/__fixtures__/${name}`, import.meta.url), 'utf8');
@@ -253,4 +253,24 @@ test('agy\'s box holds a draft only when something is in the colour a typed draf
   assert.equal(draftInBox(fixture('pane-agy-box-empty.ansi'), 'antigravity'), false, 'the accept-edits hint is a placeholder');
   assert.equal(draftInBox(fixture('pane-agy-box-draft.ansi'), 'antigravity'), true);
   assert.equal(draftInBox('no box here\n', 'antigravity'), null);
+});
+
+// Pi 0.74's screens, captured from the real TUI in tmux against a stand-in OpenAI-compatible server (160 columns, the checkout
+// drawn as /work/repo): shared/__fixtures__/pane-pi-*. Pi has no approval prompts, so a screen is working or at its prompt.
+test('Pi\'s pane reads as working, or at its prompt, and never asks a person', () => {
+  assert.equal(classifyPiPane(fixture('pane-pi-working.txt')), 'working');
+  assert.equal(classifyPiPane(fixture('pane-pi-idle.txt')), 'done');
+  assert.equal(classifyAgentPane('pi', fixture('pane-pi-working.txt')), 'working');
+  assert.equal(classifyPiPane('woodshed@abc:/work/app$ '), null);
+  assert.equal(classifyPiPane(''), null);
+  assert.equal(classifyAgentPane('claude', fixture('pane-pi-idle.txt')), null);
+  assert.equal(readApproval(fixture('pane-pi-working.txt'), 'pi'), null);
+});
+
+test('Pi\'s box is empty or holds a draft, read from the text between its rules', () => {
+  assert.equal(draftInBox(fixture('pane-pi-box-empty.ansi'), 'pi'), false);
+  assert.equal(draftInBox(fixture('pane-pi-box-draft.ansi'), 'pi'), true);
+  // It shows no placeholder, so colours say nothing and the plain text reads the same.
+  assert.equal(draftInBox(plainOf(fixture('pane-pi-box-draft.ansi')), 'pi'), true);
+  assert.equal(draftInBox('no box on this screen', 'pi'), null);
 });

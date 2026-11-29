@@ -32,10 +32,10 @@ export const SETUP_USAGE = `Usage: woodshed setup [--console <url>] [--json] [--
   --review-prs <which>   the open pull requests of yours to review now: all, none, or numbers separated by commas
                          (with several repos, each as owner/name#12)
                          (with --yes and no --review-prs: the ${REVIEW_PRS_DEFAULT} updated last)
-  --grok-sign-in[=replace], --opencode-sign-in[=replace]
-                         optional: save the Grok Build or OpenCode sign-in this computer's grok login or opencode
-                         auth login made (~/.grok/auth.json, ~/.local/share/opencode/auth.json) as yours on My
-                         settings, without asking. =replace also replaces one saved already. On a terminal setup
+  --grok-sign-in[=replace], --opencode-sign-in[=replace], --pi-sign-in[=replace]
+                         optional: save the Grok Build, OpenCode or Pi sign-in this computer's grok login, opencode
+                         auth login or pi /login made (~/.grok/auth.json, ~/.local/share/opencode/auth.json,
+                         ~/.pi/agent/auth.json) as yours on My settings, without asking. =replace also replaces one saved already. On a terminal setup
                          asks instead, and without either it sends nothing
   --skip-reviews         skip the review check, your reviewer choice and reviews of your pull requests
   --terminal <name>      optional: agent terminal for new private sessions, herdr or tmux. With herdr, setup also
@@ -48,7 +48,7 @@ export const SETUP_USAGE = `Usage: woodshed setup [--console <url>] [--json] [--
                          connected yet, print the steps and wait until it is, checking every ${WAIT_POLL_SECONDS} s, then go on:
                          ${WAIT_DEFAULT_MINUTES} minutes, or N from 1 to ${WAIT_MAX_MINUTES}. It never asks for Enter
 
-Setup has 8 steps: sign in, repos, Claude Code and Codex, optionally Grok Build and OpenCode, review on your repos,
+Setup has 8 steps: sign in, repos, Claude Code and Codex, optionally Grok Build, OpenCode and Pi, review on your repos,
 reviews of your open pull requests, then optionally the agent terminal and a first coding session. It names each step as it comes to it and ends with
 "Setup is finished." On a terminal it waits for the sign-in's approval and asks each choice, Enter taking what is in
 brackets or named first (the repos added already, the saved choice). When you need to do something it cannot wait for,
@@ -59,6 +59,9 @@ const REVIEW_CHOICES = ['none', 'claude', 'codex', 'both', 'default'];
 // Any reviewers joined with + are a choice too (claude+grok), as My settings saves one and the console checks it.
 const isReviewChoice = (value) => REVIEW_CHOICES.includes(value) || agents.reviewersOf(value) !== null;
 const REVIEW_CHOICES_TEXT = `${REVIEW_CHOICES.join(', ')}, or reviewers joined with + (claude+grok)`;
+// "Grok Build, OpenCode and Pi": the products as a list in words.
+const listOf = (words, joiner) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} ${joiner} ${words.at(-1)}` : words.join(''));
+const OWN_PRODUCTS = agents.OWN_ONLY_AGENTS.map((id) => agents.agent(id).product);
 const OWN_SIGN_IN_FLAGS = agents.OWN_ONLY_AGENTS.map((id) => `--${id}-sign-in`);
 const TERMINAL_CHOICES = CONFIG_KEYS.terminal.values;
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
@@ -88,7 +91,7 @@ export const SETUP_STEPS = [
   { key: 'login', title: 'Sign in' },
   { key: 'repos', title: 'Repos' },
   { key: 'agent', title: 'Claude Code and Codex' },
-  { key: 'own-agents', title: `${agents.OWN_ONLY_AGENTS.map((id) => agents.agent(id).product).join(' and ')} (optional)` },
+  { key: 'own-agents', title: `${listOf(OWN_PRODUCTS, 'and')} (optional)` },
   { key: 'repo-review', title: 'Review on your repos', also: ['review-choice', 'reviews'] },
   { key: 'pr-reviews', title: 'Reviews of your open pull requests' },
   { key: 'terminal', title: 'Agent terminal (optional)', also: ['herdr-watch'] },
@@ -127,7 +130,7 @@ function options(args, fail) {
       out[name] = true;
       continue;
     }
-    // --grok-sign-in and --opencode-sign-in: send this computer's file; =replace also when one is saved already.
+    // --grok-sign-in, --opencode-sign-in and --pi-sign-in: send this computer's file; =replace also when one is saved already.
     if (OWN_SIGN_IN_FLAGS.includes(name)) {
       if (inline !== undefined && inline !== 'replace') throw fail(`${name} takes no value, or =replace.`);
       out[name] = inline ?? true;
@@ -485,7 +488,7 @@ export async function setupCommand(args, ctx) {
   begin('own-agents');
   const ownAgents = agents.OWN_ONLY_AGENTS.filter((id) => typeof signIns?.[id] === 'boolean' || opts[`--${id}-sign-in`]);
   if (!ownAgents.length) {
-    report('own-agents', 'skipped', `This console does not run ${agents.OWN_ONLY_AGENTS.map((id) => agents.agent(id).product).join(' or ')} sessions.`);
+    report('own-agents', 'skipped', `This console does not run ${listOf(OWN_PRODUCTS, 'or')} sessions.`);
   }
   for (const id of ownAgents) {
     const { product, signIn } = agents.agent(id);

@@ -59,8 +59,8 @@
 #                         it, instead of the team key, on the owner's own databases;
 #                         the owner's own lines for the project's env files and ~/.tmux.conf, where they keep
 #                         some, go after the shared ones
-#   AGENT                codex, grok, opencode or antigravity: a private session runs that agent in place of claude
-#                        (default claude; shared/agents.cjs). Grok Build and OpenCode run only on their
+#   AGENT                codex, grok, opencode, antigravity or pi: a private session runs that agent in place of claude
+#                        (default claude; shared/agents.cjs). Grok Build, OpenCode and Pi run only on their
 #                        owner's own sign-in, which the console hands this session alone (fetchOwnerSettings).
 #                        Antigravity CLI runs on the owner's own Google login when they saved one, and otherwise
 #                        on the team's Gemini key through the console (session/bin/agy)
@@ -342,12 +342,13 @@ checkoutBranch() {
 DEPS_STATUS=/tmp/woodshed-deps
 refreshDeps() {
   local manifest kind dir files output command start=$SECONDS product=
-  # A Grok Build or OpenCode session (or an Antigravity CLI on its owner's own login) runs none of the branch's installs by itself: run by the start, before anyone asked,
+  # A Grok Build, OpenCode or Pi session (or an Antigravity CLI on its owner's own login) runs none of the branch's installs by itself: run by the start, before anyone asked,
   # its command would be code from the branch that can read the owner's own sign-in, in Plan mode too. It says which
   # changed, and the agent runs them when it needs what they install, as a command of its own.
   case "${AGENT:-claude}" in
     grok) product='Grok Build' ;;
     opencode) product=OpenCode ;;
+    pi) product=Pi ;;
     # Only on the owner's own login: on the team's key the session holds nothing but its own token, which a branch's
     # install could read from any session's environment anyway.
     antigravity) [ "${WOODSHED_AGY_AUTH:-}" != own ] || product='Antigravity CLI' ;;
@@ -413,7 +414,7 @@ configureEgress() {
 # The MCP servers the console hands this session (console/mcpServers.mjs), for claude: each at the console's relay,
 # with the session's own token, which no server ever sees (taint.mjs mcp-config). A production server is off in /mcp
 # until the person turns it on, since its first call of any kind locks the session down for good; a tainted session
-# gets its production servers alone, on. Only for claude: Codex, Grok Build, OpenCode and Antigravity CLI get none yet.
+# gets its production servers alone, on. Only for claude: Codex, Grok Build, OpenCode, Antigravity CLI and Pi get none yet.
 MCP_CONFIG=/tmp/woodshed-mcp.json
 # taint.mjs's TAINTED_CLAUDE_FLAGS, which statusd adds when the session is tainted while it runs.
 TAINTED_CLAUDE_FLAGS=' --strict-mcp-config --disallowedTools WebSearch,WebFetch'
@@ -519,6 +520,8 @@ writePrompt() {
   # The file is there only when files were attached; without `|| true`, set -e ends the start here, silently.
   task="$(taskText)$(cat /tmp/woodshed-attachments.md 2>/dev/null || true)"
   [ -n "$task" ] || die "nothing to work on: set ISSUE, PR or PROMPT"
+  # Pi takes its first message as an argument and reads a leading `-` as an option and `@` as a file.
+  if [ "${AGENT:-claude}" = pi ]; then case "$task" in [-@]*) task=" $task" ;; esac; fi
   printf '%s\n' "$task" > /tmp/woodshed-prompt.md
   log "Prompt written" "(bytes: $(wc -c < /tmp/woodshed-prompt.md))"
 }
@@ -776,6 +779,8 @@ GROK_HOME_DIR=${GROK_HOME:-$HOME/.grok}
 ANTIGRAVITY_DIR=$HOME/.gemini
 OPENCODE_DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
 OPENCODE_CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
+# Pi keeps its auth.json, settings and sessions under one folder (session/piSetup.sh).
+PI_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
 # Written once codex's home is made (configureCodex): statusd starts a Codex agent beside the session's only then.
 CODEX_READY_FILE=/tmp/woodshed-codex-ready
 
@@ -810,7 +815,7 @@ fetchOwnerSettings() {
     (umask 077 && printf '%s' "$token" > "$OWN_CODEX_AUTH_FILE")
   fi
   case "${AGENT:-claude}" in
-    grok | opencode)
+    grok | opencode | pi)
       # Their own sign-in or nothing: these agents run on no team credential. The console refuses the start without one
       # (409), so a console that answered without it is older than the agent.
       token=$(jq -r '.agentAuth // empty' <<< "$answer")
@@ -1004,7 +1009,7 @@ claudeFlags() {
 
 extraClaudeFlags() {
   case "${AGENT:-claude}" in
-    grok | opencode)
+    grok | opencode | pi)
       # Only Woodshed's explicit hooks and the owner's settings. Branch hooks and MCP servers can read its sign-in.
       MCP_CONFIG='' MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags
       printf ' --setting-sources user --strict-mcp-config --disable-slash-commands'
@@ -1144,7 +1149,7 @@ configureCodex() {
   # Keep branch configuration out of a Codex helper beside Grok Build or OpenCode, where it could load MCP servers
   # or hooks with access to the primary agent's sign-in. This trust setting stays local to the session.
   local trust=trust
-  case "${AGENT:-claude}" in grok | opencode) trust=untrust ;; antigravity) [ ! -s "$OWN_AGENT_AUTH_FILE" ] || trust=untrust ;; esac
+  case "${AGENT:-claude}" in grok | opencode | pi) trust=untrust ;; antigravity) [ ! -s "$OWN_AGENT_AUTH_FILE" ] || trust=untrust ;; esac
   node "$SHARED_DIR/codexConfig.mjs" "$trust" "$CODEX_HOME_DIR/config.toml" "$REPO_DIR" || die "codex's config.toml could not be written"
   # The rules win. codex reads AGENTS.override.md in place of AGENTS.md: it holds the rules, then the owner's own
   # AGENTS.md, which stays theirs as it is synced.
@@ -1222,6 +1227,17 @@ opencodeFlags() {
   [ -z "${MODEL:-}" ] || printf ' --model %s' "$MODEL"
 }
 
+# shellcheck source=piSetup.sh
+. "$SESSION_DIR/piSetup.sh"
+# Pi's flags for what New session picked. It has no approval prompts, so two modes mean something: auto (every tool) and plan,
+# which gives it only the tools that read (`--tools`). The model is `provider/model`, or a name; the effort is its thinking level.
+piFlags() {
+  [ "${PERMISSION_MODE:-auto}" != plan ] || printf ' --tools read,grep,find,ls'
+  [ -z "${MODEL:-}" ] || printf ' --model %s' "$MODEL"
+  [ -z "${EFFORT:-}" ] || printf ' --thinking %s' "$EFFORT"
+}
+
+
 # Antigravity CLI (`agy`, shared/agents.cjs): the team's Gemini key through the console's proxy, or the owner's own Google
 # login (a private session whose owner saved one), chosen here and told to session/bin/agy in WOODSHED_AGY_AUTH, as
 # configureCodex's is. Its settings, hooks, rules and trusted folder are session/antigravitySetup.sh's.
@@ -1258,6 +1274,7 @@ agentCommand() {
     codex) printf '%s/bin/codex%s' "$SESSION_DIR" "$(codexFlags)" ;;
     grok) printf '%s/bin/grok%s' "$SESSION_DIR" "$(grokFlags)" ;;
     opencode) printf '%s/bin/opencode%s' "$SESSION_DIR" "$(opencodeFlags)" ;;
+    pi) printf '%s/bin/pi%s' "$SESSION_DIR" "$(piFlags)" ;;
     antigravity) printf '%s/bin/agy%s' "$SESSION_DIR" "$(antigravityFlags)" ;;
   esac
 }
@@ -1399,6 +1416,7 @@ startClaude() {
     codex) codexFlags > /tmp/woodshed-codex-flags ;;
     grok) grokFlags > /tmp/woodshed-grok-flags ;;
     opencode) opencodeFlags > /tmp/woodshed-opencode-flags ;;
+    pi) piFlags > /tmp/woodshed-pi-flags ;;
     antigravity) antigravityFlags > /tmp/woodshed-antigravity-flags ;;
     *) claudeFlags > /tmp/woodshed-claude-flags ;;
   esac
@@ -1565,6 +1583,7 @@ runSession() {
       ;;
     grok) configureGrok ;;
     opencode) configureOpencode ;;
+    pi) configurePi ;;
     antigravity) configureAntigravityPane ;;
     *)
       restorePlugins

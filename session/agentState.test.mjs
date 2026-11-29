@@ -107,6 +107,17 @@ test('OpenCode: its pane, while it runs', () => {
   assert.deepEqual(oc(input({ paneText: SHELL, agentOpen: false, now: STARTING_MS + 1 })), { state: 'not-running', source: 'pane' });
 });
 
+test('Pi: its pane while it runs, and whether it runs at all', () => {
+  const pi = stateReader({ agent: 'pi' });
+  const pane = (name) => readFileSync(new URL(`../shared/__fixtures__/${name}`, import.meta.url), 'utf8');
+  assert.deepEqual(pi(input({ paneText: pane('pane-pi-working.txt'), agentOpen: true })), { state: 'working', source: 'pane' });
+  assert.deepEqual(pi(input({ paneText: pane('pane-pi-idle.txt'), agentOpen: true })), { state: 'done', source: 'pane' });
+  // Open and saying nothing: at its prompt with its first message on its way.
+  assert.deepEqual(pi(input({ paneText: 'pi is drawing', agentOpen: true })), { state: 'done', source: 'pane' });
+  assert.deepEqual(pi(input({ paneText: SHELL, agentOpen: false, startedAt: NOW - 1000 })), { state: 'starting', source: 'pane' });
+  assert.deepEqual(pi(input({ paneText: SHELL, agentOpen: false, now: STARTING_MS + 1 })), { state: 'not-running', source: 'pane' });
+});
+
 test('Antigravity CLI: its screen first, its hooks where the screen says nothing, and whether it runs at all', () => {
   const agy = stateReader({ agent: 'antigravity' });
   const pane = (name) => readFileSync(new URL(`../shared/__fixtures__/${name}`, import.meta.url), 'utf8');

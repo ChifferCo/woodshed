@@ -1,4 +1,4 @@
-// `woodshed sign-in push <grok|opencode> [--replace]`: this computer's own sign-in for Grok Build or OpenCode, from the
+// `woodshed sign-in push <grok|opencode|pi> [--replace]`: this computer's own sign-in for Grok Build, OpenCode or Pi, from the
 // file the agent's own login saved, sent to the console as My settings' Save would (POST /api/my/agent-auth/<agent>,
 // console/cliSessions.mjs). `woodshed setup` offers it, and asks first (setup.mjs).
 //
@@ -13,6 +13,7 @@
 //               Unix and USERPROFILE on Windows (xai-org/grok-build: xai-dirs, and xai-grok-login's storage.rs)
 //   OpenCode    $XDG_DATA_HOME/opencode/auth.json, else <home>/.local/share/opencode/auth.json, on macOS and Windows
 //               too (anomalyco/opencode: packages/util/src/global-roots.ts)
+//   Pi          $PI_CODING_AGENT_DIR/auth.json, else <home>/.pi/agent/auth.json (earendil-works/pi: docs/usage.md)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,10 +26,11 @@ Sends this computer's own sign-in for ${agents.OWN_ONLY_AGENTS.map((id) => agent
 your sign-in for that agent's private sessions, from the file its own login saved:
 ${agents.OWN_ONLY_AGENTS.map((id) => `  ${id.padEnd(9)}${agents.agent(id).signIn.steps[0].command} saves it in ${defaultFileText(id)}`).join('\n')}
 It is checked here first, and never printed. --replace replaces one the console has already.
-A first save leaves reviews of your pull requests off for that agent until you turn them on
-(woodshed config set grok-reviews on, or opencode-reviews). Replacing a saved sign-in leaves that switch as it is.`;
+A first save leaves reviews of your pull requests off for Grok Build and OpenCode until you turn them on
+(woodshed config set grok-reviews on, or opencode-reviews); Pi does not review. Replacing a saved sign-in leaves that switch as it is.`;
 
 function defaultFileText(id) {
+  if (id === 'pi') return '~/.pi/agent/auth.json (or $PI_CODING_AGENT_DIR/auth.json)';
   return id === 'grok' ? '~/.grok/auth.json (or $GROK_HOME/auth.json)' : '~/.local/share/opencode/auth.json (or $XDG_DATA_HOME/opencode/auth.json)';
 }
 
@@ -49,6 +51,7 @@ export function signInFile(id, { env = {}, home }) {
     return path.join(nonEmpty(env.GROK_HOME) ? path.resolve(env.GROK_HOME) : path.join(home, '.grok'), 'auth.json');
   }
   if (id === 'opencode') return path.join(nonEmpty(env.XDG_DATA_HOME) ?? path.join(home, '.local', 'share'), 'opencode', 'auth.json');
+  if (id === 'pi') return path.join(nonEmpty(env.PI_CODING_AGENT_DIR) ? path.resolve(env.PI_CODING_AGENT_DIR) : path.join(home, '.pi', 'agent'), 'auth.json');
   throw new Error(`${id} has no sign-in file`);
 }
 

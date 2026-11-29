@@ -1,6 +1,6 @@
 // What an agent's pane says its session is doing, for the agents whose own word is not all there is: codex, which has
 // no hooks, and the pane fallbacks of Grok Build (before its first hook) and OpenCode (no hooks, its state from its
-// screen alone), and Antigravity CLI's pane, which wins over its hooks (an Esc fires none). Only the bottom of the screen is read: an agent's own printed output stays on screen and can hold any
+// screen alone), Antigravity CLI's pane, which wins over its hooks (an Esc fires none), and Pi's (no hooks, nothing it asks). Only the bottom of the screen is read: an agent's own printed output stays on screen and can hold any
 // marker.
 //
 // codex's are captured from its pane (codex 0.167). The others are reconstructed from each agent's source or binary
@@ -91,6 +91,24 @@ export function classifyGrokPane(paneText) {
   return GROK_PROMPT_RE.test(bottom) ? 'done' : null;
 }
 
+// Pi's screen (pi 0.74, captured: shared/__fixtures__/pane-pi-*.txt). Its editor is a box between two rules (`────…`) with
+// the folder, and under it the context use and the model, as its footer. A turn running (the model, a tool, a compaction,
+// a retry) is a braille spinner and its message over the box (`⠦ Working...`); at its prompt there is none. Pi has no
+// approval prompts: its tools run unasked, so nothing here asks a person.
+const PI_WORKING_RE = /^\s*[\u2800-\u28ff]\s+\S/m;
+const PI_PROMPT_RE = /^\s*─{10,}\s*$/m;
+
+/**
+ * @param {string} paneText
+ * @returns {'working'|'needs-you'|'done'|null}  null when nothing on screen is Pi's editor
+ */
+export function classifyPiPane(paneText) {
+  if (typeof paneText !== 'string' || !paneText.trim()) return null;
+  const bottom = bottomOf(paneText);
+  if (PI_WORKING_RE.test(bottom)) return 'working';
+  return PI_PROMPT_RE.test(bottom) ? 'done' : null;
+}
+
 /**
  * The pane's reading for any agent but claude, whose own reader is agentState.mjs's paneState.
  * @param {string} agent
@@ -102,5 +120,6 @@ export function classifyAgentPane(agent, paneText) {
   if (agent === 'opencode') return classifyOpencodePane(paneText);
   if (agent === 'grok') return classifyGrokPane(paneText);
   if (agent === 'antigravity') return classifyAntigravityPane(paneText);
+  if (agent === 'pi') return classifyPiPane(paneText);
   return null;
 }
