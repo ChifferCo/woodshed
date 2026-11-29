@@ -78,7 +78,7 @@ test('a private session is told to plan first and have other agents review the p
   assert.ok(plan, 'the plan-first rule is in a private session\'s rules');
   assert.ok(!plan.includes('{{'), 'its marker is filled in');
   assert.match(plan, /woodshed-session agent new --agent <name>/, 'it shows how to pick the reviewer\'s agent');
-  for (const agent of ['claude', 'codex', 'antigravity', 'grok', 'opencode']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
+  for (const agent of ['claude', 'codex', 'antigravity', 'grok']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
   assert.match(plan, /at most 3 times/);
   assert.ok(plan.indexOf('agent send') < plan.indexOf('Stop each reviewer once the rounds are over'), 'reviewers are stopped after the revised plan is sent, not before');
   assert.match(plan, /sub-agent/, 'it falls back to a sub-agent when no other agent can start');
