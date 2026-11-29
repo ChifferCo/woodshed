@@ -21,6 +21,11 @@ describe('the limited level\'s hosts', () => {
     assert.equal(hostMatches('Registry.Corp.test.', 'registry.corp.test'), true);
   });
 
+  it('refuses a listed domain that covers one of GitHub\'s hosts', () => {
+    for (const bad of ['github.com', '*.github.com', 'api.github.com', 'codeload.github.com', 'GitHub.com']) assert.throws(() => checkDomains([bad]), /GitHub/, bad);
+    assert.deepEqual(checkDomains(['pkgs.corp.test', 'gist.github.com.evil.test']), ['pkgs.corp.test', 'gist.github.com.evil.test']);
+  });
+
   it('allows the registries and listed domains on 443 alone', () => {
     assert.equal(limitedAllows({ host: 'registry.npmjs.org', port: 443 }), true);
     assert.equal(limitedAllows({ host: 'registry.npmjs.org', port: 80 }), false);

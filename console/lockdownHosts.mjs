@@ -3,6 +3,8 @@
 // console's egress proxy over HTTPS (port 443) alone, as a tunnel the proxy does not read: any host listed here is a way
 // out for whatever the session holds, so the level is not airtight (docs/reference.md, "Network lockdown").
 
+import { GITHUB_HOSTS } from './githubEgress.mjs';
+
 // The registries sessions install from. A host serving packages also serves anything else an author puts there.
 export const REGISTRY_HOSTS = Object.freeze([
   'registry.npmjs.org', 'registry.yarnpkg.com',
@@ -33,6 +35,10 @@ export function checkDomains(input) {
     if (!item) continue;
     if (!HOST_RE.test(item)) throw Object.assign(new Error(`${String(raw).slice(0, 60)} is not a host name or *.domain (no address, port, path or bare *)`), { shown: true, status: 400 });
     if (item.startsWith('*.') && item.split('.').length < 3) throw Object.assign(new Error(`${item} would be a whole top-level domain`), { shown: true, status: 400 });
+    // GitHub's own hosts are read and held to the push and owner rules by the proxy, never tunnelled: a listed domain that
+    // covers one would only look like a way round them.
+    const github = [...GITHUB_HOSTS].find((h) => hostMatches(h, item));
+    if (github) throw Object.assign(new Error(`${item} covers ${github}: GitHub is reached through the console's own rules, and cannot be listed`), { shown: true, status: 400 });
     if (!out.includes(item)) out.push(item);
   }
   if (out.length > MAX_DOMAINS) throw Object.assign(new Error(`at most ${MAX_DOMAINS} domains`), { shown: true, status: 400 });
