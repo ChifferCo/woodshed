@@ -532,6 +532,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       const action = parts.pop();
       if (parts.length < 1 || parts.length > 2 || (parts.length === 2 && !parts[0].includes('/'))) throw new Error(`Line ${i + 1}: write "tool allow", or "owner/name tool block"`);
       if (parts.length === 1 && parts[0] === 'askMinutes') {
+        if (!/^\d+$/.test(action)) throw new Error(`Line ${i + 1}: askMinutes takes a whole number of minutes, from 1 to 60`);
         rules.askMinutes = Number(action);
         continue;
       }
@@ -543,6 +544,8 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       } else if (tool === 'default') rules.default = action;
       else rules.tools[tool] = action;
     }
+    const named = Object.keys(rules.tools).length || Object.keys(rules.repos).length || rules.default;
+    if (rules.askMinutes && !named) throw new Error('askMinutes needs a rule beside it: with no rule the server has none, and every tool is allowed');
     return rules;
   }
 

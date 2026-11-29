@@ -2172,7 +2172,8 @@
             h('span', { class: 'msg-text' },
               h('button', { type: 'button', class: 'btn btn-open btn-sm', onclick: () => decideToolCall(s, c, 'approve') }, 'Approve'), ' ',
               h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => decideToolCall(s, c, 'deny') }, 'Deny'),
-              h('span', { class: 'msg-at' }, ` · refused if nobody decides by ${new Date(c.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)),
+              ),
+            h('span', { class: 'msg-at' }, `Refused if nobody decides by ${new Date(c.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`),
           ]))))),
       // Each a link: the session it came from, and those it started, which are the same person's own.
       ...W.startedLinks(s, data.sessions).map(([term, list]) => row(term, list.flatMap((x, i) => [
