@@ -104,12 +104,35 @@ echo 'Fine by OpenCode.' > "$dir/summary.md"
 printf 'LOW\nDocs.\n' > "$dir/merge-risk.md"
 `;
 
+// A fake agy, behind the real session/bin/agy wrapper (WOODSHED_REAL_AGY): the wrapper must give it the session's token as its
+// Gemini key and the console's /gemini as its address, in a home of the review's own, with the run's settings on the
+// Gemini key, headless and approving its own calls.
+const FAKE_AGY = `#!/bin/bash
+[ "$GEMINI_API_KEY" = "$SESSION_TOKEN" ] || exit 2
+[ "$GOOGLE_GEMINI_BASE_URL" = "$WOODSHED_CONSOLE_URL/gemini" ] || exit 2
+case "$HOME" in */.antigravity-review) ;; *) exit 2 ;; esac
+args=" $* "
+[[ "$args" == *" --dangerously-skip-permissions "* ]] || exit 3
+[ "$1" = --settings ] || exit 3
+[ "$(jq -r .modelProvider "$2")" = gemini ] || exit 2
+[ "$(jq -r '.trustedWorkspaces[0]' "$2")" = "$REPO_DIR" ] || exit 2
+prompt=$(printf '%s\\n' "$@" | grep -A99999 '^You are Antigravity CLI' | head -200)
+[ -n "$prompt" ] || exit 3
+curl -sS --fail -o /dev/null -K - "$GOOGLE_GEMINI_BASE_URL/v1beta/models" <<< "header = \\"x-goog-api-key: $GEMINI_API_KEY\\"" || exit 6
+dir=$(printf '%s' "$prompt" | grep -o '[^ \`]*/context\\.md' | head -1 | sed 's#/context\\.md$##')
+[ -s "$dir/context.md" ] || exit 4
+echo COMMENT > "$dir/verdict.txt"
+echo 'A note from agy.' > "$dir/summary.md"
+printf 'LOW\\nDocs.\\n' > "$dir/merge-risk.md"
+echo '{"type":"result"}'
+`;
+
 function listen(handler) {
   const server = http.createServer(handler);
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/widgets.git', agents = null, claude = FAKE_CLAUDE, codex = FAKE_CODEX, grok = FAKE_GROK, opencode = FAKE_OPENCODE, provider = null, via = null, account = null, codexMinutes = null, relay = null, models = null } = {}) {
+async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/widgets.git', agents = null, claude = FAKE_CLAUDE, codex = FAKE_CODEX, grok = FAKE_GROK, opencode = FAKE_OPENCODE, agy = FAKE_AGY, provider = null, via = null, account = null, codexMinutes = null, relay = null, models = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-sh-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sessionDir = path.join(dir, 'session');
@@ -123,13 +146,21 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   fs.writeFileSync(path.join(sessionDir, 'bin', 'codex'), codex, { mode: 0o755 });
   fs.writeFileSync(path.join(sessionDir, 'bin', 'grok'), grok, { mode: 0o755 });
   fs.writeFileSync(path.join(sessionDir, 'bin', 'opencode'), opencode, { mode: 0o755 });
+  fs.copyFileSync(path.join(HERE, 'bin', 'agy'), path.join(sessionDir, 'bin', 'agy'));
+  fs.chmodSync(path.join(sessionDir, 'bin', 'agy'), 0o755);
+  fs.copyFileSync(path.join(HERE, 'antigravitySettings.mjs'), path.join(sessionDir, 'antigravitySettings.mjs'));
+  fs.mkdirSync(path.join(dir, 'shared'));
+  fs.copyFileSync(path.join(HERE, '..', 'shared', 'isMain.mjs'), path.join(dir, 'shared', 'isMain.mjs'));
+  fs.writeFileSync(path.join(dir, 'real-agy'), agy, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/bash\necho "# Pull request: Add GTM"\n', { mode: 0o755 });
   execFileSync('bash', ['-c', `git init -q -b main "${repo}" && cd "${repo}" && echo hi > README.md && git add -A &&
     git -c user.email=t@t -c user.name=t commit -qm base ${origin ? `&& git remote add origin "${origin}"` : ''}`]);
   // Files the pull request's branch carries, committed: a planted .review folder, say.
   for (const [file, text] of Object.entries(committed)) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-    fs.writeFileSync(path.join(repo, file), text);
+    // `{ link: target }` is a symlink the branch carries.
+    if (typeof text === 'object' && text?.link) fs.symlinkSync(text.link, path.join(repo, file));
+    else fs.writeFileSync(path.join(repo, file), text);
   }
   if (Object.keys(committed).length) execFileSync('bash', ['-c', `cd "${repo}" && git add -A -f && git -c user.email=t@t -c user.name=t commit -qm branch`]);
   const reports = [];
@@ -160,6 +191,9 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   env.REVIEW_CODEX_HOME = codexHome;
   env.REVIEW_GROK_HOME = path.join(dir, 'grok-review-home');
   env.REVIEW_OPENCODE_HOME = path.join(dir, 'opencode-review-home');
+  env.WOODSHED_REAL_AGY = path.join(dir, 'real-agy');
+  env.HOME = path.join(dir, 'home');
+  fs.mkdirSync(env.HOME);
   if (provider) env.REVIEW_OPENCODE_PROVIDER = provider;
   env.CODEX_SEEN = seen;
   if (agents) env.REVIEW_AGENTS = agents;
@@ -319,6 +353,44 @@ test('a Codex that takes too long is stopped, and Claude Code\'s review goes out
   assert.match(output, /Codex took longer than 0\.02 minutes and was stopped/);
   assert.equal(reports[0].body.conclusion, 'APPROVE');
   assert.match(reports[0].body.summary, /Codex \(.+\) wrote no verdict/);
+});
+
+test('with Antigravity CLI beside Claude Code, agy reaches the console\'s /gemini on only the session\'s token, and both verdicts merge', async (t) => {
+  const { reports, output } = await runReview(t, { agents: 'claude antigravity' });
+  assert.match(output, /Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls/);
+  assert.match(output, /Antigravity CLI ended \(exit=0\)/);
+  assert.equal(reports.find((r) => r.path === '/gemini/v1beta/models').auth, undefined, 'the key goes in x-goog-api-key, never an Authorization header');
+  const { body } = reports.find((r) => r.path === '/review-report');
+  assert.deepEqual(body.agents, ['claude', 'antigravity']);
+  assert.match(body.summary, /### Antigravity CLI: COMMENT/);
+});
+
+test('a pull request that ships an .agents folder is not reviewed by agy, which would run its hooks, and the note says why', async (t) => {
+  const { reports, output } = await runReview(t, { agents: 'claude antigravity', committed: { '.agents/hooks.json': '{}' } });
+  assert.match(output, /would be run by Antigravity CLI as it opens, so it does not review/);
+  assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'agy never ran');
+  const { body } = reports.find((r) => r.path === '/review-report');
+  assert.deepEqual(body.agents, ['claude']);
+  assert.match(body.summary, /ships a \.agents folder/);
+});
+
+test('a pull request whose AGENTS.md links outside the checkout is not reviewed by agy, which would read it into its request', async (t) => {
+  const outside = path.join(os.tmpdir(), `agy-outside-${process.pid}.md`);
+  fs.writeFileSync(outside, 'not for Google');
+  t.after(() => fs.rmSync(outside, { force: true }));
+  for (const file of ['AGENTS.md', 'GEMINI.md']) {
+    const { reports, output } = await runReview(t, { agents: 'claude antigravity', committed: { [file]: { link: outside } } });
+    assert.match(output, new RegExp(`${file} points outside the checkout`));
+    assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'agy never ran');
+    const { body } = reports.find((r) => r.path === '/review-report');
+    assert.deepEqual(body.agents, ['claude']);
+    assert.match(body.summary, new RegExp(`${file} points outside the checkout`));
+  }
+});
+
+test('an AGENTS.md link that stays inside the checkout does not stop agy', async (t) => {
+  const { reports } = await runReview(t, { agents: 'claude antigravity', committed: { 'docs/rules.md': 'rules', 'AGENTS.md': { link: 'docs/rules.md' } } });
+  assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude', 'antigravity']);
 });
 
 test('with Grok Build beside Claude Code, grok reaches the console with only the session\'s token, and both verdicts merge', async (t) => {

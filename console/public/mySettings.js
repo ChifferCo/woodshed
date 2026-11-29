@@ -187,7 +187,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // agent's calls (console/reviewAgentProxy.mjs), never into the review session.
   function agentReviewsSwitch(id) {
     const a = A.agent(id);
-    if (!a.reviews) return null;
+    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id)) return null;
     const saved = Boolean(me.agentAuth?.[id]?.set);
     const on = Boolean(saved && me.ownAgentForReviews?.[id]);
     // The reviews answer is newer than `me` after Include every reviewer: that save returns `expanded` before the
@@ -225,7 +225,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
-        : set ? `Your own sign-in, for ${a.name} sessions${a.reviews && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
+        : set ? `Your own sign-in, for ${a.name} sessions${A.OWN_SIGN_IN_REVIEWERS.includes(id) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
           : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
@@ -879,6 +879,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codex: 'Needs a Codex sign-in (Sign-ins), or the team\u2019s OpenAI key.',
       grok: 'Needs your Grok Build sign-in (Sign-ins), on for reviews. There is no team key for it.',
       opencode: 'Needs an Anthropic or OpenAI API key in your OpenCode sign-ins (Sign-ins), on for reviews. There is no team key for it.',
+      antigravity: 'Needs the team\u2019s Gemini key. A review never uses your own Google login.',
     };
     const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}.` : needs[id]]);
     const pick = (agent, value) => {

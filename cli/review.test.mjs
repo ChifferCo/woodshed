@@ -234,6 +234,7 @@ test('status: on by default with no project file, needing no checkout; the file\
   const notInstalled = await s.run(['review', 'status', '--repo', 'acme/game'], { cwd: s.tmp });
   assert.equal(notInstalled.code, EXIT.waiting);
   assert.match(notInstalled.out, /installs the reviewer App/);
+  assert.match(notInstalled.out, /verdict is posted as a plain comment, not a review/);
   s.state.reviewer = 'installed';
 
   s.state.gates = { review: { runner: 'woodshed', heading: '## R', rerun: null }, qa: null };
@@ -293,6 +294,7 @@ test('status is on only with the installation known and runsOn naming this conso
   const elsewhere = await s.run(['review', 'status']);
   assert.equal(elsewhere.code, EXIT.waiting, 'the same App, another of its consoles');
   assert.match(elsewhere.out, /runsOn names acme-woodshed\[bot\]\/prod, so this console \(acme-woodshed\[bot\]\) runs none of its reviews/);
+  assert.doesNotMatch(elsewhere.out, /plain comment/, 'a runsOn elsewhere posts nothing here, which that line would misstate');
   s.state.gates = { ...s.state.gates, runsOn: 'acme-woodshed[bot]' };
   assert.equal((await s.run(['review', 'status'])).code, EXIT.done);
 

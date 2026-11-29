@@ -31,7 +31,7 @@ function repoList(projects, choices, canChange) {
   };
 }
 
-export async function handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, roleFor, projectsView, removeRepo }) {
+export async function handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps = null, roleFor, projectsView, removeRepo }) {
   const remove = url.pathname === `${CLI_REPOS_PATH}/remove`;
   const { method } = req;
   if (req.headers.origin !== undefined) return reply(res, 403, { error: 'a command line token is for the woodshed command line, not a page' });
@@ -77,7 +77,8 @@ export async function handleCliRepos({ req, res, url, cli, reply, readJson, adde
       return reply(res, 200, { repo: project.repo, name: project.name });
     }
     const project = await addedProjects.add({ repo, name: body.name, by });
-    return reply(res, 200, { repo: project.repo, name: project.name });
+    const steps = nextSteps ? await nextSteps(project.repo, login) : [];
+    return reply(res, 200, { repo: project.repo, name: project.name, ...(steps.length && { nextSteps: steps }) });
   } catch (err) {
     if (err.shown) {
       const link = method === 'POST' && !remove ? githubAppLink(err.link?.href) : null;
