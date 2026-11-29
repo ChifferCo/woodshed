@@ -6,6 +6,7 @@
 //   Codex         the team's openai-api-key, or the author's own Codex sign-in while they use it for reviews
 //   Grok Build    the author's own Grok sign-in (an xAI key, or a login that has not expired) while they use it for
 //                 reviews. There is no team key for it
+//   Antigravity   the team's gemini-api-key, through the console's /gemini. Never the author's own Google login
 //   OpenCode      the author's own OpenCode sign-ins while they use them for reviews, and only an API key of a provider
 //                 the proxy forwards (shared/agents.cjs, OPENCODE_REVIEW_PROVIDERS). There is no team key for it either
 //
@@ -27,7 +28,7 @@ import agentsRegistry from '../shared/agents.cjs';
 
 export const CHOICES = Object.keys(agentsRegistry.REVIEW_PRESETS);
 /** The agents a review may run on its author's own sign-in alone: no team key runs them. */
-export const OWN_ONLY_REVIEWERS = Object.freeze(agentsRegistry.REVIEW_AGENT_IDS.filter((id) => agentsRegistry.OWN_SIGN_IN_AGENTS.includes(id)));
+export const OWN_ONLY_REVIEWERS = agentsRegistry.OWN_SIGN_IN_REVIEWERS;
 
 /**
  * The OpenCode provider a review runs on, from the author's auth.json: the first of OPENCODE_REVIEW_PROVIDERS saved
@@ -90,7 +91,7 @@ export function bestChoice(available, { expanded = true } = {}) {
 }
 
 /**
- * @param {{connected: () => Promise<{claude: boolean, codex: boolean}>,
+ * @param {{connected: () => Promise<{claude: boolean, codex: boolean, antigravity?: boolean}>,
  *          userSettings?: {reviewAgents: (login: string) => string|null, usesOwnTokenForShared: (login: string) => boolean,
  *            usesOwnCodexForReviews: (login: string) => boolean, codexAuth: (login: string) => Promise<string|null>,
  *            usesOwnAgentForReviews?: (login: string, id: string) => boolean,
@@ -105,7 +106,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     try {
       return { ...(await connected()), why: null };
     } catch (err) {
-      return { claude: false, codex: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
+      return { claude: false, codex: false, antigravity: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
     }
   }
 
@@ -159,9 +160,9 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
   async function options(login) {
     const team = await teamKeys();
     const others = await ownAgents(login);
-    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred) };
+    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred), antigravity: false };
     for (const id of OWN_ONLY_REVIEWERS) own[id] = Boolean(others[id].use);
-    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex };
+    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex, antigravity: Boolean(team.antigravity) };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = own[id];
     const ownWhy = Object.fromEntries(OWN_ONLY_REVIEWERS.map((id) => [id, others[id].use || others[id].off ? null : others[id].why]));
     const expanded = expandedDefault(login);
@@ -186,7 +187,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     const codexOwn = await ownCodex(login);
     const others = await ownAgents(login);
     const claudeOwn = Boolean(login && userSettings?.usesOwnTokenForShared(login));
-    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred) };
+    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred), antigravity: Boolean(team.antigravity) };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = Boolean(others[id].use);
     const saved = login ? userSettings?.reviewAgents?.(login) ?? null : null;
     const chosen = agentsRegistry.reviewersOf(saved);

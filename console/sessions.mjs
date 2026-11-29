@@ -426,6 +426,8 @@ export function runsCodex(session) {
  * in it (fleet.allowAgent): the team's Gemini key (geminiProxy.mjs) is for it as for an Antigravity session. Never once the
  * session has seen production data, for an agent started beside another. */
 export function runsAntigravity(session) {
+  // A review whose Antigravity reviews beside the others (reviewAgents.mjs): on the team key alone, never a login.
+  if (isReview(session)) return Boolean(session.review.agents?.includes('antigravity'));
   return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('antigravity'));
 }
 

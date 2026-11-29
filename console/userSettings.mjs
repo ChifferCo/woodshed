@@ -176,7 +176,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     for (const record of Object.values(store.state.people ?? {})) {
       if (!record || typeof record !== 'object' || record.reviewDefault) continue;
       const saved = record.agentAuthAt;
-      const had = saved && agents.OWN_SIGN_IN_AGENTS.some((id) => agents.agent(id).reviews && saved[id]);
+      const had = saved && agents.OWN_SIGN_IN_REVIEWERS.some((id) => saved[id]);
       if (!had) continue;
       record.reviewDefault = 'legacy';
       kept += 1;
@@ -249,7 +249,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     // command-line save stores the reviews switch off before the secret, so a stop after the secret lands still
     // discovers it with the switch off. One they accepted (`all`) or who is already kept (`legacy`) stays there.
     // A Claude token or a Codex sign-in never marks it.
-    const reviewsSignIn = (id) => agents.agent(id).reviews;
+    const reviewsSignIn = (id) => agents.OWN_SIGN_IN_REVIEWERS.includes(id);
     const discoveredReviewSignIn = agents.OWN_SIGN_IN_AGENTS.some((id) => reviewsSignIn(id) && ownAt[id] && !record?.agentAuthAt?.[id]);
     if (discoveredReviewSignIn && record?.reviewDefault !== 'all' && record?.reviewDefault !== 'legacy') changes.reviewDefault = 'legacy';
     if (!Object.keys(changes).length) return;
@@ -283,7 +283,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       ownTokenForShared: record?.ownTokenForShared !== false,
       ownCodexForReviews: record?.ownCodexForReviews !== false,
       // Whether reviews of their pull requests may run Grok Build and OpenCode on their own sign-in (reviewAgents.mjs).
-      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.filter((id) => agents.agent(id).reviews)
+      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_REVIEWERS
         .map((id) => [id, usesOwnAgentForReviews(login, id)])),
       reviewAgents: reviewChoice(record?.reviewAgents),
       reviewModels: agents.reviewModelsOf(record?.reviewModels),
@@ -478,7 +478,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     requireSecrets();
     const agent = ownSignInAgent(id);
     const auth = agents.checkSignIn(id, value);
-    if (opts?.reviews === false && !agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (opts?.reviews === false && !agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
     const denyFirst = opts?.reviews === false;
     const priorFlags = denyFirst ? recordFor(login)?.ownAgentForReviews : undefined;
     if (denyFirst) {
@@ -584,7 +584,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    */
   function setOwnAgentForReviews(login, id, on) {
     const agent = ownSignInAgent(id);
-    if (!agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (!agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review on its own sign-in`), { shown: true });
     if (on && !recordFor(login)?.agentAuthAt?.[id]) throw Object.assign(new Error(`save your ${agent.product} sign-in first`), { shown: true });
     touch(login, { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: Boolean(on) } });
     console.log(`userSettings: own ${agent.product} sign-in for reviews`, { login, agent: id, on: Boolean(on) });
