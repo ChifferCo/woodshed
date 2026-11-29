@@ -54,7 +54,7 @@ test('a production server is refused where no session can be locked down, and le
   const servers = createMcpServers({ store, settings: ENV, lockdown: () => ({ available: false, why: 'it has no session API' }) });
   await assert.rejects(servers.save({ server: { name: 'orders', url: 'https://orders.test', production: true, people: ['joel'] }, by: 'ana' }), /cannot: it has no session API/);
   await servers.save({ server: { name: 'docs', url: 'https://docs.test' }, by: 'ana' });
-  assert.deepEqual(servers.forSession({ id: 'p', owner: 'joel' }, 'o/r'), [{ name: 'docs', production: false }], 'not even the environment\'s');
+  assert.deepEqual(servers.forSession({ id: 'p', owner: 'joel' }, 'o/r'), [{ name: 'docs', production: false, allowedAt: null }], 'not even the environment\'s');
   assert.deepEqual(servers.view().production, { available: false, why: 'it has no session API' });
   await assert.rejects(servers.save({ server: { name: 'h', url: 'https://h.test', auth: 'header' }, by: 'ana' }), /no secret store/);
 });

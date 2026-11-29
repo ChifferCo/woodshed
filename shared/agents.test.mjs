@@ -9,14 +9,15 @@ test('every agent is listed, Claude Code first, and only Grok Build and OpenCode
   assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
   assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity']);
   assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode']);
-  assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode']);
+  assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
+  assert.deepEqual(agents.OWN_SIGN_IN_REVIEWERS, ['grok', 'opencode'], 'Antigravity reviews on the team key alone, never an own login');
   for (const id of agents.AGENT_IDS) {
     const a = agents.agent(id);
     assert.equal(a.id, id);
     assert.ok(a.processNames.includes(a.command), `${id}: its command is one of its process names`);
     // The agents on no team credential review only on the author's own sign-in, which the console's proxy adds
-    // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity does not review.
-    assert.equal(a.reviews, id !== 'antigravity');
+    // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity reviews on the team's Gemini key.
+    assert.equal(a.reviews, true);
     // An agent with no team credential has an own sign-in; one with both says so: the sign-in is `optional`.
     assert.equal(Boolean(a.signIn) && !a.signIn.optional, !a.teamCredential);
     assert.ok(a.permissionModes.includes('auto'));
