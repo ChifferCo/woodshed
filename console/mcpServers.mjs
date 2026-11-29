@@ -25,7 +25,7 @@ import net from 'node:net';
 import { issuerFrom } from './oidcIssuer.mjs';
 import { isAsk, isQa, isReview } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
-import { isLockedDown, isTainted, levelOf, rank } from './lockdown.mjs';
+import { isLockedDown } from './lockdown.mjs';
 
 export const ENVIRONMENT_SERVER_NAME = 'woodshed-prod';
 export const PROD_MCP_AUDIENCE = 'woodshed-prod-mcp';
@@ -38,8 +38,6 @@ const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
 // Headers the relay sets or drops itself, so a server's own may not be one of them.
 const RESERVED_HEADERS = new Set(['host', 'content-length', 'content-type', 'accept', 'connection', 'transfer-encoding', 'mcp-session-id', 'mcp-protocol-version', 'cookie']);
 const AUTHS = new Set(['none', 'oidc', 'header']);
-// The lockdown levels an admin can let a server through at.
-const ALLOWED_AT = ['limited', 'sealed'];
 const MAX_SERVERS = 50;
 const MAX_HEADER_BYTES = 8 * 1024;
 
@@ -130,14 +128,9 @@ export function checkServer(input) {
   if (!AUTHS.has(auth)) throw shown('auth must be none, oidc or header');
   const audience = auth === 'oidc' ? String(input.audience ?? '').trim() || (production ? PROD_MCP_AUDIENCE : name) : null;
   if (audience && (audience.length > 200 || /\s/.test(audience))) throw shown('audience must be one word, at most 200 characters');
-  // The tightest lockdown a session may be at and still have this server (console/lockdown.mjs): none, so open sessions only.
-  // Never for a production server, which a taint keeps to anyway, and never on a tainted session's behalf.
-  const allowedAt = input.allowedAt === undefined || input.allowedAt === null || input.allowedAt === '' || input.allowedAt === 'open' ? null : String(input.allowedAt);
-  if (allowedAt !== null && !ALLOWED_AT.includes(allowedAt)) throw shown(`allowedAt must be one of ${ALLOWED_AT.join(', ')}, or left out`);
-  if (allowedAt !== null && production) throw shown('a production server is open to a session that has seen production data, and to none other that is locked down: it has no lockdown level to allow');
   const header = auth === 'header' ? String(input.header ?? '').trim().toLowerCase() || 'authorization' : null;
   if (header && (!HEADER_RE.test(header) || RESERVED_HEADERS.has(header))) throw shown(`header cannot be ${header}`);
-  return { name, url, production, shared, people, repos, auth, audience, header, allowedAt };
+  return { name, url, production, shared, people, repos, auth, audience, header };
 }
 
 /**
@@ -162,12 +155,7 @@ export function serverEligibility(server, session, repo) {
     return { ok: false, why: `${server.name} is for My Woodshed sessions only` };
   }
   if (!inList(server.repos, repo)) return { ok: false, why: `${repo ?? 'this repo'} is not allowed ${server.name} on this console` };
-  // A session that has seen production data keeps to its production servers, whatever an admin allows. One locked down
-  // by choice has the servers the admin allowed at its level, and no other.
-  if (isTainted(session) && !server.production) return { ok: false, why: 'this session has seen production data, so only its production servers are open to it' };
-  if (isLockedDown(session) && !server.production && rank(server.allowedAt ?? 'open') < rank(levelOf(session))) {
-    return { ok: false, why: `this session's network is locked down (${levelOf(session)}), and ${server.name} is not allowed at that level` };
-  }
+  if (isLockedDown(session) && !server.production) return { ok: false, why: 'this session has seen production data, so only its production servers are open to it' };
   return { ok: true };
 }
 
@@ -195,13 +183,13 @@ export function createMcpServers({ store, settings, secrets = null, host = null,
   const get = (name) => list().find((s) => s.name === name) ?? null;
 
   /**
-   * @returns {{name: string, production: boolean, allowedAt: string|null}[]}  the servers a session gets, for its environment
+   * @returns {{name: string, production: boolean}[]}  the servers a session gets, for its environment
    *   (WOODSHED_MCP_SERVERS); a tainted session only its production ones
    */
   function forSession(session, repo) {
     // A production server only where a session can be locked down: its first call would be refused otherwise.
     const production = lockdown().available;
-    return list().filter((s) => (production || !s.production) && serverEligibility(s, session, repo).ok).map((s) => ({ name: s.name, production: s.production, allowedAt: s.allowedAt ?? null }));
+    return list().filter((s) => (production || !s.production) && serverEligibility(s, session, repo).ok).map((s) => ({ name: s.name, production: s.production }));
   }
 
   /** What the page and the API show: never a header's value. */
@@ -210,7 +198,7 @@ export function createMcpServers({ store, settings, secrets = null, host = null,
     return {
       servers: list().map((s) => ({
         name: s.name, url: s.url, production: s.production, shared: s.shared, people: s.people, repos: s.repos,
-        auth: s.auth, audience: s.audience, header: s.header, allowedAt: s.allowedAt ?? null, headerSet: Boolean(s.headerSavedAt), source: s.source,
+        auth: s.auth, audience: s.audience, header: s.header, headerSet: Boolean(s.headerSavedAt), source: s.source,
         updatedBy: s.updatedBy ?? null, updatedAt: s.updatedAt ?? null,
       })),
       production: { available: can.available, why: can.why ?? null },

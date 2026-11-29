@@ -218,29 +218,33 @@ requests and issues, no workflows.
 A session's network can be locked down by choice, without production data. Two levels can be chosen, **limited** and
 **sealed**; `console/lockdown.mjs` has the levels (`open`, `limited`, `sealed`) and the rule that they only ever tighten.
 
-- **Limited** is sealed plus the package registries (npm, Yarn, PyPI, crates.io, RubyGems, Go, Maven, Gradle, Packagist,
-  NuGet: `console/lockdownHosts.mjs`) and the domains an admin lists for the repo (the repo's settings page, or `POST
-  /api/console-settings/projects/lockdown` with `domains`; names or `*.example.com`, never an address, port or a whole
-  top-level domain), reached by HTTPS (port 443) through the console's egress proxy as a tunnel it does not read. GitHub
-  keeps the rules it has at sealed: the proxy reads it, whatever is listed. MCP servers only if an admin allowed them at this level
-  (`allowedAt: "limited"` or `"sealed"` on the server).
-  **Limited is not airtight.** Every host it allows is a way out for anything the session holds: a registry accepts
-  uploads and its request paths and names carry data, and a listed domain is whatever runs there. Use it where the
-  alternative is no network at all, not as a barrier against a session that means to leak.
 - **Open** is a session as it has always been. **Sealed** is the network a tainted session gets (below): the console
   (models, session API), the session's own databases and shared services, and git and the GitHub API through the
   console's egress proxy. No package registry, other website, web search or fetch, Docker or Remote Control, and no MCP
-  server unless an admin allowed it at this level (MCP servers card, `allowedAt`; a server for production never).
-- **Who chooses.** An admin sets the *least* lockdown per repo on the repo's settings page (Console settings → Repos →
-  Settings, Network lockdown), kept by the console in `state.json`: never in the project file, which an agent in a
-  session can edit. It applies to My Woodshed sessions and to shared sessions running Claude; a question from Slack, a
-  QA run and a review are the console's own and are not covered yet. A person starting a session picks a level at New
-  session (Network), the repo's minimum or a stricter one, never a looser one (`fleet.chosenLockdown`). A session the
-  console cannot give the level to is refused at start, never started open instead: so far that is any agent but Claude,
-  and any launcher but the local docker one.
-- **Lock down.** A running Claude session's owner (a shared one's assignee) can lock it down from its page, after
-  typing `lock down` (`POST /api/sessions/<id>/lockdown`, `level` `limited` or `sealed`); from limited it can go to sealed.
-  Nothing loosens a lockdown; Resume starts the session locked, at its level.
+  server but a production one. Nothing to configure.
+- **Limited** is sealed plus the package registries (npm, Yarn, PyPI, crates.io, RubyGems, Go, Maven, Gradle, Packagist,
+  NuGet: `console/lockdownHosts.mjs`) and the domains listed for that session (names or `*.example.com`, never an
+  address, port or a whole top-level domain), reached by HTTPS (port 443) through the console's egress proxy as a tunnel
+  it does not read. GitHub keeps the rules it has at sealed: the proxy reads it, whatever is listed. The only level
+  with anything to set, and the only one with no MCP servers either (a lockdown by choice leaves a production server,
+  which taints on its first call, and no other).
+  **Limited is not airtight.** Every host it allows is a way out for anything the session holds: a registry accepts
+  uploads and its request paths and names carry data, and a listed domain is whatever runs there. Use it where the
+  alternative is no network at all, not as a barrier against a session that means to leak.
+- **Who chooses: whoever starts or runs the session, for that session alone.** There is no per-repo or admin setting: the
+  level and its domains belong to the session (`lockAfterSetup`, `lockDomains` on its record), so an agent editing the
+  project file changes nothing. It is chosen at New session (a folded Network lockdown section: Open, Limited with a
+  domains box, or Sealed), from the command line (`woodshed session new --lockdown sealed`, `--lockdown limited
+  --allow-domains registry.corp.test,*.internal.test`), or by an agent in a session (`woodshed-session new --lockdown …`).
+  It applies to My Woodshed sessions; a question from Slack, a QA run, a review and a session started by a label or a
+  comment are not covered. A session the console cannot give the level to is refused at start, never started open
+  instead: so far that is any agent but Claude, and any launcher but the local docker one.
+- **Lock down.** A running Claude session can be locked down by its owner (a shared one's assignee) from its page after
+  typing `lock down`, with `woodshed session lockdown <id> --level limited|sealed [--allow-domains …]`, or by a session of
+  the same person's with `woodshed-session lockdown [<id>] --level …` (`POST /api/sessions/<id>/lockdown`). Levels only
+  tighten: open to limited or sealed, limited to sealed or to **fewer** domains, never more, never back. A locked
+  session cannot start, message or lock another (its start token is refused), so only an open session can use the
+  agent's route. Resume starts the session locked, at its level.
 - **What was refused.** The session's page (Details, Refused) lists the hosts and MCP servers its lockdown refused and why,
   each with a count, the newest 50, kept on the session and gone with it: the egress proxy and the MCP relay tell the
   fleet (`fleet.noteRefused`), as well as the console's log (`egress: refused`).

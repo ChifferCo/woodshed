@@ -1,5 +1,5 @@
 // What a session locked down to the limited level may reach beyond GitHub, the console and the models: the package
-// registries below, and the domains an admin lists for its repo (repoLockdown.mjs). Each is reached through the
+// registries below, and the domains its person listed for it when they chose the level. Each is reached through the
 // console's egress proxy over HTTPS (port 443) alone, as a tunnel the proxy does not read: any host listed here is a way
 // out for whatever the session holds, so the level is not airtight (docs/reference.md, "Network lockdown").
 
@@ -21,7 +21,7 @@ const HOST_RE = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63
 export const MAX_DOMAINS = 100;
 
 /**
- * An admin's list as it is kept: lowercase host names, or `*.example.com` for a domain and every name under it. Never an
+ * A session's list as it is kept: lowercase host names, or `*.example.com` for a domain and every name under it. Never an
  * address, a port, a path or a bare `*`.
  * @param {unknown} input  an array, or text with one per line or comma
  * @returns {string[]}

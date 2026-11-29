@@ -155,7 +155,6 @@ URL on top of each env file's Repo settings values
   down` as its error). A refusal reads `refused by this session's lockdown` with `network is locked down`, where a taint's
   says production data. `/tmp/woodshed-locked` in the session is its lockdown, `/tmp/woodshed-tainted` its taint:
   a locked session with no taint file is one that has seen no production data, and keeps its databases and Claude home.
-  An admin's minimum is `repoLockdown: minimum changed` in the log, and a start refused for it says so.
 - **A session cannot reach something since it was tainted.** That is the lockdown (docs/reference.md, "Production
   access"): the console logged `fleet: session tainted`, and its card says Production. A call through the egress proxy
   answers 403 `refused by this session's lockdown: <why>`, and the console logs `egress: refused` with the session, the

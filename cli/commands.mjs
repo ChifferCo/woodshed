@@ -40,6 +40,8 @@ const PARENT = [
   { name: 'no-notify', with: ['parent'], needs: 'computer', about: 'with --parent: Herdr types no notes about the agent into its parent' },
   { name: 'end-with-parent', with: ['parent'], needs: 'computer', about: 'with --parent: the agent ends when its parent\'s program does' },
 ];
+// Host names or *.domain, separated by commas: the console checks each (no address, port or path).
+const DOMAIN_LIST = /^[A-Za-z0-9*][A-Za-z0-9.*,-]{0,1999}$/;
 const HERDR_WHY = 'it works on Herdr\'s hc on the person\'s own computer';
 
 export const COMMANDS = [
@@ -92,6 +94,8 @@ export const COMMANDS = [
       { name: 'branch', value: 'branch', about: 'work on this branch, or a pull request or issue: 123, pr 123, or its URL' },
       { name: 'agent', value: 'agent', check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent it runs: claude, codex, grok, opencode, antigravity (default claude)' },
       { name: 'model', value: 'model', about: 'the agent\'s model (default the agent\'s own)' },
+      { name: 'lockdown', value: 'level', values: ['limited', 'sealed'], about: 'lock its network down once its setup is done, before the agent reads its prompt, for good: sealed reaches only the console, GitHub and its own databases; limited also the package registries and --allow-domains' },
+      { name: 'allow-domains', value: 'hosts', check: DOMAIN_LIST, with: ['lockdown'], about: 'with --lockdown limited: the hosts it may also reach, separated by commas; *.example.com for every name under it' },
       { name: 'no-wait', about: 'print the session and return once the console has it' },
       { name: 'connect', needs: 'terminal', about: 'once it runs, put this terminal on its agent\'s, as connect does' },
       { name: 'herdr', needs: 'computer', about: 'once it runs, add it to Herdr as herdr does' },
@@ -201,6 +205,15 @@ export const COMMANDS = [
     options: [
       { name: 'idle-hours', value: 'n', check: HOURS, about: 'pause after this many hours with nothing to do; default goes back to yours' },
       { name: 'lifetime-hours', value: 'n', check: HOURS, about: 'stop this many hours after it started; default goes back to yours' },
+    ],
+  },
+  {
+    path: ['session', 'lockdown', '<id>'], effect: 'change',
+    about: 'lock a running session\'s network down, for good: it only tightens (open to limited or sealed, limited to sealed or to fewer domains), never loosens',
+    args: [id()],
+    options: [
+      { name: 'level', value: 'level', required: true, values: ['limited', 'sealed'], about: 'sealed reaches only the console, GitHub and its own databases; limited also the package registries and --allow-domains' },
+      { name: 'allow-domains', value: 'hosts', check: DOMAIN_LIST, about: 'with --level limited: the hosts it may also reach, separated by commas; a limited session may only be given fewer' },
     ],
   },
   {

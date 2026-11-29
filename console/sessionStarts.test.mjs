@@ -34,6 +34,12 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
       session.title = name.trim();
       return session;
     },
+    lockdowns: [],
+    async lockDown(session, opts) {
+      if (opts.level === 'open') throw Object.assign(new Error('this console cannot lock a session down to open'), { shown: true });
+      fleet.lockdowns.push({ id: session.id, ...opts });
+      session.lockLevel = opts.level;
+    },
     async stop(session, reason, { by }) {
       fleet.stopped.push({ id: session.id, reason, by });
       session.status = 'stopped';
@@ -384,6 +390,20 @@ test('a session renames itself, and another of its person\'s, as the page does',
   assert.equal((await api.call('POST', `/sessions/${child.id}/rename`, { token, body: { name: 'Invoice totals in cents' } })).body.session.title, 'Invoice totals in cents');
   assert.equal((await api.call('POST', '/rename', { token, body: { name: '  ' } })).status, 400);
   assert.equal((await api.call('POST', `/sessions/${strangers.id}/rename`, { token, body: { name: 'x' } })).status, 404);
+});
+
+test('a session locks itself, or another of its person\'s, down; it only tightens, and not a stranger\'s', async (t) => {
+  const { token, session, child, strangers, sessions } = family();
+  const api = await serve({ sessions });
+  t.after(api.close);
+  assert.equal((await api.call('POST', '/lockdown', { token, body: { level: 'sealed' } })).status, 200);
+  assert.equal(session.lockLevel, 'sealed');
+  const other = await api.call('POST', `/sessions/${child.id}/lockdown`, { token, body: { level: 'limited', domains: ['a.test'] } });
+  assert.equal(other.status, 200);
+  assert.deepEqual(api.fleet.lockdowns.at(-1), { id: child.id, level: 'limited', domains: ['a.test'], why: `asked by session ${session.id}`, by: session.owner });
+  assert.equal((await api.call('POST', '/lockdown', { token, body: { level: 'open' } })).status, 400, 'never looser');
+  assert.equal((await api.call('POST', `/sessions/${strangers.id}/lockdown`, { token, body: { level: 'sealed' } })).status, 404);
+  assert.equal((await api.call('GET', '/lockdown', { token })).status, 404);
 });
 
 test('of a session that has seen production data, no route hands over what its agent wrote', async (t) => {

@@ -57,7 +57,6 @@ import { createClaudeSettings } from './claudeSettings.mjs';
 import { createProjectReader } from './projectFile.mjs';
 import { checkEnvSources, createRepoSettings } from './repoSettings.mjs';
 import { createRepoTriggers } from './repoTriggers.mjs';
-import { createRepoLockdown } from './repoLockdown.mjs';
 import { limitedAllows } from './lockdownHosts.mjs';
 import { levelOf, isTainted } from './lockdown.mjs';
 import { createUserSettings } from './userSettings.mjs';
@@ -407,7 +406,6 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
   // The least each repo's sessions are locked down to: the admin's, by the levels this launcher can apply.
-  const repoLockdown = createRepoLockdown({ store, offered: () => provider.launcher?.lockdownLevels ?? [] });
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
   const people = createGitHubPeople({ store, github });
   // Behind a hosting proxy the host says who is in: no write access asked of those it signs in, and no People list
@@ -484,7 +482,6 @@ export async function createInstallation({ config: loaded, store, provider, trus
     ownApp: () => appIdentity.known(),
     reviewerApp,
     repoTriggers,
-    repoLockdown,
     reviewAgents,
     // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
     reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
@@ -502,7 +499,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // session that may use production starts on.
     passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && Boolean(session.mayUseProduction),
     // The limited level's registries and its repo's listed domains; never a taint's, which is sealed.
-    allowHost: (session, host, port) => !isTainted(session) && levelOf(session) === 'limited' && limitedAllows({ host, port, domains: repoLockdown.domainsOf(session.project) }),
+    allowHost: (session, host, port) => !isTainted(session) && levelOf(session) === 'limited' && limitedAllows({ host, port, domains: session.lockDomains ?? [] }),
     onRefusal: (session, host, why) => fleet.noteRefused(session, host, why),
   }) : null;
   // What a session has open that its lockdown would not close goes the moment it starts.
@@ -609,7 +606,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     config, fleet, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
     prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
-    databaseGate, addedProjects, projectColors, repoSettings, repoTriggers, repoLockdown,
+    databaseGate, addedProjects, projectColors, repoSettings, repoTriggers,
     workflowLinks: () => projectReader.workflowLinks(),
     projectAccess,
     githubFor,

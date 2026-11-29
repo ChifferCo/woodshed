@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 
 import { createFleet } from './fleet.mjs';
 import { createMcpServers, mcpSettings, serverEligibility } from './mcpServers.mjs';
-import { createRepoLockdown } from './repoLockdown.mjs';
 import { LOCK_MESSAGE } from './lockdownMessages.mjs';
 
 const PROD = mcpSettings({ WOODSHED_PROD_MCP_URL: 'https://prod-mcp.test/mcp', WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://console.test');
 
-function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null, prod = false } = {}) {
+function setup({ levels = ['limited', 'sealed'], failLock = null, prod = false } = {}) {
   const calls = { lockDowns: [], statusd: [], started: [], stopped: [] };
   const launcher = {
     kind: 'fake',
@@ -30,15 +29,13 @@ function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null
     sessionEnv: { WOODSHED_CONSOLE_URL: 'http://host.docker.internal:7691' }, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 5,
   };
   const store = { state: { sessions: [], github: null }, save() {} };
-  const repoLockdown = createRepoLockdown({ store, offered: () => levels ?? [] });
-  if (minimum) repoLockdown.set({ project: 'r', minimum, by: 'ana' });
   const egress = { sessionUrl: 'http://host.docker.internal:7693', caPem: async () => 'CA' };
   const mcpServers = createMcpServers({ store, settings: prod ? PROD : mcpSettings({}, 'https://console.test'), lockdown: () => ({ available: true }) });
   const fleet = createFleet({
-    config, store, launcher, github: {}, mcpServers, egress, repoLockdown, appShares: { clearSession() {} },
+    config, store, launcher, github: {}, mcpServers, egress, appShares: { clearSession() {} },
     statusd: async (session, method, path, opts) => { calls.statusd.push({ id: session.id, method, path, body: opts?.body ?? null }); return {}; },
   });
-  return { fleet, store, calls, repoLockdown };
+  return { fleet, store, calls };
 }
 
 const start = (fleet, opts = {}) => fleet.createSession({ kind: 'task', number: null, title: 't', startedBy: 'joel', trigger: 'my-woodshed', prompt: 'p', owner: 'joel', ...opts });
@@ -73,27 +70,62 @@ test('a session that asks for a lockdown starts open with the lockdown to come, 
   assert.equal(fleet.isTainting(session), false, 'what follows a taint alone does not follow it');
 });
 
-test('the repo\'s minimum applies to every session on it, a person may be stricter and never looser', async (t) => {
+test('a lockdown is the person\'s choice for that session alone: nothing asked starts open, and a question from Slack is never locked', async (t) => {
   quietly(t);
-  const { fleet, calls } = setup({ minimum: 'sealed' });
+  const { fleet, calls } = setup();
   const plain = await start(fleet);
-  assert.equal(plain.lockAfterSetup, 'sealed', 'nothing asked: the minimum');
-  await assert.rejects(start(fleet, { lockdown: 'open' }), /requires sessions to be locked down to at least sealed/);
+  assert.equal(plain.lockAfterSetup, undefined, 'nothing asked: open, as today');
   const shared = await fleet.createSession({ kind: 'issue', number: 7, title: 'i', startedBy: 'joel', trigger: 'label', prompt: 'p' });
-  assert.equal(shared.lockAfterSetup, 'sealed', 'a shared session too');
+  assert.equal(shared.lockAfterSetup, undefined);
   const question = await fleet.createSession({ kind: 'ask', number: null, title: 'q', startedBy: 'slack:U1', trigger: 'slack', prompt: 'why?', slack: { channel: 'C1', threadTs: '1.1', user: 'U1', name: 'Ana' } });
-  assert.equal(question.lockAfterSetup, undefined, 'a question from Slack is the console\'s own (not covered yet)');
-  assert.equal(calls.started.length, 3);
+  const asked = await fleet.createSession({ kind: 'ask', number: null, title: 'q2', startedBy: 'slack:U1', trigger: 'slack', prompt: 'why?', lockdown: 'sealed', slack: { channel: 'C1', threadTs: '1.2', user: 'U1', name: 'Ana' } });
+  assert.equal(question.lockAfterSetup, undefined);
+  assert.equal(asked.lockAfterSetup, undefined, 'a question is the console\'s own (not covered yet)');
+  assert.equal(calls.started.length, 4);
+});
+
+test('domains belong to limited alone, are checked when given, and are kept on the session', async (t) => {
+  quietly(t);
+  const { fleet, calls } = setup();
+  const limited = await start(fleet, { lockdown: 'limited', lockDomains: ['Registry.Corp.test', '*.internal.test'] });
+  assert.equal(limited.lockAfterSetup, 'limited');
+  assert.deepEqual(limited.lockDomains, ['registry.corp.test', '*.internal.test']);
+  await assert.rejects(start(fleet, { lockdown: 'sealed', lockDomains: ['a.test'] }), /domains are for the limited level alone/);
+  await assert.rejects(start(fleet, { lockdown: 'limited', lockDomains: ['10.0.0.1'] }), /not a host name/);
+  await assert.rejects(start(fleet, { lockdown: 'limited', lockDomains: ['*.github.com'] }), /GitHub/);
+  const bare = await start(fleet, { lockdown: 'limited' });
+  assert.deepEqual(bare.lockDomains, [], 'limited with none listed: the package registries alone');
+  limited.status = 'running';
+  await fleet.tick();
+  assert.equal(limited.lockLevel, 'limited');
+  assert.deepEqual(limited.lockDomains, ['registry.corp.test', '*.internal.test']);
+  const told = calls.statusd.find((c) => c.path === '/lockdown' && c.id === limited.id);
+  assert.match(told.body.message, /registry\.corp\.test/, 'the session is told which domains it has');
+});
+
+test('a limited session may be given fewer domains and never more; sealed drops them', async (t) => {
+  quietly(t);
+  const { fleet } = setup();
+  const session = await start(fleet, { lockdown: 'limited', lockDomains: ['a.test', 'b.test'] });
+  session.status = 'running';
+  await fleet.tick();
+  await assert.rejects(fleet.lockDown(session, { level: 'limited', domains: ['a.test', 'c.test'] }), /fewer domains, never more/);
+  await assert.rejects(fleet.lockDown(session, { level: 'limited', domains: ['a.test', 'b.test', 'c.test'] }), /fewer domains, never more/);
+  assert.deepEqual(session.lockDomains, ['a.test', 'b.test']);
+  await fleet.lockDown(session, { level: 'limited', domains: ['a.test'] });
+  assert.deepEqual(session.lockDomains, ['a.test']);
+  await fleet.lockDown(session, { level: 'sealed' });
+  assert.equal(session.lockLevel, 'sealed');
+  assert.deepEqual(session.lockDomains, []);
 });
 
 test('a lockdown this console or this agent cannot give refuses the start, never starts open instead', async (t) => {
   quietly(t);
-  const none = setup({ levels: null, minimum: null });
+  const none = setup({ levels: null });
   await assert.rejects(start(none.fleet, { lockdown: 'sealed' }), /cannot lock a session down to sealed/);
   assert.equal(none.calls.started.length, 0);
-  const { fleet, calls, store } = setup();
-  store.state.repoLockdown = { r: 'sealed' };
-  await assert.rejects(start(fleet, { options: { agent: 'codex' } }), /Claude sessions only so far/);
+  const { fleet, calls } = setup();
+  await assert.rejects(start(fleet, { lockdown: 'sealed', options: { agent: 'codex' } }), /Claude sessions only so far/);
   await assert.rejects(start(fleet, { lockdown: 'airtight' }), /cannot lock a session down to airtight/);
   assert.equal(calls.started.length, 0);
 });
@@ -152,18 +184,16 @@ test('production data on a locked session taints it over the lockdown: sealed al
   assert.equal(fleet.isTainting(session), true);
 });
 
-test('MCP servers in a lockdown: the admin\'s allowed ones at the sealed level, none else, and a taint keeps to production servers', () => {
-  const docs = { name: 'docs', url: 'https://docs.test', production: false, shared: false, people: '*', repos: '*', auth: 'none', allowedAt: 'sealed' };
-  const other = { ...docs, name: 'other', allowedAt: null };
-  const prod = { ...docs, name: 'orders', production: true, allowedAt: null };
+test('MCP servers in a lockdown: none but production ones, whatever level, by choice or by taint', () => {
+  const docs = { name: 'docs', url: 'https://docs.test', production: false, shared: false, people: '*', repos: '*', auth: 'none' };
+  const prod = { ...docs, name: 'orders', production: true };
   const open = { owner: 'joel', options: {} };
-  const locked = { ...open, lockedAt: 'x', lockLevel: 'sealed' };
+  const locked = { ...open, lockedAt: 'x', lockLevel: 'limited' };
   const tainted = { ...locked, taintedAt: 'x' };
-  assert.equal(serverEligibility(other, open, 'o/r').ok, true);
-  assert.equal(serverEligibility(docs, locked, 'o/r').ok, true);
-  assert.equal(serverEligibility(other, locked, 'o/r').ok, false, 'not allowed at this level');
+  assert.equal(serverEligibility(docs, open, 'o/r').ok, true);
+  assert.equal(serverEligibility(docs, locked, 'o/r').ok, false, 'an ordinary server is not let through a lockdown');
   assert.equal(serverEligibility(prod, locked, 'o/r').ok, true);
-  assert.equal(serverEligibility(docs, tainted, 'o/r').ok, false, 'a taint never gains an ordinary server an admin allowed');
+  assert.equal(serverEligibility(docs, tainted, 'o/r').ok, false);
   assert.equal(serverEligibility(prod, tainted, 'o/r').ok, true);
 });
 

@@ -427,10 +427,10 @@ Verdict: APPROVE
   // its pane bar says Locked down, and Details lists what was refused. Not a taint: it has seen no production data.
   session('10c0ed01', null, 'Locked down to limited, with refusals', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null,
-    lockedAt: new Date(Date.now() - 20 * 60_000).toISOString(), lockLevel: 'limited', lockedBy: 'local',
+    lockedAt: new Date(Date.now() - 20 * 60_000).toISOString(), lockLevel: 'limited', lockedBy: 'local', lockDomains: ['registry.corp.test', '*.internal-packages.test'],
     refused: [
       { host: 'example.com', why: 'not a registry or a listed domain', count: 3, firstAt: new Date(Date.now() - 9 * 60_000).toISOString(), lastAt: new Date(Date.now() - 2 * 60_000).toISOString() },
-      { host: 'MCP server sentry', why: 'not allowed at this lockdown level', count: 1, firstAt: new Date(Date.now() - 5 * 60_000).toISOString(), lastAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+      { host: 'pastebin.test', why: 'not a registry or a listed domain', count: 1, firstAt: new Date(Date.now() - 5 * 60_000).toISOString(), lastAt: new Date(Date.now() - 5 * 60_000).toISOString() },
     ],
   }),
   // A stand-in Grok Build and OpenCode, each read from its pane and its own record, as statusd reads the real ones.

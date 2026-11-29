@@ -350,7 +350,7 @@
   function lockDownLevels(s, data) {
     if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockAfterSetup || !ownsLimits(s, data)) return [];
     if (agentOf(s) !== 'claude') return [];
-    const offered = data.projects?.find((p) => p.name === s.project)?.lockdown?.levels ?? [];
+    const offered = data.lockdownLevels ?? [];
     const now = LOCK_LEVELS.indexOf(s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open');
     return LOCK_LEVELS.filter((level) => level !== 'open' && offered.includes(level) && LOCK_LEVELS.indexOf(level) > now);
   }
@@ -362,16 +362,20 @@
 
   const LEVEL_NOW = {
     open: 'open: it reaches the network as any session does',
-    limited: 'limited: the console, GitHub, package registries and the domains its admin listed',
+    limited: 'limited: the console, GitHub, package registries and the domains listed for it',
   };
   const LEVEL_AFTER = {
-    limited: 'limited: the console, GitHub (its own repo, and the organization\'s private repos), package registries and the domains its admin listed, over HTTPS. Every allowed host is a way out: this is not airtight',
+    limited: 'limited: the console, GitHub (its own repo, and the organization\'s private repos), package registries and the domains you list, over HTTPS. Every allowed host is a way out: this is not airtight',
     sealed: 'sealed: only the console, GitHub (its own repo, and the organization\'s private repos) and its own databases',
   };
 
   /** Lock down to `level`, for good, after a typed confirmation (levels only ever tighten). */
   function lockDownSession(s, { level = 'sealed', onDone = () => {} } = {}) {
+    // Limited: the domains it may also reach, one a line.
+    const domains = level === 'limited' ? h('label', { class: 'field-label' }, h('span', null, 'Domains it may also reach (one a line; *.example.com for every name under it)'),
+      h('textarea', { class: 'field mono', rows: '3', spellcheck: 'false', autocomplete: 'off', placeholder: 'registry.corp.test' })) : null;
     confirmChange({
+      extra: domains,
       title: `Lock this session's network down (${level})?`,
       before: LEVEL_NOW[s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open'],
       after: LEVEL_AFTER[level],
@@ -379,7 +383,7 @@
       word: 'lock down',
       goLabel: 'Lock down',
       run: async () => {
-        await postJson(`/api/sessions/${s.id}/lockdown`, { level });
+        await postJson(`/api/sessions/${s.id}/lockdown`, { level, ...(domains ? { domains: domains.querySelector('textarea').value.split(/[\s,]+/).filter(Boolean) } : {}) });
         notify(`Locked down: ${level}`);
         onDone();
       },
@@ -2034,7 +2038,7 @@
    *          run: () => Promise<void>}} opts  `run` makes the change; its error stays in the dialog (errorParts). `rows`, for several
    *   changes at once, is [what, now, after] for each, in place of `before` and `after`
    */
-  function confirmChange({ title, before, after, rows = null, effect, word, goLabel, run }) {
+  function confirmChange({ title, before, after, rows = null, effect, word, goLabel, run, extra = null }) {
     const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', class: 'field mono' });
     const go = h('button', { type: 'button', class: 'btn btn-open', disabled: true }, goLabel);
     const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
@@ -2046,6 +2050,7 @@
           h('tbody', null, rows.map(([what, was, next]) => h('tr', null, h('td', null, what), h('td', { class: 'was' }, was), h('td', { class: 'now' }, next)))))
         : h('dl', null, h('dt', null, 'Now'), h('dd', null, before), h('dt', null, 'After'), h('dd', null, after)),
       h('p', { class: 'sub' }, effect),
+      extra,
       h('label', { class: 'field-label' }, h('span', null, 'Type ', h('code', null, word), ' to confirm'), input),
       error,
       h('div', { class: 'dialog-actions' },

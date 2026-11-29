@@ -71,7 +71,7 @@ test('each session command\'s own help section names exactly its catalogue optio
 
 test('the session parser takes the catalogue\'s options, and nothing else', () => {
   assert.deepEqual(sessionOptions('new'), {
-    values: ['repo', 'branch', 'agent', 'model'], flags: ['no-wait', 'connect', 'herdr', 'no-notify', 'end-with-parent'], optional: ['parent'],
+    values: ['repo', 'branch', 'agent', 'model', 'lockdown', 'allow-domains'], flags: ['no-wait', 'connect', 'herdr', 'no-notify', 'end-with-parent'], optional: ['parent'],
   });
   assert.deepEqual(sessionOptions('app').values, ['app', 'members', 'hours', 'path', 'revoke']);
   assert.deepEqual(sessionOptions('app').flags, ['no-wait', 'link']);
@@ -82,7 +82,7 @@ const SAMPLE = {
   id: 'aaaa0001', repo: 'acme/app', line: 'true', prompt: 'fix it', message: 'look', key: 'terminal', value: 'tmux', target: 'aaaa0001', pulls: ['12'],
   branch: 'main', model: 'opus', effort: 'high', mode: 'auto', name: 'app2', app: 'web', path: '/a', revoke: 'aaaa0002', 'idle-hours': '2',
   'lifetime-hours': '3', kind: 'review,qa', every: '15', terminal: 't3', tab: 'main', space: 'api', to: 'new', rerun: '[qa]', dir: '.', only: ['skills'],
-  'own-files': '.', wait: '5m', reviews: 'both', 'review-prs': 'none', from: 'herdr', note: '-what is left', agent: 'claude',
+  'own-files': '.', wait: '5m', reviews: 'both', 'review-prs': 'none', from: 'herdr', note: '-what is left', agent: 'claude', lockdown: 'limited', level: 'limited', 'allow-domains': 'a.test,*.b.test',
 };
 // A value that is the command's own form, where the one above is not.
 const SAMPLE_FOR = { 'session connect': { agent: 'agent-2' } };
