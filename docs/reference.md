@@ -238,7 +238,16 @@ A session's network can be locked down by choice, without production data. Two l
   --allow-domains registry.corp.test,*.internal.test`), or by an agent in a session (`woodshed-session new --lockdown …`).
   It applies to My Woodshed sessions; a question from Slack, a QA run, a review and a session started by a label or a
   comment are not covered. A session the console cannot give the level to is refused at start, never started open
-  instead: so far that is any agent but Claude, and any launcher but the local docker one.
+  instead.
+- **Which agents.** A lockdown leaves a session the console and little else, so the agent's model calls must go through the
+  console (`console/lockdownAgents.mjs`). **Claude**: yes, through the Anthropic proxy, whichever token it had. **Codex**
+  and **Antigravity CLI**: yes on the team's credential, through the console's OpenAI or Gemini proxy; **no** when the
+  session runs on its owner's own Codex sign-in or Google login, which call OpenAI or Google directly. **Grok Build** and
+  **OpenCode**: never, they call their provider directly on the owner's own sign-in and there is no team credential for the
+  console to carry. The level is refused for those, at New session, with the reason. Codex and
+  Antigravity are not started until the lockdown is in place (statusd starts them with the notice and the prompt), so a
+  *running* one cannot be locked, only one that asked at New session. Their rules file is written before the lockdown, so
+  the notice typed first is what tells them; extra agents started beside another stop at a lockdown, as for a taint.
 - **Lock down.** A running Claude session can be locked down by its owner (a shared one's assignee) from its page after
   typing `lock down`, with `woodshed session lockdown <id> --level limited|sealed [--allow-domains …]`, or by a session of
   the same person's with `woodshed-session lockdown [<id>] --level …` (`POST /api/sessions/<id>/lockdown`). Levels only
@@ -263,6 +272,10 @@ A session's network can be locked down by choice, without production data. Two l
 - **Pushing.** A session locked down by choice can push to its own project's repo, public or not, and open pull requests
   on it. A tainted session cannot push to a public repo. Nothing else changes: other public repos, gists, forks and
   settings changes stay refused.
+- **On AWS** a chosen lockdown needs the guarded network (Terraform's `session_lockdown`, or `prod_mcp`), and only a session
+  that started on it can be locked (`providers/aws/README.md`, "Locking sessions down", with what it costs). A session
+  that asks for one at New session, or whose repo requires one, starts there; a running session started elsewhere cannot
+  be moved, so it has no Lock down.
 - **Enforcement** stays outside the container, as for a taint: the launcher moves the session to a network of its own with
   no route out (local: `providers/local/README.md`), and the console's proxies and relay refuse a locked session what it
   may not have. Nothing inside the container can undo it: a locked session's start token (`woodshed-session`) is refused

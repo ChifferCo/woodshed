@@ -1871,7 +1871,9 @@ test('the entrypoint tells a lockdown from a taint, and holds the prompt only fo
   };
   assert.equal(ask({}), 'tainted=0 locked=0 pending=0');
   assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed' }), 'tainted=0 locked=0 pending=1', 'a lockdown to come: the prompt is held');
-  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', AGENT: 'codex' }), 'tainted=0 locked=0 pending=0', 'another agent: not yet');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', AGENT: 'codex' }), 'tainted=0 locked=0 pending=1', 'Codex waits for it too, not started until then');
+  assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'limited', AGENT: 'antigravity' }), 'tainted=0 locked=0 pending=1');
+  for (const agent of ['grok', 'opencode']) assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', AGENT: agent }), 'tainted=0 locked=0 pending=0', `${agent}: the console refuses it the level`);
   assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed', SESSION_MODE: 'review' }), 'tainted=0 locked=0 pending=0', 'a review is the console\'s own');
   assert.equal(ask({ WOODSHED_LOCKED: '1' }), 'tainted=0 locked=1 pending=0', 'locked by choice is not tainted');
   assert.equal(ask({ WOODSHED_LOCK_AFTER_SETUP: 'sealed' }, ['locked']), 'tainted=0 locked=1 pending=0', 'once locked, nothing is held');

@@ -649,6 +649,8 @@ export function statusUpdate(session, status, nowIso, { repos = [] } = {}) {
  */
 // The start token's hash too (sessionStarts.mjs): a page never needs it.
 export function publicSession({ token, terminalToken, startTokenHash, endpoint, pendingMessages, reportedPrUrl, agentOnlySend, ...rest }) {
+  // Whether it runs on the guarded network, which a session can be locked down from only if it started there (AWS).
+  rest = endpoint?.guarded ? { ...rest, guarded: true } : rest;
   // A session whose image predates the Terminal tab has no shell ttyd to open.
   // The page's ids of the messages held, never their text: a send whose answer it lost can tell it is still held.
   const heldIds = (pendingMessages ?? []).filter((m) => m && typeof m === 'object' && m.id).map((m) => m.id);

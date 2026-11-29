@@ -832,7 +832,7 @@
     showOtherCards();
     // The network the session may reach (console/lockdown.mjs), chosen for this session alone and folded away: open as any
     // session, sealed (nothing to set) or limited (the domains it may also reach), applied once its setup is done, for good.
-    // Offered only where this console can lock a session down and the agent can be (Claude so far). Never in the project
+    // Offered only where this console can lock a session down and the agent can be (Claude, and Codex or Antigravity on the team's credential). Never in the project
     // file: an agent can edit that.
     const lockdownSelect = select('l-lockdown', [['open', 'Open', 'The network as any session has it'],
       ['limited', 'Limited', 'GitHub, the models, package registries and the domains you list; once its setup is done, for good'],
@@ -842,12 +842,26 @@
     const domainsField = h('div', { class: 'lfield', hidden: true }, field('l-lockdown-domains', 'Domains it may also reach (one a line; *.example.com for every name under it)', domainsInput));
     const lockdownField = h('details', { class: 'lfield lockdown-field', hidden: true }, h('summary', null, 'Network lockdown'),
       field('l-lockdown', 'Network', lockdownSelect), domainsField, lockdownNote);
+    // Whether the console can keep an agent's model calls inside a lockdown (console/lockdownAgents.mjs): Claude, and Codex or
+    // Antigravity CLI on the team's credential. Never one on the person's own sign-in, or Grok Build and OpenCode.
+    function lockableAgent() {
+      if (agent.value === 'claude') return { ok: true };
+      if (agent.value === 'codex') return me?.codexAuth?.set ? { ok: false, why: 'Codex runs on your own sign-in and calls OpenAI directly: remove it on My settings to run on the team\u2019s key.' } : { ok: true };
+      if (agent.value === 'antigravity') return me?.agentAuth?.antigravity?.set ? { ok: false, why: 'Antigravity CLI runs on your own Google login and calls Google directly: remove it on My settings to run on the team\u2019s key.' } : { ok: true };
+      return { ok: false, why: `${A.agent(agent.value).product} calls its provider directly on your own sign-in, which the console cannot carry inside a lockdown.` };
+    }
     function showLockdown() {
       const levels = projects.lockdownLevels();
-      const can = levels.length > 1 && agent.value === 'claude';
-      lockdownField.hidden = !can;
-      for (const option of lockdownSelect.options) option.disabled = !levels.includes(option.value);
-      if (can && lockdownSelect.selectedOptions[0]?.disabled) lockdownSelect.value = 'open';
+      const holds = lockableAgent();
+      lockdownField.hidden = levels.length < 2;
+      for (const option of lockdownSelect.options) option.disabled = !holds.ok ? option.value !== 'open' : !levels.includes(option.value);
+      if (!holds.ok) {
+        lockdownSelect.value = 'open';
+        domainsField.hidden = true;
+        lockdownNote.textContent = `Not available for this agent. ${holds.why}`;
+        return;
+      }
+      if (lockdownSelect.selectedOptions[0]?.disabled) lockdownSelect.value = 'open';
       domainsField.hidden = lockdownSelect.value !== 'limited';
       const words = {
         limited: 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt: it keeps GitHub, the models, package registries and the domains you list. Any host it keeps is a way out, so this is not airtight. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.',
@@ -917,8 +931,8 @@
           prompt: prompt.value, workOn: workOn.value, agent: agent.value, model: modelValue(), effort: effortField.hidden ? '' : effort.value, permissionMode: mode.value,
           ...(projects.value() ? { project: projects.value() } : {}),
           // Only what the form offers: a hidden field sends none, and the session starts open.
-          ...(lockdownField.hidden || lockdownSelect.value === 'open' ? {} : { lockdown: lockdownSelect.value }),
-          ...(!lockdownField.hidden && lockdownSelect.value === 'limited' ? { lockDomains: domainsInput.value.split(/[\s,]+/).filter(Boolean) } : {}),
+          ...(lockdownField.hidden || !lockableAgent().ok || lockdownSelect.value === 'open' ? {} : { lockdown: lockdownSelect.value }),
+          ...(!lockdownField.hidden && lockableAgent().ok && lockdownSelect.value === 'limited' ? { lockDomains: domainsInput.value.split(/[\s,]+/).filter(Boolean) } : {}),
           attachments: attachments.ids(),
         });
         // The page stays: the form is emptied for the next one, whose files those were not.

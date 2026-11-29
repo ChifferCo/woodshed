@@ -253,6 +253,12 @@ variable "base_box_instance_type" {
   default     = null
 }
 
+variable "session_lockdown" {
+  description = "Builds the guarded network (README.md, \"Locking sessions down\") without prod_mcp, so a person or an admin can lock a session's network down by choice (limited or sealed, Console settings → Repos → Network lockdown, or New session): subnets with no route out, a security group that reaches only the base box, RDS and AWS's own endpoints, and four interface VPC endpoints (ECR api and dkr, CloudWatch Logs, Secrets Manager) in two zones, which cost about $58 a month (see the README). A session that may be locked starts on it, and its traffic to the internet goes through the console's egress proxy. Implied by prod_mcp. false, the default: no lockdown by choice on AWS."
+  type        = bool
+  default     = false
+}
+
 variable "prod_mcp" {
   description = "Production debugging (README.md, \"Production access\"): turns on the guarded network sessions that may use a production MCP server start on, the egress proxy's port on the base box and the console's OIDC signing key, so admins can add production servers on Console settings. `url` (with `people` and `repos`, GitHub logins and owner/name, [\"*\"] for all) also names one server from here, woodshed-prod, such as woodshed-prod-mcp; leave it out to add every server on the page. A tainted session is removed remove_after_hours after it stops, unless Console settings says otherwise. null, the default, for none: no production server can be added."
   type = object({

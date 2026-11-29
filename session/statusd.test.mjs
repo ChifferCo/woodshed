@@ -1377,6 +1377,31 @@ test('POST /lockdown locks the session without tainting it, and gives claude the
   assert.ok(await tmux('display', '-p', '-t', 'claude', '#{pane_current_command}'));
 });
 
+test('POST /lockdown starts an agent other than claude that was held back, from the pane\'s shell with the egress variables, its notice first and then the prompt', { skip: spawnSync('tmux', ['-V']).status !== 0 && 'no tmux here' }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-agent-lock-'));
+  const tmuxEnv = { ...isolatedEnv(), TMUX: '', TMUX_TMPDIR: dir };
+  const tmux = (...args) => promisify(execFile)('tmux', args, { env: tmuxEnv });
+  t.after(async () => { await tmux('kill-server').catch(() => {}); await fs.rm(dir, { recursive: true, force: true }); });
+  const out = path.join(dir, 'started');
+  // The agent: a program that records what it was started with, and the proxy variable the egress file gave its shell.
+  const agent = path.join(dir, 'agent');
+  await fs.writeFile(agent, `#!/bin/sh\nprintf 'proxy=%s\\nargs=%s' "$HTTPS_PROXY" "$*" > ${out}\n`, { mode: 0o755 });
+  await tmux('new-session', '-d', '-s', 'claude', '-x', '120', '-y', '20', 'bash --norc');
+  await fs.writeFile(path.join(dir, 'agent-start-command'), `${agent} --flag`);
+  await fs.writeFile(path.join(dir, 'held-prompt.md'), 'Fix the login bug\n');
+  const { call } = await statusdWithApp(t, { env: { TMUX: '', TMUX_TMPDIR: dir, AGENT: 'codex', WOODSHED_TAINT_DIR: dir } });
+
+  const body = JSON.stringify({ message: 'LOCKED NOW', level: 'sealed', proxy: 'http://gw:7693', ca: '-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----' });
+  assert.equal((await call('POST', '/lockdown', 'sess', body)).status, 200);
+  for (let i = 0; i < 100 && !(await fs.readFile(out, 'utf8').catch(() => '')); i++) await new Promise((r) => setTimeout(r, 100));
+  const started = await fs.readFile(out, 'utf8');
+  assert.match(started, /proxy=http:\/\/woodshed:.*@gw:7693/, 'through the console\'s proxy');
+  assert.match(started, /args=--flag LOCKED NOW/);
+  assert.ok(started.indexOf('LOCKED NOW') < started.indexOf('Fix the login bug'), 'the notice first');
+  assert.equal(await fs.stat(path.join(dir, 'agent-start-command')).catch(() => null), null, 'started once');
+  assert.equal(await fs.stat(path.join(dir, 'tainted')).catch(() => null), null, 'not a taint');
+});
+
 // A stand-in hc for a session whose claude runs in Herdr: its terminal `claude` is the test's own tmux pane of that name,
 // so the stand-in claude and the waits are the tmux test's. It answers what statusd's Herdr adapter calls (agentPane.mjs,
 // hcPane): get, read, keys and send, each with its options before `--`, and records every call.

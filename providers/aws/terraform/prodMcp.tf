@@ -1,5 +1,6 @@
-# Production debugging through production MCP servers (console/mcpServers.mjs, README.md "Production access"), only with
-# var.prod_mcp. A Fargate task keeps the security groups it started with, so a session that may use production starts
+# The guarded network: production debugging through production MCP servers (console/mcpServers.mjs, README.md "Production
+# access", var.prod_mcp) and sessions locked down by choice (README.md, "Locking sessions down", var.session_lockdown),
+# which is what makes it. Only with one of them. A Fargate task keeps the security groups it started with, so a session that may use production starts
 # on a network of its own, before it is ever tainted: subnets with no route out, and a security group that reaches the
 # base box (the console's session API and egress proxy, Mongo, the shared services), RDS and the AWS endpoints Fargate
 # itself needs, and nothing else. All its traffic to the internet goes through the console's egress proxy, which lets an
@@ -11,13 +12,16 @@
 
 locals {
   prod_mcp = var.prod_mcp != null
+  # The guarded network below is built for production debugging (prod_mcp) and for locking sessions down by choice
+  # (session_lockdown): either one needs it, and it is the same network whichever asked.
+  guarded = local.prod_mcp || var.session_lockdown
   # Fargate pulls the image (and its SOCI index), writes the log stream and reads the task's secrets through the task's
   # own network interface: with no route out, through these.
-  guarded_endpoints = local.prod_mcp ? toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"]) : toset([])
+  guarded_endpoints = local.guarded ? toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"]) : toset([])
 }
 
 resource "aws_subnet" "guarded" {
-  count = local.prod_mcp ? 2 : 0
+  count = local.guarded ? 2 : 0
 
   vpc_id                  = aws_vpc.main.id
   cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index + 11)
@@ -29,21 +33,21 @@ resource "aws_subnet" "guarded" {
 
 # The VPC's own routes and the S3 endpoint's, and no internet gateway.
 resource "aws_route_table" "guarded" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   vpc_id = aws_vpc.main.id
   tags   = { Name = "${local.p}-guarded" }
 }
 
 resource "aws_route_table_association" "guarded" {
-  count = local.prod_mcp ? 2 : 0
+  count = local.guarded ? 2 : 0
 
   subnet_id      = aws_subnet.guarded[count.index].id
   route_table_id = aws_route_table.guarded[0].id
 }
 
 resource "aws_security_group" "guarded_sessions" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   name        = "${local.p}-guarded-sessions"
   description = "Sessions that may use production: out only to the base box, RDS and AWS endpoints"
@@ -51,7 +55,7 @@ resource "aws_security_group" "guarded_sessions" {
 }
 
 resource "aws_security_group" "endpoints" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   name        = "${local.p}-endpoints"
   description = "VPC interface endpoints for ECR, CloudWatch Logs and Secrets Manager"
@@ -60,7 +64,7 @@ resource "aws_security_group" "endpoints" {
 
 # The endpoints' private DNS answers for the whole VPC, so the base box and the other sessions reach them too.
 resource "aws_vpc_security_group_ingress_rule" "endpoints" {
-  for_each = local.prod_mcp ? {
+  for_each = local.guarded ? {
     guarded  = aws_security_group.guarded_sessions[0].id
     sessions = aws_security_group.sessions.id
     base_box = aws_security_group.base_box.id
@@ -127,7 +131,7 @@ resource "aws_vpc_endpoint" "guarded" {
 
 # The S3 endpoint reads ECR's image layers alone: the bucket AWS keeps them in for this region, as ECR's docs give it.
 data "aws_iam_policy_document" "guarded_s3" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   statement {
     sid = "EcrLayersOnly"
@@ -142,7 +146,7 @@ data "aws_iam_policy_document" "guarded_s3" {
 
 # ECR's image layers are in S3: a gateway endpoint, which costs nothing, on the guarded route table alone.
 resource "aws_vpc_endpoint" "s3" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   vpc_id            = aws_vpc.main.id
   service_name      = "com.amazonaws.${var.region}.s3"
@@ -154,14 +158,14 @@ resource "aws_vpc_endpoint" "s3" {
 }
 
 data "aws_ec2_managed_prefix_list" "s3" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
   name  = "com.amazonaws.${var.region}.s3"
 }
 
 # Out: the base box's ports sessions use (the session API, the egress proxy, Mongo, the shared and project services),
 # RDS, the endpoints and S3. Nothing to the internet: no rule for it, and no route.
 resource "aws_vpc_security_group_egress_rule" "guarded_to_base_box" {
-  for_each = local.prod_mcp ? merge(
+  for_each = local.guarded ? merge(
     { session_api = [7691, 7691], egress_proxy = [7693, 7693], project_services = [42000, 42099] },
     local.mongo ? { mongo = [27017, 27017] } : {},
     { for name, s in var.shared_services : name => [s.port, s.port] },
@@ -176,7 +180,7 @@ resource "aws_vpc_security_group_egress_rule" "guarded_to_base_box" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "guarded_to_postgres" {
-  count = local.prod_mcp && local.postgres ? 1 : 0
+  count = local.guarded && local.postgres ? 1 : 0
 
   security_group_id            = aws_security_group.guarded_sessions[0].id
   description                  = "Postgres"
@@ -187,7 +191,7 @@ resource "aws_vpc_security_group_egress_rule" "guarded_to_postgres" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "guarded_to_endpoints" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   security_group_id            = aws_security_group.guarded_sessions[0].id
   description                  = "ECR, CloudWatch Logs, Secrets Manager"
@@ -198,7 +202,7 @@ resource "aws_vpc_security_group_egress_rule" "guarded_to_endpoints" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "guarded_to_s3" {
-  count = local.prod_mcp ? 1 : 0
+  count = local.guarded ? 1 : 0
 
   security_group_id = aws_security_group.guarded_sessions[0].id
   description       = "ECR image layers in S3"
@@ -210,7 +214,7 @@ resource "aws_vpc_security_group_egress_rule" "guarded_to_s3" {
 
 # In: the console to the session's ttyd, statusd and shell, as for any session.
 resource "aws_vpc_security_group_ingress_rule" "guarded_session_ports" {
-  for_each = local.prod_mcp ? { ttyd = 7681, statusd = 7682, shell = 7684 } : {}
+  for_each = local.guarded ? { ttyd = 7681, statusd = 7682, shell = 7684 } : {}
 
   security_group_id            = aws_security_group.guarded_sessions[0].id
   description                  = each.key
@@ -233,7 +237,7 @@ resource "aws_vpc_security_group_ingress_rule" "base_box_from_guarded" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "postgres_from_guarded" {
-  count = local.prod_mcp && local.postgres ? 1 : 0
+  count = local.guarded && local.postgres ? 1 : 0
 
   security_group_id            = aws_security_group.database[0].id
   description                  = "Postgres from guarded sessions"

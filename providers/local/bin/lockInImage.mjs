@@ -61,6 +61,8 @@ const CONSOLE_NAME = 'woodshed-console';
 const LEVEL = process.env.PROOF_LOCK_LEVEL || 'sealed';
 // With limited: the domains listed for the session, PROOF_DOMAINS=example.org,another.test (default none).
 const DOMAINS = (process.env.PROOF_DOMAINS || '').split(',').filter(Boolean);
+// PROOF_AGENT=codex|antigravity runs the start of a session on that agent, held until its lockdown (default claude).
+const AGENT = process.env.PROOF_AGENT || 'claude';
 
 const say = (...line) => console.log(`\n### ${line.join(' ')}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -136,8 +138,10 @@ async function main() {
 
   const docker = createDockerLauncher({ image: IMAGE, memory: '6g', cpus: '2', hostDocker: true, addHosts: [`${CONSOLE_NAME}:${ADDRESS}`], reachHost: REACH });
   // The proof's own: a session that ends is shown with the end of its log, which the fleet never reads for a tainted one.
+  // PROOF_GUARDED=1: as AWS's guarded network, which sends an open session out through the console's proxy from the start.
   const launcher = {
     ...docker,
+    ...(process.env.PROOF_GUARDED === '1' ? { guardsEgress: true } : {}),
     async stop(ref) {
       const tail = spawnSync('docker', ['logs', '--tail', '25', ref], { encoding: 'utf8' });
       if (tail.status === 0) console.log(`--- the end of ${ref}'s log ---\n${`${tail.stdout}${tail.stderr}`.trim()}\n---`);
@@ -155,7 +159,7 @@ async function main() {
   const mcpServers = createMcpServers({ store, settings, lockdown: () => ({ available: true }) });
   const fleet = createFleet({ config, store, launcher, github: {}, mcpServers, egress, appShares: { clearSession() {} } });
   const userSettings = {
-    view: () => ({ setUp: true, claudeToken: { savedAt: 'proof' } }), claudeToken: async () => claudeToken, ownFiles: async () => ({}),
+    view: () => ({ setUp: true, claudeToken: { savedAt: 'proof' } }), claudeToken: async () => claudeToken, codexAuth: async () => null, agentAuth: async () => null, ownFiles: async () => ({}),
     gitIdentity: () => ({ name: 'Woodshed taint proof', email: 'taint-proof@woodshed.invalid' }), noteHome() {}, limitsFor: () => null,
   };
   const relay = createMcpRelay({ servers: mcpServers, issuer, fleet, repoOf: () => REPO });
@@ -180,7 +184,7 @@ async function main() {
   say(`A private session started with Network = ${LEVEL}: the start holds its prompt, locks it down, then gives it`);
   const session = await fleet.createSession({
     kind: 'task', number: null, title: 'lock proof', startedBy: OWNER, owner: OWNER, trigger: 'my-woodshed', branch: BRANCH, lockdown: LEVEL, ...(DOMAINS.length ? { lockDomains: DOMAINS } : {}),
-    prompt: 'Reply with the single word READY, then stop and wait.', options: { model: 'haiku' },
+    prompt: 'Reply with the single word READY, then stop and wait.', options: AGENT === 'claude' ? { model: 'haiku' } : { agent: AGENT },
   });
   if (session.status !== 'starting') throw new Error(`the session did not start: ${session.error}`);
   console.log({ id: session.id, lockAfterSetup: session.lockAfterSetup ?? null, networks: networksOf(`woodshed-${session.id}`) });
@@ -196,9 +200,10 @@ async function main() {
   say('Allowed, from inside the locked session');
   await check(session, 'registry', 'curl -sS -o /dev/null -w "%{http_code}\\n" --max-time 20 https://registry.npmjs.org/left-pad');
   for (const domain of DOMAINS) await check(session, `listed domain ${domain}`, `curl -sS -o /dev/null -w "%{http_code}\\n" --max-time 20 https://${domain}/`);
-  await check(session, 'model', 'claude -p --model haiku "Reply with exactly: lock-model-call-ok"');
+  if (AGENT === 'claude') await check(session, 'model', 'claude -p --model haiku "Reply with exactly: lock-model-call-ok"');
+  else await check(session, 'agent', `ps -eo args | grep -E "[c]odex|[a]gy" | cut -c1-120 | head -5; cat /tmp/woodshed-agent-start-command 2>&1 | cut -c1-200`);
   console.log('claude pane after the lockdown:');
-  console.log(spawnSync('docker', ['exec', `woodshed-${session.id}`, 'bash', '-c', 'TMUX= tmux capture-pane -p -t claude | tail -25'], { encoding: 'utf8' }).stdout);
+  console.log(spawnSync('docker', ['exec', `woodshed-${session.id}`, 'bash', '-c', 'TMUX= tmux ls; for s in $(TMUX= tmux ls -F "#S"); do TMUX= tmux capture-pane -p -t $s | tail -25; done'], { encoding: 'utf8' }).stdout);
   console.log(spawnSync('docker', ['logs', `woodshed-${session.id}`], { encoding: 'utf8' }).stdout.split('\n').filter((l) => /Prompt held|locked down|lockdown|Egress through/i.test(l)).join('\n'));
   await fleet.removePrivateSession({ owner: OWNER, id: session.id });
   apiServer.close();

@@ -1447,3 +1447,13 @@ test('a Grok session starting while the console refreshes its owner\'s login is 
   assert.equal(got.body.agentAuth, 'refreshed-login');
   assert.deepEqual(order, ['turn joel/grok']);
 });
+
+test('the Gemini proxy is refused at the door only for a taint: a session locked down by choice keeps its model calls', async () => {
+  const asked = [];
+  const gemini = { isProxyPath: () => true, handle: (req, res, session, refuses) => { asked.push([session?.id ?? null, refuses({ id: 'x' })]); res.end(); } };
+  const call = (fleet) => createSessionApi({ fleet: { sessions: () => [], ...fleet }, tokens: { token: async () => ({}) }, gemini })({ url: '/gemini/v1beta/models/x:generateContent', headers: {}, method: 'POST' }, { end() {} });
+  await call({ isLocked: () => true, isTainting: () => false });
+  await call({ isLocked: () => true, isTainting: () => true });
+  await call({ isLocked: () => true });
+  assert.deepEqual(asked.map(([, refused]) => refused), [false, true, true], 'locked and not tainted goes on; tainted is refused; a fleet that cannot tell a taint refuses on the lock, the stricter');
+});

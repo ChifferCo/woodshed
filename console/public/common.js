@@ -350,6 +350,8 @@
   function lockDownLevels(s, data) {
     if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockAfterSetup || !ownsLimits(s, data)) return [];
     if (agentOf(s) !== 'claude') return [];
+    // Where a running task cannot be moved (AWS), only a session that started on the guarded network can be locked.
+    if (data.lockdownLive === false && !s.guarded) return [];
     const offered = data.lockdownLevels ?? [];
     const now = LOCK_LEVELS.indexOf(s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open');
     return LOCK_LEVELS.filter((level) => level !== 'open' && offered.includes(level) && LOCK_LEVELS.indexOf(level) > now);

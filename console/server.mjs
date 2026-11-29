@@ -1562,6 +1562,7 @@ export function createHandler({
       label: repoTriggers?.of(defaultProject(config).name).label ?? config.label,
       // The lockdowns this console can give a session (its launcher's), for the Lock down action.
       lockdownLevels: fleet.lockdownLevels?.() ?? [],
+      lockdownLive: fleet.lockdownLive?.() ?? true,
       maxRunning: config.maxRunning,
       login,
       // Whether session apps are on: their name's domain, or with app ports the console's own name.

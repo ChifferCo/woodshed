@@ -237,7 +237,7 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
   const issuer = createOidcIssuer({ issuer: loaded.mcp.issuer, secrets: keyStore, keyFile: keyStore || !loaded.stateDir ? null : path.join(loaded.stateDir, 'oidc-signing-key.pem') });
   const lockdown = () => {
     if (typeof launcher?.lockDown !== 'function') return { available: false, why: 'its launcher cannot move a running session onto a locked network' };
-    if ('guardsEgress' in launcher && !launcher.guardsEgress) return { available: false, why: 'on AWS, sessions that may use production start on the guarded network Terraform makes with prod_mcp, and this installation has none' };
+    if ('guardsEgress' in launcher && !launcher.guardsEgress) return { available: false, why: 'on AWS, sessions that may use production start on the guarded network Terraform makes with prod_mcp or session_lockdown, and this installation has none' };
     if (!loaded.sessionApi?.host) return { available: false, why: 'it has no session API (WOODSHED_SESSION_API_HOST)' };
     if (!loaded.egress.sessionUrl) return { available: false, why: 'it has no address for its egress proxy (WOODSHED_EGRESS_PROXY_URL, or WOODSHED_CONSOLE_URL in the session env)' };
     return { available: true, why: null };
@@ -497,7 +497,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     repoOf: (session) => projectFor(config, session).repo ?? null,
     // Untainted sessions use it only where their launcher sends them out through it: AWS's guarded network, which only a
     // session that may use production starts on.
-    passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && Boolean(session.mayUseProduction),
+    // Also one that has a lockdown to come: it starts open on the guarded network, and goes through the proxy until it is locked.
+    passThrough: (session) => Boolean(provider.launcher?.guardsEgress) && (Boolean(session.mayUseProduction) || Boolean(session.lockAfterSetup)),
     // The limited level's registries and its repo's listed domains; never a taint's, which is sealed.
     allowHost: (session, host, port) => !isTainted(session) && levelOf(session) === 'limited' && limitedAllows({ host, port, domains: session.lockDomains ?? [] }),
     onRefusal: (session, host, why) => fleet.noteRefused(session, host, why),

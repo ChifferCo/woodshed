@@ -355,6 +355,7 @@ locals {
     webhook_queue      = aws_sqs_queue.webhooks.name
     webhook_function   = aws_lambda_function.webhooks.function_name
     prod_mcp           = var.prod_mcp
+    guarded            = local.guarded
     guarded_subnets    = join(",", aws_subnet.guarded[*].id)
     guarded_sg         = join("", aws_security_group.guarded_sessions[*].id)
   })
