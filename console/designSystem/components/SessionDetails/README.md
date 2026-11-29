@@ -19,6 +19,6 @@ phone at the top of the session's ⋯ sheet.
 - **Tool rules** (`msg-lines`, shown once an MCP server's tool rules have refused, logged or held a call) starts with a
   count line (blocked, would block in log-only mode, asked), then up to 10 entries: calls waiting for a person first, then the
   newest. Each entry is `server: tool`, then in `msg-at` the rule that decided it (or `no rule names it`), when, and who
-  decided, with a word for its outcome. A call waiting for a person shows its arguments (`msg-text`), an **Approve**
+  decided, with a word for its outcome. A call waiting for a person shows its arguments (`msg-args`, wrapped, never cut), an **Approve**
   (`btn-open`) and a **Deny** (`btn-plain`) button, and on its own line the time after which it is refused. The console
   refuses a decision from anyone who may not make it, so the buttons show to everyone who can open the session.
