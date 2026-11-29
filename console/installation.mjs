@@ -404,7 +404,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const userSettings = createUserSettings({ store, secrets });
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // Whether each repo's default branch is protected against a session's token, for its settings page.
-  const branchGuard = createBranchGuard({ read: (name) => githubFor(projectNamed(config, name)).branchGuard() });
+  const branchGuard = createBranchGuard({ known: (name) => Boolean(projectNamed(config, name)), read: (name) => githubFor(projectNamed(config, name)).branchGuard() });
   // A repo's label may not be its QA label, which its project file names.
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
   const people = createGitHubPeople({ store, github });

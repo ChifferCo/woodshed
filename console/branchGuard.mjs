@@ -36,13 +36,15 @@ export function judgeBranchGuard(read) {
 }
 
 /**
- * @param {{read: (project: string) => Promise<object>, now?: () => number, ttlMs?: number}} deps  `read` as judgeBranchGuard takes
+ * @param {{read: (project: string) => Promise<object>, known?: (project: string) => boolean, now?: () => number, ttlMs?: number}} deps  `read` as judgeBranchGuard takes
  * @returns {{of: (project: string) => Promise<{status: string, branch: string|null, message: string}>}}  never throws: what could not be read is `unverified`
  */
-export function createBranchGuard({ read, now = Date.now, ttlMs = DEFAULT_TTL_MS }) {
+export function createBranchGuard({ read, known = () => true, now = Date.now, ttlMs = DEFAULT_TTL_MS }) {
   const held = new Map();
   return {
     async of(project) {
+      // A name that is no repo of the console's is the page's 404 to give, not a failed read to log.
+      if (!known(project)) return null;
       const kept = held.get(project);
       if (kept && now() - kept.at < ttlMs) return kept.value;
       let value;

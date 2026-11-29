@@ -165,7 +165,7 @@ URL on top of each env file's Repo settings values
   console cannot read`).
 - **A locked session's `git push` is refused with `a locked session pushes only its own branch`.** The egress proxy reads
   each push's ref updates (`parsePushCommands`, `console/githubEgress.mjs`) and lets through only `refs/heads/<the
-  session's branch>`, never another branch, a tag or a delete; a push it cannot read (a signed push, a gzipped body) is
+  branch fixed at the session's start>` (`pushBranch`, never the `branch` its own reports move), never another branch, a tag or a delete; a push it cannot read (a signed push, a gzipped body) is
   refused, and so is any push when the session has no branch (a question, `branch: null`). The console logs `egress:
   refused` with the reason. Repo settings' Default branch row says whether GitHub itself would stop a session that does
   not go through the proxy (`branchGuard: not read` when GitHub did not answer).

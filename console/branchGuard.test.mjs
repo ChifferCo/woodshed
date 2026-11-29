@@ -70,3 +70,8 @@ test('a failed read says it did not check, and a good one is kept for a while', 
     console.warn = warn;
   }
 });
+
+test('a project the console does not have is not read, nor logged as a failed read', async () => {
+  const guard = createBranchGuard({ known: (name) => name === 'api', read: async () => assert.fail('read') });
+  assert.equal(await guard.of('nope'), null);
+});
