@@ -11,7 +11,7 @@
 //   woodshed session app <id> share [--members on|off | --link [--hours 1|24|168] [--path /page] | --revoke <link id>]
 //   woodshed session stop <id>
 //   woodshed session resume <id> [--no-wait|--herdr]
-//   woodshed session handoff <id> --agent claude|codex|grok|opencode|antigravity [--model M] [--note "..."] [--no-conversation] [--no-wait]
+//   woodshed session handoff <id> --agent claude|codex|grok|opencode|antigravity|pi [--model M] [--note "..."] [--no-conversation] [--no-wait]
 //   woodshed session remove <id> [--yes]
 //   woodshed session prune
 //   woodshed session extend <id>

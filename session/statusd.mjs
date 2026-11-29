@@ -649,7 +649,8 @@ async function newestTranscript() {
 // for the dev console's made-up sessions (console/bin/devChatSession.mjs): the fleet never sets them, so they are in no
 // PER_SESSION_ENV (providers/aws/ecsLauncher.mjs).
 const CODEX_READY_FILE = process.env.WOODSHED_CODEX_READY_FILE || '/tmp/woodshed-codex-ready';
-const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && process.env.SESSION_MODE !== 'review' ? createAgents({
+// Pi has none beside it, as it is beside none (its sign-in and its folder are one session's own).
+const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && !PI && process.env.SESSION_MODE !== 'review' ? createAgents({
   run,
   repoDir: REPO_DIR,
   bin: process.env.WOODSHED_AGENT_BIN || path.join(import.meta.dirname, 'bin'),

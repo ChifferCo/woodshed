@@ -3130,7 +3130,8 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   const theirs = { ...mine, id: '1b2c3d4e', owner: 'octocat' };
   const tainted = { ...mine, id: '2c3d4e5f', taintedAt: '2026-11-23T10:00:00Z' };
   const grok = { ...mine, id: '3d4e5f6a', options: { agent: 'grok' } };
-  const all = [mine, theirs, tainted, grok];
+  const pi = { ...mine, id: '4e5f6a7b', options: { agent: 'pi' } };
+  const all = [mine, theirs, tainted, grok, pi];
   const allowed = [];
   const fleet = {
     sessions: () => all, find: (id) => all.find((s) => s.id === id) ?? null, isLocked: () => false,
@@ -3169,6 +3170,11 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   assert.equal(missingGrok.status, 409);
   assert.match((await missingGrok.json()).error, /save an xAI API key on My settings/);
   assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'opencode', model: 'openai/gpt-5' })).status, 409);
+  // Pi starts beside nothing, and nothing starts beside it.
+  assert.match((await (await call('/api/sessions/0a1b2c3d/agents', { agent: 'pi' })).json()).error, /Pi starts as a session of its own/);
+  const besidePi = await call('/api/sessions/4e5f6a7b/agents', { agent: 'claude' });
+  assert.equal(besidePi.status, 409);
+  assert.match((await besidePi.json()).error, /no other agent starts beside Pi/);
   const missingClaude = await call('/api/sessions/3d4e5f6a/agents', { agent: 'claude' });
   assert.equal(missingClaude.status, 409);
   assert.match((await missingClaude.json()).error, /save your Claude token on My settings/);

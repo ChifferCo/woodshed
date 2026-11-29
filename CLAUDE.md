@@ -1242,8 +1242,8 @@ image from the worktree and pass its tag. For another kind of session, copy it: 
 the stand-in session API serves.
 `providers/aws/bin/qaInImage.mjs <image> <pull request number>` is that copy for a QA session: it keeps the report
 instead of writing the pull request's comment and check.
-`providers/aws/bin/agentInImage.mjs <image> <grok|opencode> [entrypoint.sh]` is the copy for a private session on
-Grok Build or OpenCode: it serves a made-up sign-in for the agent, and passes when the agent runs in the
+`providers/aws/bin/agentInImage.mjs <image> <grok|opencode|antigravity|pi> [entrypoint.sh]` is the copy for a private session on
+Grok Build, OpenCode, Antigravity CLI or Pi: it serves a made-up sign-in for the agent, and passes when the agent runs in the
 session's pane with its first message (its provider then refuses the made-up key, which says the key reached it). An
 image with no checkout clones `REPO` (default this repo) at start. In a Woodshed session, whose Docker is the machine's,
 `IN_IMAGE_CONSOLE_HOST` is this container's own address (`hostname -I`), not `host.docker.internal`.

@@ -91,7 +91,7 @@ configureAntigravity() {
   found=$(repoRunsCode)
   if [ -n "$found" ]; then
     [ "$auth" != own ] || atRisk=1
-    case "${AGENT:-claude}" in grok | opencode) atRisk=1 ;; esac
+    case "${AGENT:-claude}" in grok | opencode | pi) atRisk=1 ;; esac
     held=$(personalCredentialPresent) && atRisk=1
     if [ "$atRisk" = 1 ]; then
       die "the repo ships $(tr '\n' ' ' <<< "$found")which Antigravity CLI would run as it opens, where it can read a saved sign-in${held:+ ($held)}: it is not started on this branch"
