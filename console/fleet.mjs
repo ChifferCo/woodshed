@@ -5,6 +5,8 @@
 // closed for a few days. Everything it talks to is passed in, so the tests can
 // run it against fakes.
 
+import crypto from 'node:crypto';
+
 import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
@@ -405,17 +407,43 @@ export function createFleet({
   // (mcpRelay.mjs): the count and the newest few, which the session's page shows. Kept with the record, so a stopped
   // session still says what it was refused.
   const MAX_TOOL_CALLS = 30;
-  function noteToolCall(session, { server, tool, rule, layer, outcome }) {
-    const held = session.mcpToolCalls ?? { blocked: 0, wouldBlock: 0, recent: [] };
-    const entry = { at: nowIso(), server, tool, outcome, rule: rule ?? null, layer };
+  /** @returns {string}  the id of the entry made, for settleToolCall */
+  function noteToolCall(session, { server, tool, rule, layer, outcome, args = null, approval = null, expiresInMinutes = null }) {
+    const held = session.mcpToolCalls ?? { blocked: 0, wouldBlock: 0, asked: 0, recent: [] };
+    const id = crypto.randomBytes(4).toString('hex');
+    const entry = { id, at: nowIso(), server, tool, outcome, rule: rule ?? null, layer, ...(args && { args }), ...(approval && { approval, expiresAt: new Date(now() + expiresInMinutes * 60_000).toISOString() }) };
     update(session, {
       mcpToolCalls: {
         blocked: held.blocked + (outcome === 'blocked' ? 1 : 0),
-        wouldBlock: held.wouldBlock + (outcome === 'would-block' ? 1 : 0),
+        wouldBlock: held.wouldBlock + (outcome === 'would-block' || outcome === 'would-ask' ? 1 : 0),
+        asked: (held.asked ?? 0) + (outcome === 'asked' ? 1 : 0),
         recent: [entry, ...held.recent].slice(0, MAX_TOOL_CALLS),
       },
     });
+    return id;
   }
+
+  /** A call held for a person ends: approved, denied, timed out, the agent hung up or the session was locked down. */
+  function settleToolCall(session, id, outcome, by = null) {
+    const held = session.mcpToolCalls;
+    const entry = held?.recent.find((e) => e.id === id);
+    if (!entry) return;
+    const { approval, expiresAt, args, ...rest } = entry;
+    Object.assign(entry, rest, { outcome, by, settledAt: nowIso() });
+    delete entry.approval;
+    delete entry.expiresAt;
+    update(session, { mcpToolCalls: { ...held } });
+  }
+
+  // Calls held when the console stopped are gone with their requests: their records say so rather than offering buttons.
+  function settleLostToolCalls() {
+    for (const s of state.sessions ?? []) {
+      for (const e of s.mcpToolCalls?.recent ?? []) {
+        if (e.outcome === 'asked') Object.assign(e, { outcome: 'abandoned', approval: undefined, expiresAt: undefined, settledAt: nowIso() });
+      }
+    }
+  }
+  settleLostToolCalls();
 
   /** Forget my Claude home and Remove My Woodshed delete every one of the owner's session homes, conversations too. */
   function forgetConversations(owner) {
@@ -3600,7 +3628,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, noteToolCall, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, noteToolCall, settleToolCall, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

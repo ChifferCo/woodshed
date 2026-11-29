@@ -184,7 +184,9 @@ URL on top of each env file's Repo settings values
   tool no rule names, which a server with rules blocks unless its rules say `default allow`), `mcpRelay: the request
   cannot be read under tool rules` with `why`, and `mcpToolRules: rules set` or `changed` with who. Set the server's mode
   to Log only to see what rules would refuse without refusing it. `mcpRelay: refused, the tool rules changed during the
-  call` is a rule saved while the call was made: try again.
+  call` is a rule saved while the call was made: try again. A call that waited (`mcpRelay: tool held for a person`) ends
+  with `held tool settled` and its `outcome` (`approved`, `denied`, `timed-out`, `cut`, `abandoned`); `console: tool approval refused`
+  is someone who is not an admin, the owner or the assignee or starter, and a 409 that it was decided, timed out or given up already.
 - **A production server refuses, or Console settings will not add one.** The card says why the console cannot lock a
   session down (no session API, no egress proxy address, or on AWS no guarded network: Terraform's `prod_mcp`), and
   the console logs `mcpServers: production access is off, this console cannot lock a session down` at start for the

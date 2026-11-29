@@ -88,6 +88,8 @@
 //                                   or take it out of its group (fleet.regroup)
 //   POST /api/sessions/<id>/extend  its pause or stop, whichever comes first, an hour later. These two are a private
 //                                session's owner's and a shared one's assignee's alone: 403 for anyone else
+//   POST /api/sessions/<id>/tool-approval  {"call": "<id in its Tool rules>", "decision": "approve"|"deny"}   a call an MCP
+//                                server's tool rules ask a person about; an admin, its owner, or a shared session's assignee or starter
 //   POST /api/sessions/<id>/limits  {"idleHours": 2, "lifetimeHours": 12}   this session's own pause and stop; a key
 //                                left out or null goes back to its owner's or the console's
 //   POST /api/my/uploads?name=<file>   one file for your next New session, as the body; {"id"} names it in
@@ -294,6 +296,7 @@ import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
 import { DISCOVERY_PATH, JWKS_PATH } from './oidcIssuer.mjs';
 import { createMcpTester } from './mcpTest.mjs';
+import { mayDecide } from './mcpApprovals.mjs';
 import { ROLES, roleById, roleDiffers, roleOf } from './peopleRoles.mjs';
 import { savedChoices } from './claudeSettings.mjs';
 import logins from './public/logins.cjs';
@@ -446,6 +449,7 @@ const STOP_RE = /^\/api\/sessions\/([0-9a-f]{8})\/stop$/;
 const ASSIGN_RE = /^\/api\/sessions\/([0-9a-f]{8})\/assign$/;
 const SHARED_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(resume|delete|remove)$/;
 const VIEW_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(pin|rename|group)$/;
+const TOOL_APPROVAL_RE = /^\/api\/sessions\/([0-9a-f]{8})\/tool-approval$/;
 const LIMIT_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(extend|limits)$/;
 const QA_LOG_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(qa|review)-log$/;
 const TERMINAL_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(upload|image|scroll|send|interrupt|answer|prompt|applog|diff|transcript)$/;
@@ -971,7 +975,7 @@ export function createHandler({
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, grokLogin = null, appPorts = null,
-  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null, mcpToolRules = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null, mcpToolRules = null, mcpApprovals = null,
   cli = null, reviewReadiness = null, analytics = null,
 }) {
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
@@ -2676,6 +2680,31 @@ export function createHandler({
     }
   }
 
+  // A call an MCP server's tool rules ask a person about (mcpApprovals.mjs): an admin, the session's owner, and for a shared
+  // session its assignee or whoever started it, approve or deny it.
+  async function toolApprovalAction(req, res, [, id], user) {
+    if (!mcpApprovals) return reply(res, 404, { error: 'this console holds no tool calls for approval' });
+    const session = findFor(id, user.login);
+    if (!session) return reply(res, 404, { error: 'no such session' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    if (typeof body?.call !== 'string' || !['approve', 'deny'].includes(body?.decision)) return reply(res, 400, { error: 'call must be the call\'s id and decision approve or deny' });
+    if (!mayDecide(session, user.login, isAdmin(user))) {
+      console.warn('console: tool approval refused, not the person to decide', { id, login: user.login });
+      return reply(res, 403, { error: 'only an admin, the session\'s owner, or for a shared session its assignee or starter can approve or deny a call' });
+    }
+    const entry = session.mcpToolCalls?.recent?.find((e) => e.id === body.call);
+    if (!entry?.approval || !mcpApprovals.decide({ sessionId: id, id: entry.approval, approve: body.decision === 'approve', by: user.login })) {
+      return reply(res, 409, { error: 'that call is no longer waiting: it was decided, timed out, or the agent gave up' });
+    }
+    console.log('console: tool call decided', { id, login: user.login, decision: body.decision, server: entry.server, tool: entry.tool });
+    return reply(res, 200, publicSession(session));
+  }
+
   // Extend and a session's own limits: the fleet lets a private session's owner and a shared session's assignee alone.
   async function limitAction(req, res, [, id, action], login) {
     const session = findFor(id, login);
@@ -3198,6 +3227,8 @@ export function createHandler({
     if (sharedMatch) return sharedAction(req, res, sharedMatch, login);
     const viewMatch = VIEW_ACTION_RE.exec(pathname);
     if (viewMatch) return viewAction(req, res, viewMatch, login);
+    const approvalMatch = TOOL_APPROVAL_RE.exec(pathname);
+    if (approvalMatch) return toolApprovalAction(req, res, approvalMatch, { login });
     const limitMatch = LIMIT_ACTION_RE.exec(pathname);
     if (limitMatch) return limitAction(req, res, limitMatch, login);
     const assignMatch = ASSIGN_RE.exec(pathname);

@@ -514,6 +514,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     if (!rules) return '';
     const lines = [];
     if (rules.default) lines.push(`default ${rules.default}`);
+    if (rules.askMinutes) lines.push(`askMinutes ${rules.askMinutes}`);
     for (const [tool, action] of Object.entries(rules.tools)) lines.push(`${tool} ${action}`);
     for (const [repo, r] of Object.entries(rules.repos)) {
       if (r.default) lines.push(`${repo} default ${r.default}`);
@@ -530,6 +531,10 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       const parts = line.split(/\s+/);
       const action = parts.pop();
       if (parts.length < 1 || parts.length > 2 || (parts.length === 2 && !parts[0].includes('/'))) throw new Error(`Line ${i + 1}: write "tool allow", or "owner/name tool block"`);
+      if (parts.length === 1 && parts[0] === 'askMinutes') {
+        rules.askMinutes = Number(action);
+        continue;
+      }
       const [where, tool] = parts.length === 2 ? [parts[0].toLowerCase(), parts[1]] : [null, parts[0]];
       if (where) {
         const repo = (rules.repos[where] ??= { tools: {} });
@@ -573,7 +578,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     return h('div', { class: 'set-rows' },
       h('div', { class: 'set-row' },
         h('div', null, h('label', { class: 'set-name', for: idOf('text') }, 'Tool rules'),
-          h('div', { class: 'set-help' }, 'One per line: "get_* allow", "delete_issue block", "owner/name close_issue allow" for one repo. A name ending in * is a prefix. With any rule, a tool no line names is blocked, a tool the server adds later too, unless a "default allow" line says otherwise. Empty: no rules, every tool allowed.')),
+          h('div', { class: 'set-help' }, 'One per line: "get_* allow", "delete_issue block", "close_issue ask" (the call waits for a person to approve it, and is refused if nobody does in 10 minutes; "askMinutes 5" changes that), "owner/name close_issue allow" for one repo. A name ending in * is a prefix. With any rule, a tool no line names is blocked, a tool the server adds later too, unless a "default allow" line says otherwise. Empty: no rules, every tool allowed.')),
         h('div', { class: 'set-value' }, h('textarea', {
           id: idOf('text'), class: 'field is-text', rows: 8, spellcheck: 'false', autocomplete: 'off',
           oninput: (e) => { r.text = e.target.value; },

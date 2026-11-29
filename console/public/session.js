@@ -1263,6 +1263,19 @@
   }
 
   // Assign, take it, hand over and unassign are for someone who can be assigned; the console checks, the page only offers them.
+  const TOOL_CALL_WORDS = { blocked: 'Blocked ', 'would-block': 'Would block ', 'would-ask': 'Would ask about ', asked: 'Waiting for a person: ', approved: 'Approved ', denied: 'Denied ', 'timed-out': 'Nobody decided: ', cut: 'Cut at the lockdown: ', abandoned: 'Given up: ' };
+  const toolCallWord = (c) => TOOL_CALL_WORDS[c.outcome] ?? '';
+
+  async function decideToolCall(s, call, decision) {
+    try {
+      await W.postJson(`/api/sessions/${s.id}/tool-approval`, { call: call.id, decision });
+      W.shell.toast(decision === 'approve' ? 'Approved: the call goes on' : 'Denied: the agent is told');
+    } catch (err) {
+      W.shell.toast(`Not decided: ${err.message}`);
+    }
+    refresh();
+  }
+
   async function assignTo(s, to) {
     try {
       await W.postJson(`/api/sessions/${s.id}/assign`, { to });
@@ -2142,13 +2155,25 @@
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
-      // What the console's tool rules refused on its MCP servers, or in log-only mode would have (mcpRelay.mjs).
+      // What the console's tool rules refused on its MCP servers, held for a person, or in log-only mode would have
+      // (mcpRelay.mjs). A call waiting for a person has Approve and Deny.
       s.mcpToolCalls?.recent?.length > 0 && row('Tool rules', h('div', null,
-        `${s.mcpToolCalls.blocked ? `${s.mcpToolCalls.blocked} call${s.mcpToolCalls.blocked === 1 ? '' : 's'} blocked` : ''}${s.mcpToolCalls.blocked && s.mcpToolCalls.wouldBlock ? ', ' : ''}${s.mcpToolCalls.wouldBlock ? `${s.mcpToolCalls.wouldBlock} would have been (log only)` : ''}`,
+        [
+          s.mcpToolCalls.blocked ? `${s.mcpToolCalls.blocked} call${s.mcpToolCalls.blocked === 1 ? '' : 's'} blocked` : null,
+          s.mcpToolCalls.asked ? `${s.mcpToolCalls.asked} asked a person` : null,
+          s.mcpToolCalls.wouldBlock ? `${s.mcpToolCalls.wouldBlock} would have been held back (log only)` : null,
+        ].filter(Boolean).join(', '),
         h('ul', { class: 'msg-lines' }, s.mcpToolCalls.recent.slice(0, 10).map((c) => h('li', null,
-          h('span', { class: 'msg-dir' }, c.outcome === 'blocked' ? 'Blocked ' : 'Would block '),
+          h('span', { class: 'msg-dir' }, toolCallWord(c)),
           `${c.server}: ${c.tool}`,
-          h('span', { class: 'msg-at' }, ` · ${c.rule ? `rule ${c.rule}` : 'no rule names it'} · ${W.ago(c.at)}`)))))),
+          h('span', { class: 'msg-at' }, ` · ${c.rule ? `rule ${c.rule}` : 'no rule names it'} · ${W.ago(c.settledAt ?? c.at)}${c.by ? ` · by @${c.by}` : ''}`),
+          c.approval && [
+            c.args && h('span', { class: 'msg-text' }, c.args),
+            h('span', { class: 'msg-text' },
+              h('button', { type: 'button', class: 'btn btn-open btn-sm', onclick: () => decideToolCall(s, c, 'approve') }, 'Approve'), ' ',
+              h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => decideToolCall(s, c, 'deny') }, 'Deny'),
+              h('span', { class: 'msg-at' }, ` · refused if nobody decides by ${new Date(c.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)),
+          ]))))),
       // Each a link: the session it came from, and those it started, which are the same person's own.
       ...W.startedLinks(s, data.sessions).map(([term, list]) => row(term, list.flatMap((x, i) => [
         i ? ', ' : null, x.id ? h('a', { href: sessionHref(x) }, x.title) : x.title,

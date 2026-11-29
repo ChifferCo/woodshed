@@ -168,7 +168,8 @@ function planReading({ minutesAgo, fiveHour, sevenDay }) {
 const GB = 1024 ** 3;
 const sessions = [
   // Refused by an MCP server's tool rules (mcpRelay.mjs), for the Details row.
-  session('aaaa1111', 26325, 'Speed up Claude sessions', { mcpToolCalls: { blocked: 2, wouldBlock: 1, recent: [
+  session('aaaa1111', 26325, 'Speed up Claude sessions', { mcpToolCalls: { blocked: 2, wouldBlock: 1, asked: 1, recent: [
+    { id: 'a1b2c3d4', at: now, server: 'tracker', tool: 'close_issue', outcome: 'asked', rule: 'close_issue', layer: 'server', approval: 'f00dfeed', expiresAt: new Date(Date.now() + 600_000).toISOString(), args: '{\n "issue": "ENG-12"\n}' },
     { at: now, server: 'tracker', tool: 'close_issue', outcome: 'would-block', rule: null, layer: 'default' },
     { at: now, server: 'tracker', tool: 'delete_issue', outcome: 'blocked', rule: 'delete_*', layer: 'server' },
     { at: now, server: 'tracker', tool: 'delete_comment', outcome: 'blocked', rule: 'delete_*', layer: 'server' },
