@@ -254,7 +254,7 @@ export function createDockerLauncher({
   return {
     kind: 'docker',
     // The levels a session can be locked down to by choice (console/lockdown.mjs): its own isolated network and a gateway.
-    lockdownLevels: ['sealed'],
+    lockdownLevels: ['limited', 'sealed'],
 
     refFor(sessionId) {
       return `woodshed-${sessionId}`;

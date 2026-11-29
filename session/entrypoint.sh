@@ -638,7 +638,10 @@ writeRules() {
     own) docker=$(cat "$SESSION_DIR/ownDocker.md") ;;
   esac
   [ -z "$docker" ] || rules+=$'\n'"$docker"
-  if tainted; then rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"; elif locked; then rules+=$'\n'"$(cat "$SESSION_DIR/locked.md")"; fi
+  if tainted; then rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"; elif locked; then
+    # The level the console locked it to (WOODSHED_LOCK_LEVEL): limited has its own, anything else is sealed.
+    if [ "${WOODSHED_LOCK_LEVEL:-sealed}" = limited ]; then rules+=$'\n'"$(cat "$SESSION_DIR/limited.md")"; else rules+=$'\n'"$(cat "$SESSION_DIR/locked.md")"; fi
+  fi
   printf '%s\n' "$rules" > /tmp/woodshed-rules.md
   # The installation's instructions for the repo and the owner's own go after all of it, with which of them win.
   if [ -f "${REPO_SETTINGS_JSON:-}" ]; then

@@ -39,7 +39,7 @@ const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
 const RESERVED_HEADERS = new Set(['host', 'content-length', 'content-type', 'accept', 'connection', 'transfer-encoding', 'mcp-session-id', 'mcp-protocol-version', 'cookie']);
 const AUTHS = new Set(['none', 'oidc', 'header']);
 // The lockdown levels an admin can let a server through at.
-const ALLOWED_AT = ['sealed'];
+const ALLOWED_AT = ['limited', 'sealed'];
 const MAX_SERVERS = 50;
 const MAX_HEADER_BYTES = 8 * 1024;
 

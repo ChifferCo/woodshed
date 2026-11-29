@@ -1370,9 +1370,10 @@ test('POST /lockdown locks the session without tainting it, and gives claude the
   assert.match(typed, /--strict-mcp-config/);
   assert.ok((await fs.stat(path.join(taintDir, 'locked'))).isFile(), 'the lock marker');
   assert.equal(await fs.stat(path.join(taintDir, 'tainted')).catch(() => null), null, 'no taint marker: a lockdown is not a taint');
-  assert.match(await fs.readFile(path.join(taintDir, 'rules.md'), 'utf8'), /This session's network is locked down/);
+  assert.match(await fs.readFile(path.join(taintDir, 'rules.md'), 'utf8'), /This session's network is locked down \(sealed\)/);
   assert.equal(await fs.stat(path.join(taintDir, 'held-prompt.md')).catch(() => null), null, 'the prompt is given once');
   assert.deepEqual((await call('POST', '/lockdown', 'sess', '{}')).body, { already: true });
+  assert.deepEqual((await call('POST', '/lockdown', 'sess', JSON.stringify({ level: 'limited' }))).body, { already: true }, 'a looser level than the one set up is nothing');
   assert.ok(await tmux('display', '-p', '-t', 'claude', '#{pane_current_command}'));
 });
 

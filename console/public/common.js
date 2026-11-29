@@ -335,7 +335,7 @@
   function lockTag(s, { long = false } = {}) {
     if (s.taintedAt) return null;
     if (s.lockedAt) {
-      const level = s.lockLevel === 'sealed' ? 'Sealed' : (s.lockLevel ?? 'Locked');
+      const level = s.lockLevel === 'sealed' ? 'Sealed' : s.lockLevel === 'limited' ? 'Limited' : (s.lockLevel ?? 'Locked');
       return h('span', { class: 'otag', title: `Network locked down (${level.toLowerCase()}) since ${new Date(s.lockedAt).toLocaleString()}, for good. It reaches only what that level allows.` }, long ? `Locked down: ${level.toLowerCase()}` : 'Locked down');
     }
     if (s.lockAfterSetup && ['queued', 'starting', 'running'].includes(s.status)) {
@@ -344,26 +344,43 @@
     return null;
   }
 
-  /** @returns {boolean}  whether to offer Lock down: the viewer's call, a running Claude session not locked yet, on a console that can */
-  function canLockDown(s, data) {
-    if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockedAt || s.lockAfterSetup || !ownsLimits(s, data)) return false;
-    if (agentOf(s) !== 'claude') return false;
-    const levels = data.projects?.find((p) => p.name === s.project)?.lockdown?.levels ?? [];
-    return levels.includes('sealed');
+  const LOCK_LEVELS = ['open', 'limited', 'sealed'];
+
+  /** @returns {string[]}  the levels tighter than the session's own that this console can give it: Lock down's choices */
+  function lockDownLevels(s, data) {
+    if (s.kind === 'ask' || s.status !== 'running' || s.taintedAt || s.lockAfterSetup || !ownsLimits(s, data)) return [];
+    if (agentOf(s) !== 'claude') return [];
+    const offered = data.projects?.find((p) => p.name === s.project)?.lockdown?.levels ?? [];
+    const now = LOCK_LEVELS.indexOf(s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open');
+    return LOCK_LEVELS.filter((level) => level !== 'open' && offered.includes(level) && LOCK_LEVELS.indexOf(level) > now);
   }
 
-  /** Lock down: sealed, for good, after a typed confirmation (levels only ever tighten). */
-  function lockDownSession(s, { onDone = () => {} } = {}) {
+  /** @returns {boolean}  whether to offer Lock down: the viewer's call, a running Claude session, a tighter level to go to */
+  function canLockDown(s, data) {
+    return lockDownLevels(s, data).length > 0;
+  }
+
+  const LEVEL_NOW = {
+    open: 'open: it reaches the network as any session does',
+    limited: 'limited: the console, GitHub, package registries and the domains its admin listed',
+  };
+  const LEVEL_AFTER = {
+    limited: 'limited: the console, GitHub (its own repo, and the organization\'s private repos), package registries and the domains its admin listed, over HTTPS. Every allowed host is a way out: this is not airtight',
+    sealed: 'sealed: only the console, GitHub (its own repo, and the organization\'s private repos) and its own databases',
+  };
+
+  /** Lock down to `level`, for good, after a typed confirmation (levels only ever tighten). */
+  function lockDownSession(s, { level = 'sealed', onDone = () => {} } = {}) {
     confirmChange({
-      title: 'Lock this session\'s network down?',
-      before: 'open: it reaches the network as any session does',
-      after: 'sealed: only the console, GitHub (its own repo, and the organization\'s private repos) and its own databases',
-      effect: 'This cannot be undone. Package registries, other websites and other MCP servers are refused outside the container, and claude reopens on the same conversation. It does not make this session a production one: its databases and Claude home stay as they are.',
+      title: `Lock this session's network down (${level})?`,
+      before: LEVEL_NOW[s.lockedAt ? (s.lockLevel ?? 'sealed') : 'open'],
+      after: LEVEL_AFTER[level],
+      effect: 'This cannot be undone. What the level does not allow is refused outside the container, and claude reopens on the same conversation. It does not make this session a production one: its databases and Claude home stay as they are.',
       word: 'lock down',
       goLabel: 'Lock down',
       run: async () => {
-        await postJson(`/api/sessions/${s.id}/lockdown`, { level: 'sealed' });
-        notify('Locked down');
+        await postJson(`/api/sessions/${s.id}/lockdown`, { level });
+        notify(`Locked down: ${level}`);
         onDone();
       },
     });
@@ -2245,7 +2262,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, lockTag, canLockDown, lockDownSession, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, lockTag, canLockDown, lockDownLevels, lockDownSession, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

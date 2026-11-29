@@ -834,19 +834,25 @@
     // good. Offered only where this console can lock a session down and the agent can be (Claude so far); a repo's admin
     // may require the least, so a looser one is not offered. Never in the project file: an agent can edit that.
     const lockdownSelect = select('l-lockdown', [['open', 'Open', 'The network as any session has it'],
+      ['limited', 'Limited', 'GitHub, the models, package registries and the domains this repo\u2019s admin listed, once its setup is done; for good'],
       ['sealed', 'Sealed', 'Only the console, GitHub and its own databases, once its setup is done; for good']]);
     const lockdownNote = h('p', { class: 'sub', role: 'status' });
     const lockdownField = h('div', { class: 'lfield', hidden: true }, field('l-lockdown', 'Network', lockdownSelect), lockdownNote);
     function showLockdown() {
       const offered = projects.lockdown();
       const levels = offered?.levels ?? ['open'];
-      const can = levels.includes('sealed') && agent.value === 'claude';
+      const can = levels.length > 1 && agent.value === 'claude';
       lockdownField.hidden = !can;
       const must = offered?.minimum ?? 'open';
-      for (const option of lockdownSelect.options) option.disabled = option.value === 'open' && must !== 'open';
-      if (can && must !== 'open' && lockdownSelect.value === 'open') lockdownSelect.value = must;
-      lockdownNote.textContent = must !== 'open' ? `This repo\u2019s admin requires at least ${must}. It can be made stricter, never looser.`
-        : lockdownSelect.value === 'sealed' ? 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.' : '';
+      const order = ['open', 'limited', 'sealed'];
+      // Only what this console can apply, and nothing looser than the repo's minimum.
+      for (const option of lockdownSelect.options) option.disabled = !levels.includes(option.value) || order.indexOf(option.value) < order.indexOf(must);
+      if (can && lockdownSelect.selectedOptions[0]?.disabled) lockdownSelect.value = must;
+      const words = {
+        limited: 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt: it keeps GitHub, the models, package registries and the domains the admin listed. Any host it keeps is a way out, so this is not airtight. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.',
+        sealed: 'It starts as any session does, installs its dependencies, then loses the rest of the network before it reads your prompt. This cannot be undone, and does not protect against an untrusted branch\u2019s own setup code.',
+      };
+      lockdownNote.textContent = must !== 'open' ? `This repo\u2019s admin requires at least ${must}. It can be made stricter, never looser. ${words[lockdownSelect.value] ?? ''}` : (words[lockdownSelect.value] ?? '');
     }
     lockdownSelect.addEventListener('change', showLockdown);
     const options = h('div', { class: 'lsettings', role: 'group', 'aria-label': 'The agent\u2019s model, effort and permissions' }, settingsHead,

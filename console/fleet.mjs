@@ -22,7 +22,7 @@ import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
 import { isLockedDown, levelOf, rank, tighter } from './lockdown.mjs';
-import { LOCK_MESSAGE } from './lockdownMessages.mjs';
+import { lockMessage } from './lockdownMessages.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
@@ -507,7 +507,10 @@ export function createFleet({
     if (session.taintedAt) env.WOODSHED_TAINTED = '1';
     // The network's lockdown (console/lockdown.mjs), which a taint brings but is not the same thing as: the session's
     // entrypoint reads the lockdown for what its network reaches and the taint for what it may keep.
-    if (isLockedDown(session)) env.WOODSHED_LOCKED = '1';
+    if (isLockedDown(session)) {
+      env.WOODSHED_LOCKED = '1';
+      env.WOODSHED_LOCK_LEVEL = levelOf(session);
+    }
     // A lockdown chosen at New session starts open and is applied once the setup is done, before the agent has its
     // prompt (lockStartedSessions): the entrypoint holds the prompt until then.
     if (session.lockAfterSetup && !isLockedDown(session)) env.WOODSHED_LOCK_AFTER_SETUP = session.lockAfterSetup;
@@ -532,6 +535,23 @@ export function createFleet({
   const lockingListeners = [];
   function onLocking(fn) {
     lockingListeners.push(fn);
+  }
+
+  // What the lockdown refused a session, for its own page: a host and why, counted, the newest 50 (egressProxy.mjs, and the
+  // MCP relay for a server). A new one is saved; a repeat only counts, kept with the next save.
+  const REFUSED_KEPT = 50;
+  function noteRefused(session, what, why) {
+    if (!session || !isLocked(session)) return;
+    const host = String(what ?? '').slice(0, 120);
+    const reason = String(why ?? '').slice(0, 120);
+    const list = Array.isArray(session.refused) ? session.refused : [];
+    const found = list.find((r) => r.host === host && r.why === reason);
+    if (found) {
+      found.count += 1;
+      found.lastAt = nowIso();
+      return;
+    }
+    update(session, { refused: [{ host, why: reason, count: 1, firstAt: nowIso(), lastAt: nowIso() }, ...list].slice(0, REFUSED_KEPT) });
   }
 
   /** @returns {boolean}  whether the session has seen production data, or its taint is under way (a chosen lockdown is neither) */
@@ -659,8 +679,10 @@ export function createFleet({
       if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
       if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
       if (agents.agentOfSession(session) !== 'claude') throw shown(`${agents.agent(agents.agentOfSession(session)).product} sessions cannot be locked down yet`);
-      const endpoint = await engageLockdown(session, { why });
-      update(session, { lockedAt: nowIso(), lockLevel: level, lockedWhy: why, lockedBy: by, lockAfterSetup: null, lockNoticedAt: null, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
+      // Tightening a lockdown already on (limited to sealed): the network is isolated already, what is open through the
+      // proxy is cut (the cuts), and its statusd is told again.
+      const endpoint = await engageLockdown(session, { why, already: isLockedDown(session) });
+      update(session, { lockedAt: session.lockedAt ?? nowIso(), lockLevel: level, lockedWhy: why, lockedBy: by, lockAfterSetup: null, lockNoticedAt: null, ...(endpoint ? { endpoint: { ...session.endpoint, ...endpoint } } : {}) });
       console.log('fleet: session locked down', { id: session.id, owner: session.owner ?? null, level, by, why, launcher: launcher.kind });
       tellLocked(session).catch(() => {});
       return session;
@@ -677,7 +699,8 @@ export function createFleet({
     lockNoticeTriedAt.set(session.id, now());
     try {
       const ca = egress?.caPem ? await egress.caPem() : null;
-      await statusd(session, 'POST', '/lockdown', { body: { proxy: egress?.sessionUrl ?? null, ca, message: LOCK_MESSAGE }, timeoutMs: 15_000 });
+      const level = levelOf(session);
+      await statusd(session, 'POST', '/lockdown', { body: { proxy: egress?.sessionUrl ?? null, ca, level, message: lockMessage(level, repoLockdown?.domainsOf(session.project) ?? []) }, timeoutMs: 15_000 });
     } catch (err) {
       console.warn('fleet: the locked session was not told yet', { id: session.id, message: firstLine(err) });
       return;
@@ -3730,7 +3753,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, createSession, lockDown, refuseUnlessTheirs: refuseUnlessLimitsAreTheirs, isTainting, lockdownLevels, lockdownMinimum, chosenLockdown, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, createSession, lockDown, noteRefused, refuseUnlessTheirs: refuseUnlessLimitsAreTheirs, isTainting, lockdownLevels, lockdownMinimum, chosenLockdown, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

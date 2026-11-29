@@ -4,11 +4,13 @@
 // stricter level than this, never a looser one (fleet.mjs, chosenLockdown).
 
 import { LEVELS, rank } from './lockdown.mjs';
+import { REGISTRY_HOSTS, checkDomains } from './lockdownHosts.mjs';
 
 /**
  * @param {{store: {state: object, save: () => void}, offered?: () => string[]}} deps
  *   `offered` is the levels this console can apply (a launcher's), so an admin cannot require one nothing can give
- * @returns {{minimumOf: (project: string|null) => string, set: (args: {project: string, minimum: string, by: string}) => number,
+ * @returns {{domainsOf: (project: string|null) => string[], setDomains: (args: {project: string, domains: unknown, by: string}) => number,
+ *            minimumOf: (project: string|null) => string, set: (args: {project: string, minimum: string, by: string}) => number,
  *            forget: (project: string) => void, view: (project: string) => {minimum: string, levels: string[]}}}
  */
 export function createRepoLockdown({ store, offered = () => ['open'] }) {
@@ -38,17 +40,40 @@ export function createRepoLockdown({ store, offered = () => ['open'] }) {
     return 1;
   }
 
+  // The domains an admin lists for the limited level, by project: beside the minimum, never in the project file.
+  function domainsOf(project) {
+    const list = project ? store.state.repoLockdownDomains?.[project] : null;
+    return Array.isArray(list) ? list : [];
+  }
+
+  /** @returns {number}  how many changed (0 or 1) */
+  function setDomains({ project, domains, by }) {
+    if (typeof project !== 'string' || !project) throw refused('name the repo');
+    const next = checkDomains(domains);
+    const before = domainsOf(project);
+    if (JSON.stringify(before) === JSON.stringify(next)) return 0;
+    const all = { ...store.state.repoLockdownDomains };
+    if (next.length) all[project] = next;
+    else delete all[project];
+    store.state.repoLockdownDomains = all;
+    store.save();
+    console.log('repoLockdown: domains changed', { project, count: next.length, added: next.filter((d) => !before.includes(d)), removed: before.filter((d) => !next.includes(d)), by });
+    return 1;
+  }
+
   /** A removed repo's: one added again later starts open. */
   function forget(project) {
-    if (!store.state.repoLockdown?.[project]) return;
-    const { [project]: _gone, ...rest } = store.state.repoLockdown;
-    store.state.repoLockdown = rest;
-    store.save();
+    for (const key of ['repoLockdown', 'repoLockdownDomains']) {
+      if (!store.state[key]?.[project]) continue;
+      const { [project]: _gone, ...rest } = store.state[key];
+      store.state[key] = rest;
+      store.save();
+    }
   }
 
   function view(project) {
-    return { minimum: minimumOf(project), levels: ['open', ...offered().filter((l) => l !== 'open')] };
+    return { minimum: minimumOf(project), levels: LEVELS.filter((l) => l === 'open' || offered().includes(l)), domains: domainsOf(project), registries: REGISTRY_HOSTS };
   }
 
-  return { minimumOf, set, forget, view };
+  return { minimumOf, set, domainsOf, setDomains, forget, view };
 }

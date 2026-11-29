@@ -492,8 +492,11 @@ window.Woodshed.settingsPage(/^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+
   const LOCKDOWN = '#lockdown';
   const LEVEL_WORDS = {
     open: 'Open: a session has the network as any session does, unless its person locks it down.',
+    limited: 'Limited: after its setup, a session reaches the console, GitHub (this repo, and the organization\'s private repos), package registries and the domains listed below, over HTTPS. For good. Not airtight: every allowed host is a way out.',
     sealed: 'Sealed: after its setup, a session reaches only the console, GitHub (this repo, and the organization\'s private repos) and its own databases. For good.',
   };
+  // The domains text, made once so what is typed survives a redraw.
+  let domainsInput = null;
   function lockdownGroup() {
     const l = view.lockdown;
     if (!l) return null;
@@ -505,12 +508,33 @@ window.Woodshed.settingsPage(/^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+
         return `Saved. New sessions on ${view.repo} are locked down to at least ${answer.lockdown.minimum}.`;
       }),
     }, l.levels.map((level) => h('option', { value: level, selected: level === l.minimum }, level[0].toUpperCase() + level.slice(1))));
+    if (!domainsInput) {
+      domainsInput = h('textarea', { id: 'lockdown-domains', class: 'field mono', rows: '4', spellcheck: 'false', autocomplete: 'off', placeholder: 'registry.corp.test\n*.internal-packages.test' });
+      domainsInput.value = (l.domains ?? []).join('\n');
+    }
+    const limited = l.levels.includes('limited');
     return group({
       id: 'lockdown', label: 'Network lockdown',
       note: `What a session on ${view.repo} may reach. Sessions people have already started keep the level they have.`,
     },
       line('Least lockdown', LEVEL_WORDS[l.minimum] ?? '', select, { id: 'lockdown-line' }),
       note(LOCKDOWN),
+      limited && row({
+        id: 'lockdown-domains-row', title: 'Domains for Limited',
+        value: l.domains?.length ? `${l.domains.length} listed, besides the package registries` : 'None listed: only the package registries',
+        pill: h('span', { class: l.domains?.length ? 'pill is-ok' : 'pill' }, l.domains?.length ? `${l.domains.length}` : 'None'),
+      },
+        h('label', { class: 'field-label', for: 'lockdown-domains' }, h('span', null, 'Domains (one a line; *.example.com for every name under it)')), domainsInput,
+        h('div', { class: 'set-actions' }, h('button', {
+          type: 'button', class: 'btn btn-open', disabled: busy.has(LOCKDOWN),
+          onclick: () => act(LOCKDOWN, async () => {
+            const answer = await W.postJson('/api/console-settings/projects/lockdown', { name: view.project, domains: domainsInput.value });
+            view = { ...view, lockdown: answer.lockdown };
+            domainsInput.value = answer.lockdown.domains.join('\n');
+            return `Saved. ${answer.lockdown.domains.length} domain${answer.lockdown.domains.length === 1 ? '' : 's'} listed. Sessions already limited keep the list they were started with in their notice, but the proxy reads this one at each call.`;
+          }),
+        }, 'Save domains')),
+        h('p', { class: 'sub' }, 'Besides: ', (l.registries ?? []).join(', '), '. HTTPS only, port 443. GitHub is never listed here: it keeps its own rules.')),
       h('p', { class: 'sub' }, 'Applies to My Woodshed sessions and shared sessions running Claude; a question from Slack, a QA run and a review are not covered yet. A lockdown applies once a session\'s setup (clone, dependency installs) is done and does not protect against an untrusted branch\'s own setup code: use it where the branch is trusted. Allowed hosts are a way out: nothing here is airtight.'));
   }
 

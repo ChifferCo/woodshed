@@ -90,7 +90,8 @@
 //                                session's owner's and a shared one's assignee's alone: 403 for anyone else
 //   POST /api/sessions/<id>/lockdown  {"level": "sealed"}   lock its network down, for good (levels only tighten): its owner's, or
 //                                its assignee's. A repo's minimum is set on its settings page: POST
-//                                /api/console-settings/projects/lockdown {"name", "minimum": "open"|"sealed"}, admin
+//                                /api/console-settings/projects/lockdown {"name", "minimum": "open"|"limited"|"sealed",
+//                                "domains": ["example.com", "*.corp.test"]}, admin
 //   POST /api/sessions/<id>/limits  {"idleHours": 2, "lifetimeHours": 12}   this session's own pause and stop; a key
 //                                left out or null goes back to its owner's or the console's
 //   POST /api/my/uploads?name=<file>   one file for your next New session, as the body; {"id"} names it in
@@ -2960,7 +2961,9 @@ export function createHandler({
         // The least a repo's sessions are locked down to: the console's, never the project file's, which an agent can edit.
         if (!repoLockdown) return reply(res, 404, { error: 'this console keeps no lockdown settings for its repos' });
         if (!allProjects(config).some((p) => p.name === body.name)) return reply(res, 400, { error: `There is no project called ${body.name}.` });
-        repoLockdown.set({ project: body.name, minimum: body.minimum, by: login ?? 'console' });
+        if (body.minimum !== undefined) repoLockdown.set({ project: body.name, minimum: body.minimum, by: login ?? 'console' });
+        // The domains a limited session may reach, beside the registries: a list, or text one to a line.
+        if (body.domains !== undefined) repoLockdown.setDomains({ project: body.name, domains: body.domains, by: login ?? 'console' });
         return reply(res, 200, { lockdown: repoLockdown.view(body.name) });
       } else if (pathname === PROJECT_CHANNEL_PATH) {
         if (!addedProjects) return reply(res, 404, { error: 'this console keeps no list of repos' });

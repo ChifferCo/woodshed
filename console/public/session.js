@@ -1902,7 +1902,7 @@
       { group: 'Session', label: 'Rename it', run: () => rename(s) },
       groupChoices(s)?.parent && { group: 'Session', label: 'Move it out of its group', run: () => regroup(s, null) },
       groupChoices(s)?.under.length && { group: 'Session', label: 'Put it under another session…', run: () => pickGroup(s, groupChoices(s).under) },
-      W.canLockDown(s, data) && { group: 'Session', label: 'Lock its network down…', run: () => W.lockDownSession(s, { onDone: refresh }) },
+      ...W.lockDownLevels(s, data).map((level) => ({ group: 'Session', label: `Lock its network down: ${level}…`, run: () => W.lockDownSession(s, { level, onDone: refresh }) })),
       s.status === 'running' && W.canExtend(s, data) && { group: 'Session', label: 'Extend it by an hour', run: async () => { await W.extendSession(s); refresh(); } },
       W.ownsLimits(s, data) && { group: 'Session', label: 'Change when it pauses and stops…', run: () => editLimits(s) },
       { group: 'Session', label: isPinned(s) ? 'Unpin it' : 'Pin it', run: () => setPinned(s, !isPinned(s)) },
@@ -2038,9 +2038,10 @@
     const running = W.runningAppLabel(s);
     return [
       narrow.matches && startAgentItem(s),
-      W.canLockDown(s, data) && {
-        group: 'Session', label: 'Lock down…', note: 'Seal its network, for good: only the console, GitHub and its own databases', run: () => W.lockDownSession(s, { onDone: refresh }),
-      },
+      ...W.lockDownLevels(s, data).map((level) => ({
+        group: 'Session', label: `Lock down: ${level}…`, note: level === 'sealed' ? 'Seal its network, for good: only the console, GitHub and its own databases' : 'Keep GitHub, the models, package registries and the listed domains, for good',
+        run: () => W.lockDownSession(s, { level, onDone: refresh }),
+      })),
       s.hasShell && W.isPrivate(s) && !s.taintedAt && W.agentOf(s) === 'claude' && {
         group: 'Claude', label: 'Sign in for Remote Control', note: 'Asks claude for /woodshed:remote-control: open the link it shows and paste the code in the chat', run: () => claudeLogin(s),
       },
@@ -2146,6 +2147,8 @@
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.lockedAt && !s.taintedAt && row('Network', `Locked down (${s.lockLevel ?? 'sealed'}) since ${W.ago(s.lockedAt)}${s.lockedBy ? `, by @${s.lockedBy}` : ''}: it reaches only what that level allows, for good. It has not seen production data`),
+      s.lockedAt && s.refused?.length && row('Refused', h('ul', { class: 'refused-list' }, s.refused.slice(0, 20).map((r) => h('li', null,
+        h('code', null, r.host), ` \u2014 ${r.why}${r.count > 1 ? ` (\u00d7${r.count})` : ''}, last ${W.ago(r.lastAt)}`)))),
       s.lockAfterSetup && !s.lockedAt && row('Network', `Locked down (${s.lockAfterSetup}) once its setup is done, before the agent reads its prompt`),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
       // Each a link: the session it came from, and those it started, which are the same person's own.

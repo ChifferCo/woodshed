@@ -43,3 +43,22 @@ describe('a repo\'s minimum lockdown', () => {
     assert.equal(rl.minimumOf('api'), 'open');
   });
 });
+
+describe('a repo\'s domains for the limited level', () => {
+  it('are kept per repo, checked, and shown with the registries', () => {
+    const { store, rl } = make(() => ['limited', 'sealed']);
+    assert.deepEqual(rl.domainsOf('api'), []);
+    assert.equal(rl.setDomains({ project: 'api', domains: 'registry.corp.test\n*.pkgs.corp.test', by: 'ana' }), 1);
+    assert.deepEqual(rl.domainsOf('api'), ['registry.corp.test', '*.pkgs.corp.test']);
+    assert.equal(rl.setDomains({ project: 'api', domains: ['registry.corp.test', '*.pkgs.corp.test'], by: 'ana' }), 0);
+    assert.throws(() => rl.setDomains({ project: 'api', domains: ['10.1.1.1'], by: 'ana' }), /not a host name/);
+    assert.deepEqual(rl.domainsOf('web'), []);
+    const view = rl.view('api');
+    assert.deepEqual(view.levels, ['open', 'limited', 'sealed']);
+    assert.ok(view.registries.includes('registry.npmjs.org'));
+    rl.set({ project: 'api', minimum: 'limited', by: 'ana' });
+    rl.forget('api');
+    assert.deepEqual(store.state.repoLockdownDomains, {});
+    assert.equal(rl.minimumOf('api'), 'open');
+  });
+});

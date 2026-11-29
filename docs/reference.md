@@ -215,9 +215,18 @@ requests and issues, no workflows.
 
 ## Network lockdown
 
-A session's network can be locked down by choice, without production data. Today one level can be chosen, **sealed**;
-`console/lockdown.mjs` has the levels (`open`, `limited`, `sealed`) and the rule that they only ever tighten.
+A session's network can be locked down by choice, without production data. Two levels can be chosen, **limited** and
+**sealed**; `console/lockdown.mjs` has the levels (`open`, `limited`, `sealed`) and the rule that they only ever tighten.
 
+- **Limited** is sealed plus the package registries (npm, Yarn, PyPI, crates.io, RubyGems, Go, Maven, Gradle, Packagist,
+  NuGet: `console/lockdownHosts.mjs`) and the domains an admin lists for the repo (the repo's settings page, or `POST
+  /api/console-settings/projects/lockdown` with `domains`; names or `*.example.com`, never an address, port or a whole
+  top-level domain), reached by HTTPS (port 443) through the console's egress proxy as a tunnel it does not read. GitHub
+  keeps the rules it has at sealed: the proxy reads it, whatever is listed. MCP servers only if an admin allowed them at this level
+  (`allowedAt: "limited"` or `"sealed"` on the server).
+  **Limited is not airtight.** Every host it allows is a way out for anything the session holds: a registry accepts
+  uploads and its request paths and names carry data, and a listed domain is whatever runs there. Use it where the
+  alternative is no network at all, not as a barrier against a session that means to leak.
 - **Open** is a session as it has always been. **Sealed** is the network a tainted session gets (below): the console
   (models, session API), the session's own databases and shared services, and git and the GitHub API through the
   console's egress proxy. No package registry, other website, web search or fetch, Docker or Remote Control, and no MCP
@@ -229,8 +238,12 @@ A session's network can be locked down by choice, without production data. Today
   session (Network), the repo's minimum or a stricter one, never a looser one (`fleet.chosenLockdown`). A session the
   console cannot give the level to is refused at start, never started open instead: so far that is any agent but Claude,
   and any launcher but the local docker one.
-- **Lock down.** A running Claude session's owner (a shared one's assignee) can seal it from its page, after typing
-  `lock down` (`POST /api/sessions/<id>/lockdown`). Nothing loosens a lockdown; Resume starts the session locked.
+- **Lock down.** A running Claude session's owner (a shared one's assignee) can lock it down from its page, after
+  typing `lock down` (`POST /api/sessions/<id>/lockdown`, `level` `limited` or `sealed`); from limited it can go to sealed.
+  Nothing loosens a lockdown; Resume starts the session locked, at its level.
+- **What was refused.** The session's page (Details, Refused) lists the hosts and MCP servers its lockdown refused and why,
+  each with a count, the newest 50, kept on the session and gone with it: the egress proxy and the MCP relay tell the
+  fleet (`fleet.noteRefused`), as well as the console's log (`egress: refused`).
 - **When it applies.** A lockdown chosen at New session starts the session open, runs its setup (clone, dependency
   installs, which need the network), then the console locks the network and only then does claude get its prompt: until
   then claude is open with no task, and the prompt is held back (`/tmp/woodshed-held-prompt.md`) and typed as the first

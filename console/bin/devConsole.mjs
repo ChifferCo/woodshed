@@ -423,6 +423,16 @@ Verdict: APPROVE
     options: { agent: 'codex' }, hasShell: false, startTokenHash: crypto.createHash('sha256').update(devAgentsToken).digest('hex'),
     ref: agentsChat.ref, endpoint: { host: '127.0.0.1', statusPort: agentsChat.port, termPort: agentsChat.termPort ?? agentsChat.port },
   })] : []),
+  // A private session whose network its person locked down to limited (console/lockdown.mjs), which has refused it hosts:
+  // its pane bar says Locked down, and Details lists what was refused. Not a taint: it has seen no production data.
+  session('10c0ed01', null, 'Locked down to limited, with refusals', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null,
+    lockedAt: new Date(Date.now() - 20 * 60_000).toISOString(), lockLevel: 'limited', lockedBy: 'local',
+    refused: [
+      { host: 'example.com', why: 'not a registry or a listed domain', count: 3, firstAt: new Date(Date.now() - 9 * 60_000).toISOString(), lastAt: new Date(Date.now() - 2 * 60_000).toISOString() },
+      { host: 'MCP server sentry', why: 'not allowed at this lockdown level', count: 1, firstAt: new Date(Date.now() - 5 * 60_000).toISOString(), lastAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+    ],
+  }),
   // A stand-in Grok Build and OpenCode, each read from its pane and its own record, as statusd reads the real ones.
   ...(grokChat ? [session(GROK_CHAT_ID, null, 'Back off webhook retries on Grok Build', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'grok' }, status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,

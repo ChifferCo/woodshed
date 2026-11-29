@@ -8,7 +8,7 @@ import { LOCK_MESSAGE } from './lockdownMessages.mjs';
 
 const PROD = mcpSettings({ WOODSHED_PROD_MCP_URL: 'https://prod-mcp.test/mcp', WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://console.test');
 
-function setup({ levels = ['sealed'], failLock = null, minimum = null, prod = false } = {}) {
+function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null, prod = false } = {}) {
   const calls = { lockDowns: [], statusd: [], started: [], stopped: [] };
   const launcher = {
     kind: 'fake',
@@ -30,7 +30,7 @@ function setup({ levels = ['sealed'], failLock = null, minimum = null, prod = fa
     sessionEnv: { WOODSHED_CONSOLE_URL: 'http://host.docker.internal:7691' }, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 5,
   };
   const store = { state: { sessions: [], github: null }, save() {} };
-  const repoLockdown = createRepoLockdown({ store, offered: () => ['sealed'] });
+  const repoLockdown = createRepoLockdown({ store, offered: () => levels ?? [] });
   if (minimum) repoLockdown.set({ project: 'r', minimum, by: 'ana' });
   const egress = { sessionUrl: 'http://host.docker.internal:7693', caPem: async () => 'CA' };
   const mcpServers = createMcpServers({ store, settings: prod ? PROD : mcpSettings({}, 'https://console.test'), lockdown: () => ({ available: true }) });
@@ -94,7 +94,7 @@ test('a lockdown this console or this agent cannot give refuses the start, never
   const { fleet, calls, store } = setup();
   store.state.repoLockdown = { r: 'sealed' };
   await assert.rejects(start(fleet, { options: { agent: 'codex' } }), /Claude sessions only so far/);
-  await assert.rejects(start(fleet, { lockdown: 'limited' }), /cannot lock a session down to limited/);
+  await assert.rejects(start(fleet, { lockdown: 'airtight' }), /cannot lock a session down to airtight/);
   assert.equal(calls.started.length, 0);
 });
 
@@ -165,4 +165,47 @@ test('MCP servers in a lockdown: the admin\'s allowed ones at the sealed level, 
   assert.equal(serverEligibility(prod, locked, 'o/r').ok, true);
   assert.equal(serverEligibility(docs, tainted, 'o/r').ok, false, 'a taint never gains an ordinary server an admin allowed');
   assert.equal(serverEligibility(prod, tainted, 'o/r').ok, true);
+});
+
+test('limited: chosen like sealed, its level reaches the session and its notice, and it can be tightened to sealed but not back', async (t) => {
+  quietly(t);
+  const { fleet, calls } = setup();
+  const session = await start(fleet, { lockdown: 'limited' });
+  assert.equal(session.lockAfterSetup, 'limited');
+  session.status = 'running';
+  await fleet.tick();
+  assert.equal(session.lockLevel, 'limited');
+  assert.equal(session.taintedAt, undefined);
+  const first = calls.statusd.find((c) => c.path === '/lockdown');
+  assert.equal(first.body.level, 'limited');
+  assert.match(first.body.message, /"limited"/);
+  assert.match(first.body.message, /no other domain/);
+  // A resumed one starts with its level, locked, with no notice owed.
+  assert.equal(calls.started.length, 1);
+  // Tighten: the network is isolated already, so the launcher is not asked again; its statusd is told once more.
+  await fleet.lockDown(session, { level: 'sealed', by: 'joel' });
+  assert.equal(session.lockLevel, 'sealed');
+  assert.equal(calls.lockDowns.length, 1, 'the launcher had nothing more to do');
+  await fleet.tick();
+  const told = calls.statusd.filter((c) => c.path === '/lockdown');
+  assert.deepEqual(told.map((c) => c.body.level), ['limited', 'sealed']);
+  // Never back.
+  await fleet.lockDown(session, { level: 'limited', by: 'joel' });
+  assert.equal(session.lockLevel, 'sealed');
+});
+
+test('what a lockdown refused a session is kept on it: each host once with a count, the newest 50, and only while locked', async (t) => {
+  quietly(t);
+  const { fleet } = setup();
+  const session = await start(fleet);
+  session.status = 'running';
+  fleet.noteRefused(session, 'example.com', 'not GitHub');
+  assert.equal(session.refused, undefined, 'an open session keeps no list');
+  await fleet.lockDown(session, { level: 'sealed', by: 'joel' });
+  fleet.noteRefused(session, 'example.com', 'not GitHub');
+  fleet.noteRefused(session, 'example.com', 'not GitHub');
+  fleet.noteRefused(session, 'example.org', 'not GitHub');
+  assert.deepEqual(session.refused.map((r) => [r.host, r.why, r.count]), [['example.org', 'not GitHub', 1], ['example.com', 'not GitHub', 2]]);
+  for (let i = 0; i < 60; i++) fleet.noteRefused(session, `h${i}.test`, 'x');
+  assert.equal(session.refused.length, 50);
 });

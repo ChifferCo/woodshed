@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLocked, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
+import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLockSetUp, isLocked, markLockSetUp, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
 
 const ENV = {
   WOODSHED_CONSOLE_URL: 'http://host.docker.internal:7691', PGHOST: 'postgres', WOODSHED_MONGO_HOST: 'mongo:27017',
@@ -111,4 +111,17 @@ test('a lockdown writes its own marker and not the taint\'s; a taint writes both
   // A session tainted before the lock marker existed has only the taint's.
   fs.rmSync(files.lock);
   assert.equal(isLocked(files.lock, files.marker), true);
+});
+
+test('a lockdown\'s setup is done at its level or a tighter one: limited is not sealed, sealed covers both', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'lock-set-up');
+  assert.equal(isLockSetUp(file, 'limited'), false);
+  await markLockSetUp(file, 'limited');
+  assert.equal(isLockSetUp(file, 'limited'), true);
+  assert.equal(isLockSetUp(file, 'sealed'), false, 'tightening does the rest');
+  await markLockSetUp(file, 'sealed');
+  assert.equal(isLockSetUp(file, 'sealed'), true);
+  assert.equal(isLockSetUp(file, 'limited'), true, 'never back');
 });

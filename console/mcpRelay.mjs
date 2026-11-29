@@ -197,6 +197,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
       return !(isLockedDown(session) || server.allowedAt === 'sealed') || !serverEligibility(server, session, repoOf(session)).ok;
     };
     if (blockedByLockdown()) {
+      fleet.noteRefused?.(session, `MCP server ${server.name}`, 'not allowed at this lockdown level');
       return refuse(403, 'this session\'s network is locked down, or being locked down, and this server is not let through at that level',
         { message: 'mcpRelay: refused', fields: { sessionId: session.id, server: server.name, production: false, owner: session.owner ?? null, why: 'locking down' } });
     }

@@ -1,5 +1,5 @@
 
-## This session's network is locked down
+## This session's network is locked down (sealed)
 
 Whoever started this session chose to lock its network down ("sealed"), and that cannot be undone. It reaches only:
 

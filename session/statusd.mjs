@@ -1858,21 +1858,26 @@ let lockReopening = null;
 // The session's side of a lockdown chosen at New session or by Lock down: the taint's without the taint (no marker of
 // it, no production rules, and the settings sync goes on). claude reopens on the console's proxy with the lockdown's
 // message, and the prompt it was held back from, if it was, after it.
-async function lockdown({ proxy = null, ca = null, message = '' }) {
-  if (isLockSetUp(TAINT_FILES.lockSetUp)) return { already: true };
+async function lockdown({ proxy = null, ca = null, message = '', level = 'sealed' }) {
+  // Again at a tighter level (limited, then sealed) does the rest; at this level or a tighter one, nothing.
+  if (isLockSetUp(TAINT_FILES.lockSetUp, level)) return { already: true };
   const { egress, variables } = await applyLockdown({ proxy, ca, token: TOKEN, env: process.env, repoDir: REPO_DIR, files: TAINT_FILES });
   Object.assign(process.env, variables);
   const rules = await fs.readFile(RULES_FILE, 'utf8').catch(() => '');
-  if (!rules.includes("This session's network is locked down")) await fs.appendFile(RULES_FILE, await fs.readFile(path.join(import.meta.dirname, 'locked.md'), 'utf8'));
+  // The rules of the level, once: a tighter level after a looser one adds its own, which say which holds.
+  const rulesText = await fs.readFile(path.join(import.meta.dirname, level === 'limited' ? 'limited.md' : 'locked.md'), 'utf8');
+  if (!rules.includes(rulesText.trim().split('\n')[0])) await fs.appendFile(RULES_FILE, rulesText);
   const flags = await fs.readFile(CLAUDE_FLAGS_FILE, 'utf8').catch(() => '');
   if (!flags.includes('--strict-mcp-config')) await fs.writeFile(CLAUDE_FLAGS_FILE, `${TAINTED_CLAUDE_FLAGS}${flags.trimEnd()}`);
   const held = await fs.readFile(HELD_PROMPT_FILE, 'utf8').catch(() => '');
   await fs.writeFile(TAINT_MESSAGE_FILE, `${String(message || 'This session\'s network is now locked down.')}${held.trim() ? `\n\n${held.trim()}` : ''}`);
   await fs.rm(HELD_PROMPT_FILE, { force: true });
-  await markLockSetUp(TAINT_FILES.lockSetUp);
+  await markLockSetUp(TAINT_FILES.lockSetUp, level);
   await agents?.stopAll('locked down');
-  console.log('statusd: locked down', { egress, reopens: CLAUDE, heldPrompt: Boolean(held.trim()) });
-  if (CLAUDE) lockReopening ??= reopenClaude().catch((err) => console.warn('statusd: claude not reopened after the lockdown', { message: err?.message }));
+  console.log('statusd: locked down', { level, egress, reopens: CLAUDE, heldPrompt: Boolean(held.trim()) });
+  if (CLAUDE) {
+    lockReopening ??= reopenClaude().catch((err) => console.warn('statusd: claude not reopened after the lockdown', { message: err?.message })).finally(() => { lockReopening = null; });
+  }
   return { locked: true, egress };
 }
 

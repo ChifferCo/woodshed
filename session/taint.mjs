@@ -53,14 +53,21 @@ export function isTaintSetUp(file = TAINT_SET_UP) {
   return existsSync(file);
 }
 
-/** @returns {boolean}  whether the session's side of its chosen lockdown was all set up */
-export function isLockSetUp(file = LOCK_SET_UP) {
-  return existsSync(file);
+const LOCK_RANK = { limited: 1, sealed: 2 };
+const lockRank = (level) => LOCK_RANK[level] ?? 2;
+
+/** @returns {boolean}  whether the session's side of its chosen lockdown was all set up, at this level or a tighter one */
+export function isLockSetUp(file = LOCK_SET_UP, level = 'sealed') {
+  try {
+    return lockRank(JSON.parse(readFileSync(file, 'utf8')).level) >= lockRank(level);
+  } catch {
+    return false;
+  }
 }
 
-/** Says the session's side of its chosen lockdown is all in place. */
-export async function markLockSetUp(file = LOCK_SET_UP) {
-  await fs.writeFile(file, `${JSON.stringify({ at: new Date().toISOString() })}\n`);
+/** Says the session's side of its chosen lockdown is all in place, at `level`. */
+export async function markLockSetUp(file = LOCK_SET_UP, level = 'sealed') {
+  await fs.writeFile(file, `${JSON.stringify({ at: new Date().toISOString(), level })}\n`);
 }
 
 /** Says the session's side of its taint is all in place. */
@@ -267,7 +274,7 @@ if (isMain(import.meta.url)) {
     // A resumed session whose network was locked down by choice, not by production data: no taint marker.
     const answer = JSON.parse(await fs.readFile(arg, 'utf8'));
     const { egress } = await applyLockdown({ proxy: answer.proxy, ca: answer.ca, token, env: process.env, repoDir });
-    await markLockSetUp();
+    await markLockSetUp(LOCK_SET_UP, process.env.WOODSHED_LOCK_LEVEL || 'sealed');
     console.log(`egress: ${egress ? 'through the console' : 'none'}`);
   } else if (what === 'proxy') {
     await fs.writeFile(EGRESS_ENV_FILE, egressEnvText({ proxy: arg, token, env: process.env }), { mode: 0o600 });
