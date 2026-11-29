@@ -53,7 +53,7 @@ async function setup(t, { passThrough = () => true, names = {}, connect: connect
   const github = await fakeGitHub(t);
   const certs = createEgressCerts({ dir: tmp(t, 'egress-ca-'), hosts: GITHUB_HOSTS });
   const sessions = [
-    { id: 'aaaa1111', token: 'tok-tainted', status: 'running', taintedAt: '2026-11-19T10:00:00Z' },
+    { id: 'aaaa1111', token: 'tok-tainted', status: 'running', taintedAt: '2026-11-19T10:00:00Z', branch: 'woodshed/dev-aaaa1111', pushBranch: 'woodshed/dev-aaaa1111' },
     { id: 'bbbb2222', token: 'tok-guarded', status: 'running' },
   ];
   const lookup = (host, opts, cb) => (opts?.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4));
@@ -68,6 +68,9 @@ async function setup(t, { passThrough = () => true, names = {}, connect: connect
   const port = await listen(t, proxy);
   return { github, port, ca: await certs.caPem(), proxy, sessions };
 }
+
+const pkt = (text) => `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, '0')}${text}`;
+const pushBody = (ref, { old = 'a'.repeat(40), next = 'b'.repeat(40), pack = 'PACK-DATA' } = {}) => `${pkt(`${old} ${next} refs/heads/${ref}\0report-status`)}0000${pack}`;
 
 const auth = (token) => `Basic ${Buffer.from(`woodshed:${token}`).toString('base64')}`;
 
@@ -167,14 +170,14 @@ test('a tainted session reaches its organization\'s private repos over git and t
   assert.equal(fetch.status, 200);
   assert.equal(github.seen[0].url, '/acme/api.git/info/refs?service=git-upload-pack');
   assert.equal(github.seen[0].auth, 'Bearer ghs_session', 'the session\'s own credential goes on as it was');
-  const push = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: 'PACK' });
+  const push = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: pushBody('woodshed/dev-aaaa1111') });
   assert.equal(push.status, 200);
-  assert.equal(github.seen[1].body, 'PACK');
+  assert.equal(github.seen[1].body, pushBody('woodshed/dev-aaaa1111'));
 
   const before = github.seen.length;
   const refusals = [
     [{ host: 'github.com', path: '/octocat/Hello-World.git/info/refs?service=git-upload-pack' }, /not acme's/],
-    [{ host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: 'PACK' }, /public/],
+    [{ host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: pushBody('woodshed/dev-aaaa1111') }, /public/],
     [{ host: 'api.github.com', method: 'POST', path: '/gists', body: '{"files":{}}' }, /only reads|writes a tainted session/],
     [{ host: 'api.github.com', method: 'POST', path: '/user/repos', body: '{"name":"leak"}' }, /writes a tainted session/],
     [{ host: 'api.github.com', method: 'PATCH', path: '/repos/acme/api', body: '{"private":false}' }, /writes a tainted session/],
@@ -193,7 +196,7 @@ test('a tainted session reads its own project\'s repo even when it is public, so
   assert.equal(fetch.status, 200);
   assert.equal((await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/site.git/git-upload-pack', body: '0000' })).status, 200);
   assert.equal((await viaProxy({ port, ca, host: 'api.github.com', path: '/repos/acme/site/pulls' })).status, 200);
-  const push = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: 'PACK' });
+  const push = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/site.git/git-receive-pack', body: pushBody('woodshed/dev-aaaa1111') });
   assert.equal(push.status, 403);
   assert.match(push.body, /public/);
   assert.equal((await viaProxy({ port, ca, host: 'github.com', path: '/octocat/Hello-World.git/info/refs?service=git-upload-pack' })).status, 403, 'another public repo stays refused');
@@ -215,4 +218,49 @@ test('a tainted session\'s GraphQL mutation goes on only once GitHub says it act
   assert.equal(github.seen.length, 3, 'the check went, the mutation did not');
   const query = await viaProxy({ port, ca, host: 'api.github.com', method: 'POST', path: '/graphql', body: JSON.stringify({ query: '{ viewer { login } }' }) });
   assert.equal(query.status, 200);
+});
+
+test('a locked session pushes its own branch and no other ref, and what cannot be read is refused', async (t) => {
+  const { port, ca, github } = await setup(t);
+  const push = (body, extra = {}) => viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body, ...extra });
+  const big = pushBody('woodshed/dev-aaaa1111', { pack: 'P'.repeat(300_000) });
+  const ok = await push(big);
+  assert.equal(ok.status, 200);
+  assert.equal(github.seen[0].body, big, 'a large pack arrives whole, the commands first');
+  assert.equal((await push(pkt(`${'0'.repeat(40)} ${'b'.repeat(40)} refs/heads/woodshed/dev-aaaa1111\0r`) + '0000')).status, 200, 'a new branch');
+  const before = github.seen.length;
+  for (const [body, why] of [
+    [pushBody('main'), /only its own branch.*refs\/heads\/main/],
+    [pushBody('woodshed/dev-bbbb2222'), /refs\/heads\/woodshed\/dev-bbbb2222/],
+    [pushBody('woodshed/dev-aaaa1111', { next: '0'.repeat(40) }), /delete/],
+    [`${pkt(`${'a'.repeat(40)} ${'b'.repeat(40)} refs/tags/v1\0r`)}0000PACK`, /refs\/tags\/v1/],
+    ['PACK-without-commands', /could not read/],
+    [pkt('push-cert\0report-status\n') + '0000', /could not read/],
+    [pkt(`${'a'.repeat(40)} ${'b'.repeat(40)} refs/heads/woodshed/dev-aaaa1111`), /ends before its commands/],
+  ]) {
+    const refused = await push(body);
+    assert.equal(refused.status, 403, body.slice(0, 30));
+    assert.match(refused.body, why);
+  }
+  assert.equal(github.seen.length, before, 'none of the refused pushes reached GitHub');
+});
+
+test('a locked session with no branch of its own pushes nothing', async (t) => {
+  const { port, ca, github, sessions } = await setup(t);
+  delete sessions[0].pushBranch;
+  const refused = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: pushBody('main') });
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, /no branch of its own/);
+  assert.equal(github.seen.length, 0);
+});
+
+test('a locked session cannot move the branch it may push by checking another out', async (t) => {
+  const { port, ca, github, sessions } = await setup(t);
+  sessions[0].branch = 'main';
+  const push = (ref) => viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: pushBody(ref) });
+  const refused = await push('main');
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, /only its own branch \(woodshed\/dev-aaaa1111\)/);
+  assert.equal((await push('woodshed/dev-aaaa1111')).status, 200);
+  assert.equal(github.seen.length, 1);
 });

@@ -23,7 +23,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 
-import { GITHUB_HOSTS, MAX_GRAPHQL_BYTES, NODES_QUERY, githubRequestRule, graphqlRule, nodesRefusal, repoRefusal } from './githubEgress.mjs';
+import { GITHUB_HOSTS, MAX_GRAPHQL_BYTES, MAX_PUSH_COMMANDS_BYTES, NODES_QUERY, githubRequestRule, graphqlRule, nodesRefusal, parsePushCommands, pushRefusal, repoRefusal } from './githubEgress.mjs';
 import { sessionForToken } from './sessionApi.mjs';
 
 const VISIBILITY_TTL_MS = 10 * 60_000;
@@ -73,12 +73,12 @@ export function anonymousVisibility({ request = https.request } = {}) {
  *          upstream?: {request?: typeof https.request, connect?: (port: number, host: string) => net.Socket, ca?: string|Buffer,
  *                      port?: number, lookup?: Function},
  *          now?: () => number}} opts
- *   `isLocked` is the fleet's: true from the moment a lockdown starts. `repoOf` names the session's own project's repo,
+ *   `branchOf` names the one branch a push may update: the one fixed at the session's start (`pushBranch`, else `madeBranch`), never `branch`, which the session's own reports change. `isLocked` is the fleet's: true from the moment a lockdown starts. `repoOf` names the session's own project's repo,
  *   which it may always read (fetch, clone, API reads), public or not. `orgOf` names the owner whose private repos a
  *   session may reach: its project's. `upstream` is where calls go, the real GitHub and internet but in tests
  * @returns {http.Server}  not yet listening
  */
-export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup }) {
+export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, branchOf = (session) => session.pushBranch ?? session.madeBranch ?? null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup }) {
   const request = upstream.request ?? https.request;
   const connect = upstream.connect ?? ((port, host) => net.connect(port, host));
   const plainRequest = upstream.plainRequest ?? http.request;
@@ -196,6 +196,7 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
       }
       const refusal = repoRefusal({ owner: rule.owner, name: rule.name, org, visibility: seen });
       if (refusal) return refuse(refusal);
+      if (rule.push) return sendPush(req, res, host, session, refuse);
       return send(req, res, host);
     }
     if (rule.kind === 'open') return send(req, res, host);
@@ -229,6 +230,38 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     return send(req, res, host, body);
   }
 
+  // A push goes on only if every ref it updates is the session's own branch: the start of the body, up to the flush that
+  // ends the commands, is read first and held, then sent on ahead of the rest, which is piped as it comes (a pack is large).
+  async function sendPush(req, res, host, session, refuse) {
+    const encoding = String(req.headers['content-encoding'] ?? 'identity').toLowerCase();
+    if (encoding !== 'identity') return refuse(`a push the proxy cannot read (content-encoding ${encoding})`);
+    let held = Buffer.alloc(0);
+    let ended = false;
+    let parsed = null;
+    let failure = null;
+    req.on('error', () => {});
+    await new Promise((resolve) => {
+      const finish = () => { req.off('data', onData); req.off('end', onEnd); req.pause(); resolve(); };
+      const onData = (chunk) => {
+        held = Buffer.concat([held, chunk]);
+        try {
+          parsed = parsePushCommands(held);
+          if (!parsed.done && held.length > MAX_PUSH_COMMANDS_BYTES) failure = 'a push whose commands the proxy cannot find';
+        } catch (err) {
+          failure = `a push the proxy could not read (${err.message})`;
+        }
+        if (parsed?.done || failure) finish();
+      };
+      const onEnd = () => { ended = true; if (!parsed?.done) failure = 'a push that ends before its commands do'; finish(); };
+      req.on('data', onData);
+      req.on('end', onEnd);
+    });
+    if (failure) return refuse(failure);
+    const refusal = pushRefusal(parsed.commands, branchOf(session));
+    if (refusal) return refuse(refusal);
+    return send(req, res, host, ended ? held : null, ended ? null : held);
+  }
+
   function upstreamHeaders(headers, host, length = null) {
     const out = {};
     for (const [name, value] of Object.entries(headers)) if (!DROPPED.has(name)) out[name] = value;
@@ -238,7 +271,8 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
   }
 
   // The same request, to GitHub, its answer streamed back.
-  function send(req, res, host, body = null) {
+  // `prefix`: the start of the request, read already, which goes ahead of the rest.
+  function send(req, res, host, body = null, prefix = null) {
     const out = request({
       hostname: host, port: upstream.port ?? 443, method: req.method, path: req.url, headers: upstreamHeaders(req.headers, host, body ? body.length : null),
       servername: host, ...(upstream.ca ? { ca: upstream.ca } : {}), ...(upstream.lookup ? { lookup: upstream.lookup } : {}),
@@ -255,7 +289,10 @@ export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => nu
     });
     res.on('close', () => { if (!res.writableFinished) out.destroy(); });
     if (body) out.end(body);
-    else req.pipe(out);
+    else {
+      if (prefix?.length) out.write(prefix);
+      req.pipe(out);
+    }
   }
 
   // One GraphQL call with the request's own credential, for what it is about to change.
