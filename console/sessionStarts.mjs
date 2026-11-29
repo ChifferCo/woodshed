@@ -55,6 +55,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import agents from '../shared/agents.cjs';
+import { isLockedDown } from './lockdown.mjs';
 import { ACTIVE_STATUSES, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
@@ -83,11 +84,12 @@ export function startTokenHash(token) {
 }
 
 /**
- * @returns {boolean}  whether a session of this kind gets a start token: a person's own, never one that has seen
- *   production data (its prompt could carry that data into a session that has not), nor a question, review or QA run
+ * @returns {boolean}  whether a session of this kind gets a start token: a person's own, never one whose network is locked
+ *   down (a taint, or a lockdown chosen: its prompt could carry what it holds, or a way out, into a session with the open
+ *   network), nor a question, review or QA run
  */
 export function mayStartSessions(session) {
-  return Boolean(session.owner) && !session.taintedAt && !isAsk(session) && !isQa(session) && !isReview(session);
+  return Boolean(session.owner) && !isLockedDown(session) && !isAsk(session) && !isQa(session) && !isReview(session);
 }
 
 /** @returns {object|null}  the active session whose start token `given` is */

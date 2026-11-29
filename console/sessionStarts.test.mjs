@@ -211,11 +211,13 @@ test('it refuses what it must', async (t) => {
   assert.deepEqual([why.status, why.body.error], [409, 'save your Claude token on My settings first'], 'New session\'s refusal, as it is');
 });
 
-test('only a running session of a person\'s own, never tainted, a question, review or QA run, starts sessions', async (t) => {
+test('only a running session of a person\'s own, never locked down, a question, review or QA run, starts sessions', async (t) => {
   for (const [extra, why] of [
     [{ status: 'stopped' }, 'stopped'],
     [{ owner: null }, 'shared'],
     [{ taintedAt: new Date(NOW).toISOString() }, 'tainted'],
+    [{ lockedAt: new Date(NOW).toISOString(), lockLevel: 'sealed' }, 'locked down to sealed by choice'],
+    [{ lockedAt: new Date(NOW).toISOString(), lockLevel: 'limited' }, 'locked down to limited by choice'],
     [{ kind: 'ask' }, 'a question'],
     [{ review: { base: 'main' } }, 'a review'],
     [{ qa: { base: 'main' } }, 'a QA run'],
