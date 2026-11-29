@@ -13,6 +13,5 @@ only:
   requests.
 
 Everything else is refused by the network outside this container, whatever is changed inside it: other websites, any
-other public repo, gists, web search and fetch, Docker, and MCP servers other than the ones the console lets through at
-this level. A refused call says `refused by this session's lockdown`. Do not retry it or look for a way round it, and say
+other public repo, gists, web search and fetch, Docker, and MCP servers (a production one is off until you turn it on). A refused call says `refused by this session's lockdown`. Do not retry it or look for a way round it, and say
 what you could not do. This is not about production data: your databases and notes are kept as in any session.

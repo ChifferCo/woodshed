@@ -11,8 +11,8 @@ const SEALED = [
   'From now on this session reaches only: the Woodshed console (models, the session API), its own databases and shared',
   'services, and git and the API of GitHub through the console\'s proxy (this project\'s repo, and its organization\'s',
   'private repos). Everything else is refused by the network, not by a setting you can change: package registries,',
-  'any other website, other public repos, web search and fetch, Docker, and MCP servers other than the ones the console',
-  'lets through at this level. Do not retry a refused call or look for a way round it: work with what is installed, and',
+  'any other website, other public repos, web search and fetch, Docker, and MCP servers (a production one is off until you',
+  'turn it on). Do not retry a refused call or look for a way round it: work with what is installed, and',
   'say what you could not do.',
 ].join('\n');
 
@@ -31,7 +31,7 @@ export function lockMessage(level, domains = []) {
     'services, git and the API of GitHub through the console\'s proxy (this project\'s repo, and its organization\'s private',
     `repos), the package registries (${REGISTRY_HOSTS.slice(0, 6).join(', ')} and the like), ${domains.length ? `and these domains were listed for it: ${domains.join(', ')}` : 'and no other domain'}, over HTTPS.`,
     'Everything else is refused by the network, not by a setting you can change: any other website, other public repos, web',
-    'search and fetch, Docker, and MCP servers other than the ones the console lets through at this level. Do not retry a',
+    'search and fetch, Docker, and MCP servers (a production one is off until you turn it on). Do not retry a',
     'refused call or look for a way round it, and do not send what you hold to the hosts that remain: say what you could',
     'not do.',
   ].join('\n');
