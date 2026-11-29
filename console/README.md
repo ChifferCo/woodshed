@@ -1135,7 +1135,7 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
 
 **Helpers beside a session's own agent.** For a side task of the same work, in the same checkout and branch, a session
 starts an agent beside its own, as **+ Another agent** does, instead of a session: `woodshed-session agent new
-"<prompt>" [--agent claude|codex] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
+"<prompt>" [--agent claude|codex|antigravity|grok|opencode] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
 <agent-N>` and `agent stop <agent-N>`. These are the session API's `/agents` routes, which reach only the calling
 session's own agents and go through the page's own route (`agentAction` in `server.mjs`, `handle.agentAction`), with its
 checks: a private session, never a tainted one, three at most, an agent the console allows (a Codex one's sign-in). The

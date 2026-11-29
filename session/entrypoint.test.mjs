@@ -80,6 +80,7 @@ test('a private session is told to plan first and have other agents review the p
   assert.match(plan, /woodshed-session agent new --agent <name>/, 'it shows how to pick the reviewer\'s agent');
   for (const agent of ['claude', 'codex', 'antigravity', 'grok', 'opencode']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
   assert.match(plan, /at most 3 times/);
+  assert.ok(plan.indexOf('agent send') < plan.indexOf('Stop each reviewer once the rounds are over'), 'reviewers are stopped after the revised plan is sent, not before');
   assert.match(plan, /sub-agent/, 'it falls back to a sub-agent when no other agent can start');
   assert.match(plan, /change no file/, 'a reviewer is told to change nothing: it shares the checkout');
   assert.ok(rules.indexOf('/tmp/woodshed-plan.md') < rules.indexOf('prove it does what the request asked'), 'the plan comes before the proof');
