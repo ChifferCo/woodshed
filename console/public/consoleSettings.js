@@ -280,6 +280,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // No typed confirm: an added repo is taken off again with Remove, and the console checks it with GitHub first.
   async function addRepo() {
     if (repoForm.busy) return;
+    // The last add's notice and steps go as soon as another is tried, even one the browser refuses itself.
+    repoForm.notice = null;
+    repoForm.steps = [];
     // A pasted link is read the way the server reads it (addedProjects.mjs).
     const repo = repoForm.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '').replace(/\.git$/, '');
     const name = repoForm.name.trim();
