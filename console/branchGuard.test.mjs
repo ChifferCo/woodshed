@@ -75,3 +75,8 @@ test('a project the console does not have is not read, nor logged as a failed re
   const guard = createBranchGuard({ known: (name) => name === 'api', read: async () => assert.fail('read') });
   assert.equal(await guard.of('nope'), null);
 });
+
+test('a ruleset on the branch counts even when its protected flag is false', () => {
+  assert.equal(judgeBranchGuard(read({ protected: false, rules: [pr(1)] })).status, 'protected');
+  assert.equal(judgeBranchGuard(read({ protected: false, rules: [{ type: 'deletion' }] })).status, 'weak');
+});

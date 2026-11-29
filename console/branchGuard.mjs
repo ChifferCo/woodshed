@@ -18,7 +18,7 @@ export function judgeBranchGuard(read) {
   const rules = read.rules ?? [];
   const classic = read.protection;
   // Rulesets GitHub would not list may cover the branch whatever its flag says: that is not "nothing protects it".
-  if (!read.protected && read.rules && !classic) {
+  if (!read.protected && read.rules && !read.rules.length && !classic) {
     return { status: 'none', branch, message: `Nothing protects ${branch}: a session's token can push to it and merge a pull request into it. Protect it on GitHub (Settings, Rules), requiring a pull request with an approving review.` };
   }
   const pullRule = rules.find((rule) => rule.type === 'pull_request');
