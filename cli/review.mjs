@@ -325,7 +325,7 @@ export async function reviewCommand({ origin, rest }, deps) {
         : 'Review is on: the console reviews each new commit of a pull request.');
       return EXIT.done;
     }
-    if (review?.runner === 'woodshed' && findings.missing.length) {
+    if (review?.runner === 'woodshed' && findings.missing.some((m) => m.key === 'reviewer-installed')) {
       say('Reviews run in a Woodshed session now, but until the steps above are done a verdict is posted as a plain comment, not a review.');
     }
     if (!signIn && readiness && !findings.missing.length) {

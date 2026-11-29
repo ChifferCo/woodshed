@@ -72,7 +72,7 @@ export async function repoCommand({ origin, args, rest, browser, help }, { stdou
     if (json) emit({ event: add ? 'repo-added' : 'repo-removed', console: origin, repo: body.repo, name: body.name, ...(steps.length && { nextSteps: steps }) });
     say(`${add ? 'Added' : 'Removed'} ${printable(body.repo)} (${printable(body.name)}).`);
     if (steps.length) {
-      say('Still to do before reviews count as reviews on GitHub:');
+      say('Still to do for this repo:');
       for (const m of steps) say(`  - ${m.step}`);
       say(`Check again with woodshed review status --repo ${printable(body.repo)} --console ${origin}.`);
     }

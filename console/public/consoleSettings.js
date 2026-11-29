@@ -370,7 +370,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     const linked = (text) => String(text).split(/(https:\/\/[^\s)]*[^\s).,;:])/).map((part, i) => (i % 2
       ? h('a', { href: part, target: '_blank', rel: 'noopener' }, `${part.replace(/^https:\/\//, '')} ↗`) : part));
     return h('div', { class: 'sub', role: 'status', style: 'grid-column: 1 / -1; margin: 0' },
-      h('strong', null, 'Still to do before reviews count as reviews on GitHub'),
+      h('strong', null, 'Still to do for this repo'),
       h('ul', null, repoForm.steps.map((m) => h('li', null, linked(m.step)))));
   }
 

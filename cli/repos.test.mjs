@@ -75,7 +75,7 @@ test('repo add says what is still missing, with the step and who takes it, and s
   const { code, out } = await c.run('add', 'acme/web');
   assert.equal(code, 0);
   assert.match(out, /Added acme\/web \(web\)\./);
-  assert.match(out, /Still to do before reviews count as reviews on GitHub:\n  - An owner of acme installs the reviewer App on acme\/web: https:\/\/github\.com\/apps\/r\/installations\/new\./);
+  assert.match(out, /Still to do for this repo:\n  - An owner of acme installs the reviewer App on acme\/web: https:\/\/github\.com\/apps\/r\/installations\/new\./);
   assert.match(out, /woodshed review status --repo acme\/web/);
   assert.deepEqual(JSON.parse((await c.run('add', 'acme/web', '--json')).out).nextSteps, steps);
 });
