@@ -167,7 +167,12 @@ function planReading({ minutesAgo, fiveHour, sevenDay }) {
 }
 const GB = 1024 ** 3;
 const sessions = [
-  session('aaaa1111', 26325, 'Speed up Claude sessions'),
+  // Refused by an MCP server's tool rules (mcpRelay.mjs), for the Details row.
+  session('aaaa1111', 26325, 'Speed up Claude sessions', { mcpToolCalls: { blocked: 2, wouldBlock: 1, recent: [
+    { at: now, server: 'tracker', tool: 'close_issue', outcome: 'would-block', rule: null, layer: 'default' },
+    { at: now, server: 'tracker', tool: 'delete_issue', outcome: 'blocked', rule: 'delete_*', layer: 'server' },
+    { at: now, server: 'tracker', tool: 'delete_comment', outcome: 'blocked', rule: 'delete_*', layer: 'server' },
+  ] } }),
   session('bbbb2222', 26326, 'A session with no pull request yet', { prUrl: null }),
   // A finished QA session: it opened no pull request, and tested the one it was started on.
   session('9a9a9a9a', 26334, 'QA: Make the GitHub App optional', { trigger: 'qa', prUrl: null, head: '688cc2e', stopReason: 'QA finished: Pass: 6 test cases passed', qa: { conclusion: 'success' } }),

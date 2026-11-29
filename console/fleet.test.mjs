@@ -5149,3 +5149,16 @@ test('the launcher is not told of a removed private session while its stop is st
   await ctx.fleet.tick();
   assert.deepEqual(told, [session.id], 'told once it has');
 });
+
+test('a refused tool call is kept on the session, newest first, with a count for what was refused and what log-only would have', async () => {
+  const { fleet } = setup();
+  await fleet.handleTrigger({ number: 43, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  fleet.noteToolCall(session, { server: 'linear', tool: 'delete_issue', rule: 'delete_*', layer: 'server', outcome: 'blocked' });
+  fleet.noteToolCall(session, { server: 'linear', tool: 'close_issue', rule: null, layer: 'default', outcome: 'would-block' });
+  assert.deepEqual([session.mcpToolCalls.blocked, session.mcpToolCalls.wouldBlock], [1, 1]);
+  assert.deepEqual(session.mcpToolCalls.recent.map((c) => c.tool), ['close_issue', 'delete_issue']);
+  for (let i = 0; i < 40; i += 1) fleet.noteToolCall(session, { server: 'linear', tool: `t${i}`, rule: null, layer: 'default', outcome: 'blocked' });
+  assert.equal(session.mcpToolCalls.recent.length, 30, 'the newest 30 are kept');
+  assert.equal(session.mcpToolCalls.blocked, 41, 'and the count goes on');
+});

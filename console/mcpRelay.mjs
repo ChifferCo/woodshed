@@ -15,6 +15,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 import { ENVIRONMENT_SERVER_NAME, isLinkLocal, mcpLookup, serverEligibility } from './mcpServers.mjs';
+import { decide, readRequest, refusalText } from './mcpToolRules.mjs';
 
 const PREFIX = '/mcp/';
 const LEGACY = '/prod-mcp';
@@ -26,6 +27,9 @@ const HEADER_CACHE_MS = 60_000;
 // What a call may carry on to the MCP server and what comes back: Streamable HTTP's own headers, never the session's
 // Authorization, a cookie or anything hop-by-hop.
 const REQUEST_HEADERS = ['accept', 'content-type', 'content-length', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', 'user-agent'];
+// A server with tool rules has each request read before it goes on: one bigger than this, or slower, is refused.
+const MAX_SCREENED_BYTES = 1024 * 1024;
+const SCREEN_TIMEOUT_MS = 30_000;
 const RESPONSE_DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'set-cookie', 'proxy-authenticate', 'www-authenticate']);
 
 function reply(res, code, body) {
@@ -56,10 +60,13 @@ function subjectOf(session) {
 /**
  * @param {{servers: ReturnType<typeof import('./mcpServers.mjs').createMcpServers>, issuer: {sign: Function},
  *          fleet: {taint: (session: object, opts: object) => Promise<object>, isLocked?: (session: object) => boolean},
- *          repoOf: (session: object) => string|null, now?: () => number}} opts
- *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws
+ *          repoOf: (session: object) => string|null, toolRules?: ReturnType<typeof import('./mcpToolRules.mjs').createToolRules>|null,
+ *          now?: () => number}} opts
+ *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws;
+ *   `fleet.noteToolCall` (optional) keeps what a rule refused on the session's record; `toolRules` says what each
+ *   server's tools may do, and a server it has none for is relayed as it always was
  */
-export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now }) {
+export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = null, now = Date.now }) {
   const tokens = new Map();
   const headers = new Map();
   // The first relayed call of each session to each server, logged once.
@@ -124,7 +131,114 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
     return {};
   }
 
-  function forward(req, res, session, server, suffix, added) {
+  const textResult = (text) => ({ isError: true, content: [{ type: 'text', text }] });
+
+  /**
+   * The relay's own answer to a request it refused for a tool rule: one the agent can read as a tool's result, or for a
+   * request that was no call, an HTTP error with the reason.
+   */
+  function answerRefused(res, read, refusals, others) {
+    if (!read || !read.ok) return reply(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `${others} The console relays only what it can read while this server's tools have rules.` } });
+    const byTool = new Map(refusals.map((r) => [r.id, r]));
+    const answers = read.messages.filter((m) => m.id !== undefined && m.method !== undefined).map((m) => {
+      const refusal = m.method === 'tools/call' ? byTool.get(m.id) : null;
+      if (refusal) return { jsonrpc: '2.0', id: m.id, result: textResult(refusal.text) };
+      if (m.method === 'tools/call') return { jsonrpc: '2.0', id: m.id, result: textResult('The console did not run this call: another call in the same request was refused by a tool rule, so none of them ran.') };
+      return { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'The console did not run this request: another call in the same request was refused by a tool rule.' } };
+    });
+    if (!answers.length) return reply(res, 403, { error: refusals[0]?.text ?? others });
+    return reply(res, 200, read.batch ? answers : answers[0]);
+  }
+
+  /** Reads a request body, within the limit and the time. @returns {Promise<Buffer|null>}  null when it was too big or slow or cut off */
+  function readBody(req) {
+    return new Promise((resolve) => {
+      const chunks = [];
+      let size = 0;
+      const timer = setTimeout(() => done(null), SCREEN_TIMEOUT_MS);
+      function done(value) {
+        clearTimeout(timer);
+        req.off('data', onData);
+        req.off('end', onEnd);
+        req.off('error', onError);
+        req.off('aborted', onError);
+        resolve(value);
+      }
+      const onData = (chunk) => {
+        size += chunk.length;
+        if (size > MAX_SCREENED_BYTES) {
+          req.resume();
+          return done(null);
+        }
+        chunks.push(chunk);
+      };
+      const onEnd = () => done(Buffer.concat(chunks));
+      const onError = () => done(null);
+      req.on('data', onData);
+      req.on('end', onEnd);
+      req.on('error', onError);
+      req.on('aborted', onError);
+    });
+  }
+
+  /**
+   * A server with tool rules: what the request asks is read before it goes on, and what is sent is what was read (parsed
+   * and written again, so no duplicate key or odd encoding can be one thing to the console and another to the server).
+   * @returns {Promise<{answered: true}|{answered: false, body?: Buffer}>}  answered when the relay replied itself
+   */
+  async function screen(req, res, session, server, suffix, rules) {
+    const repo = repoOf(session);
+    const enforcing = rules.mode !== 'log';
+    // A request it cannot read is refused when the rules are enforced. In log mode it goes on as it came (`raw` when it
+    // was read already), and is logged.
+    const stop = (code, error, why, raw = null) => {
+      console.warn('mcpRelay: the request cannot be read under tool rules', { sessionId: session.id, server: server.name, why, mode: rules.mode });
+      if (!enforcing) return { answered: false, ...(raw && { body: raw }) };
+      req.resume();
+      reply(res, code, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `${error} The console relays only what it can read while ${server.name}'s tools have rules.` } });
+      return { answered: true };
+    };
+    // Streamable HTTP has one endpoint, `url` itself. Another path (a legacy SSE transport's /messages, say) carries calls
+    // the console would not read.
+    if (suffix !== '' && suffix !== '/') {
+      return stop(403, `${server.name} has tool rules, and this path is not its MCP endpoint.`, 'path');
+    }
+    if (req.method === 'GET' || req.method === 'DELETE' || req.method === 'HEAD') {
+      // The server's own stream to the client, or the end of the MCP session: no tool is called by either.
+      req.resume();
+      return { answered: false };
+    }
+    if (req.method !== 'POST') return stop(405, `${req.method} is not a method the console relays to ${server.name}.`, 'method');
+    const encoding = String(req.headers['content-encoding'] ?? '').trim().toLowerCase();
+    if (encoding && encoding !== 'identity') return stop(415, 'The request is compressed.', 'content-encoding');
+    const raw = await readBody(req);
+    if (!raw) {
+      // Whatever was read is gone: even in log mode there is nothing left to send on.
+      req.resume();
+      console.warn('mcpRelay: the request cannot be read under tool rules', { sessionId: session.id, server: server.name, why: 'body not read', mode: rules.mode });
+      reply(res, 413, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `The request was too big, too slow or cut off. The console reads at most ${MAX_SCREENED_BYTES / 1024} KB of a request while ${server.name}'s tools have rules.` } });
+      return { answered: true };
+    }
+    const read = readRequest(raw);
+    if (!read.ok) return stop(400, `${read.why}.`, read.why, raw);
+    const refusals = [];
+    for (const call of read.calls) {
+      const verdict = decide(rules, repo, call.tool);
+      if (verdict.action === 'allow') continue;
+      const entry = { server: server.name, tool: call.tool, rule: verdict.rule, layer: verdict.layer };
+      refusals.push({ id: call.id, text: refusalText({ server: server.name, tool: call.tool, why: verdict.layer === 'default' ? 'default' : 'rule' }), entry });
+      fleet.noteToolCall?.(session, { ...entry, outcome: enforcing ? 'blocked' : 'would-block' });
+      console.warn(enforcing ? 'mcpRelay: tool refused by a rule' : 'mcpRelay: tool would be refused by a rule (log only)', { sessionId: session.id, owner: session.owner ?? null, repo, ...entry });
+    }
+    if (!enforcing) return { answered: false, body: raw };
+    if (refusals.length) {
+      answerRefused(res, read, refusals, 'A tool call was refused by a rule.');
+      return { answered: true };
+    }
+    return { answered: false, body: Buffer.from(JSON.stringify(read.batch ? read.messages : read.messages[0])) };
+  }
+
+  function forward(req, res, session, server, suffix, added, screened = null) {
     const target = new URL(server.url);
     const transport = target.protocol === 'http:' ? http : https;
     const url = new URL(req.url, 'http://console');
@@ -134,6 +248,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
     const search = query.size ? `?${query}` : '';
     const out = {};
     for (const name of REQUEST_HEADERS) if (req.headers[name] !== undefined) out[name] = req.headers[name];
+    if (screened) out['content-length'] = String(screened.length);
     Object.assign(out, added);
     out.host = target.host;
     if (isLinkLocal(target.hostname)) {
@@ -165,7 +280,8 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
       release();
       if (!res.writableFinished) call.destroy();
     });
-    req.pipe(call);
+    if (screened) call.end(screened);
+    else req.pipe(call);
   }
 
   /**
@@ -203,6 +319,14 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
           { message: 'mcpRelay: refused, the session was not locked down', fields: { sessionId: session.id, server: server.name, owner: session.owner, why } });
       }
     }
+    // A server with tool rules: the request is read, and refused if a rule says so, before anything is made for it.
+    const rules = toolRules?.get(server.name) ?? null;
+    let screened = null;
+    if (rules) {
+      const out = await screen(req, res, session, server, path.suffix, rules);
+      if (out.answered) return undefined;
+      screened = out.body ?? null;
+    }
     let added;
     try {
       added = await authOf(session, server);
@@ -228,7 +352,11 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
       return refuse(409, `${server.name} changed while this call was made: try it again`,
         { message: 'mcpRelay: refused, the server changed during the call', fields: { sessionId: session.id, server: server.name } });
     }
-    return forward(req, res, session, server, path.suffix, added);
+    if (JSON.stringify(toolRules?.get(server.name) ?? null) !== JSON.stringify(rules)) {
+      return refuse(409, `${server.name}'s tool rules changed while this call was made: try it again`,
+        { message: 'mcpRelay: refused, the tool rules changed during the call', fields: { sessionId: session.id, server: server.name } });
+    }
+    return forward(req, res, session, server, path.suffix, added, screened);
   }
 
   return { isProxyPath: isMcpPath, handle, cut };

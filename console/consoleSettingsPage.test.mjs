@@ -779,3 +779,34 @@ test('a link that names a row opens it: the repos open on Add a repo, and the ol
   assert.ok(isOpen(none.app, 'repos-add'), 'with no repo yet, Add a repo is open');
   assert.match(textOf(byId(none.app, 'repos-none')), /^No repo yetSo no session can start\. The first one added becomes the default\.$/);
 });
+
+test('MCP servers: a server\'s tool rules are typed as lines, saved apart from the server, and cleared', async () => {
+  const withRules = { ...MCP_ANSWER, toolRules: true, servers: [{ ...MCP_ANSWER.servers[0], toolRules: null }] };
+  const { app, posted } = await loadPage(withRules);
+  assert.match(textOf(byId(app, 'mcp-server-shop')), /With any rule, a tool no line names is blocked, a tool the server adds later too/);
+  byId(app, 'mcp-server-shop__rules-text').listeners.input({ target: { value: 'get_* allow\ndelete_issue block # never\nacme/api close_issue allow\nacme/api default block\ndefault allow' } });
+  byId(app, 'mcp-server-shop__rules-mode').listeners.change({ target: { value: 'log' } });
+  const saved = { mode: 'log', default: 'allow', tools: { 'get_*': 'allow', delete_issue: 'block' }, repos: { 'acme/api': { default: 'block', tools: { close_issue: 'allow' } } } };
+  posted.reply = () => ({ ...withRules, servers: [{ ...withRules.servers[0], toolRules: saved, toolRulesBy: 'mia-dev' }] });
+  buttonIn(byId(app, 'mcp-server-shop'), 'Save rules').listeners.click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: '/api/console-settings/mcp-servers/tool-rules', body: { name: 'shop', rules: saved } });
+  assert.match(textOf(byId(app, 'mcp-server-shop')), /Log only: nothing is refused yet/);
+  assert.match(textOf(byId(app, 'mcp-server-shop-head')), /tool rules \(log only\)/);
+  posted.reply = () => withRules;
+  buttonIn(byId(app, 'mcp-server-shop'), 'Clear rules').listeners.click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: '/api/console-settings/mcp-servers/tool-rules', body: { name: 'shop', rules: null } });
+  assert.match(textOf(byId(app, 'mcp-server-shop')), /every tool of this server is allowed, as before/);
+});
+
+test('MCP servers: a rule line that is not a rule is said, and nothing is sent', async () => {
+  const withRules = { ...MCP_ANSWER, toolRules: true, servers: [{ ...MCP_ANSWER.servers[0], toolRules: null }] };
+  const { app, posted } = await loadPage(withRules);
+  const before = posted.length;
+  byId(app, 'mcp-server-shop__rules-text').listeners.input({ target: { value: 'get_issue allow\njust-one-word' } });
+  buttonIn(byId(app, 'mcp-server-shop'), 'Save rules').listeners.click();
+  await tick();
+  assert.equal(posted.length, before);
+  assert.match(textOf(byId(app, 'mcp-server-shop')), /Line 2: write "tool allow"/);
+});
