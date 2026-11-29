@@ -185,6 +185,11 @@
 //   POST /api/console-settings/mcp-servers/remove  {"name": "<server>"}
 //   POST /api/console-settings/mcp-servers/header  {"name": "<server>", "value": "..."|""}   the header the console adds
 //                                to a server whose auth is header, kept in the secret store and never shown again
+//   POST /api/console-settings/mcp-servers/tool-rules  {"name": "<server>", "rules": {"mode": "enforce"|"log", "default":
+//                                "allow"|"block", "tools": {"<tool>"|"<prefix>*": "allow"|"block"}, "repos": {"<owner/name>":
+//                                {"default"?, "tools"}}}|null}   what a session's agent may do on a server, tool by tool
+//                                (mcpToolRules.mjs), enforced in the relay; null clears them. The servers' list carries each
+//                                server's `toolRules`, `toolRulesBy` and `toolRulesAt`
 //   POST /api/console-settings/mcp-servers/test  {"server": {...as above}, "value"?: "..."} or {"name": "<server>"}
 //                                calls the server as the relay would, with the same auth (mcpTest.mjs): initialize, then
 //                                tools/list. `value` is a header value to use instead of the saved one. Answers
@@ -419,7 +424,8 @@ const SLACK_SETUP_WRITE_RE = /^\/api\/console-settings\/slack(?:\/(check|recheck
 const PROJECT_TRIGGERS_PATH = `${PROJECTS_PATH}/triggers`;
 const MCP_SERVERS_PATH = '/api/console-settings/mcp-servers';
 const MCP_SERVERS_TEST_PATH = `${MCP_SERVERS_PATH}/test`;
-const MCP_SERVERS_WRITES = new Set([MCP_SERVERS_PATH, `${MCP_SERVERS_PATH}/remove`, `${MCP_SERVERS_PATH}/header`, MCP_SERVERS_TEST_PATH]);
+const MCP_TOOL_RULES_PATH = `${MCP_SERVERS_PATH}/tool-rules`;
+const MCP_SERVERS_WRITES = new Set([MCP_SERVERS_PATH, MCP_TOOL_RULES_PATH, `${MCP_SERVERS_PATH}/remove`, `${MCP_SERVERS_PATH}/header`, MCP_SERVERS_TEST_PATH]);
 const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 // The tab a session opens on when none was picked for it, on a desktop and on a phone (viewPrefs.mjs).
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
@@ -965,7 +971,7 @@ export function createHandler({
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, grokLogin = null, appPorts = null,
-  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null, mcpToolRules = null,
   cli = null, reviewReadiness = null, analytics = null,
 }) {
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
@@ -2996,14 +3002,35 @@ export function createHandler({
     }
     try {
       if (pathname === MCP_SERVERS_PATH) await mcpServers.save({ server: body.server, by });
-      else if (pathname === `${MCP_SERVERS_PATH}/remove`) await mcpServers.remove({ name: body.name, by });
+      else if (pathname === MCP_TOOL_RULES_PATH) mcpToolRulesSet(body, by);
+      else if (pathname === `${MCP_SERVERS_PATH}/remove`) {
+        await mcpServers.remove({ name: body.name, by });
+        mcpToolRules?.forget(String(body.name ?? '').trim().toLowerCase(), by);
+      }
       else await mcpServers.setHeader({ name: body.name, value: body.value, by });
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       console.error('console: MCP server change failed', { pathname, message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 502, { error: 'The change failed; the console log says why' });
     }
-    return reply(res, 200, mcpServers.view());
+    return reply(res, 200, mcpServersView());
+  }
+
+  // The servers' view with each one's tool rules (mcpToolRules.mjs), who set them and when.
+  function mcpServersView() {
+    const view = mcpServers.view();
+    if (!mcpToolRules) return view;
+    const kept = mcpToolRules.all();
+    return { ...view, toolRules: true, servers: view.servers.map((s) => ({ ...s, toolRules: kept[s.name]?.rules ?? null, toolRulesBy: kept[s.name]?.updatedBy ?? null, toolRulesAt: kept[s.name]?.updatedAt ?? null })) };
+  }
+
+  function mcpToolRulesSet(body, by) {
+    if (!mcpToolRules) throw Object.assign(new Error('this console keeps no tool rules'), { shown: true, status: 404 });
+    const name = String(body.name ?? '').trim().toLowerCase();
+    const server = mcpServers.get(name);
+    if (!server) throw Object.assign(new Error(`there is no MCP server called ${name}`), { shown: true, status: 404 });
+    if (server.source === 'environment') throw Object.assign(new Error(`${name} is set by the installation's environment, and its tools have no rules here`), { shown: true, status: 409 });
+    mcpToolRules.set({ name, rules: body.rules ?? null, by });
   }
 
   async function woodshedUpdateReply(res, status = 200) {
@@ -3371,7 +3398,7 @@ export function createHandler({
     if (pathname === REVIEWER_SETUP_PATH) return reviewerApp ? reply(res, 200, await reviewerApp.view()) : reply(res, 404, { error: 'this console cannot make a reviewer App' });
     if (pathname === '/api/setup/github') return githubSetup ? reply(res, 200, await githubSetup.view()) : reply(res, 404, { error: 'this console has no secret store, so it cannot keep a GitHub App' });
     if (pathname === '/api/console-settings') return consoleSettingsReply(res);
-    if (pathname === MCP_SERVERS_PATH) return mcpServers ? reply(res, 200, mcpServers.view()) : reply(res, 404, { error: 'this console hands its sessions no MCP servers' });
+    if (pathname === MCP_SERVERS_PATH) return mcpServers ? reply(res, 200, mcpServersView()) : reply(res, 404, { error: 'this console hands its sessions no MCP servers' });
     if (pathname === UPDATES_PATH) return woodshedUpdateReply(res);
     if (pathname === SLACK_SETUP_PATH) return slackSetupReply(res);
     if (pathname === `${SLACK_SETUP_PATH}/channels`) return slackChannelsReply(res, { query: url.searchParams.get('q') });

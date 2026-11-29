@@ -1198,6 +1198,41 @@ server added`, `server changed` (with `productionWas` when its kind changed), `s
 `why`, `mcpRelay: auth not added` (a header with no value yet), `mcpRelay: the MCP server refused what the console
 added` (a 401 or 403 from it) and `mcpRelay: MCP server not reached`.
 
+**Tool rules** (`mcpToolRules.mjs`, enforced in `mcpRelay.mjs`, outside the session): an admin limits what a session's
+agent may do on a server, not only whether it reaches it. Each server's row on the card has a **Tool rules** box, one
+line per rule (`get_* allow`, `delete_issue block`, `acme/api close_issue allow` for one repo, `default allow`), saved
+apart from the server with **Save rules**, or `POST /api/console-settings/mcp-servers/tool-rules`
+(`{name, rules: {mode, default, tools, repos}|null}`). A rule is `allow` or `block`; a name ending in `*` is a prefix,
+names match without case, an exact name beats a prefix and the strictest prefix wins. A repo's rules are read before the
+server's. They are kept in `state.json` as `mcpToolRules`, whatever keeps the server list, go with their server when it
+is removed, and cannot be set on the environment's `woodshed-prod`. A server with no rules is relayed exactly as before.
+
+- **A tool no rule names**, a tool the server adds after the rules were set included, is **blocked** whenever a server
+  has any rule: the safer choice. A `default allow` line says otherwise (`default` for the server, `owner/name default`
+  for a repo).
+- **Mode** `enforce` (the default) refuses what a rule blocks. `log` only records what it would have refused, and every
+  call goes on as it came, so an admin can try rules on real calls first.
+- **The relay reads each request** of a server that has rules, and sends on what it read, parsed and written again, so
+  a duplicate key or an odd encoding cannot be one tool to the console and another to the server. A `tools/call` in a
+  batch, or sent as a notification, is held to the same rules, and one blocked call refuses the whole batch. Passed
+  as they are: `initialize`, `ping`, `tools/list`, `notifications/*`, resources and prompts reads, `completion/complete`,
+  `logging/setLevel`, the server's own stream (GET) and the end of the session (DELETE), and a client's answers to
+  the server. **Refused** (in `enforce`): a method it does not know, a body that is not JSON-RPC, compressed, over
+  1 MB or too slow, a call naming no tool, a method other than GET, POST and DELETE, and any path but the server's
+  one endpoint. In `log` mode those go on, except a body over 1 MB, which is refused either way.
+- **The agent is told**: a blocked call is answered as the tool's own result, with an error saying the console did not
+  run it, whether a rule or the default did, and that it is a rule of the console and not to be worked round. A refused
+  request that was no call answers 400 with the reason.
+- **The session shows it**: its Details tab's **Tool rules** row lists the newest calls refused or, in log mode, that
+  would have been (`mcpToolCalls` on the record: the counts and the last 30). The console logs `mcpRelay: tool refused
+  by a rule` (or `would be refused by a rule (log only)`) with the session, repo, tool, the rule and its layer, `mcpRelay:
+  the request cannot be read under tool rules` with why, and `mcpToolRules: rules set`, `changed`, `cleared` or `removed
+  with their server`, with who and each rule that changed.
+- **A production server's** taint and lockdown come first and are unchanged: its rules are read after them, so a call
+  refused by a rule still taints the session, as any first call does.
+- **Not here**: which servers a session gets at all (`serverEligibility`), and what a repo's pushes may do. The rules
+  look at a call's tool name, not its arguments.
+
 A signed token is RS256 from the console as an OpenID Connect issuer (`oidcIssuer.mjs`: the key in the
 `oidc-signing-key` secret or `oidc-signing-key.pem` in the state folder, made the first time one is signed), with
 `iss` the console's address (`WOODSHED_OIDC_ISSUER`), `aud` the server's audience, `sub` `private:<login>` for a My

@@ -508,6 +508,87 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     };
   }
 
+  // Tool rules (mcpToolRules.mjs): one line each, `<tool> allow|block` for the server, `<owner/name> <tool> allow|block` for a
+  // repo's, a tool ending in * a prefix, and `default` for a tool no line names. Saved apart from the server.
+  function rulesToText(rules) {
+    if (!rules) return '';
+    const lines = [];
+    if (rules.default) lines.push(`default ${rules.default}`);
+    for (const [tool, action] of Object.entries(rules.tools)) lines.push(`${tool} ${action}`);
+    for (const [repo, r] of Object.entries(rules.repos)) {
+      if (r.default) lines.push(`${repo} default ${r.default}`);
+      for (const [tool, action] of Object.entries(r.tools)) lines.push(`${repo} ${tool} ${action}`);
+    }
+    return lines.join('\n');
+  }
+
+  function textToRules(text, mode) {
+    const rules = { mode, tools: {}, repos: {} };
+    for (const [i, raw] of text.split('\n').entries()) {
+      const line = raw.replace(/#.*/, '').trim();
+      if (!line) continue;
+      const parts = line.split(/\s+/);
+      const action = parts.pop();
+      if (parts.length < 1 || parts.length > 2 || (parts.length === 2 && !parts[0].includes('/'))) throw new Error(`Line ${i + 1}: write "tool allow", or "owner/name tool block"`);
+      const [where, tool] = parts.length === 2 ? [parts[0].toLowerCase(), parts[1]] : [null, parts[0]];
+      if (where) {
+        const repo = (rules.repos[where] ??= { tools: {} });
+        if (tool === 'default') repo.default = action;
+        else repo.tools[tool] = action;
+      } else if (tool === 'default') rules.default = action;
+      else rules.tools[tool] = action;
+    }
+    return rules;
+  }
+
+  const ruleForms = new Map();
+  function ruleFormFor(s) {
+    if (!ruleForms.has(s.name)) ruleForms.set(s.name, { text: rulesToText(s.toolRules), mode: s.toolRules?.mode ?? 'enforce', busy: false, error: null, notice: null });
+    return ruleForms.get(s.name);
+  }
+
+  async function saveRules(s, clear = false) {
+    const r = ruleFormFor(s);
+    if (r.busy) return;
+    r.busy = true;
+    r.error = null;
+    r.notice = null;
+    render();
+    try {
+      const rules = clear ? null : textToRules(r.text, r.mode);
+      const empty = rules && !rules.default && !Object.keys(rules.tools).length && !Object.keys(rules.repos).length;
+      mcp = await W.postJson('/api/console-settings/mcp-servers/tool-rules', { name: s.name, rules: empty ? null : rules });
+      const saved = mcp.servers.find((x) => x.name === s.name);
+      ruleForms.set(s.name, { text: rulesToText(saved?.toolRules), mode: saved?.toolRules?.mode ?? 'enforce', busy: false, error: null, notice: saved?.toolRules ? (saved.toolRules.mode === 'log' ? 'Saved. Log only: nothing is refused yet, each call a rule would refuse shows on its session.' : 'Saved. Calls from now on are held to these rules.') : 'No rules: every tool of this server is allowed, as before.' });
+    } catch (err) {
+      r.error = err;
+      r.busy = false;
+    }
+    render();
+  }
+
+  function toolRulesBody(s) {
+    const r = ruleFormFor(s);
+    const idOf = (part) => `${mcpRowId(s.name)}__rules-${part}`;
+    return h('div', { class: 'set-rows' },
+      h('div', { class: 'set-row' },
+        h('div', null, h('label', { class: 'set-name', for: idOf('text') }, 'Tool rules'),
+          h('div', { class: 'set-help' }, 'One per line: "get_* allow", "delete_issue block", "owner/name close_issue allow" for one repo. A name ending in * is a prefix. With any rule, a tool no line names is blocked, a tool the server adds later too, unless a "default allow" line says otherwise. Empty: no rules, every tool allowed.')),
+        h('div', { class: 'set-value' }, h('textarea', {
+          id: idOf('text'), class: 'field is-text', rows: 8, spellcheck: 'false', autocomplete: 'off',
+          oninput: (e) => { r.text = e.target.value; },
+        }, r.text))),
+      h('div', { class: 'set-row' },
+        h('div', null, h('label', { class: 'set-name', for: idOf('mode') }, 'Mode'), h('div', { class: 'set-help' }, 'Log only lets the calls through and records what the rules would have refused, to try them first.')),
+        h('div', { class: 'set-value' }, h('select', { id: idOf('mode'), class: 'field is-text', onchange: (e) => { r.mode = e.target.value; } },
+          [['enforce', 'Enforce'], ['log', 'Log only']].map(([value, text]) => h('option', { value, selected: value === r.mode ? true : null }, text))))),
+      r.error && h('p', { class: 'form-error', role: 'alert', style: 'margin: 0' }, W.errorParts(r.error)),
+      h('div', { class: 'card-foot' },
+        h('button', { type: 'button', class: 'btn btn-open', disabled: r.busy, onclick: () => saveRules(s) }, r.busy ? 'Saving…' : 'Save rules'),
+        s.toolRules && h('button', { type: 'button', class: 'btn btn-quiet', disabled: r.busy, onclick: () => { r.text = ''; saveRules(s, true); } }, 'Clear rules'),
+        h('span', { class: 'sub', role: 'status' }, r.notice || (s.toolRules ? `Set by @${s.toolRulesBy || 'unknown'}.` : 'None set.'))));
+  }
+
   // The form of a saved server's row, or of Add a server with none.
   function mcpFormFor(s) {
     const key = s?.name ?? '';
@@ -528,15 +609,16 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       (() => { try { return new URL(s.url).host; } catch { return s.url; } })(),
       whoText(s),
       `repos: ${listText(s.repos, 'all')}`,
+      s.toolRules ? `tool rules${s.toolRules.mode === 'log' ? ' (log only)' : ''}` : null,
       s.auth === 'header' ? `${headerName(s.header)} header${s.headerSet ? '' : ', no value yet'}` : s.auth === 'oidc' ? `signed token for ${s.audience}` : 'nothing added',
       fixed ? 'set in the installation\'s configuration' : s.source === 'host' ? 'kept by the program that runs this console' : `by @${s.updatedBy || 'unknown'}`,
-    ].join(' · ');
+    ].filter(Boolean).join(' · ');
     const pill = s.production ? h('span', { class: 'otag is-production', title: 'Its first call locks the session down for good' }, 'Production')
       : s.auth === 'header' && !s.headerSet ? h('span', { class: 'pill is-warn' }, 'No value yet')
         : h('span', { class: 'pill' }, 'Ordinary');
     if (fixed) return line([s.name, ' ', pill], [meta, testNote(s)], testButton(s), { id });
     return row({ id, title: s.name, value: meta, pill, opens: true, onOpen: () => { mcpForms.set(s.name, formOf(s)); } },
-      open.has(id) && mcpFormBody(mcpFormFor(s), s));
+      open.has(id) && [mcpFormBody(mcpFormFor(s), s), mcp.toolRules && toolRulesBody(s)]);
   }
 
   // `run` returns {form, text}: what to say, on the form there is once it is done (a save starts the form again).

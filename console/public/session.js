@@ -2142,6 +2142,13 @@
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
+      // What the console's tool rules refused on its MCP servers, or in log-only mode would have (mcpRelay.mjs).
+      s.mcpToolCalls?.recent?.length > 0 && row('Tool rules', h('div', null,
+        `${s.mcpToolCalls.blocked ? `${s.mcpToolCalls.blocked} call${s.mcpToolCalls.blocked === 1 ? '' : 's'} blocked` : ''}${s.mcpToolCalls.blocked && s.mcpToolCalls.wouldBlock ? ', ' : ''}${s.mcpToolCalls.wouldBlock ? `${s.mcpToolCalls.wouldBlock} would have been (log only)` : ''}`,
+        h('ul', { class: 'msg-lines' }, s.mcpToolCalls.recent.slice(0, 10).map((c) => h('li', null,
+          h('span', { class: 'msg-dir' }, c.outcome === 'blocked' ? 'Blocked ' : 'Would block '),
+          `${c.server}: ${c.tool}`,
+          h('span', { class: 'msg-at' }, ` · ${c.rule ? `rule ${c.rule}` : 'no rule names it'} · ${W.ago(c.at)}`)))))),
       // Each a link: the session it came from, and those it started, which are the same person's own.
       ...W.startedLinks(s, data.sessions).map(([term, list]) => row(term, list.flatMap((x, i) => [
         i ? ', ' : null, x.id ? h('a', { href: sessionHref(x) }, x.title) : x.title,

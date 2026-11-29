@@ -178,6 +178,13 @@ URL on top of each env file's Repo settings values
   console: its issuer, audience (the card's, `woodshed-prod-mcp` for woodshed-prod-mcp) and JWKS URL
   (`<console>/.well-known/jwks.json`, shown on the card) must match, and that URL must answer from where it runs. Who
   changed a server: `mcpServers: server added`, `server changed`, `server removed`, `header saved` or `header cleared`.
+- **A session's agent is told the console did not run a tool, or a request to an MCP server is refused as unreadable.**
+  That server has tool rules (console/README.md, "MCP servers", "Tool rules"). The session's Details tab lists what was
+  refused, and the console logs `mcpRelay: tool refused by a rule` with the `tool`, `rule` and `layer` (`default` is a
+  tool no rule names, which a server with rules blocks unless its rules say `default allow`), `mcpRelay: the request
+  cannot be read under tool rules` with `why`, and `mcpToolRules: rules set` or `changed` with who. Set the server's mode
+  to Log only to see what rules would refuse without refusing it. `mcpRelay: refused, the tool rules changed during the
+  call` is a rule saved while the call was made: try again.
 - **A production server refuses, or Console settings will not add one.** The card says why the console cannot lock a
   session down (no session API, no egress proxy address, or on AWS no guarded network: Terraform's `prod_mcp`), and
   the console logs `mcpServers: production access is off, this console cannot lock a session down` at start for the

@@ -401,6 +401,22 @@ export function createFleet({
     update(session, { conversationSavedAt: savedAt });
   }
 
+  // What the console's tool rules refused, or in log-only mode would have, on a session's calls to an MCP server
+  // (mcpRelay.mjs): the count and the newest few, which the session's page shows. Kept with the record, so a stopped
+  // session still says what it was refused.
+  const MAX_TOOL_CALLS = 30;
+  function noteToolCall(session, { server, tool, rule, layer, outcome }) {
+    const held = session.mcpToolCalls ?? { blocked: 0, wouldBlock: 0, recent: [] };
+    const entry = { at: nowIso(), server, tool, outcome, rule: rule ?? null, layer };
+    update(session, {
+      mcpToolCalls: {
+        blocked: held.blocked + (outcome === 'blocked' ? 1 : 0),
+        wouldBlock: held.wouldBlock + (outcome === 'would-block' ? 1 : 0),
+        recent: [entry, ...held.recent].slice(0, MAX_TOOL_CALLS),
+      },
+    });
+  }
+
   /** Forget my Claude home and Remove My Woodshed delete every one of the owner's session homes, conversations too. */
   function forgetConversations(owner) {
     const theirs = state.sessions.filter((s) => s.owner === owner && s.conversationSavedAt);
@@ -3584,7 +3600,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, noteToolCall, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
