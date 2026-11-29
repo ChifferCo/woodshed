@@ -33,6 +33,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   const saving = new Set();
   // What the last Remove on a repo's row said, by project name, until the page is drawn again.
   const rowNotes = new Map();
+  // What each repo still needs on the console's side (the readiness check `woodshed review status` reads), by project
+  // name: an array of steps once read, absent while unknown or when the console cannot say.
+  const repoSetup = new Map();
 
   // These saves have no typed confirm: each is undone by changing it back, and is logged with who made it. The typed
   // confirm (W.confirmChange) is kept for what cannot be undone: a held session's data, secrets, a restore.
@@ -217,14 +220,16 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     const href = `/console-settings/repos/${encodeURIComponent(p.name)}`;
     const id = `repo-${p.name}`;
     const note = rowNotes.get(p.name);
+    const todo = repoSetup.get(p.name) ?? [];
     return row({
       id,
       title: [data.palette && p.color && h('span', { class: `proj-dot proj-${p.color}`, 'aria-hidden': 'true' }), p.repo, ' ', h('span', { class: 'rref' }, p.name)],
-      value: [how, live, prs].filter(Boolean).join(' · '),
+      value: [how, live, prs, todo.length ? `${todo.length} ${todo.length === 1 ? 'step' : 'steps'} to do` : null].filter(Boolean).join(' · '),
       // Whether sessions can start on it (databaseGate.mjs): a word, never a colour alone.
       pill: p.blocker ? h('span', { class: 'pill is-warn' }, 'Needs setup') : p.blocker === null ? h('span', { class: 'pill is-ok' }, 'Ready') : null,
     },
       p.blocker && W.blockerCard(p.blocker, { head: false, admin: true }),
+      todo.length > 0 && stepsList(todo, 'Still to do for this repo'),
       h('div', { class: 'set-rows' },
         p.default && h('div', { class: 'set-row' }, h('div', null,
           h('div', { class: 'set-name' }, 'Default project'),
@@ -301,6 +306,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       const out = await W.postJson('/api/console-settings/projects', { repo, name });
       data = { ...data, ...out };
       repoForm.steps = Array.isArray(out.nextSteps) ? out.nextSteps : [];
+      loadRepoSetup();
       repoForm.repo = '';
       repoForm.name = '';
       repoForm.typing = false;
@@ -366,15 +372,32 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // Where the App is given more repos: each account's installation settings, or the App's install page for another
   // account. A repo granted there shows here once the list is read again, on List again or when the tab comes back.
   // Shown with the typed field too: a repo typed in that the App cannot reach is given to it there.
-  // What the repo just added still needs (the readiness check's missing steps): each says what to do, where and who.
-  // A link in a step opens on GitHub or this console only.
-  function repoNextSteps() {
-    if (!repoForm.steps?.length) return null;
+  // The readiness check's missing steps: each says what to do, where and who. A link in a step opens on GitHub or this
+  // console only (https).
+  function stepsList(steps, heading) {
     const linked = (text) => String(text).split(/(https:\/\/[^\s)]*[^\s).,;:])/).map((part, i) => (i % 2
       ? h('a', { href: part, target: '_blank', rel: 'noopener' }, `${part.replace(/^https:\/\//, '')} ↗`) : part));
-    return h('div', { class: 'sub', role: 'status', style: 'grid-column: 1 / -1; margin: 0' },
-      h('strong', null, 'Still to do for this repo'),
-      h('ul', null, repoForm.steps.map((m) => h('li', null, linked(m.step)))));
+    return h('div', { class: 'sub', role: 'status', style: 'grid-column: 1 / -1; margin: 0; padding: 12px 24px' },
+      h('strong', null, heading),
+      h('ul', null, steps.map((m) => h('li', null, linked(m.step)))));
+  }
+
+  function repoNextSteps() {
+    return repoForm.steps?.length ? stepsList(repoForm.steps, 'Still to do for this repo') : null;
+  }
+
+  // Each repo's steps, read one by one so a slow GitHub answer for one holds back no other; a repo the console cannot
+  // say anything of keeps none.
+  async function loadRepoSetup() {
+    await Promise.all((data?.projects ?? []).map(async (p) => {
+      try {
+        const got = await W.getJson(`/api/review-readiness?repo=${encodeURIComponent(p.repo)}`);
+        repoSetup.set(p.name, (Array.isArray(got?.missing) ? got.missing : []).filter((m) => m.key !== 'repo' && typeof m.step === 'string'));
+      } catch {
+        repoSetup.delete(p.name);
+      }
+    }));
+    if (data) render();
   }
 
   function repoAccessNote() {
@@ -1405,7 +1428,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     await loadMcp();
     render();
     showAsked();
-    if (data?.projects) await loadRepoChoices();
+    if (data?.projects) { await loadRepoChoices(); loadRepoSetup(); }
     await loadSlack();
     render();
     showAsked();
