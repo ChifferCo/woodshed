@@ -174,6 +174,7 @@ test('Pi\'s sign-in is its auth.json: keys and logins, never a key that runs a c
   const file = { anthropic: { type: 'api_key', key: 'sk-ant-xxxxxxxxxxxx' }, 'openai-codex': { type: 'oauth', access: 'a', refresh: 'r', expires: 1 } };
   assert.equal(agents.checkSignIn('pi', JSON.stringify(file, null, 2)), JSON.stringify(file));
   assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"type": "api_key", "key": "!cat /etc/passwd"}}'), /not a Pi auth.json/);
+  assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"type": "api_key", "key": "  !cat /etc/passwd"}}'), /not a Pi auth.json/, 'a space before the ! is no way round it');
   assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"key": "x"}}'), /not a Pi auth.json/);
   assert.throws(() => agents.checkSignIn('pi', '{"anthropic": {"type": "oauth", "access": "a"}}'), /not a Pi auth.json/);
   assert.throws(() => agents.checkSignIn('pi', 'sk-ant-nope'), /paste the contents of ~\/.pi\/agent\/auth.json/);

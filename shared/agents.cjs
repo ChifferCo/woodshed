@@ -341,7 +341,7 @@
       // A map of provider to an API key or a login. A key that starts with `!` is a command Pi would run to get it: never one
       // pasted from the page, which would be code in the session with every other provider's key beside it.
       const ok = (e) => e && typeof e === 'object' && (
-        (e.type === 'api_key' && typeof e.key === 'string' && e.key && !e.key.startsWith('!'))
+        (e.type === 'api_key' && typeof e.key === 'string' && e.key.trim() && !e.key.trim().startsWith('!'))
         || (e.type === 'oauth' && typeof e.access === 'string' && typeof e.refresh === 'string'));
       if (!entries.every(ok)) {
         throw fail('that is not a Pi auth.json (a key that runs a command with ! is not taken): sign in with /login in pi, then paste ~/.pi/agent/auth.json');
