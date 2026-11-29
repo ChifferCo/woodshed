@@ -474,6 +474,11 @@ ${DARK_PALETTE}
     .tabbar [data-tip]:hover::after, .tabbar [data-tip]:focus-visible::after {
       left: auto; right: 0;
     }
+    /* The pull request switch is the first row of the page, so a tip opening
+       upward is cut off by the frame's top edge: open it downward. */
+    .reviewswitch [data-tip]:hover::after, .reviewswitch [data-tip]:focus-visible::after {
+      bottom: auto; top: calc(100% + 6px);
+    }
     /* On a phone a tap leaves :hover stuck on, so the tip glues itself over
        the bar until something else is tapped. The launcher suppresses them at
        the same width for the same reason. */
