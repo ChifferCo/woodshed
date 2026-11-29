@@ -265,7 +265,8 @@ A session's network can be locked down by choice, without production data. Two l
   be moved, so it has no Lock down.
 - **Enforcement** stays outside the container, as for a taint: the launcher moves the session to a network of its own with
   no route out (local: `providers/local/README.md`), and the console's proxies and relay refuse a locked session what it
-  may not have. Nothing inside the container can undo it.
+  may not have. Nothing inside the container can undo it: a locked session's start token (`woodshed-session`) is refused
+  too, so it cannot hand a prompt or a message to a session of its person's that has the open network.
 
 ## Production access
 
