@@ -1202,7 +1202,7 @@ added` (a 401 or 403 from it) and `mcpRelay: MCP server not reached`.
 agent may do on a server, not only whether it reaches it. Each server's row on the card has a **Tool rules** box, one
 line per rule (`get_* allow`, `delete_issue block`, `acme/api close_issue allow` for one repo, `default allow`), saved
 apart from the server with **Save rules**, or `POST /api/console-settings/mcp-servers/tool-rules`
-(`{name, rules: {mode, default, tools, repos}|null}`). A rule is `allow` or `block`; a name ending in `*` is a prefix,
+(`{name, rules: {mode, default, tools, repos}|null}`). A rule is `allow`, `ask` or `block`; a name ending in `*` is a prefix,
 names match without case, an exact name beats a prefix and the strictest prefix wins. A repo's rules are read before the
 server's. They are kept in `state.json` as `mcpToolRules`, whatever keeps the server list, go with their server when it
 is removed, and cannot be set on the environment's `woodshed-prod`. A server with no rules is relayed exactly as before.
@@ -1228,6 +1228,21 @@ is removed, and cannot be set on the environment's `woodshed-prod`. A server wit
   by a rule` (or `would be refused by a rule (log only)`) with the session, repo, tool, the rule and its layer, `mcpRelay:
   the request cannot be read under tool rules` with why, and `mcpToolRules: rules set`, `changed`, `cleared` or `removed
   with their server`, with who and each rule that changed.
+- **Ask a person** (`mcpApprovals.mjs`): a tool set to `ask` is held in the relay, its HTTP request open, until an admin, the
+  session's owner, or for a shared session its assignee or whoever started it, presses **Approve** or **Deny** on the
+  session's Details tab (`POST /api/sessions/<id>/tool-approval`, `{call, decision}`; the row shows the call's arguments,
+  cut to 600 characters, and when it is refused). An approval is for that one call. Nobody deciding within `askMinutes`
+  (an `askMinutes 5` line, 1 to 60, 10 by default) refuses it, as does a denial, the agent hanging up (its client's own
+  timeout can end the wait sooner), and the session's lockdown starting; the agent is told which. A request with a
+  blocked call asks nobody about the others and runs none; one with only asks waits for every one. **Unattended
+  sessions**: a call is never held for a session that is not running (it is refused at once, saying nobody could be
+  asked), at most 5 wait at once for a session, and a call held when the console stopped is marked `Given up` on restart.
+  Where the console has Slack and the person is linked on People, they get a direct message naming the tool and linking the
+  session (`pings: person asked to approve a tool call`); the decision is made on the page, there are no buttons in
+  Slack (that needs a Slack Interactivity URL and a Lambda route, which this console does not have). In log-only mode an
+  `ask` only records `would-ask` and the call goes on. For sessions nobody watches, set the tool to `block` for that
+  repo rather than `ask`. The console logs `mcpRelay: tool held for a person`, `held tool settled` with the outcome and
+  who, and `console: tool call decided`.
 - **A production server's** taint and lockdown come first and are unchanged: its rules are read after them, so a call
   refused by a rule still taints the session, as any first call does.
 - **Not here**: which servers a session gets at all (`serverEligibility`), and what a repo's pushes may do. The rules

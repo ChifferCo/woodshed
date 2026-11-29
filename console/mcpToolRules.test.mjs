@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createOidcIssuer } from './oidcIssuer.mjs';
 import { createMcpRelay } from './mcpRelay.mjs';
 import { checkServer, createMcpServers, mcpSettings } from './mcpServers.mjs';
+import { createToolApprovals, mayDecide } from './mcpApprovals.mjs';
 import { checkToolRules, createToolRules, decide, readRequest } from './mcpToolRules.mjs';
 
 const quietly = (t) => {
@@ -21,10 +22,12 @@ test('rules are checked, and none at all is no rules', () => {
   assert.equal(checkToolRules({ tools: {} }), null, 'nothing set is no rules, so the server behaves as before');
   assert.equal(checkToolRules({ mode: 'log' }), null);
   assert.deepEqual(checkToolRules({ tools: { get_issue: 'allow' } }), { mode: 'enforce', tools: { get_issue: 'allow' }, repos: {} });
-  assert.throws(() => checkToolRules({ tools: { x: 'maybe' } }), /allow or block/);
+  assert.throws(() => checkToolRules({ tools: { x: 'maybe' } }), /allow, ask or block/);
+  assert.equal(checkToolRules({ tools: { x: 'ask' }, askMinutes: 5 }).askMinutes, 5);
+  assert.throws(() => checkToolRules({ tools: { x: 'ask' }, askMinutes: 90 }), /1 to 60/);
   assert.throws(() => checkToolRules({ tools: { 'a*b': 'allow' } }), /not a tool name/);
   assert.throws(() => checkToolRules({ mode: 'dry' }), /enforce or log/);
-  assert.throws(() => checkToolRules({ default: 'ask', tools: {} }), /allow or block/);
+  assert.throws(() => checkToolRules({ default: 'maybe', tools: {} }), /allow, ask or block/);
   assert.throws(() => checkToolRules({ repos: { nonsense: { tools: { a: 'allow' } } } }), /not a repo/);
   assert.deepEqual(checkToolRules({ tools: { Delete: 'allow', delete: 'block' } }).tools, { Delete: 'block' }, 'a name typed in two cases is one rule, the stricter');
   assert.deepEqual(checkToolRules({ default: 'block', tools: {}, repos: { 'O/R': { default: 'allow', tools: {} } } }).repos, { 'o/r': { default: 'allow', tools: {} } });
@@ -83,7 +86,7 @@ test('rules are kept by server name, logged with who changed them, and go with t
   rules.set({ name: 'linear', rules: { mode: 'log', tools: { delete_issue: 'block' } }, by: 'joel' });
   assert.match(logged[1][0], /rules changed/);
   assert.ok(logged[1][1].changes.includes('server get_*: allow -> none'));
-  assert.throws(() => rules.set({ name: 'linear', rules: { tools: { x: 'nope' } }, by: 'a' }), /allow or block/);
+  assert.throws(() => rules.set({ name: 'linear', rules: { tools: { x: 'nope' } }, by: 'a' }), /allow, ask or block/);
   assert.equal(rules.get('linear').mode, 'log', 'a refused change leaves the rules as they were');
   rules.forget('linear', 'ana');
   assert.equal(rules.get('linear'), null);
@@ -92,7 +95,7 @@ test('rules are kept by server name, logged with who changed them, and go with t
 });
 
 // A relay in front of a recording upstream MCP server.
-async function relayWith(t, rules, { repo = 'o/r', noted = [], production = false, taint = async () => {} } = {}) {
+async function relayWith(t, rules, { repo = 'o/r', noted = [], production = false, taint = async () => {}, approvals = null, status = 'running', told = [] } = {}) {
   quietly(t);
   const seen = [];
   const upstream = http.createServer((req, res) => {
@@ -114,14 +117,17 @@ async function relayWith(t, rules, { repo = 'o/r', noted = [], production = fals
   const servers = createMcpServers({ store, settings: mcpSettings({}, 'https://c.test'), lockdown: () => ({ available: true }) });
   const toolRules = createToolRules({ store });
   if (rules) toolRules.set({ name: 'linear', rules, by: 'admin' });
-  const session = production ? { id: 's1', kind: 'task', owner: 'ana' } : { id: 's1', kind: 'issue' };
-  const relay = createMcpRelay({ servers, toolRules, issuer, fleet: { taint, noteToolCall: (s, e) => noted.push(e) }, repoOf: () => repo });
+  const session = { ...(production ? { id: 's1', kind: 'task', owner: 'ana' } : { id: 's1', kind: 'issue' }), status };
+  let nextId = 0;
+  const settled = [];
+  const relay = createMcpRelay({ servers, toolRules, approvals, notifyAsk: (s, a) => told.push(a), issuer, repoOf: () => repo,
+    fleet: { taint, noteToolCall: (s, e) => { noted.push(e); nextId += 1; return `e${nextId}`; }, settleToolCall: (s, id, outcome, by) => settled.push([id, outcome, by]) } });
   const front = http.createServer((req, res) => relay.handle(req, res, session));
   await new Promise((resolve) => front.listen(0, '127.0.0.1', resolve));
   t.after(() => front.close());
   const base = `http://127.0.0.1:${front.address().port}`;
-  const post = (body, { path: p = '/mcp/linear', headers = {}, method = 'POST' } = {}) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: method === 'GET' ? undefined : body });
-  return { seen, post, toolRules, noted };
+  const post = (body, { path: p = '/mcp/linear', headers = {}, method = 'POST', signal } = {}) => fetch(`${base}${p}`, { signal, method, headers: { 'content-type': 'application/json', ...headers }, body: method === 'GET' ? undefined : body });
+  return { seen, post, toolRules, noted, relay, settled };
 }
 
 const call = (name, id = 1) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } });
@@ -237,4 +243,112 @@ test('a production server is tainted first whatever its rules say, and a taint t
   const failing = await relayWith(t, RULES, { production: true, taint: async () => { throw Object.assign(new Error('no lockdown'), { shown: true }); } });
   assert.equal((await failing.post(call('get_issue'))).status, 503);
   assert.equal(failing.seen.length, 0);
+});
+
+const ASKING = { tools: { 'get_*': 'allow', close_issue: 'ask', delete_issue: 'block' } };
+const waitFor = async (fn) => { for (let i = 0; i < 100 && !fn(); i += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(fn(), 'timed out waiting'); };
+
+test('a tool set to ask is held until a person approves it, then goes on, and the person is told', async (t) => {
+  const approvals = createToolApprovals();
+  const noted = [];
+  const told = [];
+  const { seen, post, settled } = await relayWith(t, ASKING, { approvals, noted, told });
+  const waiting = post(call('close_issue', 3)).then((r) => r.json());
+  await waitFor(() => noted.some((n) => n.outcome === 'asked'));
+  assert.equal(seen.length, 0, 'nothing is sent while it waits');
+  assert.deepEqual(told, [{ server: 'linear', tool: 'close_issue' }]);
+  const asked = noted.find((n) => n.outcome === 'asked');
+  assert.equal(approvals.decide({ sessionId: 'other', id: asked.approval, approve: true, by: 'x' }), false, 'only for its own session');
+  assert.equal(approvals.decide({ sessionId: 's1', id: asked.approval, approve: true, by: 'ana' }), true);
+  assert.equal((await waiting).result.ran, true);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(settled, [['e1', 'approved', 'ana']]);
+  assert.equal(approvals.decide({ sessionId: 's1', id: asked.approval, approve: false, by: 'ana' }), false, 'a call is decided once');
+});
+
+test('a denied call, one nobody decides, and one whose agent hangs up are refused and never sent', async (t) => {
+  const timers = [];
+  const approvals = createToolApprovals({ setTimer: (fn) => { timers.push(fn); return { unref() {} }; }, clearTimer() {} });
+  const noted = [];
+  const { seen, post, settled } = await relayWith(t, ASKING, { approvals, noted });
+  const denied = post(call('close_issue', 1)).then((r) => r.json());
+  await waitFor(() => noted.length === 1);
+  approvals.decide({ sessionId: 's1', id: noted[0].approval, approve: false, by: 'ana' });
+  assert.match((await denied).result.content[0].text, /@ana denied it/);
+  const late = post(call('close_issue', 2)).then((r) => r.json());
+  await waitFor(() => noted.length === 2);
+  timers.at(-1)();
+  assert.match((await late).result.content[0].text, /nobody approved it in time/);
+  assert.equal(seen.length, 0);
+  assert.deepEqual(settled.map((s) => s[1]), ['denied', 'timed-out']);
+});
+
+test('an agent that hangs up while its call waits ends the wait', async (t) => {
+  const approvals = createToolApprovals();
+  const noted = [];
+  const { post, settled } = await relayWith(t, ASKING, { approvals, noted });
+  const controller = new AbortController();
+  const req = post(call('close_issue', 1), { signal: controller.signal }).catch(() => {});
+  await waitFor(() => noted.length === 1);
+  assert.equal(approvals.pendingOf('s1'), 1);
+  controller.abort();
+  await req;
+  await waitFor(() => settled.length === 1);
+  assert.equal(approvals.pendingOf('s1'), 0, 'no call is left waiting for a person');
+  assert.deepEqual(settled.map((s) => s[1]), ['abandoned']);
+});
+
+test('a session that is not running, or has too many waiting, is refused at once; so is a lockdown', async (t) => {
+  const approvals = createToolApprovals();
+  const stopped = await relayWith(t, ASKING, { approvals, status: 'stopping' });
+  assert.match((await (await stopped.post(call('close_issue'))).json()).result.content[0].text, /not one anyone is watching/);
+  assert.equal(stopped.seen.length, 0);
+  const noted = [];
+  const busy = await relayWith(t, ASKING, { approvals: createToolApprovals(), noted });
+  const held = Array.from({ length: 5 }, (_, i) => busy.post(call('close_issue', i)).then((r) => r.json()));
+  await waitFor(() => noted.length === 5);
+  assert.match((await (await busy.post(call('close_issue', 9))).json()).result.content[0].text, /too many calls waiting/);
+  busy.relay.cut('s1');
+  for (const h of await Promise.all(held)) assert.match(h.result.content[0].text, /locked down while it waited/);
+  assert.equal(busy.seen.length, 0);
+});
+
+test('a batch with a blocked call asks nobody, and one with only asks waits for all of them', async (t) => {
+  const approvals = createToolApprovals();
+  const noted = [];
+  const { seen, post } = await relayWith(t, ASKING, { approvals, noted });
+  const withBlocked = JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_issue' } }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'delete_issue' } }]);
+  assert.equal((await (await post(withBlocked)).json()).length, 2);
+  assert.equal(noted.filter((n) => n.outcome === 'asked').length, 0);
+  const asks = JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_issue' } }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_x' } }]);
+  const waiting = post(asks);
+  await waitFor(() => noted.some((n) => n.outcome === 'asked'));
+  approvals.decide({ sessionId: 's1', id: noted.find((n) => n.outcome === 'asked').approval, approve: true, by: 'ana' });
+  assert.equal((await waiting).status, 200);
+  assert.equal(seen.length, 1);
+  assert.equal(JSON.parse(seen[0].body).length, 2, 'both sent once approved');
+});
+
+test('log only records what would have been asked and lets it through', async (t) => {
+  const noted = [];
+  const { seen, post } = await relayWith(t, { ...ASKING, mode: 'log' }, { approvals: createToolApprovals(), noted });
+  assert.equal((await post(call('close_issue'))).status, 200);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(noted.map((n) => n.outcome), ['would-ask']);
+});
+
+test('a relay with nobody to ask refuses what asks', async (t) => {
+  const { seen, post } = await relayWith(t, ASKING);
+  assert.match((await (await post(call('close_issue'))).json()).result.content[0].text, /nobody could be asked/);
+  assert.equal(seen.length, 0);
+});
+
+test('who may decide: an admin, the owner, and a shared session\'s assignee or starter', () => {
+  assert.equal(mayDecide({ owner: 'Ana' }, 'ana', false), true);
+  assert.equal(mayDecide({ owner: 'ana' }, 'joel', false), false, 'not another member, on a private session');
+  assert.equal(mayDecide({ owner: 'ana' }, 'joel', true), true);
+  assert.equal(mayDecide({ assignee: 'joel', startedBy: 'ana' }, 'joel', false), true);
+  assert.equal(mayDecide({ assignee: 'joel', startedBy: 'ana' }, 'ana', false), true);
+  assert.equal(mayDecide({ assignee: 'joel', startedBy: 'ana' }, 'mia', false), false);
+  assert.equal(mayDecide({ owner: 'ana' }, null, true), false);
 });

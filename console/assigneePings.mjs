@@ -80,5 +80,33 @@ export function createAssigneePings({ slack, slackPeople, publicUrl, linkQuery =
     return assigneeUser(session, 'thread mention');
   }
 
-  return { needsYou, gaveUp, needsHuman, mentionFor };
+  /**
+   * A call the session's agent made is held until a person approves it (mcpApprovals.mjs): the owner of a My Woodshed
+   * session is told, and a shared session's assignee, or failing one whoever started it. Only a message with a link to
+   * the session: the approval itself is given on its page. Best effort, like the others.
+   * @returns {Promise<boolean>}
+   */
+  async function toolApproval(session, { server, tool }) {
+    const login = session.owner || session.assignee || session.startedBy;
+    if (!login) return false;
+    if (!slack) {
+      console.log('pings: skipped, this console has no Slack', { id: session.id, why: 'tool approval' });
+      return false;
+    }
+    const user = slackPeople?.slackUserFor(login) ?? null;
+    if (!user) {
+      console.log('pings: skipped, the person asked has no Slack link', { id: session.id, login, why: 'tool approval' });
+      return false;
+    }
+    try {
+      const sent = await slack.dm({ user, markdown: `“${title(session)}” is waiting for you to approve a call: ${plainText(tool)} on ${plainText(server)}. Approve or deny it on its Details tab: ${link(session)}` });
+      console.log('pings: person asked to approve a tool call', { id: session.id, login, sent });
+      return sent;
+    } catch (err) {
+      console.warn('pings: message not sent', { id: session.id, why: 'tool approval', message: String(err?.message ?? err).split('\n')[0] });
+      return false;
+    }
+  }
+
+  return { needsYou, gaveUp, needsHuman, mentionFor, toolApproval };
 }

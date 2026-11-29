@@ -6,7 +6,8 @@
 //             can try rules on real calls before they bite
 //   default   what a tool no rule names gets, a tool that appeared after the rules were set included. Unset it is `block`:
 //             a server with any rules refuses what nobody ruled on, and an admin who wants otherwise says so
-//   tools     {<tool name or prefix*>: 'allow' | 'block'}   (`ask` is added by the next change)
+//   tools     {<tool name or prefix*>: 'allow' | 'ask' | 'block'}: `ask` holds the call until a person approves it
+//             (mcpApprovals.mjs), and refuses it when nobody does within `askMinutes` (default 10)
 //   repos     {<owner/name>: {default?, tools}}   what differs for sessions of one repo: its rules are read first, then the
 //             server's, then the default
 //
@@ -15,10 +16,10 @@
 
 const NAME_RE = /^[\w.\-:/ ]{1,128}\*?$/;
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
-const ACTIONS = ['allow', 'block'];
+const ACTIONS = ['allow', 'ask', 'block'];
 const MODES = new Set(['enforce', 'log']);
 const MAX_RULES = 500;
-const STRICTNESS = { allow: 0, block: 2 };
+const STRICTNESS = { allow: 0, ask: 1, block: 2 };
 
 const shown = (message, status = 400) => Object.assign(new Error(message), { shown: true, status });
 
@@ -26,13 +27,13 @@ export const DEFAULT_ACTION = 'block';
 
 function checkTools(input, where) {
   if (input === undefined || input === null) return {};
-  if (typeof input !== 'object' || Array.isArray(input)) throw shown(`${where} tools must be an object of tool name to allow or block`);
+  if (typeof input !== 'object' || Array.isArray(input)) throw shown(`${where} tools must be an object of tool name to allow, ask or block`);
   const out = {};
   for (const [rawName, rawAction] of Object.entries(input)) {
     const name = String(rawName).trim();
     if (!NAME_RE.test(name)) throw shown(`${where}: "${name.slice(0, 40)}" is not a tool name (letters, digits, _ - . : /, and a * only at the end for a prefix)`);
     const action = String(rawAction);
-    if (!ACTIONS.includes(action)) throw shown(`${where}: ${name} must be ${ACTIONS.join(' or ')}, not ${action.slice(0, 20)}`);
+    if (!ACTIONS.includes(action)) throw shown(`${where}: ${name} must be allow, ask or block, not ${action.slice(0, 20)}`);
     // The same name typed in two cases is one rule, and the stricter one.
     const key = Object.keys(out).find((k) => k.toLowerCase() === name.toLowerCase());
     if (key) {
@@ -55,7 +56,12 @@ export function checkToolRules(input) {
   let defaultAction = null;
   if (input.default !== undefined && input.default !== null && input.default !== '') {
     defaultAction = String(input.default);
-    if (!ACTIONS.includes(defaultAction)) throw shown(`default must be ${ACTIONS.join(' or ')}`);
+    if (!ACTIONS.includes(defaultAction)) throw shown(`default must be allow, ask or block`);
+  }
+  let askMinutes = null;
+  if (input.askMinutes !== undefined && input.askMinutes !== null && input.askMinutes !== '') {
+    askMinutes = Number(input.askMinutes);
+    if (!Number.isInteger(askMinutes) || askMinutes < 1 || askMinutes > 60) throw shown('askMinutes must be a whole number of minutes from 1 to 60');
   }
   const tools = checkTools(input.tools, 'rules');
   const repos = {};
@@ -68,7 +74,7 @@ export function checkToolRules(input) {
       let repoDefault = null;
       if (value.default !== undefined && value.default !== null && value.default !== '') {
         repoDefault = String(value.default);
-        if (!ACTIONS.includes(repoDefault)) throw shown(`${repo}: default must be ${ACTIONS.join(' or ')}`);
+        if (!ACTIONS.includes(repoDefault)) throw shown(`${repo}: default must be allow, ask or block`);
       }
       const repoTools = checkTools(value.tools, repo);
       if (repoDefault || Object.keys(repoTools).length) repos[repo] = { ...(repoDefault && { default: repoDefault }), tools: repoTools };
@@ -78,7 +84,7 @@ export function checkToolRules(input) {
   if (count > MAX_RULES) throw shown(`at most ${MAX_RULES} tool rules for one server`);
   // Nothing set is no rules at all, whatever the mode says.
   if (!defaultAction && !count) return null;
-  return { mode, ...(defaultAction && { default: defaultAction }), tools, repos };
+  return { mode, ...(defaultAction && { default: defaultAction }), ...(askMinutes && { askMinutes }), tools, repos };
 }
 
 /** @returns {boolean} */
@@ -104,7 +110,7 @@ function lookup(tools, name) {
  * @param {object} rules  checkToolRules' answer
  * @param {string|null} repo  owner/name
  * @param {string} tool
- * @returns {{action: 'allow'|'block', rule: string|null, layer: 'repo'|'server'|'default'}}
+ * @returns {{action: 'allow'|'ask'|'block', rule: string|null, layer: 'repo'|'server'|'default'}}
  *   `rule` is the entry that decided (null for a default)
  */
 export function decide(rules, repo, tool) {
@@ -154,7 +160,7 @@ export function readRequest(body) {
     if (m.method === 'tools/call') {
       const tool = m.params?.name;
       if (typeof tool !== 'string' || !tool) return { ok: false, why: 'a tools/call names no tool the console can read' };
-      calls.push({ tool, id: m.id ?? null, notification: m.id === undefined });
+      calls.push({ tool, id: m.id ?? null, args: m.params?.arguments, notification: m.id === undefined });
     } else if (!PASSIVE_METHODS.has(m.method) && !isNotification(m.method)) {
       return { ok: false, why: `the console does not relay ${m.method.slice(0, 60)} to a server whose tools have rules` };
     }
@@ -163,7 +169,12 @@ export function readRequest(body) {
 }
 
 /** The words the agent is given for a refused call. */
-export function refusalText({ server, tool, why }) {
+export function refusalText({ server, tool, why, by = null }) {
+  if (why === 'denied') return `The console did not run ${tool}: ${by ? `@${by}` : 'a person'} denied it when asked. It is a decision of the console, not a fault of the server; do not try another way round it.`;
+  if (why === 'timed-out') return `The console did not run ${tool}: ${server}'s rules ask a person first, and nobody approved it in time. Ask the person to approve it, then try once more.`;
+  if (why === 'nobody') return `The console did not run ${tool}: ${server}'s rules ask a person first, and this session is not one anyone is watching (it is not running), so nobody could be asked.`;
+  if (why === 'busy') return `The console did not run ${tool}: ${server}'s rules ask a person first, and this session already has too many calls waiting for one. Wait for those, then try again.`;
+  if (why === 'cut') return `The console did not run ${tool}: the session was locked down while it waited for a person to approve it.`;
   const ruleText = why === 'default'
     ? `${server}'s tool rules do not list it, and a server with rules blocks what they do not list`
     : `an admin of this console blocked it on ${server}`;
@@ -183,6 +194,7 @@ function differences(before, after) {
       for (const [t, a] of Object.entries(v.tools)) out.set(`${r} ${t}`, a);
     }
     if (rules.default) out.set('server (default)', rules.default);
+    if (rules.askMinutes) out.set('server (ask minutes)', String(rules.askMinutes));
     return out;
   };
   const was = flat(before);

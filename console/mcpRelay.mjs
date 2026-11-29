@@ -15,6 +15,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 import { ENVIRONMENT_SERVER_NAME, isLinkLocal, mcpLookup, serverEligibility } from './mcpServers.mjs';
+import { DEFAULT_ASK_MINUTES, previewArgs } from './mcpApprovals.mjs';
 import { decide, readRequest, refusalText } from './mcpToolRules.mjs';
 
 const PREFIX = '/mcp/';
@@ -60,13 +61,14 @@ function subjectOf(session) {
 /**
  * @param {{servers: ReturnType<typeof import('./mcpServers.mjs').createMcpServers>, issuer: {sign: Function},
  *          fleet: {taint: (session: object, opts: object) => Promise<object>, isLocked?: (session: object) => boolean},
- *          repoOf: (session: object) => string|null, toolRules?: ReturnType<typeof import('./mcpToolRules.mjs').createToolRules>|null,
+ *          repoOf: (session: object) => string|null, approvals?: ReturnType<typeof import('./mcpApprovals.mjs').createToolApprovals>|null,
+ *          notifyAsk?: (session: object, ask: {server: string, tool: string}) => unknown, toolRules?: ReturnType<typeof import('./mcpToolRules.mjs').createToolRules>|null,
  *          now?: () => number}} opts
  *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws;
  *   `fleet.noteToolCall` (optional) keeps what a rule refused on the session's record; `toolRules` says what each
  *   server's tools may do, and a server it has none for is relayed as it always was
  */
-export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = null, now = Date.now }) {
+export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = null, approvals = null, notifyAsk = null, now = Date.now }) {
   const tokens = new Map();
   const headers = new Map();
   // The first relayed call of each session to each server, logged once.
@@ -76,6 +78,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = nul
 
   /** Cuts a session's calls to ordinary servers, open or opening: called as its lockdown starts. */
   function cut(sessionId) {
+    approvals?.cut(sessionId);
     const held = ordinary.get(sessionId);
     if (!held) return 0;
     ordinary.delete(sessionId);
@@ -222,13 +225,66 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = nul
     const read = readRequest(raw);
     if (!read.ok) return stop(400, `${read.why}.`, read.why, raw);
     const refusals = [];
+    const asks = [];
+    const note = (call, verdict, outcome, extra = {}) => {
+      const entry = { server: server.name, tool: call.tool, rule: verdict.rule, layer: verdict.layer };
+      const id = fleet.noteToolCall?.(session, { ...entry, outcome, ...(outcome === 'asked' && { args: previewArgs(call.args) }), ...extra });
+      console.warn({ blocked: 'mcpRelay: tool refused by a rule', 'would-block': 'mcpRelay: tool would be refused by a rule (log only)', asked: 'mcpRelay: tool held for a person', 'would-ask': 'mcpRelay: tool would be held for a person (log only)' }[outcome],
+        { sessionId: session.id, owner: session.owner ?? null, repo, ...entry });
+      return { entry, entryId: id };
+    };
     for (const call of read.calls) {
       const verdict = decide(rules, repo, call.tool);
       if (verdict.action === 'allow') continue;
-      const entry = { server: server.name, tool: call.tool, rule: verdict.rule, layer: verdict.layer };
-      refusals.push({ id: call.id, text: refusalText({ server: server.name, tool: call.tool, why: verdict.layer === 'default' ? 'default' : 'rule' }), entry });
-      fleet.noteToolCall?.(session, { ...entry, outcome: enforcing ? 'blocked' : 'would-block' });
-      console.warn(enforcing ? 'mcpRelay: tool refused by a rule' : 'mcpRelay: tool would be refused by a rule (log only)', { sessionId: session.id, owner: session.owner ?? null, repo, ...entry });
+      if (verdict.action === 'ask') {
+        if (!enforcing) {
+          note(call, verdict, 'would-ask');
+          continue;
+        }
+        // A relay with nobody to ask refuses what asks.
+        if (!approvals) {
+          refusals.push({ id: call.id, text: refusalText({ server: server.name, tool: call.tool, why: 'nobody' }) });
+          note(call, verdict, 'blocked');
+          continue;
+        }
+        asks.push({ call, verdict });
+        continue;
+      }
+      refusals.push({ id: call.id, text: refusalText({ server: server.name, tool: call.tool, why: verdict.layer === 'default' ? 'default' : 'rule' }) });
+      note(call, verdict, enforcing ? 'blocked' : 'would-block');
+    }
+    // A request with a blocked call asks nobody about the others: none of it runs.
+    if (enforcing && !refusals.length && asks.length) {
+      const closed = { value: false };
+      res.on('close', () => { closed.value = true; });
+      const answers = await Promise.all(asks.map(async ({ call, verdict }) => {
+        const refuse = (why, by = null) => ({ id: call.id, text: refusalText({ server: server.name, tool: call.tool, why, by }) });
+        // Nobody watches a session that is not running: nothing is held for a person who may never come.
+        if (session.status !== 'running') {
+          note(call, verdict, 'blocked');
+          return refuse('nobody');
+        }
+        const held = approvals.request({ sessionId: session.id, minutes: rules.askMinutes ?? DEFAULT_ASK_MINUTES });
+        if (!held) {
+          note(call, verdict, 'blocked');
+          return refuse('busy');
+        }
+        const { entryId } = note(call, verdict, 'asked', { approval: held.id, expiresInMinutes: rules.askMinutes ?? DEFAULT_ASK_MINUTES });
+        res.on('close', () => approvals.drop(held.id, 'abandoned'));
+        if (closed.value) approvals.drop(held.id, 'abandoned');
+        try {
+          notifyAsk?.(session, { server: server.name, tool: call.tool });
+        } catch (err) {
+          console.warn('mcpRelay: the person asking was not told', { sessionId: session.id, message: err?.message });
+        }
+        const done = await held.decision;
+        fleet.settleToolCall?.(session, entryId, done.outcome, done.by, { dropArgs: server.production });
+        console.log('mcpRelay: held tool settled', { sessionId: session.id, server: server.name, tool: call.tool, outcome: done.outcome, by: done.by });
+        return done.outcome === 'approved' ? null : refuse(done.outcome === 'denied' ? 'denied' : done.outcome === 'timed-out' ? 'timed-out' : done.outcome === 'cut' ? 'cut' : 'timed-out', done.by);
+      }));
+      for (const refusal of answers) if (refusal) refusals.push(refusal);
+      // The agent hung up, or the session was locked down, while it waited: nothing goes on.
+      if (closed.value) return { answered: true };
     }
     if (!enforcing) return { answered: false, body: raw };
     if (refusals.length) {

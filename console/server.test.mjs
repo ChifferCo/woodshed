@@ -3596,3 +3596,51 @@ test('My settings says a saved Grok login has expired for reviews, and gives the
   assert.equal(saved.status, 200);
   assert.ok(asked.includes('forget mia-dev'));
 });
+
+test('the tool approval route lets the session\'s owner, an admin, a shared session\'s assignee decide, and nobody else', async (t) => {
+  const decided = [];
+  const mcpApprovals = { decide: (d) => { decided.push(d); return d.id === 'live'; } };
+  const entry = (extra) => ({ id: 'c1', server: 'linear', tool: 'close_issue', outcome: 'asked', approval: 'live', ...extra });
+  const mine = { id: '3f9a1c20', status: 'running', title: 'mine', owner: 'octocat', startedBy: 'octocat', mcpToolCalls: { recent: [entry(), entry({ id: 'c2', approval: 'gone' }), entry({ id: 'c3', approval: undefined, outcome: 'approved' })] } };
+  const shared = { id: '7c21e0d4', status: 'running', title: 'shared', owner: null, startedBy: 'sam-ops', assignee: 'joel', mcpToolCalls: { recent: [entry()] } };
+  const fleet = { sessions: () => [mine, shared], find: (id) => [mine, shared].find((s) => s.id === id) ?? null };
+  const loginOf = (cookie) => /woodshed_session=([\w-]+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (loginOf(cookie) ? { login: loginOf(cookie) } : null) };
+  const members = { hasAdmin: () => true, isAdmin: (login) => login === 'boss', isMember: () => true, canBeAssigned: () => true, view: () => ({ members: [], requests: [] }), hasGithubSessions: () => true, assignables: () => [], list: () => [] };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const handle = createHandler({ config, fleet, auth, members, mcpApprovals });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const post = (login, id, body) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/sessions/${id}/tool-approval`, headers: { host: 'console.example', cookie: `woodshed_session=${login}`, 'x-woodshed': '1', origin: 'https://console.example', 'content-type': 'application/json' } }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: text }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+
+  // The owner: 200, and decide gets the entry's approval (not its id), the session, the choice and who.
+  assert.equal((await post('octocat', mine.id, { call: 'c1', decision: 'approve' })).status, 200);
+  assert.deepEqual(decided, [{ sessionId: mine.id, id: 'live', approve: true, by: 'octocat' }]);
+  assert.equal((await post('octocat', mine.id, { call: 'c1', decision: 'deny' })).status, 200);
+  assert.equal(decided.at(-1).approve, false);
+  decided.length = 0;
+  // Another member: a private session is not theirs to see, and a shared one is not theirs to decide.
+  assert.equal((await post('mia-dev', mine.id, { call: 'c1', decision: 'approve' })).status, 404);
+  assert.equal((await post('mia-dev', shared.id, { call: 'c1', decision: 'approve' })).status, 403);
+  assert.deepEqual(decided, [], 'nothing was decided for them');
+  // A shared session's assignee and an admin.
+  assert.equal((await post('joel', shared.id, { call: 'c1', decision: 'approve' })).status, 200);
+  assert.equal((await post('boss', shared.id, { call: 'c1', decision: 'deny' })).status, 200);
+  assert.deepEqual(decided.map((d) => d.by), ['joel', 'boss']);
+  decided.length = 0;
+  // A call no longer waiting: one the console no longer holds, and one already settled.
+  assert.equal((await post('octocat', mine.id, { call: 'c2', decision: 'approve' })).status, 409);
+  assert.equal((await post('octocat', mine.id, { call: 'c3', decision: 'approve' })).status, 409);
+  assert.equal((await post('octocat', mine.id, { call: 'nope', decision: 'approve' })).status, 409);
+  assert.deepEqual(decided.map((d) => d.id), ['gone'], 'only a call with an approval reaches decide');
+  assert.equal((await post('octocat', mine.id, { call: 'c1', decision: 'maybe' })).status, 400);
+});

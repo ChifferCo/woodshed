@@ -249,6 +249,8 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .msg-lines li { display: flex; flex-wrap: wrap; column-gap: 4px; min-width: 0; }
 .msg-dir { color: var(--sub); }
 .msg-at { color: var(--meta); font-family: var(--mono); font-size: 11px; }
+/* A held tool call's arguments: the approver reads all of them. */
+.msg-args { flex-basis: 100%; color: var(--sub); white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-text { flex-basis: 100%; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-needs-you .rsub b { color: var(--wait); } .is-working .rsub b { color: var(--slate); } .is-done .rsub b { color: var(--green); }
 .is-review .rsub b, .is-job .rsub b { color: var(--slate); } .is-paused .rsub b { color: var(--wait); } .is-finished .rsub b { color: var(--green); }
