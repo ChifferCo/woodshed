@@ -424,13 +424,14 @@ export function createFleet({
   }
 
   /** A call held for a person ends: approved, denied, timed out, the agent hung up or the session was locked down. */
-  function settleToolCall(session, id, outcome, by = null) {
+  function settleToolCall(session, id, outcome, by = null, { dropArgs = false } = {}) {
     const held = session.mcpToolCalls;
     const entry = held?.recent.find((e) => e.id === id);
     if (!entry) return;
     Object.assign(entry, { outcome, by, settledAt: nowIso() });
     delete entry.approval;
     delete entry.expiresAt;
+    if (dropArgs || session.taintedAt) delete entry.args; // production data may sit in the arguments: not kept once decided
     update(session, { mcpToolCalls: { ...held } });
   }
 

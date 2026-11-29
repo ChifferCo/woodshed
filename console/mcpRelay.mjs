@@ -278,7 +278,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, toolRules = nul
           console.warn('mcpRelay: the person asking was not told', { sessionId: session.id, message: err?.message });
         }
         const done = await held.decision;
-        fleet.settleToolCall?.(session, entryId, done.outcome, done.by);
+        fleet.settleToolCall?.(session, entryId, done.outcome, done.by, { dropArgs: server.production });
         console.log('mcpRelay: held tool settled', { sessionId: session.id, server: server.name, tool: call.tool, outcome: done.outcome, by: done.by });
         return done.outcome === 'approved' ? null : refuse(done.outcome === 'denied' ? 'denied' : done.outcome === 'timed-out' ? 'timed-out' : done.outcome === 'cut' ? 'cut' : 'timed-out', done.by);
       }));

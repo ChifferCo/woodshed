@@ -5183,3 +5183,17 @@ test('a call held for a person is settled on its record, and one held when the c
   assert.deepEqual([lost.outcome, lost.approval, lost.expiresAt], ['abandoned', undefined, undefined]);
   assert.equal(held.outcome, 'approved', 'a settled call stays as it was');
 });
+
+test('a decided call of a production server, or of a tainted session, keeps no arguments', async () => {
+  const { fleet } = setup();
+  await fleet.handleTrigger({ number: 45, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const ask = () => fleet.noteToolCall(session, { server: 's', tool: 't', rule: null, layer: 'default', outcome: 'asked', args: '{"row":1}', approval: 'a', expiresInMinutes: 10 });
+  const a = ask();
+  fleet.settleToolCall(session, a, 'approved', 'ana', { dropArgs: true });
+  assert.equal(session.mcpToolCalls.recent.find((e) => e.id === a).args, undefined);
+  const b = ask();
+  session.taintedAt = new Date().toISOString();
+  fleet.settleToolCall(session, b, 'denied', 'ana');
+  assert.equal(session.mcpToolCalls.recent.find((e) => e.id === b).args, undefined);
+});
