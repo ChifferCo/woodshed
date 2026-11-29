@@ -592,7 +592,7 @@ planRules() {
 }
 
 writeRules() {
-  local rules setup notes tag qaLabel apps added
+  local rules setup notes tag qaLabel apps added plan
   leaveOutConsoleLinks
   # Woodshed's own rules, then the project's: its skills, checks and review workflow.
   rules=$(cat "$SESSION_DIR/prompt.md"; printf '\n'; project file rules) || die "the project's rules could not be read"
@@ -647,7 +647,8 @@ writeRules() {
     rules=${rules//"{{SHARED_ONLY}}"/}
   fi
   [ -z "${setup:-}" ] || rules+=$'\n'"$setup"
-  [ -z "$(planRules)" ] || rules+=$'\n'"$(planRules)"
+  plan=$(planRules) || plan=
+  [ -z "$plan" ] || rules+=$'\n'"$plan"
   # A project of several apps names each, how it starts and how to prove a change in it; one app adds nothing.
   apps=$(project apps-rules) || die "the project's apps could not be read"
   [ -z "$apps" ] || rules+=$'\n'"$apps"

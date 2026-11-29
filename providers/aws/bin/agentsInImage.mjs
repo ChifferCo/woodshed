@@ -114,7 +114,11 @@ function serve(fleet) {
       ownFiles: async () => ({}),
       gitIdentity: () => ({ name: null, email: null }),
       terminal: () => TERMINAL,
+      // Plan first on, with no pool: the console picks the reviewer from what can run (agentsAvailable below).
+      planning: () => ({ step: true, review: true, pool: null }),
     },
+    // Only Antigravity can run for this owner (the team's Gemini key), so it is the automatic reviewer of a Claude session.
+    agentsAvailable: async () => ({ claude: true, antigravity: ANTIGRAVITY }),
   });
   const server = http.createServer((req, res) => { handle(req, res); });
   return new Promise((resolve) => server.listen(PORT, '0.0.0.0', () => resolve(server)));
@@ -204,6 +208,9 @@ try {
   log = printNew();
   const files = docker('exec', CONTAINER, 'sh', '-c', 'for f in /tmp/woodshed-agent-claude-flags /tmp/woodshed-codex-ready; do [ -e "$f" ] && echo "$f: there" || echo "$f: missing"; done; ps -eo args | grep -m1 "[t]tyd --writable --url-arg" | sed "s/--credential [^ ]*/--credential <hidden>/"');
   console.log(`--- the start's files and the TUI's ttyd\n${files}`);
+  // Plan first: the rules the start wrote name the plan file and the reviewer the console picked (session/planning.md).
+  const rules = docker('exec', CONTAINER, 'sh', '-c', 'grep -E "Plan first|Have the plan evaluated" /tmp/woodshed-rules.md | cut -c1-260');
+  console.log(`--- plan rules in /tmp/woodshed-rules.md\n${rules}`);
   // Not execFileSync: the session API here answers the session (its git's token) while the check runs.
   const checked = (await promisify(execFile)('docker', ['exec', CONTAINER, 'node', '--input-type=module', '-e', CHECK], { encoding: 'utf8' })).stdout.trim();
   console.log(`--- statusd's /agents and the TUI's websocket\n${checked}`);
@@ -213,7 +220,9 @@ try {
   console.log(`--- ${TERMINAL === 'herdr' ? 'Herdr terminals' : 'tmux sessions'}\n${tmux}`);
   log = printNew();
   const out = JSON.parse(checked.split('\n').at(-1));
-  const passed = /statusd: Codex agent beside claude set up \{ own: false \}/.test(log)
+  const planned = /plan first: yes, plan review: \w+/.test(log) && /write a plan to `\/tmp\/woodshed-plan\.md`/.test(rules)
+    && (ANTIGRAVITY ? /plan review: antigravity/.test(log) && /by antigravity, agents of another model or provider/.test(rules) : /plan review: sub-agent/.test(log));
+  const passed = planned && /statusd: Codex agent beside claude set up \{ own: false \}/.test(log)
     && /\/tmp\/woodshed-agent-claude-flags: there/.test(files) && /\/tmp\/woodshed-codex-ready: there/.test(files) && /woodshed-attach/.test(files)
     && out.started.every((s) => s.status === 200) && out.listed?.length === (ANTIGRAVITY ? 3 : 2) && out.statusAgents === (ANTIGRAVITY ? 3 : 2)
     && /^agent-2:/m.test(tmux) && /^agent-3:/m.test(tmux) && /^claude:/m.test(tmux)

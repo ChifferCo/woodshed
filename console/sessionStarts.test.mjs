@@ -444,6 +444,20 @@ test('a session starts, messages, reads and stops the agents beside its own, thr
     'never looser than the calling session, by the rule a session it starts gets (shared/agents.cjs)');
   assert.deepEqual(asked[1].body, { text: '[Message from this session\'s own agent]\n\nAlso the rounding case.' }, 'headed, so the agent and its Chat tell it from the person');
   assert.equal((await api.call('POST', '/agents', { token, body: { prompt: '  ' } })).status, 400);
+  // Plan first's reviewers: each agent a pool names starts as that agent, never as claude; one the console does not know is refused.
+  for (const agent of ['antigravity', 'grok', 'opencode']) {
+    const before = asked.length;
+    assert.equal((await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan', agent } })).status, 200, agent);
+    assert.equal(asked[before].body.agent, agent);
+  }
+  const unnamed = asked.length;
+  await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan' } });
+  assert.equal(asked[unnamed].body.agent, 'claude', 'none named: claude, as before');
+  const unknown = asked.length;
+  const refused = await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan', agent: 'gemini' } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /agent must be claude, codex/);
+  assert.equal(asked.length, unknown, 'nothing started');
 
   const gone = await serve({ sessions: [session], agentAction, canWrite: () => false });
   t.after(gone.close);

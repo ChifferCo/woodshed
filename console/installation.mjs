@@ -649,6 +649,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
       codex: Boolean(view?.codexAuth?.set) || await teamKey(openai.teamCredential),
       ...Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.map((id) => [id, Boolean(view?.agentAuth?.[id]?.set)])),
       antigravity: Boolean(view?.agentAuth?.antigravity?.set) || await teamKey(gemini.teamCredential),
+      // Beside another agent's session Grok Build runs through the console's xAI proxy, which takes an API key and no login.
+      grok: Boolean(view?.agentAuth?.grok?.set) && await userSettings.agentAuth(login, 'grok').then((saved) => typeof saved === 'string' && !saved.startsWith('{'), () => false),
     };
   }
   const sessionApi = config.sessionApi.host ? createSessionApi({
