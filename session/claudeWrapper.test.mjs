@@ -72,3 +72,17 @@ test('claude runs inline, never full screen, on every credential and with none',
     assert.equal(got.inline, '1', `${auth ?? 'no proxy'}: the conversation stays in tmux's history`);
   }
 });
+
+test('a locked-down session stays on the team key it is on, and any other goes through the console on its plan', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-lock-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const marker = path.join(dir, 'locked');
+  fs.writeFileSync(marker, '{}');
+  const locked = { ...SESSION, WOODSHED_LOCK_MARKER: marker };
+  const key = await claude(t, { ...locked, WOODSHED_CLAUDE_AUTH: 'key' });
+  assert.deepEqual(key.own, { ANTHROPIC_API_KEY: 'sess-123', ANTHROPIC_BASE_URL: 'http://10.0.0.5:7691/anthropic', CLAUDE_CODE_OAUTH_TOKEN: null }, 'a shared session on the team key keeps it');
+  for (const auth of ['own', 'plan', '']) {
+    const got = await claude(t, { ...locked, WOODSHED_CLAUDE_AUTH: auth });
+    assert.deepEqual(got.own, { ANTHROPIC_API_KEY: null, ANTHROPIC_BASE_URL: 'http://10.0.0.5:7691/anthropic', CLAUDE_CODE_OAUTH_TOKEN: 'sess-123' }, `auth '${auth}' goes on the plan`);
+  }
+});
