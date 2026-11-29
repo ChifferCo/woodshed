@@ -88,7 +88,7 @@ import { readDisk, readUsage, usageBetween } from './usage.mjs';
 import { readPlanUsage } from './planUsage.mjs';
 import { readCodexPlanUsage } from './codexPlanUsage.mjs';
 import { readGrokPlanUsage } from './grokPlanUsage.mjs';
-import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLockSetUp, isLocked, isTaintSetUp, isTainted, markLockSetUp, markTaintSetUp } from './taint.mjs';
+import { EGRESS_ENV_FILE, TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLockSetUp, isLocked, isTaintSetUp, isTainted, markLockSetUp, markTaintSetUp } from './taint.mjs';
 import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
@@ -1844,6 +1844,8 @@ const RULES_FILE = TAINT_DIR ? inTaintDir('rules.md') : '/tmp/woodshed-rules.md'
 const TAINT_MESSAGE_FILE = TAINT_DIR ? inTaintDir('message.md') : '/tmp/woodshed-taint-message.md';
 // The prompt a session with a lockdown to come was started without (session/entrypoint.sh, lockPending).
 const HELD_PROMPT_FILE = TAINT_DIR ? inTaintDir('held-prompt.md') : '/tmp/woodshed-held-prompt.md';
+// The command of an agent other than claude that was not started because a lockdown is to come (entrypoint.sh, startAgent).
+const AGENT_START_FILE = TAINT_DIR ? inTaintDir('agent-start-command') : '/tmp/woodshed-agent-start-command';
 const CLAUDE_BIN = process.env.WOODSHED_CLAUDE_BIN || path.join(import.meta.dirname, 'bin', 'claude');
 // Two questions a taint answers together: has the session seen production data (what it may keep), and is its network
 // locked down (what it reaches). Today only a taint locks it.
@@ -1874,7 +1876,14 @@ async function lockdown({ proxy = null, ca = null, message = '', level = 'sealed
   await fs.rm(HELD_PROMPT_FILE, { force: true });
   await markLockSetUp(TAINT_FILES.lockSetUp, level);
   await agents?.stopAll('locked down');
-  console.log('statusd: locked down', { level, egress, reopens: CLAUDE, heldPrompt: Boolean(held.trim()) });
+  // An agent other than claude that is waiting for it is started now, from the pane's shell with the egress variables, its
+  // first message the lockdown's notice and then the prompt. claude is reopened below, as it was already running.
+  const start = CLAUDE ? '' : (await fs.readFile(AGENT_START_FILE, 'utf8').catch(() => '')).trim();
+  if (start) {
+    await fs.rm(AGENT_START_FILE, { force: true });
+    await agentIo().line(`. ${TAINT_FILES.envFile ?? EGRESS_ENV_FILE} 2>/dev/null; ${start} "$(cat ${TAINT_MESSAGE_FILE})"`);
+  }
+  console.log('statusd: locked down', { level, egress, reopens: CLAUDE, heldPrompt: Boolean(held.trim()), started: start ? AGENT : null });
   if (CLAUDE) {
     lockReopening ??= reopenClaude().catch((err) => console.warn('statusd: claude not reopened after the lockdown', { message: err?.message })).finally(() => { lockReopening = null; });
   }

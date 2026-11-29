@@ -8,7 +8,7 @@ import { LOCK_MESSAGE } from './lockdownMessages.mjs';
 
 const PROD = mcpSettings({ WOODSHED_PROD_MCP_URL: 'https://prod-mcp.test/mcp', WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://console.test');
 
-function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null, prod = false } = {}) {
+function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null, prod = false, userSettings = null } = {}) {
   const calls = { lockDowns: [], statusd: [], started: [], stopped: [] };
   const launcher = {
     kind: 'fake',
@@ -35,7 +35,7 @@ function setup({ levels = ['limited', 'sealed'], failLock = null, minimum = null
   const egress = { sessionUrl: 'http://host.docker.internal:7693', caPem: async () => 'CA' };
   const mcpServers = createMcpServers({ store, settings: prod ? PROD : mcpSettings({}, 'https://console.test'), lockdown: () => ({ available: true }) });
   const fleet = createFleet({
-    config, store, launcher, github: {}, mcpServers, egress, repoLockdown, appShares: { clearSession() {} },
+    config, store, launcher, github: {}, mcpServers, egress, repoLockdown, userSettings, appShares: { clearSession() {} },
     statusd: async (session, method, path, opts) => { calls.statusd.push({ id: session.id, method, path, body: opts?.body ?? null }); return {}; },
   });
   return { fleet, store, calls, repoLockdown };
@@ -93,7 +93,8 @@ test('a lockdown this console or this agent cannot give refuses the start, never
   assert.equal(none.calls.started.length, 0);
   const { fleet, calls, store } = setup();
   store.state.repoLockdown = { r: 'sealed' };
-  await assert.rejects(start(fleet, { options: { agent: 'codex' } }), /Claude sessions only so far/);
+  await assert.rejects(start(fleet, { options: { agent: 'grok' } }), /Grok Build session: Grok Build calls its provider directly/);
+  await assert.rejects(start(fleet, { options: { agent: 'opencode' } }), /OpenCode/);
   await assert.rejects(start(fleet, { lockdown: 'airtight' }), /cannot lock a session down to airtight/);
   assert.equal(calls.started.length, 0);
 });
@@ -232,4 +233,34 @@ test('on a launcher that guards egress (AWS), a session with a lockdown to come 
   assert.equal(started[0].WOODSHED_LOCKED, undefined);
   assert.equal(started[1].WOODSHED_EGRESS_PROXY, undefined, 'a session with no lockdown is as before');
   assert.deepEqual(aws.lockdownLevels(), ['limited', 'sealed']);
+});
+
+test('other agents: Codex and Antigravity on the team credential can be given a lockdown, on their owner\'s own sign-in they cannot, and a running one is not locked', async (t) => {
+  quietly(t);
+  const signIns = { codexAuth: { set: false }, agentAuth: { antigravity: { set: false } } };
+  const { fleet, calls } = setup({ userSettings: { view: () => signIns } });
+  for (const agent of ['codex', 'antigravity']) {
+    const session = await start(fleet, { lockdown: 'sealed', options: { agent } });
+    assert.equal(session.lockAfterSetup, 'sealed', agent);
+    session.status = 'running';
+    await fleet.tick();
+    assert.equal(session.lockLevel, 'sealed', `${agent}: locked once its setup is done`);
+    assert.equal(calls.statusd.filter((c) => c.path === '/lockdown' && c.id === session.id).length, 1, 'statusd starts the agent with the notice and its prompt');
+  }
+  signIns.codexAuth.set = true;
+  signIns.agentAuth.antigravity.set = true;
+  await assert.rejects(start(fleet, { lockdown: 'sealed', options: { agent: 'codex' } }), /own Codex sign-in.*directly/);
+  await assert.rejects(start(fleet, { lockdown: 'limited', options: { agent: 'antigravity' } }), /own Google login/);
+  signIns.codexAuth.set = false;
+  signIns.agentAuth.antigravity.set = false;
+  // Not once running: the agent picks the lockdown's proxy settings up only as it starts.
+  const running = await start(fleet, { options: { agent: 'codex' } });
+  running.status = 'running';
+  await assert.rejects(fleet.lockDown(running, { level: 'sealed', by: 'joel' }), /cannot be locked down: it picks up the lockdown only as it starts/);
+  assert.equal(running.lockedAt, undefined);
+  // And a session that was handed its owner's own sign-in is refused too, whatever My settings says now.
+  const own = await start(fleet, { options: { agent: 'codex' } });
+  own.status = 'running';
+  own.credentialsGiven = { codex: true };
+  await assert.rejects(fleet.lockDown(own, { level: 'sealed', by: 'joel' }), /own Codex sign-in/);
 });

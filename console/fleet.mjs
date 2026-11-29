@@ -23,6 +23,7 @@ import { allProjects, defaultProject, projectFor, projectNamed } from './project
 import { TAINT_MESSAGE } from './taint.mjs';
 import { isLockedDown, levelOf, rank, tighter } from './lockdown.mjs';
 import { lockMessage } from './lockdownMessages.mjs';
+import { lockdownAgent, runsOnOwnSignIn } from './lockdownAgents.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
@@ -574,10 +575,10 @@ export function createFleet({
    * The level a new session starts to be locked to: the repo's minimum, or a stricter one the person picked, never a
    * looser one. Refused when this console cannot apply it to that session (the stricter choice: such a session does not
    * start open instead).
-   * @param {{project: object, wanted?: string|null, agent?: string, kind: string}} args
+   * @param {{project: object, wanted?: string|null, agent?: string, kind: string, owner?: string|null}} args
    * @returns {string}
    */
-  function chosenLockdown({ project, wanted = null, agent = 'claude', kind }) {
+  function chosenLockdown({ project, wanted = null, agent = 'claude', kind, owner = null }) {
     const minimum = lockdownMinimum(project);
     if (wanted !== null && wanted !== undefined && wanted !== '' && !['open', ...lockdownLevels()].includes(wanted)) {
       throw shown(`this console cannot lock a session down to ${wanted}`);
@@ -588,7 +589,9 @@ export function createFleet({
     // A question, a QA run and a review are the console's own and run on their own network rules (unsettled: not covered yet).
     if (kind === 'ask' || kind === 'qa' || kind === 'review') return 'open';
     if (!lockdownLevels().includes(level)) throw shown(`${level === minimum && !wanted ? `${project.name} requires` : 'You asked for'} a ${level} lockdown, which this console's sessions (${launcher.kind}) cannot apply yet`);
-    if (agent !== 'claude') throw shown(`a ${level} lockdown is for Claude sessions only so far: ${agents.agent(agent).product} sessions cannot be locked down yet`);
+    // Whether the console can keep the agent's model calls inside the lockdown (lockdownAgents.mjs): refused when not.
+    const holds = lockdownAgent({ agent, ownSignIn: runsOnOwnSignIn({ owner, options: { agent } }, owner ? userSettings?.view(owner) : null) });
+    if (!holds.ok) throw shown(`a ${level} lockdown cannot be given to this ${agents.agent(agent).product} session: ${holds.why}`);
     return level;
   }
 
@@ -669,17 +672,24 @@ export function createFleet({
    * it at New session, once its setup is done (lockStartedSessions). Called again while a lockdown is under way, it
    * waits for that one.
    * @param {object} session
-   * @param {{level?: string, why?: string|null, by?: string|null}} [opts]
+   * @param {{level?: string, why?: string|null, by?: string|null, atStart?: boolean}} [opts]  `atStart`: its setup was just
+   *   done and its agent is waiting for the lockdown (lockStartedSessions)
    * @returns {Promise<object>}  the session, locked
    */
-  function lockDown(session, { level = 'sealed', why = null, by = null } = {}) {
+  function lockDown(session, { level = 'sealed', why = null, by = null, atStart = false } = {}) {
     if (!lockdownLevels().includes(level)) return Promise.reject(shown(`this console cannot lock a session down to ${level}`));
     if (session.taintedAt || rank(levelOf(session)) >= rank(level)) return Promise.resolve(session);
     if (locking.has(session.id)) return locking.get(session.id);
     const run = (async () => {
       if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
       if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
-      if (agents.agentOfSession(session) !== 'claude') throw shown(`${agents.agent(agents.agentOfSession(session)).product} sessions cannot be locked down yet`);
+      const holds = lockdownAgent({ agent: agents.agentOfSession(session), ownSignIn: runsOnOwnSignIn(session, session.owner ? userSettings?.view(session.owner) : null) });
+      if (!holds.ok) throw shown(`this session cannot be locked down: ${holds.why}`);
+      // An agent other than claude takes the lockdown's proxy settings only as it starts (statusd starts it for the lockdown),
+      // so a running one is not locked: it would be cut off from GitHub and the model.
+      if (!atStart && agents.agentOfSession(session) !== 'claude' && !isLockedDown(session)) {
+        throw shown(`a running ${agents.agent(agents.agentOfSession(session)).product} session cannot be locked down: it picks up the lockdown only as it starts, so ask for it at New session`);
+      }
       // Tightening a lockdown already on (limited to sealed): the network is isolated already, what is open through the
       // proxy is cut (the cuts), and its statusd is told again.
       const endpoint = await engageLockdown(session, { why, already: isLockedDown(session) });
@@ -719,7 +729,7 @@ export function createFleet({
     for (const session of [...state.sessions]) {
       if (!session.lockAfterSetup || isLockedDown(session) || session.status !== 'running' || !session.endpoint || locking.has(session.id)) continue;
       try {
-        await lockDown(session, { level: session.lockAfterSetup, why: 'chosen at New session', by: session.owner ?? session.startedBy ?? null });
+        await lockDown(session, { level: session.lockAfterSetup, why: 'chosen at New session', by: session.owner ?? session.startedBy ?? null, atStart: true });
         lockStartTries.delete(session.id);
       } catch (err) {
         const tries = (lockStartTries.get(session.id) ?? 0) + 1;
@@ -999,7 +1009,7 @@ export function createFleet({
       throw shown(`Not started: ${why}`);
     }
     // The repo's minimum lockdown, or a stricter one the person picked (never looser), applied once its setup is done.
-    const lockAfterSetup = chosenLockdown({ project, wanted: lockdown, agent: agents.agentOfSession({ options }), kind: qa ? 'qa' : review ? 'review' : kind });
+    const lockAfterSetup = chosenLockdown({ project, wanted: lockdown, agent: agents.agentOfSession({ options }), kind: qa ? 'qa' : review ? 'review' : kind, owner });
     const id = newId();
     const attached = attach ? await attach(id) : 0;
     const defaultBranch = kind === 'issue' ? `woodshed/${number}-${id}` : kind === 'task' ? `woodshed/${owner}-${id}` : null;

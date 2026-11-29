@@ -236,8 +236,16 @@ A session's network can be locked down by choice, without production data. Two l
   session can edit. It applies to My Woodshed sessions and to shared sessions running Claude; a question from Slack, a
   QA run and a review are the console's own and are not covered yet. A person starting a session picks a level at New
   session (Network), the repo's minimum or a stricter one, never a looser one (`fleet.chosenLockdown`). A session the
-  console cannot give the level to is refused at start, never started open instead: so far that is any agent but Claude,
-  and any launcher but the local docker one.
+  console cannot give the level to is refused at start, never started open instead.
+- **Which agents.** A lockdown leaves a session the console and little else, so the agent's model calls must go through the
+  console (`console/lockdownAgents.mjs`). **Claude**: yes, through the Anthropic proxy, whichever token it had. **Codex**
+  and **Antigravity CLI**: yes on the team's credential, through the console's OpenAI or Gemini proxy; **no** when the
+  session runs on its owner's own Codex sign-in or Google login, which call OpenAI or Google directly. **Grok Build** and
+  **OpenCode**: never, they call their provider directly on the owner's own sign-in and there is no team credential for the
+  console to carry. The level is refused for those, at New session and by a repo's minimum, with the reason. Codex and
+  Antigravity are not started until the lockdown is in place (statusd starts them with the notice and the prompt), so a
+  *running* one cannot be locked, only one that asked at New session. Their rules file is written before the lockdown, so
+  the notice typed first is what tells them; extra agents started beside another stop at a lockdown, as for a taint.
 - **Lock down.** A running Claude session's owner (a shared one's assignee) can lock it down from its page, after
   typing `lock down` (`POST /api/sessions/<id>/lockdown`, `level` `limited` or `sealed`); from limited it can go to sealed.
   Nothing loosens a lockdown; Resume starts the session locked, at its level.

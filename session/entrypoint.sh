@@ -134,8 +134,10 @@ locked() { [ "${WOODSHED_LOCKED:-}" = 1 ] || [ -f /tmp/woodshed-locked ] || tain
 # A lockdown chosen at New session (WOODSHED_LOCK_AFTER_SETUP, console/fleet.mjs) is applied by the console once the
 # setup is done, which for a Claude session is: the checkout cloned, the installs run, claude open. Until then claude
 # gets no prompt: it is held in /tmp/woodshed-held-prompt.md, and statusd types it as the first thing claude reads
-# after the lockdown (session/statusd.mjs, POST /lockdown). Not for a QA run, a review or another agent.
-lockPending() { [ -n "${WOODSHED_LOCK_AFTER_SETUP:-}" ] && ! locked && [ "${AGENT:-claude}" = claude ] && [ -z "${SESSION_MODE:-}" ]; }
+# after the lockdown (session/statusd.mjs, POST /lockdown). Codex and Antigravity CLI, which the console can keep inside a
+# lockdown on the team's credential (console/lockdownAgents.mjs), are not started at all until then: statusd starts them
+# with the notice and the prompt. Not for a QA run, a review, Grok Build or OpenCode (the console refuses them the level).
+lockPending() { [ -n "${WOODSHED_LOCK_AFTER_SETUP:-}" ] && ! locked && [ -z "${SESSION_MODE:-}" ] && case "${AGENT:-claude}" in claude | codex | antigravity) true ;; *) false ;; esac; }
 
 # A POST to the console's session API, its answer into <file>, and the status code on stdout: 000 when the console
 # never answered whole. Only for a call that is safe to repeat. The console is away for a few seconds on each
@@ -1377,6 +1379,10 @@ startAgent() {
     # The review reads the diff and sends its verdict to the console; no app, so it does not wait on statusd.
     touch /tmp/review-running
     agentRun "SESSION_DIR=$SESSION_DIR bash $SESSION_DIR/review.sh"
+  elif lockPending && [ "${AGENT:-claude}" != claude ]; then
+    log "Agent not started until the network is locked down" "(agent: $AGENT, level: $WOODSHED_LOCK_AFTER_SETUP)"
+    [ ! -f /tmp/woodshed-prompt.md ] || mv /tmp/woodshed-prompt.md /tmp/woodshed-held-prompt.md
+    printf '%s' "$(agentCommand)$(promptFlag)" > /tmp/woodshed-agent-start-command
   elif [ "${AGENT:-claude}" != claude ]; then
     # Only claude's conversation is kept between runs (its Claude home), so another agent's resume starts the prompt again.
     if [ "${REVIEW_ONLY:-}" = 1 ]; then
