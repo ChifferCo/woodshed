@@ -73,12 +73,12 @@ export function anonymousVisibility({ request = https.request } = {}) {
  *          upstream?: {request?: typeof https.request, connect?: (port: number, host: string) => net.Socket, ca?: string|Buffer,
  *                      port?: number, lookup?: Function},
  *          now?: () => number}} opts
- *   `branchOf` names the one branch a push may update, the session's own (`session.branch`). `isLocked` is the fleet's: true from the moment a lockdown starts. `repoOf` names the session's own project's repo,
+ *   `branchOf` names the one branch a push may update: the one fixed at the session's start (`pushBranch`, else `madeBranch`), never `branch`, which the session's own reports change. `isLocked` is the fleet's: true from the moment a lockdown starts. `repoOf` names the session's own project's repo,
  *   which it may always read (fetch, clone, API reads), public or not. `orgOf` names the owner whose private repos a
  *   session may reach: its project's. `upstream` is where calls go, the real GitHub and internet but in tests
  * @returns {http.Server}  not yet listening
  */
-export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, branchOf = (session) => session.branch ?? null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup }) {
+export function createEgressProxy({ sessions, isLocked, orgOf, repoOf = () => null, branchOf = (session) => session.pushBranch ?? session.madeBranch ?? null, certs, visibility = anonymousVisibility(), upstream = {}, now = Date.now, passThrough = () => true, lookup = dns.lookup }) {
   const request = upstream.request ?? https.request;
   const connect = upstream.connect ?? ((port, host) => net.connect(port, host));
   const plainRequest = upstream.plainRequest ?? http.request;

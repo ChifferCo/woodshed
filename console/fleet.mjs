@@ -842,6 +842,9 @@ export function createFleet({
       branch: branch || defaultBranch,
       // The branch the console made for it, when it made one: `branch` follows what statusd says is checked out.
       ...(!branch && defaultBranch ? { madeBranch: defaultBranch } : {}),
+      // The one branch a locked session may push (egressProxy.mjs). `branch` follows what the session reports, which the
+      // session can set to anything, so this never changes after the start.
+      ...(branch || defaultBranch ? { pushBranch: branch || defaultBranch } : {}),
       status: 'queued', state: null, createdAt: nowIso(), startedAt: null, stoppedAt: null,
       lastActiveAt: null, checkedAt: null, stopReason: null, error: null,
       head: null, prUrl: null, lastMessage: null, commentId: null,

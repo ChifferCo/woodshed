@@ -4361,8 +4361,10 @@ test('a private session keeps the branch the console made for it, and one starte
   statuses[own.id] = { state: 'working', branch: 'woodshed/ana-dev-x' };
   await fleet.tick();
   assert.deepEqual([own.branch, own.madeBranch], ['woodshed/ana-dev-x', `woodshed/joel-${own.id}`], 'a checkout does not move it');
+  assert.equal(own.pushBranch, `woodshed/joel-${own.id}`, 'the branch a locked session may push stays the one made');
   const onBranch = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'feature/shared' });
   assert.equal(onBranch.madeBranch, undefined);
+  assert.equal(onBranch.pushBranch, 'feature/shared');
 });
 
 test('a private watch whose project left the console ends, reading nothing of the default repo', async () => {

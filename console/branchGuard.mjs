@@ -17,15 +17,16 @@ export function judgeBranchGuard(read) {
   const { branch } = read;
   const rules = read.rules ?? [];
   const classic = read.protection;
-  if (!read.protected && !rules.length && !classic) {
+  // Rulesets GitHub would not list may cover the branch whatever its flag says: that is not "nothing protects it".
+  if (!read.protected && read.rules && !classic) {
     return { status: 'none', branch, message: `Nothing protects ${branch}: a session's token can push to it and merge a pull request into it. Protect it on GitHub (Settings, Rules), requiring a pull request with an approving review.` };
   }
   const pullRule = rules.find((rule) => rule.type === 'pull_request');
   const reviews = classic?.required_pull_request_reviews ?? null;
   const approvals = Math.max(pullRule?.parameters?.required_approving_review_count ?? 0, reviews?.required_approving_review_count ?? 0);
   const blocksPush = Boolean(pullRule || reviews || classic?.restrictions);
-  if (!rules.length && !classic) {
-    return { status: 'unverified', branch, message: `${branch} is protected, but the console could not read how (classic protection needs the GitHub App's Administration: read). Check it requires a pull request with an approving review.` };
+  if ((!rules.length && !classic) || (!read.protected && !read.rules && !classic)) {
+    return { status: 'unverified', branch, message: `The console could not read how ${branch} is protected, or whether it is (classic protection needs the GitHub App's Administration: read). Check it requires a pull request with an approving review.` };
   }
   const missing = [];
   if (!blocksPush) missing.push('push to it directly (no pull request is required)');

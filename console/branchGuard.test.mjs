@@ -32,6 +32,28 @@ test('protection whose details GitHub would not give is said to be unchecked, no
   assert.equal(judgeBranchGuard(read({ protected: true, rules: null, protection: null })).status, 'unverified');
 });
 
+test('rulesets GitHub would not list are not read as no protection', () => {
+  assert.equal(judgeBranchGuard(read({ rules: null })).status, 'unverified');
+  assert.equal(judgeBranchGuard(read({ rules: [] })).status, 'none');
+});
+
+test('the default branch\'s reads are asked of GitHub, and a 403 on one of them is not an error', async () => {
+  const { createGitHub } = await import('./github.mjs');
+  const asked = [];
+  const run = async (_gh, args) => {
+    const path = args[1];
+    asked.push(path);
+    if (path === 'repos/acme/api') return { stdout: '{"default_branch":"release/1"}' };
+    if (path === 'repos/acme/api/branches/release%2F1') return { stdout: '{"protected":true}' };
+    if (path.endsWith('/rules/branches/release%2F1')) return { stdout: '[{"type":"pull_request","parameters":{"required_approving_review_count":1}}]' };
+    throw Object.assign(new Error('gh: Resource not accessible (HTTP 403)'), { stderr: 'HTTP 403' });
+  };
+  const read = await createGitHub({ repo: 'acme/api', run }).branchGuard();
+  assert.deepEqual([read.branch, read.protected, read.rules.length, read.protection], ['release/1', true, 1, null]);
+  assert.equal(judgeBranchGuard(read).status, 'protected');
+  assert.ok(asked.includes('repos/acme/api/branches/release%2F1/protection'));
+});
+
 test('a failed read says it did not check, and a good one is kept for a while', async () => {
   const warn = console.warn;
   console.warn = () => {};

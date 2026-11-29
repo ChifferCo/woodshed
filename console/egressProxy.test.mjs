@@ -53,7 +53,7 @@ async function setup(t, { passThrough = () => true, names = {}, connect: connect
   const github = await fakeGitHub(t);
   const certs = createEgressCerts({ dir: tmp(t, 'egress-ca-'), hosts: GITHUB_HOSTS });
   const sessions = [
-    { id: 'aaaa1111', token: 'tok-tainted', status: 'running', taintedAt: '2026-11-19T10:00:00Z', branch: 'woodshed/dev-aaaa1111' },
+    { id: 'aaaa1111', token: 'tok-tainted', status: 'running', taintedAt: '2026-11-19T10:00:00Z', branch: 'woodshed/dev-aaaa1111', pushBranch: 'woodshed/dev-aaaa1111' },
     { id: 'bbbb2222', token: 'tok-guarded', status: 'running' },
   ];
   const lookup = (host, opts, cb) => (opts?.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4));
@@ -247,9 +247,20 @@ test('a locked session pushes its own branch and no other ref, and what cannot b
 
 test('a locked session with no branch of its own pushes nothing', async (t) => {
   const { port, ca, github, sessions } = await setup(t);
-  delete sessions[0].branch;
+  delete sessions[0].pushBranch;
   const refused = await viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: pushBody('main') });
   assert.equal(refused.status, 403);
   assert.match(refused.body, /no branch of its own/);
   assert.equal(github.seen.length, 0);
+});
+
+test('a locked session cannot move the branch it may push by checking another out', async (t) => {
+  const { port, ca, github, sessions } = await setup(t);
+  sessions[0].branch = 'main';
+  const push = (ref) => viaProxy({ port, ca, host: 'github.com', method: 'POST', path: '/acme/api.git/git-receive-pack', body: pushBody(ref) });
+  const refused = await push('main');
+  assert.equal(refused.status, 403);
+  assert.match(refused.body, /only its own branch \(woodshed\/dev-aaaa1111\)/);
+  assert.equal((await push('woodshed/dev-aaaa1111')).status, 200);
+  assert.equal(github.seen.length, 1);
 });
