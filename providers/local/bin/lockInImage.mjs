@@ -136,8 +136,10 @@ async function main() {
 
   const docker = createDockerLauncher({ image: IMAGE, memory: '6g', cpus: '2', hostDocker: true, addHosts: [`${CONSOLE_NAME}:${ADDRESS}`], reachHost: REACH });
   // The proof's own: a session that ends is shown with the end of its log, which the fleet never reads for a tainted one.
+  // PROOF_GUARDED=1: as AWS's guarded network, which sends an open session out through the console's proxy from the start.
   const launcher = {
     ...docker,
+    ...(process.env.PROOF_GUARDED === '1' ? { guardsEgress: true } : {}),
     async stop(ref) {
       const tail = spawnSync('docker', ['logs', '--tail', '25', ref], { encoding: 'utf8' });
       if (tail.status === 0) console.log(`--- the end of ${ref}'s log ---\n${`${tail.stdout}${tail.stderr}`.trim()}\n---`);
