@@ -29,7 +29,9 @@ if { [ -f "${WOODSHED_TAINT_MARKER:-/tmp/woodshed-tainted}" ] || [ -f "${WOODSHE
   fi
   # shellcheck disable=SC1091
   [ ! -f /tmp/woodshed-egress.env ] || . /tmp/woodshed-egress.env
-  WOODSHED_CLAUDE_AUTH=plan
+  # Through the console, as before: a session on the team key already is, and stays on it (it has no plan to call on).
+  # Any other (its own token, called directly, or none) goes through the console on the plan.
+  [ "${WOODSHED_CLAUDE_AUTH:-}" = key ] || WOODSHED_CLAUDE_AUTH=plan
 fi
 case "${WOODSHED_CLAUDE_AUTH:-}" in
   key) export ANTHROPIC_API_KEY=$SESSION_TOKEN ANTHROPIC_BASE_URL=$WOODSHED_CONSOLE_URL/anthropic ;;
