@@ -439,7 +439,7 @@ export function createFleet({
   function settleLostToolCalls() {
     for (const s of state.sessions ?? []) {
       for (const e of s.mcpToolCalls?.recent ?? []) {
-        if (e.outcome === 'asked') Object.assign(e, { outcome: 'abandoned', approval: undefined, expiresAt: undefined, settledAt: nowIso() });
+        if (e.outcome === 'asked') Object.assign(e, { outcome: 'abandoned', approval: undefined, expiresAt: undefined, settledAt: nowIso(), ...(s.taintedAt && { args: undefined }) });
       }
     }
   }

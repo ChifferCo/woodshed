@@ -2168,7 +2168,7 @@
           `${c.server}: ${c.tool}`,
           h('span', { class: 'msg-at' }, ` · ${c.rule ? `rule ${c.rule}` : 'no rule names it'} · ${W.ago(c.settledAt ?? c.at)}${c.by ? ` · by @${c.by}` : ''}`),
           c.approval && [
-            c.args && h('span', { class: 'msg-text' }, c.args),
+            c.args && h('span', { class: 'msg-args' }, c.args),
             h('span', { class: 'msg-text' },
               h('button', { type: 'button', class: 'btn btn-open btn-sm', onclick: () => decideToolCall(s, c, 'approve') }, 'Approve'), ' ',
               h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => decideToolCall(s, c, 'deny') }, 'Deny'),
