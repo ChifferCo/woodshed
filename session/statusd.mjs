@@ -217,6 +217,7 @@ const CODEX = AGENT === 'codex';
 const GROK = AGENT === 'grok';
 const OPENCODE = AGENT === 'opencode';
 const ANTIGRAVITY = AGENT === 'antigravity';
+const PI = AGENT === 'pi';
 // The agents whose input box statusd reads from the screen (panePrompt.mjs, composerText): claude's and codex's. The
 // others' boxes are not read: a message to them is typed only between turns, with no prompt on screen, as for any.
 const READS_BOX = CLAUDE || CODEX;
@@ -231,6 +232,8 @@ const GROK_HOME = process.env.GROK_HOME || path.join(os.homedir(), '.grok');
 const OWN_AUTH_FILES = {
   grok: path.join(GROK_HOME, 'auth.json'),
   opencode: path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'auth.json'),
+  // Pi refreshes a subscription login by itself and writes its auth.json back.
+  pi: path.join(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'), 'auth.json'),
 };
 const AGENT_GIVEN_FILE = path.join(os.homedir(), '.config/woodshed/agent-auth');
 // Antigravity CLI beside another agent: the owner's own Google login the console sent with the start, as it was given.
@@ -646,7 +649,8 @@ async function newestTranscript() {
 // for the dev console's made-up sessions (console/bin/devChatSession.mjs): the fleet never sets them, so they are in no
 // PER_SESSION_ENV (providers/aws/ecsLauncher.mjs).
 const CODEX_READY_FILE = process.env.WOODSHED_CODEX_READY_FILE || '/tmp/woodshed-codex-ready';
-const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && process.env.SESSION_MODE !== 'review' ? createAgents({
+// Pi has none beside it, as it is beside none (its sign-in and its folder are one session's own).
+const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && !PI && process.env.SESSION_MODE !== 'review' ? createAgents({
   run,
   repoDir: REPO_DIR,
   bin: process.env.WOODSHED_AGENT_BIN || path.join(import.meta.dirname, 'bin'),
@@ -1546,7 +1550,7 @@ async function boxEmpty() {
   if (readPrompt(colored.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))) return true;
   // Grok Build's and OpenCode's: a draft seen there holds the message back; a box this cannot read is taken as empty, as
   // it was before it was read (draftInBox).
-  if (AGENT === 'grok' || AGENT === 'opencode' || ANTIGRAVITY) return draftInBox(colored, AGENT) !== true;
+  if (AGENT === 'grok' || AGENT === 'opencode' || ANTIGRAVITY || PI) return draftInBox(colored, AGENT) !== true;
   // A box statusd does not read is taken as empty: the agent is at its prompt between turns, with no prompt on screen.
   if (!READS_BOX) return true;
   return composerEmpty(colored, AGENT) === true;

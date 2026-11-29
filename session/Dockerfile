@@ -54,6 +54,11 @@ ARG PG_CLIENT_MAJOR=16
 # The agents that run on their owner's own sign-in (shared/agents.cjs), installed in the runtime stage. Global, so the
 # last stage can add them to a published runtime from before them.
 ARG OPENCODE_VERSION=1.19.6
+# Pi (https://pi.dev), from npm under its new name (@mariozechner/pi-coding-agent is deprecated), with no install scripts. It
+# needs `rg` and `fd` for its grep and find tools, which it would download from GitHub at a first run otherwise: they come
+# from apt here, and session/bin/pi runs it offline (PI_OFFLINE), which also keeps a repo's own `.pi/settings.json` from
+# running a command of its own at start (`npmCommand`, measured with 0.74.2).
+ARG PI_VERSION=0.74.2
 # Grok Build: the raw binary x.ai's installer downloads (https://x.ai/cli/install.sh), which publishes no checksums: these
 # are sha256 of the 1.0.92 binaries as downloaded, so a changed file fails the build.
 ARG GROK_VERSION=1.0.92
@@ -176,11 +181,12 @@ RUN case "$TARGETARCH" in \
   && chmod 755 /usr/local/lib/docker/cli-plugins/docker-buildx
 
 # Grok Build as `grok`, the name its own installer gives it, OpenCode from npm, whose postinstall puts the
-# platform's binary in place of a stub (so scripts must run), and Antigravity CLI as `agy`. Pinned by the ARGs at the top.
+# platform's binary in place of a stub (so scripts must run), Antigravity CLI as `agy`, and Pi from npm (no scripts). Pinned by the ARGs at the top.
 # None updates itself in a session: their wrappers in session/bin and the configs the entrypoint writes turn their updaters off, rather than
 # ENV here, which the db-admin task would refuse (dbAdmin.mjs, unexpectedEnv). The last stage installs them again on a
 # published runtime built before they were in it.
 ARG OPENCODE_VERSION
+ARG PI_VERSION
 ARG GROK_VERSION
 ARG GROK_SHA256_AMD64
 ARG GROK_SHA256_ARM64
@@ -202,7 +208,10 @@ RUN case "$TARGETARCH" in \
   && echo "${agy_sha}  /tmp/agy.tar.gz" | sha512sum -c - \
   && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
   && install -m 755 /tmp/antigravity /usr/local/bin/agy && rm /tmp/agy.tar.gz /tmp/antigravity \
-  && echo "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}" > /usr/local/share/woodshed-agents
+  && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force \
+  && apt-get update && apt-get install -y --no-install-recommends ripgrep fd-find && rm -rf /var/lib/apt/lists/* \
+  && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
+  && echo "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}, pi ${PI_VERSION}" > /usr/local/share/woodshed-agents
 
 # The session should not be root: the node image's own uid 1000 user runs everything below.
 USER node
@@ -301,6 +310,7 @@ RUN if docker --version 2>/dev/null | grep -qF "version ${DOCKER_VERSION}," \
 # The runtime stage's agents, for a published runtime built before they were in it: the same install, skipped when the
 # runtime has these versions.
 ARG OPENCODE_VERSION
+ARG PI_VERSION
 ARG GROK_VERSION
 ARG GROK_SHA256_AMD64
 ARG GROK_SHA256_ARM64
@@ -308,7 +318,7 @@ ARG AGY_VERSION
 ARG AGY_BUILD
 ARG AGY_SHA512_AMD64
 ARG AGY_SHA512_ARM64
-RUN if [ "$(cat /usr/local/share/woodshed-agents 2>/dev/null)" = "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}" ]; then echo "agents from the runtime"; exit 0; fi \
+RUN if [ "$(cat /usr/local/share/woodshed-agents 2>/dev/null)" = "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}, pi ${PI_VERSION}" ]; then echo "agents from the runtime"; exit 0; fi \
   && case "$TARGETARCH" in \
     amd64) grok_arch=x86_64; grok_sha="$GROK_SHA256_AMD64"; agy_file=linux-x64/cli_linux_x64.tar.gz; agy_sha="$AGY_SHA512_AMD64" ;; \
     arm64) grok_arch=aarch64; grok_sha="$GROK_SHA256_ARM64"; agy_file=linux-arm/cli_linux_arm64.tar.gz; agy_sha="$AGY_SHA512_ARM64" ;; \
@@ -323,7 +333,10 @@ RUN if [ "$(cat /usr/local/share/woodshed-agents 2>/dev/null)" = "grok ${GROK_VE
   && echo "${agy_sha}  /tmp/agy.tar.gz" | sha512sum -c - \
   && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
   && install -m 755 /tmp/antigravity /usr/local/bin/agy && rm /tmp/agy.tar.gz /tmp/antigravity \
-  && echo "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}" > /usr/local/share/woodshed-agents
+  && npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force \
+  && apt-get update && apt-get install -y --no-install-recommends ripgrep fd-find && rm -rf /var/lib/apt/lists/* \
+  && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
+  && echo "grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}, pi ${PI_VERSION}" > /usr/local/share/woodshed-agents
 
 # The base stage's psql, for a published runtime built before it was there: the same install, skipped when the runtime
 # has that major.

@@ -850,9 +850,9 @@ test('on a terminal, setup waits for the browser approval of its sign-in and goe
   assert.deepEqual(after.calls.slice(0, 4), [['status'], ['login', '--no-wait'], ['login', '--no-wait'], ['login', '--no-wait']]);
   assert.ok(clock.slept.every((ms) => ms === 5000), 'asks every 5 seconds');
   const text = after.lines.join('\n');
-  assert.match(text, /^Setup has 8 steps: 1\. Sign in, 2\. Repos, 3\. Claude Code and Codex, 4\. Grok Build and OpenCode \(optional\), 5\. Review on your repos, 6\. Reviews of your open pull requests, 7\. Agent terminal \(optional\), 8\. A first coding session \(optional\)\./);
+  assert.match(text, /^Setup has 8 steps: 1\. Sign in, 2\. Repos, 3\. Claude Code and Codex, 4\. Grok Build, OpenCode and Pi \(optional\), 5\. Review on your repos, 6\. Reviews of your open pull requests, 7\. Agent terminal \(optional\), 8\. A first coding session \(optional\)\./);
   assert.match(text, /Step 1 of 8: Sign in\n\[waiting\] Your code is BCDF-GHJK\. On the sign-in page, check it shows the same code, then press Sign in the CLI\. Setup waits here and goes on once you have \(Ctrl-C stops it\)\. https:\/\/console\.example\/cli\?code=BCDF-GHJK\n\[done\] Signed in as @mia-dev/);
-  assert.match(text, /Step 2 of 8: Repos[^]*Step 3 of 8: Claude Code and Codex[^]*Step 4 of 8: Grok Build and OpenCode \(optional\)[^]*Step 5 of 8[^]*Step 6 of 8[^]*Step 7 of 8[^]*Step 8 of 8[^]*\[done\] Setup is finished\./);
+  assert.match(text, /Step 2 of 8: Repos[^]*Step 3 of 8: Claude Code and Codex[^]*Step 4 of 8: Grok Build, OpenCode and Pi \(optional\)[^]*Step 5 of 8[^]*Step 6 of 8[^]*Step 7 of 8[^]*Step 8 of 8[^]*\[done\] Setup is finished\./);
   assert.doesNotMatch(text, /not finished/);
 });
 
@@ -875,7 +875,7 @@ test('a sign-in not approved before its code expires stops setup, saying it is n
   assert.ok(clock.t - 1_000_000 <= 600_000, 'never polls past the code\'s expiry, which would start a new code');
   const text = after.lines.join('\n');
   assert.match(text, /\[needs you\] The code BCDF-GHJK was not approved in time\. Run setup again for a new one\./);
-  assert.match(text, /Setup is not finished: it stopped at step 1 of 8, Sign in\. Still to do after it: 2\. Repos, 3\. Claude Code and Codex, 4\. Grok Build and OpenCode \(optional\), 5\. Review on your repos, 6\. Reviews of your open pull requests, 7\. Agent terminal \(optional\), 8\. A first coding session \(optional\)\. Run woodshed setup again/);
+  assert.match(text, /Setup is not finished: it stopped at step 1 of 8, Sign in\. Still to do after it: 2\. Repos, 3\. Claude Code and Codex, 4\. Grok Build, OpenCode and Pi \(optional\), 5\. Review on your repos, 6\. Reviews of your open pull requests, 7\. Agent terminal \(optional\), 8\. A first coding session \(optional\)\. Run woodshed setup again/);
 });
 
 test('a sign-in denied in the browser while setup waits stops it as refused', async () => {
@@ -983,7 +983,7 @@ test('on a terminal, setup offers each sign-in file it finds, naming the file an
     `Send ${opencodeShown} to ${origin} as your OpenCode sign-in? It is sent over this command line's sign-in and never printed. [y/N] `,
   ]);
   assert.deepEqual(pushes(after.calls), [['sign-in', 'push', 'grok'], ['sign-in', 'push', 'opencode']]);
-  assert.match(after.lines.join('\n'), new RegExp(`Step 4 of 8: Grok Build and OpenCode \\(optional\\)\\n\\[done\\] Saved your Grok Build sign-in on https://console\\.example, from ${G}\\.`));
+  assert.match(after.lines.join('\n'), new RegExp(`Step 4 of 8: Grok Build, OpenCode and Pi \\(optional\\)\\n\\[done\\] Saved your Grok Build sign-in on https://console\\.example, from ${G}\\.`));
   assertNoContent(after);
 });
 

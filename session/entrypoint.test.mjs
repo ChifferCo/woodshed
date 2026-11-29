@@ -559,8 +559,8 @@ test('refreshDeps runs an install again where a file changed or a glob matches a
   assert.equal(refreshDeps(repo).runs, 3, 'an install the image has no record of, as one a branch added, runs');
 });
 
-test('a Grok Build or OpenCode session runs none of the branch\'s installs by itself, and says which to run', (t) => {
-  for (const [agent, product] of [['grok', 'Grok Build'], ['opencode', 'OpenCode']]) {
+test('a Grok Build, OpenCode or Pi session runs none of the branch\'s installs by itself, and says which to run', (t) => {
+  for (const [agent, product] of [['grok', 'Grok Build'], ['opencode', 'OpenCode'], ['pi', 'Pi']]) {
     const repo = depsRepo(t);
     assert.equal(refreshDeps(repo, { AGENT: agent }).status, 'ready\n', `${agent}: nothing changed, nothing to run`);
     fs.writeFileSync(path.join(repo.repoDir, 'api/deps.lock'), 'v2');
@@ -1069,14 +1069,14 @@ test('a Codex session trusts its checkout in the owner\'s own config.toml, and t
   assert.equal(owner.override, '# Woodshed rules\n\nOpen a pull request.\n\n\n# Your own instructions, from ~/.codex/AGENTS.md\n\nUse pnpm.\n', 'codex reads this in place of AGENTS.md: the rules, then theirs');
 });
 
-test('extra agents in Grok Build and OpenCode sessions skip branch startup configuration', (t) => {
+test('extra agents in Grok Build, OpenCode and Pi sessions skip branch startup configuration', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-extra-agent-flags-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const mcp = path.join(tmp, 'mcp.json');
   fs.writeFileSync(mcp, '{}');
   const script = ['set -euo pipefail', 'tainted() { return 1; }', fn('claudeFlags'), fn('extraClaudeFlags'),
     'extraClaudeFlags > "$FLAGS_FILE"'].join('\n');
-  for (const agent of ['grok', 'opencode', 'claude', 'codex']) {
+  for (const agent of ['grok', 'opencode', 'pi', 'claude', 'codex']) {
     const flagsFile = path.join(tmp, 'flags');
     execFileSync('bash', ['-c', script], { env: { PATH: process.env.PATH, SESSION_DIR, AGENT: agent, MCP_CONFIG: mcp, FLAGS_FILE: flagsFile } });
     const flags = fs.readFileSync(flagsFile, 'utf8');
@@ -1545,6 +1545,12 @@ test('each agent gets its own flags for the mode, model and effort New session p
     { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, AGENT: agent, SESSION_DIR: '/opt/woodshed/session' }) });
   assert.equal(command('grok'), '/opt/woodshed/session/bin/grok --no-alt-screen --no-auto-update --always-approve|');
   assert.equal(command('opencode'), '/opt/woodshed/session/bin/opencode --auto| --prompt');
+  // Pi: every tool in auto, the read-only ones in plan, and the thinking level for the effort. Its first message is positional.
+  assert.equal(agentFlags('piFlags', {}), '');
+  assert.equal(agentFlags('piFlags', { PERMISSION_MODE: 'plan', MODEL: 'anthropic/claude-sonnet-4-5:high', EFFORT: 'medium' }), ' --tools read,grep,find,ls --model anthropic/claude-sonnet-4-5:high --thinking medium');
+  const piCommand = execFileSync('bash', ['-c', [fn('piFlags'), fn('agentCommand'), fn('promptFlag'), 'printf "%s|%s" "$(agentCommand)" "$(promptFlag)"'].join('\n')],
+    { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, AGENT: 'pi', SESSION_DIR: '/opt/woodshed/session' }) });
+  assert.equal(piCommand, '/opt/woodshed/session/bin/pi|');
   assert.ok(fn('startAgent').includes('agentRun "$(agentCommand)$(promptFlag) \\"\\$(cat /tmp/woodshed-prompt.md)\\""'), 'the prompt after the agent\'s own flag for it');
 });
 
@@ -1556,12 +1562,14 @@ function configureAgent(name, auth, env = {}) {
   fs.writeFileSync(path.join(home, '.config', 'woodshed', 'agent-auth'), auth, { mode: 0o600 });
   fs.writeFileSync(path.join(tmp, 'woodshed-rules.md'), '# Woodshed rules\n');
   const vars = ['OWN_AGENT_AUTH_FILE=$HOME/.config/woodshed/agent-auth', 'GROK_HOME_DIR=$HOME/.grok',
-    'OPENCODE_DATA_DIR=$HOME/.local/share/opencode', 'OPENCODE_CONFIG_DIR=$HOME/.config/opencode'];
+    'OPENCODE_DATA_DIR=$HOME/.local/share/opencode', 'OPENCODE_CONFIG_DIR=$HOME/.config/opencode', 'PI_DIR=$HOME/.pi/agent'];
   const script = ['set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { echo "ERROR: $*"; exit 1; }', ...vars,
     fn('ownAgentAuthIsKey'), fn('agentDir'),
     name === 'configureGrok'
       ? `WOODSHED_RULES_FILE="${tmp}/woodshed-rules.md"; . "${SESSION_DIR}/grokSetup.sh"`
-      : `WOODSHED_RULES_FILE="${tmp}/woodshed-rules.md"; . "${SESSION_DIR}/opencodeSetup.sh"
+      : name === 'configurePi'
+        ? `WOODSHED_RULES_FILE="${tmp}/woodshed-rules.md"; . "${SESSION_DIR}/piSetup.sh"`
+        : `WOODSHED_RULES_FILE="${tmp}/woodshed-rules.md"; . "${SESSION_DIR}/opencodeSetup.sh"
 ${fn(name)}`,
     name].join('\n');
   const read = (file) => (fs.existsSync(path.join(home, file)) ? fs.readFileSync(path.join(home, file), 'utf8') : null);
@@ -1684,7 +1692,7 @@ test('OpenCode: the repo\'s AGENTS.md, or its CLAUDE.md, is copied after the rul
 
 test('an own-sign-in agent\'s start stops without its sign-in, and keeps the copy it was given', () => {
   const settings = fn('fetchOwnerSettings');
-  assert.match(settings, /grok \| opencode\)/);
+  assert.match(settings, /grok \| opencode \| pi\)/);
   assert.match(settings, /\[ -n "\$token" \] \|\| die "the console sent no sign-in for \$\{AGENT\}: save yours on My settings"/);
   assert.match(settings, /\(umask 077 && printf '%s' "\$token" > "\$OWN_AGENT_AUTH_FILE"\)/);
   assert.match(fn('configureMcp'), /\[ "\$\{AGENT:-claude\}" = claude \]/, 'MCP servers only for claude');
@@ -1817,7 +1825,7 @@ test('an Antigravity CLI session without a sign-in is not refused: its sign-in i
   assert.doesNotMatch(branch, /\bdie\b/);
   assert.match(branch, /if \[ -n "\$token" \]; then/);
   assert.match(branch, /\(umask 077 && printf '%s' "\$token" > "\$OWN_AGENT_AUTH_FILE"\)/);
-  assert.doesNotMatch(settings.split('grok | opencode)')[1].split(';;')[0], /antigravity/, 'grok and opencode still need theirs');
+  assert.doesNotMatch(settings.split('grok | opencode | pi)')[1].split(';;')[0], /antigravity/, 'grok, opencode and pi still need theirs');
 });
 
 test('an Antigravity CLI on its owner\'s login runs none of the branch\'s installs by itself, and on the team\'s key runs them', (t) => {
@@ -1850,4 +1858,39 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(claudeBeside(''), /--mcp-config/);
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
+});
+
+test('Pi: its auth.json, a settings file that tells pi.dev nothing, no models.json, and the rules', () => {
+  const auth = '{"anthropic":{"type":"api_key","key":"sk-ant-x"},"openai-codex":{"type":"oauth","access":"a","refresh":"r","expires":1}}';
+  const p = configureAgent('configurePi', auth);
+  assert.equal(p.read('.pi/agent/auth.json'), auth);
+  assert.equal(p.mode('.pi/agent/auth.json'), 0o600);
+  assert.deepEqual(JSON.parse(p.read('.pi/agent/settings.json')), { enableInstallTelemetry: false, quietStartup: true, collapseChangelog: true });
+  assert.equal(p.read('.pi/agent/AGENTS.md'), '# Woodshed rules\n');
+  assert.equal(p.read('.pi/agent/models.json'), null, 'a models.json could point a provider at another address');
+  assert.match(p.out, /providers: anthropic openai-codex/);
+  assert.equal(configureAgent('configurePi', 'sk-ant-x').failed, true, 'a bare key is not its auth.json');
+});
+
+test('Pi: the wrapper turns off everything of the repo\'s that would run at start, and never updates or reports', () => {
+  const wrapper = fs.readFileSync(path.join(SESSION_DIR, 'bin', 'pi'), 'utf8');
+  for (const flag of ['--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes']) assert.ok(wrapper.includes(flag), flag);
+  // PI_OFFLINE is what stops the repo's .pi/settings.json running its npmCommand (measured with 0.74.2).
+  assert.match(wrapper, /export PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0/);
+  assert.match(wrapper, /exec "\$\{WOODSHED_REAL_PI:-\/usr\/local\/bin\/pi\}"/);
+});
+
+test('Pi\'s first message never starts with a dash or an @, which it would read as an option or a file', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-pi-prompt-'));
+  try {
+    for (const [task, written] of [['-rf fix it', ' -rf fix it\n'], ['@notes.md please', ' @notes.md please\n'], ['fix it', 'fix it\n']]) {
+      const out = path.join(tmp, 'prompt.md');
+      const script = ['set -euo pipefail', 'log() { :; }', 'die() { echo "$*"; exit 1; }', 'taskText() { printf %s "$TASK"; }',
+        fn('writePrompt').replace(/\/tmp\/woodshed-prompt\.md/g, out).replace(/\/tmp\/woodshed-attachments\.md/g, path.join(tmp, 'none')), 'writePrompt'].join('\n');
+      execFileSync('bash', ['-c', script], { env: isolatedEnv({ PATH: process.env.PATH, AGENT: 'pi', TASK: task }) });
+      assert.equal(fs.readFileSync(out, 'utf8'), written, task);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

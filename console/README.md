@@ -958,6 +958,17 @@ own `--model` takes, blank for the agent's default (OpenCode's is `provider/mode
 offer what each one's command line has (`efforts` and `permissionModes` in the registry). None of them gets the
 console's MCP servers yet, and Grok Build runs none of a repo's own either (`session/grokRequirements.toml`).
 
+**Pi** ([pi.dev](https://pi.dev)) is the third agent that runs on its owner's own sign-in alone (`shared/agents.cjs`, `pi`), with a
+card of its own on My settings: `users/<login>/pi-auth` holds `~/.pi/agent/auth.json`, the file `/login` in `pi` saves (an
+API key per provider, or a subscription login), saved with `POST /api/my/agent-auth/pi` and by `woodshed sign-in push pi`.
+It is checked on save: a map of provider to `{type: 'api_key', key}` or `{type: 'oauth', access, refresh, …}`, and a key
+written `!command` is refused, since Pi would run it. A subscription login rotates, so a session sends the refreshed file
+back at stop (`rotates: true`, `/agent-auth`), as OpenCode's. Pi does not review (`reviews: false`: no review proxy for it),
+has no team key, starts no agent beside it and is started beside none, and its Chat reads its own session file. The model is
+typed (`provider/model`, `:level` allowed; blank is Pi's default), the effort is its thinking level (`minimal` to `xhigh`),
+and the permissions are `auto` and `plan` (read-only tools), since Pi has no approval prompts. How the session starts it
+and what it leaves out is session/README.md's `AGENT` row for `pi`.
+
 **Antigravity CLI** (`agy`, Google's terminal agent) runs in a private session on either of two credentials, so its Agent
 card is offered with one of them (`/api/my`'s `agents.antigravity`):
 

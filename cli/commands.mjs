@@ -55,6 +55,7 @@ export const COMMANDS = [
       { name: 'review-prs', value: 'which', about: 'the open pull requests of yours to review now: all, none, or numbers separated by commas' },
       { name: 'grok-sign-in', optional: true, value: 'replace', values: ['replace'], about: 'save this computer\'s Grok Build sign-in as yours on My settings; =replace also replaces a saved one' },
       { name: 'opencode-sign-in', optional: true, value: 'replace', values: ['replace'], about: 'the same for OpenCode\'s' },
+      { name: 'pi-sign-in', optional: true, value: 'replace', values: ['replace'], about: 'the same for Pi\'s' },
       { name: 'skip-reviews', about: 'skip the review check, your reviewer choice and reviews of your pull requests' },
       { name: 'terminal', value: 'name', values: ['herdr', 'tmux'], about: 'agent terminal for new private sessions' },
       { name: 'no-herdr-add', with: ['terminal'], about: 'with herdr: start the watch without --add' },
@@ -90,7 +91,7 @@ export const COMMANDS = [
       // owner/name, or the project's name on a console that names projects (repo add --name).
       { name: 'repo', value: 'owner/name', about: 'the repo to work on (default: the one New session opens on for you)', check: /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9._-]+)?$/ },
       { name: 'branch', value: 'branch', about: 'work on this branch, or a pull request or issue: 123, pr 123, or its URL' },
-      { name: 'agent', value: 'agent', check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent it runs: claude, codex, grok, opencode, antigravity (default claude)' },
+      { name: 'agent', value: 'agent', check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent it runs: claude, codex, grok, opencode, antigravity, pi (default claude)' },
       { name: 'model', value: 'model', about: 'the agent\'s model (default the agent\'s own)' },
       { name: 'no-wait', about: 'print the session and return once the console has it' },
       { name: 'connect', needs: 'terminal', about: 'once it runs, put this terminal on its agent\'s, as connect does' },
@@ -180,7 +181,7 @@ export const COMMANDS = [
     about: 'hand one of your running sessions\' work to another agent: it stops, pushing its work, and a new session starts on its branch with that agent, its conversation attached as a file; then wait for the new one as new does',
     args: [id()],
     options: [
-      { name: 'agent', value: 'agent', required: true, check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent the new session runs (required): claude, codex, grok, opencode or antigravity' },
+      { name: 'agent', value: 'agent', required: true, check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent the new session runs (required): claude, codex, grok, opencode, antigravity or pi' },
       { name: 'model', value: 'model', about: 'its model (default the agent\'s own)' },
       { name: 'note', value: 'text', text: true, about: 'what to tell the new agent first, such as what is left to do' },
       { name: 'no-conversation', about: 'leave the conversation behind: the new session starts from the branch and the note' },
@@ -275,8 +276,8 @@ export const COMMANDS = [
   })),
   {
     path: ['sign-in', 'push', '<agent>'], effect: 'change', needs: 'computer', why: 'it sends the sign-in file the agent\'s own login saved on the person\'s computer',
-    about: 'save the Grok Build or OpenCode sign-in this computer\'s grok login or opencode auth login made as yours on My settings',
-    args: [{ name: 'agent', about: 'grok or opencode', check: /^(grok|opencode)$/ }],
+    about: 'save the Grok Build, OpenCode or Pi sign-in this computer\'s grok login, opencode auth login or pi /login made as yours on My settings',
+    args: [{ name: 'agent', about: 'grok, opencode or pi', check: /^(grok|opencode|pi)$/ }],
     options: [{ name: 'replace', about: 'replace one the console has already' }],
   },
 ];

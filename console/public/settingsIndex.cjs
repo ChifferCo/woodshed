@@ -30,6 +30,8 @@
       words: 'grok xai x.ai grok build api key auth.json token login log in credentials sign in agent' },
     { page: '/settings', id: 'opencode', title: 'OpenCode sign-in', note: 'The providers OpenCode signed in to, for your private OpenCode sessions.',
       words: 'opencode open code sst providers auth.json api key token login log in credentials sign in agent anthropic openai copilot' },
+    { page: '/settings', id: 'pi', title: 'Pi sign-in', note: 'The providers Pi signed in to, for your private Pi sessions.',
+      words: 'pi pi.dev coding agent earendil mario zechner providers auth.json api key token login log in credentials sign in agent anthropic openai subscription' },
     { page: '/settings', id: 'my-reviews', title: 'Reviews of my pull requests', note: 'Who reviews the pull requests you open: Claude Code, Codex, both, or no code review.',
       words: 'review reviewer reviews codex openai claude code both none no off agents second opinion verdict approve merge risk pull request pr' },
     { page: '/settings', id: 'my-terminal', title: 'Agent terminal', note: 'Whether your private sessions run their agent in tmux or in Herdr.',

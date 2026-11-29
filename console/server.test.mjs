@@ -1647,12 +1647,12 @@ test('/api/my names each agent\'s default as the person\'s shared settings have 
   const me = async (login) => JSON.parse(await getBody(port, '/api/my', { cookie: `woodshed_session=${login}` }));
 
   assert.deepEqual((await me('mia-dev')).agentDefaults, {
-    claude: { read: true, model: 'opus', effort: 'high' }, codex: { read: true, model: 'gpt-5.5', effort: null }, grok: null, opencode: null, antigravity: null,
+    claude: { read: true, model: 'opus', effort: 'high' }, codex: { read: true, model: 'gpt-5.5', effort: null }, grok: null, opencode: null, antigravity: null, pi: null,
   });
   assert.deepEqual((await me('octocat')).agentDefaults, {
-    claude: { read: true, model: null, effort: null }, codex: { read: true, model: null, effort: null }, grok: null, opencode: null, antigravity: null,
+    claude: { read: true, model: null, effort: null }, codex: { read: true, model: null, effort: null }, grok: null, opencode: null, antigravity: null, pi: null,
   }, 'nothing saved: each agent picks its own, and nobody else\'s is shown');
-  const unread = { claude: { read: false, model: null, effort: null }, codex: { read: false, model: null, effort: null }, grok: null, opencode: null, antigravity: null };
+  const unread = { claude: { read: false, model: null, effort: null }, codex: { read: false, model: null, effort: null }, grok: null, opencode: null, antigravity: null, pi: null };
   const warned = t.mock.method(console, 'warn', () => {});
   const broken = await me('broken');
   assert.equal(broken.login, 'broken', '/api/my still answers');
@@ -3130,7 +3130,8 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   const theirs = { ...mine, id: '1b2c3d4e', owner: 'octocat' };
   const tainted = { ...mine, id: '2c3d4e5f', taintedAt: '2026-11-23T10:00:00Z' };
   const grok = { ...mine, id: '3d4e5f6a', options: { agent: 'grok' } };
-  const all = [mine, theirs, tainted, grok];
+  const pi = { ...mine, id: '4e5f6a7b', options: { agent: 'pi' } };
+  const all = [mine, theirs, tainted, grok, pi];
   const allowed = [];
   const fleet = {
     sessions: () => all, find: (id) => all.find((s) => s.id === id) ?? null, isLocked: () => false,
@@ -3169,6 +3170,11 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   assert.equal(missingGrok.status, 409);
   assert.match((await missingGrok.json()).error, /save an xAI API key on My settings/);
   assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'opencode', model: 'openai/gpt-5' })).status, 409);
+  // Pi starts beside nothing, and nothing starts beside it.
+  assert.match((await (await call('/api/sessions/0a1b2c3d/agents', { agent: 'pi' })).json()).error, /Pi starts as a session of its own/);
+  const besidePi = await call('/api/sessions/4e5f6a7b/agents', { agent: 'claude' });
+  assert.equal(besidePi.status, 409);
+  assert.match((await besidePi.json()).error, /no other agent starts beside Pi/);
   const missingClaude = await call('/api/sessions/3d4e5f6a/agents', { agent: 'claude' });
   assert.equal(missingClaude.status, 409);
   assert.match((await missingClaude.json()).error, /save your Claude token on My settings/);

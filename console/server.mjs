@@ -1805,7 +1805,7 @@ export function createHandler({
     }
     // Grok Build and OpenCode keep their model in nothing a session carries: each picks its own (null). Once one is
     // carried, savedChoices reads it, as it does Claude Code's and Codex's.
-    const found = { ...savedChoices(items), grok: null, opencode: null, antigravity: null };
+    const found = { ...savedChoices(items), grok: null, opencode: null, antigravity: null, pi: null };
     choicesSeen.set(login, found);
     return found;
   }
@@ -2373,6 +2373,10 @@ export function createHandler({
       const proxyGrok = extra.id === 'grok' && primary.id !== extra.id;
       if (extra.signIn && (session.kind === 'ask' || ['review', 'qa', 'slack'].includes(session.trigger))) {
         return reply(res, 409, { error: `${extra.product} starts only beside a private coding session` });
+      }
+      // Pi's sign-in and its folder are one session's own: nothing starts beside it, and it starts beside nothing.
+      if (extra.id === 'pi' || primary.id === 'pi') {
+        return reply(res, 409, { error: extra.id === 'pi' ? 'Pi starts as a session of its own: start a new session on Pi' : 'no other agent starts beside Pi: start a new session on that agent' });
       }
       if (extra.id === 'opencode' && primary.id !== extra.id) {
         return reply(res, 409, { error: 'start an OpenCode session to use your saved OpenCode sign-in' });

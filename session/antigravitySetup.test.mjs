@@ -269,6 +269,6 @@ test('the image installs a pinned agy, checked against the release manifest\'s s
   assert.doesNotMatch(dockerfile, /antigravity\.google\/cli\/install\.sh[^\n]*\|\s*(ba)?sh/);
   assert.equal([...dockerfile.matchAll(/echo "\$\{agy_sha\}  \/tmp\/agy\.tar\.gz" \| sha512sum -c -/g)].length, 2);
   // One marker, so a runtime built with these versions is reused, and one built before agy is not.
-  const marker = 'grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}';
+  const marker = 'grok ${GROK_VERSION}, opencode ${OPENCODE_VERSION}, agy ${AGY_VERSION}, pi ${PI_VERSION}';
   assert.equal(dockerfile.split(marker).length - 1, 3, 'the check and both writes');
 });
