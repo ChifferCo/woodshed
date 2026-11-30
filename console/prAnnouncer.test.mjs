@@ -1145,13 +1145,15 @@ const LOW_RISK = {
   output: { title: 'Low: a one-line copy change', summary: '' }, details_url: 'https://github.com/acme/app/actions/runs/41700000001',
 };
 const QA_PASS = { name: 'QA', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success', output: { title: 'Pass: 2 test cases passed' } };
+const OWN_BRANCH = { head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { repo: { full_name: 'acme/app' } } };
 const AUTO = (over = {}) => ({ ...GATES, autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'], ...over } });
 
 function autoSetup(gatesOver, setupOver = {}) {
   const calls = { merged: [], enqueued: [] };
   const s = setup({
     runs: [...allShards('success'), LOW_RISK, QA_PASS],
-    pull: { labels: [{ name: 'qa' }] }, files: ['docs/x.md'], gates: gatesOver, ...setupOver,
+    pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...(setupOver.pull ?? {}) }, files: ['docs/x.md'], gates: gatesOver,
+    ...setupOver, ...(setupOver.pull ? { pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...setupOver.pull } } : {}),
   });
   s.github.mergeInfo = async () => ({ nodeId: 'PR_1', headSha: 'abc', state: 'open', draft: false, mergeableState: 'clean', mergeQueueEnabled: false, inMergeQueue: false, ...(setupOver.mergeInfo ?? {}) });
   s.github.squashMergePull = async (number, headSha, subject) => { calls.merged.push({ number, headSha, subject }); return 'd'.repeat(40); };
@@ -1212,13 +1214,35 @@ test('auto-merge: only the console pullRequests.runsOn names merges', async () =
 
 test('auto-merge: a runsOn naming one of an App\'s consoles merges only from that console', async () => {
   const app = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
-  const gates = { ...AUTO(), runsOn: 'woodshed-cloud[bot]/woodrow' };
-  const other = autoSetup(gates, { ownApp: app, runsOnName: 'acme' });
+  const gates = { ...AUTO(), runsOn: 'woodshed-cloud[bot]/team-a' };
+  const other = autoSetup(gates, { ownApp: app, runsOnName: 'team-b' });
   await other.announcer.track(other.session);
   await other.announcer.check();
   assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console of the same App holds it');
-  const named = autoSetup(gates, { ownApp: app, runsOnName: 'woodrow' });
+  const named = autoSetup(gates, { ownApp: app, runsOnName: 'team-a' });
   await named.announcer.track(named.session);
   await named.announcer.check();
   assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a branch from a fork, or from a deleted fork, is not merged', async () => {
+  for (const repo of [{ full_name: 'someone/app' }, null]) {
+    const { announcer, session, calls } = autoSetup(AUTO(), { pull: { head: { sha: 'abc', repo } } });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(repo));
+  }
+});
+
+test('auto-merge: QA with nothing to test passes only for a change the paths confine', async () => {
+  const skipped = { ...QA_PASS, conclusion: 'neutral', output: { title: 'Not covered: nothing to test' } };
+  const runs = [...allShards('success'), LOW_RISK, skipped];
+  const inPaths = autoSetup(AUTO(), { runs });
+  await inPaths.announcer.track(inPaths.session);
+  await inPaths.announcer.check();
+  assert.equal(inPaths.calls.merged.length, 1, 'a docs change QA had nothing to test in merges');
+  const anyPath = autoSetup(AUTO({ paths: [] }), { runs, files: ['src/app.ts'] });
+  await anyPath.announcer.track(anyPath.session);
+  await anyPath.announcer.check();
+  assert.deepEqual(anyPath.calls.merged, [], 'with no paths, QA has to pass');
 });

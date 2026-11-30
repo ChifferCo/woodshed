@@ -265,8 +265,9 @@ pullRequests:
   # given (WOODSHED_RUNS_ON_NAME): acme-woodshed[bot]/staging.
   runsOn: acme-woodshed[bot]
   # Default: null. The console merges a pull request by itself once its rules pass. It needs `review` (it merges only
-  # what the review approved) and `mergeRisk` (it gates on the tier). A failed QA, when `qa` is set, or any other check
-  # failing or still running, blocks it. With `runsOn` set, only that console merges.
+  # what the review approved) and `mergeRisk` (it gates on the tier). With `qa` set, QA must pass, though its "nothing to
+  # test" counts when `paths` is set. Any other check failing or still running, or a branch from a fork, blocks it. With
+  # `runsOn` set, only that console merges.
   autoMerge:
     # Required. The off switch: nothing auto-merges unless this is true.
     enabled: true

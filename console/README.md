@@ -2911,8 +2911,12 @@ Auto-merge (`pullRequests.autoMerge`, off unless `enabled`) has the console
 merge a pull request itself once it is approved, every suite is green, no other
 check is failing or still running, QA has passed (when QA is configured), the
 trusted merge-risk tier is one of `tiers`, and every changed file, with a
-rename's old path, is within `paths`. Where `pullRequests.runsOn` is set, only
-that console merges. It enqueues at the reviewed head
+rename's old path, is within `paths`. QA's `Not covered: nothing to test` counts
+as passed only when `paths` is set, so the paths already confine the change.
+A branch from a fork, or from a deleted one, is never merged. Where
+`pullRequests.runsOn` is set, only that console merges, matched by its App and,
+after a slash, its name. Like the Slack post it follows, it needs the project's
+Slack channel. It enqueues at the reviewed head
 where the base branch has a merge queue, else squash-merges; a push since the
 brief read makes GitHub refuse, not merge the wrong commit. It logs
 `auto-merge: merged` / `enqueued`, or `auto-merge: held` with the reason.

@@ -47,3 +47,12 @@ test('a rename out of a folder outside the allowed paths is held, since its old 
   const base = { autoMerge: { ...ON, paths: ['docs/'] }, tier: 'Low', qaConfigured: false, qaConclusion: null, notGreen: 0 };
   assert.equal(autoMergeDecision({ ...base, changedFiles: ['src/auth.mjs', 'docs/auth.mjs'] }).reason, 'a changed file is outside the allowed paths');
 });
+
+test('QA with nothing to test counts only when the paths confine the change', () => {
+  const base = { autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'] }, tier: 'Low', qaConfigured: true, notGreen: 0, changedFiles: ['docs/a.md'] };
+  const skipped = { qaConclusion: 'neutral', qaTitle: 'Not covered: nothing to test' };
+  assert.equal(autoMergeDecision({ ...base, ...skipped }).merge, true);
+  assert.equal(autoMergeDecision({ ...base, ...skipped, autoMerge: { ...base.autoMerge, paths: [] } }).merge, false);
+  assert.equal(autoMergeDecision({ ...base, qaConclusion: 'neutral', qaTitle: 'Not covered: no QA report' }).merge, false);
+  assert.equal(autoMergeDecision({ ...base, ...skipped, changedFiles: ['src/a.ts'] }).merge, false);
+});

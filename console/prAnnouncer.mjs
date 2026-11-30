@@ -494,9 +494,14 @@ export function createPrAnnouncer({
       console.log('auto-merge: held', { number: item.number, reason: 'pullRequests.runsOn names another console', runsOn: gates.runsOn, login, project: projectOf(item) });
       return;
     }
+    // A fork's branch, or one whose fork was deleted (`head.repo` null), is not the repo's own: a person merges it.
+    if (!pull.head?.repo?.full_name || pull.head.repo.full_name !== pull.base?.repo?.full_name) {
+      console.log('auto-merge: held', { number: item.number, reason: 'the head branch is not in the repo itself', project: projectOf(item) });
+      return;
+    }
     const changedFiles = await safely('auto-merge files', () => gh(item).pullFiles(item.number));
     const decision = autoMergeDecision({
-      autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null,
+      autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null, qaTitle: qa.check?.output?.title ?? null,
       changedFiles: changedFiles === undefined ? null : changedFiles, notGreen: brief.facts?.notGreen ?? null,
     });
     if (!decision.merge) {
