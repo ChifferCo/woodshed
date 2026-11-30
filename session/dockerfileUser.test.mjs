@@ -50,7 +50,11 @@ test('the repository\'s stages are built on the runtime the RUNTIME build arg na
   assert.match(DOCKERFILE, /^ARG RUNTIME=runtime$/m);
   assert.match(DOCKERFILE, /^FROM base AS runtime$/m);
   const stages = [...DOCKERFILE.matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/gm)].map((m) => ({ from: m[1], name: m[2] ?? '(final)' }));
-  assert.deepEqual(stages.filter((s) => !['base', 'runtime'].includes(s.name)).map((s) => s.from), ['${RUNTIME}', '${RUNTIME}']);
+  assert.deepEqual(stages.filter((s) => !['base', 'runtime', 'openclaw'].includes(s.name)).map((s) => s.from), ['${RUNTIME}', '${RUNTIME}']);
+  // OpenClaw has its own Node runtime and installs only from npm. It never receives a repository's files or secrets.
+  const openclaw = DOCKERFILE.match(/^FROM node:[^\n ]+ AS openclaw\n([\s\S]*?)(?=^FROM )/m)?.[1];
+  assert.ok(openclaw);
+  assert.doesNotMatch(openclaw, /^(?:COPY|ADD|ARG REPO)|--mount/m);
   const runtime = DOCKERFILE.slice(DOCKERFILE.indexOf('FROM base AS runtime'), DOCKERFILE.indexOf('FROM ${RUNTIME}'));
   assert.doesNotMatch(runtime, /^(COPY(?! --link --from=)|ARG REPO)/m);
 });
