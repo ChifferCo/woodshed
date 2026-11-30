@@ -15,6 +15,7 @@
 // stops when the pull request closes, the session ends, or the wait runs out, with nothing written on GitHub.
 
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
+import { autoMergeDecision } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
 import { approvalNotesFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
 import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
@@ -49,12 +50,23 @@ function ownersPull(pull, session, app) {
     && Date.parse(pull.created_at) >= Date.parse(session.createdAt);
 }
 
+// Run a GitHub read for the auto-merge and swallow a failure to undefined: a read that did not come back never merges.
+async function safely(what, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    console.warn(`auto-merge: ${what} failed`, { message: firstLine(err) });
+    return undefined;
+  }
+}
+
 // No review and no suite: nothing to wait for but the pull request itself.
 const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
 
 /**
  * @param {{store: {state: object, save: () => void}, github: object, slack: {available: boolean, postPr: Function}|null,
  *          ownApp?: () => {slug: string, login: string}|null,
+ *          runsOnName?: () => string|null,
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
@@ -75,7 +87,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  */
 export function createPrAnnouncer({
   store, github, githubOf = null, defaultProjectName = () => null, slack, gates: gatesOf = async () => null, now = Date.now, giveUpMs = () => DEFAULT_RETENTION.slackGiveUpMs,
-  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null,
+  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
   sessionKnown = () => true,
 }) {
   const { state } = store;
@@ -465,7 +477,48 @@ export function createPrAnnouncer({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
+    await maybeAutoMerge(item, { pull, brief, qa, gates });
     return drop(item, posted ? 'posted' : 'Slack did not take it');
+  }
+
+  // Merge the pull request when the auto-merge rules pass. Reached only with the review approving the head and every
+  // suite green; this adds the owner's rules (console/autoMerge.mjs) and the writes that cannot be taken back. The head
+  // the brief read goes to GitHub, so a push since this check makes GitHub refuse rather than merge the wrong commit.
+  async function maybeAutoMerge(item, { pull, brief, qa, gates }) {
+    const autoMerge = gates?.autoMerge ?? null;
+    if (!autoMerge?.enabled) return;
+    // A repo connected to several consoles merges from the one that does its automatic work, never from two at once.
+    const login = ownApp()?.login ?? null;
+    const [app, name = null] = (gates.runsOn ?? '').split('/');
+    if (gates.runsOn && (login !== app || (name !== null && name !== runsOnName()))) {
+      console.log('auto-merge: held', { number: item.number, reason: 'pullRequests.runsOn names another console', runsOn: gates.runsOn, login, project: projectOf(item) });
+      return;
+    }
+    const changedFiles = await safely('auto-merge files', () => gh(item).pullFiles(item.number));
+    const decision = autoMergeDecision({
+      autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null,
+      changedFiles: changedFiles === undefined ? null : changedFiles, notGreen: brief.facts?.notGreen ?? null,
+    });
+    if (!decision.merge) {
+      console.log('auto-merge: held', { number: item.number, reason: decision.reason, project: projectOf(item) });
+      return;
+    }
+    const info = await safely('auto-merge info', () => gh(item).mergeInfo(item.number));
+    if (!info || info.state !== 'open' || info.draft) return;
+    if (info.inMergeQueue) return console.log('auto-merge: already in the merge queue', { number: item.number });
+    if (info.mergeableState === 'dirty') return console.log('auto-merge: a conflict blocks it', { number: item.number });
+    if (info.headSha !== pull.head.sha) return console.log('auto-merge: the head moved, not merging', { number: item.number });
+    try {
+      if (info.mergeQueueEnabled) {
+        const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
+        console.log('auto-merge: enqueued', { number: item.number, position: position ?? null, reason: decision.reason });
+      } else {
+        const sha = await gh(item).squashMergePull(item.number, info.headSha, pull.title);
+        console.log('auto-merge: merged', { number: item.number, sha: typeof sha === 'string' ? sha.slice(0, 7) : null, reason: decision.reason });
+      }
+    } catch (err) {
+      console.warn('auto-merge: the merge failed', { number: item.number, message: firstLine(err) });
+    }
   }
 
   /** @returns {Promise<{passed: boolean, review: object|null, suites: object[]}>}  whether the gates passed on the head */

@@ -33,7 +33,7 @@ const UNEXPANDED_SKIP = {
 
 function setup({
   reviews = [verdict('APPROVED')], runs = allShards('success'), pull = {}, heard = false, files = ['app/page.tsx'], qaWaitMs, flowing = false,
-  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW },
+  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW }, ownApp = null, runsOnName = null,
 } = {}) {
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const github = {
@@ -72,7 +72,8 @@ function setup({
   const holder = { gates };
   const announcer = createPrAnnouncer({
     store, github, slack, gates: async (name, number) => (typeof holder.gates === 'function' ? holder.gates(name, number) : holder.gates), now: () => clock, events,
-    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
+    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), ...(ownApp && { ownApp: () => ownApp }), ...(runsOnName && { runsOnName: () => runsOnName }),
+    webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
   });
   const session = { id: 's1', prUrl: 'https://github.com/acme/app/pull/7', createdAt: '2026-10-26T11:00:00Z' };
   return { announcer, github, slack, store, session, told, dropped, gaveUp, holder, advance: (ms) => { clock += ms; } };
@@ -1135,4 +1136,89 @@ test('a waiting watch ends when its project file drops every gate', async () => 
   clock += MINUTE;
   await watcher.check();
   assert.deepEqual([dropped, store.state.slackPending], [['no review or suite to watch'], []]);
+});
+
+// A trusted Low merge-risk check and a passing QA check on the head, so the brief's tier is Low and QA passed. The
+// Merge risk check links run 41700000001, which the harness maps to review.yml on `abc`, so the console trusts it.
+const LOW_RISK = {
+  name: 'Merge risk', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'neutral',
+  output: { title: 'Low: a one-line copy change', summary: '' }, details_url: 'https://github.com/acme/app/actions/runs/41700000001',
+};
+const QA_PASS = { name: 'QA', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success', output: { title: 'Pass: 2 test cases passed' } };
+const AUTO = (over = {}) => ({ ...GATES, autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'], ...over } });
+
+function autoSetup(gatesOver, setupOver = {}) {
+  const calls = { merged: [], enqueued: [] };
+  const s = setup({
+    runs: [...allShards('success'), LOW_RISK, QA_PASS],
+    pull: { labels: [{ name: 'qa' }] }, files: ['docs/x.md'], gates: gatesOver, ...setupOver,
+  });
+  s.github.mergeInfo = async () => ({ nodeId: 'PR_1', headSha: 'abc', state: 'open', draft: false, mergeableState: 'clean', mergeQueueEnabled: false, inMergeQueue: false, ...(setupOver.mergeInfo ?? {}) });
+  s.github.squashMergePull = async (number, headSha, subject) => { calls.merged.push({ number, headSha, subject }); return 'd'.repeat(40); };
+  s.github.enqueuePull = async (nodeId, headSha) => { calls.enqueued.push({ nodeId, headSha }); return 1; };
+  return { ...s, calls };
+}
+
+test('auto-merge: an eligible pull request is squash-merged when there is no merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO());
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [{ number: 7, headSha: 'abc', subject: 'Add GTM' }]);
+  assert.deepEqual(calls.enqueued, []);
+});
+
+test('auto-merge: it enqueues instead when the base branch has a merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { mergeQueueEnabled: true } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.enqueued, [{ nodeId: 'PR_1', headSha: 'abc' }]);
+  assert.deepEqual(calls.merged, []);
+});
+
+test('auto-merge: off, a disallowed tier, and a file outside the paths each hold it', async () => {
+  for (const over of [{ enabled: false }, { tiers: ['Medium'] }, { paths: ['src/'] }]) {
+    const { announcer, session, calls } = autoSetup(AUTO(over));
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(over));
+  }
+});
+
+test('auto-merge: a head that moved since the brief is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { headSha: 'moved' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a failing check that is not a configured suite holds it', async () => {
+  const lint = { name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'failure' };
+  const { announcer, session, calls } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: only the console pullRequests.runsOn names merges', async () => {
+  const other = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' } });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console holds it');
+  const named = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-internal', login: 'woodshed-internal[bot]' } });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a runsOn naming one of an App\'s consoles merges only from that console', async () => {
+  const app = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
+  const gates = { ...AUTO(), runsOn: 'woodshed-cloud[bot]/woodrow' };
+  const other = autoSetup(gates, { ownApp: app, runsOnName: 'acme' });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console of the same App holds it');
+  const named = autoSetup(gates, { ownApp: app, runsOnName: 'woodrow' });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
 });
