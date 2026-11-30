@@ -2388,7 +2388,7 @@ export function createHandler({
           return reply(res, 502, { error: `the console could not read your ${extra.product} sign-in: try again` });
         }
         // A key, or a login that has not ended (refreshed first when it is ending): the same decision the proxy makes at each call.
-        if (sign.refused) return reply(res, 409, { error: `${sign.refused}: save a Grok Build sign-in on My settings to run Grok alongside another agent` });
+        if (sign.refused) return reply(res, 409, { error: /save a new one$/.test(sign.refused) ? sign.refused : `${sign.refused}: save a Grok Build sign-in on My settings to run Grok alongside another agent` });
         if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       // An Antigravity CLI in the session runs its repo's startup code as the session's user (statusd reports it, sessions.mjs
