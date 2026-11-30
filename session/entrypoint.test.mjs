@@ -559,8 +559,8 @@ test('refreshDeps runs an install again where a file changed or a glob matches a
   assert.equal(refreshDeps(repo).runs, 3, 'an install the image has no record of, as one a branch added, runs');
 });
 
-test('a Grok Build or OpenCode session runs none of the branch\'s installs by itself, and says which to run', (t) => {
-  for (const [agent, product] of [['grok', 'Grok Build'], ['opencode', 'OpenCode']]) {
+test('a Grok Build, OpenCode or OpenClaw session runs none of the branch\'s installs by itself, and says which to run', (t) => {
+  for (const [agent, product] of [['grok', 'Grok Build'], ['opencode', 'OpenCode'], ['openclaw', 'OpenClaw']]) {
     const repo = depsRepo(t);
     assert.equal(refreshDeps(repo, { AGENT: agent }).status, 'ready\n', `${agent}: nothing changed, nothing to run`);
     fs.writeFileSync(path.join(repo.repoDir, 'api/deps.lock'), 'v2');

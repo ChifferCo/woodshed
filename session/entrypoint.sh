@@ -59,7 +59,7 @@
 #                         it, instead of the team key, on the owner's own databases;
 #                         the owner's own lines for the project's env files and ~/.tmux.conf, where they keep
 #                         some, go after the shared ones
-#   AGENT                codex, grok, opencode or antigravity: a private session runs that agent in place of claude
+#   AGENT                codex, grok, opencode, antigravity or openclaw: a private session runs that agent in place of claude
 #                        (default claude; shared/agents.cjs). Grok Build and OpenCode run only on their
 #                        owner's own sign-in, which the console hands this session alone (fetchOwnerSettings).
 #                        Antigravity CLI runs on the owner's own Google login when they saved one, and otherwise
@@ -348,6 +348,7 @@ refreshDeps() {
   case "${AGENT:-claude}" in
     grok) product='Grok Build' ;;
     opencode) product=OpenCode ;;
+    openclaw) product=OpenClaw ;;
     # Only on the owner's own login: on the team's key the session holds nothing but its own token, which a branch's
     # install could read from any session's environment anyway.
     antigravity) [ "${WOODSHED_AGY_AUTH:-}" != own ] || product='Antigravity CLI' ;;
@@ -810,7 +811,7 @@ fetchOwnerSettings() {
     (umask 077 && printf '%s' "$token" > "$OWN_CODEX_AUTH_FILE")
   fi
   case "${AGENT:-claude}" in
-    grok | opencode)
+    grok | opencode | openclaw)
       # Their own sign-in or nothing: these agents run on no team credential. The console refuses the start without one
       # (409), so a console that answered without it is older than the agent.
       token=$(jq -r '.agentAuth // empty' <<< "$answer")
@@ -1004,7 +1005,7 @@ claudeFlags() {
 
 extraClaudeFlags() {
   case "${AGENT:-claude}" in
-    grok | opencode)
+    grok | opencode | openclaw)
       # Only Woodshed's explicit hooks and the owner's settings. Branch hooks and MCP servers can read its sign-in.
       MCP_CONFIG='' MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags
       printf ' --setting-sources user --strict-mcp-config --disable-slash-commands'
@@ -1144,7 +1145,7 @@ configureCodex() {
   # Keep branch configuration out of a Codex helper beside Grok Build or OpenCode, where it could load MCP servers
   # or hooks with access to the primary agent's sign-in. This trust setting stays local to the session.
   local trust=trust
-  case "${AGENT:-claude}" in grok | opencode) trust=untrust ;; antigravity) [ ! -s "$OWN_AGENT_AUTH_FILE" ] || trust=untrust ;; esac
+  case "${AGENT:-claude}" in grok | opencode | openclaw) trust=untrust ;; antigravity) [ ! -s "$OWN_AGENT_AUTH_FILE" ] || trust=untrust ;; esac
   node "$SHARED_DIR/codexConfig.mjs" "$trust" "$CODEX_HOME_DIR/config.toml" "$REPO_DIR" || die "codex's config.toml could not be written"
   # The rules win. codex reads AGENTS.override.md in place of AGENTS.md: it holds the rules, then the owner's own
   # AGENTS.md, which stays theirs as it is synced.
@@ -1258,12 +1259,14 @@ agentCommand() {
     codex) printf '%s/bin/codex%s' "$SESSION_DIR" "$(codexFlags)" ;;
     grok) printf '%s/bin/grok%s' "$SESSION_DIR" "$(grokFlags)" ;;
     opencode) printf '%s/bin/opencode%s' "$SESSION_DIR" "$(opencodeFlags)" ;;
+    openclaw) printf '%s/bin/openclaw' "$SESSION_DIR" ;;
     antigravity) printf '%s/bin/agy%s' "$SESSION_DIR" "$(antigravityFlags)" ;;
   esac
 }
 promptFlag() {
   case "${AGENT:-claude}" in
     opencode) printf ' --prompt' ;;
+    openclaw) printf ' --message' ;;
     antigravity) printf ' -i' ;;
   esac
 }
@@ -1399,6 +1402,7 @@ startClaude() {
     codex) codexFlags > /tmp/woodshed-codex-flags ;;
     grok) grokFlags > /tmp/woodshed-grok-flags ;;
     opencode) opencodeFlags > /tmp/woodshed-opencode-flags ;;
+    openclaw) : ;;
     antigravity) antigravityFlags > /tmp/woodshed-antigravity-flags ;;
     *) claudeFlags > /tmp/woodshed-claude-flags ;;
   esac
@@ -1566,6 +1570,7 @@ runSession() {
     grok) configureGrok ;;
     opencode) configureOpencode ;;
     antigravity) configureAntigravityPane ;;
+    openclaw) log "OpenClaw runs on the owner's personal OpenAI API key" ;;
     *)
       restorePlugins
       installDefaultPlugins

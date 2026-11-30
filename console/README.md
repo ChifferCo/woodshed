@@ -939,6 +939,11 @@ answering, the menus are your last list read, or else codex's built-in list (`BU
 --bundled` of the image's codex), and a line under them says so. `CODEX_CLIENT_VERSION` follows the image's
 `CODEX_VERSION`, which `codexModels.test.mjs` checks; refresh `BUILT_IN` with it.
 
+**OpenClaw** runs in private My Woodshed sessions on a personal OpenAI API key saved under OpenClaw in My settings. Its
+TUI opens with the session's prompt, on `openai/gpt-5.5` by default. Enter another `openai/<model>` on New session to
+override it. OpenClaw offers auto permissions and uses the Woodshed session as its sandbox. Its conversation lives in the
+TUI for that run. Resuming a stopped session starts its prompt again.
+
 **Grok Build** and **OpenCode** have Agent cards too (`shared/agents.cjs`), each only for someone whose own sign-in
 for it is saved on My settings: they run on nothing else, since the console holds no team key or proxy for them. The
 sign-in is `users/<login>/grok-auth` (an xAI key, `xai-…`, or `~/.grok/auth.json` from `grok login`) or `opencode-auth`

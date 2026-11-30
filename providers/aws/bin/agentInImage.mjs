@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// askInImage.mjs's copy for a private session on Grok Build, OpenCode or Antigravity CLI (shared/agents.cjs): the whole
+// askInImage.mjs's copy for a private session on Grok Build, OpenCode, Antigravity CLI or OpenClaw (shared/agents.cjs): the whole
 // entrypoint runs in the real session image with the environment ECS would give it (the fleet builds the session's env
 // from New session's options, the ECS launcher's allowlist filters it, the task definition's variables are added), and
 // the console's real session API answers it from here with a stand-in owner: a made-up sign-in for the agent (the agent
@@ -7,7 +7,7 @@
 // container's log as the start goes, until the agent is open or the start failed, then the agent's pane, and passes
 // when the agent runs in the pane with the session's first message in it:
 //
-//   node woodshed/providers/aws/bin/agentInImage.mjs <image> <grok|opencode|antigravity> [entrypoint.sh]
+//   node woodshed/providers/aws/bin/agentInImage.mjs <image> <grok|opencode|antigravity|openclaw> [entrypoint.sh]
 //
 // Antigravity CLI has two credentials. With IN_IMAGE_ANTIGRAVITY=team the answer carries no sign-in, so the session runs on
 // the team's Gemini key through the console's /gemini, which this stand-in console serves with the real proxy
@@ -51,6 +51,7 @@ const PROMPT = 'Say hello from agentInImage, then stop.';
 // Made up, in the shape each agent's own sign-in check takes (shared/agents.cjs, checkSignIn): none reaches a provider.
 const SIGN_INS = {
   grok: 'xai-agentInImage-not-a-real-key-0123456789',
+  openclaw: 'sk-agentInImage-not-a-real-key-0123456789',
   opencode: JSON.stringify({ anthropic: { type: 'api', key: 'sk-ant-agentInImage-not-a-real-key' } }),
   antigravity: JSON.stringify({ token: { access_token: 'ya29.agentInImage-not-a-real-token', token_type: 'Bearer', refresh_token: '1//agentInImage-not-a-real-token', expiry: '2099-01-01T00:00:00Z', expires_in: 3599 }, auth_method: 'consumer', id_token_email: 'in-image@example.invalid' }),
 };

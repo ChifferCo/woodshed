@@ -1,4 +1,4 @@
-// The agents a session can run, in one place: Claude Code, Codex, Grok Build, OpenCode and Antigravity CLI. One file for
+// The agents a session can run, in one place: Claude Code, Codex, Grok Build, OpenCode, Antigravity CLI and OpenClaw. One file for
 // the console (imported), its pages (served as /static/agents.cjs, a script that sets `WoodshedAgents`), the command line
 // and the session image (/opt/woodshed/shared), so each names, offers and checks the same agents the same way.
 //
@@ -9,7 +9,8 @@
 // `users/<login>/<agent>-auth` and handed to that person's private sessions alone (sessionApi.mjs, /settings): never to a
 // shared session, a question from Slack, a QA run or a review, which hold no one's sign-in. A review of a person's own
 // pull request may still run them on that person's sign-in (console/reviewAgents.mjs), as Codex's does: the console's
-// proxy adds it to each call (console/reviewAgentProxy.mjs), and the review session holds only its own token.
+// proxy adds it to each call (console/reviewAgentProxy.mjs), and the review session holds only its own token. OpenClaw
+// uses a personal OpenAI API key in its own private session.
 (function (root, factory) {
   const agents = factory();
   if (typeof module === 'object' && module.exports) module.exports = agents;
@@ -19,7 +20,7 @@
 
   /**
    * @typedef {{text: string, command?: string}} Step
-   * @typedef {{secret: string, label: string, placeholder: string, steps: Step[], maxChars: number, rotates: boolean,
+   * @typedef {{secret: string, label: string, placeholder: string, steps: Step[], maxChars: number, rotates: boolean, filePush?: boolean,
    *   kinds: string, optional?: boolean}} SignIn
    *   secret: the name under `users/<login>/`. optional: the agent also has a team credential, so a session with no
    *   sign-in saved runs on that instead of being refused. rotates: the agent refreshes a login and its refresh token works once, so a
@@ -27,7 +28,7 @@
    * @typedef {{id: string, name: string, product: string, command: string, processNames: string[], quit: string,
    *   teamCredential: boolean, signIn: SignIn|null, permissionModes: string[], modeRanks: Record<string, number>,
    *   modeWords?: Record<string, string>, efforts: string[]|null, modelHint: string, modelRe: RegExp|null, reviews: boolean,
-   *   usageUrl: string|null, docsUrl: string}} Agent
+   *   usageUrl: string|null, docsUrl: string, primaryOnly?: boolean}} Agent
    *   processNames: what tmux names the pane's command, and hc the program, while the agent runs. modelRe: the shape of a
    *   model name the console accepts for it (null: its own fixed list, sessions.mjs MODELS). efforts: what its effort
    *   menu offers, the default first (null: none, the agent has no such setting on its command line).
@@ -80,7 +81,7 @@
       id: 'grok', name: 'Grok', product: 'Grok Build', command: 'grok', processNames: ['grok'], quit: '/quit',
       teamCredential: false,
       signIn: {
-        secret: 'grok-auth', label: 'Grok Build', placeholder: 'xai-… or the contents of ~/.grok/auth.json', maxChars: 20_000, rotates: true,
+        secret: 'grok-auth', filePush: true, label: 'Grok Build', placeholder: 'xai-… or the contents of ~/.grok/auth.json', maxChars: 20_000, rotates: true,
         kinds: 'an xAI API key, or the login file grok login saves',
         steps: [
           { text: 'Sign in to Grok Build on your laptop:', command: 'grok login' },
@@ -98,7 +99,7 @@
       id: 'opencode', name: 'OpenCode', product: 'OpenCode', command: 'opencode', processNames: ['opencode', 'opencode.exe'], quit: '/exit',
       teamCredential: false,
       signIn: {
-        secret: 'opencode-auth', label: 'OpenCode', placeholder: 'the contents of ~/.local/share/opencode/auth.json', maxChars: 20_000, rotates: true,
+        secret: 'opencode-auth', filePush: true, label: 'OpenCode', placeholder: 'the contents of ~/.local/share/opencode/auth.json', maxChars: 20_000, rotates: true,
         kinds: 'the sign-ins file opencode auth login saves',
         steps: [
           { text: 'Sign in to a provider with OpenCode on your laptop:', command: 'opencode auth login' },
@@ -135,14 +136,30 @@
       efforts: ['', 'low', 'medium', 'high', 'xhigh', 'max'], modelHint: 'gemini-3.1-pro-low', modelRe: MODEL_NAME, reviews: true,
       usageUrl: 'https://antigravity.google/', docsUrl: 'https://antigravity.google/docs/cli/reference/',
     },
+    openclaw: {
+      id: 'openclaw', name: 'OpenClaw', product: 'OpenClaw', command: 'openclaw',
+      processNames: ['openclaw', 'openclaw-tui'], quit: '/exit', primaryOnly: true,
+      teamCredential: false,
+      signIn: {
+        secret: 'openclaw-auth', label: 'OpenClaw', placeholder: 'sk-…', maxChars: 512, rotates: false,
+        kinds: 'a personal OpenAI API key',
+        steps: [{ text: 'Create a personal API key at platform.openai.com/api-keys.' }],
+      },
+      permissionModes: ['auto'], modeRanks: { auto: RANKS.everything },
+      modeWords: { auto: 'Runs tools with OpenClaw’s own policy' },
+      efforts: null, modelHint: 'openai/gpt-5.5', modelRe: /^openai\/[a-z0-9][a-z0-9._-]{0,63}$/, reviews: false,
+      usageUrl: null, docsUrl: 'https://docs.openclaw.ai/cli/tui',
+    },
   };
 
   /** Every agent's id, Claude Code first: the order menus offer them in. */
   const AGENT_IDS = Object.freeze(Object.keys(AGENTS));
+  const EXTRA_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => !AGENTS[id].primaryOnly));
   /** The agents with an own sign-in saved on My settings, whether or not they also have a team credential. */
   const OWN_SIGN_IN_AGENTS = Object.freeze(AGENT_IDS.filter((id) => AGENTS[id].signIn));
   /** The agents that run on their owner's own sign-in alone: a session of one with none saved is refused. */
   const OWN_ONLY_AGENTS = Object.freeze(OWN_SIGN_IN_AGENTS.filter((id) => !AGENTS[id].signIn.optional));
+  const FILE_SIGN_IN_AGENTS = Object.freeze(OWN_SIGN_IN_AGENTS.filter((id) => AGENTS[id].signIn.filePush));
   /** The agents that may review a pull request, in the order a review's comment names them. */
   const REVIEW_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => AGENTS[id].reviews));
   /**
@@ -263,9 +280,9 @@
   /**
    * The mode a session of `toAgent` gets when a session of `fromAgent` in `fromMode` starts it (console/sessionStarts.mjs):
    * the loosest of its own modes that lets it do no more unasked than the starting session may, so it is never looser.
-   * Every agent has a read-only mode, so there always is one. A mode the starting agent does not have counts as
+   * Returns undefined when the target offers no compatible mode. A mode the starting agent does not have counts as
    * read-only: never guessed looser.
-   * @returns {string}
+   * @returns {string|undefined}
    */
   function modeForStartedSession(fromAgent, fromMode, toAgent) {
     const from = agent(fromAgent).modeRanks;
@@ -298,6 +315,10 @@
     const text = value.trim();
     if (!text) throw fail(`paste your ${a.product} sign-in first`);
     if (text.length > a.signIn.maxChars) throw fail(`that is too long for a ${a.product} sign-in`);
+    if (id === 'openclaw') {
+      if (!/^sk-(?!ant-)[0-9A-Za-z_-]{16,509}$/.test(text)) throw fail('paste a personal OpenAI API key (sk-…)');
+      return text;
+    }
     if (id === 'grok' && /^xai-[0-9A-Za-z_-]{10,200}$/.test(text)) return text;
     let json;
     try {
@@ -344,5 +365,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, EXTRA_AGENT_IDS, FILE_SIGN_IN_AGENTS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

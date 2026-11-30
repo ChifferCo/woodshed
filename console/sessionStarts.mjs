@@ -478,6 +478,7 @@ export function createSessionStarts({
     // own policy runs commands unasked, so a Codex session started from one that asks before commands is read-only.
     const fromMode = from.options?.permissionMode || 'auto';
     const permissionMode = agents.modeForStartedSession(agents.agentOfSession(from), fromMode, agent);
+    if (!permissionMode) return refuse(409, 'no compatible permission mode', `${agents.agent(agent).product} has no permission mode as restrictive as this session's`);
     if (permissionMode !== fromMode) console.log('sessionStarts: mode tightened for the agent', { from: from.id, fromAgent: agents.agentOfSession(from), fromMode, agent, permissionMode });
     const answer = await startMine(login, {
       prompt, name: typeof body.name === 'string' ? body.name : '', workOn: branch, agent,

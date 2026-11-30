@@ -2366,6 +2366,7 @@ export function createHandler({
       } catch (err) {
         return reply(res, 400, { error: err.message });
       }
+      if (!agentsRegistry.EXTRA_AGENT_IDS.includes(picked.agent)) return reply(res, 400, { error: 'OpenClaw starts in its own session' });
       const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
       if (prompt.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in the first message` });
       // A direct Anthropic call must use the owner's credential, not the session token used by the plan proxy.

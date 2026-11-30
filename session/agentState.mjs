@@ -168,7 +168,11 @@ export function withHerdr(herdr, own) {
   return (WEIGHT[own.state] ?? 0) > WEIGHT[herdr.state] ? own : herdr;
 }
 
-const READERS = { claude: claudeState, codex: codexState, grok: grokState, opencode: opencodeState, antigravity: antigravityState };
+function openclawState(input) {
+  return input.agentOpen ? { state: 'done', source: 'pane' } : notOpen(input);
+}
+
+const READERS = { openclaw: openclawState, claude: claudeState, codex: codexState, grok: grokState, opencode: opencodeState, antigravity: antigravityState };
 
 /**
  * The reader for this session's agent.

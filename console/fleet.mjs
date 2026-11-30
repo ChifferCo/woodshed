@@ -2257,9 +2257,11 @@ export function createFleet({
     if (!from.branch) throw shown('it has no branch to hand off');
     const text = handoffNote(note);
     const sourceAgent = agents.agentOfSession(from);
+    const carryConversation = conversation && sourceAgent !== 'openclaw';
     // The new agent's loosest mode that lets it do no more unasked than the old one could, as a session started from
     // another gets (shared/agents.cjs, modeForStartedSession), unless the person picked one.
     const carried = picked.permissionMode || agents.modeForStartedSession(sourceAgent, from.options?.permissionMode || 'auto', picked.agent || 'claude');
+    if (!carried) throw shown(`${agents.agent(picked.agent).product} has no permission mode as restrictive as this session's`);
     const options = sessionOptions({ ...picked, permissionMode: carried });
     const source = { id, title: from.title, agent: sourceAgent, branch: from.branch };
     const project = given ?? projectFor(config, from);
@@ -2272,7 +2274,7 @@ export function createFleet({
     handoffsInFlight.add(id);
     try {
       let entries = [];
-      if (conversation) {
+      if (carryConversation) {
         try {
           const read = await statusd(from, 'GET', '/transcript', { timeoutMs: HANDOFF_READ_TIMEOUT_MS });
           entries = Array.isArray(read?.entries) ? read.entries : [];
@@ -2303,7 +2305,7 @@ export function createFleet({
         throw err;
       }
       if (from.status !== 'stopped') throw shown('it did not stop: try again in a moment');
-      const files = conversation ? [{ name: HANDOFF_FILE, text: handoffDocument({ from: source, to: options, entries, at: nowIso() }) }] : [];
+      const files = carryConversation ? [{ name: HANDOFF_FILE, text: handoffDocument({ from: source, to: options, entries, at: nowIso() }) }] : [];
       let next;
       try {
         next = await startPrivate({

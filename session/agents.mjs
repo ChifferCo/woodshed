@@ -33,7 +33,7 @@ import { antigravityRecord, readSessionTranscript } from './sessionTranscript.mj
 
 // Beside the session's own: four agents at most in one container, each in its own terminal.
 export const MAX_EXTRA_AGENTS = 3;
-export const AGENTS = registry.AGENT_IDS;
+export const AGENTS = registry.EXTRA_AGENT_IDS;
 // What New session offers (console/sessions.mjs sessionOptions checks a start against the same), and what goes into a
 // shell line: a model or an effort is a name, never anything a shell reads.
 export const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
