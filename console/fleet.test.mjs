@@ -5054,19 +5054,23 @@ test('a session that tells of its own state changes is read at once, at most eve
 });
 
 test('a session that tells of its changes is still read often while a message waits for it, and after one is sent', async () => {
-  const { fleet, sessions: [session], statuses, reads, runLater, fail } = await runningSessions(1, 'working');
+  const { fleet, sessions: [session], statuses, reads, runLater, fail, advance } = await runningSessions(1, 'working');
   fleet.stateChanged(session);
   await settle();
   // Held: statusd refuses it while the agent works, so it waits for a read that finds the agent at its prompt.
   fail.sendBusy = true;
   assert.equal(await fleet.send(session, 'and then this'), 'queued');
-  fail.sendBusy = false;
   await runLater();
   await settle();
+  // Past the 30 s a send keeps a session read for, and just read: only the message waiting keeps it read every pass.
+  advance(31_000);
+  fleet.checkLive();
+  await settle();
+  fail.sendBusy = false;
   const before = reads(session);
   fleet.checkLive();
   await settle();
-  assert.equal(reads(session), before + 1);
+  assert.equal(reads(session), before + 1, 'read though it told of its work, read 0 s ago, and its 30 s are over');
   statuses[session.id] = { state: 'done' };
   fleet.checkLive();
   await settle();
