@@ -123,6 +123,10 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   link, in the avatar menu and the settings list (`amber-tint` pill, `amber-ink` mono count), and one `amber` dot on the
   avatar whose title says what. Never orange, and never on the rail's cards.
 
+- A repo's missing steps (the Repos card) show on its row as an `is-warn` pill, `N to do`, and when the row is open as a
+  `todo-card` first in it: `amber-tint` ground, `amber` border with a 4px left edge, an `amber-ink` heading and a
+  numbered list, each link in bold. Never orange, and a repo that is Ready with nothing to do shows neither.
+
 ## Woodshed card
 
 - First on Console settings, as a settings row (`components/SettingsRows`): closed, it says the running commit, when

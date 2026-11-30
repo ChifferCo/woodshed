@@ -51,7 +51,7 @@ function openAll(app) {
 // `updates` may be a function, called on each read (throwing as a console that does not answer); `clock.now` stands in
 // for Date.now, and `timers` collects what the page schedules, so a test can run them. Every row is opened once the
 // page has loaded, unless `opened` is false; `hash` is the link the page was opened by.
-async function loadPage(answer, { repos, updates = null, clock = null, timers = null, slack = null, opened = true, hash = '' } = {}) {
+async function loadPage(answer, { repos, updates = null, clock = null, timers = null, slack = null, opened = true, hash = '', readiness = null } = {}) {
   const app = element('div');
   const posted = [];
   const confirms = [];
@@ -73,6 +73,10 @@ async function loadPage(answer, { repos, updates = null, clock = null, timers = 
     h, nav: () => element('nav'), settingsTabs: () => element('nav'), scopePill: () => element('span'), providerWords: {},
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), interval: (fn, ms) => context.setInterval?.(fn, ms), timeout: (fn, ms) => context.setTimeout(fn, ms), on: (target, type, fn) => target.addEventListener?.(type, fn) }),
     getJson: async (path) => {
+      if (path.startsWith('/api/review-readiness')) {
+        if (!readiness) throw new Error('not asked');
+        return structuredClone(readiness(decodeURIComponent(path.split('repo=')[1])));
+      }
       if (path === '/api/console-settings/projects/repos' && repos) {
         if (repos instanceof Error) throw repos;
         return structuredClone(typeof repos === 'function' ? repos() : repos);
@@ -796,4 +800,18 @@ test('a repo added shows what it still needs, with a link, and the next try clea
   field().listeners.input({ target: { value: 'not a repo' } });
   addOf().listeners.click();
   assert.equal(steps().length, 0, 'the old steps do not sit beside a new error');
+});
+
+test('each repo\'s row says what it still needs, from the readiness check, and a repo the check cannot read shows none', async () => {
+  const step = 'An owner of acme installs the reviewer App on acme/app: https://github.com/apps/r/installations/new.';
+  const { app } = await loadPage(ANSWER, { readiness: (repo) => {
+    if (repo === 'acme/old') throw new Error('x');
+    return { missing: [{ key: 'repo', step: 'An admin adds it.' }, { key: 'reviewer-installed', step }] };
+  } });
+  await tick();
+  await tick();
+  const first = byId(app, 'repo-r');
+  assert.match(textOf(headOf(app, 'repo-r')), /1 to do/);
+  assert.match(textOf(first), /installs the reviewer App on acme\/app/);
+  assert.doesNotMatch(textOf(first), /An admin adds it/, 'the repo step is not one of the repo\'s own');
 });
