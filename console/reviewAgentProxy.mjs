@@ -31,7 +31,7 @@ import http from 'node:http';
 import https from 'node:https';
 import agents from '../shared/agents.cjs';
 import { isReview } from './sessions.mjs';
-import { ownReviewCredential } from './reviewAgents.mjs';
+import { grokSignInFor, ownReviewCredential } from './reviewAgents.mjs';
 import { refusedField, withoutReasoningIds } from './reviewAgentScope.mjs';
 
 const GROK_PREFIX = '/grok';
@@ -183,6 +183,13 @@ export function beginInteractiveGrok(session) {
 export function createReviewAgentProxy({ userSettings = null, grokLogin = null, grokUpstreams = {}, opencodeUpstreams = {}, now = Date.now } = {}) {
   const routed = new Set();
 
+  /** Where a Grok call goes and with what, from grokSignInFor's answer: a key and a login each have their own upstream. */
+  function grokTarget(cred) {
+    if (cred.refused) return cred;
+    const base = (cred.via === 'login' ? grokUpstreams.login : grokUpstreams.key) ?? cred.base;
+    return { target: new URL(base), headers: { authorization: cred.authorization }, via: cred.via };
+  }
+
   /**
    * The author's own sign-in for the review's agent, read at each call.
    * @returns {Promise<{target: URL, headers: Record<string, string>, via: string}|{refused: string}>}
@@ -191,13 +198,9 @@ export function createReviewAgentProxy({ userSettings = null, grokLogin = null, 
     const product = agents.agent(agent).product;
     if (!userSettings?.usesOwnAgentForReviews(login, agent)) return { refused: `@${login} no longer has their ${product} sign-in on for reviews` };
     // A login that ends mid-review is refreshed on the next call, when no Grok session of theirs holds it (grokLogin.mjs).
-    const renewed = agent === 'grok' && grokLogin ? await grokLogin.fresh(login) : null;
-    const cred = ownReviewCredential(agent, renewed ? renewed.saved : await userSettings.agentAuth(login, agent), now());
-    if (cred.why) return { refused: (renewed?.why ?? cred.why).replaceAll('the author', `@${login}`) };
-    if (agent === 'grok') {
-      const base = (cred.via === 'login' ? grokUpstreams.login : grokUpstreams.key) ?? cred.base;
-      return { target: new URL(base), headers: { authorization: cred.authorization }, via: cred.via };
-    }
+    if (agent === 'grok') return grokTarget(await grokSignInFor({ userSettings, grokLogin }, login, now()));
+    const cred = ownReviewCredential(agent, await userSettings.agentAuth(login, agent), now());
+    if (cred.why) return { refused: cred.why.replaceAll('the author', `@${login}`) };
     if (cred.provider !== provider) return { refused: `@${login}'s saved OpenCode sign-ins no longer have the ${provider} API key this review started on` };
     return { target: new URL(opencodeUpstreams[provider] ?? OPENCODE_PROVIDERS[provider].upstream), headers: OPENCODE_PROVIDERS[provider].header(cred.key), via: provider };
   }
@@ -320,11 +323,9 @@ export function createReviewAgentProxy({ userSettings = null, grokLogin = null, 
     let cred;
     try {
       if (interactive) {
-        const key = await userSettings.agentAuth(own.login, 'grok');
-        const saved = ownReviewCredential('grok', key, now());
-        cred = saved.via === 'key'
-          ? { target: new URL(grokUpstreams.key ?? saved.base), headers: { authorization: saved.authorization }, via: 'key' }
-          : { refused: 'save an xAI API key on My settings to run Grok alongside another agent' };
+        // A Grok beside another agent runs on the owner's saved key or login, whichever it is, and never holds it: the
+        // helper has only the session's token. The reviews' switch does not apply, since this is the owner's own session.
+        cred = grokTarget(await grokSignInFor({ userSettings, grokLogin }, own.login, now()));
       } else {
         cred = await authorCredential(own.login, route.agent, route.provider);
       }

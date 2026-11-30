@@ -239,6 +239,7 @@
 // Redis, app, review, Stop, the websockets) answers anyone but its owner as it would an id that does not exist.
 
 import { beginInteractiveGrok } from './reviewAgentProxy.mjs';
+import { grokSignInFor } from './reviewAgents.mjs';
 import { safeHref } from './settingsMarkup.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -2379,14 +2380,15 @@ export function createHandler({
         return reply(res, 409, { error: 'start an OpenCode session to use your saved OpenCode sign-in' });
       }
       if (proxyGrok) {
-        let agentAuth;
+        let sign;
         try {
-          agentAuth = await userSettings?.agentAuth?.(session.owner, extra.id);
+          sign = await grokSignInFor({ userSettings, grokLogin }, session.owner);
         } catch {
           console.warn(`console: ${extra.product} sign-in not read for an agent`, { id: session.id });
           return reply(res, 502, { error: `the console could not read your ${extra.product} sign-in: try again` });
         }
-        if (!/^xai-[0-9A-Za-z_-]{10,200}$/.test(agentAuth ?? '')) return reply(res, 409, { error: 'save an xAI API key on My settings to run Grok alongside another agent' });
+        // A key, or a login that has not ended (refreshed first when it is ending): the same decision the proxy makes at each call.
+        if (sign.refused) return reply(res, 409, { error: `${sign.refused}: save a Grok Build sign-in on My settings to run Grok alongside another agent` });
         if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       // An Antigravity CLI in the session runs its repo's startup code as the session's user (statusd reports it, sessions.mjs

@@ -2,7 +2,7 @@ Which agent the Chat and TUI tabs show, when a private session's owner started m
 (`session/agents.mjs`). `session.js` draws it (`agentSwitch`) on the pane bar, after the tabs, while Chat or TUI shows,
 and only for the owner of a running private session whose image can start them. A private Claude Code, Codex, Grok
 Build or OpenCode session can start Claude Code and Codex agents alongside its own. Grok Build can start alongside
-another agent with an xAI API key saved in My settings, or alongside a primary Grok Build agent on its existing
+another agent with an xAI API key or a Grok Build login saved in My settings, or alongside a primary Grok Build agent on its existing
 sign-in. The dialog offers OpenCode in an OpenCode session, where the extra pane uses the primary sign-in.
 
 - **The switch**: a `pbtn` with a `bar-well-line` border, in `bar-ink`: the agent shown and its model when one was

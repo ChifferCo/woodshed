@@ -179,7 +179,7 @@ tab at its terminal (`#term/<id>?arg=agent-N` on the terminal page, which puts `
 argument). The pick is kept per session in the browser tab.
 **Stop** in the switch's menu ends one. An extra Codex agent runs on its owner's Codex sign-in, which the
 console sends with that start alone, or on the team's OpenAI key through the console's proxy, which the session may use
-only once the agent started (`fleet.allowAgent`), as a Codex session does. To start Grok Build alongside another agent, save an xAI API key on My settings.
+only once the agent started (`fleet.allowAgent`), as a Codex session does. To start Grok Build alongside another agent, save an xAI API key or a Grok Build login on My settings: the console makes the helper's model calls with it and the helper never holds it. A login that has ended is refused with why (save a new one), and a login that is ending is refreshed first unless a Grok session of yours is running.
 The console uses that key for scoped model requests and the session holds only its Woodshed token. Authorization lasts
 for that session and ends at lockdown, session stop, or a console restart. After a console restart, stop the extra Grok pane and start a new one to restore access. A saved Grok login and OpenCode provider sign-ins are used in private sessions
 started with their respective agent. Extra panes of the same agent can reuse the primary sign-in. Both agents have their own Chat and TUI. Lockdown refuses new proxy requests and cuts in-flight OpenAI calls (`openaiProxy: calls cut at the lockdown`). A Grok model request already forwarded upstream can finish. A shared session, a question, a review and a QA run have none, nor a session

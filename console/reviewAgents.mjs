@@ -77,6 +77,23 @@ export function ownReviewCredential(id, saved, now = Date.now()) {
 }
 
 /**
+ * The saved Grok Build sign-in of `login`, as the console would make model calls with it: a key, or a login that has not
+ * ended. A login that is ending is refreshed first when `grokLogin` is given (grokLogin.mjs, which refreshes only while no
+ * Grok session of the owner holds it), so a caller never sees a stale one. One place decides, for a review of the person's
+ * pull request, for a Grok started beside another agent (which runs on the same sign-in, whatever kind it is), and for the
+ * check that refuses that start before it begins.
+ * @param {{userSettings: {agentAuth: Function}, grokLogin?: {fresh: Function}|null}} deps
+ * @param {string} login
+ * @returns {Promise<{via: 'key'|'login', base: string, authorization: string}|{refused: string}>}
+ */
+export async function grokSignInFor({ userSettings, grokLogin = null }, login, now = Date.now()) {
+  const renewed = grokLogin ? await grokLogin.fresh(login) : null;
+  const cred = ownReviewCredential('grok', renewed ? renewed.saved : await userSettings.agentAuth(login, 'grok'), now);
+  if (cred.why) return { refused: (renewed?.why ?? cred.why).replaceAll('the author', `@${login}`) };
+  return cred;
+}
+
+/**
  * Every reviewer that can run, when its author chose nothing, named as a choice (shared/agents.cjs, reviewChoiceOf):
  * all of them, else what there is, else none. Grok Build and OpenCode are in it when `available` says they can run.
  * `expanded: false` is the previous default, Claude Code and Codex only, for an author who has not accepted the wider
