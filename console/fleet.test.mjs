@@ -5020,6 +5020,72 @@ test('a working session slow to answer delays only its own next live read, as th
   await settle();
 });
 
+test('a session that tells of its own state changes is read at once, at most every 300 ms, and not for its work', async () => {
+  const { fleet, sessions: [told, quiet], statuses, reads, runLater, advance } = await runningSessions(2, 'working');
+  statuses[told.id] = { state: 'done' };
+  const before = reads(told);
+  fleet.stateChanged(told);
+  await settle();
+  assert.equal(reads(told), before + 1, 'read straight away');
+  assert.equal(told.state, 'done');
+
+  // Two more changes within the 300 ms: one more read, when it is up.
+  statuses[told.id] = { state: 'working' };
+  fleet.stateChanged(told);
+  fleet.stateChanged(told);
+  await settle();
+  assert.equal(reads(told), before + 1);
+  advance(300);
+  assert.deepEqual(await runLater(), [300]);
+  await settle();
+  assert.equal(reads(told), before + 2);
+  assert.equal(told.state, 'working');
+
+  // Working, it is left to say when it is done, but for a read every 6 s for what no hook says (an Esc in its TUI tab);
+  // one that never told is read every pass.
+  const was = [reads(told), reads(quiet)];
+  fleet.checkLive();
+  await settle();
+  assert.deepEqual([reads(told), reads(quiet)], [was[0], was[1] + 1]);
+  advance(6_000);
+  fleet.checkLive();
+  await settle();
+  assert.deepEqual([reads(told), reads(quiet)], [was[0] + 1, was[1] + 2]);
+});
+
+test('a session that tells of its changes is still read often while a message waits for it, and after one is sent', async () => {
+  const { fleet, sessions: [session], statuses, reads, runLater, fail, advance } = await runningSessions(1, 'working');
+  fleet.stateChanged(session);
+  await settle();
+  // Held: statusd refuses it while the agent works, so it waits for a read that finds the agent at its prompt.
+  fail.sendBusy = true;
+  assert.equal(await fleet.send(session, 'and then this'), 'queued');
+  await runLater();
+  await settle();
+  // Past the 30 s a send keeps a session read for, and just read: only the message waiting keeps it read every pass.
+  advance(31_000);
+  fleet.checkLive();
+  await settle();
+  fail.sendBusy = false;
+  const before = reads(session);
+  fleet.checkLive();
+  await settle();
+  assert.equal(reads(session), before + 1, 'read though it told of its work, read 0 s ago, and its 30 s are over');
+  statuses[session.id] = { state: 'done' };
+  fleet.checkLive();
+  await settle();
+  assert.equal(session.pendingMessages.length, 0, 'sent once a read found it done');
+});
+
+test('a stopped session\'s call to say it changed reads nothing', async () => {
+  const { fleet, sessions: [session], reads } = await runningSessions(1);
+  await fleet.stop(session, 'test');
+  const before = reads(session);
+  fleet.stateChanged(session);
+  await settle();
+  assert.equal(reads(session), before);
+});
+
 test('a reviewer the author chose and the console left out is said so on the review, in the console\'s own words', async () => {
   const leftOut = [{ agent: 'grok' }];
   const { fleet, calls } = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude'], choice: 'claude+grok', leftOut: [{ agent: 'grok', code: 'expired' }], why: 'Grok Build left out: SECRET-LOG-TEXT' }) } });
