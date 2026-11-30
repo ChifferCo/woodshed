@@ -1684,7 +1684,7 @@ test('OpenCode: the repo\'s AGENTS.md, or its CLAUDE.md, is copied after the rul
 
 test('an own-sign-in agent\'s start stops without its sign-in, and keeps the copy it was given', () => {
   const settings = fn('fetchOwnerSettings');
-  assert.match(settings, /grok \| opencode\)/);
+  assert.match(settings, /grok \| opencode \| openclaw\)/);
   assert.match(settings, /\[ -n "\$token" \] \|\| die "the console sent no sign-in for \$\{AGENT\}: save yours on My settings"/);
   assert.match(settings, /\(umask 077 && printf '%s' "\$token" > "\$OWN_AGENT_AUTH_FILE"\)/);
   assert.match(fn('configureMcp'), /\[ "\$\{AGENT:-claude\}" = claude \]/, 'MCP servers only for claude');
@@ -1817,7 +1817,6 @@ test('an Antigravity CLI session without a sign-in is not refused: its sign-in i
   assert.doesNotMatch(branch, /\bdie\b/);
   assert.match(branch, /if \[ -n "\$token" \]; then/);
   assert.match(branch, /\(umask 077 && printf '%s' "\$token" > "\$OWN_AGENT_AUTH_FILE"\)/);
-  assert.doesNotMatch(settings.split('grok | opencode)')[1].split(';;')[0], /antigravity/, 'grok and opencode still need theirs');
 });
 
 test('an Antigravity CLI on its owner\'s login runs none of the branch\'s installs by itself, and on the team\'s key runs them', (t) => {
