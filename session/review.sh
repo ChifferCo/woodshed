@@ -9,6 +9,8 @@
 # the higher merge risk. Codex reaches OpenAI through the console either way (console/openaiProxy.mjs), so the session
 # holds no one's sign-in: on a key (REVIEW_CODEX_AUTH=key, the author's or the team's), or on the author's ChatGPT login
 # (=chatgpt), for which codex holds a stand-in whose access token is the SESSION_TOKEN.
+# With REVIEW_AGENTS naming antigravity, Antigravity CLI reviews in .review/antigravity/ on the team's Gemini key through the
+# console's /gemini (console/geminiProxy.mjs), the session holding its token alone.
 # With REVIEW_AGENTS naming grok or opencode (My settings' reviews: the default, or the author's own choice), Grok Build or OpenCode review the
 # same way, in .review/grok/ and .review/opencode/, on the author's own sign-in, which the console adds to their calls
 # (console/reviewAgentProxy.mjs): each holds the SESSION_TOKEN as its API key, with its model API pointed at the console.
@@ -36,6 +38,8 @@ RELAY=${REVIEW_CHATGPT_RELAY:-/opt/woodshed/session/chatgptRelay.mjs}
 CODEX_MINUTES=${REVIEW_CODEX_MINUTES:-20}
 GROK_DIR=$DIR/grok
 OPENCODE_DIR=$DIR/opencode
+ANTIGRAVITY_DIR=$DIR/antigravity
+ANTIGRAVITY_REVIEW_HOME=$HOME/.antigravity-review
 # Grok Build's and OpenCode's homes for a review: a config pointing at the console and the session's token, nothing else.
 GROK_REVIEW_HOME=${REVIEW_GROK_HOME:-$HOME/.grok-review}
 OPENCODE_REVIEW_HOME=${REVIEW_OPENCODE_HOME:-$HOME/.opencode-review}
@@ -55,8 +59,22 @@ repoOfCheckout() {
   printf '%s\n' "${url#*github.com[:/]}"
 }
 
+# The model the author picked for a reviewer (REVIEW_MODELS, `claude=sonnet codex=gpt-5.5`, from My settings), or nothing
+# for its default. Only a plain model name is taken: it goes on a command line.
+modelFor() {
+  local word
+  for word in ${REVIEW_MODELS:-}; do
+    [ "${word%%=*}" = "$1" ] || continue
+    # The console's own shapes (shared/agents.cjs, MODEL_NAME and PROVIDER_MODEL), `:` and the longest included.
+    if [[ "${word#*=}" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,192}$ ]]; then printf '%s' "${word#*=}"; return; fi
+    say "The model picked for $1 is not a model name, so it runs on its default" >&2
+  done
+}
+
 runClaude() {
-  "$SESSION_DIR/bin/claude" --model opus -p "$(cat "$DIR/review-prompt.md")" --max-turns 60 \
+  local model
+  model=$(modelFor claude)
+  "$SESSION_DIR/bin/claude" --model "${model:-opus}" -p "$(cat "$DIR/review-prompt.md")" --max-turns 60 \
     --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git grep:*),Bash(ls:*),Bash(wc:*),Read,Grep,Glob,Write,Edit" \
     --output-format stream-json --verbose 2>&1 | tee "$DIR/logs/review.jsonl" \
     | jq -rR --unbuffered 'fromjson? | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text'
@@ -72,8 +90,8 @@ withCodex() { withAgent codex; }
 withClaude() { withAgent claude; }
 
 # The reviewers that run here, in the order a comment names them (shared/agents.cjs), and their names as a sentence.
-reviewers() { local a; for a in claude codex grok opencode; do withAgent "$a" && printf '%s\n' "$a"; done; }
-productOf() { case "$1" in claude) echo 'Claude Code' ;; codex) echo Codex ;; grok) echo 'Grok Build' ;; opencode) echo OpenCode ;; esac; }
+reviewers() { local a; for a in claude codex grok opencode antigravity; do withAgent "$a" && printf '%s\n' "$a"; done; }
+productOf() { case "$1" in claude) echo 'Claude Code' ;; codex) echo Codex ;; grok) echo 'Grok Build' ;; opencode) echo OpenCode ;; antigravity) echo 'Antigravity CLI' ;; esac; }
 reviewerNames() {
   local names=() a
   while read -r a; do names+=("$(productOf "$a")"); done < <(reviewers)
@@ -140,10 +158,13 @@ runGrok() {
   mkdir -p "$GROK_REVIEW_HOME" && chmod 700 "$GROK_REVIEW_HOME"
   printf '[cli]\nauto_update = false\n\n[features]\ntelemetry = false\nfeedback = false\n\n[compat.claude]\nmcps = false\nhooks = false\n\n[compat.cursor]\nmcps = false\n\n[auth]\npreferred_method = "api_key"\n' \
     > "$GROK_REVIEW_HOME/config.toml"
+  local model flags=()
+  model=$(modelFor grok)
+  [ -n "$model" ] && flags=(--model "$model") && say "Grok Build reviews on the model the author picked"
   XAI_API_KEY=$SESSION_TOKEN GROK_HOME=$GROK_REVIEW_HOME GROK_MODELS_BASE_URL=$WOODSHED_CONSOLE_URL/grok/v1 \
     WOODSHED_CLAUDE_STATE_FILE=$GROK_REVIEW_HOME/state.json \
     timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/grok" -p "$(agentPrompt "Grok Build" "$GROK_DIR")" \
-    --always-approve --no-auto-update --no-memory --disable-web-search --disallowed-tools x_search \
+    "${flags[@]}" --always-approve --no-auto-update --no-memory --disable-web-search --disallowed-tools x_search \
     --output-format streaming-json \
     > "$DIR/logs/grok.jsonl" 2>&1 < /dev/null
   code=$?
@@ -173,14 +194,72 @@ runOpencode() {
   jq -n --arg p "$provider" --arg url "$WOODSHED_CONSOLE_URL/opencode/$provider/v1" \
     '{"$schema": "https://opencode.ai/config.json", autoupdate: false, share: "disabled", enabled_providers: [$p],
       provider: {($p): {options: {baseURL: $url}}}, mcp: {}}' > "$home/config/opencode/opencode.json"
+  # Only the provider that is on can serve a model: the pick must be that provider's (`openai/gpt-5.5`).
+  local model flags=()
+  model=$(modelFor opencode)
+  if [ -n "$model" ] && [ "${model%%/*}" = "$provider" ]; then flags=(--model "$model"); say "OpenCode reviews on the model the author picked"
+  elif [ -n "$model" ]; then say "OpenCode's picked model is not on $provider, which this review runs on, so it uses the default"; fi
   XDG_DATA_HOME=$home/data XDG_CONFIG_HOME=$home/config OPENCODE_DISABLE_AUTOUPDATE=1 \
-    timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/opencode" run --pure --auto --format json \
+    timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/opencode" run --pure --auto "${flags[@]}" --format json \
     "$(agentPrompt OpenCode "$OPENCODE_DIR")" > "$DIR/logs/opencode.jsonl" 2>&1 < /dev/null
   code=$?
   [ "$code" = 124 ] && say "OpenCode took longer than $AGENT_MINUTES minutes and was stopped"
   echo "$code" > "$DIR/logs/opencode.exit"
   say "OpenCode ended (exit=$code)"
   sayRefusal OpenCode "$DIR/logs/opencode.jsonl"
+  return 0
+}
+
+# Antigravity CLI, on the team's Gemini key (REVIEW_AGENTS names it only when the console has one): its home is this
+# review's own, with the session's token as GEMINI_API_KEY and the console's /gemini as its address (session/bin/agy), so the
+# key itself never enters the session. Never the author's Google login: a review holds no one's sign-in. agy has no setting
+# that turns off a repo's own hooks, MCP servers or plugins, which load in a trusted folder, and a pull request's author
+# wrote this checkout: a checkout that ships any is not reviewed by it, rather than run what the pull request brings.
+# Headless (--print), it approves its own tool calls (--dangerously-skip-permissions, as a Grok review does in its
+# container): it may write only the files its prompt names.
+runAntigravity() {
+  local code home=$ANTIGRAVITY_REVIEW_HOME path
+  for path in .agents .agent _agents _agent; do
+    if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
+      say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      # The reason for the note on the pull request (sendReport keeps a why-no-verdict.txt already written).
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request ships a $path folder, which Antigravity CLI would run as it opens, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+  done
+  # agy reads AGENTS.md and GEMINI.md into its first request by itself: one the pull request made a link to a file outside the
+  # checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
+  local checkout real
+  checkout=$(realpath -m "$REPO_DIR")
+  for path in AGENTS.md GEMINI.md; do
+    [ -L "$REPO_DIR/$path" ] || continue
+    real=$(realpath -m "$REPO_DIR/$path")
+    case "$real/" in "$checkout"/*) continue ;; esac
+    say "The pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it does not review"
+    echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+    mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+    return 0
+  done
+  prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
+  say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
+  mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"
+  printf '{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}\n' > "$home/.gemini/antigravity-cli/cache/onboarding.json"
+  # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
+  node "$SESSION_DIR/antigravitySettings.mjs" auto key "$REPO_DIR" \
+    | jq --arg repo "$REPO_DIR" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
+    > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; return 0; }
+  local model flags=()
+  model=$(modelFor antigravity)
+  [ -n "$model" ] && flags=(--model "$model") && say "Antigravity CLI reviews on the model the author picked"
+  HOME=$home WOODSHED_AGY_AUTH=key \
+    timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
+    "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
+    > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
+  code=$?
+  [ "$code" = 124 ] && say "Antigravity CLI took longer than $AGENT_MINUTES minutes and was stopped"
+  echo "$code" > "$DIR/logs/antigravity.exit"
+  say "Antigravity CLI ended (exit=$code)"
   return 0
 }
 
@@ -226,7 +305,11 @@ startRelay() {
 }
 
 runCodex() {
-  local code via=${REVIEW_CODEX_AUTH:-key}
+  local code via=${REVIEW_CODEX_AUTH:-key} model
+  # codex's own default model unless the author picked one.
+  CODEX_MODEL=()
+  model=$(modelFor codex)
+  [ -n "$model" ] && CODEX_MODEL=(--model "$model") && say "Codex reviews on the model the author picked"
   prepareAgentDir "$CODEX_DIR" Codex "$1" || { say "Could not write Codex's review prompt"; return 0; }
   # The container is the sandbox, as for a Codex session; the review's GitHub token is read-only, and no sign-in is here.
   if [ "$via" = chatgpt ]; then
@@ -240,13 +323,13 @@ runCodex() {
       timeout --kill-after=30 "$CODEX_MINUTES"m "$SESSION_DIR/bin/codex" \
       -c "chatgpt_base_url=\"https://127.0.0.1:$RELAY_PORT/backend-api\"" \
       -c "openai_base_url=\"https://127.0.0.1:$RELAY_PORT/backend-api/codex\"" \
-      exec --skip-git-repo-check --sandbox danger-full-access --json "$(codexPrompt)" > "$DIR/logs/codex.jsonl" 2>&1 < /dev/null
+      exec "${CODEX_MODEL[@]}" --skip-git-repo-check --sandbox danger-full-access --json "$(codexPrompt)" > "$DIR/logs/codex.jsonl" 2>&1 < /dev/null
     code=$?
     kill "$RELAY_PID" 2>/dev/null
   else
     say "Codex reviews on a key the console adds to its calls (the author's or the team's)"
     WOODSHED_CODEX_AUTH=key timeout --kill-after=30 "$CODEX_MINUTES"m "$SESSION_DIR/bin/codex" \
-      exec --skip-git-repo-check --sandbox danger-full-access --json "$(codexPrompt)" > "$DIR/logs/codex.jsonl" 2>&1 < /dev/null
+      exec "${CODEX_MODEL[@]}" --skip-git-repo-check --sandbox danger-full-access --json "$(codexPrompt)" > "$DIR/logs/codex.jsonl" 2>&1 < /dev/null
     code=$?
   fi
   [ "$code" = 124 ] && say "Codex took longer than $CODEX_MINUTES minutes and was stopped"
@@ -288,7 +371,7 @@ gatherContext() {
   git show "origin/$REVIEW_BASE:$RISK_AREAS" > "$DIR/risk-areas.md" 2>/dev/null || rm -f "$DIR/risk-areas.md"
 }
 
-dirOf() { case "$1" in claude) echo "$DIR" ;; codex) echo "$CODEX_DIR" ;; grok) echo "$GROK_DIR" ;; opencode) echo "$OPENCODE_DIR" ;; esac; }
+dirOf() { case "$1" in claude) echo "$DIR" ;; codex) echo "$CODEX_DIR" ;; grok) echo "$GROK_DIR" ;; opencode) echo "$OPENCODE_DIR" ;; antigravity) echo "$ANTIGRAVITY_DIR" ;; esac; }
 
 # A second look at a log, by a model, after the pattern scrub: it names the numbered lines that hold a secret, which are
 # blanked (the same as session/qa.sh's screenLog). The log is the run's own output, so the model is told it is data.
@@ -427,6 +510,7 @@ main() {
       withCodex && { runCodex "$repo" & running+=($!); }
       withAgent grok && { runGrok "$repo" & running+=($!); }
       withAgent opencode && { runOpencode "$repo" & running+=($!); }
+      withAgent antigravity && { runAntigravity "$repo" & running+=($!); }
       withClaude && runClaude
       others=$(reviewerNames | sed 's/^Claude Code, //; s/^Claude Code and //')
       if withClaude; then say "Waiting for $others to finish"; fi

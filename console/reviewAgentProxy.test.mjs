@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { MAX_BODY_BYTES, createReviewAgentProxy, reviewAgentRoute, reviewAgentTokenOf } from './reviewAgentProxy.mjs';
+import { MAX_BODY_BYTES, beginInteractiveGrok, createReviewAgentProxy, reviewAgentRoute, reviewAgentTokenOf } from './reviewAgentProxy.mjs';
 import { createSessionApi, sessionTokenOf } from './sessionApi.mjs';
 
 const NOW = Date.parse('2026-11-18T10:00:00Z');
@@ -38,7 +38,7 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-async function setup(t, { on = { grok: ['gil', 'lou', 'old'], opencode: ['oto', 'ovi'] }, signIns = SIGN_INS } = {}) {
+async function setup(t, { on = { grok: ['gil', 'lou', 'old'], opencode: ['oto', 'ovi'] }, signIns = SIGN_INS, grokLogin = null } = {}) {
   const seen = [];
   const upstream = http.createServer((req, res) => {
     let body = '';
@@ -56,7 +56,7 @@ async function setup(t, { on = { grok: ['gil', 'lou', 'old'], opencode: ['oto', 
     agentAuth: async (login, id) => { reads.push(id); return signIns[id]?.[login] ?? null; },
   };
   const reviewAgentProxy = createReviewAgentProxy({
-    userSettings, now: () => NOW,
+    userSettings, grokLogin, now: () => NOW,
     grokUpstreams: { key: `${up}/xai/v1`, login: `${up}/grok-login/v1` }, opencodeUpstreams: { anthropic: `${up}/anthropic`, openai: `${up}/openai` },
   });
   const handle = createSessionApi({ fleet: { sessions: () => SESSIONS }, tokens: { token: async () => ({}) }, reviewAgentProxy });
@@ -116,6 +116,23 @@ test('an expired Grok login is refused, and says so to the review', async (t) =>
   assert.match(JSON.parse(res.body).error.message, /@old's saved Grok Build login has expired/);
   assert.equal(seen.length, 0);
   assert.ok(lines.some((l) => l.includes('reviewAgentProxy: refused, the author\'s sign-in not usable')));
+});
+
+test('a Grok login that ended mid-review is refreshed for the next call, and goes on with the new access token', async (t) => {
+  const lines = logged(t);
+  const renewed = JSON.stringify({ 'https://auth.x.ai::made-up': { key: 'made-up-renewed-access', refresh_token: 'made-up-renewed-refresh', expires_at: '2026-11-18T13:00:00Z' } });
+  const { seen, call } = await setup(t, { grokLogin: { fresh: async (login) => ({ saved: login === 'old' ? renewed : SIGN_INS.grok[login], state: 'refreshed', why: null }) } });
+  assert.equal((await call('review-old')).status, 200);
+  assert.equal(seen[0].headers.authorization, 'Bearer made-up-renewed-access');
+  assert.ok(!lines.join('\n').includes('made-up-renewed'), 'no token is logged');
+});
+
+test('a Grok login the console could not refresh is refused with the refresher\'s reason', async (t) => {
+  const { seen, call } = await setup(t, { grokLogin: { fresh: async () => ({ saved: SIGN_INS.grok.old, state: 'expired', why: 'the author\'s saved Grok Build login has expired, and a Grok session of the author\'s is running: it refreshes the login when it stops' }) } });
+  const res = await call('review-old');
+  assert.equal(res.status, 403);
+  assert.match(JSON.parse(res.body).error.message, /@old's saved Grok Build login has expired, and a Grok session of @old's is running/);
+  assert.equal(seen.length, 0);
 });
 
 test('a switch turned off, or a sign-in removed, since the review started stops it at the next call', async (t) => {
@@ -474,4 +491,43 @@ test('a Responses body that leaves store out is refused, since left out it is st
   const [token, path, body] = MEASURED.grokTurn;
   assert.equal('store' in body, false);
   assert.equal((await call(token, path, { body })).status, 200);
+});
+
+test('a late statusd error does not consume another pending Grok start', async (t) => {
+  const session = { id: '66666666', status: 'running', token: 'pending-grok', owner: 'gil' };
+  SESSIONS.push(session);
+  t.after(() => SESSIONS.splice(SESSIONS.indexOf(session), 1));
+  const { call, seen } = await setup(t);
+  const refused = beginInteractiveGrok(session);
+  const pending = beginInteractiveGrok(session);
+  refused(409);
+  refused(502);
+  assert.equal((await call(session.token)).status, 200, 'the other start is still pending');
+  pending(409);
+  assert.equal((await call(session.token)).status, 403);
+  assert.equal(seen.length, 1);
+});
+
+test('interactive Grok grants model access only and reads the current API key at the console', async (t) => {
+  const session = { id: '55555555', status: 'running', token: 'interactive-grok', owner: 'gil' };
+  SESSIONS.push(session);
+  t.after(() => SESSIONS.splice(SESSIONS.indexOf(session), 1));
+  const signIns = { ...SIGN_INS, grok: { ...SIGN_INS.grok } };
+  const { call, seen } = await setup(t, { on: {}, signIns });
+  assert.equal((await call(session.token)).status, 403);
+  beginInteractiveGrok(session)(409);
+  assert.equal((await call(session.token)).status, 403);
+  beginInteractiveGrok(session)(200);
+  assert.equal((await call(session.token)).status, 200);
+  assert.equal(seen.at(-1).headers.authorization, `Bearer ${SIGN_INS.grok.gil}`);
+  assert.equal((await call(session.token, '/grok/v1/files', { method: 'GET' })).status, 404);
+  assert.equal((await call(session.token, '/grok/v1/responses', { body: { model: 'grok-build', store: true } })).status, 403);
+  signIns.grok.gil = SIGN_INS.grok.lou;
+  assert.equal((await call(session.token)).status, 403, 'interactive use requires an API key');
+  signIns.grok.gil = 'xai-made-up-replacement-key';
+  assert.equal((await call(session.token)).status, 200);
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer xai-made-up-replacement-key');
+  session.taintedAt = 'now';
+  assert.equal((await call(session.token)).status, 403);
+  assert.equal(seen.length, 2);
 });

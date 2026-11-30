@@ -63,7 +63,7 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A count over time (sessions started each week, pull requests merged) is trend bars (`components/TrendBars`), under
   the group's figures in the same box: `slate` bars, Woodshed's on the rest's `idle-dot` grey when there are two, the
   numbers in each bar's tooltip. Never a line chart with two scales, and never a status colour for a count. Analytics may
-  give a chart a tone of its own (violet for sessions, teal for pull requests without Woodshed), and draws merge risk as a
+  stack a chart by agent in the agents' tag colours, and give pull requests without Woodshed teal, and draws merge risk as a
   stacked bar of green, amber and red with a count in words for each level: the tier is a status, so its colour is allowed there.
 - The Analytics page is the console's own (admins only), a page of its own under Console beside Settings, not one of
   Settings' tabs. It counts a My Woodshed session and links its pull request, but never shows its title or prompt:
@@ -78,6 +78,8 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A server or anything the console calls on a person's behalf is tested before it is saved: the button says
   `Testing…`, a failure is a `form-error` with a quiet **Add anyway** beside it, and the form keeps what was typed.
   A saved one's row has a quiet **Test**, whose answer is a line under the row.
+- A secret a person pastes (a token, a key, a signing secret) goes in a secret field (`components/SecretField`):
+  masked as it is typed, with **Show** beside it, and always empty when drawn. Never a plain text field.
 - An HTTP header's name is shown in Title-Case (`Authorization`, `X-Api-Key`), whatever case it is kept in.
 - Each settings page has a quiet `Only you` or `Everyone` tag beside its title, and the settings rail has a search at its top (`components/SettingsSearch`).
   Name a card by whose it is when the same thing exists on both sides: "My repo settings", "My session timeouts".
@@ -358,6 +360,15 @@ button, never orange. A question they asked says "you asked" in `meta`.
 **Unresolved conversations** is a quiet Review toolbar and merge-sheet action. In the existing scrollable sheet,
 each thread shows its file, author and opening comment, with outdated threads labeled. The footer holds the primary
 **Resolve all** action and the result stays in the sheet.
+
+Its **Overview** tab opens with a whole-codebase map (`components/CodebaseMap`) above the decisions and architecture:
+pan and zoom across every module district and its local import highways, with module summaries when zoomed out and full
+per-file change descriptions and clickable hunks as you zoom in. Key changes reuse the Architecture teal (`--c-arch`,
+never orange: orange stays reserved for **Submit review**), additions use `green`, deletions use `bad`, and minor
+supporting changes (tests, docs, config) use dashed neutral cards. Neither minor cards nor unrelated modules on hover or
+selection fade their text: text stays at full opacity (4.5:1 or more in both themes) and focus is shown by borders and
+highways. Its HUD controls (**Focus key changes**, **Fit all**, **Full screen**) are quiet, never orange, and clicking a
+changed file's title or any hunk jumps straight to that spot on **Files changed**.
 
 Its **AI reviews** tab (`components/AiReviews`) shows what Claude Code and Codex posted on the pull request, newest
 first, each a Discussion `saidbox` whose head is a keyboard disclosure, with each finding as a card and the follow-ups

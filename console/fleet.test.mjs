@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -114,10 +114,10 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     ...(runsOnName ? { runsOnName } : {}),
   };
   const fleet = createFleet({
-    config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos,
+    config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -126,6 +126,11 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
       isMember: (login) => (memberList ?? writers).some((e) => e.toLowerCase() === String(login).toLowerCase()),
     },
     statusd: (session, method, path, opts) => {
+      // A test's own answer to a status read, or a refusal of it.
+      if (path === '/status' && fail.statusFor) {
+        const answer = fail.statusFor();
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      }
       if (path === '/send' && fail.send) return Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
       if (path === '/send' && fail.sendTyped) return Promise.reject(Object.assign(new Error('statusd /send answered 409'), { status: 409, body: { why: 'prompt-open', typed: true } }));
       // A test's own answer for one send: an error to refuse it with, or a promise to wait on before it goes.
@@ -1390,6 +1395,37 @@ test('Resume starts a stopped private session again on its branch, reopening cla
   assert.equal(fresh.extraAgents, null);
   assert.equal(fresh.agents, null);
   assert.equal(calls.started.at(-1).env.RESUME_SESSION, undefined);
+  // And what the last run's first /settings answer handed out, and whether startup code of the repo's ran, start again.
+  await fleet.stop(fresh, 'stopped from the console');
+  fleet.rememberCredentials(fresh, { claude: false, codex: false, agent: false });
+  fresh.startupCodeRuns = true;
+  await fleet.resumePrivate({ owner: 'joel', id: fresh.id });
+  assert.equal(fresh.credentialsGiven, null);
+  assert.equal(fresh.startupCodeRuns, null);
+});
+
+test('the first /settings answer of a run stands, and startup code is asked of statusd now and kept once seen', async () => {
+  const { fleet, fail } = setup();
+  const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Go' });
+  const first = { claude: true, codex: false, agent: false };
+  assert.deepEqual(fleet.rememberCredentials(session, first), first);
+  assert.deepEqual(fleet.rememberCredentials(session, { claude: true, codex: true, agent: true }), first, 'a later answer does not change what the run holds');
+  assert.deepEqual(session.credentialsGiven, first);
+
+  // Asked of the session's statusd, not read from the last poll.
+  fail.statusFor = () => ({ state: 'done' });
+  assert.equal(await fleet.readStartupCode(session), false);
+  assert.equal(session.startupCodeRuns ?? null, null);
+  fail.statusFor = () => ({ state: 'done', startupCodeRuns: true });
+  assert.equal(await fleet.readStartupCode(session), true);
+  assert.equal(session.startupCodeRuns, true, 'kept on the record');
+  // Once seen it is not asked again, so a statusd that stops answering does not lift it.
+  fail.statusFor = () => new Error('statusd did not answer');
+  assert.equal(await fleet.readStartupCode(session), true);
+  // A session never seen to run it, and statusd not answering: the error is the caller's, who sends nothing.
+  const other = await fleet.startPrivate({ owner: 'joel', prompt: 'Other' });
+  await assert.rejects(fleet.readStartupCode(other), /did not answer/);
+  assert.equal(other.startupCodeRuns ?? null, null);
 });
 
 test('New session in the background answers while the container is still coming up, and logs a launch that breaks', async () => {
@@ -3211,6 +3247,18 @@ test('a review runs whom its author chose, and says so on the pull request', asy
   assert.match(codex.calls.comments[0].body, /Reviewing\*\* with Codex in/);
 });
 
+test('the models an author picked reach the review session as REVIEW_MODELS, and none picked sets nothing', async () => {
+  const picked = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude', 'codex'], models: { claude: 'sonnet', codex: 'gpt-5.5' }, why: null }) } });
+  await picked.fleet.reviewOnTag({ number: 7 });
+  assert.deepEqual(picked.fleet.sessions()[0].review.models, { claude: 'sonnet', codex: 'gpt-5.5' });
+  await picked.fleet.tick();
+  assert.equal(picked.calls.started[0].env.REVIEW_MODELS, 'claude=sonnet codex=gpt-5.5');
+  const none = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude'], why: null }) } });
+  await none.fleet.reviewOnTag({ number: 7 });
+  await none.fleet.tick();
+  assert.equal(none.calls.started[0].env.REVIEW_MODELS, undefined, 'a reviewer\'s default is the session\'s to apply');
+});
+
 test('a review on its author\'s Grok Build and OpenCode sign-ins records whose they are, and the session gets none of them', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (...args) => lines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')));
@@ -3437,6 +3485,21 @@ test('with a reviewer App, the verdict is submitted as it and not as the console
   assert.equal(calls.reviews.length, 0, 'not as the console App');
   assert.deepEqual(submitted.map((s) => [s.repo, s.number, s.event, s.sha]), [['o/r', 7, 'APPROVE', 'a'.repeat(40)]]);
   assert.ok(calls.checks.some((c) => c.name === 'Merge risk'), 'the Merge risk check is still the console App\'s');
+});
+
+test('a review the reviewer App cannot submit says so on the pull request, with the step to take', async () => {
+  const step = 'An owner of o installs the reviewer App on o/r: https://github.com/apps/rev/installations/new.';
+  const reviewerApp = { configured: () => true, async submitReview() { throw new Error('the reviewer App is not installed on o/r'); } };
+  const { fleet, calls } = reviewSetup({ reviewerApp, reviewSetup: async () => [{ key: 'reviewer-installed', step }] });
+  await fleet.reviewOnTag({ number: 7 });
+  await fleet.reviewFinished(fleet.sessions()[0], { ...REVIEW_RESULT, comment: 'The review.' });
+  const text = calls.comments.map((c) => c.body ?? c).join('\n');
+  assert.match(text, /not a review on GitHub/);
+  assert.ok(text.includes(step), 'the console\'s own check names the step and link');
+  const ok = reviewSetup({ reviewerApp: { configured: () => true, async submitReview() { return 1; } }, reviewSetup: async () => [] });
+  await ok.fleet.reviewOnTag({ number: 7 });
+  await ok.fleet.reviewFinished(ok.fleet.sessions()[0], { ...REVIEW_RESULT, comment: 'The review.' });
+  assert.doesNotMatch(ok.calls.comments.map((c) => c.body ?? c).join('\n'), /not a review on GitHub/, 'nothing is added when nothing is missing');
 });
 
 test('the inline comments go on the diff\'s lines with the verdict, and into its body when GitHub refuses a line', async () => {
@@ -5017,4 +5080,149 @@ test('a stopped session\'s call to say it changed reads nothing', async () => {
   fleet.stateChanged(session);
   await settle();
   assert.equal(reads(session), before);
+});
+
+test('a reviewer the author chose and the console left out is said so on the review, in the console\'s own words', async () => {
+  const leftOut = [{ agent: 'grok' }];
+  const { fleet, calls } = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude'], choice: 'claude+grok', leftOut: [{ agent: 'grok', code: 'expired' }], why: 'Grok Build left out: SECRET-LOG-TEXT' }) } });
+  await fleet.reviewOnTag({ number: 7 });
+  const [session] = fleet.sessions();
+  assert.deepEqual(session.review.leftOut, leftOut, 'kept on the review session, the reviewer alone');
+  assert.doesNotMatch(JSON.stringify(fleet.sessions()), /expired/, 'nothing of why in the record other people can list');
+  assert.match(calls.comments[0].body, /Grok Build was left out of this review\./, 'the running comment');
+  await fleet.reviewFinished(session, { ...REVIEW_RESULT, summary: 'Looks good. Grok Build was left out: and so I say.' });
+  assert.match(calls.reviews[0].body, /Looks good\.[\s\S]*\n\nGrok Build was left out of this review\. The author can see why on My settings \(https?:\/\/[^)]+\/settings\)\.$/);
+  assert.match(calls.comments.at(-1).body, /Grok Build was left out of this review\./);
+  assert.ok(![calls.reviews[0].body, ...calls.comments.map((c) => c.body)].some((b) => /expired|login/.test(b)), 'nothing of the author\'s sign-in state');
+  assert.ok(![calls.reviews[0].body, ...calls.comments.map((c) => c.body)].some((b) => b.includes('SECRET-LOG-TEXT')), 'the console\'s log reason never reaches GitHub');
+  const bare = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude'], leftOut, why: null }) } });
+  await bare.fleet.reviewOnTag({ number: 7 });
+  await bare.fleet.reviewFinished(bare.fleet.sessions()[0], { ...REVIEW_RESULT, comment: '' });
+  assert.match(bare.calls.comments.at(-1).body, /Review finished.*Grok Build was left out of this review/, 'the empty-comment fallback');
+  const none = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude'], leftOut, why: null }) } });
+  await none.fleet.reviewOnTag({ number: 7 });
+  await none.fleet.reviewFinished(none.fleet.sessions()[0], { ...REVIEW_RESULT, conclusion: null });
+  assert.match(none.calls.comments.at(-1).body, /did not finish.*Grok Build was left out of this review/, 'the no-verdict comment');
+  const plain = reviewSetup();
+  await plain.fleet.reviewOnTag({ number: 7 });
+  await plain.fleet.reviewFinished(plain.fleet.sessions()[0], REVIEW_RESULT);
+  assert.doesNotMatch(plain.calls.reviews[0].body, /left out/);
+});
+
+test('the launcher is told once when a shared session\'s kept data is cleaned up, never while it can be resumed', async () => {
+  const ctx = setup();
+  const told = [];
+  ctx.launcher.forget = async (id, info) => { told.push([id, info.why]); };
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = ctx.fleet.sessions();
+  ctx.statuses[session.id] = { state: 'done' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'test');
+  await ctx.fleet.tick();
+  assert.deepEqual(told, [], 'a kept, resumable session is not forgotten');
+  await ctx.fleet.deleteShared(session, 'joel');
+  assert.deepEqual(told, [[session.id, 'deleted from the console by @joel']]);
+  ctx.advance(60 * 60_000);
+  await ctx.fleet.tick();
+  ctx.fleet.removeShared(session, 'joel');
+  await ctx.fleet.tick();
+  assert.equal(told.length, 1, 'told once');
+  assert.deepEqual(ctx.store.state.forgetPending, []);
+});
+
+test('a launcher that fails to forget is asked again on a later tick, and does not fail the cleanup', async () => {
+  const ctx = setup();
+  let failing = true;
+  const calls = [];
+  ctx.launcher.forget = async (id) => { calls.push(id); if (failing) throw new Error('the pool did not answer'); };
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = ctx.fleet.sessions();
+  ctx.statuses[session.id] = { state: 'done' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'test');
+  await ctx.fleet.deleteShared(session, 'joel');
+  assert.equal(session.kept, false, 'the cleanup went through');
+  assert.deepEqual(ctx.store.state.forgetPending.map((i) => i.id), [session.id]);
+  await ctx.fleet.tick();
+  assert.equal(calls.length, 1, 'not again before the retry delay');
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.equal(calls.length, 2, 'asked again');
+  failing = false;
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(ctx.store.state.forgetPending, []);
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.equal(calls.length, 3, 'done, not asked again');
+});
+
+test('a launcher with no forget is unaffected, and a removed private session is forgotten after it left the list', async () => {
+  const ctx = setup();
+  const first = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'a' });
+  ctx.statuses[first.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.removePrivateSession({ owner: 'joel', id: first.id });
+  assert.equal(ctx.store.state.forgetPending, undefined, 'nothing queued for a launcher without forget');
+
+  const seen = [];
+  ctx.launcher.forget = async (id) => { seen.push([id, Boolean(ctx.fleet.find(id))]); };
+  const second = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'b' });
+  const third = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'c' });
+  ctx.statuses[second.id] = { state: 'working' };
+  ctx.statuses[third.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.removePrivateSession({ owner: 'joel', id: second.id });
+  assert.deepEqual(seen, [[second.id, false]], 'told once it is off the list, so no Resume of it exists');
+  await ctx.fleet.removePrivate('joel');
+  assert.deepEqual(seen.map(([id]) => id), [second.id, third.id]);
+});
+
+test('a launcher that never answers does not hold the cleanup', async () => {
+  const ctx = setup({ forgetTimeoutMs: 20 });
+  ctx.launcher.forget = () => new Promise(() => {});
+  const first = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'a' });
+  ctx.statuses[first.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  const done = ctx.fleet.removePrivateSession({ owner: 'joel', id: first.id });
+  const result = await Promise.race([done.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), 2_000))]);
+  assert.equal(result, 'done');
+  assert.equal(ctx.store.state.forgetPending.length, 1, 'kept for a retry');
+});
+
+test('a launcher without forget leaves queued entries dormant, and a stop still in flight is not forgotten yet', async () => {
+  const ctx = setup();
+  ctx.store.state.forgetPending = [{ id: 'gone0001', why: 'x' }];
+  await ctx.fleet.tick();
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.equal(ctx.store.state.forgetPending.length, 1, 'kept for a launcher that can be told');
+  const told = [];
+  ctx.launcher.forget = async (id) => { told.push(id); };
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.deepEqual(told, ['gone0001']);
+});
+
+test('the launcher is not told of a removed private session while its stop is still in flight', async () => {
+  const ctx = setup();
+  const told = [];
+  ctx.launcher.forget = async (id) => { told.push(id); };
+  const session = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'a' });
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const realStop = ctx.launcher.stop;
+  ctx.launcher.stop = async (...args) => { await held; return realStop?.(...args); };
+  const stopping = ctx.fleet.stop(session, 'test');
+  await new Promise((r) => setTimeout(r, 20));
+  await ctx.fleet.removePrivate('joel');
+  assert.deepEqual(told, [], 'the stop has not finished');
+  release();
+  await stopping;
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.deepEqual(told, [session.id], 'told once it has');
 });

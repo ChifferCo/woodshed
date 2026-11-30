@@ -21,6 +21,8 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
   let data = null;
   let loadError = null;
   let loading = false;
+  let clickedRefresh = false;
+  let pollTimer = null;
   // How many rows of each list are shown: Show more adds a page, Show all the rest.
   const shown = { sessions: STEP, pulls: STEP };
   const { group } = window.WoodshedSettingsRows.create({ render });
@@ -30,7 +32,11 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
   const days = () => ([7, 30, 90].includes(Number(params().get('days'))) ? Number(params().get('days')) : 30);
   const who = () => params().get('person') || null;
   const pullFilter = () => params().get('pulls') || 'all';
-  const repoPick = () => params().get('repo') || null;
+  // A repo in the link that the viewer may not open (removed since, or access lost) filters nothing, rather than emptying the page.
+  const repoPick = () => {
+    const asked = params().get('repo') || null;
+    return asked && (!data?.repos || data.repos.includes(asked)) ? asked : null;
+  };
   function setParam(key, value, fallback) {
     const p = params();
     if (value === fallback || value === null) p.delete(key);
@@ -116,52 +122,84 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
       const at = atOf(item);
       if (!at) continue;
       const i = bucketIndex(trend, at);
-      if (i >= 0) out[i][keyOf(item)]++;
+      if (i >= 0) { const k = keyOf(item); out[i][k] = (out[i][k] ?? 0) + 1; }
     }
     return out;
   }
   const dayCounts = (items, atOf, keyOf) => window.WoodshedAnalyticsDays.dayCounts(items, atOf, keyOf, data.since, data.until);
 
-  // Bars over the window: a single series, or two stacked (components/TrendBars). A bar's numbers are in its tooltip and
-  // the chart's label, never its colour alone. `buckets`: {start, a, b}; series name which of a and b they are.
-  function trendBars({ label, buckets, series, unit = data.step === 'day' ? 'Day of' : 'From', ico }) {
-    const trend = buckets;
-    const totals = trend.map((b) => series.reduce((sum, s) => sum + b[s.key], 0));
-    const max = Math.max(1, ...totals);
-    const W_ = 600;
-    const H_ = 120;
-    const gap = trend.length > 40 ? 1 : trend.length > 20 ? 2 : 6;
-    const width = (W_ - gap * (trend.length - 1)) / trend.length;
-    const scale = (v) => (v / max) * (H_ - 4);
-    const bars = trend.map((b, i) => {
-      let y = H_;
-      const x = i * (width + gap);
-      const tip = `${unit} ${day(b.start)}: ${series.map((s) => `${b[s.key]} ${s.word}`).join(', ')}`;
-      const parts = series.map((s) => {
-        const hgt = scale(b[s.key]);
-        if (!hgt) return null;
-        y -= hgt;
-        // A 2px gap of ground between stacked parts.
-        return svg('rect', { class: `trend-bar ${s.cls}`, x, y: y + (y + hgt < H_ ? 1 : 0), width, height: Math.max(1, hgt - (y + hgt < H_ ? 2 : 0)), rx: 2 });
-      });
-      return svg('g', null, svg('title', null, tip), svg('rect', { class: 'trend-hit', x, y: 0, width, height: H_ }), parts);
+  // A y axis's ticks: a round step (1, 2 or 5 times a power of ten) that gives about four, up to the first at or over the max.
+  function niceTicks(max) {
+    max = Math.max(2, max); // an empty chart still has a 0 and a 2, never a zero-high axis
+    const raw = max / 4;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const step = Math.max(1, [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw));
+    const ticks = [];
+    for (let v = 0; v < max + step; v += step) { ticks.push(v); if (v >= max) break; }
+    return ticks;
+  }
+  // The x labels: about seven, spread evenly, the last one `today`; never two close enough to touch.
+  function axisLabels(trend) {
+    const every = Math.max(1, Math.ceil(trend.length / 7));
+    const out = [];
+    trend.forEach((b, i) => {
+      const last = i === trend.length - 1;
+      if (last) out.push({ i, text: 'today' });
+      else if (i % every === 0 && trend.length - 1 - i >= every * 0.75) out.push({ i, text: day(b.start) });
     });
-    const chart = svg('svg', {
-      viewBox: `0 0 ${W_} ${H_}`, preserveAspectRatio: 'none', class: 'trend-svg', role: 'img',
-      'aria-label': `${label}: ${trend.map((b, i) => `${day(b.start)} ${series.length > 1 ? series.map((s) => `${b[s.key]} ${s.word}`).join(', ') : totals[i]}`).join('; ')}`,
-    }, svg('line', { class: 'trend-base', x1: 0, x2: W_, y1: H_ - 0.5, y2: H_ - 0.5 }), bars);
-    return h('div', { class: 'trend' },
-      h('div', { class: 'trend-head' }, h('span', { class: 'figure-label' }, ico && icon(ico), label),
-        series.length > 1 && h('span', { class: 'trend-legend' }, series.map((s) => h('span', null, h('i', { class: `trend-key ${s.cls}`, 'aria-hidden': 'true' }), s.label))),
-        h('span', { class: 'trend-max mono' }, `max ${n(Math.max(...totals))}`)),
-      chart,
-      h('div', { class: 'trend-axis mono' }, h('span', null, day(trend[0]?.start)), h('span', null, 'today')));
+    return out;
   }
 
-  // Everything below filters by the person picked (and, for the pull requests, the repo).
+  // The page's one chart: bars over the window, a single series or several stacked (components/TrendBars), with a y axis
+  // of labelled ticks on light gridlines, labelled days under, and a tooltip on hover or focus naming the day, each
+  // series and the total. `buckets`: {start, <series key>: count}; `series`: {key, cls, word, label}.
+  function trendBars({ label, buckets, series, unit = data.step === 'day' ? 'Day of' : 'From', ico }) {
+    const trend = buckets;
+    const count = (b, s) => b[s.key] ?? 0;
+    const totals = trend.map((b) => series.reduce((sum, s) => sum + count(b, s), 0));
+    const ticks = niceTicks(Math.max(...totals));
+    const top = ticks[ticks.length - 1];
+    const tipFor = (b, total) => [h('strong', null, `${unit} ${day(b.start)}`),
+      ...series.map((s) => h('span', { class: 'trend-tip-row' }, h('i', { class: `trend-key ${s.cls}`, 'aria-hidden': 'true' }), `${n(count(b, s))} ${s.word}`)),
+      series.length > 1 && h('span', { class: 'trend-tip-row is-total' }, `${n(total)} in all`)];
+    const tip = h('div', { class: 'trend-tip', role: 'tooltip', hidden: true });
+    const show = (col, b, total, i) => {
+      tip.replaceChildren(...tipFor(b, total).filter(Boolean));
+      tip.hidden = false;
+      const mid = (i + 0.5) / trend.length;
+      tip.style.left = `${mid * 100}%`;
+      tip.classList.toggle('is-left', mid > 0.6);
+      col.classList.add('is-hot');
+    };
+    // What shows the focused column's tooltip again once the pointer leaves another column.
+    let focused = null;
+    const hide = (col) => { tip.hidden = true; col.classList.remove('is-hot'); };
+    const cols = trend.map((b, i) => {
+      const col = h('div', {
+        class: 'trend-col', tabindex: '0',
+        'aria-label': `${unit} ${day(b.start)}: ${series.map((s) => `${count(b, s)} ${s.word}`).join(', ')}${series.length > 1 ? `, ${totals[i]} in all` : ''}`,
+        onmouseenter: () => show(col, b, totals[i], i), onmouseleave: () => { hide(col); if (focused && focused !== col) focused(); }, onfocus: () => { focused = () => show(col, b, totals[i], i); focused(); }, onblur: () => { focused = null; hide(col); },
+      }, series.map((s) => count(b, s) > 0 && h('span', { class: `trend-seg ${s.cls}`, style: `height: ${(count(b, s) / top) * 100}%` })));
+      return col;
+    });
+    const labels = axisLabels(trend);
+    return h('div', { class: 'trend' },
+      h('div', { class: 'trend-head' }, h('span', { class: 'figure-label' }, ico && icon(ico), label),
+        series.length > 1 && h('span', { class: 'trend-legend' }, series.map((s) => h('span', null, h('i', { class: `trend-key ${s.cls}`, 'aria-hidden': 'true' }), s.label)))),
+      h('div', { class: 'trend-chart', role: 'group', 'aria-label': `${label}, up to ${top}` },
+        h('div', { class: 'trend-y mono', 'aria-hidden': 'true' }, ticks.map((t) => h('span', { style: `bottom: ${(t / top) * 100}%` }, n(t)))),
+        h('div', { class: 'trend-plot' },
+          h('div', { class: 'trend-grid', 'aria-hidden': 'true' }, ticks.map((t) => h('i', { style: `bottom: ${(t / top) * 100}%` }))),
+          h('div', { class: 'trend-cols', style: `gap: ${trend.length > 40 ? 1 : trend.length > 20 ? 3 : 6}px` }, cols),
+          tip),
+        h('div', { class: 'trend-x mono', 'aria-hidden': 'true' }, labels.map((l) => h('span', { style: `left: ${((l.i + 0.5) / trend.length) * 100}%` }, l.text)))));
+  }
+
+  // Everything below filters by the person and the repo picked (the By repo table keeps every repo, to pick from).
   function mySessions() {
     const picked = who();
-    return data.sessions.recent.filter((s) => !picked || sameLogin(s.login, picked));
+    const repo = repoPick();
+    return data.sessions.recent.filter((s) => (!picked || sameLogin(s.login, picked)) && (!repo || s.repo === repo));
   }
   function myPulls({ byRepo = true } = {}) {
     const picked = who();
@@ -189,20 +227,39 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
   function sessionsGroup() {
     const s = data.sessions;
     const picked = who();
+    const repo = repoPick();
+    const narrowed = Boolean(picked || repo);
     const mine = mySessions();
-    const counted = picked ? mine.reduce((acc, r) => ({ ...acc, [r.agent]: (acc[r.agent] ?? 0) + 1 }), {}) : s.agents;
+    const counted = narrowed ? mine.reduce((acc, r) => ({ ...acc, [r.agent]: (acc[r.agent] ?? 0) + 1 }), {}) : s.agents;
     const agents = Object.entries(counted).sort((a, b) => b[1] - a[1]);
-    const total = picked ? mine.length : s.work;
-    const privateCount = picked ? mine.filter((r) => r.private).length : s.private;
-    const buckets = data.step === 'day' ? dayCounts(mine, (r) => r.createdAt, () => 'a') : bucketCounts(data.trend, mine, (r) => r.createdAt, () => 'a');
+    const total = narrowed ? mine.length : s.work;
+    const privateCount = narrowed ? mine.filter((r) => r.private).length : s.private;
+    const agentKey = (r) => (AGENT_NAMES[r.agent] ? r.agent : 'other');
+    const buckets = data.step === 'day' ? dayCounts(mine, (r) => r.createdAt, agentKey) : bucketCounts(data.trend, mine, (r) => r.createdAt, agentKey);
+    // One series for each agent in the window, in the colours of the Agents bar above, Claude at the bottom.
+    const agentSeries = ['claude', 'codex', 'grok', 'opencode', 'other'].filter((id) => mine.some((r) => agentKey(r) === id))
+      .map((id) => ({ key: id, cls: `is-agent-${id}`, word: id === 'other' ? 'other agents' : AGENT_NAMES[id], label: id === 'other' ? 'Other' : AGENT_NAMES[id] }));
     return group({ id: 'analytics-totals', label: 'Sessions', note: 'Work sessions started in the window: My Woodshed, and shared ones from a label, a comment or the console.' },
       figures([
         { label: 'Sessions started', icon: 'sessions', tone: 'violet', value: n(total), sub: `${n(privateCount)} My Woodshed · ${n(total - privateCount)} shared` },
-        picked ? null : { label: 'People using it', icon: 'people', tone: 'teal', value: s.members ? `${n(s.activeMembers)} / ${n(s.members)}` : n(s.people), sub: s.members ? `members started a session${s.people > s.activeMembers ? `, and ${n(s.people - s.activeMembers)} not on People` : ''}` : 'started a session' },
-        picked ? null : { label: 'Reviews run', icon: 'review', tone: 'green', value: n(s.review), sub: `${n(s.qa)} QA runs · ${n(s.ask)} questions from Slack` },
-        { label: 'Most used agent', icon: 'agent', tone: 'amber', value: agents.length ? `${AGENT_NAMES[agents[0][0]] ?? agents[0][0]} ${pct(agents[0][1] / total)}` : '—', sub: agents.length > 1 ? agents.slice(1).map(([id, c]) => `${AGENT_NAMES[id] ?? id} ${n(c)}`).join(' · ') : 'of sessions' },
+        narrowed ? null : { label: 'People using it', icon: 'people', tone: 'teal', value: s.members ? `${n(s.activeMembers)} / ${n(s.members)}` : n(s.people), sub: s.members ? `members started a session${s.people > s.activeMembers ? `, and ${n(s.people - s.activeMembers)} not on People` : ''}` : 'started a session' },
+        narrowed ? null : { label: 'Reviews run', icon: 'review', tone: 'green', value: n(s.review), sub: `${n(s.qa)} QA runs · ${n(s.ask)} questions from Slack` },
+        { label: 'Most used agent', icon: 'agent', tone: 'amber', value: agents.length ? `${AGENT_NAMES[agents[0][0]] ?? agents[0][0]} ${pct(agents[0][1] / total)}` : '—', sub: total && agents.length ? 'of sessions, split below' : 'of sessions' },
       ]),
-      trendBars({ label: 'Sessions started', ico: 'sessions', buckets, series: [{ key: 'a', cls: 'is-violet', word: 'sessions', label: 'Sessions' }] }));
+      agentMix(agents, total),
+      trendBars({ label: 'Sessions started', ico: 'sessions', buckets, series: agentSeries }));
+  }
+
+  // A stacked bar of the agents sessions ran on, each in the colour of its tag, with a tag and count for each.
+  function agentMix(agents, total) {
+    if (!total || !agents.length) return null;
+    const words = agents.map(([id, c]) => `${AGENT_NAMES[id] ?? id} ${n(c)}`).join(', ');
+    return h('div', { class: 'risk agent-mix' },
+      h('div', { class: 'risk-row' },
+        h('div', { class: 'risk-name' }, icon('agent', 'amber'), 'Agents', h('span', { class: 'quiet' }, ` · ${n(total)} sessions`)),
+        h('div', { class: 'risk-bar', role: 'img', 'aria-label': `Sessions by agent: ${words}` },
+          agents.map(([id, c]) => h('span', { class: `risk-seg is-agent-${AGENT_NAMES[id] ? id : 'other'}`, style: `flex: ${c} 1 0`, title: `${AGENT_NAMES[id] ?? id}: ${n(c)}` }))),
+        h('div', { class: 'risk-counts' }, agents.map(([id, c]) => h('span', { class: `agent-tag is-${AGENT_NAMES[id] ? id : 'other'}` }, `${AGENT_NAMES[id] ?? id} ${n(c)}`)))));
   }
 
   // A stacked bar of how many pull requests had each merge risk, and the count for each level.
@@ -219,7 +276,7 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
   }
 
   function pullsGroup() {
-    const list = myPulls({ byRepo: false });
+    const list = myPulls();
     const w = stats(list.filter((p) => p.via === 'woodshed'));
     const o = stats(list.filter((p) => p.via !== 'woodshed'));
     const all = stats(list);
@@ -291,40 +348,71 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
   }
 
   // Each person beside the others: what they started, and how their pull requests went, through Woodshed and not.
+  // With a repo picked each person's row is worked out again from that repo's sessions and pull requests alone.
+  function peopleOf(repo) {
+    if (!repo) return data.people;
+    const view = (list) => { const st = stats(list); return { opened: st.opened, merged: st.merged, medianMergeHours: median(st.mergeHours), tiers: st.tiers, added: st.added, removed: st.removed }; };
+    return data.people.map((p) => {
+      const sessions = data.sessions.recent.filter((s) => s.repo === repo && sameLogin(s.login, p.login));
+      const pulls = data.pulls.recent.filter((x) => x.repo === repo && sameLogin(x.login, p.login));
+      const w = view(pulls.filter((x) => x.via === 'woodshed'));
+      const o = view(pulls.filter((x) => x.via !== 'woodshed'));
+      return {
+        login: p.login, sessions: sessions.length, activeDays: new Set(sessions.map((s) => s.createdAt.slice(0, 10))).size,
+        lastAt: sessions.reduce((a, s) => (!a || s.createdAt > a ? s.createdAt : a), null), woodshed: w, other: o,
+        share: w.opened + o.opened ? w.opened / (w.opened + o.opened) : null,
+      };
+    }).filter((p) => p.sessions || p.woodshed.opened || p.other.opened);
+  }
+
+  // A person's merge risk: a small stacked bar of their reviewed pull requests by level with each count in words under it.
+  // A dash means none of their pull requests was reviewed, so there is no risk to show; a level at 0 is not hidden.
+  function riskMix(p) {
+    const t = { Low: p.woodshed.tiers.Low + p.other.tiers.Low, Medium: p.woodshed.tiers.Medium + p.other.tiers.Medium, High: p.woodshed.tiers.High + p.other.tiers.High };
+    const total = t.Low + t.Medium + t.High;
+    if (!total) return h('span', { class: 'quiet', title: 'None of their pull requests was reviewed, so there is no merge risk to show' }, '—');
+    const words = `${t.Low} low, ${t.Medium} medium, ${t.High} high`;
+    return h('div', { class: 'risk-mix', title: `${words} (of ${total} reviewed)` },
+      h('span', { class: 'risk-bar', role: 'img', 'aria-label': `Merge risk: ${words}` },
+        [['is-low', t.Low], ['is-medium', t.Medium], ['is-high', t.High]].map(([c, v]) => v > 0 && h('span', { class: `risk-seg ${c}`, style: `flex: ${v} 1 0` }))),
+      h('span', { class: 'risk-mix-counts' },
+        h('span', { class: 'is-low' }, `${t.Low} low`), h('span', { class: 'is-medium' }, `${t.Medium} med`), h('span', { class: t.High ? 'is-high' : null }, `${t.High} high`)));
+  }
+
   function peopleGroup() {
     const picked = who();
-    const rows = data.people.map((p) => {
+    const people = peopleOf(repoPick());
+    const mostSessions = Math.max(1, ...people.map((p) => p.sessions));
+    const rows = people.map((p) => {
       const opened = p.woodshed.opened + p.other.opened;
-      const risky = p.woodshed.tiers.High + p.other.tiers.High;
-      const reviewed = (t) => t.Low + t.Medium + t.High;
       const pickedHere = sameLogin(p.login, picked);
       return h('tr', { class: pickedHere ? 'is-picked' : null },
         h('td', null, h('button', {
           type: 'button', class: 'link-btn', 'aria-pressed': String(pickedHere), title: pickedHere ? 'Show everyone' : 'Show only their sessions and pull requests',
           onclick: () => pick('person', pickedHere ? null : p.login, null),
         }, icon('human', 'slate'), W.person(p.login))),
-        h('td', { class: 'num is-violet-ink' }, p.sessions ? n(p.sessions) : h('span', { class: 'quiet' }, 'none')),
+        h('td', { class: 'num is-violet-ink' }, p.sessions ? h('div', { class: 'cell-bar' }, h('span', { class: 'cell-bar-fill', style: `width: ${Math.max(4, Math.round((p.sessions / mostSessions) * 70))}px` }), h('span', null, n(p.sessions))) : h('span', { class: 'quiet' }, 'none')),
         h('td', { class: 'num' }, n(p.activeDays)),
         h('td', { class: 'mono quiet' }, p.lastAt ? day(p.lastAt) : '—'),
         h('td', { class: 'num' }, `${n(p.woodshed.opened)}`, h('span', { class: 'quiet' }, ` / ${n(p.woodshed.merged)}`)),
         h('td', { class: 'num' }, `${n(p.other.opened)}`, h('span', { class: 'quiet' }, ` / ${n(p.other.merged)}`)),
         h('td', { class: 'num' }, opened ? pct(p.share) : '—'),
         h('td', { class: 'num' }, hours(p.woodshed.medianMergeHours), h('span', { class: 'quiet' }, ` / ${hours(p.other.medianMergeHours)}`)),
-        h('td', null, risky ? h('span', { class: 'pill is-bad' }, `${risky} high`) : h('span', { class: 'quiet' }, reviewed(p.woodshed.tiers) + reviewed(p.other.tiers) ? 'none high' : '—')),
+        h('td', null, riskMix(p)),
         h('td', { class: 'num' }, lines(p.woodshed.added + p.other.added, p.woodshed.removed + p.other.removed)));
     });
-    return group({ id: 'analytics-people', label: `By person · ${data.people.length}`, note: 'Pick a name to see only their sessions, pull requests and repos below. Members who started nothing are listed too.' },
-      data.people.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'people-table analytics-table' },
+    return group({ id: 'analytics-people', label: `By person · ${people.length}`, note: repoPick() ? `Each person's sessions and pull requests on ${repoPick()}.` : 'Pick a name to see only their sessions, pull requests and repos below. Members who started nothing are listed too.' },
+      people.length ? h('div', { class: 'table-scroll' }, h('table', { class: 'people-table analytics-table' },
         h('thead', null, h('tr', null,
           h('th', { scope: 'col' }, 'Person'),
           h('th', { scope: 'col', class: 'num' }, 'Sessions'),
           h('th', { scope: 'col', class: 'num', title: 'Days they started at least one session' }, 'Days'),
           h('th', { scope: 'col' }, 'Last'),
-          h('th', { scope: 'col', class: 'num', title: 'Opened through Woodshed / merged' }, 'Woodshed PRs'),
-          h('th', { scope: 'col', class: 'num', title: 'Opened without Woodshed / merged' }, 'Other PRs'),
+          h('th', { scope: 'col', class: 'num', title: 'Opened through Woodshed / merged' }, 'Woodshed PRs', h('span', { class: 'th-sub' }, 'opened / merged')),
+          h('th', { scope: 'col', class: 'num', title: 'Opened without Woodshed / merged' }, 'Other PRs', h('span', { class: 'th-sub' }, 'opened / merged')),
           h('th', { scope: 'col', class: 'num', title: 'Of the pull requests they opened, how many went through Woodshed' }, 'Share'),
-          h('th', { scope: 'col', class: 'num', title: 'Median opened to merged: through Woodshed / without' }, 'To merge'),
-          h('th', { scope: 'col' }, 'Merge risk'),
+          h('th', { scope: 'col', class: 'num', title: 'Median opened to merged: through Woodshed / without' }, 'To merge', h('span', { class: 'th-sub' }, 'Woodshed / without')),
+          h('th', { scope: 'col', title: 'Their reviewed pull requests by merge risk. A dash: none was reviewed' }, 'Merge risk'),
           h('th', { scope: 'col', class: 'num', title: 'A rough size, not a measure of output' }, 'Lines'))),
         h('tbody', null, rows))) : h('p', { class: 'empty' }, 'Nobody has started a session or opened a pull request in this window.'));
   }
@@ -447,6 +535,31 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
     return h('label', { class: 'person-pick' }, icon('human', 'slate'), h('span', null, 'Person'), select);
   }
 
+  function repoPicker() {
+    if (data.projects.length < 2) return null;
+    const picked = repoPick();
+    // Every repo the viewer may open, a quiet one too, so it can be picked to see it empty.
+    const repos = [...new Set([...(data.repos ?? []), ...data.pulls.recent.map((p) => p.repo), ...data.sessions.recent.map((s) => s.repo)].filter(Boolean))].sort();
+    if (picked && !repos.includes(picked)) repos.push(picked);
+    const select = h('select', { 'aria-label': 'Repo', onchange: (e) => pick('repo', e.target.value || null, null) },
+      h('option', { value: '' }, 'All repos'),
+      repos.map((repo) => h('option', { value: repo, selected: repo === picked }, repo)));
+    if (picked) select.value = picked;
+    return h('label', { class: 'person-pick' }, icon('repo', 'slate'), h('span', null, 'Repo'), select);
+  }
+
+  // What the pull request data is as of, and a button to read GitHub again, off while a read is running.
+  function freshness() {
+    // With every repo failed on a first visit there is no time to show, but the button still lets them try again.
+    if (!data?.asOf && !data?.failed?.length) return null;
+    const running = data.refreshing || clickedRefresh;
+    return h('p', { class: 'foot analytics-asof' },
+      data.asOf ? `Pull requests as of ${stamp(data.asOf)}` : 'Pull requests not read yet',
+      !running && data.refreshFailed ? ' · the last refresh failed, showing the earlier read' : '',
+      ' ',
+      h('button', { type: 'button', class: 'btn btn-plain', disabled: running, onclick: refreshNow }, running ? 'Refreshing…' : 'Refresh'));
+  }
+
   function render() {
     const head = h('header', { class: 'page-head', id: 'analytics' },
       h('div', null,
@@ -454,7 +567,9 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
         h('p', { class: 'sub' }, 'How the team uses Woodshed: who starts sessions, and how their pull requests go.')));
     const windowSeg = h('div', { class: 'filters' },
       h('p', { class: 'foot' }, data ? `From ${day(data.since)} to today${loading ? ' · reading…' : ''}.` : ''),
+      data && repoPicker(),
       data && personPicker(),
+      freshness(),
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Window' }, (data?.windows ?? [7, 30, 90]).map((d) =>
         h('button', { type: 'button', 'aria-pressed': String(d === days()), onclick: () => { setParam('days', d, 30); refresh(); } }, `${d} days`))));
     if (!data) {
@@ -477,12 +592,18 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
       h('p', { class: 'foot' }, 'Lines changed are a rough size of each pull request, not a measure of anyone\'s work. A pull request opened by a bot is left out unless a session opened it.')));
   }
 
-  // Only the answer for the window picked last is drawn: an older read that lands after it is dropped.
+  // Only the answer for the window picked last is drawn: an older read that lands after it is dropped, whichever call asked.
+  // Every answer kept that says a refresh is running schedules the next ask, so the page follows it to its end whether it
+  // was the first load, a window click, the button or an earlier ask.
   let asking = 0;
-  async function refresh() {
+  async function refresh({ quiet = false } = {}) {
+    clearTimeout(pollTimer);
+    if (life.ended) return;
     const mine = ++asking;
-    loading = true;
-    render();
+    if (!quiet) {
+      loading = true;
+      render();
+    }
     try {
       const body = await W.getJson(`/api/analytics?days=${days()}`);
       if (mine !== asking || life.ended) return;
@@ -493,7 +614,34 @@ window.Woodshed.settingsPage('/analytics', (app, life) => {
       loadError = err.message;
     }
     loading = false;
+    // Keep asking while a read runs. After a failed ask, only while the button's own read is awaited (a bounded few tries).
+    // A failed ask is tried again a few times in a row, whatever it was waiting for, then the page stops asking.
+    const again = loadError ? (data?.refreshing || clickedRefresh) && ++retries <= 5 : Boolean(data?.refreshing);
+    if (again) pollTimer = setTimeout(() => refresh({ quiet: true }), 3000);
+    else {
+      clickedRefresh = false;
+      // Given up asking: do not leave the button on "Refreshing…" for a read the page can no longer see.
+      if (loadError && data) data = { ...data, refreshing: false };
+    }
+    if (!loadError) retries = 0;
     render();
+  }
+
+  // The button: the console reads GitHub again in the background, then the page follows it.
+  let retries = 0;
+  async function refreshNow() {
+    clickedRefresh = true;
+    retries = 0;
+    render();
+    try {
+      await W.postJson('/api/analytics/refresh', {});
+    } catch (err) {
+      clickedRefresh = false;
+      loadError = err.message;
+      render();
+      return;
+    }
+    await refresh({ quiet: true });
   }
 
   render();

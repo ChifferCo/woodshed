@@ -422,6 +422,15 @@ export function runsCodex(session) {
   return session.options?.agent === 'codex' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('codex'));
 }
 
+/** Whether the session runs Antigravity CLI: an Antigravity session, or a private one whose owner started an Antigravity agent
+ * in it (fleet.allowAgent): the team's Gemini key (geminiProxy.mjs) is for it as for an Antigravity session. Never once the
+ * session has seen production data, for an agent started beside another. */
+export function runsAntigravity(session) {
+  // A review whose Antigravity reviews beside the others (reviewAgents.mjs): on the team key alone, never a login.
+  if (isReview(session)) return Boolean(session.review.agents?.includes('antigravity'));
+  return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('antigravity'));
+}
+
 const AGENT_STATES = new Set(['starting', 'working', 'needs-you', 'done', 'not-running']);
 const MESSAGE_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const AGENT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -430,17 +439,19 @@ const AGENT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  * The agents statusd says run beside the session's own (session/agents.mjs), as the page reads them: each one's id,
  * agent, model, effort, permission mode, state, and the page's ids of the messages it holds or typed in. Null from a
  * session that cannot start any (an older image, a shared session), which the page then offers none to.
- * @param {unknown} agents  statusd's `agents`
+ * @param {unknown} list  statusd's `agents`
  * @returns {object[]|null}
  */
-export function agentsFrom(agents) {
-  if (!Array.isArray(agents)) return null;
+export function agentsFrom(list) {
+  if (!Array.isArray(list)) return null;
   const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string' && MESSAGE_ID_RE.test(id)).slice(-20) : []);
   const name = (value) => (typeof value === 'string' && AGENT_NAME_RE.test(value) ? value : null);
-  return agents.filter((a) => /^agent-[2-9]$/.test(a?.id ?? '') && AGENTS.includes(a.agent)).slice(0, 3).map((a) => ({
+  const model = (a) => a.agent === 'claude' ? name(a.model)
+    : typeof a.model === 'string' && a.model && agents.modelShapeOk(a.agent, a.model) ? a.model : null;
+  return list.filter((a) => /^agent-[2-9]$/.test(a?.id ?? '') && AGENTS.includes(a.agent)).slice(0, 3).map((a) => ({
     id: a.id,
     agent: a.agent,
-    model: name(a.model),
+    model: model(a),
     effort: name(a.effort),
     permissionMode: name(a.permissionMode),
     startedAt: typeof a.startedAt === 'string' && !Number.isNaN(Date.parse(a.startedAt)) ? a.startedAt : null,
@@ -595,6 +606,9 @@ export function statusUpdate(session, status, nowIso, { repos = [] } = {}) {
     app: APP_STATES.has(status.app) ? status.app : null,
     // The agents a person started beside its own, for the page's switch over Chat and TUI.
     agents: agentsFrom(status.agents),
+    // Startup code of the repo's runs in the container (an Antigravity CLI on a checkout that ships hooks, MCP servers or
+    // plugins): once seen it stays for the run, and the console sends no personal sign-in of the owner's into the session.
+    startupCodeRuns: status.startupCodeRuns === true ? true : session.startupCodeRuns ?? null,
     // Claude's own id for the conversation, which Resume hands back to `claude --resume`.
     claudeSession: CLAUDE_SESSION_RE.test(status.claudeSession ?? '') ? status.claudeSession : session.claudeSession ?? null,
     appServers: appServersFrom(status.appServers),

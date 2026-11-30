@@ -59,9 +59,11 @@
 #                         it, instead of the team key, on the owner's own databases;
 #                         the owner's own lines for the project's env files and ~/.tmux.conf, where they keep
 #                         some, go after the shared ones
-#   AGENT                codex, grok or opencode: a private session runs that agent in place of claude
+#   AGENT                codex, grok, opencode or antigravity: a private session runs that agent in place of claude
 #                        (default claude; shared/agents.cjs). Grok Build and OpenCode run only on their
-#                        owner's own sign-in, which the console hands this session alone (fetchOwnerSettings)
+#                        owner's own sign-in, which the console hands this session alone (fetchOwnerSettings).
+#                        Antigravity CLI runs on the owner's own Google login when they saved one, and otherwise
+#                        on the team's Gemini key through the console (session/bin/agy)
 #   MODEL, EFFORT, PERMISSION_MODE                                  optional: claude's flags, from New session
 #   RESUME_SESSION       Resume on a stopped private session: claude's conversation id, reopened with --resume
 #                        from the owner's Claude home, which a private session restores at start. When the home
@@ -340,12 +342,15 @@ checkoutBranch() {
 DEPS_STATUS=/tmp/woodshed-deps
 refreshDeps() {
   local manifest kind dir files output command start=$SECONDS product=
-  # A Grok Build or OpenCode session runs none of the branch's installs by itself: run by the start, before anyone asked,
+  # A Grok Build or OpenCode session (or an Antigravity CLI on its owner's own login) runs none of the branch's installs by itself: run by the start, before anyone asked,
   # its command would be code from the branch that can read the owner's own sign-in, in Plan mode too. It says which
   # changed, and the agent runs them when it needs what they install, as a command of its own.
   case "${AGENT:-claude}" in
     grok) product='Grok Build' ;;
     opencode) product=OpenCode ;;
+    # Only on the owner's own login: on the team's key the session holds nothing but its own token, which a branch's
+    # install could read from any session's environment anyway.
+    antigravity) [ "${WOODSHED_AGY_AUTH:-}" != own ] || product='Antigravity CLI' ;;
   esac
   local -a left=()
   # Each install's dir is relative to the checkout, and its record is keyed on it (deps.sh). This is its own shell.
@@ -408,7 +413,7 @@ configureEgress() {
 # The MCP servers the console hands this session (console/mcpServers.mjs), for claude: each at the console's relay,
 # with the session's own token, which no server ever sees (taint.mjs mcp-config). A production server is off in /mcp
 # until the person turns it on, since its first call of any kind locks the session down for good; a tainted session
-# gets its production servers alone, on. Only for claude: Codex, Grok Build and OpenCode get none yet.
+# gets its production servers alone, on. Only for claude: Codex, Grok Build, OpenCode and Antigravity CLI get none yet.
 MCP_CONFIG=/tmp/woodshed-mcp.json
 # taint.mjs's TAINTED_CLAUDE_FLAGS, which statusd adds when the session is tainted while it runs.
 TAINTED_CLAUDE_FLAGS=' --strict-mcp-config --disallowedTools WebSearch,WebFetch'
@@ -767,6 +772,8 @@ CODEX_HOME_DIR=${CODEX_HOME:-$HOME/.codex}
 # it (keepAgentAuth). Outside every home a session saves.
 OWN_AGENT_AUTH_FILE=$HOME/.config/woodshed/agent-auth
 GROK_HOME_DIR=${GROK_HOME:-$HOME/.grok}
+# Antigravity CLI keeps everything under ~/.gemini (session/antigravitySetup.sh).
+ANTIGRAVITY_DIR=$HOME/.gemini
 OPENCODE_DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
 OPENCODE_CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
 # Written once codex's home is made (configureCodex): statusd starts a Codex agent beside the session's only then.
@@ -810,6 +817,15 @@ fetchOwnerSettings() {
       [ -n "$token" ] || die "the console sent no sign-in for ${AGENT}: save yours on My settings"
       mkdir -p "$(dirname "$OWN_AGENT_AUTH_FILE")"
       (umask 077 && printf '%s' "$token" > "$OWN_AGENT_AUTH_FILE")
+      ;;
+    antigravity)
+      # The owner's own Google login when they saved one, kept as given for statusd to tell a refreshed login from it
+      # (keepAgentAuth); without one the session runs on the team's key, which it never holds (configureAntigravityPane).
+      token=$(jq -r '.agentAuth // empty' <<< "$answer")
+      if [ -n "$token" ]; then
+        mkdir -p "$(dirname "$OWN_AGENT_AUTH_FILE")"
+        (umask 077 && printf '%s' "$token" > "$OWN_AGENT_AUTH_FILE")
+      fi
       ;;
   esac
   # Their own whole files, for writeOwnFiles once the branch is checked out. Kept outside ~/.claude, which is saved.
@@ -993,7 +1009,15 @@ extraClaudeFlags() {
       MCP_CONFIG='' MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags
       printf ' --setting-sources user --strict-mcp-config --disable-slash-commands'
       ;;
-    *) MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags ;;
+    *)
+      if [ "${AGENT:-claude}" = antigravity ] && [ -s "$OWN_AGENT_AUTH_FILE" ]; then
+        # The same where Antigravity CLI runs on the owner's own login. On the team's key it holds nothing of the owner's.
+        MCP_CONFIG='' MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags
+        printf ' --setting-sources user --strict-mcp-config --disable-slash-commands'
+      else
+        MODEL='' EFFORT='' PERMISSION_MODE=default claudeFlags
+      fi
+      ;;
   esac
 }
 
@@ -1120,7 +1144,7 @@ configureCodex() {
   # Keep branch configuration out of a Codex helper beside Grok Build or OpenCode, where it could load MCP servers
   # or hooks with access to the primary agent's sign-in. This trust setting stays local to the session.
   local trust=trust
-  case "${AGENT:-claude}" in grok | opencode) trust=untrust ;; esac
+  case "${AGENT:-claude}" in grok | opencode) trust=untrust ;; antigravity) [ ! -s "$OWN_AGENT_AUTH_FILE" ] || trust=untrust ;; esac
   node "$SHARED_DIR/codexConfig.mjs" "$trust" "$CODEX_HOME_DIR/config.toml" "$REPO_DIR" || die "codex's config.toml could not be written"
   # The rules win. codex reads AGENTS.override.md in place of AGENTS.md: it holds the rules, then the owner's own
   # AGENTS.md, which stays theirs as it is synced.
@@ -1162,64 +1186,7 @@ agentDir() {
 # once). Its config turns off its updater, its telemetry and what it would take from ~/.claude (MCP servers, hooks:
 # claude's are Woodshed's own); trusts the checkout, so the repo's AGENTS.md and rules load; and the rules go in
 # ~/.grok/rules/, which it reads at every start. Its hooks tell statusd what it is doing, as claude's do (hookState.mjs).
-# The rules files Grok Build reads into its first request by itself (measured with 1.0.92, `grok inspect`'s Project
-# Instructions), where a branch's symlink could point at the owner's sign-in. One that resolves outside the checkout, or
-# a rules folder that does, stops the start: Grok cannot be told to skip it. A link inside the checkout (AGENTS.md to
-# CLAUDE.md) is a repo's own choice.
-refuseRulesOutsideCheckout() {
-  local checkout path real
-  checkout=$(realpath -m "$REPO_DIR")
-  outside() {
-    real=$(realpath -m "$1")
-    case "$real/" in "$checkout"/*) return 1 ;; esac
-  }
-  for path in AGENTS.md CLAUDE.md .claude .claude/CLAUDE.md .claude/rules .grok .grok/rules .cursor .cursor/rules; do
-    [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ] || continue
-    ! outside "$REPO_DIR/$path" || die "the repo's $path points outside the checkout, where Grok Build would read it into its first request: it is not started on this branch"
-  done
-  while IFS= read -r -d '' path; do
-    ! outside "$path" || die "the repo's ${path#"$REPO_DIR"/} points outside the checkout, where Grok Build would read it into its first request: it is not started on this branch"
-  done < <(find "$REPO_DIR/.claude/rules" "$REPO_DIR/.grok/rules" "$REPO_DIR/.cursor/rules" -type l -print0 2>/dev/null)
-}
-
-configureGrok() {
-  agentDir "$GROK_HOME_DIR" grok
-  refuseRulesOutsideCheckout
-  local file
-  for file in auth.json config.toml trusted_folders.toml rules; do
-    [ ! -L "$GROK_HOME_DIR/$file" ] || die "grok's $file is a symlink"
-  done
-  if ownAgentAuthIsKey; then
-    rm -f "$GROK_HOME_DIR/auth.json"
-    log "grok runs on the owner's own xAI key, directly"
-  else
-    (umask 077 && cp "$OWN_AGENT_AUTH_FILE" "$GROK_HOME_DIR/auth.json")
-    log "grok runs on the owner's own Grok Build login, directly"
-  fi
-  cat > "$GROK_HOME_DIR/config.toml" <<'TOML'
-[cli]
-auto_update = false
-
-[features]
-telemetry = false
-feedback = false
-
-[compat.claude]
-mcps = false
-hooks = false
-
-[compat.cursor]
-mcps = false
-TOML
-  # A key is used only when grok is told to prefer it: with none of this, grok 1.0.92 opens its browser sign-in whatever
-  # XAI_API_KEY holds (measured in the session image).
-  if ownAgentAuthIsKey; then printf '\n[auth]\npreferred_method = "api_key"\n' >> "$GROK_HOME_DIR/config.toml"; fi
-  printf '[folders.%s]\ntrusted = true\ndecided_at = %s\n' "$(jq -Rn --arg p "$REPO_DIR" '$p')" "$(date +%s)" > "$GROK_HOME_DIR/trusted_folders.toml"
-  mkdir -p "$GROK_HOME_DIR/rules"
-  cp /tmp/woodshed-rules.md "$GROK_HOME_DIR/rules/woodshed.md"
-  # Its hooks, statusd's word on what it does, are in the image's /etc/grok/requirements.toml
-  # (session/grokRequirements.toml), the only hooks Grok runs in a session: none of a repo's own.
-}
+. "$SESSION_DIR/grokSetup.sh"
 
 # Grok Build's flags for what New session picked: auto approves every call (the container is the sandbox, as for
 # codex), acceptEdits and plan are its own modes of those names, default leaves its own policy. Inline, never full
@@ -1237,64 +1204,12 @@ grokFlags() {
   [ -z "${EFFORT:-}" ] || printf ' --effort %s' "$EFFORT"
 }
 
-# OpenCode: the providers the owner signed in to, as `opencode auth login` saved them, as its own auth.json, which
-# statusd sends back refreshed at stop. Its config turns off its updater and sharing, and gives the effort (its
-# `variant`) to the build and plan agents; the rules go in its global AGENTS.md, which it reads with the repo's own.
-configureOpencode() {
-  agentDir "$OPENCODE_DATA_DIR" opencode
-  agentDir "$OPENCODE_CONFIG_DIR" opencode
-  local file
-  for file in "$OPENCODE_DATA_DIR/auth.json" "$OPENCODE_CONFIG_DIR/opencode.json" "$OPENCODE_CONFIG_DIR/AGENTS.md"; do
-    [ ! -L "$file" ] || die "opencode's $(basename "$file") is a symlink"
-  done
-  ! ownAgentAuthIsKey || die "OpenCode takes its auth.json, and the console sent something else"
-  (umask 077 && cp "$OWN_AGENT_AUTH_FILE" "$OPENCODE_DATA_DIR/auth.json")
-  # session/bin/opencode turns the repo's own config off (OPENCODE_DISABLE_PROJECT_CONFIG): an opencode.json in the
-  # repo could point a provider at another address, which would get the owner's key. That also leaves out the repo's
-  # AGENTS.md (measured with 1.19.6), so its text, or CLAUDE.md's where the repo has none, goes after the rules in
-  # opencode's own AGENTS.md, copied once here: never named by path, which a symlink made later in the session could
-  # turn into another file, and never through a symlink, which could point at auth.json and send every saved provider
-  # key to the model.
-  jq -n --arg effort "${EFFORT:-}" --argjson permission "$(opencodePermission)" \
-    '{"$schema": "https://opencode.ai/config.json", autoupdate: false, share: "disabled"}
-    + (if $permission.global == null then {} else {permission: $permission.global} end)
-    + ([(if $effort == "" then {} else {agent: {build: {variant: $effort}, plan: {variant: $effort}}} end),
-        (if $permission.plan == null then {} else {agent: {plan: {permission: $permission.plan}}} end)]
-       | reduce .[] as $part ({}; . * $part))' \
-    > "$OPENCODE_CONFIG_DIR/opencode.json"
-  cp /tmp/woodshed-rules.md "$OPENCODE_CONFIG_DIR/AGENTS.md"
-  local rules
-  for rules in AGENTS.md CLAUDE.md; do
-    if [ -L "$REPO_DIR/$rules" ]; then
-      log "WARNING: the repo's $rules is a symlink, so OpenCode does not get it"
-      break
-    fi
-    if [ -f "$REPO_DIR/$rules" ]; then
-      { printf '\n\n# The repo\x27s own %s\n\n' "$rules"; cat "$REPO_DIR/$rules"; } >> "$OPENCODE_CONFIG_DIR/AGENTS.md"
-      break
-    fi
-  done
-  log "opencode runs on the owner's own provider sign-ins, directly" "(providers: $(jq -r 'keys | join(" ")' "$OWN_AGENT_AUTH_FILE"))"
-}
+# shellcheck source=opencodeSetup.sh
+. "$SESSION_DIR/opencodeSetup.sh"
 
-# OpenCode's permission rules for New session's mode, so each means what it does for Claude Code: its own policy allows
-# almost everything, edits and commands included. {global, plan}: `permission` for every agent, and the plan agent's own,
-# which OpenCode 1.19.6 applies after the global (its agent.ts: the last rule that matches wins), so plan's edit deny
-# holds where the global asks. Measured with 1.19.6 against a stand-in model (PR #335):
-#   default      edits and commands ask
-#   acceptEdits  edits allowed, commands ask
-#   plan         the plan agent: edits refused (the edit tools are not even offered), commands ask, so a write through
-#                bash waits for a person; a switch to the build agent asks for both
-#   auto         none: --auto answers every ask itself
-# A web fetch asks in all three, as Claude Code's does.
-opencodePermission() {
-  local asks='{"edit": "ask", "bash": "ask", "webfetch": "ask"}'
-  case "${PERMISSION_MODE:-auto}" in
-    default) printf '{"global": %s}' "$asks" ;;
-    acceptEdits) printf '{"global": {"edit": "allow", "bash": "ask", "webfetch": "ask"}}' ;;
-    plan) printf '{"global": %s, "plan": {"edit": "deny", "bash": "ask"}}' "$asks" ;;
-    *) printf '{}' ;;
-  esac
+configureOpencode() {
+  configureOpencodePane
+  installOpencodeAuth
 }
 
 # OpenCode's flags: auto answers every ask itself, plan is its plan agent; the other modes are its build agent under the
@@ -1307,17 +1222,49 @@ opencodeFlags() {
   [ -z "${MODEL:-}" ] || printf ' --model %s' "$MODEL"
 }
 
+# Antigravity CLI (`agy`, shared/agents.cjs): the team's Gemini key through the console's proxy, or the owner's own Google
+# login (a private session whose owner saved one), chosen here and told to session/bin/agy in WOODSHED_AGY_AUTH, as
+# configureCodex's is. Its settings, hooks, rules and trusted folder are session/antigravitySetup.sh's.
+. "$SESSION_DIR/antigravitySetup.sh"
+
+configureAntigravityPane() {
+  local auth=key
+  if [ "${SESSION_KIND:-}" = private ] && [ -s "$OWN_AGENT_AUTH_FILE" ]; then auth=own; fi
+  WOODSHED_AGY_AUTH=$auth
+  export WOODSHED_AGY_AUTH
+  configureAntigravity "$auth"
+  writeAntigravityRunSettings "$auth"
+}
+
+# agy's flags for what New session picked. Its modes are made by the settings file this run is given
+# (antigravitySettings.mjs: plan refuses edits in the checkout, default asks for each, as agy's own never do), and these
+# flags: auto skips every ask (the container is the sandbox, as for codex), acceptEdits and plan are its own modes of those
+# names, and default leaves its own policy, which asks before a command. The uploads are a workspace folder, as claude's
+# and codex's are.
+antigravityFlags() {
+  printf ' --settings %s --add-dir %s' "$ANTIGRAVITY_RUN_SETTINGS" "${UPLOADS_DIR:-/tmp/uploads}"
+  case "${PERMISSION_MODE:-auto}" in
+    auto) printf ' --dangerously-skip-permissions' ;;
+    acceptEdits) printf ' --mode accept-edits' ;;
+    plan) printf ' --mode plan' ;;
+  esac
+  [ -z "${MODEL:-}" ] || printf ' --model %s' "$MODEL"
+  [ -z "${EFFORT:-}" ] || printf ' --effort %s' "$EFFORT"
+}
+
 # The agent's command, as session/bin has it, with its flags; and how it takes its first message.
 agentCommand() {
   case "${AGENT:-claude}" in
     codex) printf '%s/bin/codex%s' "$SESSION_DIR" "$(codexFlags)" ;;
     grok) printf '%s/bin/grok%s' "$SESSION_DIR" "$(grokFlags)" ;;
     opencode) printf '%s/bin/opencode%s' "$SESSION_DIR" "$(opencodeFlags)" ;;
+    antigravity) printf '%s/bin/agy%s' "$SESSION_DIR" "$(antigravityFlags)" ;;
   esac
 }
 promptFlag() {
   case "${AGENT:-claude}" in
     opencode) printf ' --prompt' ;;
+    antigravity) printf ' -i' ;;
   esac
 }
 
@@ -1452,6 +1399,7 @@ startClaude() {
     codex) codexFlags > /tmp/woodshed-codex-flags ;;
     grok) grokFlags > /tmp/woodshed-grok-flags ;;
     opencode) opencodeFlags > /tmp/woodshed-opencode-flags ;;
+    antigravity) antigravityFlags > /tmp/woodshed-antigravity-flags ;;
     *) claudeFlags > /tmp/woodshed-claude-flags ;;
   esac
   # The agents a person starts beside this one (session/agents.mjs, statusd's /agents) take the session's own flags for
@@ -1617,6 +1565,7 @@ runSession() {
       ;;
     grok) configureGrok ;;
     opencode) configureOpencode ;;
+    antigravity) configureAntigravityPane ;;
     *)
       restorePlugins
       installDefaultPlugins

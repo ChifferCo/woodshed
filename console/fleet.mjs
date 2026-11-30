@@ -14,7 +14,7 @@ import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
 import { finishedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
-import { reviewDoneComment, reviewEndedComment, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
+import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
@@ -74,6 +74,8 @@ const TITLE_CHARS = 80;
 const PR_STATE_CHECK_MS = 15 * 60_000;
 // A Claude home whose delete failed is tried again after this, until it goes.
 const HOME_DELETE_RETRY_MS = 10 * 60_000;
+const FORGET_RETRY_MS = 10 * 60_000;
+const FORGET_TIMEOUT_MS = 30_000;
 // ECS's words when the account's Fargate quota, or the region's capacity, has no room for another task.
 const NO_ROOM_RE = /limit on the number of vCPUs|LimitExceeded|Capacity is unavailable|RESOURCE:(CPU|MEMORY)/i;
 // A start AWS had no room for waits in the queue this long before it is tried again.
@@ -304,10 +306,10 @@ const MESSAGE_PREVIEW_CHARS = 200;
  *   it, every repo has the console's label and both on
  */
 export function createFleet({
-  config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, databases = null, slack = null, homes = null,
+  config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
-  consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null,
+  consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
   mcpServers = null, appShares = null, egress = null,
 }) {
   const { state } = store;
@@ -329,6 +331,7 @@ export function createFleet({
   // Private sessions whose statusd last refused or missed review feedback, so it is warned of once.
   const untypedSaid = new Set();
   const homeDeleteTriedAt = new Map();
+  const forgetTriedAt = new Map();
   let ticking = false;
   // The quick check has its own guard: sharing the tick's would skip ticks while starting sessions time out.
   let checkingStarts = false;
@@ -476,6 +479,9 @@ export function createFleet({
       }
       // OpenCode reviews on one provider's API key, which the console adds (reviewAgentProxy.mjs): which provider its
       // config points at the console. Grok Build needs nothing more: it calls the console's /grok on a key either way.
+      // The author's model picks, `claude=sonnet codex=gpt-5`; a reviewer with none runs on its default (session/review.sh).
+      const reviewModels = agents.reviewModelsText(session.review.models);
+      if (reviewModels) env.REVIEW_MODELS = reviewModels;
       if (session.review.agents?.includes('opencode') && session.review.ownSignIns?.opencode?.provider) env.REVIEW_OPENCODE_PROVIDER = session.review.ownSignIns.opencode.provider;
     } else if (session.kind === 'pr') env.PR = String(session.number);
     else {
@@ -601,6 +607,56 @@ export function createFleet({
     if (!Number.isFinite(from) || now() < from + after) return;
     console.log('fleet: tainted session removed', { id: session.id, owner: session.owner, why: `stopped ${spanText(after)} ago` });
     await removePrivateSession({ owner: session.owner, id: session.id });
+  }
+
+  // Tells the launcher, once, that a session is gone for good, for one that keeps something per stopped session (a
+  // machine kept for a Resume). A launcher without `forget` is unaffected. The call never fails the caller: one that
+  // throws or does not answer in time is queued in `state.forgetPending` and tried again on a later tick, so the
+  // launcher may be asked more than once for the same session and must take that.
+  // Queued first, in the state change that makes the session non-resumable, so a restart in between loses none.
+  function queueForget(session, why) {
+    if (typeof launcher.forget !== 'function') return;
+    if ((state.forgetPending ??= []).some((item) => item.id === session.id)) return;
+    state.forgetPending.push({ id: session.id, why });
+    store.save();
+  }
+
+  async function attemptForget(id) {
+    const item = (state.forgetPending ?? []).find((i) => i.id === id);
+    if (!item || typeof launcher.forget !== 'function') return;
+    // A stop still pushing its work is waited for: the launcher may free the machine inside forget.
+    if (stopsInFlight.has(id)) return;
+    // A session still on the list that can be resumed (kept, running, or a private one) is never forgotten.
+    const listed = find(id);
+    if (listed && (listed.kept || listed.owner || ACTIVE_STATUSES.has(listed.status) || listed.status === 'stopping')) {
+      state.forgetPending = state.forgetPending.filter((i) => i !== item);
+      store.save();
+      return;
+    }
+    forgetTriedAt.set(id, now());
+    let timer;
+    try {
+      await Promise.race([
+        launcher.forget(id, { why: item.why }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the launcher did not answer in time')), forgetTimeoutMs); timer.unref?.(); }),
+      ]);
+    } catch (err) {
+      console.warn('fleet: launcher not told the session was forgotten', { id, why: item.why, message: firstLine(err) });
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    forgetTriedAt.delete(id);
+    state.forgetPending = (state.forgetPending ?? []).filter((i) => i !== item);
+    store.save();
+    console.log('fleet: launcher told the session was forgotten', { id, why: item.why });
+  }
+
+  async function retryForgets() {
+    for (const item of [...(state.forgetPending ?? [])]) {
+      if (now() - (forgetTriedAt.get(item.id) ?? -Infinity) < FORGET_RETRY_MS) continue;
+      await attemptForget(item.id);
+    }
   }
 
   // A tainted session's saved home that could not be deleted when it was removed: tried again until it goes.
@@ -773,7 +829,7 @@ export function createFleet({
     herdrParent = false, startedFrom = null, startedApart = false,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
-    // An agent that runs on its owner's own sign-in alone runs only in that owner's private session: a shared session,
+    // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
     // a question, a QA run and a review hold no one's sign-in (shared/agents.cjs).
     if (!owner && agents.agent(options?.agent).signIn) {
       console.warn('fleet: session refused, its agent needs an owner\'s own sign-in', { kind, number, trigger, agent: options.agent });
@@ -1485,6 +1541,7 @@ export function createFleet({
       for (const session of [...state.sessions]) await safely('tainted session removal', () => removeTainted(session));
       for (const session of [...state.sessions]) await safely('taint notice', () => tellTainted(session));
       await safely('tainted homes', () => retryTaintedHomes());
+      await safely('launcher forgets', () => retryForgets());
       await sweepDatabases();
       await announcer.check();
     } finally {
@@ -1562,9 +1619,11 @@ export function createFleet({
   // tried again on a later tick.
   async function cleanUp(session, why) {
     update(session, { kept: false, cleanedAt: nowIso(), deletesAt: null, homeDeletePending: Boolean(homes), conversationSavedAt: null });
+    queueForget(session, why);
     prCheckedAt.delete(session.id);
     console.log('fleet: kept session cleaned up', { id: session.id, why });
     await deleteHome(session);
+    await attemptForget(session.id);
   }
 
   async function deleteHome(session) {
@@ -2142,9 +2201,38 @@ export function createFleet({
    * it: a Codex one may then use the team's key (openaiProxy.mjs) and send its refreshed sign-in back at the stop
    * (sessionApi.mjs POST /codex-auth), as a Codex session does.
    * @param {object} session
-   * @param {'claude'|'codex'} agent
+   * @param {'claude'|'codex'|'grok'|'opencode'} agent
    * @returns {boolean}  whether it was allowed now, rather than before
    */
+  /**
+   * Which personal credentials (`claude`, `codex`, `agent`) a run's first successful /settings answer handed out, kept for the
+   * run: the first answer stands. Asked again, a run is handed only those, so a credential the owner saved after the run
+   * started, which the repo's code in the container could ask for with the session's token, never reaches it
+   * (sessionApi.mjs settingsReply). A Resume starts the decision again.
+   * @param {object} session
+   * @param {{claude: boolean, codex: boolean, agent: boolean}} given
+   * @returns {{claude: boolean, codex: boolean, agent: boolean}}  the one in force
+   */
+  function rememberCredentials(session, given) {
+    if (session.credentialsGiven) return session.credentialsGiven;
+    update(session, { credentialsGiven: given });
+    return given;
+  }
+
+  /**
+   * Whether startup code of the repo's runs in the session, asked of its statusd now rather than read from the last poll, which
+   * may be seconds old: the owner's own sign-in is sent into a session only after this says no (server.mjs). Kept on the record
+   * once true. Throws when statusd could not be asked: nothing personal is sent then either.
+   * @returns {Promise<boolean>}
+   */
+  async function readStartupCode(session) {
+    if (session.startupCodeRuns) return true;
+    const fresh = await statusd(session, 'GET', '/status', { timeoutMs: 8000 });
+    if (fresh?.startupCodeRuns !== true) return false;
+    update(session, { startupCodeRuns: true });
+    return true;
+  }
+
   function allowAgent(session, agent) {
     if ((session.extraAgents ?? []).includes(agent)) return false;
     console.log('fleet: another agent allowed in the session', { id: session.id, agent });
@@ -2323,7 +2411,7 @@ export function createFleet({
       latestImage: latestImage ? true : null,
       // A Resume starts its own agent alone: what the agents of the last run were allowed (a Codex one's sign-in) is
       // not this run's, and the last run's list is not either.
-      extraAgents: null, agents: null,
+      extraAgents: null, agents: null, credentialsGiven: null, startupCodeRuns: null,
       // Its pull request's watch ended when it stopped: it is watched again once statusd reports it.
       announcedPrUrl: null,
       // A tainted session starts locked down, its entrypoint told so (WOODSHED_TAINTED): its statusd needs no notice.
@@ -2379,9 +2467,11 @@ export function createFleet({
     // unless it saw production data: nothing of a tainted session's outlives it.
     if (!session.taintedAt) keepUsage(state, [usageRecord(session, projectFor(config, session))], now());
     state.sessions = state.sessions.filter((s) => s !== session);
+    queueForget(session, 'removed from the console');
     store.save();
     console.log('fleet: private session removed', { id, owner });
     await forgetPrivateData(session);
+    await attemptForget(session.id);
   }
 
   // The files attached at its start were kept for each Resume.
@@ -2422,8 +2512,10 @@ export function createFleet({
     state.sessions = state.sessions.filter((s) => s.owner !== owner);
     // Nor does the Analytics page keep any of them, those removed one by one before included.
     const forgotten = forgetUsage(state, owner);
+    for (const session of theirs) queueForget(session, 'My Woodshed removed');
     store.save();
     console.log('fleet: private sessions removed', { owner, stopped: live.length + interrupted.length, removed: theirs.length, usageForgotten: forgotten });
+    await Promise.all(theirs.map((session) => attemptForget(session.id)));
     return { stopped: live.length + interrupted.length, removed: theirs.length };
   }
 
@@ -3004,7 +3096,7 @@ export function createFleet({
     // The author's choice and own sign-ins only for someone who passed the same checks as their Claude plan; never a
     // bot's. Anyone else's review runs the most the team keys can.
     const ownLogin = teamKeyWhy || login.endsWith('[bot]') ? null : login;
-    const { agents, choice = null, codexLogin = null, codexVia = null, codexAccount = null, ownSignIns = null, why: agentsWhy, keysUnread = false, expanded = true } = reviewAgents
+    const { agents, choice = null, models = null, leftOut = [], codexLogin = null, codexVia = null, codexAccount = null, ownSignIns = null, why: agentsWhy, keysUnread = false, expanded = true } = reviewAgents
       ? await reviewAgents.forReview({ login: ownLogin }) : { agents: ['claude'], why: null };
     if (agentsWhy) console.warn('fleet: review runs other than the author chose', { number, login, choice, agents, why: agentsWhy, ...projectField(project) });
     if (!agents.length && choice !== 'none' && keysUnread) {
@@ -3026,10 +3118,11 @@ export function createFleet({
       kind: 'pr', number, title: `Review: ${pull.title}`, startedBy: login, trigger: 'review', branch: pull.head.ref, project,
       review: {
         base: pull.base.ref, sha: pull.head.sha, heading: review.heading, author: review.author ?? null, check: mergeRisk?.check ?? null, commentId,
-        agents, ...(codexLogin ? { codexLogin } : {}), ...(codexVia ? { codexVia } : {}), ...(codexAccount ? { codexAccount } : {}),
+        agents, ...(leftOut.length ? { leftOut: leftOut.map(({ agent }) => ({ agent })) } : {}), ...(codexLogin ? { codexLogin } : {}), ...(codexVia ? { codexVia } : {}), ...(codexAccount ? { codexAccount } : {}),
         // Whose sign-in a Grok Build or OpenCode reviewer runs on, and how: never the sign-in itself, which the console's
         // proxy reads at each call (reviewAgentProxy.mjs).
         ...(ownSignIns ? { ownSignIns } : {}),
+        ...(models ? { models } : {}),
         ...(teamKeyWhy ? { teamKey: true } : {}),
       },
     });
@@ -3041,7 +3134,7 @@ export function createFleet({
       ...projectField(project),
     });
     update(session, { review: { ...session.review, runningPosted: true } });
-    await postReviewComment(session, gh, reviewRunningComment({ sessionUrl: await qaSessionUrl(session, project), agents }));
+    await postReviewComment(session, gh, reviewRunningComment({ sessionUrl: await qaSessionUrl(session, project), agents, leftOut }));
     return { outcome: 'started', sessionId: session.id };
   }
 
@@ -3107,6 +3200,20 @@ export function createFleet({
     const hold = conclusion === 'APPROVE' && await qaWillRun(project, session.number);
     const scheduled = session.review.agents;
     const heading = reviewHeading(session.review.heading, agents ?? (scheduled?.length === 1 ? scheduled : null));
+    // The console's own sentence for a reviewer it left out, never the session's (reviewSessions.mjs leftOutNote).
+    const note = leftOutNote(session.review.leftOut, { consoleUrl: session.review.leftOut?.length ? await consoleUrlOf(project) : null });
+    if (note) {
+      summary = [summary, note].filter(Boolean).join('\n\n');
+      if (comment) comment = `${comment}\n\n${note}`;
+    }
+    // A verdict the reviewer App cannot submit (not installed on the repo) lands as a plain comment: say so, with the step.
+    // reviewSetup is the readiness check's missing steps, so the note and `woodshed review status` never disagree.
+    const setup = conclusion && reviewSetup ? await safely('reviewer App setup', () => reviewSetup(project)) : null;
+    const setupNote = notFormalReviewNote(setup?.filter((m) => m.key === 'reviewer-installed'));
+    if (setupNote) {
+      console.warn('fleet: review will not be a formal review, the reviewer App is not installed', { id: session.id, number: session.number, ...projectField(project) });
+      comment = `${comment || reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut })}\n\n${setupNote}`;
+    }
     const ours = conclusion ? await submitReview(session, gh, { conclusion, heading, summary, comment, mergeRisk, inlineComments, sha, hold }) : false;
     if (ours && conclusion === 'APPROVE' && !hold) await resolveFixedThreads(session, gh, resolved);
     if (!conclusion) {
@@ -3114,7 +3221,7 @@ export function createFleet({
       await postReviewEnded(session, project, why ? `the session wrote no verdict (${why.replace(/[;\s]+$/, '')})` : 'the session wrote no verdict');
     } else if (!comment && session.review.runningPosted && session.review.commentId) {
       console.log('fleet: review wrote no comment, its running comment closed', { id: session.id, number: session.number, conclusion });
-      await postReviewComment(session, gh, reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null }));
+      await postReviewComment(session, gh, reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut }));
     }
     const held = hold && ours ? { sha, heading, summary, inlineComments, resolved } : null;
     // `posted`: GitHub took the verdict (or the console holds it for QA), which an ask for the same head stands on.
@@ -3299,7 +3406,7 @@ export function createFleet({
   async function postReviewEnded(session, project, reason) {
     // Only a run that posted its own running comment: an older run's comment id may hold an earlier review.
     if (!session.review.runningPosted || !session.review.commentId) return;
-    await postReviewComment(session, githubOf(project), reviewEndedComment({ reason, sessionUrl: await qaSessionUrl(session, project) }));
+    await postReviewComment(session, githubOf(project), reviewEndedComment({ reason, sessionUrl: await qaSessionUrl(session, project), leftOut: session.review.leftOut }));
   }
 
   async function postReviewComment(session, gh, body) {
@@ -3524,7 +3631,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

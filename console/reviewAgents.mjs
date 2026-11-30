@@ -6,6 +6,7 @@
 //   Codex         the team's openai-api-key, or the author's own Codex sign-in while they use it for reviews
 //   Grok Build    the author's own Grok sign-in (an xAI key, or a login that has not expired) while they use it for
 //                 reviews. There is no team key for it
+//   Antigravity   the team's gemini-api-key, through the console's /gemini. Never the author's own Google login
 //   OpenCode      the author's own OpenCode sign-ins while they use them for reviews, and only an API key of a provider
 //                 the proxy forwards (shared/agents.cjs, OPENCODE_REVIEW_PROVIDERS). There is no team key for it either
 //
@@ -27,7 +28,7 @@ import agentsRegistry from '../shared/agents.cjs';
 
 export const CHOICES = Object.keys(agentsRegistry.REVIEW_PRESETS);
 /** The agents a review may run on its author's own sign-in alone: no team key runs them. */
-export const OWN_ONLY_REVIEWERS = Object.freeze(agentsRegistry.REVIEW_AGENT_IDS.filter((id) => agentsRegistry.OWN_SIGN_IN_AGENTS.includes(id)));
+export const OWN_ONLY_REVIEWERS = agentsRegistry.OWN_SIGN_IN_REVIEWERS;
 
 /**
  * The OpenCode provider a review runs on, from the author's auth.json: the first of OPENCODE_REVIEW_PROVIDERS saved
@@ -64,8 +65,8 @@ export function ownReviewCredential(id, saved, now = Date.now()) {
     const cred = grokCredentialOf(saved, now);
     if (!cred) return { why: 'the author\'s saved Grok Build sign-in has no token' };
     if (cred.expired) return { why: 'the author\'s saved Grok Build login has expired' };
-    // A login whose end is not known is not offered: the console never refreshes one, so a review could start on a login
-    // that has already ended and spend its run on refusals.
+    // A login whose end is not known is not offered: the console cannot tell when to refresh it (grokLogin.mjs), so a
+    // review could start on a login that has already ended and spend its run on refusals.
     if (cred.source === 'login' && cred.expiresAt === null) return { why: 'the author\'s saved Grok Build login does not say when it expires' };
     if (!/^[\x21-\x7e]+ [\x21-\x7e]+$/.test(cred.authorization)) return { why: 'the author\'s saved Grok Build sign-in has a token that cannot be sent' };
     return { via: cred.source, base: cred.base, authorization: cred.authorization };
@@ -90,21 +91,22 @@ export function bestChoice(available, { expanded = true } = {}) {
 }
 
 /**
- * @param {{connected: () => Promise<{claude: boolean, codex: boolean}>,
+ * @param {{connected: () => Promise<{claude: boolean, codex: boolean, antigravity?: boolean}>,
  *          userSettings?: {reviewAgents: (login: string) => string|null, usesOwnTokenForShared: (login: string) => boolean,
  *            usesOwnCodexForReviews: (login: string) => boolean, codexAuth: (login: string) => Promise<string|null>,
  *            usesOwnAgentForReviews?: (login: string, id: string) => boolean,
  *            usesExpandedReviewDefault?: (login: string) => boolean,
  *            agentAuth?: (login: string, id: string) => Promise<string|null>}|null,
+ *          grokLogin?: {fresh: (login: string) => Promise<{saved: string|null, why: string|null}>}|null,
  *          now?: () => number}} deps
  *   `connected` says whether the console has each team key: Anthropic's and OpenAI's
  */
-export function createReviewAgents({ connected, userSettings = null, now = Date.now }) {
+export function createReviewAgents({ connected, userSettings = null, grokLogin = null, now = Date.now }) {
   async function teamKeys() {
     try {
       return { ...(await connected()), why: null };
     } catch (err) {
-      return { claude: false, codex: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
+      return { claude: false, codex: false, antigravity: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
     }
   }
 
@@ -135,8 +137,10 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
     const product = agentsRegistry.agent(id).product;
     if (!login || !userSettings?.usesOwnAgentForReviews?.(login, id)) return { use: null, off: true, why: `the author has no ${product} sign-in on for reviews` };
     try {
-      const cred = ownReviewCredential(id, await userSettings.agentAuth(login, id), now());
-      if (cred.why) return { use: null, why: cred.why };
+      // A Grok login that has ended is refreshed first, when it can be (grokLogin.mjs).
+      const renewed = id === 'grok' && grokLogin ? await grokLogin.fresh(login) : null;
+      const cred = ownReviewCredential(id, renewed ? renewed.saved : await userSettings.agentAuth(login, id), now());
+      if (cred.why) return { use: null, why: renewed?.why ?? cred.why };
       return { use: id === 'grok' ? { login, via: cred.via } : { login, provider: cred.provider }, why: null };
     } catch (err) {
       return { use: null, unread: true, why: `the author's ${product} sign-in could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
@@ -156,9 +160,9 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
   async function options(login) {
     const team = await teamKeys();
     const others = await ownAgents(login);
-    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred) };
+    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred), antigravity: false };
     for (const id of OWN_ONLY_REVIEWERS) own[id] = Boolean(others[id].use);
-    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex };
+    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex, antigravity: Boolean(team.antigravity) };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = own[id];
     const ownWhy = Object.fromEntries(OWN_ONLY_REVIEWERS.map((id) => [id, others[id].use || others[id].off ? null : others[id].why]));
     const expanded = expandedDefault(login);
@@ -170,7 +174,7 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
    * sign-in, `codexVia` how the session's codex reaches its credential (`chatgpt` for a ChatGPT login, `key` for an API
    * key, the author's or the team's) with `codexAccount` for a ChatGPT login, `ownSignIns` for Grok Build and OpenCode
    * (only ever on their author's own sign-in: `{grok: {login, via: 'key'|'login'}, opencode: {login, provider}}`, for
-   * those that run), `choice` what they chose (null for none saved), `why` when what runs is not what they chose, or
+   * those that run), `models` the author's model picks for the reviewers that run (none for a default), `choice` what they chose (null for none saved), `why` when what runs is not what they chose, or
    * not on their own sign-in, and `keysUnread` when the team keys or the author's own sign-ins could not be read: then
    * what runs is a guess, and no review is not a choice anyone made.
    * @param {{login?: string|null}} [args]  the pull request's author, or null when nobody's own sign-in may be used
@@ -183,7 +187,7 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
     const codexOwn = await ownCodex(login);
     const others = await ownAgents(login);
     const claudeOwn = Boolean(login && userSettings?.usesOwnTokenForShared(login));
-    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred) };
+    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred), antigravity: Boolean(team.antigravity) };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = Boolean(others[id].use);
     const saved = login ? userSettings?.reviewAgents?.(login) ?? null : null;
     const chosen = agentsRegistry.reviewersOf(saved);
@@ -192,11 +196,18 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
     const expanded = expandedDefault(login);
     const fallback = agentsRegistry.reviewersOf(bestChoice(available, { expanded }));
     let agents = chosen ?? fallback;
+    // Each reviewer the author chose that the console left out, for the note on the review (reviewSessions.mjs
+    // leftOutNote). Only ids: the session record reaches other people, and why is the state of the author's sign-in.
+    const leftOut = [];
     if (chosen && agents.some((a) => !available[a])) {
       const left = agents.filter((a) => available[a]);
       why.push(`the author chose ${choice}, which this console cannot run now`);
       // Grok Build and OpenCode run on nothing but the author's own sign-in: why each was left out.
-      for (const id of agents.filter((a) => !available[a] && OWN_ONLY_REVIEWERS.includes(a))) why.push(`${agentsRegistry.agent(id).product} left out: ${others[id].why}`);
+      for (const id of agents.filter((a) => !available[a] && OWN_ONLY_REVIEWERS.includes(a))) {
+        why.push(`${agentsRegistry.agent(id).product} left out: ${others[id].why}`);
+        leftOut.push({ agent: id });
+      }
+      for (const id of agents.filter((a) => !available[a] && !OWN_ONLY_REVIEWERS.includes(a))) leftOut.push({ agent: id });
       agents = left.length ? left : fallback;
     }
     if (team.why) why.push(team.why);
@@ -214,8 +225,11 @@ export function createReviewAgents({ connected, userSettings = null, now = Date.
     // An own sign-in that could not be read counts as unread too, whether or not its agent was left out for it.
     const unread = [codexOwn, ...Object.values(others)].filter((o) => o.unread);
     for (const o of unread) if (!why.some((w) => w.endsWith(o.why))) why.push(o.why);
+    // The author's own model picks, for the reviewers that run: the rest run on their defaults (agents.cjs).
+    const picked = login ? agentsRegistry.reviewModelsOf(userSettings?.reviewModels?.(login)) : {};
+    const models = Object.fromEntries(Object.entries(picked).filter(([id]) => agents.includes(id)));
     return {
-      agents, choice, ...codex, ...(Object.keys(ownSignIns).length ? { ownSignIns } : {}),
+      agents, choice, leftOut, ...(Object.keys(models).length ? { models } : {}), ...codex, ...(Object.keys(ownSignIns).length ? { ownSignIns } : {}),
       why: why.length ? why.join('; ') : null, keysUnread: Boolean(team.why || unread.length), expanded,
     };
   }

@@ -76,6 +76,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const { open, row, line, group, howTo } = window.WoodshedSettingsRows.create({ render });
 
   function change(path, body, done, working) {
+    maskAgain(tokenInput);
     return act({
       card: 'token', note: status, working, done, call: async () => {
         me = await W.postJson(path, body);
@@ -84,6 +85,30 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         loadReviews();
       },
     });
+  }
+
+  // A sign-in file pasted into a card (Codex, Grok Build, OpenCode, Antigravity CLI) goes in a masked field with Show beside it, as
+  // the design system's secret field says, and is always empty when drawn: its refresh token is never on the screen for
+  // someone beside the person, or in a screenshot, until they ask. A password field keeps one line, which a file pasted
+  // with its line breaks still is: JSON reads the same without them.
+  function pastedSecret(id, placeholder) {
+    return h('input', { id, type: 'password', class: 'field mono', autocomplete: 'new-password', spellcheck: 'false', autocapitalize: 'off', placeholder });
+  }
+  // A field left on Show is masked again as its save is sent, as the secret field says (it is not a form, so the Save button
+  // does it): the paste is not on the screen while the request is made, or after the console refused it. Its Show button says Show.
+  function maskAgain(input) {
+    input.type = 'password';
+    for (const button of document.querySelectorAll(`button[aria-controls="${input.id}"]`)) button.replaceWith(revealButtonFor(input));
+  }
+  function revealButtonFor(input) {
+    const shown = input.type === 'text';
+    return h('button', {
+      type: 'button', class: 'btn btn-plain', 'aria-pressed': String(shown), 'aria-controls': input.id,
+      onclick: (e) => {
+        input.type = shown ? 'password' : 'text';
+        e.currentTarget.replaceWith(revealButtonFor(input));
+      },
+    }, shown ? 'Hide' : 'Show');
   }
 
   // Shows what was pasted, to check it before Save. It is the person's own paste: a saved token is never sent back.
@@ -101,10 +126,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const codexStatus = h('p', { class: 'form-note', role: 'status' });
 
   function codexChange(path, body, done, working) {
-    return act({ card: 'codex', note: codexStatus, working, done, call: async () => { me = await W.postJson(path, body); codexInput.value = ''; loadReviews(); } });
+    maskAgain(codexInput);
+    return act({ card: 'codex', note: codexStatus, working, done, call: async () => { me = await W.postJson(path, body); codexInput.value = ''; codexInput.type = 'password'; loadReviews(); } });
   }
 
-  const codexInput = h('textarea', { id: 'codex-auth', class: 'field mono', rows: '3', autocomplete: 'off', spellcheck: 'false', placeholder: 'sk-… or the contents of ~/.codex/auth.json' });
+  const codexInput = pastedSecret('codex-auth', 'sk-… or the contents of ~/.codex/auth.json');
 
   function codexCard() {
     const set = me.codexAuth?.set;
@@ -129,6 +155,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codexInput,
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('codex'), onclick: () => codexChange('/api/my/codex-auth', { value: codexInput.value }, 'Saved. Your next Codex session uses it.') }, 'Save'),
+        revealButtonFor(codexInput),
         set && h('button', {
           type: 'button', class: 'btn btn-quiet', disabled: busy.has('codex'), onclick: () => {
             if (window.confirm('Remove your Codex sign-in? Codex sessions then run on the team key, if there is one.')) codexChange('/api/my/codex-auth/remove', {}, 'Removed.', 'Removing…');
@@ -143,13 +170,12 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // users/<login>/<agent>-auth and handed to that person's own My Woodshed sessions alone. One card each, from the
   // registry's words. Their boxes and notes are made once and kept across draws, as Codex's are.
   const A = window.WoodshedAgents;
-  const agentInputs = Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, h('textarea', {
-    id: `${id}-auth`, class: 'field mono', rows: '3', autocomplete: 'off', spellcheck: 'false', placeholder: A.agent(id).signIn.placeholder,
-  })]));
+  const agentInputs = Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, pastedSecret(`${id}-auth`, A.agent(id).signIn.placeholder)]));
   const agentStatus = Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, h('p', { class: 'form-note', role: 'status' })]));
 
   function agentChange(id, path, body, done, working) {
-    return act({ card: id, note: agentStatus[id], working, done, call: async () => { me = await W.postJson(path, body); agentInputs[id].value = ''; loadReviews(); } });
+    maskAgain(agentInputs[id]);
+    return act({ card: id, note: agentStatus[id], working, done, call: async () => { me = await W.postJson(path, body); agentInputs[id].value = ''; agentInputs[id].type = 'password'; loadReviews(); } });
   }
 
   // Whether reviews of your pull requests may run this agent on your sign-in. On once a sign-in is saved here, unless
@@ -161,7 +187,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // agent's calls (console/reviewAgentProxy.mjs), never into the review session.
   function agentReviewsSwitch(id) {
     const a = A.agent(id);
-    if (!a.reviews) return null;
+    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id)) return null;
     const saved = Boolean(me.agentAuth?.[id]?.set);
     const on = Boolean(saved && me.ownAgentForReviews?.[id]);
     // The reviews answer is newer than `me` after Include every reviewer: that save returns `expanded` before the
@@ -178,7 +204,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       }),
       h('span', { class: 'toggle-label', id: `${id}-reviews-label` }, 'Also use it for reviews of my pull requests'),
       h('p', { class: 'sub' }, on
-        ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' A login that has expired is not used: a Grok session of yours refreshes it.' : ''}`
+        ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
       !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
   }
@@ -187,23 +213,34 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const a = A.agent(id);
     const saved = me.agentAuth?.[id];
     const set = Boolean(saved?.set);
-    const pill = set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(saved.savedAt)}`) : h('span', { class: 'pill' }, 'Not set');
+    // A Grok login whose access token ended and that the console could not refresh (grokLogin.mjs): a status in words.
+    const ended = set && saved.state === 'expired';
+    const pill = ended ? h('span', { class: 'pill is-warn' }, 'Expired for reviews')
+      : set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(saved.savedAt)}`) : h('span', { class: 'pill' }, 'Not set');
+    // An agent with a team credential too (Antigravity) runs on that with no sign-in saved: a sign-in here is the plan to use.
+    const optional = Boolean(a.signIn.optional);
     const how = [
       steps(...a.signIn.steps, { text: `Paste it below and press Save.${a.signIn.rotates ? ` A login ${a.product} refreshes is saved back when a session stops.` : ''}` }),
     ];
     return row({
       id, title: a.product, pill,
-      value: set ? `Your own sign-in, for ${a.name} sessions${a.reviews && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}` :`Save ${a.signIn.kinds}, and New session offers ${a.name}`,
+      value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
+        : set ? `Your own sign-in, for ${a.name} sessions${A.OWN_SIGN_IN_REVIEWERS.includes(id) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
+          : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
+            : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
-      h('p', { class: 'sub' }, `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
+      h('p', { class: 'sub' }, optional
+        ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
+        : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
       set ? howTo('How to get a sign-in', how) : how,
       h('label', { class: 'field-label', for: `${id}-auth` }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       agentInputs[id],
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has(id), onclick: () => agentChange(id, `/api/my/agent-auth/${id}`, { value: agentInputs[id].value }, `Saved. Your next ${a.name} session uses it.`) }, 'Save'),
+        revealButtonFor(agentInputs[id]),
         set && h('button', {
           type: 'button', class: 'btn btn-quiet', disabled: busy.has(id), onclick: () => {
-            if (window.confirm(`Remove your ${a.product} sign-in? New ${a.name} sessions are refused until you save one again.`)) agentChange(id, `/api/my/agent-auth/${id}/remove`, {}, 'Removed.', 'Removing…');
+            if (window.confirm(optional ? `Remove your ${a.product} sign-in? New ${a.name} sessions run on the team\u2019s key until you save one again.` : `Remove your ${a.product} sign-in? New ${a.name} sessions are refused until you save one again.`)) agentChange(id, `/api/my/agent-auth/${id}/remove`, {}, 'Removed.', 'Removing…');
           },
         }, 'Remove')),
       agentReviewsSwitch(id),
@@ -789,10 +826,47 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     reviews = answer;
     if (me && answer && Object.hasOwn(answer, 'expanded')) me.expandedReviewDefault = answer.expanded !== false;
   }
-  const loadReviews = () => W.getJson('/api/my/reviews').then(rememberReviews, () => {}).finally(() => { reviewsLoaded = true; if (me) render(); });
+  const loadReviews = () => { loadReviewCatalogs(); return W.getJson('/api/my/reviews').then(rememberReviews, () => {}).finally(() => { reviewsLoaded = true; if (me) render(); }); };
 
   function saveReviews(choice, done) {
     return act({ card: 'reviews', note: reviewStatus, done, call: async () => { rememberReviews(await W.postJson('/api/my/reviews', { choice })); } });
+  }
+
+  // Which model each reviewer runs on: `models` is your own picks, and a reviewer with none runs on its default
+  // (`modelDefaults`: Claude Code's opus, the others' own). Saved at once; it replaces your picks as a whole.
+  function saveReviewModels(models) {
+    return act({ card: 'reviews', note: reviewStatus, done: 'Saved. It applies to the next review.', call: async () => { rememberReviews(await W.postJson('/api/my/reviews', { models })); } });
+  }
+  // The models New session offers, as it reads them: Codex's from OpenAI's catalog and Grok Build's from the person's own
+  // sign-in (GET /api/my/codex-models, /api/my/grok-models). Claude Code's is a fixed list; OpenCode's is typed, as there.
+  const reviewCatalogs = { codex: null, grok: null };
+  const loadReviewCatalogs = () => {
+    for (const id of ['codex', 'grok']) {
+      W.getJson(`/api/my/${id}-models`).then((answer) => { reviewCatalogs[id] = answer?.models ?? []; if (me && !document.activeElement?.classList?.contains('onoff-model')) render(); }, () => { reviewCatalogs[id] = []; });
+    }
+  };
+  function modelControl(id, label) {
+    const picks = reviews.models ?? {};
+    const change = (value) => saveReviewModels({ ...picks, [id]: value.trim() });
+    const aria = `${label} model`;
+    const own = { claude: `Default (${reviews.modelDefaults?.claude ?? 'opus'})`, codex: 'Default (Codex\u2019s own)', grok: 'Default (Grok Build\u2019s own)', opencode: 'Default (OpenCode\u2019s own)' }[id];
+    const listed = id === 'claude' ? (reviews.claudeModels ?? []).map((m) => [m, m])
+      : (reviewCatalogs[id] ?? []).map((m) => [m.slug, m.slug, m.description || m.name]);
+    if (listed.length) {
+      // A pick the list no longer has stays on it, so the box never shows a model other than the one saved.
+      if (picks[id] && !listed.some(([value]) => value === picks[id])) listed.push([picks[id], picks[id]]);
+      return h('select', { class: 'field onoff-model', 'aria-label': aria, disabled: busy.has('reviews'), onchange: (e) => change(e.target.value) },
+        h('option', { value: '', selected: !picks[id] }, own),
+        ...listed.map(([value, text, title]) => h('option', { value, title: title || null, selected: picks[id] === value }, text)));
+    }
+    // No list to pick from (OpenCode's models are the person's own providers', and Grok Build's needs their sign-in): typed,
+    // and empty is the default.
+    const input = h('input', {
+      class: 'field mono onoff-model', type: 'text', value: picks[id] ?? '', placeholder: 'Default', title: `${own}: leave it empty${A.agent(id).modelHint ? `, or type a model such as ${A.agent(id).modelHint}` : ''}`, 'aria-label': aria,
+      maxlength: '200', autocomplete: 'off', spellcheck: 'false', disabled: busy.has('reviews'),
+      onchange: () => { if (input.value.trim() !== (picks[id] ?? '')) change(input.value); },
+    });
+    return input;
   }
 
   function reviewsCard() {
@@ -805,8 +879,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codex: 'Needs a Codex sign-in (Sign-ins), or the team\u2019s OpenAI key.',
       grok: 'Needs your Grok Build sign-in (Sign-ins), on for reviews. There is no team key for it.',
       opencode: 'Needs an Anthropic or OpenAI API key in your OpenCode sign-ins (Sign-ins), on for reviews. There is no team key for it.',
+      antigravity: 'Needs the team\u2019s Gemini key. A review never uses your own Google login.',
     };
-    const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your')}.` : needs[id]]);
+    const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}.` : needs[id]]);
     const pick = (agent, value) => {
       const next = new Set(on);
       if (value) next.add(agent); else next.delete(agent);
@@ -840,13 +915,14 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       : !names.length ? 'No code review of' : names.length === 2 ? `${listed} both review` : names.length > 2 ? `${listed} all review` : `${listed} reviews`;
     const keptNote = 'This is the default from before Grok Build and OpenCode joined it. Include every reviewer that can run, and each one whose sign-in or team key can take part. A choice that can no longer run stays on Claude Code and Codex until you do.';
     return row({ id: 'my-reviews', title: 'Reviews of my pull requests', pill: h('span', { class: choice ? 'pill is-ok' : 'pill' }, choice ? 'Your own' : widened ? 'Default' : 'As before'), value: `${who} the pull requests you open` },
-      h('p', { class: 'sub' }, 'Who reviews a pull request you open, in repos that review with Woodshed sessions. With several on, the strictest verdict wins, so it is approved only when all of them approve. With all off, there is no code review, and the Slack post and QA go on without one. Grok Build and OpenCode review only on your own sign-in, which the console adds to their calls: it never enters the review.'),
+      h('p', { class: 'sub' }, 'Who reviews a pull request you open, in repos that review with Woodshed sessions. With several on, the strictest verdict wins, so it is approved only when all of them approve. With all off, there is no code review, and the Slack post and QA go on without one. Grok Build and OpenCode review only on your own sign-in, which the console adds to their calls: it never enters the review. Model picks the one each runs on; empty is its default (Claude Code on opus), and OpenCode takes provider/model.'),
       h('table', { class: 'onoff-grid' },
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Reviewer')), h('th', { scope: 'col' }, 'Off'), h('th', { scope: 'col' }, 'On'))),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Reviewer')), h('th', { scope: 'col' }, 'Off'), h('th', { scope: 'col' }, 'On'), h('th', { scope: 'col' }, 'Model'))),
         h('tbody', null, rows.map(([agent, label, needs]) => h('tr', { class: available[agent] ? null : 'is-unavailable' },
           h('th', { scope: 'row' }, h('span', { class: 'onoff-name' }, label), available[agent] ? null : h('span', { class: 'onoff-note' }, needs)),
           h('td', null, radio(agent, label, false)),
-          h('td', null, radio(agent, label, true)))))),
+          h('td', null, radio(agent, label, true)),
+          h('td', null, modelControl(agent, label)))))),
       h('p', { class: 'form-note' }, choice
         ? (nothingElse ? 'None of what you chose can run now, and nothing else can, so there is no code review.'
           : noneLeft && !widened && best === 'none' ? 'None of what you chose can run now. Claude Code and Codex cannot either, so there is no code review until you include every reviewer that can run.'

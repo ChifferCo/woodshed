@@ -26,6 +26,7 @@ import logins from './public/logins.cjs';
 import { DOTFILES, dotfileProblem } from '../shared/dotfiles.mjs';
 import { SETTINGS, settingProblem } from './consoleSettings.mjs';
 import agents from '../shared/agents.cjs';
+import { secretContent } from '../shared/secretLike.mjs';
 const { loginKey } = logins;
 
 // Who may review a person's pull requests, as reviewAgents.mjs reads it: a preset's name, or reviewers joined with `+`
@@ -175,7 +176,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     for (const record of Object.values(store.state.people ?? {})) {
       if (!record || typeof record !== 'object' || record.reviewDefault) continue;
       const saved = record.agentAuthAt;
-      const had = saved && agents.OWN_SIGN_IN_AGENTS.some((id) => agents.agent(id).reviews && saved[id]);
+      const had = saved && agents.OWN_SIGN_IN_REVIEWERS.some((id) => saved[id]);
       if (!had) continue;
       record.reviewDefault = 'legacy';
       kept += 1;
@@ -186,13 +187,13 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
   keepPreviousReviewDefault();
 
+  // Own properties alone: `constructor` is a valid login, and a name every object has.
   function recordFor(login) {
-    return people()[loginKey(login)] ?? null;
+    return Object.hasOwn(people(), loginKey(login)) ? people()[loginKey(login)] : null;
   }
 
   function touch(login, fields) {
-    const key = loginKey(login);
-    people()[key] = { ...people()[key], ...fields };
+    people()[loginKey(login)] = { ...recordFor(login), ...fields };
     store.save();
   }
 
@@ -248,7 +249,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     // command-line save stores the reviews switch off before the secret, so a stop after the secret lands still
     // discovers it with the switch off. One they accepted (`all`) or who is already kept (`legacy`) stays there.
     // A Claude token or a Codex sign-in never marks it.
-    const reviewsSignIn = (id) => agents.agent(id).reviews;
+    const reviewsSignIn = (id) => agents.OWN_SIGN_IN_REVIEWERS.includes(id);
     const discoveredReviewSignIn = agents.OWN_SIGN_IN_AGENTS.some((id) => reviewsSignIn(id) && ownAt[id] && !record?.agentAuthAt?.[id]);
     if (discoveredReviewSignIn && record?.reviewDefault !== 'all' && record?.reviewDefault !== 'legacy') changes.reviewDefault = 'legacy';
     if (!Object.keys(changes).length) return;
@@ -282,9 +283,10 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       ownTokenForShared: record?.ownTokenForShared !== false,
       ownCodexForReviews: record?.ownCodexForReviews !== false,
       // Whether reviews of their pull requests may run Grok Build and OpenCode on their own sign-in (reviewAgents.mjs).
-      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.filter((id) => agents.agent(id).reviews)
+      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_REVIEWERS
         .map((id) => [id, usesOwnAgentForReviews(login, id)])),
       reviewAgents: reviewChoice(record?.reviewAgents),
+      reviewModels: agents.reviewModelsOf(record?.reviewModels),
       // False while a Grok Build or OpenCode sign-in saved before the wider default is still kept out of it.
       expandedReviewDefault: usesExpandedReviewDefault(login),
       terminal: terminal(login),
@@ -476,7 +478,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     requireSecrets();
     const agent = ownSignInAgent(id);
     const auth = agents.checkSignIn(id, value);
-    if (opts?.reviews === false && !agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (opts?.reviews === false && !agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
     const denyFirst = opts?.reviews === false;
     const priorFlags = denyFirst ? recordFor(login)?.ownAgentForReviews : undefined;
     if (denyFirst) {
@@ -582,7 +584,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    */
   function setOwnAgentForReviews(login, id, on) {
     const agent = ownSignInAgent(id);
-    if (!agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (!agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review on its own sign-in`), { shown: true });
     if (on && !recordFor(login)?.agentAuthAt?.[id]) throw Object.assign(new Error(`save your ${agent.product} sign-in first`), { shown: true });
     touch(login, { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: Boolean(on) } });
     console.log(`userSettings: own ${agent.product} sign-in for reviews`, { login, agent: id, on: Boolean(on) });
@@ -610,6 +612,40 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     const accepted = saved === null && recordFor(login)?.reviewDefault === 'legacy';
     touch(login, { reviewAgents: saved, ...(saved === null ? { reviewDefault: 'all' } : {}) });
     console.log('userSettings: reviews of my pull requests', { login, choice: saved ?? 'every reviewer that can run', ...(accepted ? { accepted: true } : {}) });
+  }
+
+  /**
+   * The model each reviewer of this person's pull requests runs on (reviewAgents.mjs): `{claude: 'sonnet'}`, a pick for
+   * the reviewers named and the reviewer's own default for the rest. Replaces what was saved; `{}` is every default.
+   * @throws {Error}  shown on the page, for a reviewer that does not review or a model it does not take
+   */
+  function setReviewModels(login, models) {
+    const picks = checkReviewModels(models);
+    const saved = agents.reviewModelsOf(picks);
+    touch(login, { reviewModels: saved });
+    // Which reviewers have a pick, never the values: a model box is free text.
+    console.log('userSettings: review models', { login, reviewers: Object.keys(saved) });
+  }
+
+  /** The picks `models` holds, checked and with the empty ones left out; throws as setReviewModels does, changing nothing. */
+  function checkReviewModels(models) {
+    if (!models || typeof models !== 'object' || Array.isArray(models)) throw Object.assign(new Error('models must be an object of reviewer to model'), { shown: true, status: 400 });
+    const picks = {};
+    for (const [id, model] of Object.entries(models)) {
+      if (model === '' || model === null) continue;
+      if (!agents.REVIEW_AGENT_IDS.includes(id)) throw Object.assign(new Error(`a review model is for one of ${agents.REVIEW_AGENT_IDS.join(', ')}`), { shown: true, status: 400 });
+      if (!agents.reviewModelOk(id, model) || String(model).split('/').some((part) => secretContent(part))) {
+        const takes = id === 'claude' ? `one of ${agents.REVIEW_CLAUDE_MODELS.join(', ')}` : id === 'opencode' ? `provider/model on ${agents.OPENCODE_REVIEW_PROVIDERS.join(' or ')}, such as anthropic/claude-haiku-4-5` : `a model name such as ${agents.agent(id).modelHint || 'gpt-5.5'}`;
+        throw Object.assign(new Error(`${agents.agent(id).product}'s review model must be ${takes}`), { shown: true, status: 400 });
+      }
+      picks[id] = model;
+    }
+    return picks;
+  }
+
+  /** @returns {Record<string, string>}  the person's own picks, none for a reviewer left to its default */
+  function reviewModels(login) {
+    return agents.reviewModelsOf(recordFor(login)?.reviewModels);
   }
 
   /** @returns {string|null}  the person's saved choice, or null for the default */
@@ -683,7 +719,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, usesExpandedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

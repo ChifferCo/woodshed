@@ -4,7 +4,7 @@
 // another program can build one from services of its own and serve it from its own servers (README.md, "Embedding the
 // console").
 
-import { createAnalytics } from './analytics.mjs';
+import { createAnalytics, warmAtStart } from './analytics.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -38,9 +38,12 @@ import { createOidcIssuer } from './oidcIssuer.mjs';
 import { createMcpRelay } from './mcpRelay.mjs';
 import { createMcpServers, mcpSettings } from './mcpServers.mjs';
 import { createOpenAiProxy } from './openaiProxy.mjs';
+import { createGeminiProxy } from './geminiProxy.mjs';
 import { createReviewAgentProxy } from './reviewAgentProxy.mjs';
 import { createCodexModels } from './codexModels.mjs';
 import { createGrokModels } from './grokModels.mjs';
+import { createAntigravityModels } from './antigravityModels.mjs';
+import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
 import { createSessionStarts, sessionForStartToken } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
@@ -415,10 +418,16 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const slackPeople = createSlackPeople({ store, slack });
   // In AWS the team key is the console's alone; the docker launcher's sessions keep the one in its env file.
   const openai = createOpenAiProxy({ secrets, teamKey: config.sessionEnv.OPENAI_API_KEY ?? null, userSettings });
+  // The team's Gemini key is read from the secret store alone, never from `config.sessionEnv`: that map is what the fleet
+  // copies into every session's environment (the docker launcher passes it as it is), so a key there is every session's.
+  const gemini = createGeminiProxy({ secrets });
   const codexModels = createCodexModels({ userSettings, teamCredential: openai.teamCredential });
   // A review's Grok Build and OpenCode, on its author's own sign-in alone: there is no team key for them.
-  const reviewAgentProxy = createReviewAgentProxy({ userSettings });
-  const grokModels = createGrokModels({ userSettings });
+  // A Grok login is refreshed by the console only while none of its owner's Grok sessions runs (grokLogin.mjs).
+  const grokLogin = createGrokLogin({ userSettings, sessions: () => fleet.sessions() });
+  const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
+  const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
+  const grokModels = createGrokModels({ userSettings, grokLogin });
   const anthropic = createAnthropicProxy({ userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null });
   const attachments = createAttachments({ dir: path.join(loaded.stateDir, 'attachments') });
   const access = mcpAccess({ loaded, secrets, launcher: provider.launcher });
@@ -427,10 +436,15 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // Who reviews a pull request in a review session, as its author chose on My settings, from what the team keys and their
   // own sign-ins can run.
   const reviewAgents = createReviewAgents({
-    userSettings,
+    userSettings, grokLogin,
     connected: async () => {
-      const [claude, codex] = await Promise.all([anthropic.teamCredential(), openai.teamCredential()]);
-      return { claude: Boolean(claude), codex: Boolean(codex) };
+      // A Gemini read that fails leaves only Antigravity out: the other two keys still count.
+      const geminiKey = gemini.teamCredential().catch((err) => {
+        console.warn('reviewAgents: the team Gemini key could not be read', { message: err?.message });
+        return null;
+      });
+      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), geminiKey]);
+      return { claude: Boolean(claude), codex: Boolean(codex), antigravity: Boolean(antigravity) };
     },
   });
   const qaRecordings = provider.recordings ? createQaRecordings({ store: provider.recordings }) : null;
@@ -454,6 +468,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewGatesOf = async (name) => withAppLogins(withDefaultReview(await readerOf(name).pullRequests()), await logins());
   // Made below, once sign-in and the view prefs are; the fleet asks it only on status reads, after the start.
   let projectAccess = null;
+  let readiness = null;
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
@@ -467,6 +482,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     reviewerApp,
     repoTriggers,
     reviewAgents,
+    // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
+    reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
     mcpServers,
     appShares,
     egress: access.egress,
@@ -486,10 +503,18 @@ export async function createInstallation({ config: loaded, store, provider, trus
   fleet.onLocking((id) => mcpRelay.cut(id));
   // A Codex agent's calls on the team key, opened before its session's lockdown (session/agents.mjs).
   fleet.onLocking((id) => openai.cut(id));
+  fleet.onLocking((id) => gemini.cut(id));
   // Sessions of anyone the program's list does not have go back to Unassigned, now for the first read and at each after.
   members?.whenGone?.((login) => fleet.releaseAssignments({ login, by: 'the program' }));
   pullWebhooks.watch({ name: 'chip', stale: prChips.stale });
   pullWebhooks.watch({ name: 'Slack post or retention', stale: fleet.pullsChanged });
+  // The Analytics page's pull requests are read again when one closes, and once at start, so a view does not wait for GitHub.
+  const analytics = createAnalytics({
+    config, sessions: () => fleet.sessions(), state: () => store.state, githubFor, gatesOf: fileGatesOf,
+    members: () => (members ? members.view().members.map((m) => m.login) : []),
+  });
+  pullWebhooks.watch({ name: 'analytics', stale: analytics.pullChanged });
+  if (tokens) warmAtStart(analytics);
   // Questions need the bot token to answer, and the session API to hear the answer.
   const asks = slack.canReply && config.sessionApi.host ? createAsks({
     store, fleet, slack, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null,
@@ -576,7 +601,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const handle = createHandler({
     config, fleet, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
-    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, openaiTeamKey: openai.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
+    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
     databaseGate, addedProjects, projectColors, repoSettings, repoTriggers,
     workflowLinks: () => projectReader.workflowLinks(),
     projectAccess,
@@ -594,12 +619,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
     slackSetup,
     cli,
     // The Analytics page: the fleet's sessions and those kept since they left its list, and each repo's pull requests.
-    analytics: createAnalytics({
-      config, sessions: () => fleet.sessions(), state: () => store.state, githubFor, gatesOf: fileGatesOf,
-      members: () => (members ? members.view().members.map((m) => m.login) : []),
-    }),
+    analytics,
     // Whether a repo's review can run in a session, for `woodshed review`: none with no GitHub App to run it.
-    reviewReadiness: config.githubApp || hostApp ? createReviewReadiness({
+    reviewReadiness: readiness = config.githubApp || hostApp ? createReviewReadiness({
       publicUrl: config.publicUrl, reviewer: reviewerApp, ownReviewer: !hostApp, appLogin: () => appIdentity.login(),
       pullRequestsOf: fileGatesOf,
       runsOnName: config.runsOnName ?? null,
@@ -627,7 +649,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     canWrite: (login) => startsWriteAccess.allowed(login),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
-    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, reviewAgentProxy, attachments, askTokens: tokens?.asks ?? null, asks,
+    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, attachments, askTokens: tokens?.asks ?? null, asks,
     githubAccess: (name) => readerOf(name).githubAccess(),
     mcpRelay, egress: access.egress, sessionStarts,
     ownerTokenRepos: hostConnect ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,

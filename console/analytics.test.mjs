@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 
-import { analyticsReport, createAnalytics, keepUsage, usageRecord } from './analytics.mjs';
+import { analyticsReport, createAnalytics, keepUsage, usageRecord, warmAtStart } from './analytics.mjs';
 import { createGitHub, recentPullRow } from './github.mjs';
 import { createHandler } from './server.mjs';
 import { createProjectAccess } from './projectAccess.mjs';
@@ -239,7 +239,7 @@ test('a merge risk batch GitHub fails is left out, and the other batches\' tiers
   await assert.rejects(createGitHub({ repo: REPO, run: allFail }).checkTiers([1, 2], 'Merge risk'), /502/, 'every batch failing is a failure');
 });
 
-test('the report reads each repo once for five minutes, and a repo GitHub did not answer is named, not a failure of the page', async () => {
+test('the report reads each repo once for an hour, and a repo GitHub did not answer is named, not a failure of the page', async () => {
   let reads = 0;
   let now = NOW;
   const ok = { recentPulls: async () => { reads++; return { pulls: [pull({ number: 9, url: url(9), createdAt: ago(1) })], total: 1, truncated: false }; } };
@@ -260,9 +260,193 @@ test('the report reads each repo once for five minutes, and a repo GitHub did no
   const theirs = await analytics.report({ days: 30, repos: ['o/web'] });
   assert.deepEqual([theirs.projects, theirs.pulls.other.opened, theirs.sessions.work], [['web'], 0, 0]);
   assert.equal(reads, 1, 'and its repo is not even read');
-  now += 6 * 60_000;
+  now += 30 * 60_000;
   await analytics.report({ days: 30 });
+  assert.equal(reads, 1, 'still the same read half an hour on');
+  now += 31 * 60_000;
+  await analytics.report({ days: 30 });
+  assert.equal(reads, 2, 'a view past an hour starts a new read');
+});
+
+const cachedAnalytics = (gh, clock) => createAnalytics({
+  config: { projects: [{ name: 'app', repo: REPO, default: true }] }, sessions: () => [], state: () => ({ usageKept: [] }), githubFor: () => gh, now: () => clock.now,
+});
+const nextTick = () => new Promise((r) => setImmediate(r));
+
+test('every window shares one read per repo', async () => {
+  const clock = { now: NOW };
+  let reads = 0;
+  const analytics = cachedAnalytics({ recentPulls: async () => { reads++; return { pulls: [pull({ number: 9, url: url(9), createdAt: ago(1) })], total: 1, truncated: false }; } }, clock);
+  for (const days of [7, 30, 90]) await analytics.report({ days });
+  assert.equal(reads, 1, 'the three windows are one search');
+});
+
+test('the saved read is shown at once however old, with when it is as of, and a refresh runs in the background', async () => {
+  const clock = { now: NOW };
+  let number = 9;
+  let release = null;
+  const gh = { recentPulls: async () => {
+    if (release) await new Promise((r) => { release = r; });
+    return { pulls: [pull({ number, url: url(number), createdAt: ago(1) })], total: 1, truncated: false };
+  } };
+  const analytics = cachedAnalytics(gh, clock);
+  const first = await analytics.report({ days: 7 });
+  assert.equal(first.asOf, new Date(NOW).toISOString());
+  assert.equal(first.refreshing, false);
+  clock.now += 3 * 24 * 60 * 60_000;
+  number = 10;
+  release = () => {};
+  const old = await analytics.report({ days: 90 });
+  assert.equal(old.pulls.recent[0].number, 9, 'the three-day-old read, not waited for');
+  assert.equal(old.asOf, new Date(NOW).toISOString(), 'and it says when it is from');
+  assert.equal(old.refreshing, true);
+  assert.equal((await analytics.report({ days: 90 })).refreshing, true, 'one refresh at a time');
+  release();
+  await nextTick();
+  await nextTick();
+  const fresh = await analytics.report({ days: 90 });
+  assert.equal(fresh.pulls.recent[0].number, 10);
+  assert.equal(fresh.asOf, new Date(clock.now).toISOString());
+  assert.equal(fresh.refreshing, false);
+});
+
+test('the Refresh button reads again now, once, and only the repos the person may open', async () => {
+  const clock = { now: NOW };
+  let reads = 0;
+  let release = null;
+  const gh = { recentPulls: async () => { reads++; if (release) await new Promise((r) => { release = r; }); return { pulls: [], total: 0, truncated: false }; } };
+  const analytics = cachedAnalytics(gh, clock);
+  await analytics.report({ days: 7 });
+  clock.now += 5 * 60_000;
+  assert.equal(analytics.refresh({ repos: ['o/other'] }), 0, 'not a repo they cannot open');
+  release = () => {};
+  assert.equal(analytics.refresh({ repos: [REPO] }), 1);
+  assert.equal(analytics.refresh({ repos: [REPO] }), 0, 'not while one runs');
+  assert.equal((await analytics.report({ days: 7 })).refreshing, true);
+  release();
+  await nextTick();
+  await nextTick();
   assert.equal(reads, 2);
+  const after = await analytics.report({ days: 7 });
+  assert.deepEqual([after.refreshing, after.asOf], [false, new Date(clock.now).toISOString()]);
+});
+
+test('a pull request closing reads its repo again, but only one already read, and an opened one does not', async () => {
+  const clock = { now: NOW };
+  let reads = 0;
+  const gh = { recentPulls: async () => { reads++; return { pulls: [], total: 0, truncated: false }; } };
+  const analytics = cachedAnalytics(gh, clock);
+  assert.deepEqual(analytics.pullChanged([5], null, 'pull request closed'), [], 'no read yet: the first view makes it');
+  await analytics.report({ days: 7 });
+  assert.equal(reads, 1);
+  assert.deepEqual(analytics.pullChanged([5], null, 'pull request opened'), []);
+  assert.deepEqual(analytics.pullChanged([5], 'nope', 'pull request closed'), [], 'a project this console has not');
+  assert.deepEqual(analytics.pullChanged([5], null, 'pull request closed'), [5]);
+  await nextTick();
+  await nextTick();
+  assert.equal(reads, 2);
+});
+
+test('a close with no project named is the default project\'s: the other repo\'s read is left alone', async () => {
+  const clock = { now: NOW };
+  const reads = [];
+  const analytics = createAnalytics({
+    config: { projects: [{ name: 'app', repo: REPO, default: true }, { name: 'tools', repo: 'o/tools' }] }, sessions: () => [], state: () => ({ usageKept: [] }),
+    githubFor: () => ({ recentPulls: async ({ repo }) => { reads.push(repo); return { pulls: [], total: 0, truncated: false }; } }), now: () => clock.now,
+  });
+  const report = await analytics.report({ days: 7 });
+  assert.deepEqual(report.repos, [REPO, 'o/tools'], 'every repo the viewer may open, for the menu');
+  reads.length = 0;
+  assert.deepEqual(analytics.pullChanged([5], null, 'pull request closed'), [5]);
+  await nextTick();
+  assert.deepEqual(reads, [REPO]);
+});
+
+test('the warm-up leaves a repo a visit already read alone', async () => {
+  const clock = { now: NOW };
+  let reads = 0;
+  const analytics = cachedAnalytics({ recentPulls: async () => { reads++; return { pulls: [], total: 0, truncated: false }; } }, clock);
+  await analytics.report({ days: 7 });
+  assert.equal(analytics.warm(), 0);
+  await nextTick();
+  assert.equal(reads, 1);
+  assert.equal((await analytics.report({ days: 7 })).refreshing, false);
+});
+
+test('a close during the cooldown after a failed refresh does not repeat the read', async () => {
+  const clock = { now: NOW };
+  let fail = false;
+  let reads = 0;
+  const analytics = cachedAnalytics({ recentPulls: async () => { reads++; if (fail) throw new Error('gh: HTTP 502'); return { pulls: [], total: 0, truncated: false }; } }, clock);
+  await analytics.report({ days: 7 });
+  fail = true;
+  assert.deepEqual(analytics.pullChanged([5], null, 'pull request closed'), [5]);
+  await nextTick();
+  await nextTick();
+  assert.equal(reads, 2);
+  assert.deepEqual(analytics.pullChanged([6], null, 'pull request closed'), [], 'inside the minute');
+  clock.now += 61_000;
+  assert.deepEqual(analytics.pullChanged([7], null, 'pull request closed'), [7]);
+});
+
+test('the start-up warm-up reads every repo after its delay, before anyone opens the page', async () => {
+  const reads = [];
+  const analytics = createAnalytics({
+    config: { projects: [{ name: 'app', repo: REPO, default: true }, { name: 'tools', repo: 'o/tools' }] }, sessions: () => [], state: () => ({ usageKept: [] }),
+    githubFor: () => ({ recentPulls: async ({ repo }) => { reads.push(repo); return { pulls: [], total: 0, truncated: false }; } }),
+  });
+  let fire = null;
+  const timer = { unrefed: false, unref() { this.unrefed = true; } };
+  warmAtStart(analytics, { delayMs: 10_000, setTimer: (fn, ms) => { fire = fn; assert.equal(ms, 10_000); return timer; } });
+  assert.deepEqual(reads, [], 'nothing before the delay');
+  assert.equal(timer.unrefed, true, 'and it does not hold the process open');
+  fire();
+  await nextTick();
+  assert.deepEqual(reads.sort(), [REPO, 'o/tools'].sort());
+  reads.length = 0;
+  const first = await analytics.report({ days: 30 });
+  assert.deepEqual(reads, [], 'the first view uses those reads');
+  assert.equal(first.refreshing, false);
+});
+
+test('a failed refresh keeps the old read, says so, and is not tried on its own again for a minute; the first read still fails the page', async () => {
+  const clock = { now: NOW };
+  let reads = 0;
+  let fail = false;
+  const gh = { recentPulls: async () => { reads++; if (fail) throw new Error('HTTP 502'); return { pulls: [pull({ number: 9, url: url(9), createdAt: ago(1) })], total: 1, truncated: false }; } };
+  const analytics = cachedAnalytics(gh, clock);
+  fail = true;
+  assert.equal((await analytics.report({ days: 7 })).failed.length, 1, 'with no read the page names the repo');
+  const failedReads = reads;
+  assert.equal((await analytics.report({ days: 7 })).failed.length, 1);
+  assert.equal(reads, failedReads, 'a first read that failed is not repeated within the minute');
+  fail = false;
+  analytics.refresh({ repos: [REPO] });
+  assert.equal(reads, failedReads + 1, 'but the button reads it at once');
+  assert.equal((await analytics.report({ days: 7 })).failed.length, 0, 'and the page waits for that read, not the old failure');
+  clock.now += 61_000;
+  fail = false;
+  await analytics.report({ days: 7 });
+  clock.now += 2 * 60 * 60_000;
+  fail = true;
+  await analytics.report({ days: 7 });
+  await nextTick();
+  await nextTick();
+  const before = reads;
+  const kept = await analytics.report({ days: 30 });
+  assert.equal(kept.pulls.recent[0].number, 9);
+  assert.deepEqual([kept.failed, kept.refreshFailed], [[], true]);
+  assert.equal(reads, before, 'paced for a minute');
+  clock.now += 61_000;
+  await analytics.report({ days: 30 });
+  assert.equal(reads, before + 1);
+});
+
+test('a capped read flags only the windows it does not reach back past', async () => {
+  const clock = { now: NOW };
+  const analytics = cachedAnalytics({ recentPulls: async () => ({ pulls: [pull({ number: 9, url: url(9), createdAt: ago(14) })], total: 900, truncated: true }) }, clock);
+  assert.equal((await analytics.report({ days: 7 })).truncated, false);
+  assert.equal((await analytics.report({ days: 30 })).truncated, true);
 });
 
 test('/api/analytics is an admin\'s, and answers the window asked for with each person\'s name', async (t) => {
@@ -486,4 +670,35 @@ test('a Woodshed session\'s person who reviewed their own App-opened pull reques
   const pulls = [{ project: 'app', repo: REPO, pulls: [pull({ number: 1, url: url(1), author: 'woodshed-app', humanReviewers: ['ana', 'bo'] })] }];
   const { pulls: { recent } } = analyticsReport({ records, pulls, days: 30, now: NOW });
   assert.deepEqual(recent[0].humanReviewers, ['bo']);
+});
+
+test('POST /api/analytics/refresh is an admin\'s, and starts reads only for the repos the viewer may open', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createMembers } = await import('./members.mjs');
+  const store = { state: { members: {
+    mia: { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true },
+    sam: { addedBy: 'mia', addedAt: '2026-10-01T00:00:00.000Z', how: 'invited' },
+  } }, save() {} };
+  const members = createMembers({ store });
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: REPO, label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const loginOf = (cookie) => /woodshed_session=(\w+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (c) => (members.isMember(loginOf(c)) ? { login: loginOf(c) } : null), visitorFor: async () => null };
+  const asked = [];
+  const analytics = { report: async () => ({}), refresh: ({ repos }) => { asked.push(repos); return repos?.length ?? 0; } };
+  const projectAccess = { startable: async (login) => (login === 'mia' ? [{ name: 'app', repo: REPO }] : []) };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, analytics, projectAccess });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => server.close());
+  const origin = () => `http://127.0.0.1:${server.address().port}`;
+  const post = (login, headers = { origin: origin(), 'x-woodshed': '1' }) => fetch(`http://127.0.0.1:${server.address().port}/api/analytics/refresh`, {
+    method: 'POST', headers: { cookie: `woodshed_session=${login}`, 'content-type': 'application/json', ...headers }, body: '{}',
+  });
+  assert.equal((await post('sam')).status, 403, 'a member who is not an admin');
+  assert.equal((await post('mia', { origin: 'https://evil.example', 'x-woodshed': '1' })).status, 403, 'another site\'s page');
+  assert.deepEqual(asked, [], 'a refused call starts no read');
+  const res = await post('mia');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { started: 1 });
+  assert.deepEqual(asked, [[REPO]], 'only the repos the viewer may open');
 });

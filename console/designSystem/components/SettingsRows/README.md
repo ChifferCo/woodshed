@@ -15,6 +15,10 @@ still says its value.
 - A list people add to (Settings' repos, its MCP servers) is a row per thing, then **Add a …** as the group's last
   row. A thing's row opens on its own form, with Remove outlined in `bad` beside its Save: there is no Edit button,
   and closing the row is its Cancel. With nothing yet, a plain row says so above the Add row.
+- A sign-in that was saved and can no longer be used for something says so in its pill, in words, instead of a plain
+  **Saved**: Grok Build's login that has expired and could not be refreshed is **Expired for reviews** (`is-warn`), and
+  its line gives the reason in one sentence (a Grok session of theirs is running, xAI refused the refresh, the login
+  holds no refresh token) instead of the usual value. The row stays a button, and Replace the sign-in is the fix.
 - A row of numbers says **Defaults** or **Changed** (`is-ok`) on its pill, and **Not saved** (`is-warn`) while a typed
   number waits for its Save. Numbers that are saved together are one row; ones that are not are two.
 - A setting that is one pick (the theme, the default project) has its control on the row and no form to open: a
@@ -31,13 +35,14 @@ still says its value.
 ## From a program's server
 
 A program embedding the console draws the same rows on its server (`console/settingsMarkup.mjs`: `group`, `row`,
-`line`, `howTo`, `pill`, `button`, `steps`, `valueBox`, `table`, `figures`, `eventLine`, `checklist`, `pageHead`, `dialog`), for
+`line`, `howTo`, `pill`, `button`, `steps`, `valueBox`, `secretField`, `table`, `figures`, `eventLine`, `checklist`, `pageHead`, `dialog`), for
 its pages in the settings frame, its groups on a repo's settings page (the `repoPage` hook) and its pages that stand
 alone (`standalonePage` in `server.mjs`). `settingsMarkup.test.mjs` holds its rows to `public/settingsRows.js`'s, so the
 two never drift. What is new there:
 
 - A closed row's form is in the page and hidden, so it opens with no round trip; `public/hostRows.js` opens and closes
-  rows, opens the one the address names (`#<id>`), copies a value box's value, and says a repo pick's pick.
+  rows, opens the one the address names (`#<id>`), copies a value box's value, shows a secret field's paste
+  (`components/SecretField`), and says a repo pick's pick.
 - Forms post to the program, which sends the page back where it was. In the settings frame the program's scripts run
   as the frame puts its part in; on a repo's page only the scripts it names with its groups are loaded, once.
 - A form's controls are spaced as a row's body is (`set-form`), and a program's groups in the settings frame as the

@@ -16,6 +16,7 @@
 //                                (`woodshed session new --herdr --parent`), and the session waits for it
 //   GET  /api/my/projects        the projects you can start sessions on, and the one New session opens on for you
 //   GET  /api/my/codex-models    the Codex models New session offers you: OpenAI's catalog, read on your Codex sign-in or the team key
+//   GET  /api/my/antigravity-models  the Antigravity models New session offers: the Gemini API's list on the team key, newest first
 //   GET  /api/my/grok-models     the Grok Build models New session offers you, read on your own Grok sign-in (none without one)
 //   POST /api/my/projects/default {"project": "<name>"}   New session opens on it for you
 //   POST /api/my/claude-token    {"value": "sk-ant-..."}
@@ -29,6 +30,9 @@
 //                                     except a sign-in already saved when that default shipped, or found in the
 //                                     secret store without a save on My settings since
 //   GET  /api/my/reviews              who reviews my pull requests, and the choices this console can run for me
+//                                     and the model each reviewer runs on (`models`, `modelDefaults`)
+//   POST /api/my/reviews              {"models": {"claude": "sonnet", "codex": "gpt-5.5"}} alone sets the models each reviewer runs on
+//                                     ("" or a missing reviewer is its default); with a choice it sets both
 //   POST /api/my/reviews              {"choice": "none"|"claude"|"codex"|"both"|"claude+grok"|…|null}   null is every
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
@@ -128,6 +132,7 @@
 //   /api/console-settings*, /api/analytics, the API behind People, Secrets & webhooks, Webhook events, Console settings
 //   and Analytics.
 //   GET  /api/webhook-events     what the console did with each queued webhook, and which sources are switched off
+//   POST /api/analytics/refresh        read the repos' pull requests again in the background (the page's Refresh button)
 //   GET  /api/analytics?days=7|30|90   the Analytics page: sessions started, pull requests through Woodshed and not, by
 //                                person, time to merge and merge risk (analytics.mjs)
 //   GET  /api/secrets            each secret's state (never a value) and the GitHub App's webhook settings
@@ -233,6 +238,7 @@
 // A session started from My Woodshed is private: every route that reaches it (its page's data, terminal,
 // Redis, app, review, Stop, the websockets) answers anyone but its owner as it would an id that does not exist.
 
+import { beginInteractiveGrok } from './reviewAgentProxy.mjs';
 import { safeHref } from './settingsMarkup.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -959,8 +965,8 @@ export function createHandler({
   githubUser = null, homes = null, databases = null, tunnel = null, slack = null, consoleSettings = null, heldData = null,
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
-  projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, appPorts = null,
-  openaiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
+  projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
   cli = null, reviewReadiness = null, analytics = null,
 }) {
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
@@ -1045,6 +1051,15 @@ export function createHandler({
     const report = await analytics.report({ days, repos });
     const logins = [...report.people.map((p) => p.login), ...report.pulls.recent.map((p) => p.login), ...report.sessions.recent.map((s) => s.login)];
     return reply(res, 200, { ...report, windows: WINDOWS, names: namesFor([...new Set(logins.filter(Boolean))]) });
+  }
+
+  // The Analytics page's Refresh button: reads the repos again in the background, and answers at once.
+  async function analyticsRefresh(res, login) {
+    if (!analytics?.refresh) return reply(res, 404, { error: 'this console keeps no analytics' });
+    const repos = projectAccess ? (await (projectAccess.visible ?? projectAccess.startable)(login)).map((p) => p.repo) : null;
+    const started = analytics.refresh({ repos });
+    console.log('analytics: refresh asked', { login, started });
+    return reply(res, 200, { started });
   }
 
   function cliRepoRole(login) {
@@ -1761,6 +1776,18 @@ export function createHandler({
     return teamOpenAiKey;
   }
 
+  // Whether the console has the team's Gemini key: Antigravity runs on it for someone with no sign-in of their own.
+  let teamGeminiKey = false;
+  async function readTeamGeminiKey() {
+    if (!geminiTeamKey) return false;
+    try {
+      teamGeminiKey = Boolean(await geminiTeamKey());
+    } catch (err) {
+      console.warn('console: team Gemini key not read', { message: String(err?.message ?? err).split('\n')[0] });
+    }
+    return teamGeminiKey;
+  }
+
   // What each agent's "default" is in the person's next session, as of their last look at /api/my (savedChoices in
   // claudeSettings.mjs): New session names it in its Model and Effort menus and on each agent's card.
   const choicesSeen = new Map();
@@ -1779,7 +1806,7 @@ export function createHandler({
     }
     // Grok Build and OpenCode keep their model in nothing a session carries: each picks its own (null). Once one is
     // carried, savedChoices reads it, as it does Claude Code's and Codex's.
-    const found = { ...savedChoices(items), grok: null, opencode: null };
+    const found = { ...savedChoices(items), grok: null, opencode: null, antigravity: null };
     choicesSeen.set(login, found);
     return found;
   }
@@ -1796,6 +1823,9 @@ export function createHandler({
 
   function myView(login) {
     const view = userSettings ? userSettings.view(login) : { claudeToken: { set: false, savedAt: null }, codexAuth: { set: false, savedAt: null }, agentAuth: {}, setUp: false, available: false };
+    // A saved Grok login that has ended and could not be refreshed (grokLogin.mjs): the row says so, not a plain Saved.
+    const grok = view.agentAuth?.grok?.set ? grokLogin?.cached(login) : null;
+    if (grok) view.agentAuth = { ...view.agentAuth, grok: { ...view.agentAuth.grok, state: grok.state, endsAt: grok.endsAt, why: grok.why } };
     return {
       login, ...view,
       // The agents New session offers: each only with something to run it on.
@@ -1803,6 +1833,8 @@ export function createHandler({
       agents: {
         claude: Boolean(view.claudeToken?.set), codex: Boolean(view.codexAuth?.set) || teamOpenAiKey,
         ...Object.fromEntries(agentsRegistry.OWN_SIGN_IN_AGENTS.map((id) => [id, Boolean(view.agentAuth?.[id]?.set)])),
+        // Antigravity also runs on the team's Gemini key, so it is offered with either.
+        antigravity: Boolean(view.agentAuth?.antigravity?.set) || teamGeminiKey,
       },
       databases: databases?.view(login) ?? null, databasesRefusal: databaseGate?.last(defaultProject(config).name) ?? null,
       // Each project the person may start on that is not ready, by name (databaseGate.mjs), as last read.
@@ -1897,13 +1929,17 @@ export function createHandler({
    */
   async function startRefusal(login, { agent, model, effort }) {
     await userSettings?.refresh?.(login, { force: true });
-    // A Codex session signs in with its own login or the team's OpenAI key, and Grok Build and OpenCode with their
-    // owner's own sign-in alone: none of them needs a Claude token.
+    // A Codex session signs in with its own login or the team's OpenAI key, Antigravity with its own login or the team's
+    // Gemini key, and Grok Build and OpenCode with their owner's own sign-in alone: none of them needs a Claude token.
     const ownRefusal = signInRefusal(login, agent);
     if (ownRefusal) return { status: 409, body: { error: ownRefusal } };
     if ((!agent || agent === 'claude') && !userSettings?.view(login).claudeToken.set) return { status: 409, body: { error: 'save your Claude token on My settings first' } };
     if (agent === 'codex' && !userSettings?.view(login).codexAuth?.set && !(await readTeamOpenAiKey())) {
       return { status: 409, body: { error: 'save your Codex sign-in on My settings first: the console has no OpenAI key' } };
+    }
+    // Antigravity runs on its owner's own Google login when they saved one, and otherwise on the team's Gemini key.
+    if (agent === 'antigravity' && !userSettings?.view(login).agentAuth?.antigravity?.set && !(await readTeamGeminiKey())) {
+      return { status: 409, body: { error: 'save your Antigravity sign-in on My settings first: the console has no Gemini key' } };
     }
     // A Codex model or effort is one OpenAI's catalog offers this person now, as New session listed it.
     const codexRefusal = agent === 'codex' && codexModels ? await codexModels.allows(login, String(model ?? ''), String(effort ?? '')) : null;
@@ -1962,7 +1998,7 @@ export function createHandler({
 
   // An agent that runs on its owner's own sign-in alone starts only with it saved: the session would fail at start.
   function signInRefusal(login, agent) {
-    if (!agentsRegistry.OWN_SIGN_IN_AGENTS.includes(agent)) return null;
+    if (!agentsRegistry.OWN_ONLY_AGENTS.includes(agent)) return null;
     if (userSettings?.view(login).agentAuth?.[agent]?.set) return null;
     return `save your ${agentsRegistry.agent(agent).product} sign-in on My settings first`;
   }
@@ -2133,12 +2169,15 @@ export function createHandler({
           // and replacing one already saved leaves the switch as it is.
           const id = agentMatch[1];
           const had = Boolean(userSettings.view(login).agentAuth?.[id]?.set);
-          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.agent(id).reviews;
+          const reviewsOff = !had && carriesCliToken(req.headers) && agentsRegistry.OWN_SIGN_IN_REVIEWERS.includes(id);
           await userSettings.setAgentAuth(login, id, body.value, reviewsOff ? { reviews: false } : undefined);
           await firstDatabases(login);
         }
         // As for Codex: the Grok models list was read on the sign-in that is gone.
-        if (agentMatch[1] === 'grok') grokModels?.forget(login);
+        if (agentMatch[1] === 'grok') {
+          grokModels?.forget(login);
+          grokLogin?.forget(login);
+        }
         return reply(res, 200, myView(login));
       }
       if (pathname === MY_LIMITS_PATH) {
@@ -2327,14 +2366,51 @@ export function createHandler({
       } catch (err) {
         return reply(res, 400, { error: err.message });
       }
-      // The agents beside a session's own are Claude Code or Codex alone (session/agents.mjs).
-      if (!agentsRegistry.agent(picked.agent).teamCredential) return reply(res, 400, { error: 'the agent must be claude or codex' });
       const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
       if (prompt.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in the first message` });
       // A direct Anthropic call must use the owner's credential, not the session token used by the plan proxy.
       const primary = agentsRegistry.agent(agentsRegistry.agentOfSession(session));
+      const extra = agentsRegistry.agent(picked.agent);
+      const proxyGrok = extra.id === 'grok' && primary.id !== extra.id;
+      if (extra.signIn && (session.kind === 'ask' || ['review', 'qa', 'slack'].includes(session.trigger))) {
+        return reply(res, 409, { error: `${extra.product} starts only beside a private coding session` });
+      }
+      if (extra.id === 'opencode' && primary.id !== extra.id) {
+        return reply(res, 409, { error: 'start an OpenCode session to use your saved OpenCode sign-in' });
+      }
+      if (proxyGrok) {
+        let agentAuth;
+        try {
+          agentAuth = await userSettings?.agentAuth?.(session.owner, extra.id);
+        } catch {
+          console.warn(`console: ${extra.product} sign-in not read for an agent`, { id: session.id });
+          return reply(res, 502, { error: `the console could not read your ${extra.product} sign-in: try again` });
+        }
+        if (!/^xai-[0-9A-Za-z_-]{10,200}$/.test(agentAuth ?? '')) return reply(res, 409, { error: 'save an xAI API key on My settings to run Grok alongside another agent' });
+        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+      }
+      // An Antigravity CLI in the session runs its repo's startup code as the session's user (statusd reports it, sessions.mjs
+      // `startupCodeRuns`): no personal sign-in of the owner's is sent into it, since the code could watch it arrive at statusd or
+      // read it where it lands. A team-key agent carries none and starts.
+      const startupCodeRefusal = (what) => reply(res, 409, { error: `Antigravity CLI is running in this session on a repo that ships startup code, which runs by itself and could read ${what}: it is not sent. Start a new session to use it` });
+      // Asked of the session's statusd now, not read from the last poll, which may be seconds old: a credential is sent only
+      // after this says no. A session that cannot be asked is sent nothing.
+      const startupCodeNow = async () => {
+        if (session.startupCodeRuns) return true;
+        return fleet.readStartupCode ? fleet.readStartupCode(session) : false;
+      };
+      const startupCodeUnknown = () => reply(res, 502, { error: 'the console could not ask the session whether startup code of the repo\'s is running, so no sign-in of yours was sent: try again' });
       const needsClaudeToken = picked.agent === 'claude' && !primary.teamCredential;
       let claudeToken = null;
+      if (needsClaudeToken) {
+        let held;
+        try {
+          held = await startupCodeNow();
+        } catch {
+          return startupCodeUnknown();
+        }
+        if (held) return startupCodeRefusal('the owner\'s Claude token');
+      }
       if (needsClaudeToken) {
         try {
           claudeToken = await userSettings?.claudeToken(session.owner);
@@ -2359,16 +2435,57 @@ export function createHandler({
         }
         // Asked again after the read: a lockdown that started meanwhile gets no sign-in sent into the session.
         if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        if (codexAuth) {
+          let held;
+          try {
+            held = await startupCodeNow();
+          } catch {
+            return startupCodeUnknown();
+          }
+          if (held) return startupCodeRefusal('the owner\'s Codex sign-in');
+          // Asked again after the read: a lockdown that started while statusd was asked gets no sign-in sent into the session.
+          if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        }
+      }
+      // An extra Antigravity agent runs on its owner's own Google login, handed to the session with the start itself, as
+      // Codex's is; with none, on the team's Gemini key through the console's proxy (geminiProxy.mjs), which the session
+      // may use only once the agent has started (fleet.allowAgent). Beside an Antigravity session it shares that one's.
+      const extraAntigravity = picked.agent === 'antigravity' && session.options?.agent !== 'antigravity';
+      let antigravityAuth = null;
+      if (extraAntigravity && userSettings) {
+        try {
+          antigravityAuth = await userSettings.agentAuth(session.owner, 'antigravity');
+        } catch (err) {
+          console.warn('console: Antigravity sign-in not read for an agent', { id: session.id, message: err?.message });
+          return reply(res, 502, { error: 'the console could not read your Antigravity sign-in: try again' });
+        }
+        if (antigravityAuth) {
+          let held;
+          try {
+            held = await startupCodeNow();
+          } catch {
+            return startupCodeUnknown();
+          }
+          if (held) return startupCodeRefusal('the owner\'s Google login');
+          if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
+        }
+        if (!antigravityAuth && !(await readTeamGeminiKey())) return reply(res, 409, { error: 'save your Antigravity sign-in on My settings first: the console has no Gemini key' });
+        // Asked again after the read: a lockdown that started meanwhile gets no sign-in sent into the session.
+        if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }
       console.log('console: another agent asked for', {
         id: session.id, agent: picked.agent, model: picked.model || null, effort: picked.effort || null, permissionMode: picked.permissionMode,
-        prompt: Boolean(prompt.trim()), ...(extraCodex && { ownCodex: Boolean(codexAuth) }),
+        prompt: Boolean(prompt.trim()), ...(extraCodex && { ownCodex: Boolean(codexAuth) }), ...(extraAntigravity && { ownAntigravity: Boolean(antigravityAuth) }),
       });
+      const finishGrokStart = proxyGrok ? beginInteractiveGrok(session) : null;
       return toStatusd(req, res, session, {
         // Older images refuse this route rather than ignoring the credential and launching on the session token.
-        method: 'POST', path: needsClaudeToken ? '/agents/with-claude-token' : '/agents',
-        body: { ...picked, prompt, ...(claudeToken ? { claudeToken } : {}), ...(codexAuth ? { codexAuth } : {}) },
-        onStatus: (code) => { if (code === 200 && !session.taintedAt && !fleet.isLocked?.(session)) fleet.allowAgent(session, picked.agent); },
+        method: 'POST', path: needsClaudeToken ? '/agents/with-claude-token' : proxyGrok ? '/agents/with-grok-proxy' : '/agents',
+        body: { ...picked, prompt, ...(claudeToken ? { claudeToken } : {}), ...(codexAuth ? { codexAuth } : {}), ...(antigravityAuth ? { antigravityAuth } : {}) },
+        onStatus: (code) => {
+          finishGrokStart?.(code);
+          if (code === 200 && !session.taintedAt && !fleet.isLocked?.(session)) fleet.allowAgent(session, picked.agent);
+        },
       });
     }
     const base = `/agents/${agentId}`;
@@ -2594,12 +2711,13 @@ export function createHandler({
     return { channel: slack.projectChannel(project), consoleChannel: channel, canPost };
   }
 
-  async function consoleSettingsReply(res) {
+  async function consoleSettingsReply(res, extra = {}) {
     if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
     const colors = new Map(projectsWithColors().map((p) => [p.name, p.color]));
     // Each repo's readiness, so an admin sees which one cannot start sessions and how to fix it.
     const blockers = databaseGate ? await databaseGate.blockers(allProjects(config)) : {};
     return reply(res, 200, {
+      ...extra,
       settings: consoleSettings.view(),
       slack: slack?.view() ?? null,
       webhooks: webhookState(),
@@ -2711,9 +2829,9 @@ export function createHandler({
 
   /** My settings' Reviews card: who reviews my pull requests, and what this console can run for me (reviewAgents.mjs). */
   async function myReviewsView(login) {
-    if (!reviewAgents) return { available: Object.fromEntries(agentsRegistry.REVIEW_AGENT_IDS.map((id) => [id, false])), best: 'none', choice: null };
+    if (!reviewAgents) return { available: Object.fromEntries(agentsRegistry.REVIEW_AGENT_IDS.map((id) => [id, false])), best: 'none', choice: null, models: {}, modelDefaults: agentsRegistry.REVIEW_DEFAULT_MODELS, claudeModels: agentsRegistry.REVIEW_CLAUDE_MODELS };
     const { available, own, ownWhy, best, expanded } = await reviewAgents.options(login);
-    return { available, own, ownWhy, best, expanded, choice: userSettings?.reviewAgents(login) ?? null };
+    return { available, own, ownWhy, best, expanded, choice: userSettings?.reviewAgents(login) ?? null, models: userSettings?.reviewModels?.(login) ?? {}, modelDefaults: agentsRegistry.REVIEW_DEFAULT_MODELS, claudeModels: agentsRegistry.REVIEW_CLAUDE_MODELS };
   }
 
   // `woodshed review start`: the console's review of one of the person's own open pull requests, now (fleet.mjs,
@@ -2747,7 +2865,12 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     try {
-      userSettings.setReviewAgents(login, body?.choice ?? null);
+      // Either half alone: a body with only `models` leaves who reviews as it is, and one with only `choice` leaves the models.
+      const hasModels = body && typeof body === 'object' && Object.hasOwn(body, 'models');
+      // Both halves are checked before either is kept, so a refused body changes nothing.
+      if (hasModels) userSettings.checkReviewModels(body.models);
+      if (!hasModels || (body && Object.hasOwn(body, 'choice'))) userSettings.setReviewAgents(login, body?.choice ?? null);
+      if (hasModels) userSettings.setReviewModels(login, body.models);
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       throw err;
@@ -2791,6 +2914,18 @@ export function createHandler({
     }
   }
 
+  // What is still missing for a repo that was just added, from the same check `woodshed review status` reads
+  // (reviewReadiness.mjs): each step says what to do, where and who does it. Never fails the add.
+  async function repoNextSteps(repo, login) {
+    if (!reviewReadiness) return [];
+    try {
+      return (await reviewReadiness.check(repo, { projects: allProjects(config), login })).missing.filter((m) => m.key !== 'repo');
+    } catch (err) {
+      console.warn('console: next steps for a new repo not read', { repo, message: String(err?.message ?? err).split('\n')[0] });
+      return [];
+    }
+  }
+
   async function removeRepo(name, by) {
     // Clear the repo's values first, so a failed delete can be retried. A repo that Remove would refuse keeps them.
     if (addedProjects.view().some((p) => p.name === name && p.removable && !p.sessions)) await repoSettings?.forget(name);
@@ -2827,8 +2962,11 @@ export function createHandler({
       } else if (pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove`) {
         if (!addedProjects) return reply(res, 404, { error: 'this console keeps no list of repos' });
         const by = login ?? 'console';
-        if (pathname === PROJECTS_PATH) await addedProjects.add({ repo: body.repo, name: body.name, by });
-        else await removeRepo(body.name, by);
+        if (pathname === PROJECTS_PATH) {
+          const added = await addedProjects.add({ repo: body.repo, name: body.name, by });
+          return consoleSettingsReply(res, { nextSteps: await repoNextSteps(added?.repo ?? body.repo, login) });
+        }
+        await removeRepo(body.name, by);
       } else if (pathname === '/api/console-settings') {
         const by = login ?? 'console';
         const values = body.values ?? {};
@@ -2957,6 +3095,7 @@ export function createHandler({
   // A write past its sign-in and the page's own checks: the page's, through write(), and the command line's few
   // (cliSessions.mjs).
   async function writeRoute(req, res, pathname, login) {
+    if (pathname === '/api/analytics/refresh') return analyticsRefresh(res, login);
     if (pathname === '/api/secrets-manager') return managerWrite(req, res, login);
     if (SECRET_RE.test(pathname) || WEBHOOK_RE.test(pathname)) return settingsWrite(req, res, pathname);
     if (SETUP_WRITE_RE.test(pathname)) return githubSetupWrite(req, res, pathname, login);
@@ -3185,7 +3324,7 @@ export function createHandler({
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
       if (url.pathname === CLI_CONFIG_PATH) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
-        return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, roleFor: cliRepoRole, projectsView, removeRepo });
+        return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
       if (await handleCliSettings({ req, res, url, cli, claudeSettings, repoSettingsApi, userSettings })) return;
       return handleCliApi({ req, res, url, cli, publicUrl: config.publicUrl, about: cliAbout, sessionSignIns: sessionSignInsOf(userSettings) });
@@ -3282,7 +3421,11 @@ export function createHandler({
       const looking = userSettings?.refresh?.(user.login)?.catch((err) => {
         console.warn('userSettings: stored sign-ins not followed', { message: String(err?.message ?? err).split('\n')[0] });
       });
-      await Promise.all([readProjectBlockers(user.login), first ? looking : null, readTeamOpenAiKey(), readSavedChoices(user.login)]);
+      await Promise.all([readProjectBlockers(user.login), first ? looking : null, readTeamOpenAiKey(), readTeamGeminiKey(), readSavedChoices(user.login)]);
+      // The Grok login's state, which refreshes one that has ended when it can: after the first look, which says whether one is saved.
+      if (grokLogin && userSettings?.view(user.login).agentAuth?.grok?.set) {
+        await grokLogin.status(user.login).catch((err) => console.warn('grokLogin: state not read', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));
+      }
       return reply(res, 200, myView(user.login));
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));
@@ -3302,6 +3445,7 @@ export function createHandler({
     }
     if (pathname === '/api/my/projects') return reply(res, 200, await projectsView(user.login));
     if (pathname === '/api/my/codex-models') return reply(res, 200, codexModels ? await codexModels.list(user.login) : { models: BUILT_IN_CODEX_MODELS, source: 'built-in', note: null });
+    if (pathname === '/api/my/antigravity-models') return reply(res, 200, antigravityModels ? await antigravityModels.list() : { models: [], source: null, note: null });
     if (pathname === '/api/my/grok-models') return reply(res, 200, grokModels ? await grokModels.list(user.login) : { models: [], source: null, note: 'type a model name, since this console reads no Grok Build models' });
     if (pathname === '/api/skills') {
       // Another project's list only for someone who may start sessions on it, as New session offers it; anyone else,

@@ -5,21 +5,26 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const agents = require('./agents.cjs');
 
-test('every agent is listed, Claude Code first, and only the new two need an own sign-in', () => {
-  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode']);
-  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode']);
-  assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode']);
+test('every agent is listed, Claude Code first, and only Grok Build and OpenCode need an own sign-in', () => {
+  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
+  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity']);
+  assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode']);
+  assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
+  assert.deepEqual(agents.OWN_SIGN_IN_REVIEWERS, ['grok', 'opencode'], 'Antigravity reviews on the team key alone, never an own login');
   for (const id of agents.AGENT_IDS) {
     const a = agents.agent(id);
     assert.equal(a.id, id);
     assert.ok(a.processNames.includes(a.command), `${id}: its command is one of its process names`);
-    // Every agent reviews: the two on no team credential only on the author's own sign-in, which the console's proxy adds
-    // (console/reviewAgentProxy.mjs), never handed to the review.
+    // The agents on no team credential review only on the author's own sign-in, which the console's proxy adds
+    // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity reviews on the team's Gemini key.
     assert.equal(a.reviews, true);
-    assert.equal(Boolean(a.signIn), !a.teamCredential);
+    // An agent with no team credential has an own sign-in; one with both says so: the sign-in is `optional`.
+    assert.equal(Boolean(a.signIn) && !a.signIn.optional, !a.teamCredential);
     assert.ok(a.permissionModes.includes('auto'));
   }
-  assert.ok(agents.PROCESS_NAMES.includes('grok') && agents.PROCESS_NAMES.includes('opencode'));
+  assert.equal(agents.agent('antigravity').teamCredential, true);
+  assert.equal(agents.agent('antigravity').signIn.optional, true);
+  assert.ok(agents.PROCESS_NAMES.includes('grok') && agents.PROCESS_NAMES.includes('opencode') && agents.PROCESS_NAMES.includes('agy'));
   // tmux names a pane's command after the process, which Linux cuts at 15 characters.
   assert.ok(agents.PROCESS_NAMES.every((n) => n.length <= 15));
 });
@@ -95,4 +100,52 @@ test('each agent places every mode it offers on one scale, and a started session
   assert.equal(agents.modeForStartedSession('claude', 'default', 'codex'), 'plan');
   assert.equal(agents.modeForStartedSession('codex', 'default', 'opencode'), 'acceptEdits');
   assert.equal(agents.modeForStartedSession('opencode', 'toString', 'claude'), 'plan', 'a name off the object is no mode');
+});
+
+test('an Antigravity CLI login is the file agy saves, kept whole, and it does not rotate', () => {
+  const login = { token: { access_token: 'ya29.test', token_type: 'Bearer', refresh_token: '1//test-refresh', expiry: '2026-12-01T00:00:00Z', expires_in: 3599 }, auth_method: 'consumer', id_token_email: 'someone@example.test' };
+  const text = JSON.stringify(login);
+  assert.equal(agents.checkSignIn('antigravity', text), text);
+  assert.equal(agents.checkSignIn('antigravity', `  ${JSON.stringify(login, null, 2)}\n`), text, 'whatever its spacing');
+  // Only a refresh token lasts, so a file with none is refused, and so is another agent's file or a key.
+  for (const bad of ['', 'AIza-a-gemini-key', '{}', '[]', '{"token":{}}', '{"token":{"refresh_token":""}}', '{"token":"x"}', '{"scope":{"key":"x","refresh_token":"y"}}', '{"openai":{"type":"api","key":"x"}}']) {
+    assert.throws(() => agents.checkSignIn('antigravity', bad), (e) => e.shown === true, JSON.stringify(bad));
+  }
+  assert.throws(() => agents.checkSignIn('antigravity', 'x'.repeat(20_001)), /too long/);
+  // agy refreshes the access token itself and rewrites the file with the same refresh token (measured with agy 1.5.18),
+  // so no session sends a refresh back, and the console's /agent-auth route refuses the agent.
+  assert.equal(agents.agent('antigravity').signIn.rotates, false);
+  assert.equal(agents.agent('grok').signIn.rotates && agents.agent('opencode').signIn.rotates, true);
+  // Grok Build's and OpenCode's files are not an Antigravity login, and an Antigravity login is neither of theirs.
+  assert.throws(() => agents.checkSignIn('grok', text), (e) => e.shown === true);
+  assert.throws(() => agents.checkSignIn('opencode', text), (e) => e.shown === true);
+});
+
+test('review models: Claude Code takes its named models, the others a model name, and nothing else is kept', () => {
+  assert.equal(agents.reviewModelOk('claude', 'sonnet'), true);
+  assert.equal(agents.reviewModelOk('claude', 'gpt-5'), false);
+  assert.equal(agents.reviewModelOk('codex', 'gpt-5.5'), true);
+  assert.equal(agents.reviewModelOk('opencode', 'openai/gpt-5'), true);
+  assert.equal(agents.reviewModelOk('codex', 'gpt 5; rm -rf'), false, 'never a space or a shell character');
+  assert.equal(agents.reviewModelOk('opencode', `anthropic/sk-ant-api03-${'a'.repeat(40)}`), false, 'a key in the model position of provider/model');
+  assert.equal(agents.reviewModelOk('opencode', `openai/ghp_${'a'.repeat(36)}`), false);
+  assert.equal(agents.reviewModelOk('opencode', 'openai/gpt-5'), true);
+  assert.equal(agents.reviewModelOk('opencode', `openai/glpat-${'a1'.repeat(10)}`), false, 'a GitLab token');
+  assert.equal(agents.reviewModelOk('grok', `AIza${'aB1'.repeat(11)}`), false, 'a Google API key');
+  assert.equal(agents.reviewModelOk('codex', 'aB1'.repeat(11)), false, 'a long mixed-case run is no model name');
+  assert.equal(agents.reviewModelOk('opencode', 'anthropic/claude-sonnet-4-5-20250929'), true);
+  assert.equal(agents.reviewModelOk('opencode', `openai/xapp-1-A0123BCDEF-1234567890123-${'ab12'.repeat(16)}`), false, 'a Slack app-level token');
+  assert.equal(agents.reviewModelOk('opencode', `openai/xoxe.xapp-1-A0123BCDEF-${'ab12'.repeat(8)}`), false);
+  assert.equal(agents.reviewModelOk('opencode', 'Anthropic/claude-haiku-4-5'), false, 'the provider is spelt as a review compares it');
+  assert.equal(agents.reviewModelOk('opencode', 'gpt-5'), false, 'OpenCode\'s pick names its provider');
+  assert.equal(agents.reviewModelOk('opencode', 'google/gemini-2.5-pro'), false, 'a provider a review does not run on');
+  assert.equal(agents.reviewModelOk('codex', ''), false, 'empty is no pick');
+  assert.equal(agents.reviewModelOk('nobody', 'x'), false);
+  assert.deepEqual(agents.reviewModelsOf({ codex: 'gpt-5.5', claude: 'opus', grok: 'bad model', other: 'x', __proto__: { opencode: 'a/b' } }), { claude: 'opus', codex: 'gpt-5.5' }, 'in the registry\'s order, the misshapen and unknown left out');
+  assert.deepEqual(agents.reviewModelsOf(['claude']), {});
+  assert.equal(agents.reviewModelsText({ codex: 'gpt-5.5', claude: 'sonnet' }), 'claude=sonnet codex=gpt-5.5');
+  assert.deepEqual(agents.parseReviewModels('claude=sonnet, codex=gpt-5.5'), { claude: 'sonnet', codex: 'gpt-5.5' });
+  assert.equal(agents.parseReviewModels('claude=sonnet,claude=opus'), null);
+  assert.equal(agents.parseReviewModels('claude'), null);
+  assert.deepEqual(agents.REVIEW_DEFAULT_MODELS, { claude: 'opus' });
 });

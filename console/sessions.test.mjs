@@ -159,6 +159,17 @@ test('stopReason stops a session past its lifetime, and a start that hangs', () 
   assert.equal(stopReason(session({ status: 'stopped', startedAt: '2026-10-21T01:00:00.000Z' }), now, LIMITS), null);
 });
 
+test('statusUpdate keeps startup code of the repo\'s running once statusd said so, for the run', () => {
+  const nowIso = '2026-10-21T12:00:00.000Z';
+  const base = session({ status: 'running' });
+  assert.equal(statusUpdate(base, { state: 'done' }, nowIso).startupCodeRuns, null, 'not said, not known');
+  const said = statusUpdate(base, { state: 'done', startupCodeRuns: true }, nowIso);
+  assert.equal(said.startupCodeRuns, true);
+  // A later read that leaves it out, as a statusd that was started again might, does not clear it.
+  assert.equal(statusUpdate({ ...base, ...said }, { state: 'done' }, nowIso).startupCodeRuns, true);
+  assert.equal(statusUpdate({ ...base, ...said }, { state: 'done', startupCodeRuns: false }, nowIso).startupCodeRuns, true);
+});
+
 test('statusUpdate marks a starting session running and only working counts as activity', () => {
   const nowIso = '2026-10-21T12:00:00.000Z';
   const starting = statusUpdate(session({ status: 'starting' }), { state: 'done', branch: 'b', head: 'abc' }, nowIso);
@@ -529,6 +540,12 @@ test('the agents beside a session\'s own are read from statusd field by field, a
     { id: 'agent-4', agent: 'claude', model: null, effort: null, permissionMode: null, startedAt: null, state: null,
       heldIds: [], deliveredIds: [], refusedIds: [], leftInBox: null },
   ]);
+  const models = agentsFrom([
+    { id: 'agent-2', agent: 'opencode', model: 'openai/gpt-5' },
+    { id: 'agent-3', agent: 'grok', model: 'grok:build' },
+    { id: 'agent-4', agent: 'opencode', model: 'openai/$(whoami)' },
+  ]);
+  assert.deepEqual(models.map((a) => a.model), ['openai/gpt-5', 'grok:build', null]);
   assert.equal(agentsFrom(Array.from({ length: 9 }, (_, i) => ({ id: `agent-${(i % 8) + 2}`, agent: 'claude' }))).length, 3);
 });
 
@@ -539,4 +556,11 @@ test('codex runs in a Codex session, and in a private one whose owner started a 
   assert.equal(runsCodex({ owner: null, extraAgents: ['codex'] }), false, 'a shared session starts no other agent');
   assert.equal(runsCodex({ owner: 'octocat', extraAgents: ['codex'], taintedAt: '2026-11-23T10:00:00Z' }), false, 'nor one that has seen production data');
   assert.equal(runsCodex({}), false);
+});
+
+test('a review runs Antigravity CLI on the team key only when it was chosen for the review', async () => {
+  const { runsAntigravity } = await import('./sessions.mjs');
+  assert.equal(runsAntigravity({ review: { agents: ['claude', 'antigravity'] } }), true);
+  assert.equal(runsAntigravity({ review: { agents: ['claude', 'codex'] } }), false);
+  assert.equal(runsAntigravity({ options: { agent: 'antigravity' }, review: { agents: ['claude'] } }), false);
 });

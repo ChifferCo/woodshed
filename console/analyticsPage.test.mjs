@@ -15,7 +15,8 @@ const DAY = 86_400_000;
 
 function element(tag) {
   return {
-    tag, attrs: {}, listeners: {}, children: [], className: '', value: '',
+    tag, attrs: {}, listeners: {}, children: [], className: '', value: '', style: {}, hidden: false,
+    classList: { toggle() {}, add() {}, remove() {} },
     setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(k, fn) { this.listeners[k] = fn; },
     append(c) { this.children.push(c); },
@@ -46,7 +47,7 @@ function report() {
   return { ...analyticsReport({ records, pulls, members: ['ana', 'bo'], days: 30, now: NOW }), windows: [7, 30, 90], projects: ['api', 'web'], failed: [], truncated: false };
 }
 
-async function loadPage(data) {
+async function loadPage(data, { getJson = async () => data, postJson, timers = { setTimeout, clearTimeout } } = {}) {
   const app = element('div');
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
@@ -63,10 +64,10 @@ async function loadPage(data) {
   const W = {
     h, scopePill: () => element('span'), person: (l) => `@${l}`, personText: (l) => `@${l}`,
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), ended: false }),
-    getJson: async () => data,
+    getJson, ...(postJson ? { postJson } : {}),
   };
   const window = { Woodshed: W, location, history: { replaceState: (_a, _b, url) => { location.search = url.includes('?') ? url.slice(url.indexOf('?')) : ''; } } };
-  const context = vm.createContext({ window, document: { createElementNS: (_ns, tag) => element(tag) }, URLSearchParams });
+  const context = vm.createContext({ window, document: { createElementNS: (_ns, tag) => element(tag) }, URLSearchParams, ...timers });
   for (const f of ['settingsRows.js', 'analyticsDays.js', 'analytics.js']) vm.runInContext(read(f), context);
   for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
   const buttons = () => walk(app).filter((e) => e.tag === 'button');
@@ -112,9 +113,36 @@ test('a repo picked in the by-repo table keeps only its pull requests in the lis
   web.listeners.click();
   assert.match(page.location.search, /repo=o%2Fweb/);
   page.click('Show all 60');
-  const listed = page.rows('pulls');
+  // Every session ran on o/api, so with o/web picked there is no sessions table and the pull requests' is the last.
+  const tables = page.walk().filter((e) => e.tag === 'table');
+  assert.equal(tables.length, 3, 'repos, people, pull requests');
+  const listed = tables.at(-1).children.find((c) => c.tag === 'tbody').children;
   assert.equal(listed.length, 60);
   assert.ok(listed.every((r) => textOf(r.children[1]).includes('o/web')));
+});
+
+test('the Repo menu narrows sessions, figures and people to one repo, and All repos puts them back', async () => {
+  const page = await loadPage(report());
+  const menu = () => page.walk().find((e) => e.tag === 'select' && e.attrs['aria-label'] === 'Repo');
+  assert.ok(menu(), 'offered with more than one repo');
+  assert.deepEqual(menu().children.map(textOf), ['All repos', 'o/api', 'o/web']);
+  menu().listeners.change({ target: { value: 'o/api' } });
+  assert.match(page.location.search, /repo=o%2Fapi/);
+  assert.equal(page.rows('sessions').length, 25, 'o/api has all 70 sessions');
+  assert.ok(page.walk().some((e) => textOf(e) === 'Sessions started · 70'));
+  menu().listeners.change({ target: { value: 'o/web' } });
+  assert.equal(page.walk().filter((e) => e.tag === 'table').length, 3, 'no sessions on o/web');
+  menu().listeners.change({ target: { value: '' } });
+  assert.equal(page.location.search.includes('repo='), false);
+  assert.equal(page.walk().filter((e) => e.tag === 'table').length, 4);
+});
+
+test('a repo in the link that the report does not list filters nothing', async () => {
+  const data = { ...report(), repos: ['o/api', 'o/web'] };
+  const page = await loadPage(data);
+  page.location.search = '?days=30&repo=o%2Fgone';
+  page.click('30 days');
+  assert.equal(page.walk().filter((e) => e.tag === 'table').length, 4, 'every table, as with All repos');
 });
 
 test('Human reviewed keeps those a person reviewed, No human review keeps those with none read, and those whose reviews were not all read are in neither', async () => {
@@ -130,4 +158,118 @@ test('Human reviewed keeps those a person reviewed, No human review keeps those 
   assert.equal(none.length, 64);
   assert.ok(none.every((r) => textOf(r).includes('No human') && !textOf(r).includes('Not known')));
   assert.equal(page.walk().filter((e) => e.tag === 'span' && textOf(e) === 'Not known').length, 0);
+});
+
+test('Refresh posts to the console, shows Refreshing… while the read runs, and returns with the new time', async () => {
+  const before = { ...report(), asOf: '2026-11-01T00:00:00.000Z', refreshing: false, refreshFailed: false };
+  const after = { ...before, asOf: '2026-11-02T00:00:00.000Z' };
+  const answers = [{ ...before, refreshing: true }, after];
+  const posts = [];
+  let gets = 0;
+  const queue = [];
+  const page = await loadPage(before, {
+    getJson: async () => { gets += 1; return gets === 1 ? before : answers.shift(); },
+    postJson: async (url, body) => { posts.push([url, body]); return { started: 1 }; },
+    timers: { setTimeout: (fn) => { queue.push(fn); return queue.length; }, clearTimeout() {} },
+  });
+  const label = () => page.buttons().map((b) => textOf(b).trim()).filter((t) => /^Refresh/.test(t));
+  const asOf = () => textOf(page.walk().find((e) => /analytics-asof/.test(e.className))).replace(/\s*Refresh.*$/, '');
+  const first = asOf();
+  assert.deepEqual(label(), ['Refresh']);
+  page.click('Refresh');
+  assert.equal(JSON.stringify(posts), '[["/api/analytics/refresh",{}]]', 'the click posts to the console');
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(label(), ['Refreshing…'], 'disabled while the console reads');
+  assert.equal(page.buttons().find((b) => /^Refreshing/.test(textOf(b))).attrs.disabled, '');
+  assert.equal(queue.length, 1, 'the page asks again later');
+  queue.shift()();
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(label(), ['Refresh'], 'enabled again');
+  assert.ok(first.startsWith('Pull requests as of') && asOf() !== first, 'with the page showing the data as of the new read');
+  assert.equal(queue.length, 0, 'and it stops asking');
+});
+
+test('the Sessions group draws the agents as a bar with a tag and count for each, and the people table a bar before each count', async () => {
+  const data = report();
+  data.sessions.agents = { claude: 50, codex: 20 };
+  data.sessions.work = 70;
+  const page = await loadPage(data);
+  const bar = page.walk().find((e) => String(e.attrs['aria-label'] ?? '').startsWith('Sessions by agent'));
+  assert.ok(bar, 'an agent bar');
+  assert.equal(bar.attrs['aria-label'], 'Sessions by agent: Claude 50, Codex 20');
+  assert.equal(bar.children.length, 2, 'a segment for each agent');
+  const tags = page.walk().filter((e) => /agent-tag/.test(e.className) && /\d$/.test(textOf(e))).map((e) => textOf(e));
+  assert.deepEqual(tags, ['Claude 50', 'Codex 20']);
+  assert.ok(page.walk().some((e) => e.className === 'cell-bar-fill'), 'a bar in the people table');
+});
+
+test('every chart is the one component: a y axis of ticks, gridlines, more than two day labels, and a tooltip with the day, each series and the total', async () => {
+  const data = report();
+  data.sessions.agents = { claude: 50, codex: 20 };
+  data.sessions.work = 70;
+  data.sessions.recent.forEach((r, i) => { if (i % 2) r.agent = 'codex'; });
+  data.pulls.recent.forEach((p, i) => { p.via = i % 2 ? 'woodshed' : 'other'; });
+  const page = await loadPage(data);
+  const charts = page.walk().filter((e) => e.className === 'trend');
+  assert.equal(charts.length, 3, 'sessions, pull requests opened, pull requests merged');
+  for (const chart of charts) {
+    const all = walk(chart);
+    const ticks = all.find((e) => e.className === 'trend-y mono').children.map(textOf);
+    assert.ok(ticks.length >= 2 && ticks[0] === '0', `ticks from 0: ${ticks}`);
+    assert.equal(all.find((e) => e.className === 'trend-grid').children.length, ticks.length, 'a gridline for each tick');
+    const labels = all.find((e) => e.className === 'trend-x mono').children.map(textOf);
+    assert.ok(labels.length >= 3 && labels.at(-1) === 'today', `labelled days: ${labels}`);
+    assert.ok(!all.some((e) => /trend-max/.test(e.className)), 'no max in the corner');
+  }
+  // Sessions: stacked by agent with the Agents bar's classes, and a legend of them.
+  const [sessions, opened] = charts;
+  const segs = walk(sessions).filter((e) => /trend-seg/.test(e.className)).map((e) => e.className);
+  assert.ok(segs.some((c) => /is-agent-claude/.test(c)) && segs.some((c) => /is-agent-codex/.test(c)), 'a segment for each agent');
+  assert.ok(!segs.some((c) => /is-violet/.test(c)), 'no colour that is one agent\'s for the total');
+  assert.deepEqual(walk(sessions).find((e) => e.className === 'trend-legend').children.map(textOf), ['Claude', 'Codex']);
+  // Hovering a column shows its day, each series and the total.
+  const col = walk(sessions).find((e) => e.className === 'trend-col' && /Claude/.test(e.attrs['aria-label']) && !/0 Claude/.test(e.attrs['aria-label']));
+  col.listeners.mouseenter();
+  const tip = walk(sessions).find((e) => e.className === 'trend-tip');
+  assert.equal(tip.hidden, false);
+  assert.match(textOf(tip), /^(From|Day of) \w+ \d+\d* .*Claude.*in all$|From .*Claude/);
+  col.listeners.mouseleave();
+  assert.equal(tip.hidden, true);
+  const popped = walk(opened).find((e) => e.className === 'trend-col' && /[1-9]\d* through Woodshed, [1-9]\d* without/.test(e.attrs['aria-label']));
+  popped.listeners.focus();
+  const openedTip = walk(opened).find((e) => e.className === 'trend-tip');
+  assert.match(textOf(openedTip), /Day of .*through Woodshed.*without.*in all/);
+  // Focus one column, hover another and leave it: the focused column's tooltip comes back.
+  const [other] = walk(opened).filter((e) => e.className === 'trend-col' && e !== popped);
+  const focusedText = textOf(openedTip);
+  other.listeners.mouseenter();
+  other.listeners.mouseleave();
+  assert.equal(openedTip.hidden, false);
+  assert.equal(textOf(openedTip), focusedText);
+  popped.listeners.blur();
+  assert.equal(openedTip.hidden, true);
+  // A series at 0 that day is still a row, so the tooltip agrees with the column's label.
+  const zero = walk(opened).find((e) => e.className === 'trend-col' && /\b0 through Woodshed/.test(e.attrs['aria-label']));
+  if (zero) { zero.listeners.mouseenter(); assert.match(textOf(openedTip), /0 through Woodshed/); }
+});
+
+test('the people table gives the whole merge risk, a dash for nothing reviewed, and says what each slashed pair is', async () => {
+  const data = report();
+  data.people = [
+    { login: 'ana', sessions: 1, activeDays: 1, lastAt: new Date(NOW).toISOString(), share: 0.5,
+      woodshed: { opened: 2, merged: 1, medianMergeHours: 3, tiers: { Low: 2, Medium: 0, High: 0 }, added: 1, removed: 1 },
+      other: { opened: 1, merged: 1, medianMergeHours: 5, tiers: { Low: 0, Medium: 1, High: 3 }, added: 1, removed: 1 } },
+    { login: 'bo', sessions: 1, activeDays: 1, lastAt: null, share: null,
+      woodshed: { opened: 0, merged: 0, medianMergeHours: null, tiers: { Low: 0, Medium: 0, High: 0 }, added: 0, removed: 0 },
+      other: { opened: 1, merged: 0, medianMergeHours: null, tiers: { Low: 0, Medium: 0, High: 0 }, added: 0, removed: 0 } },
+  ];
+  const page = await loadPage(data);
+  const [ana, bo] = page.rows('people');
+  const risk = (r) => textOf(r.children[8]);
+  assert.equal(risk(ana), '2 low1 med3 high');
+  assert.equal(walk(ana.children[8]).find((e) => e.attrs?.role === 'img').attrs['aria-label'], 'Merge risk: 2 low, 1 medium, 3 high');
+  assert.equal(risk(bo), '—');
+  assert.match(walk(bo.children[8]).find((e) => e.className === 'quiet').attrs.title, /none of their pull requests was reviewed/i);
+  const heads = walk(page.app).filter((e) => e.tag === 'th').map(textOf);
+  assert.ok(heads.includes('Woodshed PRsopened / merged') && heads.includes('Other PRsopened / merged') && heads.includes('To mergeWoodshed / without'), heads.join('|'));
 });

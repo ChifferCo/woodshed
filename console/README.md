@@ -179,11 +179,13 @@ tab at its terminal (`#term/<id>?arg=agent-N` on the terminal page, which puts `
 argument). The pick is kept per session in the browser tab.
 **Stop** in the switch's menu ends one. An extra Codex agent runs on its owner's Codex sign-in, which the
 console sends with that start alone, or on the team's OpenAI key through the console's proxy, which the session may use
-only once the agent started (`fleet.allowAgent`), as a Codex session does. A session's lockdown drops that at once and cuts
-its calls on the way (`openaiProxy: calls cut at the lockdown`). A shared session, a question, a review and a QA run have none, nor a session
+only once the agent started (`fleet.allowAgent`), as a Codex session does. To start Grok Build alongside another agent, save an xAI API key on My settings.
+The console uses that key for scoped model requests and the session holds only its Woodshed token. Authorization lasts
+for that session and ends at lockdown, session stop, or a console restart. After a console restart, stop the extra Grok pane and start a new one to restore access. A saved Grok login and OpenCode provider sign-ins are used in private sessions
+started with their respective agent. Extra panes of the same agent can reuse the primary sign-in. Both agents have their own Chat and TUI. Lockdown refuses new proxy requests and cuts in-flight OpenAI calls (`openaiProxy: calls cut at the lockdown`). A Grok model request already forwarded upstream can finish. A shared session, a question, a review and a QA run have none, nor a session
 that has seen production data: its lockdown stops them. They last while the session runs: a Resume starts its own
-agent alone. The command line does the same (cli/README.md, "Sessions"): `woodshed session agents <id>` lists them,
-`woodshed session agent <id> --agent codex --model … "first message"` starts one, `… stop agent-N` ends one, and
+agent alone. The command line can manage extra panes (cli/README.md, "Sessions"): `woodshed session agents <id>` lists them,
+`woodshed session agent <id> --agent codex --model … "first message"` starts a Codex pane; CLI starts support Claude Code and Codex. `… stop agent-N` ends one, and
 `woodshed session connect <id> --agent agent-N` puts a terminal on one (`x-woodshed-agent` on the terminal pipe,
 `console/execPipe.mjs`).
 
@@ -971,13 +973,55 @@ own `--model` takes, blank for the agent's default (OpenCode's is `provider/mode
 offer what each one's command line has (`efforts` and `permissionModes` in the registry). None of them gets the
 console's MCP servers yet, and Grok Build runs none of a repo's own either (`session/grokRequirements.toml`).
 
+**Antigravity CLI** (`agy`, Google's terminal agent) runs in a private session on either of two credentials, so its Agent
+card is offered with one of them (`/api/my`'s `agents.antigravity`):
+
+- **The team's `gemini-api-key`** (Secrets page, group session; read from the secret store alone, never from the session env file the fleet copies into every launch), through the console's Gemini proxy
+  (`geminiProxy.mjs`, `/gemini/…` on the session API), as Codex runs on `openai-api-key`. The session holds only its
+  `SESSION_TOKEN`, as the API key `agy` sends in `x-goog-api-key`, and `GOOGLE_GEMINI_BASE_URL` points it at the console;
+  the proxy swaps in the team key. Only an Antigravity session may use it (one started on it, or a private one whose
+  owner started an Antigravity agent beside its own: `fleet.allowAgent`, as Codex's), and only what a model turn needs
+  passes, each path with its one method (`POST /v1beta/models/<model>:streamGenerateContent`, `generateContent` and
+  `countTokens`, and the model list): never the Files API, cached contents, tuned models or batches, or a key in the
+  query. Every call is read first, as JSON, and one that names something stored under the team's key (a `fileData` part,
+  a `cachedContent`, a file search store) is refused, since a model call that names one by its resource name would read it
+  under the team's project whoever stored it. A session that has seen production data is locked down for good (`fleet.isLocked`
+  stays true once it is tainted), and the proxy then refuses every Gemini call it makes with a 403 (`refused, not an
+  Antigravity session`): an Antigravity session cannot go on after its first relayed production call, and an Antigravity agent
+  beside another is stopped by the lockdown. That 403 is expected, not a fault. The check of a tainted session's calls for what
+  asks Google to reach out (grounding with Google Search, the URL context tool, as the Anthropic proxy refuses Anthropic's) stays as
+  a second guard, for a console whose `isLocked` is not the fleet's. A lockdown cuts a call from the moment it is authorized, a body still arriving
+  included (`geminiProxy: calls cut at the lockdown`), and each call's access and lock state are asked again with the whole
+  call in hand, just before it goes: nothing of a call that was on its way when the lockdown began reaches Google. The bodies held at once are bounded for the whole console (256 MiB, `MAX_INFLIGHT_BYTES`; 64 MiB for one call): past it a call gets a 503 with `Retry-After`, which agy retries, and what a call held is given back whatever ends it.
+- **The owner's own Google login**, their Antigravity plan (Free, Pro or Ultra), saved on My settings as
+  `users/<login>/antigravity-auth` and handed to their private sessions in `/settings`'s `agentAuth` when they saved one.
+  It is agy's own file, `~/.gemini/antigravity-cli/antigravity-oauth-token` (a laptop writes it only after `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy`;
+  otherwise agy keeps the login in the operating system's keyring, so `woodshed setup` and `sign-in push` do not offer it), checked on
+  save for a `token.refresh_token`. agy refreshes the access token itself and rewrites the file with the same refresh token, so
+  nothing is sent back at stop and `/agent-auth` refuses it (`rotates: false`): the saved copy keeps working until Google
+  revokes the login.
+  That is the one agent whose `signIn` is `optional` in the registry: with none saved the `/settings` answer has no
+  `agentAuth` and the session runs on the team key instead of being refused, as Grok Build and OpenCode are. A start
+  needs one or the other (`save your Antigravity sign-in on My settings first: the console has no Gemini key`).
+
+The first successful `/settings` answer of a run stands for every personal credential (`fleet.rememberCredentials`, cleared by a Resume): a run is handed later only the Claude token, Codex sign-in and Antigravity login that first answer handed out, so one the owner saves after, which the repo's code in the container could ask for with the session's token, never reaches it (`sessionApi: a <agent|codex|claude> sign-in saved since is not handed out, this run started without it`). An answer that failed (its databases still being copied) decides nothing. And once startup code of the repo's runs in the session (an Antigravity CLI on a checkout that ships hooks, MCP servers or plugins; statusd says it as `startupCodeRuns`, which the console keeps on the session record for the run), the console sends no personal sign-in of the owner's into it: before an extra Claude, Codex or Antigravity agent would carry one, the console asks the session's statusd now (`fleet.readStartupCode`, not the last poll), and refuses with a 409 saying why, or a 502 when it could not ask, before anything is sent, so it never reaches statusd, where that code could watch it arrive. A team-key agent carries none and starts.
+
+An extra Antigravity agent (**+ Another agent**) is started with the owner's login in the start itself
+(`antigravityAuth`), or on the team key, which the console allows only once the agent started, and not once the session
+has seen production data. Antigravity reviews pull requests only on the team key, in a review session (see Reviews, below), and gets none of the console's
+MCP servers. Its **Model** is a name its own `--model` takes (`agy models` lists them); **Effort** is its `--effort`.
+The console logs `geminiProxy: team key read`, `first call on the team key`, `refused, not an Antigravity session`,
+`refused a path Antigravity does not need`, `refused, a call named something stored under the team key`,
+`refused, a call the console cannot read`, `no team key saved` (503 to the session) and, for a tainted session,
+`refused, a tainted session asked Google to reach out`.
+
 Grok Build's **Model** is a menu when the console could read its models on your own Grok sign-in (`grokModels.mjs`,
 `GET /api/my/grok-models`), as Codex's is: a login (`~/.grok/auth.json`) asks `GET
 https://cli-chat-proxy.grok.com/v1/models` with its access token, and an xAI key `GET https://api.x.ai/v1/models`, whose
 image and video models a session cannot use and are left out. The list is kept 10 minutes, tried again a minute after a
 failure, and forgotten when you save or remove the sign-in. **Effort** is then the picked model's efforts, its default
-marked, kept to the registry's. As for Codex, the console never refreshes the login: one whose `expires_at` has passed is
-not sent, and gives your last list read or none. With none (no sign-in, an expired login, xAI not answering) the
+marked, kept to the registry's. Unlike Codex's, a Grok login the console finds ended (or ending within 10 minutes) is refreshed first
+(`grokLogin.mjs`, below); one that still could not be is not sent, and gives your last list read or none. With none (no sign-in, an expired login, xAI not answering) the
 Model is the box to type in again, and a line under the menus says why. A start is checked against the registry's shape
 alone, never the list, so a model typed while the list cannot be read still starts.
 
@@ -1410,7 +1454,7 @@ it can, else falls back the same way (Claude Code and Codex, for someone still o
 person's whose session opened it, or its GitHub author otherwise (`pullOwner`); one whose author fails the identity
 checks of their Claude plan (`teamKeyReason`), or a bot, gets every reviewer the team keys can run.
 
-The review gets `review.agents` and `REVIEW_AGENTS` (any of `claude`, `codex`, `grok`, `opencode`), and
+The review gets `review.agents` and `REVIEW_AGENTS` (any of `claude`, `codex`, `grok`, `opencode`, `antigravity`), and
 `session/review.sh` runs each, every one but Claude in the background beside it, in its own `.review/<agent>/`.
 Before any of them starts, it removes the whole `.review/` folder: a branch can commit one, verdict and all, which a
 reviewer that writes none would leave to be reported as its own (the pane says `The pull request carries a .review
@@ -1492,8 +1536,27 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   It runs with `--disallowed-tools x_search`, since `--disable-web-search` leaves xAI's X search in, and the proxy takes
   the `id` off the reasoning items it sends back on `/v1/responses` (reviewAgentScope.mjs says why). The proxy sends
   them on with the author's xAI key to `api.x.ai/v1`, or with a login's access token to `cli-chat-proxy.grok.com/v1`,
-  only while its `expires_at` is ahead: the console never refreshes a login (`grokModels.mjs` says why), which a Grok
-  session of theirs does at its stop.
+  only while its `expires_at` is ahead. The console refreshes a login that has ended, or ends within 10 minutes, when a
+  review starts, when My settings or New session reads it, and on each call of a review (`grokLogin.mjs`): it reads
+  xAI's `.well-known/openid-configuration` on the issuer in the login's scope (`https://auth.x.ai` alone, no other
+  host), and posts a `refresh_token` grant with the scope's client id to its `token_endpoint` (a public client: no
+  secret; measured from grok 1.0.x's binary and xAI's discovery document). xAI rotates the refresh token, so the
+  console refreshes **only inside that sign-in's own turn** (`userSettings.agentAuthTurn`, which My settings' save, a
+  session's write-back and the handing of the login to a starting session also take) and **only while none of the
+  owner's Grok sessions is queued, starting, running or stopping**: such a session holds the refresh token and writes its
+  own refresh back at its stop, which a refresh by the console would kill. Then the login is left as it is, the review
+  leaves Grok Build out, and My settings' Grok Build row says **Expired for reviews** with why (a session of yours is
+  running, xAI refused the refresh, the console could not reach xAI, or the login holds no refresh token). A session
+  that starts meanwhile is in the fleet before it asks for the login, and its read waits for the turn, so it is given
+  the refreshed one. xAI refusing a refresh (a 4xx but 408 and 429) is not tried again until a new login is saved,
+  since sending a rotated token again can end its whole family; xAI not reached before the call was sent is tried again after a minute, but a call that may have been sent and got no answer (a timeout) is treated as refused, since xAI may have rotated the token; each call waits at most 5 s, so a session's read of its login waits at most about 10 s. The
+  refresh keeps every other field of `auth.json`, and nothing of it, no token, is logged.
+- **Antigravity CLI** reviews on the team's `gemini-api-key` alone, through the console's `/gemini` (`geminiProxy.mjs`,
+  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session). It is offered
+  while the console has that key, and is in the default then. It never uses the author's own Google login: a review
+  holds no one's sign-in. `session/review.sh` runs `agy --print` in a home of its own with the session's token as
+  `GEMINI_API_KEY`, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
+  whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
   Its own config points that provider alone at the console's `/opencode/<provider>/v1` (its `baseURL`), with the
@@ -2610,6 +2673,11 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   passes that start `{latestImage: true}` as `start`'s third argument: the launcher leaves an outdated machine, its data
   with it, and makes a new one (`fleet: resuming a private session` with `latestImage`). One that threw answers none
   (`fleet: kept machine not read`).
+- A launcher's `forget(sessionId, {why})`, for one that keeps something per stopped session (`providers/README.md`,
+  "Telling the launcher a session is gone"): called when a shared session's kept data is cleaned up or a private session is
+  removed, never while a Resume of it is possible. A call that threw or took over 30 s is kept in `state.forgetPending` and
+  tried again every 10 minutes (`fleet: launcher not told the session was forgotten`, then `fleet: launcher told the
+  session was forgotten`); it never fails or holds up the cleanup.
 - `start({ deliveredWebhooks: true })`, then `dispatchWebhook(message)` for each GitHub event (`githubEvents.mjs`'s
   `toMessage` makes the message from GitHub's own payload): the GitHub poll then runs only as a fallback.
 
@@ -3343,7 +3411,7 @@ work without it, not for ranking people:
   dismissed review; one with more than 100 reviews that shows none is "not known", not "no human") and how many models reviewed each (the agents of Woodshed's own review sessions when there were
   any, else the distinct review bots on GitHub), merge risk counted at every level (low, medium, high, not reviewed)
   for each kind, and bars of those opened each day and those merged.
-- **By repo**: pull requests for each repo, through Woodshed and without; a repo name filters the list below.
+- **By repo**: pull requests for each repo, through Woodshed and without. With more than one repo the **Repo** menu at the top (`?repo=owner/name`, beside Person) narrows the whole page to one: sessions, figures, charts, people and lists; a repo name in this table picks it too.
 - **By person**: each member, those who started nothing included, with their sessions, the days they started one, their
   pull requests each way, the share through Woodshed, their time to merge and their high-risk count. Picking a name (here, or in the
   Person menu at the top) shows only their sessions, pull requests, daily opens and repos.
@@ -3367,8 +3435,14 @@ day), with no prompt and a private one's title left out, kept 180 days. A sessio
 nothing it held outlives it, and while it is on the list it is counted with no branch, pull request or title. Remove My
 Woodshed takes every record of its person's My Woodshed sessions, those removed one by one before included; shared
 sessions they started stay, as the team's. A branch is matched only on the repo it was pushed to, so a fork's pull
-request on the same branch name is not the session's. Pull requests are read from GitHub's search, each repo at most every 5 minutes and at most its newest
-2,000 in the window (GitHub's search answers 1,000 at most, so a repo with more is read in date ranges, halved until each fits): `analytics: pull requests not read` with the project and GitHub's error when a read fails, and the
+request on the same branch name is not the session's. Pull requests are read from GitHub's search, each repo once for the widest
+window (90 days) that all three windows share, and at most its newest 2,000 of those (GitHub's search answers 1,000 at most, so a
+repo with more is read in date ranges, halved until each fits; a window is flagged cut off only when the 2,000 do not reach back
+past its start). The saved read is always shown at once, however old, with when the data is as of and a
+**Refresh** button (`POST /api/analytics/refresh`, off while a read runs, the page asking again every 3 s until it is done); a view
+of a read over an hour old also starts one in the background, as does a pull request closing, merged or not (a pull request webhook, `pullWebhooks: pull request marked due` by `analytics`), for that repo only if it was read before; a console with GitHub App tokens also reads each repo not yet read ten seconds after it starts, so a first view after that read finished does not wait for GitHub, and one that fails keeps the last read, says so on the page and is
+not tried on its own again for a minute (nor is a first read that failed) (`analytics: refresh failed, keeping the last read`; `analytics: refresh asked` says who
+pressed the button). Only the first read, with none saved, makes the viewer wait. `analytics: pull requests not read` with the project and GitHub's error when a read fails, and the
 page names the repo it left out.
 
 ## Settings
@@ -3430,3 +3504,15 @@ These had an older prefix until the project became Woodshed; the old names still
 (`../docs/reference.md`, "Renamed variables", which also has the two that were renamed otherwise).
 
 Tests: `node --test woodshed/console/*.test.mjs`.
+
+## Review models
+
+A person picks the model each reviewer runs on, on My settings' Reviews card (a Model column beside each reviewer) or with
+`woodshed config set review-models claude=sonnet,codex=gpt-5.5`. Picks are kept with their settings (`userSettings.mjs`,
+`reviewModels`; `POST /api/my/reviews` with `{"models": {…}}`, which leaves who reviews as it is) and checked by
+`shared/agents.cjs` (`reviewModelOk`: Claude Code takes opus, sonnet, haiku or fable; the others a model name; OpenCode's
+is `provider/model`). When a review starts, `reviewAgents.forReview` hands the picks of the reviewers that run to the
+fleet, which keeps them on the review and sets `REVIEW_MODELS` (`claude=sonnet codex=gpt-5.5`, in `PER_SESSION_ENV`).
+`session/review.sh` passes each to its reviewer's `--model`. A reviewer with no pick runs on its default: Claude Code on
+`opus`, as reviews always did, the others on their own agent's. An OpenCode pick from a provider other than the one
+its review runs on is ignored, with a line in the pane. The project file's `pullRequests.review` does not set models.
