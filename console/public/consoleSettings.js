@@ -224,9 +224,10 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     return row({
       id,
       title: [data.palette && p.color && h('span', { class: `proj-dot proj-${p.color}`, 'aria-hidden': 'true' }), p.repo, ' ', h('span', { class: 'rref' }, p.name)],
-      value: [how, live, prs, todo.length ? `${todo.length} ${todo.length === 1 ? 'step' : 'steps'} to do` : null].filter(Boolean).join(' · '),
+      value: [how, live, prs].filter(Boolean).join(' · '),
       // Whether sessions can start on it (databaseGate.mjs): a word, never a colour alone.
-      pill: p.blocker ? h('span', { class: 'pill is-warn' }, 'Needs setup') : p.blocker === null ? h('span', { class: 'pill is-ok' }, 'Ready') : null,
+      pill: p.blocker ? h('span', { class: 'pill is-warn' }, 'Needs setup')
+        : todo.length ? h('span', { class: 'pill is-warn' }, `${todo.length} to do`) : p.blocker === null ? h('span', { class: 'pill is-ok' }, 'Ready') : null,
     },
       p.blocker && W.blockerCard(p.blocker, { head: false, admin: true }),
       todo.length > 0 && stepsList(todo, 'Still to do for this repo'),
@@ -377,9 +378,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   function stepsList(steps, heading) {
     const linked = (text) => String(text).split(/(https:\/\/[^\s)]*[^\s).,;:])/).map((part, i) => (i % 2
       ? h('a', { href: part, target: '_blank', rel: 'noopener' }, `${part.replace(/^https:\/\//, '')} ↗`) : part));
-    return h('div', { class: 'sub', role: 'status', style: 'grid-column: 1 / -1; margin: 0; padding: 12px 24px' },
+    return h('div', { class: 'todo-card', role: 'status' },
       h('strong', null, heading),
-      h('ul', null, steps.map((m) => h('li', null, linked(m.step)))));
+      h('ol', null, steps.map((m) => h('li', null, linked(m.step)))));
   }
 
   function repoNextSteps() {

@@ -811,7 +811,7 @@ test('each repo\'s row says what it still needs, from the readiness check, and a
   await tick();
   await tick();
   const first = byId(app, 'repo-r');
-  assert.match(textOf(headOf(app, 'repo-r')), /1 step to do/);
+  assert.match(textOf(headOf(app, 'repo-r')), /1 to do/);
   assert.match(textOf(first), /installs the reviewer App on acme\/app/);
   assert.doesNotMatch(textOf(first), /An admin adds it/, 'the repo step is not one of the repo\'s own');
 });
