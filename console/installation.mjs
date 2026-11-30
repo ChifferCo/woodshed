@@ -42,6 +42,7 @@ import { createGeminiProxy } from './geminiProxy.mjs';
 import { createReviewAgentProxy } from './reviewAgentProxy.mjs';
 import { createCodexModels } from './codexModels.mjs';
 import { createGrokModels } from './grokModels.mjs';
+import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
 import { createSessionStarts, sessionForStartToken } from './sessionStarts.mjs';
@@ -425,6 +426,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // A Grok login is refreshed by the console only while none of its owner's Grok sessions runs (grokLogin.mjs).
   const grokLogin = createGrokLogin({ userSettings, sessions: () => fleet.sessions() });
   const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
+  const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
   const grokModels = createGrokModels({ userSettings, grokLogin });
   const anthropic = createAnthropicProxy({ userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null });
   const attachments = createAttachments({ dir: path.join(loaded.stateDir, 'attachments') });
@@ -599,7 +601,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const handle = createHandler({
     config, fleet, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
-    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
+    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
     databaseGate, addedProjects, projectColors, repoSettings, repoTriggers,
     workflowLinks: () => projectReader.workflowLinks(),
     projectAccess,
