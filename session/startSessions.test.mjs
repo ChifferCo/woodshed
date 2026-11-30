@@ -182,6 +182,19 @@ test('agent new --wait starts a helper beside this session\'s agent, waits for i
   assert.match(out.stdout, /^Started agent-2: claude, beside this session's own agent, in this checkout\nagent-2 {2}done\n\[said \d\d:\d\d\] It races on the clock: fixed with a fake timer\.\n$/);
 });
 
+test('agent new --agent sends the named agent to the console, whichever of the five, and refuses any other', async () => {
+  for (const agent of ['claude', 'codex', 'grok', 'opencode', 'antigravity']) {
+    const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { agent: { id: 'agent-2', agent } }]] });
+    assert.equal(await run({ ...args, argv: ['agent', 'new', '--agent', agent, 'Review', 'the', 'plan'] }), 0, agent);
+    assert.deepEqual(out.calls[0].body, { prompt: 'Review the plan', agent }, `${agent} is sent as itself`);
+    assert.match(out.stdout, new RegExp(`^Started agent-2: ${agent},`));
+  }
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [] });
+  assert.equal(await run({ ...args, argv: ['agent', 'new', '--agent', 'gemini', 'Review', 'it'] }), 1);
+  assert.match(out.stderr, /--agent is claude, codex, grok, opencode, antigravity/);
+  assert.equal(out.calls.length, 0, 'nothing is sent for an unknown agent');
+});
+
 test('agent list, send, read and stop', async () => {
   const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [
     [200, { agents: [{ id: 'agent-2', state: 'working', agent: 'codex', model: 'gpt-5' }] }],
