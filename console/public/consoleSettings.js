@@ -397,7 +397,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
         repoSetup.delete(p.name);
       }
     }));
-    if (data) render();
+    if (data && !typing()) render();
   }
 
   function repoAccessNote() {
