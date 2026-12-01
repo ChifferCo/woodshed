@@ -331,14 +331,20 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
 
   /**
    * Best effort: a reaction that fails changes nothing else.
-   * @returns {Promise<boolean>}  whether Slack added it; false for an emoji the workspace does not have (`invalid_name`)
+   * @returns {Promise<{ok: boolean, error: string|null}>}  `error` is Slack's (`invalid_name` for an emoji the workspace
+   *   does not have, `already_reacted`), or why nothing was sent
    */
   async function react({ channel: to, ts, name }) {
     try {
-      return Boolean(await call('reactions.add', { channel: to, timestamp: ts, name }));
+      const token = await savedToken();
+      if (!token) return { ok: false, error: 'no bot token yet' };
+      const { status, answer } = await send(token, 'reactions.add', { channel: to, timestamp: ts, name });
+      if (answer?.ok) return { ok: true, error: null };
+      console.warn('slack: reaction not added', { channel: to, name, status, error: answer?.error ?? null });
+      return { ok: false, error: answer?.error ?? 'refused' };
     } catch (err) {
       console.warn('slack: reaction not added', { channel: to, name, message: String(err?.message ?? err).split('\n')[0] });
-      return false;
+      return { ok: false, error: 'unreachable' };
     }
   }
 

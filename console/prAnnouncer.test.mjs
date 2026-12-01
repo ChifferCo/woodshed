@@ -65,7 +65,11 @@ function setup({
     available: true, posts: [], replies: [], reactions: [],
     async postPr(pr) { this.posts.push(pr); return this.postResult ?? true; },
     async reply(r) { this.replies.push(r); return true; },
-    async react(r) { this.reactions.push(r); return !(this.missingEmoji ?? []).includes(r.name); },
+    async react(r) {
+      this.reactions.push(r);
+      if ((this.missingEmoji ?? []).includes(r.name)) return { ok: false, error: 'invalid_name' };
+      return this.reactError ? { ok: false, error: this.reactError } : { ok: true, error: null };
+    },
   };
   const store = { state: {}, save() {} };
   const told = [];
@@ -1352,7 +1356,7 @@ test('auto-merge: a merge waiting on checks is read every 5 minutes and let go a
   assert.deepEqual(store.state.slackPending, [], 'let go once the wait ran out');
 });
 
-test('auto-merge: the Slack post gets a check mark and a line in its thread once the console merges it', async () => {
+test('auto-merge: the Slack post gets a :merge: reaction and a line in its thread once the console merges it', async () => {
   const { announcer, slack, session, calls } = autoSetup(AUTO());
   slack.postResult = { channel: 'C1', ts: '111.222' };
   await announcer.track(session);
@@ -1385,4 +1389,13 @@ test('auto-merge: a workspace without a :merge: emoji gets a check mark instead'
   await announcer.track(session);
   await announcer.check();
   assert.deepEqual(slack.reactions.map((r) => r.name), ['merge', 'white_check_mark']);
+});
+
+test('auto-merge: a :merge: reaction refused for another reason is not swapped for a check mark', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO());
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  slack.reactError = 'already_reacted';
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.reactions.map((r) => r.name), ['merge']);
 });

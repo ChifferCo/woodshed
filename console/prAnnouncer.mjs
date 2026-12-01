@@ -584,7 +584,8 @@ export function createPrAnnouncer({
   async function tellThread(item, text) {
     const { channel, ts } = item.post ?? {};
     if (!channel || !ts) return;
-    if (!(await slack.react?.({ channel, ts, name: 'merge' }))) await slack.react?.({ channel, ts, name: 'white_check_mark' });
+    const merge = await slack.react?.({ channel, ts, name: 'merge' });
+    if (merge?.error === 'invalid_name') await slack.react?.({ channel, ts, name: 'white_check_mark' });
     await safely('auto-merge Slack reply', () => slack.reply?.({ channel, threadTs: ts, markdown: `🤖 ${text}` }));
   }
 
