@@ -1235,11 +1235,10 @@
   narrow.addEventListener('change', closeCardMenu);
   // A scroll that moves the card too, the rail's or the page's, which would leave the menu behind. Not the App log's
   // own scroll to its end every 3 s, which moves nothing the menu is anchored to.
-  // Not the rail list put back at its place by a refresh (W.isRestoredScroll): a booting session refreshes every few
+  // Not the rail list put back at its place by a refresh (W.scrollClosesMenu): a booting session refreshes every few
   // seconds, and that would close the menu under the pointer. The hover card below clears the flag, so this reads it first.
   document.addEventListener('scroll', (e) => {
-    if (W.isRestoredScroll(e)) return;
-    if (!cardMenu.el.hidden && (e.target === document || slots.rail?.contains(e.target))) closeCardMenu();
+    if (W.scrollClosesMenu(e, { menuOpen: !cardMenu.el.hidden, movesCard: (el) => el === document || Boolean(slots.rail?.contains(el)) })) closeCardMenu();
   }, true);
 
   // `key`: the menu's own, the session's id, or another for a second card of it (the Needs you copy), so each menu stays
@@ -3136,7 +3135,6 @@
     slots.railListKey = listKey;
     slots.railBody.replaceChildren(...railBody());
     if (focusedChip !== null) slots.railBody.querySelector(`.rail-projects [data-project="${CSS.escape(focusedChip)}"]`)?.focus();
-    syncCardMenu();
     // A tab's own page puts what it is in the pane: Shared's sessions on /all, New session on /.
     const tabPage = onMy || onShared;
     slots.shell.classList.toggle('is-launcher', tabPage);
@@ -3150,7 +3148,9 @@
       // A list already at its end moves nothing and gets no scroll event: a later scroll is someone's.
       requestAnimationFrame(() => requestAnimationFrame(() => delete railList.dataset.restored));
     }
-    // Measured once the list is back at its place, or the card would sit beside the card that was there at the top.
+    // Measured once the list is back at its place, or the card would sit beside the card that was there at the top. The
+    // open ⋯ menu the same: placed against its button where the list has been put back.
+    syncCardMenu();
     syncPeek();
     slots.launch.hidden = !onMy;
     if (onMy) launcher.update(me);

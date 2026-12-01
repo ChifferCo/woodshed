@@ -886,6 +886,15 @@
   // The actions a menu row runs, by session id, with the label of the one that runs: one at a time for each session.
   const menuActing = new Map();
 
+  // A scroll event the page made itself by putting the rail's list back at its place after drawing it again (session.js
+  // render marks the list `data-restored`). It moves no card, so the ⋯ menu and the hover card stay.
+  function isRestoredScroll(e) {
+    return Boolean(e?.target?.dataset?.restored);
+  }
+  // Whether a scroll closes the open ⋯ menu: one that moves its card (the page's or the rail's: `movesCard`), and not a restored one.
+  function scrollClosesMenu(e, { menuOpen, movesCard }) {
+    return menuOpen && !isRestoredScroll(e) && movesCard(e.target);
+  }
   /**
    * One row of the page's ⋯ menu (session.js's card menu, the phone's sheet). With `href` it is a link to a new tab,
    * which a phone opens on a tap as it does any link, where a window.open after the tap is only as good as the browser's
@@ -897,11 +906,6 @@
    * @param {{close: () => void, hold: () => void, done: () => void}} menu  `hold` keeps the menu open, `done` ends that
    * @returns {HTMLElement}
    */
-  // A scroll event the page made itself by putting the rail's list back at its place after drawing it again (session.js
-  // render marks the list `data-restored`). It moves no card, so the ⋯ menu and the hover card stay.
-  function isRestoredScroll(e) {
-    return Boolean(e?.target?.dataset?.restored);
-  }
   function menuItem(s, a, { close, hold, done }) {
     const words = [h('b', null, a.label), h('span', null, a.note)];
     if (a.href) {
@@ -2205,7 +2209,7 @@
     fitField,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
-    appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
+    appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };

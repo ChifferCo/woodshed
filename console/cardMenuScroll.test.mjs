@@ -22,19 +22,29 @@ function common() {
   return window.Woodshed;
 }
 
+const restored = { target: { dataset: { restored: 'true' } } };
+const people = { target: { dataset: {} } };
+
 test('a scroll the page made by putting the rail list back is not someone scrolling', () => {
   const W = common();
-  assert.equal(W.isRestoredScroll({ target: { dataset: { restored: 'true' } } }), true);
-  assert.equal(W.isRestoredScroll({ target: { dataset: {} } }), false, 'a person\'s scroll');
+  assert.equal(W.isRestoredScroll(restored), true);
+  assert.equal(W.isRestoredScroll(people), false);
   assert.equal(W.isRestoredScroll({ target: {} }), false, 'document has no dataset');
   assert.equal(W.isRestoredScroll({ target: null }), false);
 });
 
-test('the menu\'s scroll handler leaves a restored scroll alone, and the hover card still clears the flag', () => {
+test('a refresh putting the rail back keeps the open menu, and someone scrolling the rail or the page closes it', () => {
+  const W = common();
+  const moves = () => true;
+  assert.equal(W.scrollClosesMenu(restored, { menuOpen: true, movesCard: moves }), false, 'restored: the menu stays');
+  assert.equal(W.scrollClosesMenu(people, { menuOpen: true, movesCard: moves }), true, 'someone scrolled the rail or the page');
+  assert.equal(W.scrollClosesMenu(people, { menuOpen: true, movesCard: () => false }), false, 'moves no card, such as the App log');
+  assert.equal(W.scrollClosesMenu(people, { menuOpen: false, movesCard: moves }), false, 'no menu open');
+});
+
+test('the page scrolls through that decision, and puts the open menu by its button after the rail list is back', () => {
   const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
-  const handler = source.match(/document\.addEventListener\('scroll', \(e\) => \{\n(?:(?!\}, true\);)[\s\S])*?cardMenu\.el\.hidden[\s\S]*?\}, true\);/);
-  assert.ok(handler, 'the menu has a scroll handler');
-  assert.match(handler[0], /W\.isRestoredScroll\(e\)/);
-  // The menu's handler is registered before the hover card's, which clears the flag: the menu must read it first.
-  assert.ok(source.indexOf(handler[0]) < source.indexOf("if (e.target.dataset?.restored)"), 'menu reads the flag before the hover card clears it');
+  assert.match(source, /if \(W\.scrollClosesMenu\(e, \{[^\n]*\}\)\) closeCardMenu\(\);/);
+  const render = source.slice(source.indexOf('  function render() {'));
+  assert.ok(render.indexOf('railList.scrollTop = slots.railListTop') < render.indexOf('syncCardMenu();'), 'placed against the restored list, not the one at the top');
 });
