@@ -83,3 +83,11 @@ test('QA finding nothing to test counts only where the skip paths confine the ch
   assert.equal(decide({ ...skipped, autoMerge: { ...ON, qaSkipPaths: ['**/*.md'] }, files: [file('x/a.ts')] }).reason, 'QA has not passed');
   assert.equal(decide({ ...skipped, qaTitle: 'Not covered: no QA report', autoMerge: { ...ON, qaSkipPaths: ['**/*.md'] }, files: [file('a.md')] }).merge, false);
 });
+
+test('node:assert lines count as assertions, as expect( lines do', () => {
+  const fewer = '-  assert.equal(a, 1);\n-  assert.deepEqual(b, []);\n-  assert(c);\n+  assert.equal(a, 1);';
+  assert.equal(decide({ files: [file('a.test.mjs', { patch: fewer })] }).reason, 'it removes more assertions than it adds');
+  const moved = '-  assert.strict.equal(a, 1);\n+  assert.equal(a, 1);';
+  assert.equal(decide({ files: [file('a.test.mjs', { patch: moved })] }).merge, true);
+  assert.equal(decide({ files: [file('a.mjs', { patch: '-  const assertion = make();\n-  assertion(x);' })] }).merge, true, 'assertion( is not an assertion line');
+});
