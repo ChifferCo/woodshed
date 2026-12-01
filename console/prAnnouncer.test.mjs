@@ -65,7 +65,7 @@ function setup({
     available: true, posts: [], replies: [], reactions: [],
     async postPr(pr) { this.posts.push(pr); return this.postResult ?? true; },
     async reply(r) { this.replies.push(r); return true; },
-    async react(r) { this.reactions.push(r); },
+    async react(r) { this.reactions.push(r); return !(this.missingEmoji ?? []).includes(r.name); },
   };
   const store = { state: {}, save() {} };
   const told = [];
@@ -1358,7 +1358,7 @@ test('auto-merge: the Slack post gets a check mark and a line in its thread once
   await announcer.track(session);
   await announcer.check();
   assert.equal(calls.merged.length, 1);
-  assert.deepEqual(slack.reactions, [{ channel: 'C1', ts: '111.222', name: 'white_check_mark' }]);
+  assert.deepEqual(slack.reactions, [{ channel: 'C1', ts: '111.222', name: 'merge' }]);
   assert.deepEqual(slack.replies, [{ channel: 'C1', threadTs: '111.222', markdown: '🤖 Merged as `ddddddd`: Low merge risk, within the auto-merge rules.' }]);
 });
 
@@ -1376,4 +1376,13 @@ test('auto-merge: a held pull request gets nothing in Slack beyond its post', as
   await announcer.track(session);
   await announcer.check();
   assert.deepEqual([slack.reactions, slack.replies], [[], []]);
+});
+
+test('auto-merge: a workspace without a :merge: emoji gets a check mark instead', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO());
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  slack.missingEmoji = ['merge'];
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.reactions.map((r) => r.name), ['merge', 'white_check_mark']);
 });

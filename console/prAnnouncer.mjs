@@ -578,12 +578,13 @@ export function createPrAnnouncer({
     if (!decision?.retry) return drop(item, 'auto-merge decided');
   }
 
-  // The pull request's Slack post says the console merged it: a ✅ on the post, so the channel sees it at a glance, and a
-  // line in its thread. Best effort: Slack failing leaves the merge as it is.
+  // The pull request's Slack post says the console merged it: a reaction on the post, so the channel sees it at a glance,
+  // and a line in its thread. `:merge:` is a custom emoji many workspaces add; one without it gets ✅. Best effort: Slack
+  // failing leaves the merge as it is.
   async function tellThread(item, text) {
     const { channel, ts } = item.post ?? {};
     if (!channel || !ts) return;
-    await slack.react?.({ channel, ts, name: 'white_check_mark' });
+    if (!(await slack.react?.({ channel, ts, name: 'merge' }))) await slack.react?.({ channel, ts, name: 'white_check_mark' });
     await safely('auto-merge Slack reply', () => slack.reply?.({ channel, threadTs: ts, markdown: `🤖 ${text}` }));
   }
 

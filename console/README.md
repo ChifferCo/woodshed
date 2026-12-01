@@ -2938,7 +2938,7 @@ pull request is posted once and then decided again every 5 minutes, for 3
 hours at most, until the checks finish. It enqueues at the reviewed head
 where the base branch has a merge queue, else squash-merges; a push since the
 brief read makes GitHub refuse, not merge the wrong commit. Its Slack post then
-gets a ✅ and a line in its thread (`🤖 Merged as …` or `🤖 Added to the merge
+gets a `:merge:` reaction (✅ in a workspace without that emoji) and a line in its thread (`🤖 Merged as …` or `🤖 Added to the merge
 queue …`). It logs `auto-merge: merged` / `enqueued`, or `auto-merge: held`
 with the reason.
 

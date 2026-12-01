@@ -329,12 +329,16 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     return true;
   }
 
-  /** Best effort: a reaction that fails changes nothing else. */
+  /**
+   * Best effort: a reaction that fails changes nothing else.
+   * @returns {Promise<boolean>}  whether Slack added it; false for an emoji the workspace does not have (`invalid_name`)
+   */
   async function react({ channel: to, ts, name }) {
     try {
-      await call('reactions.add', { channel: to, timestamp: ts, name });
+      return Boolean(await call('reactions.add', { channel: to, timestamp: ts, name }));
     } catch (err) {
       console.warn('slack: reaction not added', { channel: to, name, message: String(err?.message ?? err).split('\n')[0] });
+      return false;
     }
   }
 
