@@ -264,3 +264,22 @@ pullRequests:
   # start sessions by hand. Consoles that act as the same App all match it, unless a slash names one by the name it is
   # given (WOODSHED_RUNS_ON_NAME): acme-woodshed[bot]/staging.
   runsOn: acme-woodshed[bot]
+  # Default: null. The console merges a pull request by itself once its rules pass. It needs `review` (it merges only
+  # what the review approved) and `mergeRisk` (it gates on the tier). With `qa` set, QA must pass, though its "nothing to
+  # test" counts when `paths` is set. Any other check failing or still running, or a branch from a fork, blocks it. With
+  # `runsOn` set, only that console merges.
+  autoMerge:
+    # Required. The off switch: nothing auto-merges unless this is true.
+    enabled: true
+    # Default: [Low]. The merge-risk tiers allowed to auto-merge.
+    tiers: [Low]
+    # Default: []. When set, every changed file must be within one of these: a path, a directory (ending in `/`), a
+    # prefix (ending in `*`), or a glob as in a workflow's `paths` (`**/*.test.ts`). Empty allows any files.
+    paths: [docs/, README.md, '**/*.md']
+    # Default: .github/, .woodshed/, .claude/ and every CLAUDE.md, AGENTS.md and SKILL.md. A change to any of these
+    # always waits for a person, whatever its tier: they are how a pull request could vouch for itself. Same rule forms
+    # as `paths`; [] holds none.
+    holdPaths: [.github/, .woodshed/, .claude/, '**/CLAUDE.md', '**/AGENTS.md', '**/SKILL.md']
+    # Default: `paths`. When QA's planner finds nothing to test, the pull request may still merge if every changed file
+    # is within these. Empty or unset with `paths` empty: QA must pass.
+    qaSkipPaths: ['**/*.md']

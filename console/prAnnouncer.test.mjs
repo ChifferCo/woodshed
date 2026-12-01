@@ -33,13 +33,14 @@ const UNEXPANDED_SKIP = {
 
 function setup({
   reviews = [verdict('APPROVED')], runs = allShards('success'), pull = {}, heard = false, files = ['app/page.tsx'], qaWaitMs, flowing = false,
-  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW },
+  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW }, ownApp = null, runsOnName = null,
 } = {}) {
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const github = {
     reviews: async () => reviews,
     checkRuns: async () => runs,
     pullFiles: async () => files,
+    pullFileChanges: async () => files.map((f) => (typeof f === 'string' ? { filename: f, previousFilename: null, status: 'modified', patch: '' } : f)),
     defaultBranchFile: async (path) => workflows[path] ?? null,
     comments: [],
     comment: async function (number, body) { github.comments.push({ number, body }); return 1; },
@@ -72,7 +73,8 @@ function setup({
   const holder = { gates };
   const announcer = createPrAnnouncer({
     store, github, slack, gates: async (name, number) => (typeof holder.gates === 'function' ? holder.gates(name, number) : holder.gates), now: () => clock, events,
-    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
+    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), ...(ownApp && { ownApp: () => ownApp }), ...(runsOnName && { runsOnName: () => runsOnName }),
+    webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
   });
   const session = { id: 's1', prUrl: 'https://github.com/acme/app/pull/7', createdAt: '2026-10-26T11:00:00Z' };
   return { announcer, github, slack, store, session, told, dropped, gaveUp, holder, advance: (ms) => { clock += ms; } };
@@ -1135,4 +1137,212 @@ test('a waiting watch ends when its project file drops every gate', async () => 
   clock += MINUTE;
   await watcher.check();
   assert.deepEqual([dropped, store.state.slackPending], [['no review or suite to watch'], []]);
+});
+
+// A trusted Low merge-risk check and a passing QA check on the head, so the brief's tier is Low and QA passed. The
+// Merge risk check links run 41700000001, which the harness maps to review.yml on `abc`, so the console trusts it.
+const LOW_RISK = {
+  name: 'Merge risk', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'neutral',
+  output: { title: 'Low: a one-line copy change', summary: '' }, details_url: 'https://github.com/acme/app/actions/runs/41700000001',
+};
+const QA_PASS = { name: 'QA', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success', output: { title: 'Pass: 2 test cases passed' } };
+const OWN_BRANCH = { head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { ref: 'main', repo: { full_name: 'acme/app', default_branch: 'main' } } };
+const AUTO = (over = {}) => ({ ...GATES, autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'], ...over } });
+
+function autoSetup(gatesOver, setupOver = {}) {
+  const calls = { merged: [], enqueued: [] };
+  const s = setup({
+    runs: [...allShards('success'), LOW_RISK, QA_PASS],
+    pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...(setupOver.pull ?? {}) }, files: ['docs/x.md'], gates: gatesOver,
+    ...setupOver, ...(setupOver.pull ? { pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...setupOver.pull } } : {}),
+  });
+  s.github.mergeInfo = async () => ({ nodeId: 'PR_1', headSha: 'abc', state: 'open', draft: false, mergeableState: 'clean', mergeQueueEnabled: false, inMergeQueue: false, ...(setupOver.mergeInfo ?? {}) });
+  s.github.squashMergePull = async (number, headSha, subject) => { calls.merged.push({ number, headSha, subject }); return 'd'.repeat(40); };
+  s.github.combinedStatus = async () => setupOver.status ?? 'pending';
+  s.github.enqueuePull = async (nodeId, headSha) => { calls.enqueued.push({ nodeId, headSha }); return 1; };
+  return { ...s, calls };
+}
+
+test('auto-merge: an eligible pull request is squash-merged when there is no merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO());
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [{ number: 7, headSha: 'abc', subject: 'Add GTM (#7)' }]);
+  assert.deepEqual(calls.enqueued, []);
+});
+
+test('auto-merge: it enqueues instead when the base branch has a merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { mergeQueueEnabled: true } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.enqueued, [{ nodeId: 'PR_1', headSha: 'abc' }]);
+  assert.deepEqual(calls.merged, []);
+});
+
+test('auto-merge: off, a disallowed tier, and a file outside the paths each hold it', async () => {
+  for (const over of [{ enabled: false }, { tiers: ['Medium'] }, { paths: ['src/'] }]) {
+    const { announcer, session, calls } = autoSetup(AUTO(over));
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(over));
+  }
+});
+
+test('auto-merge: a head that moved since the brief is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { headSha: 'moved' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a failing check that is not a configured suite holds it', async () => {
+  const lint = { name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'failure' };
+  const { announcer, session, calls } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: only the console pullRequests.runsOn names merges', async () => {
+  const other = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' } });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console holds it');
+  const named = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-internal', login: 'woodshed-internal[bot]' } });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a runsOn naming one of an App\'s consoles merges only from that console', async () => {
+  const app = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
+  const gates = { ...AUTO(), runsOn: 'woodshed-cloud[bot]/team-a' };
+  const other = autoSetup(gates, { ownApp: app, runsOnName: 'team-b' });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console of the same App holds it');
+  const named = autoSetup(gates, { ownApp: app, runsOnName: 'team-a' });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a branch from a fork, or from a deleted fork, is not merged', async () => {
+  for (const repo of [{ full_name: 'someone/app' }, null]) {
+    const { announcer, session, calls } = autoSetup(AUTO(), { pull: { head: { sha: 'abc', repo } } });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(repo));
+  }
+});
+
+test('auto-merge: QA with nothing to test passes only for a change the paths confine', async () => {
+  const skipped = { ...QA_PASS, conclusion: 'neutral', output: { title: 'Not covered: nothing to test' } };
+  const runs = [...allShards('success'), LOW_RISK, skipped];
+  const inPaths = autoSetup(AUTO(), { runs });
+  await inPaths.announcer.track(inPaths.session);
+  await inPaths.announcer.check();
+  assert.equal(inPaths.calls.merged.length, 1, 'a docs change QA had nothing to test in merges');
+  const anyPath = autoSetup(AUTO({ paths: [] }), { runs, files: ['src/app.ts'] });
+  await anyPath.announcer.track(anyPath.session);
+  await anyPath.announcer.check();
+  assert.deepEqual(anyPath.calls.merged, [], 'with no paths, QA has to pass');
+});
+
+test('auto-merge: a change to the repo\'s CI or agent instructions waits for a person', async () => {
+  for (const name of ['.github/workflows/ci.yml', 'docs/CLAUDE.md']) {
+    const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [name] });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], name);
+  }
+});
+
+test('auto-merge: a pull request that weakens its tests waits for a person', async () => {
+  const weaker = { filename: 'src/a.test.ts', previousFilename: null, status: 'modified', patch: "+  it.skip('works', () => {" };
+  const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [weaker] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a check still running is waited for, and the pull request is posted once', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, slack, store, session, calls, advance, dropped } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [], 'not while lint runs');
+  assert.equal(slack.posts.length, 1);
+  assert.equal(store.state.slackPending.length, 1, 'it keeps waiting');
+  assert.deepEqual(dropped, ['posted'], 'its session hears it was posted');
+  assert.equal(announcer.waitingSessions().size, 0, 'and is not kept running for the merge');
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'success')];
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1, 'merged once lint passed');
+  assert.equal(slack.posts.length, 1, 'not posted again');
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a check that fails while it is waited for lets the pull request go unmerged', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'failure')];
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a pull request into a branch other than the default one is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { pull: { base: { ref: 'release-1', repo: { full_name: 'acme/app', default_branch: 'main' } } } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a commit status failing or pending holds it until GitHub no longer calls it unstable', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+  assert.equal(store.state.slackPending.length, 1, 'decided again later');
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => ({ ...(await read(n)), mergeableState: 'clean' });
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1);
+});
+
+test('auto-merge: a failing commit status holds it for good, and GitHub still working it out is decided again', async () => {
+  const failing = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' }, status: 'failure' });
+  await failing.announcer.track(failing.session);
+  await failing.announcer.check();
+  assert.deepEqual(failing.calls.merged, []);
+  assert.deepEqual(failing.store.state.slackPending, [], 'not read again');
+  const unknown = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unknown' } });
+  await unknown.announcer.track(unknown.session);
+  await unknown.announcer.check();
+  assert.equal(unknown.store.state.slackPending.length, 1, 'read again');
+});
+
+test('auto-merge: a merge waiting on checks is read every 5 minutes and let go after 3 hours', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  let reads = 0;
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => { reads++; return read(n); };
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 0, 'not read again within 5 minutes');
+  advance(3 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 1);
+  advance(3 * 60 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, [], 'let go once the wait ran out');
 });

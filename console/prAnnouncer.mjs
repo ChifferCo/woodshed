@@ -15,6 +15,7 @@
 // stops when the pull request closes, the session ends, or the wait runs out, with nothing written on GitHub.
 
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
+import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
 import { approvalNotesFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
 import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
@@ -22,6 +23,10 @@ import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
 const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
+// A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
+// calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
+const AUTO_MERGE_EVERY_MS = 5 * 60_000;
+const AUTO_MERGE_WAIT_MS = 3 * 60 * 60_000;
 // With no gates, how long a pull request with no checks at all waits for some to show before it is posted: GitHub
 // Actions shows a run within seconds, so this is mostly how long a repo with no CI waits.
 const NO_CHECKS_WAIT_MS = 2 * 60_000;
@@ -49,12 +54,23 @@ function ownersPull(pull, session, app) {
     && Date.parse(pull.created_at) >= Date.parse(session.createdAt);
 }
 
+// Run a GitHub read for the auto-merge and swallow a failure to undefined: a read that did not come back never merges.
+async function safely(what, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    console.warn(`auto-merge: ${what} failed`, { message: firstLine(err) });
+    return undefined;
+  }
+}
+
 // No review and no suite: nothing to wait for but the pull request itself.
 const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
 
 /**
  * @param {{store: {state: object, save: () => void}, github: object, slack: {available: boolean, postPr: Function}|null,
  *          ownApp?: () => {slug: string, login: string}|null,
+ *          runsOnName?: () => string|null,
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
@@ -75,7 +91,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  */
 export function createPrAnnouncer({
   store, github, githubOf = null, defaultProjectName = () => null, slack, gates: gatesOf = async () => null, now = Date.now, giveUpMs = () => DEFAULT_RETENTION.slackGiveUpMs,
-  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null,
+  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
   sessionKnown = () => true,
 }) {
   const { state } = store;
@@ -465,7 +481,98 @@ export function createPrAnnouncer({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
+    const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+    // Only checks still running held the merge: the pull request waits for them, and is decided again, not posted again.
+    if (decision?.retry && posted) {
+      item.autoMergeSince = new Date(now()).toISOString();
+      store.save();
+      // It is posted: its session is told so, and may stop, as for any other post.
+      await events.dropped?.(item, 'posted');
+      return;
+    }
     return drop(item, posted ? 'posted' : 'Slack did not take it');
+  }
+
+  // Merge the pull request when the auto-merge rules pass. Reached only with the review approving the head and every
+  // suite green; this adds the owner's rules (console/autoMerge.mjs) and the writes that cannot be taken back. The head
+  // the brief read goes to GitHub, so a push since this check makes GitHub refuse rather than merge the wrong commit.
+  async function maybeAutoMerge(item, { pull, brief, runs, qa, gates }) {
+    const autoMerge = gates?.autoMerge ?? null;
+    if (!autoMerge?.enabled) return null;
+    // A repo connected to several consoles merges from the one that does its automatic work, never from two at once.
+    const login = ownApp()?.login ?? null;
+    const [app, name = null] = (gates.runsOn ?? '').split('/');
+    if (gates.runsOn && (login !== app || (name !== null && name !== runsOnName()))) {
+      console.log('auto-merge: held', { number: item.number, reason: 'pullRequests.runsOn names another console', runsOn: gates.runsOn, login, project: projectOf(item) });
+      return null;
+    }
+    // A fork's branch, or one whose fork was deleted (`head.repo` null), is not the repo's own: a person merges it.
+    if (!pull.head?.repo?.full_name || pull.head.repo.full_name !== pull.base?.repo?.full_name) {
+      console.log('auto-merge: held', { number: item.number, reason: 'the head branch is not in the repo itself', project: projectOf(item) });
+      return null;
+    }
+    // A pull request into another branch (a release, a stacked one) lands where the review's rules were not written for.
+    if (!pull.base?.ref || pull.base.ref !== pull.base.repo?.default_branch) {
+      console.log('auto-merge: held', { number: item.number, reason: 'it does not target the default branch', project: projectOf(item) });
+      return null;
+    }
+    const files = await safely('auto-merge files', () => gh(item).pullFileChanges(item.number));
+    const decision = autoMergeDecision({
+      autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null, qaTitle: qa.check?.output?.title ?? null,
+      files: files === undefined ? null : files, ...otherChecks(runs, [gates?.mergeRisk?.check, gates?.qa?.check].filter(Boolean)),
+    });
+    if (!decision.merge) {
+      console.log('auto-merge: held', { number: item.number, reason: decision.reason, retry: decision.retry, project: projectOf(item) });
+      return decision;
+    }
+    const info = await safely('auto-merge info', () => gh(item).mergeInfo(item.number));
+    const blocked = !info || info.state !== 'open' || info.draft ? 'not open, a draft, or unread'
+      : info.inMergeQueue ? 'already in the merge queue'
+        : info.mergeableState === 'dirty' ? 'a conflict blocks it'
+          : info.headSha !== pull.head.sha ? 'the head moved' : null;
+    if (blocked) {
+      console.log('auto-merge: not merging', { number: item.number, reason: blocked, project: projectOf(item) });
+      return decision;
+    }
+    // `unknown` is GitHub not having worked it out yet. `unstable` is a commit status (not a check run, which the
+    // decision read) failing or pending: a failing one holds for good, a pending one is decided again.
+    if (info.mergeableState === 'unknown' || info.mergeableState === 'unstable') {
+      const status = info.mergeableState === 'unstable' ? await safely('auto-merge status', () => gh(item).combinedStatus(pull.head.sha)) : 'pending';
+      const failed = status === 'failure' || status === 'error';
+      const reason = info.mergeableState === 'unknown' ? 'GitHub has not worked out whether it can merge' : failed ? 'a commit status is failing' : 'a commit status is pending';
+      console.log('auto-merge: held', { number: item.number, reason, retry: !failed, project: projectOf(item) });
+      return { merge: false, reason, retry: !failed };
+    }
+    try {
+      if (info.mergeQueueEnabled) {
+        const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
+        console.log('auto-merge: enqueued', { number: item.number, position: position ?? null, reason: decision.reason });
+      } else {
+        const sha = await gh(item).squashMergePull(item.number, info.headSha, `${pull.title} (#${item.number})`);
+        console.log('auto-merge: merged', { number: item.number, sha: typeof sha === 'string' ? sha.slice(0, 7) : null, reason: decision.reason });
+      }
+    } catch (err) {
+      console.warn('auto-merge: the merge failed', { number: item.number, message: firstLine(err) });
+    }
+    return decision;
+  }
+
+  // A pull request posted already, whose merge waited only on checks still running: decided again with each read, and
+  // let go once the decision is final or the wait runs out. It is never posted twice.
+  async function decideAgain(item) {
+    const gates = await gatesOf(item.project ?? null, item.number);
+    const pull = await gh(item).pull(item.number);
+    if (pull.state !== 'open') return drop(item, 'closed');
+    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
+    const runs = await gh(item).checkRuns(pull.head.sha);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
+    if (!passed) return drop(item, 'no longer approved and green');
+    const qa = qaFor(item, pull, runs, gates?.qa ?? null);
+    const comments = (await gh(item).issueComments(item.number)) ?? [];
+    const reviewRuns = await reviewRunsFor(item, runs, pull.head.sha, gates);
+    const brief = buildBrief({ pull, review, runs, comments, suites, qa, gates, reviewRuns, ownApp: ownApp() });
+    const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+    if (!decision?.retry) return drop(item, 'auto-merge decided');
   }
 
   /** @returns {Promise<{passed: boolean, review: object|null, suites: object[]}>}  whether the gates passed on the head */
@@ -498,6 +605,7 @@ export function createPrAnnouncer({
         pinned.delete(item);
       }
     }
+    if (item.autoMergeSince) return decideAgain(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
@@ -536,6 +644,7 @@ export function createPrAnnouncer({
   function due(item) {
     const last = checkedAt.get(itemKey(item));
     if (last === undefined) return true;
+    if (item.autoMergeSince) return now() - last >= AUTO_MERGE_EVERY_MS;
     const everyMs = webhooksFlowing() && !waitsOnTheClock(item) ? Math.max(fallbackMs, CHECK_EVERY_MS) : CHECK_EVERY_MS;
     return now() - last >= everyMs;
   }
@@ -568,7 +677,7 @@ export function createPrAnnouncer({
 
   /** @returns {Set<string>}  the sessions whose pull request is still waiting to be posted */
   function waitingSessions() {
-    return new Set(pending().filter((p) => !watched(p)).map((p) => p.sessionId));
+    return new Set(pending().filter((p) => !watched(p) && !p.autoMergeSince).map((p) => p.sessionId));
   }
 
   // A getter: the channel is a setting, and can be set or cleared while the console runs.

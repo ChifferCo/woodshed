@@ -29,6 +29,7 @@ test('the reference project file parses, and writes every field of every section
     'pullRequests.review': raw.pullRequests.review, 'pullRequests.suites': raw.pullRequests.suites[0],
     'pullRequests.qa': raw.pullRequests.qa, 'pullRequests.mergeRisk': raw.pullRequests.mergeRisk,
     workflowLinks: raw.workflowLinks[0],
+    'pullRequests.autoMerge': raw.pullRequests.autoMerge,
   };
   assert.deepEqual(Object.keys(sections).sort(), Object.keys(PROJECT_FIELDS).sort(), 'every section the parser has');
   for (const [section, fields] of Object.entries(PROJECT_FIELDS)) {
