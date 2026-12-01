@@ -1235,7 +1235,10 @@
   narrow.addEventListener('change', closeCardMenu);
   // A scroll that moves the card too, the rail's or the page's, which would leave the menu behind. Not the App log's
   // own scroll to its end every 3 s, which moves nothing the menu is anchored to.
+  // Not the rail list put back at its place by a refresh (W.isRestoredScroll): a booting session refreshes every few
+  // seconds, and that would close the menu under the pointer. The hover card below clears the flag, so this reads it first.
   document.addEventListener('scroll', (e) => {
+    if (W.isRestoredScroll(e)) return;
     if (!cardMenu.el.hidden && (e.target === document || slots.rail?.contains(e.target))) closeCardMenu();
   }, true);
 
