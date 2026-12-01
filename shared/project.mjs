@@ -79,7 +79,7 @@ export const PROJECT_FIELDS = Object.freeze({
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
   workflowLinks: ['label', 'workflow'],
-  'pullRequests.autoMerge': ['enabled', 'tiers', 'paths'],
+  'pullRequests.autoMerge': ['enabled', 'tiers', 'paths', 'holdPaths', 'qaSkipPaths'],
 });
 
 const MERGE_TIERS = ['Low', 'Medium', 'High'];
@@ -577,7 +577,7 @@ function pullRequests(value) {
   // The console merges a pull request by itself when its rules pass: a merge-risk tier it allows, QA passed (when QA is
   // configured), and every file within `paths` (when set). It needs the review's approval and the trusted tier to read.
   const autoMerge = nullable(p.autoMerge, 'pullRequests.autoMerge', (a) => {
-    const f = fields(a, 'pullRequests.autoMerge', PROJECT_FIELDS['pullRequests.autoMerge'], { tiers: ['Low'], paths: [] });
+    const f = fields(a, 'pullRequests.autoMerge', PROJECT_FIELDS['pullRequests.autoMerge'], { tiers: ['Low'], paths: [], holdPaths: null, qaSkipPaths: null });
     if (!review) fail('pullRequests.autoMerge needs pullRequests.review: it merges only what the review approved');
     if (!mergeRisk) fail('pullRequests.autoMerge needs pullRequests.mergeRisk: it gates on the merge-risk tier');
     const tiers = list(f.tiers, 'pullRequests.autoMerge.tiers', (t, where) => {
@@ -588,6 +588,9 @@ function pullRequests(value) {
     return {
       enabled: boolean(f.enabled, 'pullRequests.autoMerge.enabled'),
       tiers, paths: list(f.paths, 'pullRequests.autoMerge.paths', repoPath),
+      // Unset, they are the console's defaults (console/autoMerge.mjs): writing [] for `holdPaths` holds nothing.
+      ...(f.holdPaths === null ? {} : { holdPaths: list(f.holdPaths, 'pullRequests.autoMerge.holdPaths', repoPath) }),
+      ...(f.qaSkipPaths === null ? {} : { qaSkipPaths: list(f.qaSkipPaths, 'pullRequests.autoMerge.qaSkipPaths', repoPath) }),
     };
   });
   if (runsOn !== null && !RUNS_ON.test(runsOn)) {

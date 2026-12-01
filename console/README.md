@@ -2909,14 +2909,24 @@ a signal that is missing is said to be missing:
 
 Auto-merge (`pullRequests.autoMerge`, off unless `enabled`) has the console
 merge a pull request itself once it is approved, every suite is green, no other
-check is failing or still running, QA has passed (when QA is configured), the
-trusted merge-risk tier is one of `tiers`, and every changed file, with a
-rename's old path, is within `paths`. QA's `Not covered: nothing to test` counts
-as passed only when `paths` is set, so the paths already confine the change.
-A branch from a fork, or from a deleted one, is never merged. Where
+check is failing, QA has passed (when QA is configured), and the trusted
+merge-risk tier is one of `tiers`. Every changed file, with a rename's old path,
+must be within `paths` when it is set, and none may be in `holdPaths` (by
+default `.github/`, `.woodshed/`, `.claude/` and every `CLAUDE.md`, `AGENTS.md`
+and `SKILL.md`: what a pull request could use to vouch for itself). It holds a
+pull request that deletes a test file, adds a skipped or focused test
+(`.skip`, `.only`, `.fixme`, `xit`), or removes more `expect(` lines than it
+adds. QA's `Not covered: nothing to test` counts as passed only when every
+changed file is within `qaSkipPaths` (by default `paths`). A path rule is a
+directory (`docs/`), a prefix (`src/gen*`), a glob as in a workflow's `paths`
+(`**/*.test.ts`), or an exact path.
+A branch from a fork, or from a deleted one, is never merged, nor a pull
+request into any branch but the default one. Where
 `pullRequests.runsOn` is set, only that console merges, matched by its App and,
 after a slash, its name. Like the Slack post it follows, it needs the project's
-Slack channel. It enqueues at the reviewed head
+Slack channel. When the only thing holding it is a check still running, the
+pull request is posted once and then decided again at each read until the
+checks finish or the Slack wait runs out. It enqueues at the reviewed head
 where the base branch has a merge queue, else squash-merges; a push since the
 brief read makes GitHub refuse, not merge the wrong commit. It logs
 `auto-merge: merged` / `enqueued`, or `auto-merge: held` with the reason.

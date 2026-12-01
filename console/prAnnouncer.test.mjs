@@ -40,6 +40,7 @@ function setup({
     reviews: async () => reviews,
     checkRuns: async () => runs,
     pullFiles: async () => files,
+    pullFileChanges: async () => files.map((f) => (typeof f === 'string' ? { filename: f, previousFilename: null, status: 'modified', patch: '' } : f)),
     defaultBranchFile: async (path) => workflows[path] ?? null,
     comments: [],
     comment: async function (number, body) { github.comments.push({ number, body }); return 1; },
@@ -1145,7 +1146,7 @@ const LOW_RISK = {
   output: { title: 'Low: a one-line copy change', summary: '' }, details_url: 'https://github.com/acme/app/actions/runs/41700000001',
 };
 const QA_PASS = { name: 'QA', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success', output: { title: 'Pass: 2 test cases passed' } };
-const OWN_BRANCH = { head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { repo: { full_name: 'acme/app' } } };
+const OWN_BRANCH = { head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { ref: 'main', repo: { full_name: 'acme/app', default_branch: 'main' } } };
 const AUTO = (over = {}) => ({ ...GATES, autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'], ...over } });
 
 function autoSetup(gatesOver, setupOver = {}) {
@@ -1245,4 +1246,58 @@ test('auto-merge: QA with nothing to test passes only for a change the paths con
   await anyPath.announcer.track(anyPath.session);
   await anyPath.announcer.check();
   assert.deepEqual(anyPath.calls.merged, [], 'with no paths, QA has to pass');
+});
+
+test('auto-merge: a change to the repo\'s CI or agent instructions waits for a person', async () => {
+  for (const name of ['.github/workflows/ci.yml', 'docs/CLAUDE.md']) {
+    const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [name] });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], name);
+  }
+});
+
+test('auto-merge: a pull request that weakens its tests waits for a person', async () => {
+  const weaker = { filename: 'src/a.test.ts', previousFilename: null, status: 'modified', patch: "+  it.skip('works', () => {" };
+  const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [weaker] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a check still running is waited for, and the pull request is posted once', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, slack, store, session, calls, advance, dropped } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [], 'not while lint runs');
+  assert.equal(slack.posts.length, 1);
+  assert.equal(store.state.slackPending.length, 1, 'it keeps waiting');
+  assert.deepEqual(dropped, ['posted'], 'its session hears it was posted');
+  assert.equal(announcer.waitingSessions().size, 0, 'and is not kept running for the merge');
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'success')];
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1, 'merged once lint passed');
+  assert.equal(slack.posts.length, 1, 'not posted again');
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a check that fails while it is waited for lets the pull request go unmerged', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'failure')];
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a pull request into a branch other than the default one is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { pull: { base: { ref: 'release-1', repo: { full_name: 'acme/app', default_branch: 'main' } } } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
 });

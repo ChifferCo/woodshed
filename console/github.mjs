@@ -434,6 +434,21 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       return ghApi(['--method', 'PUT', `repos/${currentRepo()}/pulls/${number}/merge`, '-f', 'merge_method=squash',
         '-f', `sha=${headSha}`, '-f', `commit_title=${subject}`, '--jq', '.sha']);
     },
+    /**
+     * The pull request's changed files with what auto-merge reads of each: a rename's old path, the status and the diff
+     * (GitHub leaves `patch` out of a file too big to show).
+     * @returns {Promise<{filename: string, previousFilename: string|null, status: string, patch: string|null}[]|null>}
+     *   null when there are more than we read
+     */
+    async pullFileChanges(number) {
+      const files = [];
+      for (let page = 1; page <= MAX_PULL_FILE_PAGES; page++) {
+        const batch = (await ghApi([`repos/${currentRepo()}/pulls/${number}/files?per_page=${PAGE_SIZE}&page=${page}`])) ?? [];
+        files.push(...batch.map((f) => ({ filename: f.filename, previousFilename: f.previous_filename ?? null, status: f.status, patch: f.patch ?? null })));
+        if (batch.length < PAGE_SIZE) return files;
+      }
+      return null;
+    },
     /** @returns {Promise<string[]|null>}  the pull request's file paths, a rename's old one too, or null when there are more than we read */
     async pullFiles(number) {
       const files = [];

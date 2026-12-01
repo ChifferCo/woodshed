@@ -15,7 +15,7 @@
 // stops when the pull request closes, the session ends, or the wait runs out, with nothing written on GitHub.
 
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
-import { autoMergeDecision } from './autoMerge.mjs';
+import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
 import { approvalNotesFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
 import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
@@ -477,42 +477,59 @@ export function createPrAnnouncer({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
-    await maybeAutoMerge(item, { pull, brief, qa, gates });
+    const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+    // Only checks still running held the merge: the pull request waits for them, and is decided again, not posted again.
+    if (decision?.retry && posted) {
+      item.autoMergeSince = new Date(now()).toISOString();
+      store.save();
+      // It is posted: its session is told so, and may stop, as for any other post.
+      await events.dropped?.(item, 'posted');
+      return;
+    }
     return drop(item, posted ? 'posted' : 'Slack did not take it');
   }
 
   // Merge the pull request when the auto-merge rules pass. Reached only with the review approving the head and every
   // suite green; this adds the owner's rules (console/autoMerge.mjs) and the writes that cannot be taken back. The head
   // the brief read goes to GitHub, so a push since this check makes GitHub refuse rather than merge the wrong commit.
-  async function maybeAutoMerge(item, { pull, brief, qa, gates }) {
+  async function maybeAutoMerge(item, { pull, brief, runs, qa, gates }) {
     const autoMerge = gates?.autoMerge ?? null;
-    if (!autoMerge?.enabled) return;
+    if (!autoMerge?.enabled) return null;
     // A repo connected to several consoles merges from the one that does its automatic work, never from two at once.
     const login = ownApp()?.login ?? null;
     const [app, name = null] = (gates.runsOn ?? '').split('/');
     if (gates.runsOn && (login !== app || (name !== null && name !== runsOnName()))) {
       console.log('auto-merge: held', { number: item.number, reason: 'pullRequests.runsOn names another console', runsOn: gates.runsOn, login, project: projectOf(item) });
-      return;
+      return null;
     }
     // A fork's branch, or one whose fork was deleted (`head.repo` null), is not the repo's own: a person merges it.
     if (!pull.head?.repo?.full_name || pull.head.repo.full_name !== pull.base?.repo?.full_name) {
       console.log('auto-merge: held', { number: item.number, reason: 'the head branch is not in the repo itself', project: projectOf(item) });
-      return;
+      return null;
     }
-    const changedFiles = await safely('auto-merge files', () => gh(item).pullFiles(item.number));
+    // A pull request into another branch (a release, a stacked one) lands where the review's rules were not written for.
+    if (!pull.base?.ref || pull.base.ref !== pull.base.repo?.default_branch) {
+      console.log('auto-merge: held', { number: item.number, reason: 'it does not target the default branch', project: projectOf(item) });
+      return null;
+    }
+    const files = await safely('auto-merge files', () => gh(item).pullFileChanges(item.number));
     const decision = autoMergeDecision({
       autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null, qaTitle: qa.check?.output?.title ?? null,
-      changedFiles: changedFiles === undefined ? null : changedFiles, notGreen: brief.facts?.notGreen ?? null,
+      files: files === undefined ? null : files, ...otherChecks(runs, [gates?.mergeRisk?.check, gates?.qa?.check].filter(Boolean)),
     });
     if (!decision.merge) {
-      console.log('auto-merge: held', { number: item.number, reason: decision.reason, project: projectOf(item) });
-      return;
+      console.log('auto-merge: held', { number: item.number, reason: decision.reason, retry: decision.retry, project: projectOf(item) });
+      return decision;
     }
     const info = await safely('auto-merge info', () => gh(item).mergeInfo(item.number));
-    if (!info || info.state !== 'open' || info.draft) return;
-    if (info.inMergeQueue) return console.log('auto-merge: already in the merge queue', { number: item.number });
-    if (info.mergeableState === 'dirty') return console.log('auto-merge: a conflict blocks it', { number: item.number });
-    if (info.headSha !== pull.head.sha) return console.log('auto-merge: the head moved, not merging', { number: item.number });
+    const blocked = !info || info.state !== 'open' || info.draft ? 'not open, a draft, or unread'
+      : info.inMergeQueue ? 'already in the merge queue'
+        : info.mergeableState === 'dirty' ? 'a conflict blocks it'
+          : info.headSha !== pull.head.sha ? 'the head moved' : null;
+    if (blocked) {
+      console.log('auto-merge: not merging', { number: item.number, reason: blocked, project: projectOf(item) });
+      return decision;
+    }
     try {
       if (info.mergeQueueEnabled) {
         const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
@@ -524,6 +541,25 @@ export function createPrAnnouncer({
     } catch (err) {
       console.warn('auto-merge: the merge failed', { number: item.number, message: firstLine(err) });
     }
+    return decision;
+  }
+
+  // A pull request posted already, whose merge waited only on checks still running: decided again with each read, and
+  // let go once the decision is final or the wait runs out. It is never posted twice.
+  async function decideAgain(item) {
+    const gates = await gatesOf(item.project ?? null, item.number);
+    const pull = await gh(item).pull(item.number);
+    if (pull.state !== 'open') return drop(item, 'closed');
+    if (now() - Date.parse(item.autoMergeSince) > giveUpMs()) return drop(item, 'checks still running when the wait ran out');
+    const runs = await gh(item).checkRuns(pull.head.sha);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
+    if (!passed) return drop(item, 'no longer approved and green');
+    const qa = qaFor(item, pull, runs, gates?.qa ?? null);
+    const comments = (await gh(item).issueComments(item.number)) ?? [];
+    const reviewRuns = await reviewRunsFor(item, runs, pull.head.sha, gates);
+    const brief = buildBrief({ pull, review, runs, comments, suites, qa, gates, reviewRuns, ownApp: ownApp() });
+    const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+    if (!decision?.retry) return drop(item, 'auto-merge decided');
   }
 
   /** @returns {Promise<{passed: boolean, review: object|null, suites: object[]}>}  whether the gates passed on the head */
@@ -556,6 +592,7 @@ export function createPrAnnouncer({
         pinned.delete(item);
       }
     }
+    if (item.autoMergeSince) return decideAgain(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
@@ -588,7 +625,7 @@ export function createPrAnnouncer({
   function waitsOnTheClock(item) {
     const holding = item.heldAt && now() - Date.parse(item.heldAt) < APPROVAL_GRACE_MS + CHECK_EVERY_MS;
     // A watched session not told yet is tried again each minute, with no webhook to say claude opened.
-    return Boolean(holding || item.qaSince || item.untoldSaid);
+    return Boolean(holding || item.qaSince || item.untoldSaid || item.autoMergeSince);
   }
 
   function due(item) {
@@ -626,7 +663,7 @@ export function createPrAnnouncer({
 
   /** @returns {Set<string>}  the sessions whose pull request is still waiting to be posted */
   function waitingSessions() {
-    return new Set(pending().filter((p) => !watched(p)).map((p) => p.sessionId));
+    return new Set(pending().filter((p) => !watched(p) && !p.autoMergeSince).map((p) => p.sessionId));
   }
 
   // A getter: the channel is a setting, and can be set or cleared while the console runs.

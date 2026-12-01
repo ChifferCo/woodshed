@@ -273,6 +273,13 @@ pullRequests:
     enabled: true
     # Default: [Low]. The merge-risk tiers allowed to auto-merge.
     tiers: [Low]
-    # Default: []. When set, every changed file must be within one of these: a path, a directory (ending in `/`), or a
-    # prefix (ending in `*`). Empty allows any files.
-    paths: [docs/, README.md]
+    # Default: []. When set, every changed file must be within one of these: a path, a directory (ending in `/`), a
+    # prefix (ending in `*`), or a glob as in a workflow's `paths` (`**/*.test.ts`). Empty allows any files.
+    paths: [docs/, README.md, '**/*.md']
+    # Default: .github/, .woodshed/, .claude/ and every CLAUDE.md, AGENTS.md and SKILL.md. A change to any of these
+    # always waits for a person, whatever its tier: they are how a pull request could vouch for itself. Same rule forms
+    # as `paths`; [] holds none.
+    holdPaths: [.github/, .woodshed/, .claude/, '**/CLAUDE.md', '**/AGENTS.md', '**/SKILL.md']
+    # Default: `paths`. When QA's planner finds nothing to test, the pull request may still merge if every changed file
+    # is within these. Empty or unset with `paths` empty: QA must pass.
+    qaSkipPaths: ['**/*.md']

@@ -58,7 +58,7 @@ export function checksPass(checkRuns) {
 }
 
 // A GitHub Actions path filter as a regular expression: `**` crosses folders, `*` and `?` do not.
-function filterPattern(glob) {
+export function filterPattern(glob) {
   let out = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
