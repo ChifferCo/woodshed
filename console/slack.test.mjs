@@ -189,7 +189,9 @@ test('a reaction that fails changes nothing, and who someone is comes from users
   assert.equal(calls.posts[0].body, null);
 
   const broken = createSlack({ store: storeWith(''), secrets, fetchImpl: async () => { throw new Error('ECONNRESET'); } });
-  await broken.react({ channel: 'C1', ts: '1.1', name: 'eyes' });
+  assert.deepEqual(await broken.react({ channel: 'C1', ts: '1.1', name: 'eyes' }), { ok: false, error: 'unreachable' });
+  const refused = createSlack({ store: storeWith(''), secrets, fetchImpl: async () => ({ status: 200, json: async () => ({ ok: false, error: 'invalid_name' }) }) });
+  assert.deepEqual(await refused.react({ channel: 'C1', ts: '1.1', name: 'merge' }), { ok: false, error: 'invalid_name' }, 'Slack\'s reason comes back');
   await assert.rejects(broken.person('U1'), /ECONNRESET/, 'Slack out of reach is worth a retry, not a refusal');
 });
 
