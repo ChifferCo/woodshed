@@ -2915,8 +2915,8 @@ must be within `paths` when it is set, and none may be in `holdPaths` (by
 default `.github/`, `.woodshed/`, `.claude/` and every `CLAUDE.md`, `AGENTS.md`
 and `SKILL.md`: what a pull request could use to vouch for itself). It holds a
 pull request that deletes a test file, adds a skipped or focused test
-(`.skip`, `.only`, `.fixme`, `xit`), or removes more `expect(` lines than it
-adds. That test check is a heuristic read of the diff, not of what the tests
+(`.skip`, `.only`, `.fixme`, `xit`), or removes more assertion lines
+(`expect(`, `assert(`, `assert.equal(`) than it adds. That test check is a heuristic read of the diff, not of what the tests
 do: it can miss a test weakened another way (an assertion loosened, a test
 emptied), and it holds a pull request that moves assertions into a helper. A
 commit status failing (GitHub's `unstable`) holds it for good; a pending one,

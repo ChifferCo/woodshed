@@ -18,6 +18,10 @@ export const DEFAULT_HOLD_PATHS = ['.github/', '.woodshed/', '.claude/', '**/CLA
 const PASSING = new Set(['success', 'neutral', 'skipped']);
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const SKIPPED_TEST = /^\+.*\b(it|test|describe)\.(skip|only|fixme)\b|^\+.*\bx(it|describe)\(/m;
+// An assertion line: Jest's, Vitest's or Playwright's `expect(`, or node:assert's `assert(` and `assert.equal(`.
+const ASSERTION = String.raw`\b(?:expect|assert(?:\.\w+)*)\(`;
+const REMOVED_ASSERTION = new RegExp(`^-.*${ASSERTION}`, 'gm');
+const ADDED_ASSERTION = new RegExp(`^\\+.*${ASSERTION}`, 'gm');
 const count = (patch, re) => (patch.match(re) ?? []).length;
 
 /**
@@ -54,7 +58,7 @@ function weakensTests(files) {
   if (files.some((f) => f.status === 'removed' && TEST_FILE.test(f.filename))) return 'it deletes a test file';
   const patches = files.map((f) => f.patch ?? '').join('\n');
   if (SKIPPED_TEST.test(patches)) return 'it adds a skipped or focused test';
-  if (count(patches, /^-.*\bexpect\(/gm) > count(patches, /^\+.*\bexpect\(/gm)) return 'it removes more assertions than it adds';
+  if (count(patches, REMOVED_ASSERTION) > count(patches, ADDED_ASSERTION)) return 'it removes more assertions than it adds';
   return null;
 }
 
