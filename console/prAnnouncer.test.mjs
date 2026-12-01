@@ -1301,3 +1301,16 @@ test('auto-merge: a pull request into a branch other than the default one is not
   await announcer.check();
   assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
 });
+
+test('auto-merge: a commit status failing or pending holds it until GitHub no longer calls it unstable', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+  assert.equal(store.state.slackPending.length, 1, 'decided again later');
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => ({ ...(await read(n)), mergeableState: 'clean' });
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1);
+});

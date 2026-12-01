@@ -530,6 +530,12 @@ export function createPrAnnouncer({
       console.log('auto-merge: not merging', { number: item.number, reason: blocked, project: projectOf(item) });
       return decision;
     }
+    // GitHub says `unstable` for a commit status (not a check run, which the decision read) failing or still pending:
+    // decided again, so a pending one that passes still merges, and a failing one is let go when the wait runs out.
+    if (info.mergeableState === 'unstable') {
+      console.log('auto-merge: held', { number: item.number, reason: 'a commit status is failing or pending', retry: true, project: projectOf(item) });
+      return { merge: false, reason: 'a commit status is failing or pending', retry: true };
+    }
     try {
       if (info.mergeQueueEnabled) {
         const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
