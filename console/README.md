@@ -2908,7 +2908,10 @@ a signal that is missing is said to be missing:
   the project file turns on `pullRequests.autoMerge` (below).
 
 Auto-merge (`pullRequests.autoMerge`, off unless `enabled`) has the console
-merge a pull request itself once it is approved, every suite is green, no other
+merge a pull request itself, but only one a shared session opened, since the
+console follows those to their Slack post. A pull request someone opens by hand,
+or one from a My Woodshed session, is never merged by the console. It merges
+once the pull request is approved, every suite is green, no other
 check is failing, QA has passed (when QA is configured), and the trusted
 merge-risk tier is one of `tiers`. Every changed file, with a rename's old path,
 must be within `paths` when it is set, and none may be in `holdPaths` (by
