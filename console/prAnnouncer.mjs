@@ -547,7 +547,7 @@ export function createPrAnnouncer({
       if (info.mergeQueueEnabled) {
         const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
         console.log('auto-merge: enqueued', { number: item.number, position: position ?? null, reason: decision.reason });
-        await tellThread(item, `Added to the merge queue${Number(position) > 0 ? ` at position ${Number(position)}` : ''}: ${decision.reason}.`);
+        await tellThread(item, `Added to the merge queue: ${decision.reason}.`);
       } else {
         const sha = await gh(item).squashMergePull(item.number, info.headSha, `${pull.title} (#${item.number})`);
         const short = typeof sha === 'string' ? sha.slice(0, 7) : null;

@@ -1367,7 +1367,7 @@ test('auto-merge: a pull request added to the merge queue says so in its thread'
   slack.postResult = { channel: 'C1', ts: '111.222' };
   await announcer.track(session);
   await announcer.check();
-  assert.deepEqual(slack.replies.map((r) => r.markdown), ['🤖 Added to the merge queue at position 1: Low merge risk, within the auto-merge rules.']);
+  assert.deepEqual(slack.replies.map((r) => r.markdown), ['🤖 Added to the merge queue: Low merge risk, within the auto-merge rules.']);
 });
 
 test('auto-merge: a held pull request gets nothing in Slack beyond its post', async () => {
