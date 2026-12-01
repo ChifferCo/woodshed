@@ -2929,7 +2929,7 @@ export function createFleet({
 
   /**
    * A pull request whose review runs in a session (pullRequests.review.runner: woodshed): when its head commit carries
-   * the review's rerun tag, or was pushed over the review's approval and dismissed it (approvalDismissed), and no
+   * the review's rerun tag or one of its aliases, or was pushed over the review's approval and dismissed it (approvalDismissed), and no
    * session has reviewed that commit, a review session starts, as the pull request's author. Once for each commit. Cheap to call on any pull request change: it returns early unless the runner is
    * `woodshed`.
    * @param {{number: number, project?: string|null}} args
@@ -2945,7 +2945,7 @@ export function createFleet({
     if (state.sessions.some((s) => isReview(s) && s.number === number && onProject(s, project) && s.review.sha === pull.head.sha)) return { unrecorded: true };
     if (review.rerun) {
       const message = await safely('review head commit', () => gh.commitMessage(pull.head.sha));
-      const tagged = Boolean(message?.includes(review.rerun));
+      const tagged = [review.rerun, ...(review.rerunAliases ?? [])].some((tag) => message?.includes(tag));
       if (!tagged && !(await approvalDismissed(project, gh, number, pull.head.sha))) return { unrecorded: true };
     }
     const owner = pullOwner(project, pull, number);

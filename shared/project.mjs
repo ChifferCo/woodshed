@@ -74,7 +74,7 @@ export const PROJECT_FIELDS = Object.freeze({
   app: ['start', 'stop', 'frontendPort', 'backendPort', 'logs', 'paths', 'howToProve'],
   apps: ['name', 'label', 'start', 'stop', 'frontendPort', 'backendPort', 'logs', 'paths', 'howToProve'],
   pullRequests: ['review', 'suites', 'qa', 'mergeRisk', 'runsOn', 'autoMerge'],
-  'pullRequests.review': ['author', 'heading', 'workflow', 'rerun', 'commentAuthor', 'runner'],
+  'pullRequests.review': ['author', 'heading', 'workflow', 'rerun', 'rerunAliases', 'commentAuthor', 'runner'],
   'pullRequests.suites': ['name', 'workflow', 'jobs', 'rerun'],
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
@@ -525,7 +525,7 @@ export function appNamed(project, name) {
 function pullRequests(value) {
   const p = fields(value, 'pullRequests', PROJECT_FIELDS.pullRequests, { review: null, suites: [], qa: null, mergeRisk: null, runsOn: null, autoMerge: null });
   const review = nullable(p.review, 'pullRequests.review', (r) => {
-    const f = fields(r, 'pullRequests.review', PROJECT_FIELDS['pullRequests.review'], { rerun: null, commentAuthor: null, runner: 'actions', workflow: null, author: null });
+    const f = fields(r, 'pullRequests.review', PROJECT_FIELDS['pullRequests.review'], { rerun: null, rerunAliases: [], commentAuthor: null, runner: 'actions', workflow: null, author: null });
     if (!QA_RUNNERS.includes(f.runner)) fail(`pullRequests.review.runner must be one of ${QA_RUNNERS.join(', ')} (it is ${JSON.stringify(f.runner)})`);
     // With `actions` the review runs in a workflow, named here; with `woodshed` it runs as a console session and the
     // workflow is the console's App, not a file (so the merge-risk check is trusted from the App, not a workflow run).
@@ -534,9 +534,11 @@ function pullRequests(value) {
     // A session's verdict and comment are the console's own Apps', whose logins it fills in (console/reviewLogins.mjs).
     if (f.runner !== 'woodshed' && !Object.hasOwn(r, 'author')) fail('pullRequests.review is missing author');
     const author = f.runner === 'woodshed' && !Object.hasOwn(r, 'author') ? null : string(f.author, 'pullRequests.review.author');
+    if (Array.isArray(f.rerunAliases) && f.rerunAliases.length && f.rerun === null) fail('pullRequests.review.rerunAliases needs rerun: with no rerun, every commit is reviewed already');
     return {
       author, heading: string(f.heading, 'pullRequests.review.heading'),
       workflow, rerun: nullable(f.rerun, 'pullRequests.review.rerun', string),
+      ...(f.rerunAliases?.length ? { rerunAliases: list(f.rerunAliases, 'pullRequests.review.rerunAliases', string) } : {}),
       commentAuthor: nullable(f.commentAuthor, 'pullRequests.review.commentAuthor', string), runner: f.runner,
     };
   });

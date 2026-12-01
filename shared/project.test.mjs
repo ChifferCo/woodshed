@@ -308,6 +308,14 @@ test('autoMerge: tiers and paths default, enabled is required, and it needs revi
   assert.throws(() => full({ ...PULL_REQUESTS, mergeRisk: null, autoMerge: { enabled: true } }), /pullRequests\.autoMerge needs pullRequests\.mergeRisk/);
 });
 
+test('review.rerunAliases: other tags that start the review, left out when empty, and only beside a rerun', () => {
+  const review = (r) => parseProject({ ...EMPTY_PROJECT, pullRequests: { ...PULL_REQUESTS, review: r } }).pullRequests.review;
+  assert.deepEqual(review({ ...REVIEW, rerunAliases: ['[ai]'] }).rerunAliases, ['[ai]']);
+  assert.equal(Object.hasOwn(review({ ...REVIEW, rerunAliases: [] }), 'rerunAliases'), false);
+  assert.throws(() => review({ ...REVIEW, rerunAliases: '[ai]' }), /pullRequests\.review\.rerunAliases must be a list/);
+  assert.throws(() => review({ ...REVIEW, rerun: null, rerunAliases: ['[ai]'] }), /rerunAliases needs rerun/);
+});
+
 test('a wrong pullRequests section names the field', () => {
   const full = (pullRequests) => parseProject({ ...EMPTY_PROJECT, pullRequests });
   const { suites, ...noSuites } = PULL_REQUESTS;
