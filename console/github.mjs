@@ -424,6 +424,10 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
         mergeableState: pull.mergeable_state ?? null, mergeQueueEnabled: Boolean(prq.isMergeQueueEnabled), inMergeQueue: Boolean(prq.isInMergeQueue),
       };
     },
+    /** @returns {Promise<string|null>}  the commit's combined status: `success`, `pending`, `failure` or `error` */
+    async combinedStatus(sha) {
+      return (await ghApi([`repos/${currentRepo()}/commits/${sha}/status`]))?.state ?? null;
+    },
     /** @returns {Promise<number|null>}  the queue position; `expectedHeadOid` makes GitHub refuse a head that moved. */
     enqueuePull(nodeId, headSha) {
       return ghApi(['graphql', '-f', `query=${ENQUEUE_MUTATION}`, '-f', `pr=${nodeId}`, '-f', `sha=${headSha}`,

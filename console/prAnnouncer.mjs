@@ -23,6 +23,10 @@ import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
 const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
+// A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
+// calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
+const AUTO_MERGE_EVERY_MS = 5 * 60_000;
+const AUTO_MERGE_WAIT_MS = 3 * 60 * 60_000;
 // With no gates, how long a pull request with no checks at all waits for some to show before it is posted: GitHub
 // Actions shows a run within seconds, so this is mostly how long a repo with no CI waits.
 const NO_CHECKS_WAIT_MS = 2 * 60_000;
@@ -530,18 +534,21 @@ export function createPrAnnouncer({
       console.log('auto-merge: not merging', { number: item.number, reason: blocked, project: projectOf(item) });
       return decision;
     }
-    // GitHub says `unstable` for a commit status (not a check run, which the decision read) failing or still pending:
-    // decided again, so a pending one that passes still merges, and a failing one is let go when the wait runs out.
-    if (info.mergeableState === 'unstable') {
-      console.log('auto-merge: held', { number: item.number, reason: 'a commit status is failing or pending', retry: true, project: projectOf(item) });
-      return { merge: false, reason: 'a commit status is failing or pending', retry: true };
+    // `unknown` is GitHub not having worked it out yet. `unstable` is a commit status (not a check run, which the
+    // decision read) failing or pending: a failing one holds for good, a pending one is decided again.
+    if (info.mergeableState === 'unknown' || info.mergeableState === 'unstable') {
+      const status = info.mergeableState === 'unstable' ? await safely('auto-merge status', () => gh(item).combinedStatus(pull.head.sha)) : 'pending';
+      const failed = status === 'failure' || status === 'error';
+      const reason = info.mergeableState === 'unknown' ? 'GitHub has not worked out whether it can merge' : failed ? 'a commit status is failing' : 'a commit status is pending';
+      console.log('auto-merge: held', { number: item.number, reason, retry: !failed, project: projectOf(item) });
+      return { merge: false, reason, retry: !failed };
     }
     try {
       if (info.mergeQueueEnabled) {
         const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
         console.log('auto-merge: enqueued', { number: item.number, position: position ?? null, reason: decision.reason });
       } else {
-        const sha = await gh(item).squashMergePull(item.number, info.headSha, pull.title);
+        const sha = await gh(item).squashMergePull(item.number, info.headSha, `${pull.title} (#${item.number})`);
         console.log('auto-merge: merged', { number: item.number, sha: typeof sha === 'string' ? sha.slice(0, 7) : null, reason: decision.reason });
       }
     } catch (err) {
@@ -556,7 +563,7 @@ export function createPrAnnouncer({
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
-    if (now() - Date.parse(item.autoMergeSince) > giveUpMs()) return drop(item, 'checks still running when the wait ran out');
+    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     if (!passed) return drop(item, 'no longer approved and green');
@@ -631,12 +638,13 @@ export function createPrAnnouncer({
   function waitsOnTheClock(item) {
     const holding = item.heldAt && now() - Date.parse(item.heldAt) < APPROVAL_GRACE_MS + CHECK_EVERY_MS;
     // A watched session not told yet is tried again each minute, with no webhook to say claude opened.
-    return Boolean(holding || item.qaSince || item.untoldSaid || item.autoMergeSince);
+    return Boolean(holding || item.qaSince || item.untoldSaid);
   }
 
   function due(item) {
     const last = checkedAt.get(itemKey(item));
     if (last === undefined) return true;
+    if (item.autoMergeSince) return now() - last >= AUTO_MERGE_EVERY_MS;
     const everyMs = webhooksFlowing() && !waitsOnTheClock(item) ? Math.max(fallbackMs, CHECK_EVERY_MS) : CHECK_EVERY_MS;
     return now() - last >= everyMs;
   }

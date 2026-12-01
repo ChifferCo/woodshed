@@ -1158,6 +1158,7 @@ function autoSetup(gatesOver, setupOver = {}) {
   });
   s.github.mergeInfo = async () => ({ nodeId: 'PR_1', headSha: 'abc', state: 'open', draft: false, mergeableState: 'clean', mergeQueueEnabled: false, inMergeQueue: false, ...(setupOver.mergeInfo ?? {}) });
   s.github.squashMergePull = async (number, headSha, subject) => { calls.merged.push({ number, headSha, subject }); return 'd'.repeat(40); };
+  s.github.combinedStatus = async () => setupOver.status ?? 'pending';
   s.github.enqueuePull = async (nodeId, headSha) => { calls.enqueued.push({ nodeId, headSha }); return 1; };
   return { ...s, calls };
 }
@@ -1166,7 +1167,7 @@ test('auto-merge: an eligible pull request is squash-merged when there is no mer
   const { announcer, session, calls } = autoSetup(AUTO());
   await announcer.track(session);
   await announcer.check();
-  assert.deepEqual(calls.merged, [{ number: 7, headSha: 'abc', subject: 'Add GTM' }]);
+  assert.deepEqual(calls.merged, [{ number: 7, headSha: 'abc', subject: 'Add GTM (#7)' }]);
   assert.deepEqual(calls.enqueued, []);
 });
 
@@ -1276,7 +1277,7 @@ test('auto-merge: a check still running is waited for, and the pull request is p
   assert.deepEqual(dropped, ['posted'], 'its session hears it was posted');
   assert.equal(announcer.waitingSessions().size, 0, 'and is not kept running for the merge');
   github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'success')];
-  advance(2 * 60 * 1000);
+  advance(5 * 60 * 1000);
   await announcer.check();
   assert.equal(calls.merged.length, 1, 'merged once lint passed');
   assert.equal(slack.posts.length, 1, 'not posted again');
@@ -1289,7 +1290,7 @@ test('auto-merge: a check that fails while it is waited for lets the pull reques
   await announcer.track(session);
   await announcer.check();
   github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'failure')];
-  advance(2 * 60 * 1000);
+  advance(5 * 60 * 1000);
   await announcer.check();
   assert.deepEqual(calls.merged, []);
   assert.deepEqual(store.state.slackPending, []);
@@ -1310,7 +1311,38 @@ test('auto-merge: a commit status failing or pending holds it until GitHub no lo
   assert.equal(store.state.slackPending.length, 1, 'decided again later');
   const read = github.mergeInfo;
   github.mergeInfo = async (n) => ({ ...(await read(n)), mergeableState: 'clean' });
-  advance(2 * 60 * 1000);
+  advance(5 * 60 * 1000);
   await announcer.check();
   assert.equal(calls.merged.length, 1);
+});
+
+test('auto-merge: a failing commit status holds it for good, and GitHub still working it out is decided again', async () => {
+  const failing = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' }, status: 'failure' });
+  await failing.announcer.track(failing.session);
+  await failing.announcer.check();
+  assert.deepEqual(failing.calls.merged, []);
+  assert.deepEqual(failing.store.state.slackPending, [], 'not read again');
+  const unknown = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unknown' } });
+  await unknown.announcer.track(unknown.session);
+  await unknown.announcer.check();
+  assert.equal(unknown.store.state.slackPending.length, 1, 'read again');
+});
+
+test('auto-merge: a merge waiting on checks is read every 5 minutes and let go after 3 hours', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  let reads = 0;
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => { reads++; return read(n); };
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 0, 'not read again within 5 minutes');
+  advance(3 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 1);
+  advance(3 * 60 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, [], 'let go once the wait ran out');
 });

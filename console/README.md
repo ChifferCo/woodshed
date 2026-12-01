@@ -2919,8 +2919,9 @@ pull request that deletes a test file, adds a skipped or focused test
 adds. That test check is a heuristic read of the diff, not of what the tests
 do: it can miss a test weakened another way (an assertion loosened, a test
 emptied), and it holds a pull request that moves assertions into a helper. A
-commit status failing or pending (GitHub's `unstable`) holds it too, decided
-again as for a check still running. QA's `Not covered: nothing to test` counts
+commit status failing (GitHub's `unstable`) holds it for good; a pending one,
+or a merge state GitHub has not worked out yet, is decided again as for a check
+still running. QA's `Not covered: nothing to test` counts
 as passed only when every
 changed file is within `qaSkipPaths` (by default `paths`). A path rule is a
 directory (`docs/`), a prefix (`src/gen*`), a glob as in a workflow's `paths`
@@ -2930,8 +2931,8 @@ request into any branch but the default one. Where
 `pullRequests.runsOn` is set, only that console merges, matched by its App and,
 after a slash, its name. Like the Slack post it follows, it needs the project's
 Slack channel. When the only thing holding it is a check still running, the
-pull request is posted once and then decided again at each read until the
-checks finish or the Slack wait runs out. It enqueues at the reviewed head
+pull request is posted once and then decided again every 5 minutes, for 3
+hours at most, until the checks finish. It enqueues at the reviewed head
 where the base branch has a merge queue, else squash-merges; a push since the
 brief read makes GitHub refuse, not merge the wrong commit. It logs
 `auto-merge: merged` / `enqueued`, or `auto-merge: held` with the reason.
