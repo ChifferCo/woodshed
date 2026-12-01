@@ -2937,8 +2937,10 @@ Slack channel. When the only thing holding it is a check still running, the
 pull request is posted once and then decided again every 5 minutes, for 3
 hours at most, until the checks finish. It enqueues at the reviewed head
 where the base branch has a merge queue, else squash-merges; a push since the
-brief read makes GitHub refuse, not merge the wrong commit. It logs
-`auto-merge: merged` / `enqueued`, or `auto-merge: held` with the reason.
+brief read makes GitHub refuse, not merge the wrong commit. Its Slack post then
+gets a ✅ and a line in its thread (`🤖 Merged as …` or `🤖 Added to the merge
+queue …`). It logs `auto-merge: merged` / `enqueued`, or `auto-merge: held`
+with the reason.
 
 The reply in the thread is best effort: a brief Slack refuses leaves the post
 as it is, and the post is not made again (`slack: decision brief not replied`).

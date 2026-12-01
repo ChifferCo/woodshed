@@ -547,9 +547,12 @@ export function createPrAnnouncer({
       if (info.mergeQueueEnabled) {
         const position = await gh(item).enqueuePull(info.nodeId, info.headSha);
         console.log('auto-merge: enqueued', { number: item.number, position: position ?? null, reason: decision.reason });
+        await tellThread(item, `Added to the merge queue${Number(position) > 0 ? ` at position ${Number(position)}` : ''}: ${decision.reason}.`);
       } else {
         const sha = await gh(item).squashMergePull(item.number, info.headSha, `${pull.title} (#${item.number})`);
-        console.log('auto-merge: merged', { number: item.number, sha: typeof sha === 'string' ? sha.slice(0, 7) : null, reason: decision.reason });
+        const short = typeof sha === 'string' ? sha.slice(0, 7) : null;
+        console.log('auto-merge: merged', { number: item.number, sha: short, reason: decision.reason });
+        await tellThread(item, `Merged${short ? ` as \`${short}\`` : ''}: ${decision.reason}.`);
       }
     } catch (err) {
       console.warn('auto-merge: the merge failed', { number: item.number, message: firstLine(err) });
@@ -573,6 +576,15 @@ export function createPrAnnouncer({
     const brief = buildBrief({ pull, review, runs, comments, suites, qa, gates, reviewRuns, ownApp: ownApp() });
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
     if (!decision?.retry) return drop(item, 'auto-merge decided');
+  }
+
+  // The pull request's Slack post says the console merged it: a ✅ on the post, so the channel sees it at a glance, and a
+  // line in its thread. Best effort: Slack failing leaves the merge as it is.
+  async function tellThread(item, text) {
+    const { channel, ts } = item.post ?? {};
+    if (!channel || !ts) return;
+    await slack.react?.({ channel, ts, name: 'white_check_mark' });
+    await safely('auto-merge Slack reply', () => slack.reply?.({ channel, threadTs: ts, markdown: `🤖 ${text}` }));
   }
 
   /** @returns {Promise<{passed: boolean, review: object|null, suites: object[]}>}  whether the gates passed on the head */
