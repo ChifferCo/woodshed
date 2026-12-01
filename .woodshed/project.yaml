@@ -46,6 +46,14 @@ pullRequests:
       jobs: test
   mergeRisk:
     check: Merge risk
+  # The console merges a pull request its shared sessions opened, through the merge queue, when the review approved it,
+  # every check is green, QA passed, the merge risk is Low and it changes only tests, READMEs and docs/. Not every
+  # Markdown file: CONTRIBUTING.md is the review's rules and session/*.md the sessions' prompts. A change to .github/,
+  # .woodshed/, .claude/ or agent instructions still waits for a person (console/README.md, "Auto-merge").
+  autoMerge:
+    enabled: true
+    tiers: [Low]
+    paths: ['**/*.test.mjs', '**/README.md', docs/]
   # QA in a Woodshed session: the console adds the `woodshed-qa` label to each new pull request, and once the review
   # approves, a QA session tests it against the dev console app above and reports in the console's `QA` check, quoted
   # by the decision brief. Removing the label skips QA. No `author`: the report is that check, and sessions comment as
