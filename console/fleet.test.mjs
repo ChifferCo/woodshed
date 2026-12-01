@@ -3134,6 +3134,17 @@ test('the review tag on the head starts a review session, once for the commit, o
   assert.deepEqual(await actions.fleet.reviewOnTag({ number: 7 }), { unrecorded: true }, 'the actions runner stays in CI');
 });
 
+test('a rerun alias on the head starts a review as the rerun tag does, and a commit with neither does not', async () => {
+  const gates = { ...REVIEW_GATES, review: { ...REVIEW_GATES.review, rerunAliases: ['[ai]'] } };
+  const aliased = reviewSetup({ gates });
+  aliased.github.commitMessage = async () => 'fix: a thing [ai]';
+  assert.equal((await aliased.fleet.reviewOnTag({ number: 7 })).outcome, 'started');
+  const untagged = reviewSetup({ gates });
+  untagged.github.commitMessage = async () => 'fix: a thing';
+  untagged.github.reviews = async () => [];
+  assert.deepEqual(await untagged.fleet.reviewOnTag({ number: 7 }), { unrecorded: true });
+});
+
 test('a review its author asks for starts on the head now, tag or not, and only on their own open pull request', async () => {
   const project = { name: 'r', repo: 'o/r', default: true };
   const { fleet, github } = reviewSetup();
