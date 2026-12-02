@@ -51,16 +51,11 @@ function readPackage(dir) {
 }
 
 function isSourceMap(file) {
-  const fd = fs.openSync(file, 'r');
+  // Read whole: JSON may start with any amount of whitespace, and a source map is parsed whole anyway.
+  const text = fs.readFileSync(file, 'utf8');
+  if (!text.trimStart().startsWith('{')) return false;
   try {
-    const head = Buffer.alloc(16);
-    const read = fs.readSync(fd, head, 0, head.length, 0);
-    if (!head.subarray(0, read).toString('utf8').trimStart().startsWith('{')) return false;
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
-    return typeof JSON.parse(fs.readFileSync(file, 'utf8')).mappings === 'string';
+    return typeof JSON.parse(text).mappings === 'string';
   } catch (error) {
     if (error instanceof SyntaxError) return false;
     throw error;

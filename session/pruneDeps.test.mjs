@@ -107,12 +107,12 @@ test('a variant nested inside another that goes is removed with it, and the prun
 
 test('source maps are dropped and every other file kept, a .map that is not a JSON source map included', (t) => {
   const root = nodeModules(t, { lib: {} }, {
-    'lib/index.js': 'code', 'lib/index.js.map': '{"version":3,"mappings":""}', 'lib/types.d.ts.map': ' {"version":3,"mappings":""}',
+    'lib/index.js': 'code', 'lib/index.js.map': '{"version":3,"mappings":""}', 'lib/types.d.ts.map': ' {"version":3,"mappings":""}', 'lib/spaced.js.map': `${' '.repeat(16)}\n\n{"version":3,"mappings":""}`,
     'lib/data.map': 'not a source map', 'lib/brace.map': '{literal, not JSON', 'lib/other.map': '{"version":3}', 'lib/es6.map/index.js': 'a folder named .map',
   });
   const removed = pruneDeps({ roots: [root], platform: GLIBC });
-  assert.equal(removed.maps, 2);
-  assert.ok(!fs.existsSync(path.join(root, 'lib/index.js.map')) && !fs.existsSync(path.join(root, 'lib/types.d.ts.map')));
+  assert.equal(removed.maps, 3);
+  for (const gone of ['lib/index.js.map', 'lib/types.d.ts.map', 'lib/spaced.js.map']) assert.ok(!fs.existsSync(path.join(root, gone)), gone);
   for (const kept of ['lib/index.js', 'lib/data.map', 'lib/brace.map', 'lib/other.map', 'lib/es6.map/index.js', 'lib/package.json']) assert.ok(fs.existsSync(path.join(root, kept)), kept);
 });
 
