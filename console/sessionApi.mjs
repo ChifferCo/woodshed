@@ -206,6 +206,16 @@ export function createSessionApi({
     console.log('sessionApi: github access for a private session', { sessionId: session.id, project: own?.project ?? null, access });
   }
 
+  // A wider token GitHub refused (an installation, or an owner, not granted workflows) is not asked for again for a while:
+  // every git and gh call asks for a token, and each would otherwise ask GitHub twice and log it.
+  const WORKFLOWS_REFUSED_MS = 10 * 60_000;
+  const workflowsRefused = new Map();
+  const refusedNow = (key) => (workflowsRefused.get(key) ?? 0) > Date.now();
+  const refuse = (key) => {
+    if (workflowsRefused.size >= 500) for (const [k, until] of workflowsRefused) if (until <= Date.now()) workflowsRefused.delete(k);
+    workflowsRefused.set(key, Date.now() + WORKFLOWS_REFUSED_MS);
+  };
+
   // Whether a coding session's token may change the repo's workflows, from its project file's `githubWorkflows`: only
   // `write` says yes, and a file that cannot be read says no. Logged as the access is, when decided and when it changes.
   const loggedWorkflows = new Map();
@@ -311,9 +321,19 @@ export function createSessionApi({
     const workflows = !readOnly && await workflowsFor(session, own);
     if ((access === 'repo' || access === 'repos') && githubUser.scopedTokenFor && own?.repo) {
       let scopedToken;
+      // GitHub gives one set of permissions to every repo a token reaches, so a token with workflows reaches this project's
+      // repo alone, never the console's other repos (`repos`), which did not opt in.
+      const plain = { repo: own.repo, permissions: own.permissions, ...(access === 'repos' ? { repos: ownerTokenRepos() } : {}) };
+      const scopedKey = `scoped\n${String(session.owner).toLowerCase()}\n${own.project}`;
       try {
-        const scope = { repo: own.repo, permissions: workflows ? own.workflowPermissions : own.permissions };
-        scopedToken = await githubUser.scopedTokenFor(session.owner, access === 'repos' ? { ...scope, repos: ownerTokenRepos() } : scope);
+        if (workflows && !refusedNow(scopedKey)) {
+          scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.workflowPermissions });
+          if (!scopedToken) {
+            refuse(scopedKey);
+            console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project });
+          }
+        }
+        scopedToken ??= await githubUser.scopedTokenFor(session.owner, plain);
       } catch (err) {
         if (!err.shown) throw err;
         return reply(res, 409, { error: err.message });
@@ -349,8 +369,10 @@ export function createSessionApi({
     // An App whose installation was not granted workflows makes GitHub refuse the wider token: the session still gets
     // the one it had before the project asked, and the log says why its workflow pushes will be refused.
     let minted = null;
-    if (workflows) {
+    const appKey = `app\n${own?.project}`;
+    if (workflows && !refusedNow(appKey)) {
       minted = await own.workflowSessions.token().catch((err) => {
+        refuse(appKey);
         console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
         return null;
       });

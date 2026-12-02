@@ -102,6 +102,9 @@ test('githubWorkflows is the file\'s, none with no file or none written, and nul
   assert.equal(await reader(async () => PROJECT).githubWorkflows(), 'none', 'left out');
   assert.equal(await reader(async () => null).githubWorkflows(), 'none', 'no project file');
   assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubWorkflows(), null);
+  const withInstallation = (projectFile) => createProjectReader({ github: { projectFile }, installationFile: () => ({ text: `${PROJECT}githubWorkflows: write\n` }) });
+  assert.equal(await withInstallation(async () => 'version: 99\n').githubWorkflows(), null, 'the repo\'s own file unparsed: not the installation\'s write');
+  assert.equal(await withInstallation(async () => null).githubWorkflows(), 'write', 'a repo with no file: the installation\'s file speaks for it');
 });
 
 test('files asked for at once share one read, and none of them sees an empty answer', async () => {

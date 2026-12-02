@@ -60,7 +60,7 @@ export function createProjectReader({ github, installationFile = () => null, now
         found: project !== null, from, envFiles: project?.envFiles?.length ?? 0, pullRequests: Boolean(project?.pullRequests),
         databases: project?.databases?.map((d) => d.engine) ?? [], ...(repoFileError && { repoFileError }),
       });
-      return { project, error: null };
+      return { project, error: null, repoFileError: repoFileError ?? null };
     } catch (err) {
       console.warn('projectFile: not readable', { message: String(err?.message ?? err).split('\n')[0] });
       return { project: null, error: err };
@@ -133,11 +133,14 @@ export function createProjectReader({ github, installationFile = () => null, now
     },
     /**
      * @returns {Promise<'none'|'write'|null>}  whether a coding session's GitHub token may change the repo's workflows
-     *   (`githubWorkflows`, none with no project file); null when the file could not be read
+     *   (`githubWorkflows`, none with no project file); null when the file could not be read, or the repo's own could not
+     *   be parsed and the installation's was read in its place
      */
     async githubWorkflows() {
-      const { project, error } = await read();
-      if (error) return null;
+      const { project, error, repoFileError } = await read();
+      // A repo whose own file the console cannot read is read as unreadable here, not by the installation's file for
+      // it: workflows are given only where the repo said so, or an installation's file speaks for a repo with none.
+      if (error || repoFileError) return null;
       return project?.githubWorkflows ?? 'none';
     },
     /**

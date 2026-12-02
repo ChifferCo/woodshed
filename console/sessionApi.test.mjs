@@ -1063,6 +1063,61 @@ test('a project file saying githubWorkflows: write gives its coding sessions\' t
   assert.deepEqual(handedOut, [['abababab', 'write'], ['bbbbbbbb', 'write'], ['cccccccc', undefined], ['eeeeeeee', undefined], ['ffffffff', undefined], ['cdcdcdcd', 'refused']]);
 });
 
+test('a token with workflows reaches the opted-in repo alone, keeps its owner when GitHub refuses it, and a refusal is not asked again at once', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'mia-on-a', owner: 'mia', project: 'a', repo: 'acme/a' },
+    { id: 'bbbbbbbb', status: 'running', token: 'ana-on-a', owner: 'ana', project: 'a', repo: 'acme/a' },
+    { id: 'cccccccc', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  let appWorkflowAsks = 0;
+  const ownOf = (session) => ({
+    project: session.project, default: false, repo: session.repo, permissions: { contents: 'write' }, workflowPermissions: { contents: 'write', workflows: 'write' },
+    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'),
+    workflowSessions: { token: async () => { appWorkflowAsks += 1; throw new Error('HTTP 422 not granted'); } },
+  });
+  const scopedAsks = [];
+  const githubUser = {
+    tokenFor: async () => { throw new Error('the full token is never asked for behind a host'); },
+    scopedTokenFor: async (login, scope) => {
+      scopedAsks.push([login, scope]);
+      // ana's authorization was not granted workflows: GitHub makes no token with them.
+      if (login === 'ana' && scope.permissions.workflows) return null;
+      return { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  t.mock.method(console, 'log', () => {});
+  const warned = [];
+  t.mock.method(console, 'warn', (message) => { warned.push(message); });
+  const consoleRepos = ['acme/a', 'acme/b'];
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async () => 'full', githubWorkflows: async () => 'write', ownerTokenRepos: () => consoleRepos,
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  assert.equal(await tokenOf('mia-on-a'), 'ghu_mia_workflows');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', { repo: 'acme/a', permissions: { contents: 'write', workflows: 'write' } }], 'its own repo alone, not acme/b, which did not opt in');
+
+  scopedAsks.length = 0;
+  assert.equal(await tokenOf('ana-on-a'), 'ghu_ana', 'refused with workflows: the owner\'s scoped token without, never the App\'s');
+  assert.deepEqual(scopedAsks.map(([, scope]) => scope), [
+    { repo: 'acme/a', permissions: { contents: 'write', workflows: 'write' } },
+    { repo: 'acme/a', permissions: { contents: 'write' }, repos: consoleRepos },
+  ], 'the one without reaches what it did before');
+  assert.equal(await tokenOf('ana-on-a'), 'ghu_ana');
+  assert.equal(scopedAsks.filter(([, scope]) => scope.permissions.workflows).length, 1, 'the refusal is not asked again on the next call');
+  assert.equal(warned.filter((m) => m === 'sessionApi: no scoped owner token with workflows, one without instead').length, 1);
+
+  assert.equal(await tokenOf('shared-on-ungranted'), 'ghs_ungranted');
+  assert.equal(await tokenOf('shared-on-ungranted'), 'ghs_ungranted');
+  assert.equal(appWorkflowAsks, 1, 'an installation that refused is not asked again on the next call');
+});
+
 test('behind a host every private session\'s owner token is scoped, to the console\'s repos or its own, never the full one', async (t) => {
   // A host's App is installed on other consoles' repos too: the person's own token would reach them all.
   const sessions = [
