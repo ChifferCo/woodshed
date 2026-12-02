@@ -321,6 +321,13 @@ test('a stack.env with the current names is read again with no warning, and an o
   fs.writeFileSync(both, 'WOODSHED_REPO=acme/app\nWOODSHED_CLOUD_REPO=acme/app\nWOODSHED_INSTALL_SECRET_PAIRS=\nWOODSHED_CLOUD_INSTALL_SECRETS=\n', { mode: 0o600 });
   assert.equal(runInstallFunction(`refuseRetiredNames "${both}" && echo none`), 'none\n');
   assert.equal(runInstallFunction(`refuseRetiredNames /nonexistent && echo none`, { WOODSHED_CLOUD_PORT: '7690', WOODSHED_PORT: '7690' }), 'none\n');
+
+  // Taking a setting out of such a file takes its old name too, so the old one is not left alone to stop the next run.
+  const ports = path.join(home, 'ports.env');
+  fs.writeFileSync(ports, 'WOODSHED_REPO=acme/app\nWOODSHED_APP_PORTS=7701-7710\nWOODSHED_CLOUD_APP_PORTS=7701-7710\n', { mode: 0o600 });
+  runInstallFunction(`setStackSetting "${ports}" APP_PORTS ''`);
+  assert.deepEqual(readEnvFile(ports), { WOODSHED_REPO: 'acme/app' });
+  assert.equal(runInstallFunction(`refuseRetiredNames "${ports}" && echo none`), 'none\n');
 });
 
 // A stand-in tailscale on the PATH: it says this machine's MagicDNS name and records each `serve` it was asked for.

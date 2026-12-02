@@ -371,10 +371,12 @@ warnStaleStackEnv() {
   say "$file was written for another project file: its seed secrets or database engines are not the ones it names now. providers/local/README.md, \"Project files the installation supplies\", says what to change"
 }
 
-# A setting in stack.env, set to `value`, or taken out when it is empty. The rest of the file stays as it was.
+# A setting in stack.env, set to `value`, or taken out when it is empty. Its retired name goes too (refuseRetiredNames):
+# left alone, a line taken out would leave that one by itself, which the next start refuses. The rest of the file stays
+# as it was.
 setStackSetting() {
   local file=$1 name=$2 value=$3 kept
-  kept=$(grep -v "^WOODSHED_$name=" "$file" || true)
+  kept=$(grep -v -e "^WOODSHED_$name=" -e "^WOODSHED_CLOUD_$name=" "$file" || true)
   (
     umask 077
     if [ -n "$value" ]; then printf '%s\nWOODSHED_%s=%s\n' "$kept" "$name" "$value" >"$file"; else printf '%s\n' "$kept" >"$file"; fi
