@@ -53,7 +53,16 @@ async function runQa(t, { skip = false, app = 'running', noReport = false, leak 
   fs.mkdirSync(path.join(sessionDir, 'bin'), { recursive: true });
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(sessionDir, 'bin', 'claude'), FAKE_CLAUDE, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/bash\necho "# Pull request: Add GTM"\n', { mode: 0o755 });
+  // A stand-in for gh that answers each question the context gathering asks, as its --jq would leave it.
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/bash
+case "$*" in
+  *closingIssuesReferences*) echo 12 ;;
+  'pr view'*) echo "# Pull request: Add GTM" ;;
+  'issue view 12'*) echo "# Linked issue: Track GTM on signup" ;;
+  'pr diff'*) printf 'src/app.js\\nsrc/app.test.js\\ndocs/guide.md\\n' ;;
+  'api repos/{owner}/{repo}/commits?path=src%2Fapp.js'*) echo "- fix: the app crashed on load" ;;
+esac
+`, { mode: 0o755 });
   // A stand-in for Playwright's ffmpeg: it says what it was given, and writes a PNG where its last argument says.
   const ffmpeg = path.join(bin, 'ffmpeg-linux');
   fs.writeFileSync(ffmpeg, `#!/bin/bash\necho "$*" > "${path.join(dir, 'ffmpeg-args')}"\nprintf '\\x89PNG\\r\\n\\x1a\\nstill' > "\${@: -1}"\n`, { mode: 0o755 });
@@ -128,6 +137,15 @@ test('a QA run plans, starts the app, tests and sends the verdict, the report, t
   assert.ok(statusdCalls.includes('POST /app/start Bearer tok'));
   assert.match(fs.readFileSync(path.join(repo, '.qa', 'plan-prompt.md'), 'utf8'), /http:\/\/localhost:3999[\s\S]*Sign in as demo\./);
   assert.equal(fs.existsSync(running), false, 'the session reads as done');
+});
+
+test('the planner reads the pull request, the issues it closes and recent fixes to the code it changes', async (t) => {
+  const { repo } = await runQa(t);
+  const context = fs.readFileSync(path.join(repo, '.qa', 'logs', 'pr-context.md'), 'utf8');
+  assert.match(context, /# Pull request: Add GTM[\s\S]*# Linked issue: Track GTM on signup/);
+  assert.equal(fs.readFileSync(path.join(repo, '.qa', 'logs', 'past-fixes.md'), 'utf8'), '### src/app.js\n- fix: the app crashed on load\n\n',
+    'tests and docs are left out');
+  assert.match(fs.readFileSync(path.join(repo, '.qa', 'logs', 'steps.log'), 'utf8'), /Context: 1 linked issues, 1 past fixes/);
 });
 
 test('the tests run on a browser that records, and its video goes to the console before the report', async (t) => {
