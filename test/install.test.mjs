@@ -307,11 +307,14 @@ test('a stack.env with the current names is read again with no warning, and an o
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^WOODSHED_REPO=/m, 'WOODSHED_CLOUD_REPO=') + 'WOODSHED_CLOUD_REQUIRE_SIGN_IN=1\n', { mode: 0o600 });
   assert.equal(runInstallFunction(`savedConsoleSetting "${file}" REPO`), '', 'the old name is not read');
   const said = runInstallFunction(`(refuseRetiredNames "${file}") 2>&1 || echo "exit $?"`);
-  assert.match(said, /^woodshed install: WOODSHED_CLOUD_REPO WOODSHED_CLOUD_REQUIRE_SIGN_IN: these settings still have their names from before Woodshed was called Woodshed, which are no longer read/m);
+  assert.match(said, /^woodshed install: these settings still have their names from before Woodshed was called Woodshed, which are no longer read: WOODSHED_CLOUD_REPO is WOODSHED_REPO, WOODSHED_CLOUD_REQUIRE_SIGN_IN is WOODSHED_REQUIRE_SIGN_IN\. Rename them/m);
   assert.match(said, /exit 1\n$/);
   assert.doesNotMatch(said, /acme\/app/, 'names only, never a value');
-  assert.throws(() => runMain({ WOODSHED_HOME: home }), (err) => /WOODSHED_CLOUD_REPO WOODSHED_CLOUD_REQUIRE_SIGN_IN: .*no longer read/.test(err.stdout) && !/Using the session image/.test(err.stdout), 'main stops there, before anything is set up');
-  assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_PORT: '7690' }), /WOODSHED_CLOUD_PORT: these settings/, 'from the environment too');
+  assert.throws(() => runMain({ WOODSHED_HOME: home }), (err) => /no longer read: WOODSHED_CLOUD_REPO is WOODSHED_REPO, WOODSHED_CLOUD_REQUIRE_SIGN_IN is WOODSHED_REQUIRE_SIGN_IN/.test(err.stdout) && !/Using the session image/.test(err.stdout), 'main stops there, before anything is set up');
+  assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_PORT: '7690' }), /no longer read: WOODSHED_CLOUD_PORT is WOODSHED_PORT\./, 'from the environment too');
+  // The two renamed otherwise are named as they are now, not after a plain prefix swap.
+  assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_CONSOLE_URL: 'https://c.example', WOODSHED_CLOUD_INSTALL_SECRETS: 'a=B' }),
+    /WOODSHED_CLOUD_CONSOLE_URL is WOODSHED_CONSOLE_WEB_URL, WOODSHED_CLOUD_INSTALL_SECRETS is WOODSHED_INSTALL_SECRET_PAIRS\./);
 
   // An old name beside its current one loses nothing, so it does not stop the run: in the file, or the current in the environment.
   const both = path.join(home, 'both.env');

@@ -67,25 +67,17 @@ test('a console given both names of each setting, as an older base box compose f
     (err) => err.message.includes('WOODSHED_CLOUD_IDLE_HOURS is WOODSHED_IDLE_HOURS') && !err.message.includes('REQUIRE_SIGN_IN is'));
 });
 
-// The base box's compose file as origin/main's Terraform wrote it, rendered, as the console reads it.
+// The base box's compose file as the Terraform before this change wrote it: each setting under both names
+// (__fixtures__/oldBaseBoxComposeNames.json, taken from that template), as the console reads it after a console-only redeploy.
 test('the compose file the previous Terraform wrote starts the console', () => {
-  let stack;
-  try { stack = execFileSync('git', ['show', 'origin/main:providers/aws/terraform/baseBoxStack.sh.tftpl'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return; }
-  const loop = /\n%\{ for prefix in \["WOODSHED_", "WOODSHED_CLOUD_"\] ~\}\n([^]*?)\n%\{ endfor ~\}\n/.exec(stack);
-  if (!loop) return; // origin/main no longer has the loop once this has merged
-  const env = {};
-  for (const prefix of ['WOODSHED_', 'WOODSHED_CLOUD_']) {
-    for (const line of loop[1].split('\n')) {
-      const m = /^ {6}- (?:\$\{jsonencode\(")?(?:\$\{prefix\}([A-Z0-9_]+)|\$\{prefix == "WOODSHED_" \? "([A-Z0-9_]+)" : "([A-Z0-9_]+)"\})=/.exec(line);
-      if (!m) continue;
-      const key = m[1] ? prefix + m[1] : (prefix === 'WOODSHED_' ? m[2] : m[3]);
-      env[key] = 'x';
-    }
-  }
-  const values = { ...env };
-  for (const key of Object.keys(values)) values[key] = { WOODSHED_PORT: '7690', WOODSHED_MAX_SESSIONS: '3', WOODSHED_CLOUD_PORT: '7690', WOODSHED_CLOUD_MAX_SESSIONS: '3' }[key] ?? AWS_CONSOLE[key.replace(/^WOODSHED_(CLOUD_)?/, '').replace('INSTALL_SECRET_PAIRS', 'INSTALL_SECRETS')] ?? '';
-  assert.ok(Object.keys(values).some((k) => k.startsWith(OLD_PREFIX)), 'the old file has the old names');
-  assert.doesNotThrow(() => loadConfig(values, { readGhToken: false }));
+  const { names } = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/__fixtures__/oldBaseBoxComposeNames.json'), 'utf8'));
+  const plain = (key) => key.replace(/^WOODSHED_(CLOUD_)?/, '').replace(/^INSTALL_SECRET_PAIRS$/, 'INSTALL_SECRETS');
+  const env = Object.fromEntries(names.map((key) => [key, AWS_CONSOLE[plain(key)] ?? '']));
+  assert.ok(names.filter((key) => key.startsWith(OLD_PREFIX)).length > 25, 'the file has the old names');
+  assert.ok(names.includes('WOODSHED_CLOUD_REQUIRE_SIGN_IN') && names.includes('WOODSHED_REQUIRE_SIGN_IN'));
+  const config = loadConfig(env, { readGhToken: false });
+  assert.equal(config.requireSignIn, true, 'its sign-in is the current name\'s');
+  assert.deepEqual(config, loadConfig(Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith(OLD_PREFIX))), { readGhToken: false }));
 });
 
 test('with the current names alone a console starts as it did', () => {
@@ -96,7 +88,7 @@ test('with the current names alone a console starts as it did', () => {
 
 test('nothing in the repo names a setting by its old prefix', () => {
   const files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const ignoredHere = new Set([path.relative(ROOT, import.meta.filename), 'test/install.test.mjs', 'shared/envNames.mjs', 'install.sh']);
+  const ignoredHere = new Set([path.relative(ROOT, import.meta.filename), 'test/install.test.mjs', 'shared/envNames.mjs', 'install.sh', 'test/__fixtures__/oldBaseBoxComposeNames.json']);
   const found = [];
   for (const file of files) {
     if (ignoredHere.has(file) || !fs.existsSync(path.join(ROOT, file))) continue;

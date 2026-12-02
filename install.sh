@@ -122,9 +122,9 @@ refuseRetiredNames() {
       *) current=WOODSHED_${key#WOODSHED_CLOUD_} ;;
     esac
     if [ -n "${!current+set}" ] || { [ -f "$file" ] && grep -q "^$current=" "$file"; }; then continue; fi
-    names+="${names:+ }$key"
+    names+="${names:+, }$key is $current"
   done
-  [ -z "$names" ] || fail "$names: these settings still have their names from before Woodshed was called Woodshed, which are no longer read. Rename each to WOODSHED_ and the rest of its name (INSTALL_SECRETS is WOODSHED_INSTALL_SECRET_PAIRS), in $file or this shell, then run this again"
+  [ -z "$names" ] || fail "these settings still have their names from before Woodshed was called Woodshed, which are no longer read: $names. Rename them, in $file or this shell, then run this again"
 }
 
 # The same once stack.env is sourced.
