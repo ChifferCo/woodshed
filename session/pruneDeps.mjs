@@ -4,11 +4,13 @@
 //   - a native variant for another libc, os or cpu (its package.json's `libc`, `os` and `cpu`, the fields npm itself
 //     reads), and only when a package that lists it in its `optionalDependencies` has a variant for this image
 //     installed too: npm installs every libc's variant on Linux, so a glibc image holds the musl ones as well;
-//   - source maps (`*.map` files that are JSON), which nothing in a session reads at run time.
+//   - source maps (`*.map` files that parse as JSON with a `mappings` string), which nothing in a session reads at run
+//     time.
 //
 //   node pruneDeps.mjs <node_modules>...   prints one summary line; exits non-zero only when it could not finish
 //
-// Symlinks are never followed: a workspace's link points into the checkout, not into what the install made. It imports
+// Symlinks are never followed, a root that is one included: a workspace's link points into the checkout, and a linked
+// node_modules into a folder the install shares, not into what the install made. It imports
 // nothing of Woodshed's: the image's deps stage mounts this file alone.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,9 +52,15 @@ function isSourceMap(file) {
   try {
     const head = Buffer.alloc(16);
     const read = fs.readSync(fd, head, 0, head.length, 0);
-    return head.subarray(0, read).toString('utf8').trimStart().startsWith('{');
+    if (!head.subarray(0, read).toString('utf8').trimStart().startsWith('{')) return false;
   } finally {
     fs.closeSync(fd);
+  }
+  try {
+    return typeof JSON.parse(fs.readFileSync(file, 'utf8')).mappings === 'string';
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
   }
 }
 
@@ -112,7 +120,8 @@ function unfitVariants(packages, platform) {
 export function pruneDeps({ roots, platform = imagePlatform() }) {
   const removed = { packages: [], maps: 0, bytes: 0 };
   for (const root of roots) {
-    if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
+    // lstat: a root that is a link is left alone, since what it points at is not the install's own.
+    if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
     const { packages, maps } = walk(root);
     const unfit = unfitVariants(packages, platform);
     const inside = (file) => unfit.some(({ dir }) => file.startsWith(`${dir}${path.sep}`));

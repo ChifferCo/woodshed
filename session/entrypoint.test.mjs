@@ -560,7 +560,7 @@ test('refreshDeps runs an install again where a file changed or a glob matches a
 });
 
 test('a reinstall prunes its node_modules as the image\'s install does, unless its install says prune: false', (t) => {
-  const command = 'mkdir -p node_modules/lib && echo {} > node_modules/lib/index.js.map && echo run >> ran';
+  const command = 'mkdir -p node_modules/lib && echo \'{"version":3,"mappings":""}\' > node_modules/lib/index.js.map && echo run >> ran';
   const repo = depsRepo(t, { command, output: ['node_modules'] });
   fs.writeFileSync(path.join(repo.repoDir, 'api/deps.lock'), 'v2');
   const pruned = refreshDeps(repo);
@@ -574,7 +574,7 @@ test('a reinstall prunes its node_modules as the image\'s install does, unless i
   // An install a Grok Build session skips is left as it is: not run, so not pruned either.
   const skipped = depsRepo(t, { command, output: ['node_modules'] });
   fs.mkdirSync(path.join(skipped.repoDir, 'api/node_modules/lib'), { recursive: true });
-  fs.writeFileSync(path.join(skipped.repoDir, 'api/node_modules/lib/index.js.map'), '{}');
+  fs.writeFileSync(path.join(skipped.repoDir, 'api/node_modules/lib/index.js.map'), '{"version":3,"mappings":""}');
   fs.writeFileSync(path.join(skipped.repoDir, 'api/deps.lock'), 'v2');
   const left = refreshDeps(skipped, { AGENT: 'grok' });
   assert.match(left.status, /^skipped: /);

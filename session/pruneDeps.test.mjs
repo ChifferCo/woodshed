@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { imagePlatform, pruneDeps } from './pruneDeps.mjs';
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 
 const SCRIPT = path.join(import.meta.dirname, 'pruneDeps.mjs');
 const GLIBC = { os: 'linux', cpu: 'x64', libc: 'glibc' };
@@ -81,25 +82,34 @@ test('os and cpu count as npm reads them, negations included', (t) => {
   assert.ok(has(root, '@esbuild/linux-x64') && has(root, 'not-win'));
 });
 
-test('source maps are dropped and every other file kept, a .map that is not JSON included', (t) => {
+test('source maps are dropped and every other file kept, a .map that is not a JSON source map included', (t) => {
   const root = nodeModules(t, { lib: {} }, {
-    'lib/index.js': 'code', 'lib/index.js.map': '{"version":3}', 'lib/types.d.ts.map': ' {"version":3}',
-    'lib/data.map': 'not a source map', 'lib/es6.map/index.js': 'a folder named .map',
+    'lib/index.js': 'code', 'lib/index.js.map': '{"version":3,"mappings":""}', 'lib/types.d.ts.map': ' {"version":3,"mappings":""}',
+    'lib/data.map': 'not a source map', 'lib/brace.map': '{literal, not JSON', 'lib/other.map': '{"version":3}', 'lib/es6.map/index.js': 'a folder named .map',
   });
   const removed = pruneDeps({ roots: [root], platform: GLIBC });
   assert.equal(removed.maps, 2);
   assert.ok(!fs.existsSync(path.join(root, 'lib/index.js.map')) && !fs.existsSync(path.join(root, 'lib/types.d.ts.map')));
-  for (const kept of ['lib/index.js', 'lib/data.map', 'lib/es6.map/index.js', 'lib/package.json']) assert.ok(fs.existsSync(path.join(root, kept)), kept);
+  for (const kept of ['lib/index.js', 'lib/data.map', 'lib/brace.map', 'lib/other.map', 'lib/es6.map/index.js', 'lib/package.json']) assert.ok(fs.existsSync(path.join(root, kept)), kept);
 });
 
 test('a symlinked package is never followed into', (t) => {
-  const root = nodeModules(t, {}, { 'lib/index.js.map': '{}' });
+  const root = nodeModules(t, {}, { 'lib/index.js.map': '{"version":3,"mappings":""}' });
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prune-link-'));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(outside, 'src.js.map'), '{}');
+  fs.writeFileSync(path.join(outside, 'src.js.map'), '{"version":3,"mappings":""}');
   fs.symlinkSync(outside, path.join(root, 'workspace'));
   assert.equal(pruneDeps({ roots: [root], platform: GLIBC }).maps, 1);
   assert.ok(fs.existsSync(path.join(outside, 'src.js.map')));
+});
+
+test('a root that is a symlink is left alone: what it points at is not the install\'s own', (t) => {
+  const shared = nodeModules(t, {}, { 'lib/index.js.map': '{"version":3,"mappings":""}' });
+  const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prune-root-')), 'node_modules');
+  t.after(() => fs.rmSync(path.dirname(linked), { recursive: true, force: true }));
+  fs.symlinkSync(shared, linked);
+  assert.deepEqual(pruneDeps({ roots: [linked], platform: GLIBC }), { packages: [], maps: 0, bytes: 0 });
+  assert.ok(fs.existsSync(path.join(shared, 'lib/index.js.map')));
 });
 
 test('the image\'s platform is node\'s own', () => {
@@ -110,8 +120,8 @@ test('the image\'s platform is node\'s own', () => {
 });
 
 test('the CLI prints one summary line with the count and the MB', (t) => {
-  const root = nodeModules(t, {}, { 'lib/index.js.map': '{}' });
-  const run = spawnSync('node', [SCRIPT, root, path.join(root, 'missing')], { encoding: 'utf8' });
+  const root = nodeModules(t, {}, { 'lib/index.js.map': '{"version":3,"mappings":""}' });
+  const run = spawnSync('node', [SCRIPT, root, path.join(root, 'missing')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH }) });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /^deps: pruned .* \(0 packages not for \S+ \S+.*, 1 source maps, 0\.0 MB\)\n$/);
 });

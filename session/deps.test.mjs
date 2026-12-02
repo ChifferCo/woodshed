@@ -139,7 +139,7 @@ function nodeModulesInstall(root, { prune = true, output = 'node_modules' } = {}
   pkg('bin-this', { libc: [libc] });
   pkg('bin-other', { libc: [other] });
   pkg('lone-other', { libc: [other] });
-  write(made, { 'bin/index.js.map': '{"version":3}' });
+  write(made, { 'bin/index.js.map': '{"version":3,"mappings":""}' });
   return `install\tapi\tdeps.lock\t${output}\t${prune}\tcp -r ${made} node_modules\n`;
 }
 
