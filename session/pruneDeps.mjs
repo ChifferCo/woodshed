@@ -126,7 +126,9 @@ export function pruneDeps({ roots, platform = imagePlatform() }) {
     // lstat: a root that is a link is left alone, since what it points at is not the install's own.
     if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
     const { packages, maps } = walk(root);
-    const unfit = unfitVariants(packages, platform);
+    // A variant inside another that goes, goes with it: removing both would read a folder already gone.
+    const unfit = unfitVariants(packages, platform)
+      .filter(({ dir }, i, all) => !all.some((other, j) => j !== i && dir.startsWith(`${other.dir}${path.sep}`)));
     const inside = (file) => unfit.some(({ dir }) => file.startsWith(`${dir}${path.sep}`));
     for (const file of maps) {
       if (inside(file)) continue;

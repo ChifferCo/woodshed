@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { imagePlatform } from './pruneDeps.mjs';
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 
 const DEPS = path.join(import.meta.dirname, 'deps.sh');
 const DOCKERFILE = fs.readFileSync(path.join(import.meta.dirname, 'Dockerfile'), 'utf8');
@@ -52,7 +53,7 @@ function depsStage(t, { manifest = MANIFEST, installEnv = INSTALL_ENV, path: PAT
     .replaceAll('/tmp/woodshed-home', path.join(root, 'home'))
     .replaceAll('/woodshed-out', path.join(root, 'out'));
   fs.mkdirSync(path.join(root, 'out'));
-  const run = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH, REPO_DIR: repoDir } });
+  const run = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: isolatedEnv({ PATH, REPO_DIR: repoDir }) });
   return { root, repoDir, out: path.join(root, 'out'), ...run };
 }
 
@@ -67,7 +68,7 @@ function finalStage(stage, { clone = CONTEXT } = {}) {
   const script = dockerfileRun('check')
     .replaceAll('/tmp/woodshed-installs', path.join(stage.root, 'installs'))
     .replaceAll('/tmp/woodshed-deps.sh', DEPS);
-  return spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, REPO_DIR: repoDir, WOODSHED_DEPS_RECORDS: records } });
+  return spawnSync('bash', ['-c', script], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, REPO_DIR: repoDir, WOODSHED_DEPS_RECORDS: records }) });
 }
 
 test('the image\'s install runs each command in its dir with the install secrets in their variables, and keeps only its output', (t) => {
@@ -165,7 +166,7 @@ test('prune: false keeps an install\'s node_modules whole, and an output that is
   assert.equal(off.status, 0, off.stderr);
   assert.match(off.stdout, /deps: not pruning api \(prune: false\)/);
   assert.ok(kept(off, 'bin-other') && kept(off, 'bin/index.js.map'));
-  const vendor = depsStage(t, { manifest: 'install\tapi\tdeps.lock\tvendor\ttrue\tmkdir -p vendor && echo {} > vendor/x.js.map\n' });
+  const vendor = depsStage(t, { manifest: 'install\tapi\tdeps.lock\tvendor\ttrue\tmkdir -p vendor && echo \'{"version":3,"mappings":""}\' > vendor/x.js.map\n' });
   assert.equal(vendor.status, 0, vendor.stderr);
   assert.doesNotMatch(vendor.stdout, /pruned/);
   assert.ok(fs.existsSync(path.join(vendor.out, 'checkout/api/vendor/x.js.map')));

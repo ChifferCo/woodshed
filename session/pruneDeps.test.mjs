@@ -93,6 +93,18 @@ test('a field written as a string is a list of one, and [\'any\'] fits every pla
   assert.ok(has(root, 'tool-any') && has(root, 'tool-gnu'));
 });
 
+test('a variant nested inside another that goes is removed with it, and the prune goes on', (t) => {
+  const root = nodeModules(t, {
+    'tool': { optionalDependencies: { 'tool-gnu': '1', 'tool-musl': '1' } },
+    'tool-gnu': { libc: ['glibc'] },
+    'tool-musl': { libc: ['musl'], optionalDependencies: { 'inner-gnu': '1', 'inner-musl': '1' } },
+    'tool-musl/node_modules/inner-gnu': { libc: ['glibc'] },
+    'tool-musl/node_modules/inner-musl': { libc: ['musl'] },
+  });
+  assert.deepEqual(pruneDeps({ roots: [root], platform: GLIBC }).packages, ['tool-musl']);
+  assert.ok(!fs.existsSync(path.join(root, 'tool-musl')) && has(root, 'tool-gnu'));
+});
+
 test('source maps are dropped and every other file kept, a .map that is not a JSON source map included', (t) => {
   const root = nodeModules(t, { lib: {} }, {
     'lib/index.js': 'code', 'lib/index.js.map': '{"version":3,"mappings":""}', 'lib/types.d.ts.map': ' {"version":3,"mappings":""}',
