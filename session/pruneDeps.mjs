@@ -23,15 +23,18 @@ export function imagePlatform() {
 }
 
 // npm's rule: a list with `!x` refuses x, and a list with any plain entry needs the value among them.
-function allows(list, value) {
+// A string is a list of one, and npm takes `['any']` as no limit at all.
+function allows(field, value) {
+  const list = typeof field === 'string' ? [field] : field;
   if (!Array.isArray(list) || !list.length || value === null) return true;
+  if (list.length === 1 && list[0] === 'any') return true;
   if (list.includes(`!${value}`)) return false;
   const plain = list.filter((entry) => typeof entry === 'string' && !entry.startsWith('!'));
   return !plain.length || plain.includes(value);
 }
 
 function isNative(pkg) {
-  return ['os', 'cpu', 'libc'].some((field) => Array.isArray(pkg[field]) && pkg[field].length);
+  return ['os', 'cpu', 'libc'].some((field) => (typeof pkg[field] === 'string' || Array.isArray(pkg[field])) && pkg[field].length);
 }
 
 function fits(pkg, platform) {

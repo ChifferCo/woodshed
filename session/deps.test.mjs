@@ -153,6 +153,9 @@ test('each install\'s node_modules is pruned before the image keeps it, and the 
   assert.match(stage.stdout, /deps: installing api\ndeps: pruned \S+ \(1 packages not for linux \S+ \S+, 1 source maps, 0\.0 MB\): bin-other\n/);
   assert.ok(kept(stage, 'bin-this') && kept(stage, 'bin/index.js') && kept(stage, 'lone-other'), 'a variant with no sibling for this image stays');
   assert.ok(!kept(stage, 'bin-other') && !kept(stage, 'bin/index.js.map'));
+  const slash = depsStage(t, { manifest: nodeModulesInstall(root, { output: 'node_modules/' }) });
+  assert.equal(slash.status, 0, slash.stderr);
+  assert.match(slash.stdout, /deps: pruned \S+\/node_modules \(1 packages/, 'node_modules/ is pruned as node_modules');
 });
 
 test('prune: false keeps an install\'s node_modules whole, and an output that is no node_modules is never pruned', (t) => {

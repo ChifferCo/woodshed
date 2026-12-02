@@ -97,6 +97,8 @@ depsPrune() {
   if [ "$prune" != true ]; then echo "deps: not pruning $dir (prune: false)"; return 0; fi
   for path in $output; do
     case "$path" in "~/"*) continue ;; esac
+    # node_modules/ is node_modules: the slash would hide the name, and have lstat follow a link at the root.
+    path=${path%/}
     if [ "${path##*/}" = node_modules ] && [ -d "$dir/$path" ]; then roots+=("$dir/$path"); fi
   done
   [ "${#roots[@]}" -gt 0 ] || return 0

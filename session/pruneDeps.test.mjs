@@ -82,6 +82,17 @@ test('os and cpu count as npm reads them, negations included', (t) => {
   assert.ok(has(root, '@esbuild/linux-x64') && has(root, 'not-win'));
 });
 
+test('a field written as a string is a list of one, and [\'any\'] fits every platform, as npm reads them', (t) => {
+  const root = nodeModules(t, {
+    'tool': { optionalDependencies: { 'tool-any': '1', 'tool-gnu': '1', 'tool-musl': '1' } },
+    'tool-any': { os: ['any'] },
+    'tool-gnu': { os: 'linux', libc: 'glibc' },
+    'tool-musl': { os: 'linux', libc: 'musl' },
+  });
+  assert.deepEqual(pruneDeps({ roots: [root], platform: GLIBC }).packages, ['tool-musl']);
+  assert.ok(has(root, 'tool-any') && has(root, 'tool-gnu'));
+});
+
 test('source maps are dropped and every other file kept, a .map that is not a JSON source map included', (t) => {
   const root = nodeModules(t, { lib: {} }, {
     'lib/index.js': 'code', 'lib/index.js.map': '{"version":3,"mappings":""}', 'lib/types.d.ts.map': ' {"version":3,"mappings":""}',
