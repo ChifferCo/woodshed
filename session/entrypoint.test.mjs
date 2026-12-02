@@ -505,6 +505,26 @@ test('an ask session clears the env files\' secrets and the install secrets, and
   assert.doesNotMatch(broken.stdout, /API_ENV=/);
 });
 
+test('an ask asks the console for its asker\'s plan before it chooses how claude reaches Anthropic', (t) => {
+  const body = fn('runAsk');
+  assert.ok(body.indexOf('fetchStarterPlan') > 0 && body.indexOf('fetchStarterPlan') < body.indexOf('chooseClaudeAuth'), 'the plan first');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-plan-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const run = (answer) => spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'tainted() { return 1; }',
+    `consoleCall() { printf '%s' '${answer.body}' > "$2"; printf '%s' '${answer.status}'; }`,
+    `SETTINGS_ANSWER=${home}/settings.json`, "PLAN_ONLY_HEADER='X-Woodshed-Plan-Only: 1'",
+    fn('fetchStarterPlan'), fn('chooseClaudeAuth'), 'fetchStarterPlan', 'chooseClaudeAuth', 'echo "auth=${WOODSHED_CLAUDE_AUTH:-none}"',
+  ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, SESSION_DIR, SESSION_MODE: 'ask', WOODSHED_CONSOLE_URL: 'http://console:7691', SESSION_TOKEN: 't' } });
+  const plan = run({ status: 200, body: '{"plan":"joel"}' });
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  assert.match(plan.stdout, /claude runs on a Claude plan, through the console \(plan: joel\)/);
+  assert.match(plan.stdout, /auth=plan$/m);
+  const team = run({ status: 200, body: '{}' });
+  assert.match(team.stdout, /claude runs on the team key, through the console/);
+  assert.match(team.stdout, /auth=key$/m);
+});
+
 // A repo with one install, whose command stands in for a package manager and counts its runs, and the image's record
 // of the files it was built from.
 function depsRepo(t, { command = 'echo run >> ran' } = {}) {

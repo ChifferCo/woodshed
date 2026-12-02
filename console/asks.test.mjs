@@ -16,7 +16,7 @@ const PEOPLE = {
   X1: { name: 'Xia', member: true, team: 'T9' },
 };
 
-function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[user] ?? null, teamKey = null } = {}) {
+function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[user] ?? null, teamKey = null, slackLogin = null, userSettings = null } = {}) {
   let clock = Date.parse('2026-10-27T10:00:00.000Z');
   const calls = { started: [], stopped: [], sent: [], replies: [], reactions: [], threadReads: [] };
   const alive = new Set();
@@ -42,7 +42,7 @@ function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[
     sessionEnv: { PGHOST: 'db', GH_TOKEN: 'ghp_writes' }, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 3,
   };
   const github = { async pull() { return { state: 'open' }; } };
-  const fleet = createFleet({ config, store, launcher, github, databases, statusd, now: () => clock, teamKey });
+  const fleet = createFleet({ config, store, launcher, github, databases, statusd, now: () => clock, teamKey, slackLogin, userSettings });
   const slack = {
     async reply(args) { calls.replies.push(args); return replyOk; },
     async react(args) { calls.reactions.push(args); },
@@ -65,6 +65,28 @@ test('a question with no Anthropic key to run on is not started, and its thread 
   await asks.tick();
   const notice = calls.replies.find((r) => /no answer/.test(r.markdown));
   assert.equal(notice.markdown, 'Sorry, no answer: questions from Slack run on this console\'s Anthropic key, and none is set. To fix it, an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). Then mention me again in this thread.');
+});
+
+test('a question runs on its asker\'s own Claude, and with none and no key its thread says how to fix it, naming no one', async () => {
+  const userSettings = { usesOwnTokenForShared: (login) => login === 'joel', claudeToken: async (login) => (login === 'joel' ? 'sk-ant-oat01-joel' : null) };
+  const linked = setup({ teamKey: async () => null, slackLogin: (id) => ({ U1: 'joel' })[id] ?? null, userSettings });
+  const own = linked.fleet.find((await linked.asks.handleMention(mention)).sessionId);
+  assert.deepEqual([own.status, own.plan, own.askerLogin], ['starting', 'joel', 'joel']);
+
+  // Everyone in the channel reads the thread: the reason (whose link, which setting) stays on the session's page.
+  for (const [slackLogin, cardSays] of [[() => null, /not linked to a GitHub account on People/], [() => 'mia', /@mia, who asked, has no Claude token saved/]]) {
+    const ctx = setup({ teamKey: async () => null, slackLogin, userSettings });
+    const session = ctx.fleet.find((await ctx.asks.handleMention(mention)).sessionId);
+    assert.equal(session.status, 'failed');
+    assert.match(session.error, cardSays, 'the card says why');
+    await ctx.asks.tick();
+    const notice = ctx.calls.replies.find((r) => /no answer/.test(r.markdown));
+    assert.equal(notice.markdown, 'Sorry, no answer: this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
+      + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), '
+      + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
+      + `[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session's page says which: https://console.test/s/${session.id} Then mention me again in this thread.`);
+    assert.doesNotMatch(notice.markdown, /mia|no Claude token saved|not linked/);
+  }
 });
 
 test('questionText drops the mention of the bot that leads the message, and nothing else', () => {

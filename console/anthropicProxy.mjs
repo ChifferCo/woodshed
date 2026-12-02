@@ -21,6 +21,8 @@
 import http from 'node:http';
 import https from 'node:https';
 
+import { planStarter } from './sessions.mjs';
+
 const PREFIX = '/anthropic';
 const TEAM_KEY_SECRET = 'anthropic-api-key';
 // A key replaced on the Secrets page reaches sessions within this.
@@ -75,10 +77,13 @@ export function proxyCredential(headers) {
   return bearer ? { token: bearer, via: 'plan' } : null;
 }
 
-/** @returns {string|null}  whose Claude plan the session runs on: the fleet set `plan` from startedBy at launch */
+/**
+ * @returns {string|null}  whose Claude plan the session runs on: the fleet set `plan` at launch from startedBy, or for a
+ *   question from Slack from the asker's GitHub login (planStarter)
+ */
 function planOf(session) {
   if (session.owner) return session.owner;
-  return session.plan && session.plan === session.startedBy ? session.plan : null;
+  return session.plan && session.plan === planStarter(session) ? session.plan : null;
 }
 
 /**

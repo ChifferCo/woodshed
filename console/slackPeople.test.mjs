@@ -153,3 +153,13 @@ test('loginFor finds the handle a Slack user is linked to', () => {
   assert.equal(people.loginFor('U9'), null);
   assert.equal(people.loginFor(undefined), null);
 });
+
+test('onlyLoginFor finds the handle only when one alone is linked to the Slack user', (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const store = { state: { slackAccounts: { ana: { slackId: 'U1' }, bob: { slackId: 'U2' }, cal: { slackId: 'U2' } } }, save() {} };
+  const people = createSlackPeople({ store, slack: null });
+  assert.equal(people.onlyLoginFor('U1'), 'ana');
+  assert.equal(people.onlyLoginFor('U2'), null, 'two handles under one Slack ID: neither is whose plan a question spends');
+  assert.equal(people.onlyLoginFor('U9'), null);
+  assert.equal(people.onlyLoginFor(null), null);
+});

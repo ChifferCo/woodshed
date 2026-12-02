@@ -40,6 +40,19 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
     return Object.entries(accounts()).find(([, a]) => a?.slackId === slackId)?.[0] ?? null;
   }
 
+  /**
+   * The GitHub handle linked to this Slack user, only when exactly one is: whose Claude a question runs on
+   * (fleet.mjs, askPlan). A manual link can leave one Slack ID under two handles, and the first of them would spend
+   * the wrong person's plan, so two or more is none.
+   * @returns {string|null}
+   */
+  function onlyLoginFor(slackId) {
+    if (!slackId) return null;
+    const found = Object.entries(accounts()).filter(([, a]) => a?.slackId === slackId).map(([login]) => login);
+    if (found.length > 1) console.warn('slackPeople: one Slack user linked to several GitHub handles, none used', { slackId, handles: found.length });
+    return found.length === 1 ? found[0] : null;
+  }
+
   /** @returns {Record<string, {slackId: string, name: string|null, how: string}>}  the links of these handles */
   function links(logins) {
     const out = {};
@@ -136,5 +149,5 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
     return result;
   }
 
-  return { slackUserFor, loginFor, links, matchOnSignIn, setManual, search };
+  return { slackUserFor, loginFor, onlyLoginFor, links, matchOnSignIn, setManual, search };
 }

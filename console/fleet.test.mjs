@@ -5,7 +5,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { commentConsoleUrl, createFleet, failedComment, failureReason, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment } from './fleet.mjs';
+import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment } from './fleet.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -2227,6 +2227,91 @@ test('a console start that is no one\'s to vouch for says only the console\'s ke
   assert.equal(session.status, 'failed');
   assert.deepEqual(session.noClaude, { login: null, why: 'not-vouched' });
   assert.equal(session.error, 'it runs on this console\'s Anthropic key, and none is set. To fix it, an admin can set anthropic-api-key on Settings → Secrets & webhooks.', 'plain text on the card');
+});
+
+// A question from Slack, asked by Slack user U1 (and followed up by U2): its plan is its first asker's, on GitHub.
+const slackLinks = (links = { U1: 'joel', U2: 'mia' }) => (id) => links[id] ?? null;
+async function ask(ctx) {
+  return ctx.fleet.createSession({
+    kind: 'ask', number: null, title: 'Why?', startedBy: 'slack:U1', trigger: 'slack', prompt: 'Why?',
+    slack: { channel: 'C1', threadTs: '1.0', user: 'U1', name: 'Joel' },
+  });
+}
+
+test('a question from Slack runs on its first asker\'s own Claude, found through their Slack link', async () => {
+  const ctx = setup({ userSettings: ownTokens(), slackLogin: slackLinks(), teamKey: noTeamKey });
+  const session = await ask(ctx);
+  assert.deepEqual([session.status, session.plan, session.askerLogin], ['starting', 'joel', 'joel']);
+  assert.equal(ctx.calls.started.length, 1);
+  assert.equal(JSON.stringify(ctx.store.state).includes('sk-ant'), false, 'the token itself is never kept');
+  assert.equal(JSON.stringify(ctx.calls.started[0].env).includes('sk-ant'), false, 'nor in the task\'s environment');
+});
+
+test('a follow-up from someone else, resumed, still runs on the first asker\'s Claude', async () => {
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: slackLinks() });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'stopped from the console');
+  session.slack = { ...session.slack, lastUser: 'U2' };
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U2', why: 'slack' });
+  assert.deepEqual([session.plan, session.askerLogin], ['joel', 'joel']);
+});
+
+test('a question with no usable Claude of its asker runs on the team key, and with none fails saying why', async () => {
+  const cases = [
+    // [what, slackLogin, userSettings, extra setup, noClaude, the thread's words, its fix]
+    ['unlinked', slackLinks({}), ownTokens(), {}, { login: null, why: 'asker-unlinked' },
+      /the person who asked is not linked to a GitHub account on People/, /an admin can link their Slack account to their GitHub account on People/],
+    ['no token', slackLinks(), ownTokens({ on: [], tokens: {} }), {}, { login: 'joel', why: 'asker-no-token' },
+      /@joel, who asked, has no Claude token saved/, /@joel can save their Claude token on My settings → Claude/],
+    ['switched off', slackLinks(), ownTokens({ on: [] }), {}, { login: 'joel', why: 'asker-switched-off' },
+      /@joel, who asked, has their own Claude switched off/, /turn on "Also use it for shared sessions I start" on My settings → Claude/],
+    ['no sessions from GitHub', slackLinks(), ownTokens(), { githubSessions: [] }, { login: 'joel', why: 'asker-refused', reason: 'cannot start sessions from GitHub' },
+      /@joel, who asked, may not run it on their own Claude \(cannot start sessions from GitHub\)/, /an admin can turn on Sessions from GitHub for @joel on People/],
+    ['another account\'s name', slackLinks(), ownTokens(), { people: { check: async () => false } }, { login: 'joel', why: 'asker-refused', reason: 'the GitHub name was another account\'s when last used here' },
+      /may not run it on their own Claude \(the GitHub name was another account's/, /an admin can link their Slack account to their current GitHub account on People/],
+    ['token not read', slackLinks(), ownTokens({ unreadable: ['joel'] }), {}, { login: 'joel', why: 'token-unread' },
+      /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
+    ['no Slack mapping at all', null, ownTokens(), {}, { login: null, why: 'slack' },
+      /questions from Slack run on this console's Anthropic key, and none is set/, /an admin can set anthropic-api-key/],
+  ];
+  for (const [what, slackLogin, userSettings, extra, noClaude, words, fix] of cases) {
+    const withKey = setup({ userSettings, slackLogin, ...extra, teamKey: async () => 'sk-ant-api' });
+    const onKey = await ask(withKey);
+    assert.deepEqual([onKey.status, onKey.plan], ['starting', null], `${what}: the team key, when there is one`);
+    const ctx = setup({ userSettings, slackLogin, ...extra, teamKey: noTeamKey });
+    const session = await ask(ctx);
+    assert.equal(session.status, 'failed', what);
+    assert.deepEqual(ctx.calls.started, [], `${what}: no container`);
+    assert.deepEqual(session.noClaude, noClaude, what);
+    assert.equal(session.askerLogin, noClaude.login, what);
+    assert.match(session.error, words, `${what}: the card says why`);
+    assert.match(session.error, fix, `${what}: and how to fix it`);
+    assert.doesNotMatch(session.error, /\]\(/, `${what}: plain on the card`);
+    assert.match(session.error, /an admin can set anthropic-api-key on Settings → Secrets & webhooks\.$/, what);
+  }
+});
+
+test('the thread\'s words for a question with no Claude are Markdown, with links', () => {
+  const at = 'https://console.test';
+  assert.equal(noClaudeText({ login: null, why: 'asker-unlinked' }, at),
+    'the person who asked is not linked to a GitHub account on People, so the question cannot run on their own Claude, and this console has no Anthropic key for it to run on instead. '
+    + 'To fix it, an admin can link their Slack account to their GitHub account on [People](https://console.test/people), or an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key).');
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-no-token' }, at), /@joel can save their Claude token on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\), or an admin can set `anthropic-api-key`/);
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-switched-off' }, at), /on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\), or an admin/);
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-refused', reason: 'cannot start sessions from GitHub' }, at), /Sessions from GitHub for @joel on \[People\]\(https:\/\/console\.test\/people\)/);
+  // Where people without the console read it, the same fixes for every case, and nobody's link or settings.
+  const shown = ['asker-unlinked', 'asker-refused', 'asker-no-token', 'asker-switched-off']
+    .map((why) => noClaudeText({ login: 'joel', why, reason: 'cannot start sessions from GitHub' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }));
+  assert.equal(new Set(shown).size, 1, 'one sentence whatever the reason');
+  assert.equal(shown[0], 'this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
+    + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), '
+    + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
+    + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session\'s page says which: https://console.test/s/abcd1234');
+  assert.doesNotMatch(shown[0], /joel/);
+  assert.equal(noClaudeText({ login: 'joel', why: 'token-unread' }, at, { shown: true }),
+    'the Claude token of the person who asked could not be read just now, and this console has no Anthropic key for it to run on instead. Try again in a minute, or an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key).');
 });
 
 test('a console that makes no shared databases still runs a session from GitHub on its starter\'s plan', async () => {

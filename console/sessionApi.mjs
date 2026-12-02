@@ -98,7 +98,7 @@ import { MAX_SETTINGS_BYTES, parseSyncBody } from './claudeSettings.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { MAX_QA_LOG_BYTES, MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES, MAX_REPORT_CHARS, isWebm, parseQaReport } from './qaSessions.mjs';
 import { MAX_QA_POSTER_BYTES, isPng } from './qaRecordings.mjs';
-import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, runsCodex } from './sessions.mjs';
+import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, planStarter, runsCodex } from './sessions.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 import { MAX_CONVERSATION_BYTES, parseSavedConversation } from '../shared/savedConversation.mjs';
 import agents from '../shared/agents.cjs';
@@ -424,9 +424,10 @@ async function sharedSettingsReply(res, session, databases, userSettings, { plan
   return reply(res, 200, onPlan ? { database, plan: session.plan } : { database });
 }
 
-// The plan is always the starter's: the fleet sets it from startedBy, and statusd can change neither.
+// The plan is always the starter's: the fleet sets it from startedBy (for a question from Slack, from the asker's GitHub
+// login, planStarter), and statusd can change neither.
 async function starterToken(session, userSettings) {
-  if (!session.plan || session.plan !== session.startedBy || !userSettings) return null;
+  if (!session.plan || session.plan !== planStarter(session) || !userSettings) return null;
   // Switched off since the launch: the next start would have used the team key, so this one does too.
   if (!userSettings.usesOwnTokenForShared(session.plan)) {
     console.log('sessionApi: the starter switched their own token off, the session uses the team key', { sessionId: session.id, plan: session.plan });
@@ -459,10 +460,11 @@ async function repoSettingsReply(req, res, session, repoSettings) {
 // The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
 // the console created it.
 async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
-  // A review session has no databases; it asks /settings only for the plan it runs on.
-  if (isReview(session)) {
+  // A review session has no databases; it asks /settings only for the plan it runs on. Nor does a question from Slack
+  // (the console never makes it any), which runs on its asker's plan or the team key.
+  if (isReview(session) || isAsk(session)) {
     const onPlan = Boolean(await starterToken(session, userSettings));
-    console.log('sessionApi: review settings handed out', { sessionId: session.id, plan: onPlan ? session.plan : null });
+    console.log(`sessionApi: ${isAsk(session) ? 'ask' : 'review'} settings handed out`, { sessionId: session.id, plan: onPlan ? session.plan : null });
     return reply(res, 200, onPlan ? { plan: session.plan } : {});
   }
   if (!session.owner) return sharedSettingsReply(res, session, databases, userSettings, { planOnly });

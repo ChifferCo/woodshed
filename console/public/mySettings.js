@@ -305,7 +305,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       status);
   }
 
-  // Whether the shared sessions you start, from GitHub or the console, run on your token too. Only with a token saved: removing it
+  // Whether the shared sessions you start, from GitHub or the console, and the questions you ask the bot in Slack, run on
+  // your token too. Only with a token saved: removing it
   // turns this off in effect, though the choice is kept for the next token.
   function sharedSwitch() {
     const saved = me.claudeToken.set;
@@ -317,7 +318,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       }),
       h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
-        ? 'On: shared sessions you start run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
+        ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
       !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'));
   }

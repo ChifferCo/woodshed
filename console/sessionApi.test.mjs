@@ -1300,6 +1300,29 @@ test('a review session gets the plan from /settings, no database, and the team k
   assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team' }), { status: 200, body: {} }, 'no plan recorded, so the team key');
 });
 
+test('a question from Slack gets its asker\'s plan from /settings, no database, and nothing for any other plan', async (t) => {
+  const sessions = [
+    { id: 'a1a1a1a1', status: 'running', token: 'ask-plan', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'joel', plan: 'joel' },
+    { id: 'a2a2a2a2', status: 'running', token: 'ask-team', kind: 'ask', startedBy: 'slack:U1', askerLogin: null, plan: null },
+    { id: 'a3a3a3a3', status: 'running', token: 'ask-mismatch', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'mia', plan: 'joel' },
+    { id: 'a4a4a4a4', status: 'running', token: 'ask-starter', kind: 'ask', startedBy: 'joel', plan: 'joel' },
+  ];
+  const userSettings = { usesOwnTokenForShared: () => true, claudeToken: async () => 'sk-ant-joel' };
+  // Databases the console makes for shared sessions: an ask still never waits on them.
+  const databases = { available: true, sessionDatabase: async () => ({ status: 'working' }) };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-plan' }), { status: 200, body: { plan: 'joel' } }, 'the plan, no database');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-team' }), { status: 200, body: {} }, 'no plan, so the team key');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-mismatch' }), { status: 200, body: {} }, 'a plan not its asker\'s');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-starter' }), { status: 200, body: {} }, 'startedBy is no asker');
+  userSettings.usesOwnTokenForShared = () => false;
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-plan' }), { status: 200, body: {} }, 'switched off since the launch');
+});
+
 test('/repo-settings answers for the calling session\'s own project, a private one with its owner\'s layer, an ask session nothing', async (t) => {
   const { createRepoSettings } = await import('./repoSettings.mjs');
   const values = new Map([

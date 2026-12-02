@@ -12,6 +12,11 @@ const SESSIONS = [
   { id: 'dddddddd', status: 'running', token: 'mismatch', owner: null, startedBy: 'mia', plan: 'joel' },
   { id: 'eeeeeeee', status: 'stopped', token: 'stopped', owner: 'joel' },
   { id: 'ffffffff', status: 'running', token: 'sam-private', owner: 'sam' },
+  // Questions from Slack: startedBy is the Slack user, and the plan may be only the asker's login the fleet set.
+  { id: 'a1a1a1a1', status: 'running', token: 'ask-joel', kind: 'ask', owner: null, startedBy: 'slack:U1', askerLogin: 'joel', plan: 'joel' },
+  { id: 'a2a2a2a2', status: 'running', token: 'ask-mismatch', kind: 'ask', owner: null, startedBy: 'slack:U1', askerLogin: 'mia', plan: 'joel' },
+  { id: 'a3a3a3a3', status: 'running', token: 'ask-no-asker', kind: 'ask', owner: null, startedBy: 'joel', plan: 'joel' },
+  { id: 'a4a4a4a4', status: 'running', token: 'not-ask-asker', kind: 'issue', owner: null, startedBy: 'mia', askerLogin: 'joel', plan: 'joel' },
 ];
 
 function listen(server) {
@@ -121,12 +126,18 @@ test('a bearer gets the Claude plan the session runs on, and no other', async (t
   assert.equal((await call({ authorization: 'Bearer shared-team' })).status, 403, 'a team-key session has no plan to use');
   assert.equal((await call({ authorization: 'Bearer mismatch' })).status, 403, 'a plan that is not the starter\'s');
   assert.equal((await call({ authorization: 'Bearer sam-private' })).status, 401, 'an owner with no token saved');
+  assert.equal((await call({ authorization: 'Bearer ask-mismatch' })).status, 403, 'a question\'s plan that is not its asker\'s');
+  assert.equal((await call({ authorization: 'Bearer ask-no-asker' })).status, 403, 'a question with no asker the fleet mapped, whatever its startedBy');
+  assert.equal((await call({ authorization: 'Bearer not-ask-asker' })).status, 403, 'an asker counts for a question alone');
   assert.equal(seen.length, 2, 'none of those reached Anthropic');
   assert.deepEqual(userSettings.reads, ['joel'], 'the token is read once and kept');
 
   userSettings.saved.at = '2026-10-28T11:00:00.000Z';
   await call({ authorization: 'Bearer joel-private' });
   assert.deepEqual(userSettings.reads, ['joel', 'joel'], 'a token saved again is read again');
+
+  assert.equal((await call({ authorization: 'Bearer ask-joel' })).status, 200);
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer sk-ant-oat01-joel', 'a question from Slack: its asker\'s');
 });
 
 test('a stopped session, an unknown token or none at all reach nothing; the connectivity check needs none', async (t) => {
