@@ -2757,6 +2757,35 @@ function qaSetup(options = {}) {
   return t;
 }
 
+const qaLabelEvent = (id) => ({ id, event: 'labeled', created_at: LABELED_AT, label: { name: 'qa' }, actor: { login: 'joel' }, issue: { number: 7, title: 'Add GTM', pull_request: {} } });
+
+test('a QA label whose webhook was lost is started by the poll, and one the webhook started is not started again', async () => {
+  const { fleet, github } = qaSetup();
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1);
+  assert.deepEqual([fleet.sessions()[0].trigger, fleet.sessions()[0].startedBy], ['qa', 'joel']);
+  fleet.sessions()[0].status = 'stopped';
+
+  const hooked = qaSetup();
+  await hooked.fleet.pollGitHub();
+  await hooked.fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  hooked.github.events = [qaLabelEvent(101)];
+  await hooked.fleet.pollGitHub();
+  assert.equal(hooked.fleet.sessions().length, 1, 'already tested at this commit');
+});
+
+test('a QA label the poll finds before the review approves waits for the review, posting nothing', async () => {
+  const { fleet, github, calls } = qaSetup();
+  github.reviews = async () => reviewOn('b'.repeat(40));
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 0);
+  assert.deepEqual(calls.checks ?? [], [], 'the webhook posted the Waiting check, or the approval starts QA');
+});
+
 test('a QA label before the review approves the head posts a waiting check and starts nothing', async () => {
   const { fleet, calls, github } = qaSetup();
   github.reviews = async () => reviewOn('b'.repeat(40));
