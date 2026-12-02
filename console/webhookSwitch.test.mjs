@@ -119,7 +119,7 @@ test('GitHub\'s off, what only a webhook starts is named in the log once per kin
     console.warn = warn;
   }
   assert.deepEqual(reached, []);
-  assert.deepEqual(warned.map(([, kind]) => kind), ['Needs a human', 'QA label', 'QA and review steps'], 'each kind once; the poll finds the label');
+  assert.deepEqual(warned.map(([, kind]) => kind), ['Needs a human', 'QA and review steps'], 'each kind once; the poll finds the label and the QA label');
   assert.ok(warned.every(([msg]) => msg === 'webhooks: off, dropped a delivery the poll does not cover'));
   assert.equal(sw.view().github.dropped, 5);
 });

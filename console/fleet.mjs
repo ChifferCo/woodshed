@@ -9,6 +9,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
+import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
@@ -3547,6 +3548,7 @@ export function createFleet({
 
     const { events, complete } = await gh.issueEventsSince(cursors.lastEventId);
     if (!complete) console.warn('fleet: more issue events than one poll reads, older ones skipped', { count: events.length, ...on });
+    const afterId = cursors.lastEventId;
     const own = triggersOf(project);
     for (const t of labelTriggers(events, { label: own.label, afterId: cursors.lastEventId })) {
       cursors.lastEventId = t.id;
@@ -3559,6 +3561,7 @@ export function createFleet({
       const { at, ...rest } = t;
       await handleTrigger({ ...rest, trigger: 'label', ...on });
     }
+    await pollQaLabels(project, events, afterId, on);
     cursors.lastEventId = Math.max(cursors.lastEventId, ...events.map((e) => e.id));
 
     const comments = (await gh.commentsSince(cursors.commentsSince)) ?? [];
@@ -3576,6 +3579,43 @@ export function createFleet({
       ? comments.at(-1).updated_at
       : new Date(pollStartedAt - COMMENT_OVERLAP_MS).toISOString();
     store.save();
+  }
+
+  // A QA label whose webhook was lost. The poll does what a review approving the pull request does (qaAfterReview): QA
+  // starts on the head commit once the review approves it, as whoever added the label, and never on a commit a QA
+  // session already ran or runs on, which is how a start from the webhook shows. With no review it is the label's own
+  // start, on the same condition.
+  // Failures are logged and skipped: a project file that does not parse, or one pull request GitHub will not read, must
+  // not stop the rest of the poll, which is the only way /woodshed comments arrive with webhooks off.
+  async function pollQaLabels(project, events, afterId, on) {
+    const own = triggersOf(project).label;
+    if (!events.some((e) => e.event === 'labeled' && e.id > afterId && e.issue?.pull_request && !sameLabel(e.label?.name, own))) return;
+    let gates;
+    try {
+      gates = await pullRequests(project.name);
+    } catch (err) {
+      console.warn('fleet: QA labels not polled, the project file could not be read', { message: firstLine(err), ...on });
+      return;
+    }
+    const qa = gates?.qa;
+    if (!qa || qa.runner !== 'woodshed') return;
+    for (const t of labelTriggers(events, { label: qa.label, afterId })) {
+      if (t.kind !== 'pr') continue;
+      try {
+        const result = await pollQaLabel(project, gates, t, on);
+        console.log('fleet: QA label seen by the poll', { number: t.number, login: t.login, outcome: result.outcome ?? 'nothing to start', ...on });
+      } catch (err) {
+        console.warn('fleet: QA label seen by the poll, not handled', { number: t.number, message: firstLine(err), ...on });
+      }
+    }
+  }
+
+  async function pollQaLabel(project, gates, t, on) {
+    if (gates.review) return qaAfterReview({ number: t.number, project: on.project ?? null });
+    const pull = await githubOf(project).pull(t.number);
+    const tested = state.sessions.some((s) => isQa(s) && s.number === t.number && onProject(s, project) && s.qa.sha === pull.head?.sha);
+    if (tested) return { outcome: 'already tested at this commit' };
+    return handleQaLabel({ number: t.number, label: gates.qa.label, login: t.login, project: on.project ?? null });
   }
 
   // The session's statusd runs the project file's `app.start`; the next status check says when the app is up, or down.

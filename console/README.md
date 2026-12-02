@@ -1693,9 +1693,10 @@ you out.
   it is embedded in), that turn each source off on its own. **GitHub webhooks** off, the console drops
   each GitHub delivery as it arrives, so the queue forgets it, and polls GitHub
   at full speed (`WOODSHED_POLL_SECONDS`) as a console with no webhooks does.
-  The poll finds only the session label and `/woodshed` comments, so what only
-  a webhook starts stops until it is on again: QA labels, QA after a review
-  approves, `qa.autoLabel`, review sessions started by a commit's tag, and the
+  The poll finds only the session label, the QA label and `/woodshed`
+  comments, so what only a webhook starts stops until it is on again: QA after
+  a review approves (a QA label added once the review has approved still
+  starts QA), `qa.autoLabel`, review sessions started by a commit's tag, and the
   assignee's message for a session's `Needs a human:` comment. The console logs
   `webhooks: off, dropped a delivery the poll does not cover` with its `kind`
   at the first of each.
@@ -3116,7 +3117,10 @@ A project whose file says `pullRequests.qa.runner: woodshed` runs its QA here ra
 (docs/reference.md, "QA in a Woodshed session"):
 
 1. The webhooks pass every label on a pull request to the fleet (`handleQaLabel`), which reads the project file from
-   the default branch and drops any label that is not its QA label, without an entry in the events log.
+   the default branch and drops any label that is not its QA label, without an entry in the events log. A label whose
+   webhook was lost is found by the GitHub poll (`pollQaLabels`, every `FALLBACK_POLL_SECONDS` while webhooks arrive),
+   which starts QA as a review approving the pull request does: on the head commit once the review approves it, and
+   never on a commit a QA session already ran or runs on (`fleet: QA label seen by the poll`).
 2. The person who added it needs write access and sessions from GitHub, as for the console's own label. A QA session
    already running on the pull request, or a closed pull request, starts nothing. With a review gate, a pull request
    whose head the review has not approved gets a neutral `Waiting` QA check instead, and a submitted review
