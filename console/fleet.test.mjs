@@ -3957,6 +3957,21 @@ test('a QA run that never started releases the held approval too, and one that r
   assert.equal(reported.calls.reviews.length, 1, 'released by the report alone');
 });
 
+test('a QA run with no Claude to run on releases the held approval without the starter\'s settings, in the review or the QA comment', async () => {
+  for (const settings of [ownTokens({ on: [], tokens: {} }), ownTokens({ on: [] })]) {
+    const t = heldSetup({ userSettings: settings, databases: madeDatabases(), teamKey: async () => null });
+    const qa = await approveThenQa(t, null);
+    assert.equal(qa.status, 'failed');
+    assert.ok(qa.noClaude);
+    await t.fleet.tick();
+    assert.deepEqual(t.calls.reviews.map((r) => r.event), ['APPROVE']);
+    const qaLink = `https://console.test/s/${qa.id}`;
+    assert.match(t.calls.reviews[0].body, new RegExp(`QA did not finish: it had no Claude to run on\\. The console says why and how to fix it: ${qaLink.replace(/\./g, '\\.')}\\.$`));
+    const published = [...t.calls.reviews.map((r) => r.body), ...t.calls.comments.map((c) => c.body)].join('\n');
+    assert.doesNotMatch(published, /token|switched|My settings|anthropic-api-key/, 'nothing of the starter\'s settings on the pull request');
+  }
+});
+
 test('a QA run that stops without its report leaves the approval held while another QA run tests the same commit', async () => {
   const t = heldSetup();
   const qa = await approveThenQa(t, null);

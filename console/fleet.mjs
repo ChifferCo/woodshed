@@ -3377,7 +3377,10 @@ export function createFleet({
     update(session, { qa: { ...session.qa, endChecked: true } });
     const holding = state.sessions.filter((s) => isReview(s) && s.number === session.number && onProject(s, project) && s.review.held);
     if (!holding.length) return;
-    const reason = firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
+    // No Claude to run on: the card's reason names the starter's own settings, and this goes on the pull request.
+    const reason = session.noClaude
+      ? `it had no Claude to run on. ${noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery)}`
+      : firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
     if (heldApproval(project, session.number, sha)) {
       console.log('fleet: held approval released, QA stopped without a report', { id: session.id, number: session.number, sha, reason });
       await releaseHeldApproval(project, session.number, { sha, failed: false, qaLine: `QA did not finish: ${reason}.` });
