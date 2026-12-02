@@ -1842,8 +1842,16 @@ async function pushBranch(committed) {
 // The pull request closed, and GitHub may have deleted its branch: a push there would bring it back. Work that
 // never reached the remote goes to a ref of the session's own, which is not a branch and which clones do not fetch.
 async function pushCheckpointRef(committed) {
+  // What GitHub has now, not what the checkout last saw: a pull request closed without merging, with its branch
+  // deleted, leaves origin/<branch> at HEAD here, and the work only in this checkout. Pruned, the branch's commits count
+  // as unpushed unless a branch still on the remote (the default branch, once merged) holds them. Unverified, the ref is
+  // pushed: an extra ref costs nothing, lost work does.
+  const pruned = await git('remote', 'prune', 'origin').then(() => true, (err) => {
+    console.warn('statusd: the remote\'s branches not read, the checkpoint pushes to the ref', { message: String(err?.message ?? err).split('\n')[0] });
+    return false;
+  });
   const unpushed = Number(await git('rev-list', '--count', 'HEAD', '--not', '--remotes=origin'));
-  if (!committed && !unpushed) {
+  if (pruned && !committed && !unpushed) {
     console.log('statusd: checkpoint skipped the push, the pull request is closed', { committed });
     return null;
   }

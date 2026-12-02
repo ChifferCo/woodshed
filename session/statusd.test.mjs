@@ -2089,7 +2089,9 @@ async function statusdWithRemote(t) {
 }
 
 test('a checkpoint told the pull request closed, with nothing the remote lacks, pushes nothing', async (t) => {
-  const { checkpoint, remoteRefs, deleteBranch, log } = await statusdWithRemote(t);
+  const { repo, git, checkpoint, remoteRefs, deleteBranch, log } = await statusdWithRemote(t);
+  // Merged: the default branch holds the branch's work, and GitHub deleted the branch.
+  await git(repo, 'push', '-q', 'origin', 'HEAD:main');
   await deleteBranch();
   const { status, body } = await checkpoint({ branch: false });
   assert.equal(status, 200);
@@ -2143,4 +2145,41 @@ test('a checkpoint with no body, as every other stop sends, pushes the branch as
 
   const clean = await checkpoint({ branch: true });
   assert.deepEqual([clean.body.committed, clean.body.pushedTo], [false, 'refs/heads/woodshed/42-0a1b2c3d']);
+});
+
+// entrypoint.sh's own functions, as a resume runs them (entrypoint.test.mjs has the same reader).
+async function entrypointFunctions(...names) {
+  const text = await fs.readFile(fileURLToPath(new URL('./entrypoint.sh', import.meta.url)), 'utf8');
+  return names.map((name) => {
+    const at = text.indexOf(`\n${name}() {`);
+    assert.ok(at >= 0, `${name} is in entrypoint.sh`);
+    return text.slice(at + 1, text.indexOf('\n}\n', at) + 2);
+  }).join('\n');
+}
+
+test('a pull request closed unmerged, its branch deleted, then a clean stop: the work goes to the ref, and a resume has it', async (t) => {
+  const { remote, checkpoint, remoteRefs, deleteBranch, log } = await statusdWithRemote(t);
+  // Closed without merging: main never got done.txt. The checkout's origin/<branch> still points at HEAD.
+  await deleteBranch();
+  const { status, body } = await checkpoint({ branch: false });
+  assert.equal(status, 200);
+  assert.deepEqual([body.committed, body.pushedTo], [false, 'refs/woodshed/checkpoints/0a1b2c3d']);
+  assert.deepEqual(await remoteRefs(), ['refs/heads/main', 'refs/woodshed/checkpoints/0a1b2c3d'], 'the branch stays deleted');
+  assert.doesNotMatch(log(), /checkpoint skipped the push/);
+
+  // Resume: a new container's clone, then the entrypoint's fetch and checkout of the session's branch.
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-resume-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const checkout = path.join(tmp, 'work');
+  await promisify(execFile)('git', ['clone', '-q', remote, checkout]);
+  const script = ['set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }',
+    await entrypointFunctions('fetchBranch', 'updateSubmodules', 'checkoutPr', 'checkoutBranch'),
+    'fetchBranch', 'checkoutBranch', 'echo "files=$(git ls-files | tr "\\n" " ")"'].join('\n');
+  const run = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', REPO_DIR: checkout, SESSION_ID: '0a1b2c3d', DEFAULT_BRANCH: 'main', BRANCH: 'woodshed/42-0a1b2c3d' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Resumed the checkpoint of a closed pull request/);
+  assert.match(run.stdout, /files=done\.txt \n/, 'the closed pull request\'s work, which main never got');
 });
