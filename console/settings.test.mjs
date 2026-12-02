@@ -161,6 +161,38 @@ test('a missing secret is creatable only on a store that makes it when first wri
   assert.deepEqual([after.exists, after.set, after.creatable], [true, true, false]);
 });
 
+test('Remove deletes a secret only where the store makes it again, never the GitHub App\'s own', async () => {
+  // AWS: Terraform makes each secret, so a deleted one would have no Set until the next apply.
+  const { settings, store } = setup();
+  assert.ok((await settings.view()).secrets.every((s) => !s.removable));
+  await assert.rejects(settings.remove('registry-token'), (err) => err.shown && /cannot make a secret again/.test(err.message));
+  assert.ok(!store.calls.some(([call]) => call === 'delete-secret'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-remove-'));
+  const local = createSettings({
+    config: { repo: 'o/r', installSecrets: INSTALL_SECRETS, githubApp: { appId: '1', installationId: '2' } },
+    secrets: createLocalStore({ dir, key: crypto.randomBytes(32), specs: SPECS }),
+    appKey: { current: () => null, set() {} },
+    appApi: { async hookConfig() { return {}; }, async app() { return {}; } },
+    webhookUrl: async () => null,
+  });
+  await local.replace('registry-token', 'npm_x');
+  await local.replace('openai-api-key', 'sk-test-1');
+  await local.replace('github-app-client-secret', 'client-secret');
+  const removable = (await local.view()).secrets.filter((s) => s.removable).map((s) => s.name);
+  assert.deepEqual(removable, ['openai-api-key', 'registry-token'], 'set, and not the App\'s: an unset one has nothing to remove');
+  await assert.rejects(local.remove('github-app-client-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
+  await assert.rejects(local.remove('github-webhook-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
+  await assert.rejects(local.remove('no-such-secret'), (err) => err.shown && /no secret called/.test(err.message));
+
+  await local.remove('registry-token');
+  const after = (await local.view()).secrets.find((s) => s.name === 'registry-token');
+  assert.deepEqual([after.exists, after.set, after.creatable, after.removable], [false, false, true, false], 'gone, and Set brings it back');
+  await assert.rejects(local.reveal('registry-token'), /no value yet/);
+  await local.replace('registry-token', 'npm_y');
+  assert.equal(await local.reveal('registry-token'), 'npm_y');
+});
+
 test('a session secret can be shown; the Anthropic key and the App key cannot', async () => {
   const { settings, store } = setup();
   store.values['woodshed/registry-token'] = 'npm-x';

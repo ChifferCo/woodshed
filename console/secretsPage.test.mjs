@@ -101,6 +101,16 @@ test('an open row has Show for a readable secret, the write-only note for the ot
   assert.ok(!rowOf(app, 'secret-other-token').className.includes('is-open'));
 });
 
+test('an open row has Remove only where the server says the secret can be removed and it has a value', async () => {
+  const removable = [row('registry-token', { removable: true }), row('openai-api-key', { readable: false, removable: true, set: false }), row('anthropic-api-key', { readable: false })];
+  const app = await loadPage(removable);
+  for (const s of removable) await openRow(app, `secret-${s.name}`);
+  assert.deepEqual(buttonsIn(rowOf(app, 'secret-registry-token')), ['Show', 'Review change', 'Cancel', 'Remove']);
+  assert.deepEqual(buttonsIn(rowOf(app, 'secret-openai-api-key')), ['Review change', 'Cancel']);
+  assert.deepEqual(buttonsIn(rowOf(app, 'secret-anthropic-api-key')), ['Review change', 'Cancel']);
+  assert.equal(walk(rowOf(app, 'secret-registry-token')).find((e) => textOf(e) === 'Remove' && e.tag === 'button').className, 'btn btn-danger');
+});
+
 test('a link that names a secret opens its row', async () => {
   const app = await loadPage(SECRETS, null, { hash: '#secret-registry-token' });
   assert.ok(rowOf(app, 'secret-registry-token').className.includes('is-open'));

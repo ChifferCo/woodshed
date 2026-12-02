@@ -1,6 +1,6 @@
 // The Secrets & webhooks page: groups of rows that open in place (settingsRows.js), one row per secret. Values stay
-// hidden until Show; every change opens a dialog that says what it changes and needs the name typed to go ahead. No
-// timed refresh: it would wipe a half-filled form.
+// hidden until Show; Remove deletes one where the store can make it again. Every change opens a dialog that says
+// what it changes and needs the name typed to go ahead. No timed refresh: it would wipe a half-filled form.
 window.Woodshed.settingsPage('/secrets', (app, life) => {
   'use strict';
   const W = window.Woodshed;
@@ -154,6 +154,30 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
     return `Changed ${W.when(s.changedAt)}`;
   }
 
+  const REMOVE_EFFECT = 'New sessions start without it. Running sessions keep the value they started with until they stop.';
+
+  // Only where the server says the store makes it again on its next write (settings.mjs, removable): Set on this row
+  // then brings it back.
+  function removeButton(s) {
+    return h('button', {
+      type: 'button', class: 'btn btn-danger',
+      onclick: () => W.confirmChange({
+        title: `Remove ${s.name}?`,
+        before: `the value from ${W.when(s.changedAt)}`,
+        after: 'no value; it is deleted, and not kept',
+        effect: REMOVE_EFFECT,
+        word: s.name,
+        goLabel: 'Remove',
+        run: async () => {
+          await W.postJson(`/api/secrets/${s.name}/remove`, { confirm: s.name });
+          forms.delete(s.name);
+          revealed.delete(s.name);
+          await reload({ name: s.name, text: 'Removed. Set it here to give it a value again.' });
+        },
+      }),
+    }, 'Remove');
+  }
+
   function statusFor(s) {
     return s.set ? h('span', { class: 'pill is-ok' }, 'Set') : h('span', { class: 'pill is-warn' }, 'Not set');
   }
@@ -217,6 +241,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
       !replaceable && s.set && h('p', { class: 'sub' }, 'There is nothing to change here.'),
       replaceable && h('h4', { class: 'secret-form-title' }, s.set ? 'Replace it' : 'Set it'),
       replaceable && formFor(s),
+      s.removable && s.set && h('div', { class: 'actions' }, removeButton(s)),
       noteFor(s.name));
   }
 

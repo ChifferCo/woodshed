@@ -140,6 +140,8 @@
 //                                local provider has no WOODSHED_LOCAL_SECRETS_DIR (providers/local/secretSlot.mjs)
 //   POST /api/secrets/<name>/reveal
 //   POST /api/secrets/<name>     {"value": "...", "confirm": "<name>"}
+//   POST /api/secrets/<name>/remove  {"confirm": "<name>"}   the secret deleted, where the store makes it again on its
+//                                next write (`removable` in GET's list); never one of the GitHub App's
 //   GET  /api/console-settings   the limits and retention numbers, the Slack channel, and the sessions holding data
 //   GET  /api/people             who may sign in, and who asks to (members.mjs)
 //   POST /api/people/invite|accept|decline|remove  {"login": "<handle>"}   an admin's change to that list
@@ -465,7 +467,7 @@ const MAX_RESUME_MESSAGE_CHARS = 4000;
 const CLAUDE_LOGIN_RE = /^\/api\/sessions\/([0-9a-f]{8})\/claude-login$/;
 const APP_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/app\/(start|stop|setup)$/;
 const REVIEW_RE = /^\/api\/sessions\/([0-9a-f]{8})\/review$/;
-const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(\/reveal)?$/;
+const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(?:\/(reveal|remove))?$/;
 const SETUP_WRITE_RE = /^\/api\/setup\/github\/(manifest|paste|installation|restart)$/;
 const REVIEWER_SETUP_PATH = '/api/setup/github/reviewer';
 const WEBHOOK_RE = /^\/api\/webhook\/(rotate|apply|url)$/;
@@ -1649,11 +1651,14 @@ export function createHandler({
     const name = secretMatch?.[1];
     const expected = secretMatch ? name : action === 'rotate' ? WEBHOOK_SECRET : 'webhook';
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'body must be a JSON object' });
-    const confirmed = Boolean(secretMatch?.[2]) || body.confirm === expected;
+    const secretAction = secretMatch?.[2];
+    // Show needs no typed name; Replace and Remove do.
+    const confirmed = secretAction === 'reveal' || body.confirm === expected;
     if (!confirmed) return reply(res, 400, { error: `type ${expected} to confirm` });
     try {
-      if (secretMatch?.[2]) return reply(res, 200, { value: await settings.reveal(name) });
-      if (secretMatch) await settings.replace(name, body.value);
+      if (secretAction === 'reveal') return reply(res, 200, { value: await settings.reveal(name) });
+      if (secretAction === 'remove') await settings.remove(name);
+      else if (secretMatch) await settings.replace(name, body.value);
       else if (action === 'rotate') await settings.rotateWebhookSecret();
       else if (action === 'apply') await settings.applyWebhook();
       else await settings.setWebhookUrl(body.url);

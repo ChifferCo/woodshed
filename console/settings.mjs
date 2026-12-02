@@ -1,4 +1,4 @@
-// What the Secrets & webhooks tab does: list the secrets, show or replace a
+// What the Secrets & webhooks tab does: list the secrets, show, replace or remove a
 // value, and keep the GitHub App's webhook settings in step with where the
 // provider receives webhooks and the webhook secret. server.mjs checks the request's origin and its
 // typed confirmation before calling any of these.
@@ -71,7 +71,7 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
     const list = await secrets.list();
     // A store that makes a secret on its first write lets the page offer Set before the secret exists.
     const creates = Boolean(secrets.createsOnWrite);
-    return list.map((s) => ({ ...s, creatable: creates && !s.exists }));
+    return list.map((s) => ({ ...s, creatable: creates && !s.exists, removable: creates && s.exists && removableName(s.name) }));
   }
 
   async function view() {
@@ -99,6 +99,15 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
         github,
       },
     };
+  }
+
+  // Remove deletes the secret, so only where the store makes it again on its next write (a Terraform-made one, as on
+  // AWS, would be gone until the next apply, with no Set on this page meanwhile). Never the GitHub App's own: the
+  // console holds its key and client secret, and makes the webhook secret, and without them nobody signs in.
+  const canRemove = () => Boolean(secrets.createsOnWrite && typeof secrets.remove === 'function');
+  function removableName(name) {
+    const spec = specs.find((s) => s.name === name);
+    return Boolean(spec) && spec.kind !== 'webhook' && !APP_SECRETS.includes(name);
   }
 
   function specOrThrow(name) {
@@ -137,6 +146,14 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
     await secrets.write(name, text);
     if (name === APP_KEY_SECRET) appKey.set(text);
     onReplace(name, text);
+  }
+
+  async function remove(name) {
+    specOrThrow(name);
+    if (!removableName(name)) throw refusal(`${name} is the GitHub App's own: replace it instead`);
+    if (!canRemove()) throw refusal('this console\'s secret store cannot make a secret again once it is deleted: replace it instead');
+    await secrets.remove(name);
+    console.log('settings: secret removed', { name });
   }
 
   async function setOnGitHub({ url, secret }) {
@@ -191,6 +208,7 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
   return {
     view, reveal, deliveries,
     replace: oneAtATime(replace),
+    remove: oneAtATime(remove),
     rotateWebhookSecret: oneAtATime(rotateWebhookSecret),
     applyWebhook: oneAtATime(applyWebhook),
     setWebhookUrl: oneAtATime(setWebhookUrl),
