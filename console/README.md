@@ -1693,9 +1693,10 @@ you out.
   it is embedded in), that turn each source off on its own. **GitHub webhooks** off, the console drops
   each GitHub delivery as it arrives, so the queue forgets it, and polls GitHub
   at full speed (`WOODSHED_POLL_SECONDS`) as a console with no webhooks does.
-  The poll finds only the session label and `/woodshed` comments, so what only
-  a webhook starts stops until it is on again: QA labels, QA after a review
-  approves, `qa.autoLabel`, review sessions started by a commit's tag, and the
+  The poll finds only the session label, the QA label and `/woodshed`
+  comments, so what only a webhook starts stops until it is on again: QA after
+  a review approves (a QA label added once the review has approved still
+  starts QA), `qa.autoLabel`, review sessions started by a commit's tag, and the
   assignee's message for a session's `Needs a human:` comment. The console logs
   `webhooks: off, dropped a delivery the poll does not cover` with its `kind`
   at the first of each.
