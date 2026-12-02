@@ -39,7 +39,7 @@ function fakeAws(values = {}) {
     if (args[1] === 'get-function-url-config') return { FunctionUrl: LAMBDA_URL };
     // A secret with no value yet has no version stages at all, as the real CLI prints it.
     if (args[1] === 'list-secrets') {
-      assert.deepEqual(args.slice(2), ['--filters', 'Key=name,Values=woodshed-cloud/']);
+      assert.deepEqual(args.slice(2), ['--filters', 'Key=name,Values=woodshed/']);
       return {
         SecretList: Object.keys(values).map((name) => ({
           Name: name, Description: `about ${name}`, LastChangedDate: changed[name] ?? '2026-10-20T10:00:00Z',
@@ -66,10 +66,10 @@ function fakeAws(values = {}) {
 
 function setup({ values, keyRefused = false, githubFails = false, githubOff = false } = {}) {
   const store = fakeAws({
-    'woodshed-cloud/anthropic-api-key': 'sk-ant-old',
-    'woodshed-cloud/registry-token': 'npm_x',
-    'woodshed-cloud/github-app-key': PEM,
-    'woodshed-cloud/github-webhook-secret': null,
+    'woodshed/anthropic-api-key': 'sk-ant-old',
+    'woodshed/registry-token': 'npm_x',
+    'woodshed/github-app-key': PEM,
+    'woodshed/github-webhook-secret': null,
     ...values,
   });
   const hookCalls = [];
@@ -86,10 +86,10 @@ function setup({ values, keyRefused = false, githubFails = false, githubOff = fa
   };
   const settings = createSettings({
     config: { repo: 'o/r', installSecrets: INSTALL_SECRETS, githubApp: { appId: '1', installationId: '2' } },
-    secrets: createSecretStore({ prefix: 'woodshed-cloud/', aws: store.aws, specs: SPECS }),
+    secrets: createSecretStore({ prefix: 'woodshed/', aws: store.aws, specs: SPECS }),
     appKey: { current: () => key, set: (pem) => { key = pem; } },
     appApi,
-    webhookUrl: createWebhookUrl({ functionName: 'woodshed-cloud-webhooks', aws: store.aws }),
+    webhookUrl: createWebhookUrl({ functionName: 'woodshed-webhooks', aws: store.aws }),
     checkKey: async () => { if (keyRefused) throw new Error('GitHub refused an installation token: HTTP 401'); },
   });
   return { settings, store, hookCalls, key: () => key };
@@ -120,14 +120,14 @@ test('GitHub\'s deliveries are read only once there is an App key', async () => 
   assert.deepEqual(await settings.deliveries(), [{ guid: 'g-1', statusCode: 202 }]);
   const none = createSettings({
     config: { repo: 'o/r', installSecrets: INSTALL_SECRETS, githubApp: { appId: '1', installationId: '2' } },
-    secrets: createSecretStore({ prefix: 'woodshed-cloud/', aws: async () => null, specs: SPECS }),
+    secrets: createSecretStore({ prefix: 'woodshed/', aws: async () => null, specs: SPECS }),
     appKey: { current: () => null, set() {} }, appApi: { deliveries: async () => assert.fail('no key, no call') }, webhookUrl: async () => null,
   });
   await assert.rejects(none.deliveries(), (err) => err.shown && /App key is not set/.test(err.message));
 });
 
 test('setting the webhook while it is switched off in GitHub says to switch it on', async () => {
-  const { settings } = setup({ values: { 'woodshed-cloud/github-webhook-secret': 'stored' }, githubOff: true });
+  const { settings } = setup({ values: { 'woodshed/github-webhook-secret': 'stored' }, githubOff: true });
   await assert.rejects(settings.applyWebhook(), (err) => err.shown && /switched off: tick Active/.test(err.message));
   const view = await settings.view();
   assert.equal(view.webhook.github.active, false);
@@ -135,14 +135,14 @@ test('setting the webhook while it is switched off in GitHub says to switch it o
 
 test('a secret Terraform has not made yet shows as missing', async () => {
   const { settings, store } = setup();
-  delete store.values['woodshed-cloud/registry-token'];
+  delete store.values['woodshed/registry-token'];
   const token = (await settings.view()).secrets.find((s) => s.name === 'registry-token');
   assert.deepEqual([token.exists, token.set, token.changedAt], [false, false, null]);
 });
 
 test('a missing secret is creatable only on a store that makes it when first written', async () => {
   const { settings, store } = setup();
-  delete store.values['woodshed-cloud/registry-token'];
+  delete store.values['woodshed/registry-token'];
   const rows = (await settings.view()).secrets;
   assert.ok(rows.every((s) => !s.creatable), 'AWS: Terraform makes each, so a missing one is not creatable');
 
@@ -163,7 +163,7 @@ test('a missing secret is creatable only on a store that makes it when first wri
 
 test('a session secret can be shown; the Anthropic key and the App key cannot', async () => {
   const { settings, store } = setup();
-  store.values['woodshed-cloud/registry-token'] = 'npm-x';
+  store.values['woodshed/registry-token'] = 'npm-x';
   assert.equal(await settings.reveal('registry-token'), 'npm-x');
   await assert.rejects(settings.reveal('anthropic-api-key'), (err) => err.shown && /write-only/.test(err.message));
   await assert.rejects(settings.reveal('github-app-key'), (err) => err.shown && /write-only/.test(err.message));
@@ -175,19 +175,19 @@ test('a new App key is kept only after GitHub accepts it, and is used at once', 
   const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' });
   const refused = setup({ keyRefused: true });
   await assert.rejects(refused.settings.replace('github-app-key', other), /old one is kept/);
-  assert.equal(refused.store.values['woodshed-cloud/github-app-key'], PEM);
+  assert.equal(refused.store.values['woodshed/github-app-key'], PEM);
   assert.equal(refused.key(), PEM);
 
   const accepted = setup();
   await accepted.settings.replace('github-app-key', other);
-  assert.equal(accepted.store.values['woodshed-cloud/github-app-key'], other.trim());
+  assert.equal(accepted.store.values['woodshed/github-app-key'], other.trim());
   assert.equal(accepted.key(), other.trim());
 });
 
 test('rotating the webhook secret stores it, then sets it on the GitHub App with the Lambda URL', async () => {
   const { settings, store, hookCalls } = setup();
   await settings.rotateWebhookSecret();
-  const secret = store.values['woodshed-cloud/github-webhook-secret'];
+  const secret = store.values['woodshed/github-webhook-secret'];
   assert.match(secret, /^[0-9a-f]{64}$/);
   assert.deepEqual(hookCalls, [{ url: 'https://abc.lambda-url.us-east-1.on.aws/github', secret }]);
   await assert.rejects(settings.replace('github-webhook-secret', 'mine'), /rotate/);
@@ -196,7 +196,7 @@ test('rotating the webhook secret stores it, then sets it on the GitHub App with
 test('a value reaches the CLI in a file only the console can read, gone once the CLI is done', async () => {
   const { settings, store } = setup();
   await settings.replace('anthropic-api-key', 'sk-ant-new');
-  assert.equal(store.values['woodshed-cloud/anthropic-api-key'], 'sk-ant-new');
+  assert.equal(store.values['woodshed/anthropic-api-key'], 'sk-ant-new');
   assert.equal(store.written.length, 1);
   assert.equal(fs.existsSync(store.written[0]), false);
 });
@@ -204,7 +204,7 @@ test('a value reaches the CLI in a file only the console can read, gone once the
 test('when GitHub refuses the new webhook secret, the page says it is saved and to set it again', async () => {
   const { settings, store } = setup({ githubFails: true });
   await assert.rejects(settings.rotateWebhookSecret(), (err) => err.shown && /saved, but GitHub refused it/.test(err.message));
-  assert.match(store.values['woodshed-cloud/github-webhook-secret'], /^[0-9a-f]{64}$/);
+  assert.match(store.values['woodshed/github-webhook-secret'], /^[0-9a-f]{64}$/);
 });
 
 test('a payload URL must be https', async () => {
@@ -231,7 +231,7 @@ test('a person\'s secret is created on its first save, and deleted at once, with
     }
     return {};
   };
-  const secrets = createSecretStore({ prefix: 'woodshed-cloud/', aws, specs: SPECS });
+  const secrets = createSecretStore({ prefix: 'woodshed/', aws, specs: SPECS });
   await secrets.save('users/joel/claude-token', 'sk-ant-1', 'Joel’s');
   await secrets.save('users/joel/claude-token', 'sk-ant-2', 'Joel’s');
   await secrets.remove('users/joel/claude-token');
@@ -265,9 +265,9 @@ test('the Secrets page lists one secret for each install secret the installation
 });
 
 test('an env file\'s old Terraform secret left in the store is not listed, and cannot be set', async () => {
-  const { settings, store } = setup({ values: { 'woodshed-cloud/api-env': 'A=1\n' } });
+  const { settings, store } = setup({ values: { 'woodshed/api-env': 'A=1\n' } });
   const view = await settings.view();
   assert.equal(view.secrets.find((s) => s.name === 'api-env'), undefined);
   await assert.rejects(settings.replace('api-env', 'B=2\n'), (err) => err.shown && /no secret called api-env/.test(err.message));
-  assert.equal(store.values['woodshed-cloud/api-env'], 'A=1\n');
+  assert.equal(store.values['woodshed/api-env'], 'A=1\n');
 });

@@ -99,8 +99,8 @@ where). It is not the source: the repo is. Say in the PR when that copy needs to
 ## Where everything is
 
 All in us-east-1, everything named `<prefix>*` and tagged
-`project = <prefix>`, where `<prefix>` is the installation's `name_prefix` in its `terraform.tfvars`: `woodshed`, or
-`woodshed-cloud` for one set up before the setting existed. `terraform output` (run from `providers/aws/terraform/` after
+`project = <prefix>`, where `<prefix>` is the installation's `name_prefix` in its `terraform.tfvars`: `woodshed`
+unless it sets another. `terraform output` (run from `providers/aws/terraform/` after
 `terraform init -backend-config=../../../../.woodshed/install/aws/backend.hcl`) prints the ids.
 
 | Thing | Name | Look at it with |
@@ -342,7 +342,7 @@ URL on top of each env file's Repo settings values
   redeploy stops the console for a few seconds: it logs `console: stopping` with
   the signal, then `console: stopped` with its seconds, and `requests still open
   at the stop, cut off` when some had not answered in 7 s. Check the
-  `woodshed-cloud-redeploy-console` SSM commands (`aws ssm list-command-invocations
+  `<prefix>-redeploy-console` SSM commands (`aws ssm list-command-invocations
   --details --instance-id <base_box_instance_id>`) and the deploy workflow's runs
   at that time. No `console: stopping` before the new console's `console: listening`
   means it was killed, not stopped: a crash, an out-of-memory kill or the box

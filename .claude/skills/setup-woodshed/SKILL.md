@@ -155,9 +155,9 @@ These come from `CLAUDE.md`, "Rules"; read it if a step touches secrets.
   anyone else's devices on it takes the "others too" way, with sign-in.
 - **Docker's published ports get past ufw.** On a server, check that nothing (the repo's own compose file included)
   publishes a port on anything but `127.0.0.1`.
-- **AWS: `name_prefix = "woodshed"` for a new installation.** It names every AWS resource and has no default. One set up
-  before it existed must set `woodshed-cloud`, or it loses its secrets, Claude homes bucket, images and state to a plan
-  that makes everything again under the new name. Never change it on a live installation.
+- **AWS: leave `name_prefix` at `woodshed` for a new installation.** It names every AWS resource. Never change it on a
+  live installation: the plan makes everything again under the new name, and leaves its secrets, Claude homes bucket,
+  images and state behind.
 - **AWS: read `terraform plan` before every `apply`.** The first plan only creates. If one changes or destroys
   anything, stop and show the person the lines that do, before applying. Use an account that holds nothing but
   Woodshed (`providers/aws/README.md`, "How it is built").

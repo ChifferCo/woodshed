@@ -104,32 +104,15 @@ savedSetting() {
   sed -n "s/^$name=//p" "$file" | tail -1
 }
 
-# A console setting (shared/envNames.mjs) saved in stack.env, by its name without the prefix: WOODSHED_<NAME>, or else
-# the WOODSHED_CLOUD_<NAME> a stack.env written before the rename holds (warnOldNames says which).
+# A console setting (shared/envNames.mjs) saved in stack.env, by its name without the prefix.
 savedConsoleSetting() {
-  local file=$1 name=$2
-  [ -f "$file" ] || return 0
-  if grep -q "^WOODSHED_$name=" "$file"; then savedSetting "$file" "WOODSHED_$name"; else savedSetting "$file" "WOODSHED_CLOUD_$name"; fi
+  savedSetting "$1" "WOODSHED_$2"
 }
 
 # The same once stack.env is sourced.
 consoleSetting() {
-  local current="WOODSHED_$1" old="WOODSHED_CLOUD_$1"
-  if [ -n "${!current+set}" ]; then printf '%s' "${!current}"; else printf '%s' "${!old:-}"; fi
-}
-
-# Once a run, each old name stack.env still has. The file is not rewritten: it may hold changes of its owner's. Only
-# names are said, never a value.
-warnOldNames() {
-  local file=$1 name current
-  [ -f "$file" ] || return 0
-  for name in $(sed -n 's/^WOODSHED_CLOUD_\([A-Z0-9_]*\)=.*/\1/p' "$file" | sort -u); do
-    case $name in
-      INSTALL_SECRETS) current=WOODSHED_INSTALL_SECRET_PAIRS ;;
-      *) current=WOODSHED_$name ;;
-    esac
-    printf 'woodshed install: deprecated variable, use %s (%s has WOODSHED_CLOUD_%s)\n' "$current" "$file" "$name" >&2
-  done
+  local current="WOODSHED_$1"
+  printf '%s' "${!current:-}"
 }
 
 githubToken() {
@@ -273,7 +256,7 @@ addRepoToStackEnv() {
   shift
   rm -f "$fresh"
   writeStackEnv "$fresh" "$@"
-  kept=$(grep -v -E '^WOODSHED_(CLOUD_)?(REPO|IMAGE|ENV_FILES|DB_ENV_SECRETS)=' "$file" || true)
+  kept=$(grep -v -E '^WOODSHED_(REPO|IMAGE|ENV_FILES|DB_ENV_SECRETS)=' "$file" || true)
   (
     umask 077
     {
@@ -282,8 +265,7 @@ addRepoToStackEnv() {
       while IFS= read -r line; do
         case $line in WOODSHED_*=*) ;; *) continue ;; esac
         name=${line%%=*}
-        # Kept under either name: a file from before the rename has WOODSHED_CLOUD_ ones.
-        grep -q -E "^($name|WOODSHED_CLOUD_${name#WOODSHED_})=" <<<"$kept" || printf '%s\n' "$line"
+        grep -q -E "^$name=" <<<"$kept" || printf '%s\n' "$line"
       done <"$fresh"
     } >"$file"
   )
@@ -354,7 +336,7 @@ saveProjectFilesDir() {
   local file=$1 dir=$2 kept
   [ -n "$dir" ] || return 0
   [ "$(savedConsoleSetting "$file" PROJECT_FILES_DIR)" != "$dir" ] || return 0
-  kept=$(grep -v '^WOODSHED_\(CLOUD_\)\{0,1\}PROJECT_FILES_DIR=' "$file" || true)
+  kept=$(grep -v '^WOODSHED_PROJECT_FILES_DIR=' "$file" || true)
   (
     umask 077
     printf '%s\nWOODSHED_PROJECT_FILES_DIR=%s\n' "$kept" "$dir" >"$file"
@@ -374,7 +356,7 @@ warnStaleStackEnv() {
 # A setting in stack.env, set to `value`, or taken out when it is empty. The rest of the file stays as it was.
 setStackSetting() {
   local file=$1 name=$2 value=$3 kept
-  kept=$(grep -v "^WOODSHED_\(CLOUD_\)\{0,1\}$name=" "$file" || true)
+  kept=$(grep -v "^WOODSHED_$name=" "$file" || true)
   (
     umask 077
     if [ -n "$value" ]; then printf '%s\nWOODSHED_%s=%s\n' "$kept" "$name" "$value" >"$file"; else printf '%s\n' "$kept" >"$file"; fi
@@ -501,7 +483,7 @@ processEnv() {
 # however it was started, or one its bin/woodshed runs.
 isOwnConsole() {
   local home=$1 pid=$2 stateDir=$3 parent
-  if [ -n "$stateDir" ] && processEnv "$pid" | grep -qxF -e "WOODSHED_STATE_DIR=$stateDir" -e "WOODSHED_CLOUD_STATE_DIR=$stateDir"; then return 0; fi
+  if [ -n "$stateDir" ] && processEnv "$pid" | grep -qxF -e "WOODSHED_STATE_DIR=$stateDir"; then return 0; fi
   parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   [ -n "$parent" ] && ps -o command= -p "$parent" 2>/dev/null | grep -qF "$home/bin/woodshed"
 }
@@ -596,7 +578,6 @@ main() {
   mkdir -p "$home"
   chmod 700 "$home"
   local stackEnv=$home/stack.env
-  warnOldNames "$stackEnv"
   local src
   src=$(findSource "$home")
 

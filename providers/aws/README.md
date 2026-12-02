@@ -43,9 +43,8 @@ Keep the account for Woodshed alone: "How it is built", below, says why.
    `providers/aws/terraform/example.tfvars`, and keeps it in its own repo. Its `backend.hcl` names where the state
    lives (`example.backend.hcl`). Check both in, such as at `.woodshed/install/aws/`.
 
-   `name_prefix` names every AWS resource, tag, secret and base box path: `woodshed` for a new installation
-   (`woodshed-base-box`, `woodshed/github-app-key`, `/opt/woodshed`). It has no default, and an installation made
-   before it existed must set `woodshed-cloud`, the name everything there already has. Any other value plans to make
+   `name_prefix` names every AWS resource, tag, secret and base box path: `woodshed` when left out
+   (`woodshed-base-box`, `woodshed/github-app-key`, `/opt/woodshed`). Changing it plans to make
    all of it again under new names, empty: the secrets, the Claude homes bucket, the images and the database would be
    left behind under the old ones, and the plan role could no longer take the state's lock. Never change it on a live
    installation without a migration: besides the AWS names, the base box keeps its data volume at
@@ -103,10 +102,11 @@ Keep the account for Woodshed alone: "How it is built", below, says why.
    environment that does not exist creates it, with no reviewers): `<prefix>-plan` and `<prefix>-images`,
    each with deployment branches limited to the default branch, and `<prefix>-infra` (the default branch only,
    with required reviewers, and administrators may not bypass them; whoever starts the run may approve it). Set the
-   repository variables `WOODSHED_CLOUD_PLAN_ROLE_ARN`, `WOODSHED_CLOUD_INFRA_ROLE_ARN` and
-   `WOODSHED_CLOUD_AWS_ROLE_ARN` to the `github_plan_role_arn`, `github_infra_role_arn` and `github_images_role_arn`
-   outputs, `WOODSHED_CLOUD_BASE_BOX_ID` to the `base_box_instance_id` output, plus `WOODSHED_CLOUD_AWS_REGION` if not
-   us-east-1.
+   repository variables `WOODSHED_PLAN_ROLE_ARN`, `WOODSHED_INFRA_ROLE_ARN` and
+   `WOODSHED_AWS_ROLE_ARN` to the `github_plan_role_arn`, `github_infra_role_arn` and `github_images_role_arn`
+   outputs, `WOODSHED_BASE_BOX_ID` to the `base_box_instance_id` output, plus `WOODSHED_AWS_REGION` if not
+   us-east-1. An installation whose workflow still reads these variables under their names from before Woodshed
+   was called Woodshed renames them when it next updates its workflow.
 6. Run the deploy workflow. With nothing to apply after step 3, it builds both images. The console job ends
    by starting the stack on the base box over SSM. Its first start at boot
    fails until the console image exists, and this is what starts it.
@@ -136,10 +136,10 @@ because it names where Woodshed comes from (a fork, a pinned commit or this repo
 | --- | --- | --- |
 | resolve | none | Turns the Woodshed ref being deployed into one commit, which every job below checks out, so a merge during the run cannot mix versions |
 | check | none | Runs Woodshed's reusable `.github/workflows/project-check.yml` at that commit on the repo's project file, before anything touches AWS |
-| plan | `<prefix>-plan`, `WOODSHED_CLOUD_PLAN_ROLE_ARN` | `terraform init` with the installation's `backend.hcl` and `-lockfile=readonly`, then `terraform plan -var-file=<its terraform.tfvars> -out=... -detailed-exitcode`. It writes the plan to the run summary, with anything it destroys or replaces first, and uploads the plan file with `providers/aws/terraform/.build/` (the Lambda zip the plan was made with) |
-| apply | `<prefix>-infra`, `WOODSHED_CLOUD_INFRA_ROLE_ARN` | Waits for a reviewer, then applies exactly the uploaded plan. Skipped when the plan has no changes. One at a time (a `concurrency` group, never cancelled) |
-| console | `<prefix>-images`, `WOODSHED_CLOUD_AWS_ROLE_ARN` | Builds and pushes the console image, then runs the `<prefix>-redeploy-console` SSM document on the base box (`WOODSHED_CLOUD_BASE_BOX_ID`), then `<prefix>-refresh-services` with the project file's services ("The project's services", below) |
-| session | `<prefix>-images`, `WOODSHED_CLOUD_AWS_ROLE_ARN` | Builds and pushes the session image with the repo checked out in it, adds its SOCI index (`session/addSociIndex.sh`), and builds the database template again when its `paths` changed |
+| plan | `<prefix>-plan`, `WOODSHED_PLAN_ROLE_ARN` | `terraform init` with the installation's `backend.hcl` and `-lockfile=readonly`, then `terraform plan -var-file=<its terraform.tfvars> -out=... -detailed-exitcode`. It writes the plan to the run summary, with anything it destroys or replaces first, and uploads the plan file with `providers/aws/terraform/.build/` (the Lambda zip the plan was made with) |
+| apply | `<prefix>-infra`, `WOODSHED_INFRA_ROLE_ARN` | Waits for a reviewer, then applies exactly the uploaded plan. Skipped when the plan has no changes. One at a time (a `concurrency` group, never cancelled) |
+| console | `<prefix>-images`, `WOODSHED_AWS_ROLE_ARN` | Builds and pushes the console image, then runs the `<prefix>-redeploy-console` SSM document on the base box (`WOODSHED_BASE_BOX_ID`), then `<prefix>-refresh-services` with the project file's services ("The project's services", below) |
+| session | `<prefix>-images`, `WOODSHED_AWS_ROLE_ARN` | Builds and pushes the session image with the repo checked out in it, adds its SOCI index (`session/addSociIndex.sh`), and builds the database template again when its `paths` changed |
 
 The image jobs run after a successful apply, or when apply was skipped because the plan had no changes, never after a
 rejected or failed one: the images could need what it changes. A job whose role variable is unset is skipped. The
@@ -174,14 +174,14 @@ no apply. The deploy workflow's console job, after the redeploy, makes the spec 
           # The default branch's services and their files, checked, onto the base box (providers/aws/services.mjs)
           set -euo pipefail
           spec=$(node woodshed/providers/aws/services.mjs spec)
-          id=$(aws ssm send-command --instance-ids "$WOODSHED_CLOUD_BASE_BOX_ID" --document-name "<prefix>-refresh-services" \
+          id=$(aws ssm send-command --instance-ids "$WOODSHED_BASE_BOX_ID" --document-name "<prefix>-refresh-services" \
             --parameters "$(jq -cn --arg spec "$spec" '{spec: [$spec]}')" --query Command.CommandId --output text)
           # The document allows 15 minutes, and a first pull of a large image takes a few: ssm wait gives up at 100 s.
           for _ in $(seq 90); do
-            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$WOODSHED_CLOUD_BASE_BOX_ID" --query Status --output text 2>/dev/null || echo Pending)
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$WOODSHED_BASE_BOX_ID" --query Status --output text 2>/dev/null || echo Pending)
             case "$status" in Pending | InProgress | Delayed) sleep 10 ;; *) break ;; esac
           done
-          aws ssm get-command-invocation --command-id "$id" --instance-id "$WOODSHED_CLOUD_BASE_BOX_ID" \
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$WOODSHED_BASE_BOX_ID" \
             --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
           [ "$status" = Success ]
 ```

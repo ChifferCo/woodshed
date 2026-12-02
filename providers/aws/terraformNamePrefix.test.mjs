@@ -7,16 +7,17 @@ import { loadConfig } from '../../console/config.mjs';
 import { awsProvider } from './index.mjs';
 
 // No test here runs terraform, so these read the Terraform as text, as terraformProjects.test.mjs does, and render the
-// prefix into it the way Terraform would. __fixtures__/terraformNames.json is every line that named woodshed-cloud
-// before name_prefix existed, comments in .tf files left out: an installation that sets name_prefix = "woodshed-cloud"
-// must get each of them back, byte for byte, or its plan would rename what it has.
+// prefix into it the way Terraform would. __fixtures__/terraformNames.json is every line that names something after the
+// prefix, comments in .tf files left out, as the default prefix renders it: an installation on that default must get
+// each of them back, byte for byte, or its plan would rename what it has.
 const DIR = path.join(import.meta.dirname, 'terraform');
 const read = (file) => fs.readFileSync(path.join(DIR, file), 'utf8');
 const BEFORE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '__fixtures__', 'terraformNames.json'), 'utf8'));
-const OLD = 'woodshed-cloud';
+const DEFAULT = 'woodshed';
+const OTHER = 'acme';
 
 // The console's state folder inside its container is the image's own (console/Dockerfile), not the box's.
-const CONTAINER_PATH = /(?<=STATE_DIR=\/var\/lib\/|:\/var\/lib\/)woodshed-cloud$/;
+const CONTAINER_PATH = /(?<=STATE_DIR=\/var\/lib\/|:\/var\/lib\/)woodshed$/;
 
 // The locals the names are made of, with tfstate_bucket and tfstate_key left unset, as an installation leaves them.
 function locals(prefix) {
@@ -54,10 +55,10 @@ test('the locals the names are rendered from are the Terraform\'s own', () => {
   assert.match(read('baseBox.tf'), /templatefile\("\$\{path\.module\}\/baseBoxStack\.sh\.tftpl", \{\n {4}name_prefix {8}= local\.p\n/);
 });
 
-test('with name_prefix = "woodshed-cloud" every name, tag, path and value is the one it was', () => {
+test('with name_prefix = "woodshed" every name, tag, path and value is the one it was', () => {
   let checked = 0;
   for (const [file, lines] of Object.entries(BEFORE)) {
-    const now = renderedLines(file, OLD);
+    const now = renderedLines(file, DEFAULT);
     for (const line of lines) {
       assert.ok(now.has(line), `${file} no longer renders: ${line.trim()}`);
       checked += 1;
@@ -66,30 +67,31 @@ test('with name_prefix = "woodshed-cloud" every name, tag, path and value is the
   assert.equal(checked, 106);
 });
 
-test('with name_prefix = "woodshed" each of those names follows it, and only the container\'s own path keeps woodshed-cloud', () => {
+test('with another name_prefix each of those names follows it, and only the container\'s own path keeps woodshed', () => {
   for (const [file, lines] of Object.entries(BEFORE)) {
-    const now = renderedLines(file, 'woodshed');
+    const now = renderedLines(file, OTHER);
     for (const line of lines) {
-      const expected = line.replace(CONTAINER_PATH, '\0').replaceAll(OLD, 'woodshed').replace('\0', OLD);
+      const expected = line.replace(CONTAINER_PATH, '\0').replaceAll(DEFAULT, OTHER).replace('\0', DEFAULT);
       assert.ok(now.has(expected), `${file} should render: ${expected.trim()}`);
     }
   }
+  // And no name from before name_prefix existed is left in what it renders.
   const files = fs.readdirSync(DIR).filter((f) => /\.(tf|tftpl)$/.test(f));
-  const left = files.flatMap((file) => render(file, 'woodshed').split('\n')
-    .filter((line) => line.includes(OLD) && !isProse(file, line) && !CONTAINER_PATH.test(line))
+  const left = files.flatMap((file) => render(file, OTHER).split('\n')
+    .filter((line) => /woodshed-cloud/i.test(line) && !isProse(file, line))
     .map((line) => `${file}: ${line.trim()}`));
   assert.deepEqual(left, []);
 });
 
-test('name_prefix has no default, so a plan without it is refused, and takes only names every AWS limit allows', () => {
+test('name_prefix defaults to woodshed, and takes only names every AWS limit allows', () => {
   const block = /variable "name_prefix" \{\n([\s\S]*?)\n\}\n/.exec(read('variables.tf'))?.[1];
   assert.ok(block, 'the name_prefix variable');
-  assert.doesNotMatch(block, /^\s*default\s*=/m);
+  assert.match(block, /^ {2}default {5}= "woodshed"$/m);
   assert.match(block, /^ {2}type {8}= string$/m);
   const [, pattern, max] = /condition {5}= can\(regex\("([^"]+)", var\.name_prefix\)\) && !strcontains\(var\.name_prefix, "--"\) && length\(var\.name_prefix\) <= (\d+)/.exec(block) ?? [];
   assert.ok(pattern, 'the name_prefix validation');
   const valid = (value) => new RegExp(pattern).test(value) && !value.includes('--') && value.length <= Number(max);
-  for (const good of ['woodshed', OLD, 'acme2', 'a', 'w'.repeat(Number(max))]) assert.ok(valid(good), good);
+  for (const good of ['woodshed', 'woodshed-run', 'acme2', 'a', 'w'.repeat(Number(max))]) assert.ok(valid(good), good);
   for (const bad of ['', 'Woodshed', '1shed', 'wood_shed', 'wood--shed', 'shed-', '-shed', 'wood shed', 'w'.repeat(Number(max) + 1)]) {
     assert.ok(!valid(bad), JSON.stringify(bad));
   }
@@ -110,10 +112,10 @@ function stackEnv(prefix) {
   assert.match(box, / {4}webhook_queue {6}= aws_sqs_queue\.webhooks\.name\n/);
   assert.match(box, / {4}webhook_function {3}= aws_lambda_function\.webhooks\.function_name\n/);
   const stack = render('baseBoxStack.sh.tftpl', prefix).replaceAll('${webhook_queue}', queue).replaceAll('${webhook_function}', fn);
-  // Inside the stack's loop over both names of every setting (shared/envNames.mjs), as the console reads them.
+  // As the console reads them (shared/envNames.mjs).
   const env = { WOODSHED_LAUNCHER: 'ecs', WOODSHED_DATABASES: '' };
   for (const name of ['SECRET_PREFIX', 'WEBHOOK_QUEUE', 'WEBHOOK_FUNCTION']) {
-    const value = new RegExp(`^ {6}- \\$\\{prefix\\}${name}=(.*)$`, 'm').exec(stack)?.[1];
+    const value = new RegExp(`^ {6}- WOODSHED_${name}=(.*)$`, 'm').exec(stack)?.[1];
     assert.ok(value, `the stack sets ${name}`);
     env[`WOODSHED_${name}`] = value;
   }
@@ -128,11 +130,12 @@ test('the console gets its secret prefix, webhooks queue and function from the s
   });
 });
 
-test('a console on a box whose stack passes none of them falls back to the woodshed-cloud names', () => {
-  const old = loadConfig({ WOODSHED_LAUNCHER: 'ecs' }, { readGhToken: false });
-  assert.deepEqual(awsNames(old), { secretPrefix: 'woodshed-cloud/', webhookQueue: 'woodshed-cloud-webhooks', webhookFunction: 'woodshed-cloud-webhooks' });
-  // And what an old installation's stack now passes is those same names, so nothing it finds moves.
-  assert.deepEqual(awsNames(loadConfig(stackEnv(OLD), { readGhToken: false })), awsNames(old));
+test('a console given none of them uses the default prefix\'s names, the ones its stack would pass', () => {
+  const none = loadConfig({ WOODSHED_LAUNCHER: 'ecs' }, { readGhToken: false });
+  assert.deepEqual(awsNames(none), awsNames(loadConfig(stackEnv(DEFAULT), { readGhToken: false })));
+  assert.deepEqual(awsNames(loadConfig(stackEnv(OTHER), { readGhToken: false })), {
+    secretPrefix: 'acme/', webhookQueue: 'acme-webhooks', webhookFunction: 'acme-webhooks',
+  });
 });
 
 test('the Webhooks page points at the log of the installation\'s own function', () => {

@@ -289,39 +289,23 @@ test('WOODSHED_IMAGE tags the session image as the console runs it, for the cons
   assert.match(out, /build woodshed-session\n/);
 });
 
-// A stack.env written before the rename keeps working: install.sh reads its old names, says each once, and moves only
-// the line it rewrites.
-test('a stack.env with the old WOODSHED_CLOUD_ names is read, named as deprecated and still starts the console', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-old-names-'));
+// stack.env holds each console setting under its current name (shared/envNames.mjs): a run over one says nothing of
+// old names, and a name from before the rename is read as unset.
+test('a stack.env with the current names is read again with no warning, and an old name in it is not read', () => {
+  const again = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-again-'));
+  runMain({ WOODSHED_HOME: again });
+  assert.ok(fs.existsSync(path.join(again, 'stack.env')));
+  assert.doesNotMatch(runMain({ WOODSHED_HOME: again }), /deprecated/i, 'the second run reads the first one\'s stack.env');
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-names-'));
   const file = path.join(home, 'stack.env');
   runInstallFunction(`writeStackEnv "${file}" "${home}" acme/app woodshed-session:acme-app app-env postgres woodshed`);
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^WOODSHED_(?!LOCAL_|PROVIDER)/gm, 'WOODSHED_CLOUD_'), { mode: 0o600 });
-  const old = readEnvFile(file);
-  assert.ok(old.WOODSHED_CLOUD_REPO && !old.WOODSHED_REPO, 'the file has the old names only');
-
   assert.equal(runInstallFunction(`savedConsoleSetting "${file}" REPO`), 'acme/app\n');
-  assert.equal(runInstallFunction(`refuseOtherRepo "${file}" acme/app && echo same`), 'same\n');
-  const said = runInstallFunction(`warnOldNames "${file}" 2>&1`);
-  assert.match(said, /^woodshed install: deprecated variable, use WOODSHED_REPO \(.*stack\.env has WOODSHED_CLOUD_REPO\)$/m);
-  assert.equal(said.match(/WOODSHED_CLOUD_REPO\)/g).length, 1, 'once a name');
-  assert.doesNotMatch(said, /acme\/app|app-env/, 'names only, never a value');
   assert.equal(runInstallFunction(`set -a; . "${file}"; set +a; consoleSetting STATE_DIR`), `${home}/console`);
-  runInstallFunction(`set -a; . "${file}"; set +a; writeSessionEnv "$(consoleSetting SESSION_ENV_FILE)" host.docker.internal postgres`);
-  assert.ok(fs.existsSync(path.join(home, 'session-env.json')), 'the session env goes where the old name says');
 
-  runInstallFunction(`saveProjectFilesDir "${file}" /srv/project-files`);
-  runInstallFunction(`saveProjectFilesDir "${file}" /srv/other-files`);
-  const moved = readEnvFile(file);
-  assert.equal(moved.WOODSHED_PROJECT_FILES_DIR, '/srv/other-files', 'written under the new name');
-  assert.ok(!('WOODSHED_CLOUD_PROJECT_FILES_DIR' in moved));
-  assert.equal(moved.WOODSHED_CLOUD_REPO, 'acme/app', 'the rest of the file is kept as it was');
-
-  const config = loadConfig(moved, { readGhToken: false });
-  assert.equal(config.port, 7690);
-  assert.equal(config.stateDir, `${home}/console`);
-  assert.equal(config.projectFilesDir, '/srv/other-files');
-  assert.equal(defaultProject(config).repo, 'acme/app');
-  assert.deepEqual(config.dbEnvSecrets, ['app-env']);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^WOODSHED_REPO=/m, 'WOODSHED_CLOUD_REPO='), { mode: 0o600 });
+  assert.equal(runInstallFunction(`savedConsoleSetting "${file}" REPO`), '', 'the old name is not read');
+  assert.equal(runInstallFunction(`set -a; . "${file}"; set +a; consoleSetting REPO`), '');
 });
 
 // A stand-in tailscale on the PATH: it says this machine's MagicDNS name and records each `serve` it was asked for.

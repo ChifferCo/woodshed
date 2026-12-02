@@ -388,7 +388,7 @@ test('the New session form\'s Work on names an issue or PR by number, or a branc
   assert.deepEqual(parseWorkOn(' #25812 '), { kind: 'number', number: 25812, pr: false });
   assert.deepEqual(parseWorkOn('PR #26030'), { kind: 'number', number: 26030, pr: true });
   assert.deepEqual(parseWorkOn('https://github.com/o/r/pull/7'), { kind: 'number', number: 7, pr: true });
-  assert.deepEqual(parseWorkOn('woodshed-cloud/my-woodshed'), { kind: 'branch', branch: 'woodshed-cloud/my-woodshed' });
+  assert.deepEqual(parseWorkOn('woodshed/my-woodshed'), { kind: 'branch', branch: 'woodshed/my-woodshed' });
   assert.throws(() => parseWorkOn('trunk', { defaultBranch: 'trunk' }), /not a branch name/, 'the default branch, whatever its name');
   assert.deepEqual(parseWorkOn('master', { defaultBranch: 'main' }), { kind: 'branch', branch: 'master' }, 'only the repo\'s own default branch is refused');
   for (const bad of ['a b', '../x', 'x..y', 'x/', '-x', 'x.lock', 'a;rm']) assert.throws(() => parseWorkOn(bad), /not a branch name/, bad);

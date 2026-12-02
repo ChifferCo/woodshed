@@ -25,7 +25,7 @@ RUN apt-get update \
   && unzip -q /tmp/awscliv2.zip -d /tmp \
   && /tmp/aws/install \
   && rm -rf /tmp/aws /tmp/awscliv2.zip /var/lib/apt/lists/* \
-  && mkdir -p /var/lib/woodshed-cloud && chown node:node /var/lib/woodshed-cloud
+  && mkdir -p /var/lib/woodshed && chown node:node /var/lib/woodshed
 
 # Copied under the repo's own layout so the relative imports of woodshed/shared/ (sameOrigin.mjs, pwa.mjs) resolve.
 # woodshed/shared/ goes whole, as in the session image; its tests, fixtures and Markdown stay out.
