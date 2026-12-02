@@ -49,17 +49,31 @@ export function retiredNames(env) {
   return Object.keys(env).filter((key) => key.startsWith(RETIRED_PREFIX) && env[key] !== undefined).sort();
 }
 
+/** @param {string} key  a variable by the retired prefix @returns {string}  what it is called now */
+function nowName(key) {
+  const name = key.slice(RETIRED_PREFIX.length);
+  return SETTINGS.includes(name) ? currentName(name) : `WOODSHED_${name}`;
+}
+
+let saidIgnored = false;
+
 /**
  * Throws, naming each variable and what it is called now (never a value), when the environment still has one by the
- * retired prefix: a console must not start without what it said, such as WOODSHED_REQUIRE_SIGN_IN.
+ * retired prefix whose current name is not set: a console must not start without what it said, such as
+ * WOODSHED_REQUIRE_SIGN_IN. One whose current name is set loses nothing, since the current one is read: Terraform wrote
+ * every setting under both names into a base box's compose file until the next apply, which a console-only redeploy
+ * does not wait for. Those are said once, by name, and the console starts.
  * @param {Record<string, string|undefined>} env
  */
 export function refuseRetiredNames(env) {
   const names = retiredNames(env);
-  if (!names.length) return;
-  const renames = names.map((key) => {
-    const name = key.slice(RETIRED_PREFIX.length);
-    return `${key} is ${SETTINGS.includes(name) ? currentName(name) : `WOODSHED_${name}`}`;
-  });
+  const unmatched = names.filter((key) => env[nowName(key)] === undefined);
+  const matched = names.filter((key) => env[nowName(key)] !== undefined);
+  if (matched.length && !saidIgnored) {
+    saidIgnored = true;
+    console.warn('config: retired variables ignored, their current names are set', { names: matched });
+  }
+  if (!unmatched.length) return;
+  const renames = unmatched.map((key) => `${key} is ${nowName(key)}`);
   throw new Error(`these settings still have their names from before Woodshed was called Woodshed, which are no longer read: ${renames.join(', ')}. Rename them, then start again (docs/reference.md, "Renamed variables")`);
 }

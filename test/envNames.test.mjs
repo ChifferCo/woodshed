@@ -53,6 +53,41 @@ test('a console whose sign-in is set by an old name alone does not start open', 
   assert.deepEqual(retiredNames({ WOODSHED_CLOUD_PORT: '1', WOODSHED_PORT: '2', WOODSHED_CLOUD_UNSET: undefined }), ['WOODSHED_CLOUD_PORT']);
 });
 
+// What the review found next: Terraform wrote every setting under both names into a base box's compose file until its
+// next apply, and a console-only redeploy brings the new image to that file first. Nothing is lost there, since the
+// current name is read, so the console starts, says the old names once, and gets what the current names give.
+test('a console given both names of each setting, as an older base box compose file gives them, starts as with the current alone', () => {
+  const both = loadConfig({ ...named(oldName), ...named(currentName) }, { readGhToken: false });
+  assert.deepEqual(both, loadConfig(named(currentName), { readGhToken: false }));
+  // An old name whose current one is set is ignored, whatever its value; one whose current name is unset still refuses.
+  assert.equal(loadConfig({ ...named(currentName), [oldName('MAX_SESSIONS')]: '99' }, { readGhToken: false }).maxRunning, 7);
+  const withoutIdle = named(currentName);
+  delete withoutIdle.WOODSHED_IDLE_HOURS;
+  assert.throws(() => loadConfig({ ...withoutIdle, WOODSHED_CLOUD_IDLE_HOURS: '9', WOODSHED_CLOUD_REQUIRE_SIGN_IN: '1' }, { readGhToken: false }),
+    (err) => err.message.includes('WOODSHED_CLOUD_IDLE_HOURS is WOODSHED_IDLE_HOURS') && !err.message.includes('REQUIRE_SIGN_IN is'));
+});
+
+// The base box's compose file as origin/main's Terraform wrote it, rendered, as the console reads it.
+test('the compose file the previous Terraform wrote starts the console', () => {
+  let stack;
+  try { stack = execFileSync('git', ['show', 'origin/main:providers/aws/terraform/baseBoxStack.sh.tftpl'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return; }
+  const loop = /\n%\{ for prefix in \["WOODSHED_", "WOODSHED_CLOUD_"\] ~\}\n([^]*?)\n%\{ endfor ~\}\n/.exec(stack);
+  if (!loop) return; // origin/main no longer has the loop once this has merged
+  const env = {};
+  for (const prefix of ['WOODSHED_', 'WOODSHED_CLOUD_']) {
+    for (const line of loop[1].split('\n')) {
+      const m = /^ {6}- (?:\$\{jsonencode\(")?(?:\$\{prefix\}([A-Z0-9_]+)|\$\{prefix == "WOODSHED_" \? "([A-Z0-9_]+)" : "([A-Z0-9_]+)"\})=/.exec(line);
+      if (!m) continue;
+      const key = m[1] ? prefix + m[1] : (prefix === 'WOODSHED_' ? m[2] : m[3]);
+      env[key] = 'x';
+    }
+  }
+  const values = { ...env };
+  for (const key of Object.keys(values)) values[key] = { WOODSHED_PORT: '7690', WOODSHED_MAX_SESSIONS: '3', WOODSHED_CLOUD_PORT: '7690', WOODSHED_CLOUD_MAX_SESSIONS: '3' }[key] ?? AWS_CONSOLE[key.replace(/^WOODSHED_(CLOUD_)?/, '').replace('INSTALL_SECRET_PAIRS', 'INSTALL_SECRETS')] ?? '';
+  assert.ok(Object.keys(values).some((k) => k.startsWith(OLD_PREFIX)), 'the old file has the old names');
+  assert.doesNotThrow(() => loadConfig(values, { readGhToken: false }));
+});
+
 test('with the current names alone a console starts as it did', () => {
   const config = loadConfig(named(currentName), { readGhToken: false });
   assert.equal(config.maxRunning, 7);

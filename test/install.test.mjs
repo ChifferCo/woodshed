@@ -312,6 +312,12 @@ test('a stack.env with the current names is read again with no warning, and an o
   assert.doesNotMatch(said, /acme\/app/, 'names only, never a value');
   assert.throws(() => runMain({ WOODSHED_HOME: home }), (err) => /WOODSHED_CLOUD_REPO WOODSHED_CLOUD_REQUIRE_SIGN_IN: .*no longer read/.test(err.stdout) && !/Using the session image/.test(err.stdout), 'main stops there, before anything is set up');
   assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_PORT: '7690' }), /WOODSHED_CLOUD_PORT: these settings/, 'from the environment too');
+
+  // An old name beside its current one loses nothing, so it does not stop the run: in the file, or the current in the environment.
+  const both = path.join(home, 'both.env');
+  fs.writeFileSync(both, 'WOODSHED_REPO=acme/app\nWOODSHED_CLOUD_REPO=acme/app\nWOODSHED_INSTALL_SECRET_PAIRS=\nWOODSHED_CLOUD_INSTALL_SECRETS=\n', { mode: 0o600 });
+  assert.equal(runInstallFunction(`refuseRetiredNames "${both}" && echo none`), 'none\n');
+  assert.equal(runInstallFunction(`refuseRetiredNames /nonexistent && echo none`, { WOODSHED_CLOUD_PORT: '7690', WOODSHED_PORT: '7690' }), 'none\n');
 });
 
 // A stand-in tailscale on the PATH: it says this machine's MagicDNS name and records each `serve` it was asked for.

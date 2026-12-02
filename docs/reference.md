@@ -620,9 +620,12 @@ Two settings are not named after a plain `WOODSHED_` and their setting, since th
 session: the install secrets' pairs are `WOODSHED_INSTALL_SECRET_PAIRS` (`WOODSHED_INSTALL_SECRETS` lists their
 variables), and the console's web address for `console/bin/start-session.mjs` is `WOODSHED_CONSOLE_WEB_URL`
 (`WOODSHED_CONSOLE_URL` is the session API's). `shared/envNames.mjs` lists every setting. The names the settings had
-before the project was called Woodshed are no longer read. A console still given one refuses to start, and `install.sh`
-stops, each naming the variables and what they are called now (never a value): run as if it were unset, a console that
-required sign-in by an old name would start open. Rename them and start again.
+before the project was called Woodshed are no longer read. A console given one whose current name is not set refuses to
+start, and `install.sh` stops, each naming the variables and what they are called now (never a value): run as if it were
+unset, a console that required sign-in by an old name would start open. Rename them and start again. An old name beside
+its current one loses nothing, so the console starts and logs `config: retired variables ignored, their current names
+are set` once with their names: a base box's compose file has every setting under both until its next `terraform
+apply`, which takes them out.
 
 ## License
 

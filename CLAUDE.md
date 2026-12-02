@@ -326,8 +326,10 @@ URL on top of each env file's Repo settings values
   (https://cli.github.com) and restart. The console image has it; the local provider's host needs it.
 - **The console does not start, or `install.sh` stops, saying `these settings still have their names from before
   Woodshed was called Woodshed`.** Its environment or `stack.env` still sets a variable by the prefix the settings had
-  before the rename (`shared/envNames.mjs`, `refuseRetiredNames`), which is no longer read: the message names each and
-  what it is called now. Rename them and start again (docs/reference.md, "Renamed variables").
+  before the rename (`shared/envNames.mjs`, `refuseRetiredNames`), which is no longer read, and not its current name:
+  the message names each and what it is called now. Rename them and start again (docs/reference.md, "Renamed
+  variables"). `config: retired variables ignored, their current names are set` is the harmless case, both names set,
+  as a base box's compose file has them until its next `terraform apply`.
 - **The console does not start, logging `WOODSHED_REQUIRE_SIGN_IN needs
   the GitHub App`.** The base box always requires sign-in, and sign-in needs
   the App: check `WOODSHED_GITHUB_APP_ID` in `compose.yml`.
