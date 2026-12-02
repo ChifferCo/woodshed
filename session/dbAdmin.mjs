@@ -12,6 +12,10 @@
 //   drop <login>          a person's databases and user, for Remove My Woodshed
 //   clone <session id>    a shared session's databases, a fresh copy of the templates, with the password in its secret
 //   drop-session <id>     those, once the session has ended
+//   migrate <login>       runs the project's `migrate` commands on a person's databases as they are, for a host that
+//   migrate-session <id>  changed them outside this task (put other data in a copy, say) and wants the image's
+//                         schema on them before anything uses them. Nothing is copied, emptied or seeded, and the
+//                         templates are not touched
 //
 // The task definition's entryPoint fixes the flags, `node dbAdmin.mjs --region ... --`, and a run adds only the
 // command after it. ECS lets whoever runs the task (the console) override the command and the environment but
@@ -22,10 +26,15 @@
 // reads are files in a folder mounted read-only, `--secrets-dir`, in place of Secrets Manager's `--region`.
 //
 // Which engines a run has is which engines' flags the entryPoint gives (each engine's `flags`): the installation's
-// choice. `--project-files-dir` is the installation's folder of project files (WOODSHED_CLOUD_PROJECT_FILES_DIR), read
+// choice. `--project-files-dir` is the installation's folder of project files (WOODSHED_PROJECT_FILES_DIR), read
 // for a repo with no `.woodshed/project.yaml` of its own. A flag, not the variable: the project file names the commands
 // the seed runs, so a run's overrides must not be able to point the task at another one. A project database on an
 // engine the run has no flags for stops it; an installation with no database has no db-admin task at all.
+//
+// `--project` is the default project's name, whose repo settings the seed's env files are written from (seedEnvFiles):
+// the installation's values for each of the databases' `envFiles`, at `repos/<project>/env/<key>`. A flag for the same
+// reason: a run's overrides must not be able to point the seed at another repo's values. Without it, the env files hold
+// the repo's defaults and the overrides alone.
 
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -40,14 +49,16 @@ import { secretsClient } from './awsSecrets.mjs';
 import { ENGINES, ENGINE_NAMES, engine } from '../shared/databases/index.mjs';
 import { SEEDER, TEMPLATE_NEXT } from '../shared/databases/names.mjs';
 import { fileSecretsClient } from '../shared/fileSecrets.mjs';
-import { loadProject, PROJECT_FILE, secretEnvName } from '../shared/project.mjs';
+import { loadProject, PROJECT_FILE } from '../shared/project.mjs';
 import { isMain } from '../shared/isMain.mjs';
 
 // Every run's own flags; each engine adds its own. Where the secrets are is one of SECRET_SOURCES.
 const FLAGS = ['secret-prefix', 'repo'];
-const OPTIONAL_FLAGS = ['project-files-dir'];
+const OPTIONAL_FLAGS = ['project-files-dir', 'project'];
 const SECRET_SOURCES = ['region', 'secrets-dir'];
-const ACTIONS = { template: 'none', reset: 'login', drop: 'login', clone: 'session', 'drop-session': 'session' };
+const ACTIONS = {
+  template: 'none', reset: 'login', drop: 'login', clone: 'session', 'drop-session': 'session', migrate: 'login', 'migrate-session': 'session',
+};
 // A clone started while a refresh swaps the templates in waits for them, as does one before the first template.
 const TEMPLATE_WAIT_MS = 5 * 60_000;
 const TEMPLATE_POLL_MS = 10_000;
@@ -70,6 +81,9 @@ const ROOT_PASSWORDS = new Set(ENGINE_NAMES.map((name) => ENGINES[name].rootPass
 // reads as anything but text. Terraform's shared_services validation takes the same names.
 const SERVICE_NAME = /^[A-Z][A-Z0-9_]*_(URL|ENDPOINT)$/;
 const SERVICE_URL = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[A-Za-z0-9._~\/-]*)?$/;
+// A project's name, as the console takes one (console/projects.mjs): it goes into a secret's name.
+const PROJECT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const PROJECT_NAME_MAX = 32;
 
 function log(message, fields = {}) {
   console.log(`[db-admin ${new Date().toISOString().slice(11, 19)}] ${message}`, JSON.stringify(fields));
@@ -106,8 +120,11 @@ export function parseArgs(argv) {
   const missing = [...FLAGS, ...engineFlags].filter((f) => !flags[f] && !(f === 'secret-prefix' && flags[f] === '' && flags['secrets-dir']));
   if (missing.length) throw refuse(`missing flags: ${missing.join(', ')}`);
   if (!run.length) throw refuse(`no database engine's flags: give ${ENGINE_NAMES.map((name) => `--${ENGINES[name].flags[0]}`).join(' or ')}`);
+  if ('project' in flags && !(PROJECT_NAME.test(flags.project) && flags.project.length <= PROJECT_NAME_MAX)) {
+    throw refuse(`--project must be a project's name, lowercase words joined by single dashes (got: ${flags.project})`);
+  }
   const [action, owner = null, ...rest] = argv.slice(end + 1);
-  const usage = 'template | reset <login> | drop <login> | clone <session id> | drop-session <session id>';
+  const usage = 'template | reset <login> | drop <login> | clone <session id> | drop-session <session id> | migrate <login> | migrate-session <session id>';
   if (!(action in ACTIONS) || rest.length) throw refuse(`usage: ${usage} (got: ${argv.slice(end + 1).join(' ')})`);
   if ((ACTIONS[action] === 'none') !== (owner === null)) throw refuse(`${action} ${ACTIONS[action] === 'none' ? 'takes nothing more' : 'needs an owner'}`);
   if (ACTIONS[action] === 'login') ownerName(owner);
@@ -139,6 +156,11 @@ export function secretName(prefix, login) {
 /** @returns {string}  where a shared session's database password is kept; the console makes it, and deletes it after */
 export function sessionSecretName(prefix, id) {
   return `${prefix}sessions/${id}/database`;
+}
+
+/** @returns {string}  where the console keeps the installation's values for one of a repo's env files (console/repoSettings.mjs) */
+export function installationEnvSecretName(prefix, project, key) {
+  return `${prefix}repos/${project}/env/${key}`;
 }
 
 function newPassword() {
@@ -214,9 +236,9 @@ function readProject(flags) {
 
 /**
  * @param {{flags: Record<string, string>, env: Record<string, string|undefined>, secrets?: {get: Function, put: Function},
- *          seed?: (args: {user: string, name: string, password: string, migrateOnly?: boolean}) => Promise<void>,
+ *          seed?: (args: {user: string, name: string, password: string, migrateOnly?: boolean, own?: boolean}) => Promise<void>,
  *          buildSha?: string|null, changedSince?: (sha: string, pathspecs: string[], diffFilter?: string) => Promise<boolean>,
- *          databases?: {engine: string, dir: string, paths: string[], migrations: string|null}[],
+ *          databases?: {engine: string, dir: string, paths: string[], migrations: string|null, migrate?: string|null}[],
  *          drivers?: Record<string, object>|null}} opts
  *   `buildSha` is the commit this image was built from; without it, the templates are always built again. `databases`
  *   are the project file's, read from the image's checkout. `drivers` stand in for each engine's, in tests
@@ -336,6 +358,31 @@ export function createDbAdmin({
     log('Dropped', { session: id });
   }
 
+  /**
+   * The project's `migrate` commands on an owner's databases as they are, with every database's variables set, as the
+   * templates' are run. As the owner's own user, with the password the console saved for it, and no root connection:
+   * the owner owns its databases and everything in them, so its migrations can change what a copy or a restore put
+   * there, and they create only what a session's own `migrate` could (an extension the owner may not create fails
+   * here as it would there). The seeder owns nothing in an owner's database, and could not.
+   */
+  async function migrateOwn(name, password, fields) {
+    const commands = databases.filter((d) => d.migrate).map((d) => d.engine);
+    if (!commands.length) {
+      log('Nothing to migrate', { ...fields, name, reason: 'none of the project file\'s databases has a migrate command' });
+      return;
+    }
+    await seed({ user: name, name, password, migrateOnly: true, own: true });
+    log('Migrate done', { ...fields, name, engines: commands });
+  }
+
+  async function migrate(login) {
+    await migrateOwn(ownerName(login), await passwordFor(secretName(flags['secret-prefix'], login), login), { login });
+  }
+
+  async function migrateSession(id) {
+    await migrateOwn(sessionName(id), await passwordFor(sessionSecretName(flags['secret-prefix'], id), id), { session: id });
+  }
+
   async function prepareNext({ password, fromCurrent }) {
     await withRoots(async (opened) => {
       for (const { db } of opened) await db.prepareNext({ password, fromCurrent });
@@ -406,7 +453,7 @@ export function createDbAdmin({
     return results;
   }
 
-  return { template, reset, drop, clone, dropSession, maintain };
+  return { template, reset, drop, clone, dropSession, migrate, migrateSession, maintain };
 }
 
 /**
@@ -444,12 +491,13 @@ export function sharedServices(env) {
 
 /**
  * The environment the next templates' commands run in: the shared services, then each project database's variables,
- * pointed at its engine's next template as the seeder, then the env files' secrets. None of the root passwords.
+ * pointed at its engine's next template as the seeder, then where the repo settings are. None of the root passwords.
  * @param {{flags: Record<string, string>, env: Record<string, string|undefined>, databases: {engine: string}[],
- *          user: string, name: string, password: string, files: Record<string, string>}} args
+ *          user: string, name: string, password: string, settingsFile?: string|null}} args
+ *   `settingsFile` the seed's repo settings, in the session API's shape (seedEnvFiles), for the entrypoint's writeEnvFiles
  * @returns {Record<string, string>}
  */
-export function seedEnv({ flags, env, databases, user, name, password, files }) {
+export function seedEnv({ flags, env, databases, user, name, password, settingsFile = null }) {
   return {
     // The services first, so none can stand in for a variable the seed is given here.
     ...sharedServices(env),
@@ -457,29 +505,73 @@ export function seedEnv({ flags, env, databases, user, name, password, files }) 
     HOME: os.userInfo().homedir,
     ...Object.assign({}, ...databases.map((d) => engine(d.engine).seedEnv({ flags, user, password, name }))),
     // The entrypoint's `seed` reads the project file again, for the commands: the same one as this task.
-    ...(flags['project-files-dir'] && { WOODSHED_CLOUD_PROJECT_FILES_DIR: flags['project-files-dir'] }),
-    ...files,
+    ...(flags['project-files-dir'] && { WOODSHED_PROJECT_FILES_DIR: flags['project-files-dir'] }),
+    ...(settingsFile && { WOODSHED_SEED_REPO_SETTINGS: settingsFile }),
   };
+}
+
+/**
+ * The installation's text of each env file the project's databases name, as a shared session gets it: the repo
+ * settings' value (`repos/<project>/env/<key>`, `--project`). No personal layer: the seed is no one's. Without
+ * `--project`, none.
+ * @param {{flags: Record<string, string>, project: {envFiles: {key: string, path: string}[], databases: {envFiles: string[]}[]},
+ *          secrets: {get: (name: string) => Promise<string|null>}}} args
+ * @returns {Promise<{settings: {project: string, envFiles: Record<string, {installation: string, personal: null}>,
+ *   instructions: {installation: null, personal: null}, personalFor: null}|null,
+ *   read: {key: string, paths: string[], from: 'repo settings'|'none'}[]}>}
+ *   `settings` shaped like the session API's answer (shared/project.mjs, readRepoSettings), null without `--project`;
+ *   `read` where each key came from, with the paths of the env files that name it
+ */
+export async function seedEnvFiles({ flags, project, secrets }) {
+  const prefix = flags['secret-prefix'];
+  const keys = [...new Set(project.databases.flatMap((d) => d.envFiles))];
+  const envFiles = {};
+  const read = [];
+  for (const key of keys) {
+    // Files that name one secret share its key: the entrypoint writes its value to each of them.
+    const paths = project.envFiles.filter((f) => f.key === key).map((f) => f.path);
+    const installation = flags.project ? await secrets.get(installationEnvSecretName(prefix, flags.project, key)) : null;
+    if (installation?.trim()) envFiles[key] = { installation, personal: null };
+    read.push({ key, paths, from: installation?.trim() ? 'repo settings' : 'none' });
+  }
+  const settings = flags.project
+    ? { project: flags.project, envFiles, instructions: { installation: null, personal: null }, personalFor: null }
+    : null;
+  return { settings, read };
+}
+
+// Readable by this user alone, as a session's copy of its answer is, and gone once the seed is done.
+function writeSettingsFile(settings) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-seed-'));
+  const file = path.join(dir, 'repo-settings.json');
+  fs.writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
+  return { file, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 /**
  * Seeds the next templates as their own user, through the entrypoint's `seed`, with an environment holding none of the
  * root passwords. Not a boundary: the seed runs as the same user as this process, so it could still read them from
  * /proc/1/environ. That is why the env files it writes come from Secrets Manager, never from the environment.
- * @param {{envFiles: () => Promise<Record<string, string>>}} args  `envFiles` the secrets the project's databases'
- *   `envFiles` name, by the variable each arrives in (project.mjs, secretEnvName)
+ * @param {{envFiles: () => Promise<Awaited<ReturnType<typeof seedEnvFiles>>>}} args  `envFiles` the installation's text
+ *   of the env files the project's databases name (seedEnvFiles)
  */
 export function seedWith({ flags, env, databases, envFiles }) {
-  return async ({ user, name, password, migrateOnly = false }) => {
-    const files = await envFiles();
-    await new Promise((resolve, reject) => {
-      const child = spawn('bash', [ENTRYPOINT, migrateOnly ? 'migrate' : 'seed'], {
-        stdio: 'inherit',
-        env: seedEnv({ flags, env, databases, user, name, password, files }),
+  return async ({ user, name, password, migrateOnly = false, own = false }) => {
+    const { settings } = await envFiles();
+    const written = settings && writeSettingsFile(settings);
+    try {
+      await new Promise((resolve, reject) => {
+        // `migrate-own` runs what `migrate` does, and says in its log that these are an owner's databases, not templates.
+        const child = spawn('bash', [ENTRYPOINT, own ? 'migrate-own' : migrateOnly ? 'migrate' : 'seed'], {
+          stdio: 'inherit',
+          env: seedEnv({ flags, env, databases, user, name, password, settingsFile: written?.file ?? null }),
+        });
+        child.on('error', reject);
+        child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${migrateOnly ? 'migrating' : 'seeding'} ${name} failed (exit ${code})`))));
       });
-      child.on('error', reject);
-      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${migrateOnly ? 'migrating' : 'seeding'} ${name} failed (exit ${code})`))));
-    });
+    } finally {
+      written?.remove();
+    }
   };
 }
 
@@ -491,12 +583,18 @@ async function main() {
   log('Started', { action, owner, services, databases: runDatabases(flags) });
   const secrets = flags['secrets-dir'] ? fileSecretsClient({ dir: flags['secrets-dir'] }) : secretsClient({ region: flags.region });
   log('Secrets from', { source: flags['secrets-dir'] ? 'files' : 'Secrets Manager' });
-  const { databases, from } = readProject(flags);
+  const project = readProject(flags);
+  const { databases, from, repoFileError } = project;
   const seedFiles = [...new Set(databases.flatMap((d) => d.envFiles))];
-  log('Project read', { from, databases: databases.map((d) => ({ engine: d.engine, dir: d.dir, paths: d.paths })), envFiles: seedFiles });
-  const envFiles = async () => Object.fromEntries(await Promise.all(seedFiles.map(
-    async (secret) => [secretEnvName(secret), (await secrets.get(`${flags['secret-prefix']}${secret}`)) ?? ''],
-  )));
+  log('Project read', {
+    from, ...(repoFileError && { repoFileError }), databases: databases.map((d) => ({ engine: d.engine, dir: d.dir, paths: d.paths })), envFiles: seedFiles,
+  });
+  const envFiles = async () => {
+    const found = await seedEnvFiles({ flags, project, secrets });
+    // Keys and where each came from, never a value.
+    log('Seed env files read', { project: flags.project ?? null, files: found.read });
+    return found;
+  };
   const buildSha = fs.existsSync(BUILD_SHA_FILE) ? fs.readFileSync(BUILD_SHA_FILE, 'utf8').trim() || null : null;
   const admin = createDbAdmin({
     flags, env: process.env, secrets, seed: seedWith({ flags, env: process.env, databases, envFiles }),
@@ -507,6 +605,8 @@ async function main() {
   if (action === 'drop') await admin.drop(owner);
   if (action === 'clone') await admin.clone(owner);
   if (action === 'drop-session') await admin.dropSession(owner);
+  if (action === 'migrate') await admin.migrate(owner);
+  if (action === 'migrate-session') await admin.migrateSession(owner);
   // After the action, so a failure here never fails a copy a session waits on.
   const results = await admin.maintain().catch((err) => {
     log('WARNING: upkeep failed', { message: err.message });

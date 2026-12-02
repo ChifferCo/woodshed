@@ -1,8 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 
+import { createAsks } from './asks.mjs';
+import { MAX_QA_POSTER_BYTES } from './qaRecordings.mjs';
+import { MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES } from './qaSessions.mjs';
 import { createSessionApi, sessionForAuthorization } from './sessionApi.mjs';
+import { createUserSettings } from './userSettings.mjs';
+import agents from '../shared/agents.cjs';
+import { readRepoSettings, writeEnvFiles } from '../shared/project.mjs';
+import { MAX_CONVERSATION_BYTES } from '../shared/savedConversation.mjs';
 
 const SESSIONS = [
   { id: 'aaaaaaaa', status: 'running', token: 'live-token' },
@@ -20,13 +30,13 @@ test('sessionForAuthorization accepts only an active session\'s own token', () =
   assert.equal(sessionForAuthorization('Bearer x', [{ id: 'dddddddd', status: 'running' }]), null, 'a session without a token never matches');
 });
 
-function request(port, { method = 'POST', path = '/github-token', authorization, body }) {
+function request(port, { method = 'POST', path = '/github-token', authorization, body, headers: extra = {} }) {
   return new Promise((resolve, reject) => {
-    const headers = authorization ? { authorization } : {};
+    const headers = { ...(authorization ? { authorization } : {}), ...extra };
     const req = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       let body = '';
       res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      res.on('end', () => resolve({ status: res.statusCode, body: body ? JSON.parse(body) : null }));
     });
     req.on('error', reject);
     req.end(body);
@@ -61,10 +71,12 @@ test('a private session gets its own owner\'s settings and Claude token, and a s
   const asked = [];
   const userSettings = {
     claudeToken: async (login) => { asked.push(login); return login === 'octocat' ? 'sk-ant-joel' : null; },
-    ownFiles: async (login) => ({ 'api-env': `LOG_LEVEL=debug # ${login}`, 'web-env': null, 'tmux-conf': null }),
+    ownFiles: async (login) => ({ 'tmux-conf': `set -g mouse on # ${login}` }),
     gitIdentity: (login) => (login === 'octocat' ? { name: 'Mona Octocat', email: '1+octocat@users.noreply.github.com' } : null),
   };
-  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  // The owner's whole files are the session's own repo's (repoSettings.filesForSession), chosen by the session.
+  const repoSettings = { filesForSession: async (session) => ({ 'app/.env.production': `NOTION_TOKEN=x # ${session.owner} ${session.id}` }) };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings, repoSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -74,14 +86,34 @@ test('a private session gets its own owner\'s settings and Claude token, and a s
   assert.deepEqual(await settings('Bearer joel-token'), {
     status: 200,
     body: {
-      files: { 'api-env': 'LOG_LEVEL=debug # octocat', 'web-env': null, 'tmux-conf': null },
+      files: { 'tmux-conf': 'set -g mouse on # octocat' },
+      ownFiles: { 'app/.env.production': 'NOTION_TOKEN=x # octocat bbbbbbbb' },
       git: { name: 'Mona Octocat', email: '1+octocat@users.noreply.github.com' }, database: null, claudeToken: 'sk-ant-joel',
+      terminal: 'tmux',
     },
   });
   assert.equal((await settings('Bearer shared-token')).status, 404, 'a shared session has no owner to ask for');
   assert.equal((await settings('Bearer mia-token')).status, 409, 'an owner with no token saved');
   assert.equal((await settings('Bearer nobody')).status, 401);
   assert.deepEqual(asked, ['octocat', 'mia-dev'], 'each session asked for its own owner, and only its own');
+});
+
+test('a private session gets the terminal its own owner picked on My settings, and tmux when they picked none', async (t) => {
+  const sessions = [
+    { id: 'bbbbbbbb', status: 'running', token: 'joel-token', owner: 'octocat' },
+    { id: 'cccccccc', status: 'running', token: 'mia-token', owner: 'mia-dev' },
+  ];
+  const userSettings = {
+    claudeToken: async () => 'sk-ant-x', ownFiles: async () => ({}), gitIdentity: () => null,
+    terminal: (login) => (login === 'octocat' ? 'herdr' : 'tmux'),
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.terminal, 'herdr');
+  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.terminal, 'tmux');
 });
 
 test('a private session gets its owner\'s own databases, and none until they are ready', async (t) => {
@@ -138,6 +170,28 @@ test('a shared session gets its own databases and nothing else, waiting while th
   t.after(() => plain.close());
   assert.equal((await request(plain.address().port, { path: '/settings', authorization: 'Bearer ready-token' })).status, 404,
     'where the console makes no databases, the environment names one');
+});
+
+test('a shared session gets its starter\'s plan from a console that makes no databases, and a 404 on the team key', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'starting', token: 'allen-plan', owner: null, startedBy: 'allen', plan: 'allen' },
+    { id: 'bbbbbbbb', status: 'starting', token: 'team-key', owner: null, startedBy: 'mia', plan: null },
+    { id: 'cccccccc', status: 'starting', token: 'switched-off', owner: null, startedBy: 'ana', plan: 'ana' },
+  ];
+  const tokens = { allen: 'sk-ant-oat01-allen', ana: 'sk-ant-oat01-ana' };
+  const userSettings = { claudeToken: async (login) => tokens[login] ?? null, usesOwnTokenForShared: (login) => login !== 'ana' };
+  for (const databases of [{ available: false }, null]) {
+    const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases, userSettings });
+    const server = http.createServer((req, res) => { handle(req, res); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const settings = (token, headers = { 'x-woodshed-plan-only': '1' }) => request(server.address().port, { path: '/settings', authorization: `Bearer ${token}`, headers });
+    assert.deepEqual(await settings('allen-plan'), { status: 200, body: { plan: 'allen' } }, 'the plan, no database');
+    assert.equal((await settings('team-key')).status, 404, 'no plan: the 404 an older image reads as the environment\'s databases');
+    assert.equal((await settings('switched-off')).status, 404, 'switched off since the launch: the team key');
+    // An image from before the header stops on a 200 with no database (`the console sent no database user`).
+    assert.equal((await settings('allen-plan', {})).status, 404, 'an entrypoint that does not say it reads a plan alone gets the 404 it knows');
+  }
 });
 
 test('a private session whose owner connected GitHub gets their own token; anyone else the installation token', async (t) => {
@@ -267,6 +321,23 @@ test('a session reports its start steps; anything else is refused', async (t) =>
   assert.deepEqual(reported, [['cccccccc', 'branch']]);
 });
 
+test('a session says its agent changed state with its own token alone, and the console reads it', async (t) => {
+  const told = [];
+  const fleet = { sessions: () => SESSIONS, stateChanged: (session) => told.push(session.id) };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const call = (token, method = 'POST') => fetch(`http://127.0.0.1:${port}/state-changed`, { method, headers: { authorization: `Bearer ${token}` } });
+
+  assert.equal((await call('new-token')).status, 204);
+  assert.equal((await call('old-token')).status, 401, 'a stopped session\'s token');
+  assert.equal((await call('nobody')).status, 401);
+  assert.equal((await call('new-token', 'GET')).status, 404);
+  assert.deepEqual(told, ['cccccccc']);
+});
+
 test('an ask session gets a read-only token, and posts its answer through /answer; no other session can', async (t) => {
   const sessions = [
     { id: 'aaaaaaaa', status: 'running', token: 'ask-token', kind: 'ask', slack: { channel: 'C1', threadTs: '1.1' } },
@@ -308,6 +379,233 @@ test('an ask session gets a read-only token, and posts its answer through /answe
   });
   assert.equal(split, 200);
   assert.equal(answers.at(-1).text, 'Não é.');
+});
+
+test('a QA session gets a read-only token, and sends its report once through /qa-report; no other session can', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } };
+  const sessions = [qa, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }];
+  const tokens = { token: async () => ({ token: 'ghs_write', expiresAt: 0 }) };
+  const askTokens = { token: async () => ({ token: 'ghs_read', expiresAt: 0 }) };
+  const finished = [];
+  const fleet = {
+    sessions: () => sessions,
+    async qaFinished(session, result) { finished.push({ id: session.id, ...result }); session.qa.conclusion = result.verdict.conclusion; },
+  };
+  const handle = createSessionApi({ fleet, tokens, askTokens });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  assert.equal((await request(port, { authorization: 'Bearer qa-token' })).body.token, 'ghs_read');
+  assert.equal((await request(port, { authorization: 'Bearer pr-token' })).body.token, 'ghs_write');
+
+  const report = (authorization, body) => request(port, { path: '/qa-report', authorization, body: JSON.stringify(body) });
+  const verdict = { conclusion: 'failure', title: 'Fail: 1 of 2 test cases failed', status: '❌ **Fail**', total: 2 };
+  const sha = 'b'.repeat(40);
+  assert.equal((await report('Bearer pr-token', { verdict, report: 'r', sha })).status, 404);
+  assert.equal((await report('Bearer qa-token', { verdict: { ...verdict, conclusion: 'skipped' }, report: 'r', sha })).status, 400);
+  assert.equal((await report('Bearer qa-token', { verdict, report: 'r', sha: 'HEAD' })).status, 400);
+  assert.equal((await report('Bearer qa-token', { verdict, report: '## TC-1: a ❌', sha, costUsd: 2.25 })).status, 204);
+  assert.equal((await report('Bearer qa-token', { verdict, report: 'again', sha })).status, 409);
+  assert.deepEqual(finished, [{ id: 'aaaaaaaa', verdict, report: '## TC-1: a ❌', sha, costUsd: 2.25 }]);
+});
+
+test('a QA session sends its run log through /qa-log, as often as it likes and even after its report; nothing else, and no other session, can', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main', conclusion: 'neutral' } };
+  const sessions = [qa, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }];
+  const kept = [];
+  const fleet = { sessions: () => sessions, qaLog: (session, text) => kept.push({ id: session.id, text }) };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const send = (authorization, body, headers = {}) => request(port, { path: '/qa-log', authorization, body, headers });
+
+  assert.equal((await send('Bearer pr-token', 'x')).status, 404, 'only a QA session has a run log');
+  assert.equal((await send('Bearer qa-token', '## plan\nEnded: finished\n')).status, 200);
+  assert.equal((await send('Bearer qa-token', '## plan\nEnded: finished\n## test\nEnded: ran out of turns\n')).status, 200);
+  // Last: a body that says it is too big is refused before it is read, and leaves its connection waiting for the rest.
+  assert.equal((await send('Bearer qa-token', 'x', { 'content-length': String(1024 * 1024) })).status, 413);
+  assert.deepEqual(kept.map((k) => k.id), ['aaaaaaaa', 'aaaaaaaa']);
+  assert.match(kept[1].text, /ran out of turns/);
+});
+
+test('a review session sends its run log through /review-log, as a QA run does, and no other session can', async (t) => {
+  const review = { id: 'aaaaaaaa', status: 'running', token: 'rv-token', kind: 'pr', number: 7, review: { base: 'main' } };
+  const sessions = [review, { id: 'bbbbbbbb', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } }];
+  const kept = [];
+  const fleet = { sessions: () => sessions, reviewLog: (session, text) => kept.push({ id: session.id, text }) };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const send = (authorization, body) => request(port, { path: '/review-log', authorization, body });
+
+  assert.equal((await send('Bearer qa-token', 'x')).status, 404, 'a QA session has none to send here');
+  assert.equal((await send('Bearer rv-token', 'what the agents said')).status, 200);
+  assert.deepEqual(kept.map((k) => [k.id, k.text]), [['aaaaaaaa', 'what the agents said']]);
+});
+
+test('a QA session sends its WebM videos through /qa-video before its report; nothing else, and no other session, can', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } };
+  const sessions = [qa, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }];
+  const saved = [];
+  let refuse = false;
+  const fleet = {
+    sessions: () => sessions,
+    async qaVideo(session, video) {
+      if (refuse) throw new Error('HTTP 403: Resource not accessible by integration');
+      saved.push(video);
+      session.qa.videos = [...(session.qa.videos ?? []), { url: `u${saved.length}`, bytes: video.length }];
+      return { url: `u${saved.length}` };
+    },
+  };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(1000, 7)]);
+  const send = (authorization, body, headers = {}) => request(port, { path: '/qa-video', authorization, body, headers });
+
+  assert.equal((await send('Bearer pr-token', webm)).status, 404, 'only a QA session has videos');
+  assert.equal((await send('Bearer qa-token', Buffer.from('<html>not a video</html>'))).status, 400);
+  // Said up front, refused before a byte is read: the client never has to send it all.
+  const tooBig = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/qa-video',
+      headers: { authorization: 'Bearer qa-token', 'content-length': String(MAX_QA_VIDEO_BYTES + 1) } }, (res) => {
+      resolve(res.statusCode);
+      req.destroy();
+    });
+    req.on('error', reject);
+    req.write(webm);
+  });
+  assert.equal(tooBig, 413);
+  assert.deepEqual(await send('Bearer qa-token', webm), { status: 200, body: { url: 'u1' } });
+  assert.ok(saved[0].equals(webm), 'the bytes as sent');
+  refuse = true;
+  assert.equal((await send('Bearer qa-token', webm)).status, 502, 'GitHub refusing it is the console\'s failure');
+  refuse = false;
+  qa.qa.videos = Array.from({ length: MAX_QA_VIDEOS }, () => ({ url: 'u', bytes: 1 }));
+  assert.equal((await send('Bearer qa-token', webm)).status, 409, 'at most MAX_QA_VIDEOS');
+  qa.qa.videos = [];
+  qa.qa.conclusion = 'success';
+  assert.equal((await send('Bearer qa-token', webm)).status, 409, 'not once the report is in');
+});
+
+test('a QA session sends one PNG still through /qa-poster; nothing else, and not twice', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } };
+  const posters = [];
+  const fleet = {
+    sessions: () => [qa, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }],
+    qaVideo: async () => ({ n: 1 }),
+    async qaPoster(session, png) { posters.push(png); session.qa.poster = '/qa-poster/aaaaaaaa/x.png'; return { saved: true }; },
+  };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 1)]);
+  const send = (authorization, body) => request(port, { path: '/qa-poster', authorization, body });
+
+  assert.equal((await send('Bearer pr-token', png)).status, 404, 'only a QA session');
+  assert.equal((await send('Bearer qa-token', Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5]))).status, 400, 'a still is a PNG');
+  assert.equal((await send('Bearer qa-token', Buffer.alloc(MAX_QA_POSTER_BYTES + 1, 0x89))).status, 413);
+  assert.deepEqual(await send('Bearer qa-token', png), { status: 200, body: { saved: true } });
+  assert.ok(posters[0].equals(png));
+  assert.equal((await send('Bearer qa-token', png)).status, 409, 'one still for a run');
+  assert.equal(posters.length, 1);
+});
+
+// A slow upload, its head and first bytes sent, held open until `finish` sends the rest.
+function startUpload(port, token, body) {
+  let finish;
+  const done = new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/qa-video',
+      headers: { authorization: `Bearer ${token}`, 'content-length': String(body.length) } }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+    });
+    req.on('error', reject);
+    req.write(body.subarray(0, 10));
+    finish = () => req.end(body.subarray(10));
+  });
+  return { done, finish: () => finish() };
+}
+
+test('a QA session sends one video at a time, and one that lands after its report is refused', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } };
+  const saved = [];
+  const fleet = {
+    sessions: () => [qa],
+    async qaVideo(session, video) {
+      saved.push(video);
+      session.qa.videos = [...(session.qa.videos ?? []), { url: `u${saved.length}`, bytes: video.length }];
+      return { url: `u${saved.length}` };
+    },
+  };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(1000, 7)]);
+  const send = (body) => request(port, { path: '/qa-video', authorization: 'Bearer qa-token', body });
+
+  // While one is on its way, the next is refused before its body is read: sent at once, they could pass MAX_QA_VIDEOS
+  // together and fill the console's memory.
+  const first = startUpload(port, 'qa-token', webm);
+  await new Promise((r) => setTimeout(r, 50));
+  const second = await send(webm);
+  assert.equal(second.status, 409);
+  assert.match(second.body.error, /one at a time/);
+  first.finish();
+  assert.deepEqual(await first.done, { status: 200, body: { url: 'u1' } });
+  assert.equal((await send(webm)).status, 200, 'the next one goes once the first is in');
+
+  // The report comes in while a video is on its way: its comment is written, so the video is not kept.
+  const late = startUpload(port, 'qa-token', webm);
+  await new Promise((r) => setTimeout(r, 50));
+  qa.qa.conclusion = 'success';
+  late.finish();
+  assert.equal((await late.done).status, 409);
+  assert.equal(saved.length, 2, 'never committed');
+});
+
+test('a review session gets a read-only token, and sends its verdict once through /review-report', async (t) => {
+  const review = { id: 'rrrrrrrr', status: 'running', token: 'review-token', kind: 'pr', number: 7, review: { base: 'main' } };
+  const sessions = [review, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }];
+  const tokens = { token: async () => ({ token: 'ghs_write', expiresAt: 0 }) };
+  const askTokens = { token: async () => ({ token: 'ghs_read', expiresAt: 0 }) };
+  const finished = [];
+  const fleet = {
+    sessions: () => sessions,
+    async reviewFinished(session, result) { finished.push({ id: session.id, ...result }); session.review.reported = true; },
+  };
+  const handle = createSessionApi({ fleet, tokens, askTokens });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  assert.equal((await request(port, { authorization: 'Bearer review-token' })).body.token, 'ghs_read', 'the review session cannot push or approve as the App');
+  assert.equal((await request(port, { authorization: 'Bearer pr-token' })).body.token, 'ghs_write');
+
+  const sha = 'b'.repeat(40);
+  const send = (authorization, over) => request(port, {
+    path: '/review-report', authorization,
+    body: JSON.stringify({ conclusion: 'APPROVE', summary: 'ok', comment: '> ok', mergeRisk: { tier: 'Low', reason: 'r', summary: 'LOW' }, sha, costUsd: 0.3, ...over }),
+  });
+  assert.equal((await send('Bearer pr-token', {})).status, 404, 'only a review session has a verdict to send');
+  assert.equal((await send('Bearer review-token', { conclusion: 'LGTM' })).status, 400);
+  assert.equal((await send('Bearer review-token', {})).status, 204);
+  assert.equal((await send('Bearer review-token', {})).status, 409, 'only once');
+  assert.deepEqual(finished.map((f) => [f.id, f.conclusion, f.mergeRisk.tier]), [['rrrrrrrr', 'APPROVE', 'Low']]);
 });
 
 test('a private session syncs its owner\'s shared Claude settings; a shared one, or one whose owner removed My Woodshed, cannot', async (t) => {
@@ -402,6 +700,199 @@ test('a private Codex session needs no Claude token, gets its owner\'s Codex sig
   assert.equal(saved.length, 2);
   assert.equal((await request(port, { path: '/codex-auth', authorization: 'Bearer team-token', body: '{}' })).status, 409, 'no sign-in saved, nothing to replace');
   assert.equal((await request(port, { path: '/codex-auth', authorization: 'Bearer claude-token', body: '{}' })).status, 404, 'not a Codex session');
+});
+
+test('a private Antigravity session runs on its owner\'s own sign-in when they saved one, and on the team key without one', async (t) => {
+  const logs = [];
+  t.mock.method(console, 'log', (...a) => { logs.push(a); });
+  t.mock.method(console, 'warn', () => {});
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'own-token', owner: 'joel', options: { agent: 'antigravity' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'team-token', owner: 'mia', options: { agent: 'antigravity' } },
+  ];
+  const login = JSON.stringify({ token: { access_token: 'ya29.secret', refresh_token: '1//secret', expiry: '2026-12-01T00:00:00Z' } });
+  const userSettings = {
+    claudeToken: async () => { throw new Error('never asked for a Claude token'); },
+    agentAuth: async (who, id) => (who === 'joel' && id === 'antigravity' ? login : null),
+    ownFiles: async () => ({}),
+    gitIdentity: () => null,
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  const own = await request(port, { path: '/settings', authorization: 'Bearer own-token' });
+  assert.equal(own.status, 200);
+  assert.deepEqual([own.body.agentAuth, own.body.claudeToken, own.body.codexAuth], [login, null, undefined]);
+  // No sign-in saved: not refused as Grok Build and OpenCode are, and no `agentAuth` in the answer: the session reads that as the team key.
+  const team = await request(port, { path: '/settings', authorization: 'Bearer team-token' });
+  assert.equal(team.status, 200);
+  assert.equal('agentAuth' in team.body, false);
+  assert.equal(team.body.claudeToken, null);
+  // agy refreshes its own login and its refresh token stays the same: nothing is sent back, and nothing is kept.
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer own-token', body: login })).status, 404, 'a login that does not rotate is not written back');
+  const said = logs.map((a) => a.join(' ')).join('\n');
+  assert.match(said, /Antigravity CLI sign-in handed out/);
+  assert.match(said, /Antigravity CLI runs on the team key, the owner saved no sign-in/);
+  assert.ok(!said.includes('ya29') && !said.includes('1//secret'), 'never the sign-in');
+});
+
+test('a run is handed only the personal credentials its first answer handed out: none saved since, which the repo\'s code could ask for with the session token', async (t) => {
+  const logs = [];
+  t.mock.method(console, 'log', (...a) => { logs.push(a); });
+  t.mock.method(console, 'warn', (...a) => { logs.push(a); });
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'agy-token', owner: 'joel', options: { agent: 'antigravity' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'agy-own-token', owner: 'mia', options: { agent: 'antigravity' } },
+    { id: 'cccccccc', status: 'running', token: 'codex-token', owner: 'joel', options: { agent: 'codex' } },
+    { id: 'dddddddd', status: 'running', token: 'claude-token', owner: 'ana', options: { agent: 'claude' } },
+    { id: 'eeeeeeee', status: 'running', token: 'late-db-token', owner: 'joel', options: { agent: 'antigravity' }, ownDatabases: true },
+  ];
+  const google = JSON.stringify({ token: { access_token: 'ya29.dummy-not-real', refresh_token: '1//dummy-not-real' } });
+  const codexLogin = '{"tokens":{"refresh_token":"dummy-codex-not-real"}}';
+  const saved = { google: new Set(['mia']), codex: new Set(), claude: new Set(['ana']) };
+  let copying = true;
+  const userSettings = {
+    claudeToken: async (who) => (saved.claude.has(who) ? 'sk-ant-oat01-dummy-not-real' : null),
+    codexAuth: async (who) => (saved.codex.has(who) ? codexLogin : null),
+    agentAuth: async (who) => (saved.google.has(who) ? google : null),
+    ownFiles: async () => ({}),
+    gitIdentity: () => null,
+  };
+  const databases = { available: true, sessionDatabase: async () => (copying ? { status: 'working' } : { status: 'ready', database: { name: 'd' } }), credentials: async () => ({ name: 'd' }) };
+  // As the fleet keeps it: the first answer of a run stands, on the session's own record.
+  const fleet = { sessions: () => sessions, rememberCredentials: (session, given) => (session.credentialsGiven ??= given) };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, userSettings, databases });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const ask = (token) => request(port, { path: '/settings', authorization: `Bearer ${token}` });
+  const said = () => logs.map((a) => a.join(' ')).join('\n');
+  // These sessions have no databases of their own to wait for, except the last.
+  databases.available = false;
+
+  // An Antigravity run on the team key: a login saved after is not handed to it.
+  assert.equal('agentAuth' in (await ask('agy-token')).body, false);
+  saved.google.add('joel');
+  const later = await ask('agy-token');
+  assert.equal(later.status, 200);
+  assert.equal('agentAuth' in later.body, false, 'not handed to a run that started on the team key');
+  assert.ok(!JSON.stringify(later).includes('1//dummy-not-real'));
+  assert.match(said(), /a agent sign-in saved since is not handed out, this run started without it/);
+  // A Codex run on the team key, then a Codex sign-in saved: the same.
+  assert.equal((await ask('codex-token')).body.codexAuth, null, 'no Codex sign-in saved at the start: the run is on the team key');
+  saved.codex.add('joel');
+  const codex = await ask('codex-token');
+  assert.equal(codex.body.codexAuth, null, 'a Codex sign-in saved after is not handed to a run on the team key');
+  assert.ok(!JSON.stringify(codex).includes('dummy-codex-not-real'));
+  // A run that started with a Claude token has it again if it asks again, and a run that holds none is not given one.
+  assert.equal((await ask('claude-token')).body.claudeToken, 'sk-ant-oat01-dummy-not-real');
+  assert.equal((await ask('claude-token')).body.claudeToken, 'sk-ant-oat01-dummy-not-real');
+  // Mia's run started on her login: it gets it again if a retried start asks.
+  assert.equal((await ask('agy-own-token')).body.agentAuth, google);
+  assert.equal((await ask('agy-own-token')).body.agentAuth, google);
+  // A new run of the same session is a new decision (fleet.resumePrivate clears it).
+  sessions[0].credentialsGiven = null;
+  assert.equal((await ask('agy-token')).body.agentAuth, google);
+
+  // An answer that failed decides nothing: its databases are still being copied, the owner saves a login during the retry, and
+  // the run that finally starts gets it, as it would have had it asked later.
+  databases.available = true;
+  saved.google.delete('joel');
+  assert.equal((await ask('late-db-token')).status, 503);
+  assert.equal(sessions[4].credentialsGiven, undefined, 'a 503 recorded nothing');
+  saved.google.add('joel');
+  copying = false;
+  assert.equal((await ask('late-db-token')).body.agentAuth, google);
+  assert.ok(!said().includes('1//dummy-not-real'), 'never the sign-in in a log');
+});
+
+test('a private Grok Build or OpenCode session runs on its owner\'s own sign-in alone, and can keep a refreshed login', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'grok-token', owner: 'joel', options: { agent: 'grok' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'none-token', owner: 'mia', options: { agent: 'opencode' } },
+    { id: 'cccccccc', status: 'running', token: 'codex-token', owner: 'joel', options: { agent: 'codex' } },
+    { id: 'dddddddd', status: 'running', token: 'oc-token', owner: 'joel', options: { agent: 'opencode' } },
+  ];
+  const own = {
+    grok: JSON.stringify({ scope: { key: 'at', refresh_token: 'rt', expires_at: '2026-12-01T00:00:00Z' } }),
+    opencode: JSON.stringify({ openai: { type: 'oauth', refresh: 'r', access: 'a', expires: 2_000 } }),
+  };
+  const saved = [];
+  const userSettings = {
+    claudeToken: async () => { throw new Error('never asked for a Claude token'); },
+    agentAuth: async (login, id) => (login === 'joel' ? own[id] : null),
+    setAgentAuth: async (login, id, text) => { saved.push([login, id, text]); },
+    ownFiles: async () => ({}),
+    gitIdentity: () => null,
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  const grok = await request(port, { path: '/settings', authorization: 'Bearer grok-token' });
+  assert.equal(grok.status, 200);
+  assert.deepEqual([grok.body.agentAuth, grok.body.claudeToken, grok.body.codexAuth], [own.grok, null, undefined]);
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer none-token' }),
+    { status: 409, body: { error: '@mia has no OpenCode sign-in saved on My settings' } });
+
+  const given = (text) => ({ 'x-woodshed-given-sign-in': agents.signInDigest(text) });
+  const newer = JSON.stringify({ scope: { key: 'at2', refresh_token: 'rt2', expires_at: '2026-12-02T00:00:00Z' } });
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer grok-token', body: newer })).status, 409, 'a session that does not say which sign-in it was given keeps nothing');
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer grok-token', body: newer, headers: given(` ${JSON.stringify(JSON.parse(own.grok), null, 2)}\n`) })).status, 200,
+    'the one it was given, whatever its spacing');
+  assert.deepEqual(saved, [['joel', 'grok', newer]]);
+  // A key saved on My settings while the session ran: a key has no expiry, so only which sign-in it was tells them apart.
+  const given0 = own.grok;
+  own.grok = 'xai-replacement-key-0123456789';
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer grok-token', body: newer, headers: given(given0) })).status, 409, 'a sign-in saved since is never written over');
+  assert.equal(own.grok, 'xai-replacement-key-0123456789');
+  const older = JSON.stringify({ openai: { type: 'oauth', refresh: 'r0', access: 'a0', expires: 1_000 } });
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer oc-token', body: older, headers: given(own.opencode) })).status, 409, 'an older login never replaces a newer one');
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer codex-token', body: older })).status, 404, 'not an agent of its own sign-in');
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer none-token', body: older })).status, 409, 'no sign-in saved, nothing to replace');
+  assert.equal((await request(port, { path: '/agent-auth', authorization: 'Bearer grok-token', body: 'x'.repeat(20_001) })).status, 413);
+  assert.equal(saved.length, 1, 'only the refresh of the sign-in it was given');
+});
+
+test('a Codex agent beside claude sends a refreshed sign-in back, and a tainted session never does', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'beside', owner: 'joel', extraAgents: ['codex'] },
+    { id: 'bbbbbbbb', status: 'running', token: 'none-started', owner: 'joel', extraAgents: ['claude'] },
+    { id: 'cccccccc', status: 'running', token: 'tainted', owner: 'joel', extraAgents: ['codex'], taintedAt: '2026-11-23T10:00:00Z' },
+    { id: 'dddddddd', status: 'running', token: 'locking', owner: 'joel', extraAgents: ['codex'] },
+  ];
+  const saved = [];
+  const userSettings = {
+    claudeToken: async () => 'sk-ant',
+    codexAuth: async (login) => (login === 'joel' ? '{"tokens":{"refresh_token":"rt"}}' : null),
+    setCodexAuth: async (login, text) => { saved.push([login, text]); },
+    ownFiles: async () => ({}),
+    gitIdentity: () => null,
+  };
+  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'dddddddd' };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const back = (token) => request(port, { path: '/codex-auth', authorization: `Bearer ${token}`, body: '{"tokens":{"refresh_token":"rt2"}}' });
+
+  assert.equal((await back('beside')).status, 200);
+  assert.deepEqual(saved, [['joel', '{"tokens":{"refresh_token":"rt2"}}']]);
+  assert.equal((await back('none-started')).status, 404);
+  assert.equal((await back('tainted')).status, 404, 'a tainted session sends nothing back to the owner\'s saved sign-in');
+  assert.equal((await back('locking')).status, 404, 'nor one whose lockdown is under way');
+  assert.equal(saved.length, 1);
+  assert.equal((await request(port, { path: '/codex-sign-in', authorization: 'Bearer beside' })).status, 404, 'a session never asks for the sign-in');
+  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer beside' })).body.codexAuth, undefined, 'nor gets it with its settings');
 });
 
 test('a session gets the token of the project it runs on', async (t) => {
@@ -509,6 +1000,50 @@ test('the project file\'s githubAccess decides how far a private session\'s toke
   assert.equal(await tokenOf('ask-on-locked'), 'ghs_locked_read', 'a question: the read-only App token');
 });
 
+test('behind a host every private session\'s owner token is scoped, to the console\'s repos or its own, never the full one', async (t) => {
+  // A host's App is installed on other consoles' repos too: the person's own token would reach them all.
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'on-app', owner: 'mia', project: 'app', repo: 'acme/app' },
+    { id: 'bbbbbbbb', status: 'running', token: 'on-locked', owner: 'mia', project: 'locked', repo: 'acme/locked' },
+    { id: 'cccccccc', status: 'running', token: 'on-unread', owner: 'mia', project: 'unread', repo: 'acme/unread' },
+    { id: 'dddddddd', status: 'running', token: 'ana-on-app', owner: 'ana', project: 'app', repo: 'acme/app' },
+    { id: 'eeeeeeee', status: 'running', token: 'shared-on-app', project: 'app', repo: 'acme/app' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  const permissions = { contents: 'write', pull_requests: 'write' };
+  const ownOf = (session) => ({ project: session.project, default: session.project === 'app', repo: session.repo, permissions, sessions: source(`ghs_${session.project}`), asks: source('ghs_read') });
+  const files = { app: 'full', locked: 'repo' };
+  const fullAsked = [];
+  const scopedAsks = [];
+  const githubUser = {
+    tokenFor: async (login) => { fullAsked.push(login); return { token: `ghu_${login}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') }; },
+    scopedTokenFor: async (login, scope) => {
+      scopedAsks.push([login, scope]);
+      return login === 'ana' ? null : { token: `ghu_${login}_scoped_${scope.repo}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  const consoleRepos = ['acme/app', 'acme/locked', 'acme/unread'];
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async (name) => files[name] ?? null, ownerTokenRepos: () => consoleRepos,
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  assert.equal(await tokenOf('on-app'), 'ghu_mia_scoped_acme/app', 'githubAccess full: scoped all the same');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', { repo: 'acme/app', permissions, repos: consoleRepos }], 'to every repo of the console');
+  assert.equal(await tokenOf('on-locked'), 'ghu_mia_scoped_acme/locked');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', { repo: 'acme/locked', permissions }], 'githubAccess repo: its own repo alone');
+  assert.equal(await tokenOf('on-unread'), 'ghu_mia_scoped_acme/unread');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', { repo: 'acme/unread', permissions }], 'a file that cannot be read: its own repo alone');
+  assert.equal(await tokenOf('ana-on-app'), 'ghs_app', 'no scoped token: the App\'s, never the full one');
+  assert.equal(await tokenOf('shared-on-app'), 'ghs_app', 'a shared session: the App\'s');
+  assert.deepEqual(fullAsked, [], 'the full token is never asked for');
+});
+
 test('a private session\'s GitHub access is logged when decided and when it changes, not on every token', async (t) => {
   const sessions = [{ id: 'aaaaaaaa', status: 'running', token: 'on-app', owner: 'mia', project: 'app', repo: 'acme/app' }];
   const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
@@ -537,4 +1072,395 @@ test('a private session\'s GitHub access is logged when decided and when it chan
   assert.equal(await tokenOf(), 'ghu_mia_scoped_acme/app');
   await tokenOf();
   assert.deepEqual(logged, ['full', 'repo'], 'a changed decision is logged again, once');
+});
+
+test('a review session gets the plan from /settings, no database, and the team key when the starter has none', async (t) => {
+  const sessions = [
+    { id: 'rrrrrrrr', status: 'running', token: 'review-plan', kind: 'pr', number: 7, review: { base: 'main' }, plan: 'joel', startedBy: 'joel' },
+    { id: 'tttttttt', status: 'running', token: 'review-team', kind: 'pr', number: 8, review: { base: 'main' }, plan: null, startedBy: 'joel' },
+  ];
+  const userSettings = { usesOwnTokenForShared: () => true, claudeToken: async () => 'sk-ant-joel' };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-plan' }), { status: 200, body: { plan: 'joel' } }, 'the plan, no database');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team' }), { status: 200, body: {} }, 'no plan recorded, so the team key');
+});
+
+test('/repo-settings answers for the calling session\'s own project, a private one with its owner\'s layer, an ask session nothing', async (t) => {
+  const { createRepoSettings } = await import('./repoSettings.mjs');
+  const values = new Map([
+    ['repos/app/env/api-env', 'API_URL=http://app\n'], ['repos/tools/env/api-env', 'API_URL=http://tools\n'],
+    ['users/sam-ops/repos/app/env/api-env', 'LOG_LEVEL=debug\n'], ['repos/app/instructions', 'Be brief.\n'],
+  ]);
+  const secrets = { read: async (name) => values.get(name) ?? null, save: async () => {}, remove: async () => {} };
+  const record = { savedAt: 'x', bytes: 1, keys: [] };
+  const store = {
+    state: {
+      repoSettings: { app: { env: { 'api-env': record }, instructions: record }, tools: { env: { 'api-env': record } } },
+      people: { 'sam-ops': { repos: { app: { env: { 'api-env': record } } } } },
+    },
+    save() {},
+  };
+  const config = { projects: [{ name: 'app', repo: 'acme/app', default: true }, { name: 'tools', repo: 'acme/tools', default: false }] };
+  const repoSettings = createRepoSettings({ store, secrets, config, readerOf: () => null });
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'private', owner: 'sam-ops', project: 'app' },
+    { id: 'bbbbbbbb', status: 'running', token: 'shared', owner: null, project: 'app' },
+    { id: 'cccccccc', status: 'running', token: 'qa', owner: null, project: 'app', qa: { number: 7 } },
+    { id: 'dddddddd', status: 'running', token: 'ask', owner: null, kind: 'ask' },
+    { id: 'eeeeeeee', status: 'running', token: 'tools', owner: 'sam-ops', project: 'tools' },
+  ];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: null, repoSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  // The body is ignored: a session cannot name another project.
+  const ask = (token) => request(port, { path: '/repo-settings', authorization: `Bearer ${token}`, body: JSON.stringify({ project: 'tools' }) });
+
+  assert.deepEqual(await ask('private'), {
+    status: 200,
+    body: {
+      project: 'app', envFiles: { 'api-env': { installation: 'API_URL=http://app\n', personal: 'LOG_LEVEL=debug\n' } },
+      instructions: { installation: 'Be brief.\n', personal: null }, personalFor: 'sam-ops',
+    },
+  });
+  const shared = {
+    status: 200,
+    body: { project: 'app', envFiles: { 'api-env': { installation: 'API_URL=http://app\n', personal: null } }, instructions: { installation: 'Be brief.\n', personal: null }, personalFor: null },
+  };
+  assert.deepEqual(await ask('shared'), shared);
+  assert.deepEqual(await ask('qa'), shared);
+  assert.equal((await ask('ask')).status, 404);
+  assert.deepEqual((await ask('tools')).body.envFiles, { 'api-env': { installation: 'API_URL=http://tools\n', personal: null } });
+  assert.equal((await ask('nobody')).status, 401);
+
+  secrets.read = async () => { throw new Error('ThrottlingException'); };
+  assert.equal((await ask('private')).status, 503, 'the entrypoint tries again');
+});
+
+test('two repos that both have an api-env: each session writes its own repo\'s repo settings, and never a Terraform secret in its environment', async (t) => {
+  const { createRepoSettings } = await import('./repoSettings.mjs');
+  const values = new Map();
+  const secrets = { read: async (name) => values.get(name) ?? null, save: async (name, value) => { values.set(name, value); }, remove: async (name) => { values.delete(name); } };
+  const store = { state: {}, save() {} };
+  const config = { projects: [{ name: 'app', repo: 'acme/app', default: true }, { name: 'api', repo: 'acme/api', default: false }] };
+  const project = { envFiles: [{ path: 'api/.env', secret: 'api-env', key: 'api-env', overrides: ['PORT=8080'] }], env: {} };
+  const userSettings = createUserSettings({ store, secrets });
+  const repoSettings = createRepoSettings({ store, secrets, config, readerOf: () => ({ repoLayer: async () => project }) });
+  await userSettings.setClaudeToken('mia', 'sk-ant-oat01-mia');
+  await repoSettings.saveInstallation({ project: 'api', key: 'api-env', text: 'FROM=api-settings', by: 'mia' });
+  await repoSettings.saveOwn({ login: 'mia', project: 'api', key: 'api-env', text: 'MINE=api-settings' });
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'on-app', owner: 'mia', repo: 'acme/app', project: 'app' },
+    { id: 'bbbbbbbb', status: 'running', token: 'on-api', owner: 'mia', repo: 'acme/api', project: 'api' },
+  ];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings, repoSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  // What the entrypoint does: /repo-settings, then writeEnvFiles, with a task definition from before that still passes API_ENV.
+  const envFileOn = async (token) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'two-repos-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { body: answer } = await request(port, { path: '/repo-settings', authorization: `Bearer ${token}` });
+    fs.writeFileSync(path.join(dir, 'answer.json'), JSON.stringify(answer));
+    const settings = readRepoSettings(path.join(dir, 'answer.json'));
+    writeEnvFiles({ project, repoDir: dir, env: { API_ENV: 'FROM=terraform' }, settings });
+    return fs.readFileSync(path.join(dir, 'api/.env'), 'utf8');
+  };
+  assert.equal(await envFileOn('on-api'), 'FROM=api-settings\n\n# Your own lines, from My settings\nMINE=api-settings\n\n# Woodshed overrides\nPORT=8080\n');
+  const onApp = await envFileOn('on-app');
+  assert.equal(onApp.includes('api-settings'), false, 'the other repo\'s session never gets them');
+  assert.equal(onApp.includes('FROM=terraform'), false, 'nor the Terraform secret');
+});
+
+test('a review whose Codex runs on its author\'s sign-in is never handed that sign-in, and cannot replace it', async (t) => {
+  const sessions = [
+    { id: 'rrrrrrrr', status: 'running', token: 'review-own', kind: 'pr', number: 7, review: { base: 'main', agents: ['claude', 'codex'], codexLogin: 'ana', codexVia: 'chatgpt' }, plan: null, startedBy: 'ana' },
+  ];
+  const saved = [];
+  const userSettings = {
+    usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnCodexForReviews: () => true,
+    codexAuth: async () => '{"tokens":{"access_token":"at","refresh_token":"rt","account_id":"acct-ana"}}',
+    setCodexAuth: async (login, text) => { saved.push([login, text]); },
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const settings = await request(port, { path: '/settings', authorization: 'Bearer review-own' });
+  assert.equal(settings.status, 200);
+  assert.ok(!JSON.stringify(settings.body).includes('rt'), 'the console\'s proxy adds it to the calls instead');
+  assert.equal((await request(port, { path: '/codex-auth', authorization: 'Bearer review-own', body: '{"tokens":{"refresh_token":"x"}}' })).status, 404);
+  assert.deepEqual(saved, []);
+});
+
+test('a save on My settings that lands while a session\'s refresh is being written back is never written over', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  // The real settings, on a store that holds back the write-back's save until the test lets it go: the save on My
+  // settings comes after the write-back read and compared, and before it wrote.
+  const values = new Map();
+  let held = null;
+  let wroteBack = () => {};
+  const reachedSave = new Promise((resolve) => { wroteBack = resolve; });
+  const secrets = {
+    read: async (name) => values.get(name) ?? null,
+    save: async (name, value) => {
+      if (value.includes('rt2')) { wroteBack(); await held; }
+      values.set(name, value);
+    },
+    remove: async (name) => { values.delete(name); },
+  };
+  const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets });
+  const login = JSON.stringify({ scope: { key: 'at', refresh_token: 'rt', expires_at: '2026-12-01T00:00:00Z' } });
+  await userSettings.setAgentAuth('joel', 'grok', login);
+  const sessions = [{ id: 'aaaaaaaa', status: 'running', token: 'grok-token', owner: 'joel', options: { agent: 'grok' } }];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  let release;
+  held = new Promise((resolve) => { release = resolve; });
+  const refreshed = JSON.stringify({ scope: { key: 'at2', refresh_token: 'rt2', expires_at: '2026-12-02T00:00:00Z' } });
+  const back = request(port, { path: '/agent-auth', authorization: 'Bearer grok-token', body: refreshed, headers: { 'x-woodshed-given-sign-in': agents.signInDigest(login) } });
+  await reachedSave;
+  // Read and compared, not yet written: a key saved on My settings now.
+  const saved = userSettings.setAgentAuth('joel', 'grok', 'xai-replacement-key-0123456789');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await saved;
+  assert.equal((await back).status, 200);
+  // The save waited for the write-back's turn and went after it: the key is what is kept, not the refresh.
+  assert.equal(await userSettings.agentAuth('joel', 'grok'), 'xai-replacement-key-0123456789');
+});
+
+test('an ask session opens issues through /issues with the console\'s App; every other refusal says why', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'ask-token', kind: 'ask', slack: { channel: 'C1', threadTs: '1.1', user: 'U1' } },
+    { id: 'a2a2a2a2', status: 'running', token: 'stranger-token', kind: 'ask', slack: { channel: 'C1', threadTs: '2.2', user: 'U2' } },
+    { id: 'a3a3a3a3', status: 'running', token: 'reader-token', kind: 'ask', slack: { channel: 'C1', threadTs: '3.3', user: 'U3' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'issue-token', kind: 'issue' },
+    { id: 'cccccccc', status: 'running', token: 'review-token', kind: 'pr', number: 7, review: { base: 'main' } },
+    { id: 'dddddddd', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } },
+  ];
+  const opened = [];
+  const replies = [];
+  const gh = {
+    async canWrite(login) { return login !== 'reader'; },
+    async labelNames() { return ['bug', 'Docs']; },
+    async createIssue(issue) { opened.push(issue); return { number: 40 + opened.length, url: `https://github.com/o/r/issues/${40 + opened.length}` }; },
+  };
+  const links = { U1: 'ana', U3: 'reader' };
+  const asks = createAsks({
+    store: { state: {}, save() {} }, fleet: { sessions: () => sessions }, slack: { reply: async (a) => { replies.push(a); return true; } }, publicUrl: 'https://console.test',
+    issues: { projectForRepo: (repo) => (repo.toLowerCase() === 'o/r' ? { repo: 'o/r' } : null), githubOf: () => gh, loginFor: (id) => links[id] ?? null },
+  });
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, asks });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const file = (token, body) => request(port, { path: '/issues', authorization: `Bearer ${token}`, body: JSON.stringify({ repo: 'o/r', title: 'Retry loops', body: 'It retries forever.', ...body }) });
+
+  const ok = await file('ask-token', { labels: ['BUG', 'nope'] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body, { number: 41, url: 'https://github.com/o/r/issues/41', labels: ['bug'], labelsIgnored: ['nope'] });
+  assert.equal(opened[0].body, 'It retries forever.');
+  assert.deepEqual(replies, [{ channel: 'C1', threadTs: '1.1', markdown: 'Opened [o/r#41](https://github.com/o/r/issues/41): Retry loops' }]);
+  assert.deepEqual(opened[0].labels, ['bug']);
+
+  // Not an ask session: refused with 404, and nothing opened.
+  for (const token of ['issue-token', 'review-token', 'qa-token']) assert.equal((await file(token, {})).status, 404);
+  // No link on People, no write access, a repo the console lacks.
+  const unlinked = await file('stranger-token', {});
+  assert.equal(unlinked.status, 403);
+  assert.match(unlinked.body.error, /not linked/);
+  assert.match((await file('reader-token', {})).body.error, /@reader has no write access to o\/r/);
+  assert.match((await file('ask-token', { repo: 'x/y' })).body.error, /x\/y is not one of this console's repos/);
+  assert.equal((await file('ask-token', { title: '' })).status, 403);
+  assert.equal(opened.length, 1);
+
+  // No limit: a fourth for the same question opens too.
+  for (let i = 0; i < 4; i++) assert.equal((await file('ask-token', {})).status, 200);
+  assert.equal(opened.length, 5);
+
+  // A session that has seen production data opens none.
+  sessions[0].taintedAt = '2026-11-24T10:00:00.000Z';
+  assert.match((await file('ask-token', {})).body.error, /production/);
+});
+
+test('a session\'s conversation is kept beside its own home, never a tainted one\'s, and only in the shape the Chat reads', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'stopping', token: 'shared-token', owner: null },
+    { id: 'bbbbbbbb', status: 'running', token: 'joel-token', owner: 'Octocat' },
+    { id: 'cccccccc', status: 'running', token: 'mia-token', owner: 'mia-dev' },
+    { id: 'dddddddd', status: 'running', token: 'tainted-token', owner: 'octocat', taintedAt: '2026-11-25T10:00:00Z' },
+    { id: 'eeeeeeee', status: 'running', token: 'locking-token', owner: 'octocat' },
+    { id: 'ffffffff', status: 'running', token: 'ask-token', owner: null, kind: 'ask' },
+    { id: '0a0a0a0a', status: 'stopping', token: 'removed-token', owner: 'octocat' },
+  ];
+  const texts = new Map();
+  const marked = [];
+  const homes = {
+    putText: async (key, text) => {
+      texts.set(key, text);
+      // Removed while its write was on its way.
+      if (key.includes('0a0a0a0a')) sessions.splice(sessions.findIndex((s) => s.id === '0a0a0a0a'), 1);
+    },
+    removeKey: async (key) => { texts.delete(key); },
+  };
+  const userSettings = { view: (login) => ({ setUp: login !== 'mia-dev' }) };
+  const fleet = { sessions: () => sessions, isLocked: (s) => s.id === 'eeeeeeee', conversationSaved: (s, at) => marked.push([s.id, at]) };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, userSettings, homes });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const send = (token, body) => request(port, { path: '/conversation', authorization: `Bearer ${token}`, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  const good = { agent: 'claude', entries: [{ role: 'user', text: 'Fix it' }, { role: 'assistant', text: 'Fixed.' }], partial: false, writtenAt: 1764064800000, savedAt: '2000-01-01T00:00:00Z' };
+
+  assert.equal((await send('joel-token', good)).status, 204);
+  const kept = JSON.parse(texts.get('octocat/sessions/bbbbbbbb/conversation.json'));
+  assert.deepEqual(kept.entries, good.entries, 'beside its own home, under its owner\'s login as the stores keep it');
+  assert.notEqual(kept.savedAt, good.savedAt, 'when the console kept it, not what the session said');
+  assert.deepEqual(marked.map(([id]) => id), ['bbbbbbbb'], 'the session is marked, for its page');
+  assert.equal(marked[0][1], kept.savedAt);
+  assert.equal((await send('shared-token', good)).status, 204, 'a shared session\'s, during its stop');
+  assert.ok(texts.has('_sessions/aaaaaaaa/conversation.json'));
+
+  assert.equal((await send('tainted-token', good)).status, 409, 'never a tainted session\'s');
+  assert.equal((await send('locking-token', good)).status, 409, 'nor one whose lockdown began as it came in');
+  assert.equal((await send('mia-token', good)).status, 409, 'nor for someone who removed My Woodshed');
+  assert.equal((await send('ask-token', good)).status, 404, 'nor a question from Slack\'s');
+  assert.equal((await send('removed-token', good)).status, 409, 'one removed as it came in');
+  assert.ok(!texts.has('octocat/sessions/0a0a0a0a/conversation.json'), 'leaves no copy behind');
+  assert.ok(![...texts.keys()].some((k) => /dddddddd|eeeeeeee|ffffffff|mia-dev/.test(k)));
+
+  for (const bad of ['not json', { ...good, agent: 'gemini' }, { ...good, entries: [] }, { ...good, entries: [{ role: 'system', text: 'x' }] },
+    { ...good, entries: [{ role: 'user', text: 3 }] }, { ...good, writtenAt: 'soon' }]) {
+    assert.equal((await send('joel-token', bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  const huge = { ...good, entries: [{ role: 'user', text: 'x'.repeat(MAX_CONVERSATION_BYTES) }] };
+  assert.equal((await send('joel-token', huge)).status, 413);
+  assert.equal((await send('nobody', good)).status, 401);
+  assert.equal(marked.length, 2, 'only what was kept is marked');
+});
+
+test('a different primary agent cannot save a rotated login even after launching an extra agent', async (t) => {
+  const session = { id: 'aaaaaaaa', status: 'running', token: 'beside', owner: 'joel', options: { agent: 'claude' } };
+  const saved = [];
+  const before = {
+    grok: JSON.stringify({ scope: { key: 'original', refresh_token: 'refresh' } }),
+    opencode: JSON.stringify({ openai: { type: 'oauth', access: 'original', refresh: 'refresh', expires: 1000 } }),
+  };
+  const after = {
+    grok: JSON.stringify({ scope: { key: 'updated', refresh_token: 'new-refresh' } }),
+    opencode: JSON.stringify({ openai: { type: 'oauth', access: 'updated', refresh: 'new-refresh', expires: 2000 } }),
+  };
+  const handle = createSessionApi({
+    fleet: { sessions: () => [session] },
+    userSettings: {
+      agentAuth: async (owner, id) => owner === 'joel' ? before[id] : null,
+      setAgentAuth: async (...args) => { saved.push(args); },
+    },
+  });
+  const server = http.createServer(handle);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  for (const id of ['grok', 'opencode']) {
+    const rotate = () => request(server.address().port, {
+      path: `/agent-auth?agent=${id}`, authorization: 'Bearer beside', body: after[id],
+      headers: { 'x-woodshed-given-sign-in': agents.signInDigest(before[id]) },
+    });
+    session.extraAgents = [];
+    assert.equal((await rotate()).status, 404);
+    session.extraAgents = [id];
+    assert.equal((await rotate()).status, 404);
+    session.taintedAt = '2026-11-23T10:00:00Z';
+    assert.equal((await rotate()).status, 404);
+    delete session.taintedAt;
+  }
+  assert.deepEqual(saved, []);
+});
+
+test('/repo-settings hands out the typed values, and logs none of it, when a program\'s source answers something that throws as it is read', async (t) => {
+  const { createRepoSettings } = await import('./repoSettings.mjs');
+  // What a secret manager's client might put in an error: it must reach no console method.
+  const MARK = 'sk-live-zq9-getter-not-for-logs';
+  const boom = () => { throw new Error(`401: token ${MARK} was refused`); };
+  const answers = {
+    'a value\'s getter throws': () => ({ get 'api-env'() { return boom(); } }),
+    'a later value\'s getter throws': () => Object.defineProperty({ 'api-env': 'API_URL=http://vault\n' }, 'web-env', { enumerable: true, get: boom }),
+    'listing its keys throws': () => new Proxy({}, { ownKeys: boom }),
+    'reading any of it throws': () => new Proxy({ 'api-env': 'A=1' }, { get: boom, getOwnPropertyDescriptor: boom }),
+    'it throws what is no error, and throws again when asked what it is': () => { throw new Proxy({}, { getPrototypeOf: boom, get: boom }); },
+    'it throws a string': () => { throw MARK; },
+    'it rejects with an error whose name and code are the text': () => Promise.reject(Object.assign(new Error(MARK), { name: MARK, code: MARK })),
+    'its answer is a thenable that throws': () => ({ get then() { return boom(); } }),
+  };
+  let answer = null;
+  const values = new Map([['repos/app/env/api-env', 'API_URL=http://typed\n']]);
+  const secrets = { read: async (name) => values.get(name) ?? null, save: async () => {}, remove: async () => {} };
+  const store = { state: { repoSettings: { app: { env: { 'api-env': { savedAt: 'x', bytes: 1, keys: [] } } } } }, save() {} };
+  const config = { projects: [{ name: 'app', repo: 'acme/app', default: true }] };
+  const repoSettings = createRepoSettings({
+    store, secrets, config, readerOf: () => ({ repoLayer: async () => ({ envFiles: [], env: {}, rules: null, setup: null }) }),
+    envSources: { view: async () => null, forSession: () => answer() },
+  });
+  const sessions = [{ id: 'aaaaaaaa', status: 'running', token: 'shared', owner: null, project: 'app' }];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: null, repoSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const said = [];
+  const saved = {};
+  for (const level of ['log', 'info', 'warn', 'error', 'debug', 'trace']) {
+    saved[level] = console[level];
+    console[level] = (...args) => said.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  }
+  t.after(() => Object.assign(console, saved));
+  for (const [what, make] of Object.entries(answers)) {
+    said.length = 0;
+    answer = make;
+    const got = await request(port, { path: '/repo-settings', authorization: 'Bearer shared' });
+    assert.equal(got.status, 200, `${what}: the start is not failed`);
+    assert.deepEqual(got.body.envFiles, { 'api-env': { installation: 'API_URL=http://typed\n', personal: null } }, `${what}: the typed values`);
+    assert.ok(said.some((l) => l.startsWith('repoSettings: env sources not read, the typed values handed out')), `${what}: said so`);
+    assert.ok(said.every((l) => !l.includes(MARK) && !l.includes('was refused')), `${what}: ${said.filter((l) => l.includes(MARK) || l.includes('was refused')).join(' | ').replaceAll(MARK, '<the text>')}`);
+    assert.ok(said.every((l) => !l.startsWith('sessionApi: repo settings not read')), `${what}: nothing left for the session API to catch and log`);
+  }
+});
+
+test('a Grok session starting while the console refreshes its owner\'s login is handed the refreshed one, read in the sign-in\'s turn', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const order = [];
+  let current = 'old-login';
+  const userSettings = {
+    claudeToken: async () => { throw new Error('never asked for a Claude token'); },
+    agentAuth: async () => { throw new Error('read outside the turn'); },
+    agentAuthTurn: async (login, id, fn) => {
+      order.push(`turn ${login}/${id}`);
+      return fn({ read: async () => current });
+    },
+    ownFiles: async () => ({}), gitIdentity: () => null,
+  };
+  const sessions = [{ id: 'aaaaaaaa', status: 'starting', token: 'grok-token', owner: 'joel', options: { agent: 'grok' } }];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  current = 'refreshed-login';
+  const got = await request(server.address().port, { path: '/settings', authorization: 'Bearer grok-token' });
+  assert.equal(got.body.agentAuth, 'refreshed-login');
+  assert.deepEqual(order, ['turn joel/grok']);
 });

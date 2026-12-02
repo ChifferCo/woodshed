@@ -5,12 +5,13 @@
 // webhooks and Slack's events, received directly (webhookReceiver.mjs). Without that, the console polls GitHub.
 import path from 'node:path';
 
-import { checkoutDir, secretEnvName } from '../../shared/project.mjs';
+import { checkoutDir } from '../../shared/project.mjs';
 import { defaultProject } from '../../console/projects.mjs';
 import { secretSpecs } from '../../console/secrets.mjs';
 import { createDbAdminRunner } from './dbAdminRunner.mjs';
 import { createDockerLauncher } from './dockerLauncher.mjs';
 import { createHomeStore } from './homeStore.mjs';
+import { createRecordingStore } from './recordingStore.mjs';
 import { readKey } from './secretKey.mjs';
 import { createSecretSlot } from './secretSlot.mjs';
 import { createSecretStore } from './secretStore.mjs';
@@ -19,25 +20,22 @@ import { createWebhookReceiver } from './webhookReceiver.mjs';
 // What a session gets from the store, by the variable its entrypoint reads: the same ones ECS hands an AWS session
 // (../aws/terraform/ecs.tf, session_secrets). Each install secret arrives in the variable the installation names.
 /**
- * @param {{envFiles: {secret: string}[], installSecrets?: {secret: string, variable: string}[]}} opts  loadConfig()'s
+ * @param {{installSecrets?: {secret: string, variable: string}[]}} opts  loadConfig()'s
  * @returns {Record<string, string>}  each secret a session is handed, by the variable it arrives in
  */
-export function sessionSecrets({ envFiles, installSecrets = [] }) {
-  return {
-    ...Object.fromEntries(envFiles.map(({ secret }) => [secretEnvName(secret), secret])),
-    ...Object.fromEntries(installSecrets.map(({ secret, variable }) => [variable, secret])),
-  };
+export function sessionSecrets({ installSecrets = [] }) {
+  return Object.fromEntries(installSecrets.map(({ secret, variable }) => [variable, secret]));
 }
 
 /**
  * The launcher, with each session's secrets read from the store as it starts, so a value the Secrets page replaced
- * reaches the next session. One the console's own settings already set (WOODSHED_CLOUD_SESSION_ENV_FILE) stays. With
+ * reaches the next session. One the console's own settings already set (WOODSHED_SESSION_ENV_FILE) stays. With
  * install secrets, WOODSHED_INSTALL_SECRETS lists their variables, as the task definition does on AWS.
- * @param {{launcher: object, secrets: {read: (name: string) => Promise<string|null>}, envFiles: {secret: string}[],
+ * @param {{launcher: object, secrets: {read: (name: string) => Promise<string|null>},
  *          installSecrets?: {secret: string, variable: string}[]}} opts
  */
-export function withSessionSecrets({ launcher, secrets, envFiles, installSecrets = [] }) {
-  const wanted = sessionSecrets({ envFiles, installSecrets });
+export function withSessionSecrets({ launcher, secrets, installSecrets = [] }) {
+  const wanted = sessionSecrets({ installSecrets });
   const installVariables = installSecrets.map(({ variable }) => variable).sort().join(' ');
   return {
     ...launcher,
@@ -62,7 +60,7 @@ export function withSessionSecrets({ launcher, secrets, envFiles, installSecrets
 function secretStore(config) {
   if (!config.localSecretsDir) return null;
   if (!config.localSecretsKeyFile) throw new Error('WOODSHED_LOCAL_SECRETS_DIR needs WOODSHED_LOCAL_SECRETS_KEY_FILE, the key its files are sealed with');
-  const store = createSecretStore({ dir: config.localSecretsDir, specs: secretSpecs({ envFiles: config.envFiles, installSecrets: config.installSecrets }), key: readKey({ file: config.localSecretsKeyFile, secretsDir: config.localSecretsDir }) });
+  const store = createSecretStore({ dir: config.localSecretsDir, specs: secretSpecs({ installSecrets: config.installSecrets }), key: readKey({ file: config.localSecretsKeyFile, secretsDir: config.localSecretsDir }) });
   store.sealPlainFiles().catch((err) => console.error('secrets: plain files not sealed', { message: err.message }));
   return store;
 }
@@ -78,20 +76,22 @@ function dbAdmin(config, secrets) {
   // The root passwords and each database's own are secrets: there is nowhere else to keep them.
   if (!secrets) throw new Error('WOODSHED_LOCAL_DB_* needs WOODSHED_LOCAL_SECRETS_DIR, where the database passwords are kept');
   return createDbAdminRunner({
-    image: config.launcher.image, repoDir: checkoutDir(defaultProject(config).repo), seedSecrets: config.dbEnvSecrets, secrets, sessionEnv: config.sessionEnv,
+    image: config.launcher.image, repoDir: checkoutDir(defaultProject(config).repo), seedSecrets: config.dbEnvSecrets, seedProject: defaultProject(config).name, secrets, sessionEnv: config.sessionEnv,
     runsDir: path.join(config.stateDir, 'db-admin-runs'), ...config.localDatabases,
     projectFilesDir: config.projectFilesDir, repo: defaultProject(config).repo,
   });
 }
 
 function webhooks(config, secrets) {
-  if (!config.localWebhooks) return { webhooks: null, webhookUrl: null };
+  if (!config.localWebhooks) return { webhooks: null, webhookUrl: null, slackEventsUrl: null };
   // Every delivery is checked against a signing secret, and those are kept in the store.
   if (!secrets) throw new Error('WOODSHED_LOCAL_WEBHOOK_PORT needs WOODSHED_LOCAL_SECRETS_DIR, where the webhook signing secrets are kept');
   const { host, port, url } = config.localWebhooks;
   return {
     webhooks: createWebhookReceiver({ host, port, secrets }),
     webhookUrl: url ? async () => `${url}/github` : null,
+    // Slack's Event Subscriptions post here; the receiver checks them with slack-signing-secret.
+    slackEventsUrl: url ? async () => `${url}/slack` : null,
   };
 }
 
@@ -117,7 +117,7 @@ export function localWords({ memory, cpus, databases = ['postgres', 'mongo'] }) 
       pullStarted: null,
       container: ['Booting the container', 'booting'],
     },
-    capacityNote: `Sessions are containers on the console's own machine, each held to ${readableSize(memory)} of memory and ${cpus} ${Number(cpus) === 1 ? 'CPU' : 'CPUs'}. Docker refuses none of them for room, so keep the limits to what the machine can hold.`,
+    capacityNote: `Sessions are containers on this machine, each held to ${readableSize(memory)} and ${cpus} ${Number(cpus) === 1 ? 'CPU' : 'CPUs'}. Docker will not refuse one for lack of room, so keep the limits to what the machine can hold.`,
     homesPlace: 'the homes folder',
     databasesPlace: databases.map((d) => DATABASE_NAMES[d]).join(' and ') || null,
     webhookReceiver: 'the console\'s webhook receiver',
@@ -131,21 +131,29 @@ export function localWords({ memory, cpus, databases = ['postgres', 'mongo'] }) 
  *          localDatabases: object|null, localWebhooks: object|null, sessionEnv: Record<string, string>}} config  loadConfig()'s
  */
 export function localProvider(config) {
-  const { image, memory, cpus } = config.launcher;
+  const { image, memory, cpus, ownDocker = false, hostDocker = false } = config.launcher;
   const docker = createDockerLauncher({
-    image, memory, cpus, network: config.localDockerNetwork, projectFilesDir: config.projectFilesDir, repo: defaultProject(config).repo,
+    image, memory, cpus, network: config.localDockerNetwork, projectFilesDir: config.projectFilesDir, repo: defaultProject(config).repo, ownDocker, hostDocker,
   });
+  // Their own, where the machine has Sysbox, which the first start finds out (`launcher: sessions get their own
+  // Docker`), else the machine's, root on it for whoever can start a session (providers/local/README.md, "Docker in a
+  // session").
+  console.log('local: sessions\' Docker', ownDocker || hostDocker
+    ? { own: 'with Sysbox', machine: hostDocker ? 'without Sysbox' : { onWith: 'WOODSHED_SESSION_DOCKER=1' }, off: 'WOODSHED_SESSION_DOCKER=0' }
+    : { off: true, onWith: 'WOODSHED_SESSION_DOCKER unset' });
   // The folder the settings name stays what it was. Without one, the dashboard's Secrets page picks the store.
   const fixed = secretStore(config);
-  const secrets = fixed ?? createSecretSlot({ stateDir: config.stateDir, specs: secretSpecs({ envFiles: config.envFiles, installSecrets: config.installSecrets }) });
+  const secrets = fixed ?? createSecretSlot({ stateDir: config.stateDir, specs: secretSpecs({ installSecrets: config.installSecrets }) });
   const databases = localDatabaseNames(config.localDatabases);
   return {
     name: 'local',
     words: localWords({ memory, cpus, databases }),
     databases,
-    launcher: withSessionSecrets({ launcher: docker, secrets, envFiles: config.envFiles, installSecrets: config.installSecrets }),
+    launcher: withSessionSecrets({ launcher: docker, secrets, installSecrets: config.installSecrets }),
     secrets,
     homes: config.localHomesDir ? createHomeStore({ dir: config.localHomesDir }) : null,
+    // QA recordings, in the state folder (console/qaRecordings.mjs).
+    recordings: createRecordingStore({ dir: path.join(config.stateDir, 'qa-recordings') }),
     dbAdmin: dbAdmin(config, fixed),
     ...webhooks(config, fixed),
   };

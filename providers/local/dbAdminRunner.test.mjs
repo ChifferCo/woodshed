@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createDatabases } from '../../console/databases.mjs';
-import { containerOutcome, createDbAdminRunner, ownerOf, secretsFor } from './dbAdminRunner.mjs';
+import { containerOutcome, createDbAdminRunner, ownerOf, secretsFor, seedSecretNames } from './dbAdminRunner.mjs';
 import { createSecretStore } from './secretStore.mjs';
 import { PROJECT_FILES_MOUNT } from './projectFileMounts.mjs';
 import { fixtureProject, fixtureProjectFiles } from '../../shared/projectFixture.mjs';
 
-function setup({ roots = true, mongoHost = 'mongo:27017', projectFilesDir = null } = {}) {
+function setup({ roots = true, mongoHost = 'mongo:27017', projectFilesDir = null, seedProject = null, seedSecrets = ['api-env'] } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'local-db-admin-'));
   const secretsDir = path.join(base, 'secrets');
   const secrets = createSecretStore({ dir: secretsDir, key: crypto.randomBytes(32) });
@@ -46,7 +46,7 @@ function setup({ roots = true, mongoHost = 'mongo:27017', projectFilesDir = null
     return '';
   }
   const runner = createDbAdminRunner({
-    image: 'woodshed-session', repoDir: '/work/app', seedSecrets: ['api-env'], secrets, postgresHost: 'postgres', postgresRootUser: 'postgres', mongoHost,
+    image: 'woodshed-session', repoDir: '/work/app', seedSecrets, seedProject, secrets, postgresHost: 'postgres', postgresRootUser: 'postgres', mongoHost,
     network: 'woodshed', sessionEnv: { WOODSHED_SERVICES: 'S3_ENDPOINT', S3_ENDPOINT: 'http://s3:4566', OTHER: 'x' },
     runsDir: path.join(base, 'runs'), docker, projectFilesDir, repo: 'acme/app',
   });
@@ -82,7 +82,7 @@ test('an installation with no Mongo gives a run no Mongo host and no Mongo root 
   assert.deepEqual(Object.keys(env).sort(), ['PG_ROOT_PASSWORD', 'S3_ENDPOINT', 'WOODSHED_SERVICES']);
 });
 
-test('a run sees only the secrets the AWS task role reads: its own database password and api-env', async () => {
+test('a run sees only the secrets the AWS task role reads: its own database password, and never an old env file secret', async () => {
   const f = setup();
   await f.ready;
   await f.secrets.save('users/mia/database', 'mia-pw', 'Mia’s');
@@ -90,10 +90,31 @@ test('a run sees only the secrets the AWS task role reads: its own database pass
   const reset = await f.runner.start(['reset', 'Mia']);
   const clone = await f.runner.start(['clone', '0a1b2c3d']);
   const drop = await f.runner.start(['drop', 'mia']);
-  assert.deepEqual(f.mounted[reset], ['api-env.json', 'users', 'users/mia', 'users/mia/database.json']);
-  assert.deepEqual(f.mounted[clone], ['api-env.json', 'sessions', 'sessions/0a1b2c3d', 'sessions/0a1b2c3d/database.json']);
-  assert.deepEqual(f.mounted[drop], ['api-env.json']);
+  // api-env, a Terraform env file secret from before repo settings, is in the store: no run is given it.
+  assert.deepEqual(f.mounted[reset], ['users', 'users/mia', 'users/mia/database.json']);
+  assert.deepEqual(f.mounted[clone], ['sessions', 'sessions/0a1b2c3d', 'sessions/0a1b2c3d/database.json']);
+  assert.deepEqual(f.mounted[drop], []);
   assert.deepEqual(secretsFor(['template']), []);
+  // A migrate runs as the owner, with the password a reset or a clone was given.
+  assert.deepEqual(secretsFor(['migrate', 'Mia']), ['users/mia/database']);
+  assert.deepEqual(secretsFor(['migrate-session', '0a1b2c3d']), ['sessions/0a1b2c3d/database']);
+});
+
+test('with the default project, a run also sees its repo settings for the seed\'s env files, and the entryPoint names it', async () => {
+  const f = setup({ seedProject: 'app', seedSecrets: ['api-env', 'web-env-local'] });
+  await f.ready;
+  await f.secrets.write('repos/app/env/api-env', 'A=2');
+  await f.secrets.write('repos/app/env/web-env-local', 'W=1');
+  // Another repo's values, and a person's own lines for this one, are not the seed's.
+  await f.secrets.write('repos/other/env/api-env', 'O=1');
+  await f.secrets.write('users/mia/repos/app/env/api-env', 'MINE=1');
+  const id = await f.runner.start(['template']);
+  const { args } = f.calls.find((c) => c.args[0] === 'run');
+  assert.deepEqual(args.slice(args.indexOf('--secret-prefix')), ['--secret-prefix', '', '--repo', '/work/app', '--project', 'app', '--', 'template']);
+  assert.deepEqual(f.mounted[id], ['repos', 'repos/app', 'repos/app/env', 'repos/app/env/api-env.json', 'repos/app/env/web-env-local.json']);
+  assert.equal(f.contents[id]['repos/app/env/api-env.json'].value, 'A=2');
+  assert.deepEqual(seedSecretNames({ project: 'app', keys: ['api-env'] }), ['repos/app/env/api-env']);
+  assert.deepEqual(seedSecretNames({ project: null, keys: ['api-env'] }), [], 'no project: no env file values at all');
 });
 
 test('without the root passwords no run starts, and no folder is left behind', async () => {
@@ -147,7 +168,7 @@ test('a run\'s folder is readable by the container\'s own user, inside one only 
   await f.ready;
   await f.secrets.save('users/mia/database', 'mia-pw', 'Mia’s');
   const id = await f.runner.start(['reset', 'mia']);
-  assert.deepEqual(f.modes[id], { runs: 0o700, folder: 0o755, files: [0o644, 0o644] });
+  assert.deepEqual(f.modes[id], { runs: 0o700, folder: 0o755, files: [0o644] });
 });
 
 test('a failed run is kept until the next run for the same owner, whatever its action, which removes it first', async () => {
@@ -169,7 +190,7 @@ test('a run gets the plain value it needs, not the sealed file, and never the ke
   await f.ready;
   await f.secrets.save('users/mia/database', 'mia-pw', 'Mia’s');
   const id = await f.runner.start(['reset', 'mia']);
-  assert.deepEqual(f.contents[id], { 'api-env.json': { value: 'A=1' }, 'users/mia/database.json': { value: 'mia-pw' } });
+  assert.deepEqual(f.contents[id], { 'users/mia/database.json': { value: 'mia-pw' } });
   const run = f.calls.find((c) => c.args[0] === 'run');
   assert.deepEqual(Object.keys(run.env).sort(), ['MONGO_ROOT_PASSWORD', 'PG_ROOT_PASSWORD', 'S3_ENDPOINT', 'WOODSHED_SERVICES'],
     'the services the session env lists, and nothing else of it');
@@ -180,6 +201,8 @@ test('an owner\'s label cannot be another\'s: a login spelled like a session id,
   assert.equal(ownerOf(['drop', 'mia']), 'user:mia');
   assert.equal(ownerOf(['clone', '0a1b2c3d']), 'session:0a1b2c3d');
   assert.equal(ownerOf(['drop-session', '0a1b2c3d']), 'session:0a1b2c3d');
+  assert.equal(ownerOf(['migrate', 'Mia']), 'user:mia');
+  assert.equal(ownerOf(['migrate-session', '0a1b2c3d']), 'session:0a1b2c3d');
   assert.notEqual(ownerOf(['reset', '0a1b2c3d']), ownerOf(['clone', '0a1b2c3d']));
   assert.notEqual(ownerOf(['reset', 'template']), ownerOf(['template']));
 });
@@ -196,7 +219,7 @@ test('a run reads the installation\'s project file for the image\'s repo, mounte
   assert.deepEqual(mounts, [`type=bind,source=${path.join(dir, 'acme/app.yaml')},target=${PROJECT_FILES_MOUNT}/acme/app.yaml,readonly`]);
   const flags = args.slice(args.indexOf('/opt/woodshed/session/dbAdmin.mjs') + 1, args.indexOf('--'));
   assert.equal(flags[flags.indexOf('--project-files-dir') + 1], PROJECT_FILES_MOUNT);
-  assert.equal(env.WOODSHED_CLOUD_PROJECT_FILES_DIR, undefined, 'the flag, never the environment');
+  assert.equal(env.WOODSHED_PROJECT_FILES_DIR, undefined, 'the flag, never the environment');
 
   const without = setup({ projectFilesDir: path.join(dir, 'missing') });
   await without.ready;

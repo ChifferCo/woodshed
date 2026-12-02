@@ -70,6 +70,18 @@ than a third branch inside `prepareReview`:
   than leaving nothing: `restoreState` treats one on disk as authoritative, so
   the page would show the previous ordering and preamble against the new code —
   wrong, and confident about it.
+- **A Re-review pulls first.** The session's branch also moves on origin (a push
+  from another session or a laptop), so the `POST` fast-forwards the checkout to
+  `origin/<branch>` before taking the diff (`pullWorktreeBranch`). Only ever a
+  fast-forward: a branch that moved both here and there, or a pull that would
+  overwrite an uncommitted file, is left alone and the page says why. Opening the
+  page never pulls.
+- **The page re-reviews on its own when the pull request moves.** It reads the pull request's head on GitHub on load,
+  on coming back to the tab and every minute while shown, and when that is not the commit the review read it presses
+  Re-review itself, once per head. A worktree review's is `POST /reviews/<session>?follow=1`: after the pull, a checkout
+  still at the commit the review read answers `unchanged` and takes nothing, so a GitHub behind the session never
+  spends an analysis on the same commit again. A target review's `/refresh` already answers `unchanged` for an unmoved
+  head.
 
 `server.mjs` imports eight things from here: `handleReviewRequest`,
 `reviewStartupSweep`, `parseReviewTarget`, `createReviewSession`,
@@ -83,6 +95,15 @@ review needs nothing new from it: `POST /reviews/<session>` arrives through
 `handleReviewRequest` like every other review route, and resolves the session's
 worktree through `ctx.worktreePathFor`, which server.mjs now supplies so the
 `<repo>/.claude/worktrees/bridge-<id>` layout rule stays stated in one place.
+
+### A Woodshed session's other pull requests
+
+A session that opens more than one pull request has a review of each (`session/reviewShed/host.mjs`): its checkout's,
+`claude-<8hex>`, the worktree kind, and one per other pull request, `claude-<8hex>-pr<n>`, which `isSessionName` takes
+too. `ensurePullRequestReview` makes that one a pull request review in a worktree of its own, **detached**
+(`createReviewSession`'s `detach`): no branch is made, taken or moved, because the pull request's branch may be checked
+out in the session or held there with commits of its own. A host's `ctx.worktreeBaseRef` names the base for the
+worktree kind, the base of the checkout's open pull request, so one stacked on another branch is diffed against it.
 
 ## Re-reviewing a target
 
@@ -104,8 +125,8 @@ re-analyse — and everything before them is about keeping three things in step.
   nowhere else, so each branch has a test that fails without it: delete the
   dirty-tree guard and two of `worktree.test.mjs`'s cases fail, the own-commits
   guard a third, the no-op case a fourth.
-- **Nothing is written until the diff is in hand.** The fetch and `gh pr diff`
-  come first, so a pull request that cannot be diffed leaves the review exactly
+- **Nothing is written until the diff is in hand.** The fetch and the diff
+  (computed locally from the fetched base and head, `pullRequestDiff`) come first, so a pull request that cannot be diffed leaves the review exactly
   as it was rather than half-refreshed.
 - **The diff is written before the record.** The record names the commit the
   analysis is about: a new diff under an old header is survivable, an old diff
@@ -122,21 +143,26 @@ re-analyse — and everything before them is about keeping three things in step.
 ## Shape
 
 ```
-index.mjs      the route table, the async orchestration, the startup sweep
-target.mjs     what the "PR or branch" field is allowed to become
-worktree.mjs   creating and destroying the session's worktree at a head,
-               and diffing a session's own worktree against the default branch
-page.mjs       the /review document (CSS + client script), one template literal
-askState.mjs   the ask panel's state model — also runs in the browser, see below
-diff.mjs       parseUnifiedDiff + intraLineDiff — hand-written, no deps
-highlight.mjs  tokenizeLine — also runs in the browser, see below
-analyze.mjs    schema, prompt, NDJSON reducer, reconciliation
-explain.mjs    prompt, validation, answer extraction
-chat.mjs       the conversation about the change as a whole: prompt, history bound
-jobs.mjs       `claude -p` child lifecycle, concurrency, orphan reaping
-store.mjs      on-disk layout under $REVIEWS_DIR, one directory per session
-github.mjs     the `gh` CLI
-exec.mjs       promise-wrapped spawn
+index.mjs              the route table, the async orchestration, the startup sweep
+target.mjs             what the "PR or branch" field is allowed to become
+worktree.mjs           creating and destroying the session's worktree at a head,
+                       and diffing a session's own worktree against the default branch
+page.mjs               the /review document (CSS + client script), one template literal
+askState.mjs           the ask panel's state model — also runs in the browser, see below
+diff.mjs               parseUnifiedDiff + intraLineDiff — hand-written, no deps
+highlight.mjs          tokenizeLine — also runs in the browser, see below
+codebaseMap.mjs        whole-codebase module & import scanner for GET /reviews/<session>/map
+codebaseMapLayout.mjs  2D spatial layout for the interactive codebase map — also runs in the browser
+analyze.mjs            schema, prompt, NDJSON reducer, reconciliation
+explain.mjs            prompt, validation, answer extraction
+chat.mjs               the conversation about the change as a whole: prompt, history bound
+aiReviews.mjs          the AI reviews on the pull request (Claude Code, Codex) read into verdicts and findings
+prChecks.mjs           the merge risk and QA checks on the pull request's head commit, for the AI reviews tab
+qa.mjs                 the Q&A tab: questions and answers generated from the reviewed code
+jobs.mjs               `claude -p` child lifecycle, concurrency, orphan reaping
+store.mjs              on-disk layout under $REVIEWS_DIR, one directory per session
+github.mjs             the `gh` CLI
+exec.mjs               promise-wrapped spawn
 ```
 
 ## Six rules
@@ -185,12 +211,18 @@ a template literal — which is precisely what rule 4 exists to keep rare.
 Every string on that page — PR titles, diff hunks, model output — comes from
 somewhere untrusted. The small markdown renderer exists because the model
 returns markdown into a `textContent`-only DOM. The one piece of HTML the page
-accepts is a pull request description's `bodyHTML`, fetched because its image
-links are the only ones signed to load without a GitHub login. It is never
-inserted: `renderGithubHtml` parses it into an inert `DOMParser` document and
+accepts is a pull request description's `bodyHTML`, which can carry image
+links GitHub signed to load without a GitHub login. `renderGithubHtml` parses
+it into an inert `DOMParser` document and
 rebuilds it with `createElement` from a tag and attribute allowlist, copying a
 URL only when it is `http(s)`. Widen that list rather than reaching for
 `innerHTML`.
+
+When a commit-pinned GitHub `blob/…?raw=true` image fails in the browser, the
+page retries through `GET /reviews/<session>/image`. The route reads raster
+images up to 10 MiB from the pull request's repository via `gh api`. In a My
+Woodshed session, each image request verifies a personal GitHub credential
+and uses that same credential for the contents read.
 
 ## Things that are the way they are on purpose
 
@@ -265,17 +297,24 @@ URL only when it is `http(s)`. Widen that list rather than reaching for
   run resuming from its close handler would write a fresh artifact over the
   discard.
 
-- **Six routes write to GitHub. `POST /merge` is the one that cannot be
+- **Seven routes write to GitHub. `POST /merge` is the one that cannot be
   undone, and `/submit` is the loudest of the rest.** `/submit` was once
   the only one, and several comments in this tree still said so after the
-  others arrived — worth remembering when adding a seventh. The full set:
+  others arrived. The full set:
   `/submit` (an approval, a change request or a comment, with every draft
   comment attached), `/comments` in its `now` mode (a line comment, public
   immediately) and in its draft mode (a pending comment, private until
   submitted), `DELETE /comments` (removes one or the whole draft), `/viewed`
   (this account's per-file tick, which nobody else sees), `PATCH /title`
-  (renames the pull request) and `POST /merge` (squash-merges it, or adds it to the merge queue when its base branch has one). Everything else here reads: `gh pr view`,
-  `gh pr diff`, and a `claude` run over a diff already on disk.
+  (renames the pull request), `POST /conversations` (resolves the displayed threads the signed-in person can resolve)
+  and `POST /merge` (squash-merges it, or adds it to the merge queue when its base branch has one).
+  Everything else here reads: `gh pr view`,
+  a `git diff` of the fetched base and head, and a `claude` run over a diff already on disk.
+
+- **A pull request's diff is computed here, not asked of GitHub.** `gh pr diff` names no commit, so a push between
+  reading the head and fetching the diff (even one pushed back again) could pair another commit's diff with the commit
+  the review checked out, which the analysis and the Q&A read. `pullRequestDiff` diffs the base fetched with the head
+  against that commit, three dots as GitHub shows it; a base that could not be fetched refuses the take.
 
   Submitting posts under whichever account `gh` is signed in as on the box,
   and that is visible to everyone on the pull request.
@@ -297,6 +336,11 @@ URL only when it is `http(s)`. Widen that list rather than reaching for
   not argv, because Linux caps one argument at 128 KiB and a long review would
   otherwise fail as a spawn error.
 
+- **Unresolved conversations** is available in the Review toolbar and in the merge sheet. It reads all pages of
+  GitHub review threads, including outdated ones, and shows the first comment with a link to the conversation.
+  **Resolve all** verifies the current personal GitHub credential and uses it for every page and mutation batch.
+  It acts on the displayed threads that credential can resolve, then refreshes the list and
+  any open merge checklist after the attempt.
 - **A merge is refused unless the pull request is still what this page
   showed.** Which write it is comes from GitHub, per pull request:
   `isMergeQueueEnabled` on a fresh read. A base branch with a merge queue
@@ -387,6 +431,33 @@ URL only when it is `http(s)`. Widen that list rather than reaching for
   job's id is its askId; it has its own breadcrumb kind so an orphaned chat
   cannot clear the analysis's.
 
+- **Q&A generates questions and answers from the reviewed code.** The shed starts it when the review opens, with
+  the analysis, and when a take or Re-review starts a new diff's analysis. The page and terminal join or keep that run
+  with `POST /reviews/<session>/qa?first=1`. Each round generates complete pairs in one call. Claude gets a bounded
+  saved diff excerpt and Read, Grep and Glob in a copy of the tree the diff was taken from (`snapshot`, the
+  scratch index's `write-tree` for a worktree review, held from gc by `refs/woodshed-qa/<session>/<tree>` (one ref per tree, pruned to the one the record names) until the review
+  is removed, or the head commit), whose blobs are written as git stores them
+  (`ls-tree` and one `cat-file --batch`) into a scratch folder for the run: not `git archive`, whose `export-ignore`
+  could drop a file the diff shows, nor `checkout-index`, whose line-ending and filter conversions could change one.
+  The folder is deleted after the run, and the next copy removes any a restart left (more than 3 hours old).
+  The first round writes up to six pairs. Later rounds write up to two follow-ups per answer, down to three
+  levels, and an empty round ends generation. `qa.json` holds a flat list whose `parent` ids make the tree,
+  written after every level so the page polls it growing. The page folds every question
+  and opens only what is clicked. It describes a diff, so `removeArtifact` drops it with the artifact (a re-review or
+  Discard), and a run the shed restarted under reads back as `interrupted`.
+
+  The reader asks too. `POST /reviews/<session>/qa/ask` (`{ parent, question, forDiff }`, `forDiff` required) takes a follow-up under any
+  answered item, or with `parent` null a question of their own at the top, down to `MAX_ASK_DEPTH` levels. The same
+  answerer answers it alone, on a fresh copy of the diff's tree, with the questions and answers above it in its prompt;
+  it does not generate any follow-ups. It runs as a `qa-ask` job, in the explain's slot rather than the Q&A's, since
+  someone is waiting on it. The item is written at once, `asking` and `mine`, and the answer lands on it; a failure
+  takes it out and leaves its question and reason in `askErrors` under its parent's id, and the page puts them back in
+  that box. One question waits in a box at a time, so a box's one `askErrors` entry never loses a question. Each write
+  re-reads `qa.json` and changes only its own item, found by its id and a random `attempt` token (Ask again writes a
+  tree whose ids can repeat), so asks never drop each other; they are refused while a run is writing the tree, and one
+  whose file is gone or replaced (Discard, Re-review, Ask again) writes nothing. An `asking` item no ask is answering
+  (the shed restarted) is handed back the same way on a read, and for good at the next ask.
+
 - **An ask panel is a conversation, and the page holds it.** Each question under a file, line or span is still one
   `claude -p` run, but the page sends the earlier turns of that panel in `history` and `buildExplainPrompt` replays the
   tail of them through `trimHistory`, as the chat does. The thread lives in `askState` per anchor, and only an answered
@@ -424,14 +495,32 @@ URL only when it is `http(s)`. Widen that list rather than reaching for
   `clamp()` after the fact, where overrunning is free. There is a regression
   test.
 
-- **`architecture` and `decisions` are required fields, and there are
+- **`decisions` and `architecture` are required fields, and there are
   deliberately no more.** Left optional, models simply omit them, exactly as
-  they omitted `role`. An empty decisions list is legal; a missing one is
-  not. A glossary, a problem statement, a what-to-check list and a tests list
-  were each added as sections and cut again — every one read well on its own
-  and together they made the page longer than the diff it introduces. If a
-  new section is proposed, that is the bar: it has to earn its place over
-  the four that are there.
+  they omitted `role`. An empty decisions list is legal; a missing one is not.
+  `diagram` is optional on purpose: the prompt asks for it only when the change
+  rewires how pieces connect, and `reconcileArtifact` drops one in which
+  nothing was added, removed or changed, so most reviews show no drawing. The decisions are what a reviewer has to agree
+  with before approving, each with the changed files that carry it, under the
+  overview; a path not in the diff is dropped by `reconcileArtifact`. They are
+  written as statements: questions for the reviewer were a section of their own
+  and were folded in, since each repeated a decision as a question. An analysis
+  written before that still has `questions`, and the page lists them after the
+  decisions. A glossary, a problem statement, a what-to-check list and
+  a tests list were each added as sections and cut again — every one read well
+  on its own and together they made the page longer than the diff it
+  introduces. If a new section is proposed, that is the bar: it has to earn its
+  place over the ones that are there.
+
+- **The diagram is one graph, drawn twice.** Each node and edge says whether the
+  change added, removed, changed or kept it; the page draws the before from
+  everything not added and the after from everything not removed, with one
+  layout of the whole graph (`diagram.mjs`, inlined into the page like
+  `askState.mjs`), so a piece sits in the same place on both sides.
+  `reconcileArtifact` makes the marks agree: an edge to an added node is added,
+  one from a removed node is removed, one between the two is dropped. The model
+  never writes SVG: the page draws boxes and curves from ids and labels, as
+  text.
 
 - **`reconcileArtifact` guarantees every file in the diff renders exactly
   once**, whatever the model returns. `page.mjs` guards it a second time.
@@ -494,6 +583,13 @@ history. Test the reducer, the extraction and the reconciliation against the
 recorded transcript instead, and verify the live path by driving the real thing
 in a browser.
 
+A stand-in is fine where nothing it says is under test. `jobs.test.mjs` and
+`qaRoutes.test.mjs` put a `claude` first on the PATH that sleeps, or that answers
+every id it is given with fixed text, because what they check is the lifecycle
+around the model: how many run at once, which rounds run in which order, what is
+saved when, and that a cancelled run writes nothing back. None of them asserts
+anything about a question or an answer being good, which only a real run shows.
+
 Two traps when running a test instance:
 `TMUX_TMPDIR` does not isolate anything when the session is itself inside tmux
 (`$TMUX` wins — use `env -u TMUX`), and UNIX socket paths cap at ~108
@@ -505,6 +601,34 @@ across its whole range at boot, so sharing a range kills the live service's
 terminals. But note that its worktrees still land in the **real** repo, because
 that is the thing under test.
 
+## AI reviews and their follow-ups
+
+The **AI reviews** tab (and `woodshed review`'s `6 AI reviews`) draws what Woodshed's review posted on the pull
+request: no new data, only GitHub's reviews read back. `aiReviews.mjs` takes a review as an AI review only when an App
+wrote it and its body opens `## <name> review — <CONCLUSION>`, so a person writing that heading is never read as one.
+Its `### Claude Code: …` / `### Codex: …` sections become the reviewers' parts, its inline comments (each thread whose
+first comment's `pullRequestReview` is the review) the findings, each given to the reviewer its `**Claude Code:**` or
+`**Codex:**` mark names, and comments GitHub refused, which the console folded into the body under `**Inline
+comments**`, findings too. These come in `GET /comments` as `aiReviews`, newest first, each saying whether it read the
+pull request's head (`current`).
+
+Over the reviews the tab shows the **merge risk** and **QA** the pull request carries (`prChecks.mjs`), as GitHub has
+them on its head commit: the newest check run named by the base branch's project file (`pullRequests.mergeRisk.check`
+and `pullRequests.qa.check`, read from `origin/<base>` so the pull request cannot rename them; `Merge risk` and `QA`
+when it names none). The merge risk is the check's tier and reason (its title, `High: …`); with no check on the head,
+the `merge risk: <tier>` label the review left, said to be an older commit's. A check the project file asks for and the
+commit lacks says it has not run; one it does not ask for and GitHub lacks is left out. They come in `GET /comments` as
+`checks: {mergeRisk, qa}`, from a GraphQL read of their own (`fetchPrChecks`, the two names only, no App field): a
+token GitHub refuses part of a check suite to then gets `checks: null` and the shed logs `review.checks_unread`, while
+the comments, the reviews and a verdict go on as before. Past 100 check suites a check not found is not called
+missing. Nothing here gates anything: the decision brief is still the console's.
+
+A follow-up is a chat turn with `about: {review, finding}`: ids only. The shed reads the point again from GitHub
+(`aiReviewPoint` in index.mjs), refuses one no longer there (409), and puts it in the prompt fenced like the rest,
+asking the agent to say first whether it holds. Both turns are kept in chat.json with `about: {id, label}`, which is how
+the tab finds the follow-ups under each point, and how the chat's replay says what each was about. It is the chat's one
+turn at a time, so a question asked in the panel and one asked on a finding wait for each other.
+
 ## A second host: Woodshed sessions
 
 `index.mjs` and `page.mjs` also run inside Woodshed sessions
@@ -514,3 +638,11 @@ session's own checkout without the launcher. The session image ships every
 file this module imports from an allow-list, and a session test fails when a new
 import is missing from it: when you add one, add it to
 `woodshed/session/Dockerfile` and `Dockerfile.dockerignore`.
+
+Woodshed sessions pass their launch-time agent, model and reasoning effort to
+Review tab jobs. Codex runs through the session's existing Codex sign-in or
+console proxy, with an ephemeral run outside the checkout. Analysis,
+explanations, chat and Q&A use the saved diff as code context. Codex
+receives a bounded excerpt of that diff with shell, MCP, image and web tools
+disabled. Claude keeps its review tool restrictions. When the session has no
+explicit model, Codex uses its CLI default and Claude uses the review default.

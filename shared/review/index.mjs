@@ -23,23 +23,24 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { parseUnifiedDiff } from './diff.mjs';
+import { run } from './exec.mjs';
 import {
-  originSlug, fetchPrMeta, fetchPrDiff, submitPrReview, fetchViewedFiles, setFileViewed, ghAccount,
-  setPrTitle, fetchReviewState, addPendingComment, deletePendingComment, discardPendingReview,
-  submitPendingReview, postLineComment, deletePostedComment, deleteIssueComment, hideComment,
+  originSlug, fetchPrMeta, submitPrReview, fetchViewedFiles, setFileViewed, ghAccount,
+  setPrTitle, fetchReviewState, fetchPrChecks, addPendingComment, deletePendingComment, discardPendingReview,
+  submitPendingReview, postLineComment, deletePostedComment, deleteIssueComment, hideComment, fetchUnresolvedThreads, resolveReviewThreads, personalGithubEnv,
 } from './github.mjs';
 import { parseTarget, prBranchFor, reviewBranchFor, describeTarget } from './target.mjs';
 import {
   createReviewWorktree, removeReviewWorktree, defaultBranch, branchDiff, commitSubject,
   legacyReviewRefs, deleteLegacyRef, worktreeDiff, worktreeState,
-  fetchTargetHead, dropStagingRef, moveReviewWorktree,
+  fetchTargetHead, dropStagingRef, moveReviewWorktree, pullWorktreeBranch, holdTree, pruneHeldTrees, releaseTree,
 } from './worktree.mjs';
 import { REVIEW_HTML } from './page.mjs';
 import {
   readDiff, writeDiff, readArtifact, writeArtifact,
   writeSessionReview, readSessionReview, hasSessionReview, listReviewSessions,
   removeReviewState, hasJobBreadcrumb, answerKey, isSessionName, legacyStatePaths,
-  removeArtifact, readChat, appendChat, discardReviewWork,
+  removeArtifact, readChat, appendChat, discardReviewWork, readQa, writeQa,
 } from './store.mjs';
 import {
   startJob, findJob, sweepOrphans, cancelJobsForSession, availableBytes, MIN_AVAILABLE_BYTES,
@@ -51,7 +52,15 @@ import {
   validateExplainRequest, explainArgv, buildExplainPrompt, extractAnswer,
 } from './explain.mjs';
 import { validateChatRequest, buildChatPrompt } from './chat.mjs';
+import { aboutFinding, findAiPoint } from './aiReviews.mjs';
+import { checkNamesOf, prChecksOf } from './prChecks.mjs';
+import {
+  MAX_DEPTH as QA_MAX_DEPTH, seniorArgv, buildGeneratedQaPrompt,
+  buildAnswersPrompt, extractStructured, generatedItems, applyAnswers,
+  snapshotTreeish, makeSnapshot, removeSnapshot, validateUserQuestion,
+} from './qa.mjs';
 import { enqueuePr, fetchMergeReadiness, mergeBlocker, mergePr } from './merge.mjs';
+import { buildCodebaseMap } from './codebaseMap.mjs';
 import { pullRequestsFor, schedulePrRefresh } from '../prStatus.mjs';
 
 // Set by install.sh's throwaway verify instance, which boots the server purely
@@ -81,6 +90,14 @@ const MAX_INFLIGHT_CHECKOUTS = 2;
 
 let inflightRequests = 0;
 let inflightCheckouts = 0;
+
+function startReviewJob(ctx, { files, ...spec }) {
+  const options = ctx.reviewAgent;
+  return startJob({
+    ...spec, ...options, log: ctx.log, readMeminfo: ctx.readMeminfo,
+    files: options?.agent === 'codex' ? (files ?? readDiff(spec.session)?.files) : undefined,
+  });
+}
 
 function delay(ms) {
   return new Promise(function wait(resolve) {
@@ -148,6 +165,41 @@ const EXPLAIN_JOB_TTL_MS = 2 * 60_000;
 /** session -> the chat turn in flight. One at a time: a turn replays the
  *  transcript, so two at once would each answer without the other. */
 const chatJobs = new Map();
+/** session -> {gen} of the Q&A run going for it. Deleted wherever reviewState
+ *  is, so a run unwinding after a discard or re-review writes nothing. */
+const qaRuns = new Map();
+let qaGen = 0;
+/** session -> Set of attempt tokens, one per question a reader typed into the
+ *  Q&A that is being answered. A token is random, not the item's id: Ask again
+ *  writes a new tree whose ids can repeat, and an old answer must not land on
+ *  a new question that happens to share its id. Cleared wherever qaRuns is, so an answer still on its way
+ *  after a discard or re-review writes nothing. */
+const qaAsks = new Map();
+/** session -> {key, promise} cached whole-codebase module map per diff take. */
+const mapCache = new Map();
+
+/**
+ * session -> the take of its review in progress. One at a time per session,
+ * from holding its tree to starting the new analysis: two overlapping takes
+ * could otherwise prune the tree the other is about to record, and a Q&A asked
+ * between a take's new record and its cancelling of old runs would be cancelled
+ * and erased with them. A Q&A asked while a take is in progress is refused.
+ */
+const takes = new Map();
+
+async function oneTakeAtATime(session, take) {
+  const before = takes.get(session) || Promise.resolve();
+  let done;
+  const mine = before.then(() => new Promise((resolve) => { done = resolve; }));
+  takes.set(session, mine);
+  await before;
+  try {
+    return await take();
+  } finally {
+    done();
+    if (takes.get(session) === mine) takes.delete(session);
+  }
+}
 
 // --- what server.mjs calls at launch ----------------------------------------
 
@@ -205,7 +257,7 @@ export function reviewOwnsBranch(session) {
  *
  * @returns {Promise<{ok: true, review: object} | {ok: false, status: number, error: string, stderr?: string}>}
  */
-export async function createReviewSession({ ctx, sessionName, sessionId, target, worktreePath }) {
+export async function createReviewSession({ ctx, sessionName, sessionId, target, worktreePath, detach = false }) {
   const { log, reqId } = ctx;
   if (DISABLED) return { ok: false, status: 503, error: 'the review feature is disabled in this instance' };
 
@@ -223,13 +275,13 @@ export async function createReviewSession({ ctx, sessionName, sessionId, target,
 
   inflightCheckouts += 1;
   try {
-    return await prepareReview({ ctx, sessionName, sessionId, target, worktreePath });
+    return await prepareReview({ ctx, sessionName, sessionId, target, worktreePath, detach });
   } finally {
     inflightCheckouts -= 1;
   }
 }
 
-async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath }) {
+async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath, detach = false }) {
   const { log, repoRoot, reqId } = ctx;
 
   const slug = await originSlug(repoRoot);
@@ -256,10 +308,14 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
   // The pull request's own branch when it can be, so the session pushes to the
   // pull request and the rail finds it like any other session's. A fork's pull
   // request, or a branch target, gets a private review/* branch instead.
-  const prBranch = prBranchFor(prMeta);
-  const branchName = prBranch || reviewBranchFor({ target, sessionId });
+  //
+  // `detach`: no branch at all, for a review beside a checkout that is someone's work (a Woodshed session's review of
+  // another of its pull requests): the pull request's branch may be checked out there, or held locally with commits of
+  // its own, and a review must neither take it nor move it.
+  const prBranch = detach ? null : prBranchFor(prMeta);
+  const branchName = detach ? null : prBranch || reviewBranchFor({ target, sessionId });
   const created = await createReviewWorktree({
-    repoRoot, sessionId, target, baseRef, worktreePath, branchName, onPrBranch: !!prBranch,
+    repoRoot, sessionId, target, baseRef, worktreePath, branchName, onPrBranch: !!prBranch, detach,
   });
   if (!created.ok) return created;
 
@@ -279,7 +335,7 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
   }
 
   const patch = target.kind === 'pr'
-    ? await fetchPrDiff({ pr: target.pr, slug })
+    ? await pullRequestDiff({ repoRoot, baseRef, headSha: created.headSha, baseFetched: created.baseFetched })
     : await branchDiff({ repoRoot, baseRef, headSha: created.headSha });
   if (!patch.ok) {
     await undo(patch.error);
@@ -292,8 +348,8 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
     : await branchMeta({ repoRoot, target, baseRef, headSha: created.headSha, diff });
 
   // GitHub's own file count and git's can disagree — rename detection is the
-  // usual reason, and `gh pr diff` and `gh pr view` do not always agree with
-  // each other either. Not worth failing a review over, absolutely worth
+  // usual reason, and the diff here is git's own (pullRequestDiff), not
+  // GitHub's. Not worth failing a review over, absolutely worth
   // knowing about when a file seems to be missing from one.
   if (typeof meta.changedFiles === 'number' && meta.changedFiles !== diff.files.length) {
     log('review.file_count_mismatch', {
@@ -321,7 +377,8 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
 
   try {
     writeSessionReview({ session: sessionName, review });
-    writeDiff({ session: sessionName, diff });
+    // Stamped with the take it belongs to: see handleDiff.
+    writeDiff({ session: sessionName, diff: { ...diff, createdAt: review.createdAt } });
   } catch (err) {
     await undo(`could not write review state: ${err?.message}`);
     return { ok: false, status: 500, error: `could not write review state: ${err?.message}` };
@@ -339,6 +396,13 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
     baseFetched: created.baseFetched,
   });
   return { ok: true, review };
+}
+
+/** The commit a checkout is on, or null when git cannot say. */
+async function checkoutHead(worktreePath) {
+  const got = await run('git', ['rev-parse', 'HEAD'], { cwd: worktreePath, timeoutMs: 30_000 });
+  const sha = got.status === 0 ? (got.stdout || '').trim() : '';
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
 /**
@@ -359,9 +423,17 @@ async function prepareReview({ ctx, sessionName, sessionId, target, worktreePath
  *     goes stale the moment the next edit lands. Calling this again replaces
  *     the diff and re-runs the analysis.
  *
- * @returns {Promise<{ok: true, review: object} | {ok: false, status: number, error: string, stderr?: string}>}
+ * `pull` is a Re-review's: first fast-forward the checkout to what origin has on its branch (pullWorktreeBranch), so
+ * commits pushed from elsewhere are read too. Opening the page never pulls.
+ *
+ * `follow` is the page's own Re-review, when it saw the pull request's head move on GitHub: after the pull, a checkout
+ * still at the commit the review read answers `unchanged` and takes nothing, so a GitHub that is behind the session (or
+ * a pull refused) never spends an analysis on the same commit again.
+ *
+ * @returns {Promise<{ok: true, review: object} | {ok: true, unchanged: true, headSha: string}
+ *   | {ok: false, status: number, error: string, stderr?: string}>}
  */
-async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
+async function createWorktreeReview({ ctx, sessionName, worktreePath, pull = false, follow = false }) {
   const { log, repoRoot, reqId } = ctx;
   if (DISABLED) return { ok: false, status: 503, error: 'the review feature is disabled in this instance' };
   if (!isSessionName(sessionName)) return { ok: false, status: 400, error: 'not a session name' };
@@ -379,11 +451,25 @@ async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
     };
   }
 
-  const baseRef = await defaultBranch(repoRoot);
-  // Unique per call, not per session. Two overlapping reviews of the same
-  // session are reachable — nothing serialises them, and a double-click is
-  // enough — and a shared scratch index means one `add -A` lands in the other's
-  // diff. That failure is silent and produces a plausible wrong answer, which
+  // The branch's pull request's own base when its host names one (a pull request stacked on another branch), so the
+  // review shows what that pull request changes rather than the branches under it too; else the default branch.
+  const baseRef = await worktreeBaseRef(ctx) || await defaultBranch(repoRoot);
+  const pulled = pull && fs.existsSync(worktreePath) ? await pullWorktreeBranch({ worktreePath }) : null;
+  if (pulled && (pulled.pulled || pulled.refused)) {
+    log('review.worktree_pulled', {
+      reqId, session: sessionName, branch: pulled.branch, commits: pulled.pulled,
+      from: pulled.from?.slice(0, 8), to: pulled.to?.slice(0, 8), refused: pulled.refused ?? null,
+    });
+  }
+  if (follow && existing?.headSha && fs.existsSync(worktreePath)) {
+    const head = await checkoutHead(worktreePath);
+    if (head === existing.headSha) return { ok: true, unchanged: true, headSha: head };
+  }
+  // Unique per call, not per session. Its callers now take a session's review
+  // one at a time (oneTakeAtATime), but this was written when two overlapping
+  // reviews of the same session were reachable — a double-click was enough —
+  // and a shared scratch index meant one `add -A` landed in the other's diff.
+  // Kept unique, so a caller outside the lock cannot bring that back. That failure is silent and produces a plausible wrong answer, which
   // is the worst kind to leave in.
   const indexFile = path.join(
     os.tmpdir(),
@@ -401,6 +487,13 @@ async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
     };
   }
 
+  // Held before the record names it: see holdTree for why that order.
+  if (patch.treeSha) {
+    const held = await holdTree({ worktreePath, sessionName, treeSha: patch.treeSha });
+    // Not fatal: the tree is there now, and only gc's grace period later can take it.
+    if (!held.ok) log('review.snapshot_not_held', { reqId, session: sessionName, error: held.error });
+  }
+
   const state = await worktreeState({ worktreePath, baseSha: patch.baseSha });
   const meta = worktreeMeta({ baseRef, state, diff, headSha: patch.headSha });
 
@@ -412,18 +505,27 @@ async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
     baseRef,
     headSha: patch.headSha,
     baseSha: patch.baseSha,
+    // The tree this diff was taken from, uncommitted files included: what the
+    // Q&A answers from, so its answers match the diff on screen.
+    snapshot: patch.treeSha,
+    snapshotError: patch.treeError ?? null,
     // Nothing here to take away. removeReviewSession keys off this.
     reviewBranch: null,
     ownsWorktree: false,
     worktree: worktreePath,
     meta,
     dirtyFiles: state.dirtyFiles,
+    // What the Re-review that took it pulled from origin first, or why it did not: the page says so beside the button.
+    pull: pulled && (pulled.pulled || pulled.refused)
+      ? { commits: pulled.pulled, branch: pulled.branch, refused: pulled.refused ?? null }
+      : null,
     createdAt: new Date().toISOString(),
   };
 
   try {
     writeSessionReview({ session: sessionName, review });
-    writeDiff({ session: sessionName, diff });
+    // Stamped with the take it belongs to: see handleDiff.
+    writeDiff({ session: sessionName, diff: { ...diff, createdAt: review.createdAt } });
   } catch (err) {
     // No undo in the prepareReview sense: this created no worktree and no
     // branch, so there is nothing to hand back. Clearing the state keeps
@@ -437,9 +539,19 @@ async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
     // old record while the new diff may or may not be on disk beside it, which
     // is the pairing this whole path exists to keep straight.
     removeReviewState(sessionName);
+    // And the trees held for it: with no record left, nothing would ever let them
+    // go, and they keep the working tree's files, uncommitted ones included.
+    const released = await releaseTree({ worktreePath, sessionName });
+    if (!released.ok) log('review.snapshot_refs_not_released', { reqId, session: sessionName, error: released.error });
     return { ok: false, status: 500, error: `could not write review state: ${err?.message}` };
   }
 
+  if (patch.treeError) log('review.snapshot_not_recorded', { reqId, session: sessionName, error: patch.treeError });
+  // The trees held for earlier takes go now, all but the one the record names
+  // at this moment: read again rather than taken from this call, since another
+  // Re-review may have written it since (see holdTree).
+  const pruned = await pruneHeldTrees({ worktreePath, sessionName, keep: readSessionReview(sessionName)?.snapshot ?? null });
+  if (!pruned.ok) log('review.snapshot_refs_not_pruned', { reqId, session: sessionName, error: pruned.error });
   log('review.worktree_prepared', {
     reqId,
     session: sessionName,
@@ -468,8 +580,65 @@ async function createWorktreeReview({ ctx, sessionName, worktreePath }) {
  */
 export async function ensureWorktreeReview({ ctx, sessionName }) {
   if (readSessionReview(sessionName)) return { ok: true, created: false };
-  const made = await createWorktreeReview({ ctx, sessionName, worktreePath: ctx.worktreePathFor(sessionName) });
-  return made.ok ? { ok: true, created: true } : { ok: false, status: made.status, error: made.error };
+  return oneTakeAtATime(sessionName, async () => {
+    // Asked again inside: another opening of the page may have made it meanwhile.
+    if (readSessionReview(sessionName)) return { ok: true, created: false };
+    const made = await createWorktreeReview({ ctx, sessionName, worktreePath: ctx.worktreePathFor(sessionName) });
+    return made.ok ? { ok: true, created: true } : { ok: false, status: made.status, error: made.error };
+  });
+}
+
+/**
+ * The base a host names for a worktree review (`ctx.worktreeBaseRef`), when it is a branch name a refspec can carry.
+ * @returns {Promise<string|null>}
+ */
+export async function worktreeBaseRef(ctx) {
+  if (typeof ctx.worktreeBaseRef !== 'function') return null;
+  let base = null;
+  try {
+    base = await ctx.worktreeBaseRef();
+  } catch (err) {
+    ctx.log?.('review.base_not_read', { reqId: ctx.reqId, error: err?.message });
+    return null;
+  }
+  // A branch name, as git checks one (`check-ref-format --branch`): a base named `123`, or `équipe/x`, is a branch.
+  // It becomes a refspec, so never one that starts with `-`, `@` or names a ref by `@{…}`.
+  if (typeof base !== 'string' || !base || base.length > 255 || /^[-@]|@\{|[\u0000-\u001f\u007f]/.test(base)) return null;
+  const checked = await run('git', ['check-ref-format', '--branch', base], { timeoutMs: 10_000 });
+  return checked.status === 0 && (checked.stdout || '').trim() === base ? base : null;
+}
+
+/**
+ * Take a review of one pull request if `sessionName` has none, in a detached worktree of its own at
+ * `ctx.worktreePathFor(sessionName)`, without starting the analysis: a Woodshed session's review of another pull
+ * request it opened (session/reviewShed/host.mjs). Nothing of the checkout it sits beside is touched, its branches
+ * included. A review already there is kept, whatever it is of: its Re-review (`/refresh`) moves it on.
+ *
+ * @returns {Promise<{ok: true, created: boolean} | {ok: false, status: number, error: string}>}
+ */
+export async function ensurePullRequestReview({ ctx, sessionName, pr }) {
+  if (readSessionReview(sessionName)) return { ok: true, created: false };
+  const target = parseTarget(pr);
+  if (!target.ok || target.kind !== 'pr') return { ok: false, status: 400, error: 'not a pull request number' };
+  return oneTakeAtATime(sessionName, async () => {
+    if (readSessionReview(sessionName)) return { ok: true, created: false };
+    const made = await createReviewSession({
+      ctx, sessionName, sessionId: sessionName.slice('claude-'.length), target,
+      worktreePath: ctx.worktreePathFor(sessionName), detach: true,
+    });
+    return made.ok ? { ok: true, created: true } : { ok: false, status: made.status, error: made.error };
+  });
+}
+
+/**
+ * The branch a session's own worktree review was taken on, for a host deciding whether that review is of the branch
+ * checked out now: `exists` false when there is none yet.
+ * @returns {{exists: boolean, branch: string|null}}
+ */
+export function worktreeReviewBranch({ sessionName }) {
+  const review = readSessionReview(sessionName);
+  if (!review || review.kind !== 'worktree') return { exists: Boolean(review), branch: null };
+  return { exists: true, branch: review.branch || review.meta?.headRefName || null };
 }
 
 /**
@@ -573,7 +742,7 @@ async function refreshTargetReview({ ctx, sessionName }) {
     }
 
     const patch = target.kind === 'pr'
-      ? await fetchPrDiff({ pr: target.pr, slug })
+      ? await pullRequestDiff({ repoRoot, baseRef, headSha: head.headSha, baseFetched: head.baseFetched })
       : await branchDiff({ repoRoot, baseRef, headSha: head.headSha });
     if (!patch.ok) return { ok: false, status: patch.status, error: patch.error };
 
@@ -616,7 +785,9 @@ async function refreshTargetReview({ ctx, sessionName }) {
     try {
       // The diff before the record, because the record is what says which
       // commit the analysis is about. See the header.
-      writeDiff({ session: sessionName, diff });
+      // Stamped with the take it belongs to, so a record that then fails to save
+      // cannot pair the old take's createdAt with this diff: see handleDiff.
+      writeDiff({ session: sessionName, diff: { ...diff, createdAt: next.createdAt } });
       writeSessionReview({ session: sessionName, review: next });
     } catch (err) {
       // Deliberately NOT removeReviewState: this record is the only thing that
@@ -653,14 +824,34 @@ async function refreshTargetReview({ ctx, sessionName }) {
 }
 
 /**
- * Kick the analysis off in the background. Fire and forget: /run answers as
- * soon as tmux is up, and the page reports progress from there.
+ * Start the analysis only when this review has none: never run, not running, not failed or cut off. Opening the page
+ * then runs it once, while a reload, a finished analysis or one that failed (whose Retry is the person's to press)
+ * is left as it is.
+ *
+ * @returns {boolean}  whether it started one
  */
-export function startReviewAnalysis({ ctx, sessionName }) {
-  if (DISABLED) return;
+export function startReviewAnalysisIfNone({ ctx, sessionName }) {
+  if (DISABLED) return false;
   const review = readSessionReview(sessionName);
-  if (!review) return;
+  if (!review) return false;
+  const state = reviewState.get(sessionName) || restoreState(sessionName);
+  if (state.status !== 'unknown') return false;
   beginAnalysis({ ctx, session: sessionName, review });
+  return true;
+}
+
+/**
+ * Start the Q&A when the review is opened, alongside the analysis, so it is written before the reader opens its tab.
+ * Only when this diff has none: one going is joined, and one finished, failed or cut off is kept (its Ask again is the
+ * person's to press). A take in progress starts the new diff's itself.
+ *
+ * @returns {boolean}  whether it started one
+ */
+export function startReviewQaIfNone({ ctx, sessionName }) {
+  if (DISABLED || takes.has(sessionName)) return false;
+  const review = readSessionReview(sessionName);
+  if (!review) return false;
+  return Boolean(startQa({ ctx, session: sessionName, review, first: true }).started);
 }
 
 /**
@@ -671,8 +862,14 @@ export function startReviewAnalysis({ ctx, sessionName }) {
  * the BRANCH has to go with it and only this module knows the branch's name.
  * server.mjs still removes the worktree itself for a non-review session.
  */
-export async function removeReviewSession({ ctx, sessionName }) {
-  if (!isSessionName(sessionName)) return { removed: false };
+export function removeReviewSession({ ctx, sessionName }) {
+  if (!isSessionName(sessionName)) return Promise.resolve({ removed: false });
+  // Under the same lock as a take, so a Re-review in progress cannot hold a tree
+  // or write a record after the removal let them go.
+  return oneTakeAtATime(sessionName, () => removeReviewSessionNow({ ctx, sessionName }));
+}
+
+async function removeReviewSessionNow({ ctx, sessionName }) {
   const review = readSessionReview(sessionName);
   if (!review) return { removed: false };
 
@@ -681,6 +878,14 @@ export async function removeReviewSession({ ctx, sessionName }) {
   // during the await below and runAnalysis resumes, guarded by these maps.
   reviewState.delete(sessionName);
   progressBySession.delete(sessionName);
+  qaRuns.delete(sessionName);
+  qaAsks.delete(sessionName);
+  mapCache.delete(sessionName);
+  // The ref holding the Q&A's tree goes with the review, whoever owns the worktree.
+  if (review.kind === 'worktree') {
+    const released = await releaseTree({ worktreePath: review.worktree, sessionName });
+    if (!released.ok) ctx.log('review.snapshot_refs_not_released', { session: sessionName, error: released.error });
+  }
 
   // A review of a session's OWN worktree owns nothing. The worktree and the
   // branch are the user's work, and the review is a read of them — taking
@@ -737,6 +942,25 @@ export async function removeReviewSession({ ctx, sessionName }) {
 // --- HTTP -------------------------------------------------------------------
 
 /**
+ * A pull request's diff, of exactly `headSha`: the commit the review checked
+ * out, and so the one the analysis and the Q&A read. Computed here, from the
+ * pull request's base as fetched with its head and that commit (three dots,
+ * against their merge base, as GitHub shows it), rather than asked of `gh pr
+ * diff`, which names no commit: a push between reading the head and fetching
+ * the diff, even one pushed back again, could pair another commit's diff with
+ * this one. A base that could not be fetched refuses the take rather than
+ * diffing against an old one.
+ *
+ * @returns {Promise<{ok: true, patch: string} | {ok: false, status: number, error: string}>}
+ */
+export async function pullRequestDiff({ repoRoot, baseRef, headSha, baseFetched, diff = branchDiff }) {
+  if (!baseFetched) {
+    return { ok: false, status: 502, error: `could not fetch ${baseRef} from origin to diff the pull request against: take it again` };
+  }
+  return diff({ repoRoot, baseRef, headSha });
+}
+
+/**
  * Handle anything under /review or /reviews. Returns false when the URL is not
  * ours, so server.mjs can fall through to its own routes.
  *
@@ -773,7 +997,7 @@ export async function handleReviewRequest(req, res, ctx) {
 
   // The askId tail is bounded: unbounded, a long segment produced
   // ENAMETOOLONG rather than a miss and echoed an absolute path back in a 500.
-  const match = /^\/reviews\/(claude-[0-9a-f]{8})(\/[a-z]+)?(\/[A-Za-z0-9-]{1,64})?$/.exec(pathname);
+  const match = /^\/reviews\/(claude-[0-9a-f]{8}(?:-pr[1-9][0-9]{0,8})?)(\/[a-z]+)?(\/[A-Za-z0-9-]{1,64})?$/.exec(pathname);
   if (!match) {
     json(res, 404, { ok: false, error: 'not found' });
     return true;
@@ -782,6 +1006,29 @@ export async function handleReviewRequest(req, res, ctx) {
   const session = match[1];
   const section = match[2] || '';
   const tail = match[3] ? match[3].slice(1) : '';
+
+  if (req.method === 'GET' && section === '/image' && !tail) {
+    if (!ctx.readPrImage) {
+      json(res, 403, { ok: false, error: 'review images require a verified GitHub credential' });
+      return true;
+    }
+    const got = await prContextFor(ctx, session);
+    const src = url.searchParams.get('src');
+    const image = got.ok && src?.length <= 2048 ? await ctx.readPrImage({ slug: got.slug, src, log: ctx.log }) : null;
+    if (!image) {
+      json(res, 404, { ok: false, error: 'review image unavailable' });
+    } else {
+      ctx.log('review.image_loaded', { pr: got.live.number, type: image.type, bytes: image.bytes.length });
+      res.writeHead(200, {
+        'content-type': image.type,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'cross-origin-resource-policy': 'same-origin',
+      });
+      res.end(image.bytes);
+    }
+    return true;
+  }
 
   if (req.method === 'GET' && !section) {
     json(res, 200, statusPayload(session));
@@ -792,7 +1039,9 @@ export async function handleReviewRequest(req, res, ctx) {
   // it spends money, and the second press means "do it again with what I have
   // now", which is a request to act rather than to set a value.
   if (req.method === 'POST' && !section) {
-    await gated(res, ctx, 'worktree-review', () => handleWorktreeReview(res, ctx, session));
+    // ?follow=1 is the page keeping up with the pull request on its own: take it again only when the commit moved.
+    const follow = url.searchParams.get('follow') === '1';
+    await gated(res, ctx, 'worktree-review', () => handleWorktreeReview(res, ctx, session, { follow }));
     return true;
   }
   // Take this pull request or branch again at whatever origin has now. A
@@ -806,6 +1055,10 @@ export async function handleReviewRequest(req, res, ctx) {
   }
   if (req.method === 'GET' && section === '/diff') {
     handleDiff(res, ctx, session);
+    return true;
+  }
+  if (req.method === 'GET' && section === '/map') {
+    await handleMap(res, ctx, session);
     return true;
   }
   if (req.method === 'POST' && section === '/analyze') {
@@ -851,6 +1104,11 @@ export async function handleReviewRequest(req, res, ctx) {
     await handleCommentDelete(body.payload, res, ctx, session);
     return true;
   }
+  if (section === '/conversations' && !tail && ['GET', 'POST'].includes(req.method)) {
+    const body = req.method === 'POST' ? await readJsonBody(req, res, ctx) : { ok: true };
+    if (body.ok) await handleConversations(body.payload, res, ctx, session);
+    return true;
+  }
   // Rename the pull request. PATCH rather than POST: it sets a value, and
   // pressing it twice with the same text is the same pull request.
   if (req.method === 'PATCH' && section === '/title') {
@@ -891,6 +1149,22 @@ export async function handleReviewRequest(req, res, ctx) {
   // is still on it afterwards, with the diff and an offer to read it again.
   if (req.method === 'POST' && section === '/discard') {
     handleDiscardReview(res, ctx, session);
+    return true;
+  }
+  if (req.method === 'GET' && section === '/qa') {
+    handleQaRead(res, ctx, session);
+    return true;
+  }
+  // A question the reader typed: a follow-up under one answer, or one of their
+  // own at the top. Matched before the bare POST, which would take it as Ask again.
+  if (req.method === 'POST' && section === '/qa' && tail === 'ask') {
+    const body = await readJsonBody(req, res, ctx);
+    if (!body.ok) return true;
+    await gated(res, ctx, 'qa-ask', () => handleQaAsk(body.payload, res, ctx, session));
+    return true;
+  }
+  if (req.method === 'POST' && section === '/qa' && !tail) {
+    await gated(res, ctx, 'qa', () => handleQaStart(res, ctx, session, url.searchParams.get('forDiff'), url.searchParams.get('first') === '1'));
     return true;
   }
   if (req.method === 'GET' && section === '/chat') {
@@ -1050,6 +1324,9 @@ function handleDiscardReview(res, ctx, session) {
   const killed = cancelJobsForSession(session);
   reviewState.delete(session);
   progressBySession.delete(session);
+  qaRuns.delete(session);
+  qaAsks.delete(session);
+  mapCache.delete(session);
   discardReviewWork(session);
   log('review.discarded', { reqId, session, jobsKilled: killed, kind: review?.kind });
   json(res, 200, { ok: true });
@@ -1093,6 +1370,34 @@ async function handleRetitle(payload, res, ctx, session) {
   json(res, 200, { ok: true, title: done.title });
 }
 
+async function handleConversations(payload, res, ctx, session) {
+  const writing = payload !== undefined;
+  if (writing && (!Array.isArray(payload?.ids) || !payload.ids.length || payload.ids.some((id) => typeof id !== 'string'))) {
+    return ctx.json(res, 400, { ok: false, error: 'choose conversations to resolve' });
+  }
+  // The installed gh wrapper can fall back to the App after disconnect. Pin a
+  // freshly verified personal credential for every page and mutation batch.
+  const env = writing ? await personalGithubEnv() : undefined;
+  if (writing && !env) {
+    return ctx.json(res, 403, { ok: false, error: 'resolving conversations requires a connected personal GitHub account' });
+  }
+  const got = await prContextFor(ctx, session);
+  if (!got.ok) return ctx.json(res, got.status, { ok: false, error: got.error });
+  const read = await fetchUnresolvedThreads({ pr: got.live.number, slug: got.slug }, env);
+  if (!read.ok) return ctx.json(res, read.status, { ok: false, error: read.error });
+  if (!writing) return ctx.json(res, 200, read);
+
+  // Only resolve conversations that were displayed and are still unresolved
+  // on this pull request. Comments added since the sheet opened stay open.
+  const requested = new Set(payload.ids);
+  const ids = read.threads.filter((thread) => thread.canResolve && requested.has(thread.id)).map((thread) => thread.id);
+  const result = await resolveReviewThreads(ids, env);
+  ctx.log(result.ok ? 'review.conversations_resolved' : 'review.conversation_resolution_failed', {
+    reqId: ctx.reqId, session, pr: got.live.number, requested: ids.length, ...(result.ok ? {} : { reason: result.reason }),
+  });
+  return ctx.json(res, result.ok ? 200 : result.status, result);
+}
+
 async function handleCommentsRead(res, ctx, session) {
   const got = await prContextFor(ctx, session);
   // No pull request means no draft, which is an empty answer rather than an
@@ -1113,8 +1418,38 @@ async function handleCommentsRead(res, ctx, session) {
     threads: draft.threads,
     outdated: draft.outdated,
     said: draft.said,
+    aiReviews: draft.aiReviews,
+    checks: await prChecksFor(ctx, got, draft),
     truncated: draft.truncated,
   });
+}
+
+/**
+ * The merge risk and QA for the AI reviews tab, read apart from the comments: null when GitHub refused the read, which
+ * leaves the tab its reviews and the page its comments and verdicts.
+ */
+async function prChecksFor(ctx, got, draft) {
+  const names = await baseCheckNames(ctx.repoRoot, draft.baseRef);
+  const read = await fetchPrChecks({ pr: got.live.number, slug: got.slug, names });
+  if (!read.ok) {
+    ctx.log('review.checks_unread', { reqId: ctx.reqId, pr: got.live.number, error: read.error });
+    return null;
+  }
+  return prChecksOf({ runs: read.runs, labels: draft.labels, headSha: draft.headSha, names, partial: read.partial });
+}
+
+/**
+ * The merge risk and QA check names the base branch's project file gives, as the console reads them from the default
+ * branch: the checkout's copy could be the pull request's own edit. The base as last fetched; none read gives the
+ * defaults (prChecks.mjs).
+ */
+async function baseCheckNames(repoRoot, baseRef) {
+  if (!baseRef || !/^[\w./-]+$/.test(baseRef) || baseRef.startsWith('-')) return checkNamesOf(null);
+  for (const ref of [`origin/${baseRef}`, baseRef]) {
+    const got = await run('git', ['-C', repoRoot, 'show', `${ref}:.woodshed/project.yaml`], { timeoutMs: 10_000 });
+    if (got.status === 0) return checkNamesOf(got.stdout);
+  }
+  return checkNamesOf(null);
 }
 
 async function handleCommentAdd(payload, res, ctx, session) {
@@ -1284,17 +1619,25 @@ async function handleViewedWrite(payload, res, ctx, session) {
   json(res, 200, { ok: true, path: filePath, viewed: !!payload.viewed });
 }
 
-async function handleWorktreeReview(res, ctx, session) {
+function handleWorktreeReview(res, ctx, session, { follow = false } = {}) {
+  return oneTakeAtATime(session, () => takeWorktreeReview(res, ctx, session, { follow }));
+}
+
+async function takeWorktreeReview(res, ctx, session, { follow = false } = {}) {
   const { json, log, reqId } = ctx;
   // No existence check here: worktreePathFor only computes a path, and whether
   // anything is at it is worktreeDiff's first question — which answers with a
   // 409 and a sentence rather than a bare 404.
   const worktreePath = ctx.worktreePathFor(session);
 
-  const made = await createWorktreeReview({ ctx, sessionName: session, worktreePath });
+  const made = await createWorktreeReview({ ctx, sessionName: session, worktreePath, pull: true, follow });
   if (!made.ok) {
     log('review.worktree_failed', { reqId, session, status: made.status, error: made.error });
     return json(res, made.status, { ok: false, error: made.error, stderr: made.stderr });
+  }
+  if (made.unchanged) {
+    log('review.worktree_unchanged', { reqId, session, headSha: made.headSha.slice(0, 8) });
+    return json(res, 200, { ok: true, unchanged: true, headSha: made.headSha });
   }
 
   // Everything below is the re-review case, and the order is the point.
@@ -1324,7 +1667,12 @@ async function handleWorktreeReview(res, ctx, session) {
   // silently keeps the stale one and the user is told it worked.
   reviewState.delete(session);
   progressBySession.delete(session);
+  qaRuns.delete(session);
+  qaAsks.delete(session);
+  mapCache.delete(session);
   beginAnalysis({ ctx, session, review: made.review });
+  // The Q&A alongside it, for this diff: what the reader opens the tab to find should be written by then.
+  startQaAfterTake({ ctx, session, review: made.review });
 
   log('review.worktree_started', { reqId, session, cancelled, files: made.review.meta.changedFiles });
   return json(res, 200, {
@@ -1347,7 +1695,11 @@ async function handleWorktreeReview(res, ctx, session) {
  * touches none of it — there is nothing to replace, so nothing is cancelled and
  * no run is paid for.
  */
-async function handleRefreshReview(res, ctx, session) {
+function handleRefreshReview(res, ctx, session) {
+  return oneTakeAtATime(session, () => takeRefreshReview(res, ctx, session));
+}
+
+async function takeRefreshReview(res, ctx, session) {
   const { json, log, reqId } = ctx;
 
   const done = await refreshTargetReview({ ctx, sessionName: session });
@@ -1368,7 +1720,11 @@ async function handleRefreshReview(res, ctx, session) {
   }
   reviewState.delete(session);
   progressBySession.delete(session);
+  qaRuns.delete(session);
+  qaAsks.delete(session);
+  mapCache.delete(session);
   beginAnalysis({ ctx, session, review: done.review });
+  startQaAfterTake({ ctx, session, review: done.review });
 
   log('review.refresh_started', {
     reqId, session, cancelled, headSha: done.headSha?.slice(0, 8), files: done.review?.meta?.changedFiles,
@@ -1492,6 +1848,7 @@ function statusPayload(session) {
     branch: review.branch,
     baseRef: review.baseRef,
     headSha: review.headSha,
+    pull: review.pull ?? null,
     reviewBranch: review.reviewBranch,
     meta: onTheWire(review.meta),
     // When the diff was taken — at launch, or at the last Re-review. Every kind
@@ -1536,7 +1893,39 @@ function restoreState(session) {
 function handleDiff(res, ctx, session) {
   const diff = readDiff(session);
   if (!diff) return ctx.json(res, 404, { ok: false, error: 'no diff stored for this session' });
-  return ctx.json(res, 200, { ok: true, session, ...diff });
+  // Which take the diff belongs to: its own stamp, written with it, so neither a
+  // status read just before nor a record that failed to save after a refresh
+  // can pair it with another take's (and so with another take's Q&A). A diff
+  // from before the stamp falls back on the record.
+  return ctx.json(res, 200, {
+    ok: true, session, ...diff, createdAt: diff.createdAt ?? readSessionReview(session)?.createdAt ?? null,
+  });
+}
+
+async function handleMap(res, ctx, session) {
+  const review = readSessionReview(session);
+  if (!review) return ctx.json(res, 404, { ok: false, error: 'no review for this session' });
+  const diff = readDiff(session);
+  const key = `${review.createdAt || ''}:${review.headSha || ''}`;
+  let cached = mapCache.get(session);
+  if (!cached || cached.key !== key) {
+    const promise = buildCodebaseMap({
+      rootDir: review.worktree,
+      diffFiles: diff?.files || [],
+    });
+    cached = { key, promise };
+    mapCache.set(session, cached);
+    promise.catch(() => {
+      if (mapCache.get(session) === cached) mapCache.delete(session);
+    });
+  }
+  try {
+    const map = await cached.promise;
+    return ctx.json(res, 200, { ok: true, session, ...map });
+  } catch (err) {
+    ctx.log('review.map_failed', { reqId: ctx.reqId, session, error: err?.message });
+    return ctx.json(res, 500, { ok: false, error: 'could not build codebase map' });
+  }
 }
 
 async function handleAnalyze(res, ctx, session) {
@@ -1573,7 +1962,7 @@ function beginAnalysis({ ctx, session, review }) {
   const diff = readDiff(session);
   if (!diff || !diff.files?.length) {
     // Nothing to order or explain. Not a failure — just nothing to do.
-    const empty = { overview: '', architecture: '', decisions: [], groups: [] };
+    const empty = { overview: '', decisions: [], architecture: '', diagram: { nodes: [], edges: [] }, groups: [] };
     writeArtifact({ session, artifact: empty });
     reviewState.set(session, { status: 'ready', review: empty, error: null, gen });
     return { status: 'ready' };
@@ -1613,7 +2002,7 @@ async function runAnalysis({ ctx, session, review, diff, gen }) {
         return;
       }
       const reason = attempt === 0 ? null : reviewState.get(session)?.retryReason || 'no structured output';
-      const prompt = buildAnalysisPrompt({ meta: review.meta, files: diff.files, retryReason: reason });
+      const prompt = buildAnalysisPrompt({ meta: review.meta, files: diff.files, retryReason: reason, diffOnly: ctx.reviewAgent?.agent === 'codex' });
 
       const started = await startWithBackoff({ ctx, session, review, prompt, gen });
       if (!started) return;
@@ -1705,6 +2094,7 @@ async function runAnalysis({ ctx, session, review, diff, gen }) {
         groups: artifact.groups?.length,
         architecture: artifact.architecture?.length,
         decisions: artifact.decisions?.length,
+        diagramNodes: artifact.diagram?.nodes?.length,
         toolCalls: job.toolCalls,
         // Kept even though the page may not show it: this is the line you read
         // when a run cost more than it should have.
@@ -1734,14 +2124,12 @@ async function startWithBackoff({ ctx, session, review, prompt, gen }) {
   const { log } = ctx;
   for (let tries = 0; tries < START_RETRIES; tries += 1) {
     if (!claimIsLive(session, gen)) return null;
-    const started = startJob({
+    const started = startReviewJob(ctx, {
       kind: 'analysis',
       session,
       argv: analysisArgv({ prompt }),
       cwd: review.worktree,
-      log,
       onLine: onAnalysisLine,
-      readMeminfo: ctx.readMeminfo,
     });
     if (started.ok) return started;
     if (started.status !== 503 && started.status !== 429) return started;
@@ -1797,16 +2185,14 @@ async function handleExplain(payload, res, ctx, session) {
   }
 
   const prompt = buildExplainPrompt({
-    meta: review.meta, file: valid.file, filePath: valid.filePath,
+    meta: review.meta, file: valid.file, filePath: valid.filePath, diffOnly: ctx.reviewAgent?.agent === 'codex',
     line: valid.line, endLine: valid.endLine, side: valid.side, question: valid.question, history: valid.history,
   });
-  const started = startJob({
+  const started = startReviewJob(ctx, {
     kind: 'explain',
     session,
     argv: explainArgv({ prompt }),
     cwd: review.worktree,
-    log,
-    readMeminfo: ctx.readMeminfo,
   });
   if (!started.ok) return json(res, started.status, { ok: false, error: started.error });
 
@@ -1901,6 +2287,23 @@ function handleChatRead(res, ctx, session) {
   return json(res, 200, { ok: true, messages: readChat(session), running: chatInFlight(session) });
 }
 
+/**
+ * The AI review point a follow-up is about, read live from the pull request:
+ * the review by `about.review`, and its finding by `about.finding` (none: the
+ * review as a whole).
+ *
+ * @returns {Promise<{ok: true, about: {id: string, label: string, text: string}} | {ok: false, status: number, error: string}>}
+ */
+async function aiReviewPoint(ctx, session, about) {
+  const got = await prContextFor(ctx, session);
+  if (!got.ok) return { ok: false, status: got.status, error: got.status === 409 ? 'this review has no pull request with AI reviews on it' : got.error };
+  const draft = await fetchReviewState({ pr: got.live.number, slug: got.slug });
+  if (!draft.ok) return { ok: false, status: draft.status, error: draft.error };
+  const found = findAiPoint(draft.aiReviews, about, { truncated: draft.truncated });
+  if (!found.ok) return { ok: false, status: 409, error: found.error };
+  return { ok: true, about: aboutFinding(found.review, found.finding) };
+}
+
 async function handleChat(payload, res, ctx, session) {
   const { json, log, reqId } = ctx;
   const review = readSessionReview(session);
@@ -1914,20 +2317,42 @@ async function handleChat(payload, res, ctx, session) {
   const inFlight = chatInFlight(session);
   if (inFlight) return json(res, 409, { ok: false, error: 'still answering the previous message' });
 
+  // A follow-up on an AI review's finding (or on the review as a whole): the
+  // point is read from GitHub here, by its ids, rather than taken from the
+  // page, so what the agent is told is what the review said.
+  let about = null;
+  if (valid.about) {
+    const found = await aiReviewPoint(ctx, session, valid.about);
+    if (!found.ok) {
+      log('review.chat_about_refused', { reqId, session, why: found.error });
+      return json(res, found.status, { ok: false, error: found.error });
+    }
+    about = found.about;
+    // Again after the read: a turn another client started meanwhile would
+    // otherwise run beside this one, and only one of them is kept in chatJobs.
+    if (chatInFlight(session)) return json(res, 409, { ok: false, error: 'still answering the previous message' });
+  }
+
   const prompt = buildChatPrompt({
     meta: review.meta,
     artifact: readArtifact(session),
     files: diff.files,
     history: readChat(session),
+    diffOnly: ctx.reviewAgent?.agent === 'codex',
     question: valid.question,
+    about,
   });
-  const started = startJob({
+  const started = startReviewJob(ctx, {
     kind: 'chat',
     session,
+    files: ctx.reviewAgent?.agent === 'codex'
+      ? [
+        ...diff.files.filter((file) => valid.question.includes(file.path) || about?.label.includes(file.path)),
+        ...diff.files.filter((file) => !valid.question.includes(file.path) && !about?.label.includes(file.path)),
+      ]
+      : undefined,
     argv: explainArgv({ prompt }),
     cwd: review.worktree,
-    log,
-    readMeminfo: ctx.readMeminfo,
   });
   if (!started.ok) return json(res, started.status, { ok: false, error: started.error });
 
@@ -1936,7 +2361,7 @@ async function handleChat(payload, res, ctx, session) {
   // Polled through the explain endpoint, which already knows how to turn a
   // finished job into an answer. The jobId is a valid askId by construction.
   explainJobs.set(job.jobId, job);
-  log('review.chat', { reqId, session, question: valid.question.slice(0, 80), jobId: job.jobId });
+  log('review.chat', { reqId, session, question: valid.question.slice(0, 80), jobId: job.jobId, about: about?.id });
 
   job.done
     .then(function settled(done) {
@@ -1955,8 +2380,8 @@ async function handleChat(payload, res, ctx, session) {
         appendChat({
           session,
           entries: [
-            { role: 'user', text: valid.question, at },
-            { role: 'assistant', text: answer.text, at, steps: answer.steps, durationMs, costUsd: answer.costUsd },
+            { role: 'user', text: valid.question, at, ...(about ? { about: { id: about.id, label: about.label } } : {}) },
+            { role: 'assistant', text: answer.text, at, steps: answer.steps, durationMs, costUsd: answer.costUsd, ...(about ? { about: { id: about.id, label: about.label } } : {}) },
           ],
         });
       }
@@ -1970,6 +2395,437 @@ async function handleChat(payload, res, ctx, session) {
     });
 
   return json(res, 200, { ok: true, askId: job.jobId, status: 'running' });
+}
+
+// --- Q&A ----------------------------------------------------------------------
+
+function qaIsLive(session, gen) {
+  return qaRuns.get(session)?.gen === gen;
+}
+
+// What is on disk, said honestly: a run that was going when the shed restarted
+// is not going now, and saying 'running' would leave the page waiting forever.
+function handleQaRead(res, ctx, session) {
+  const { json } = ctx;
+  const review = readSessionReview(session);
+  if (!review) return json(res, 404, { ok: false, error: 'no review for this session' });
+  // A Q&A answers about the diff it was asked of. removeArtifact deletes it with
+  // the artifact on a re-review, but a delete can fail and is only logged there;
+  // this is what keeps a left-behind one from being read against the new diff.
+  let qa = readQa(session);
+  if (qa && (qa.forDiff ?? null) !== (review.createdAt ?? null)) qa = null;
+  // The same for a reader's question: one whose answer was on its way when the
+  // shed restarted is not being answered now. Said where its box is, with the
+  // question handed back, rather than left spinning under it.
+  if (qa) qa = withoutLostAsks(qa, qaAsks.get(session));
+  if (qa && qa.status === 'running' && !qaRuns.has(session)) {
+    return json(res, 200, { ok: true, qa: { ...qa, status: 'interrupted', phase: null }, showCosts: SHOW_COSTS });
+  }
+  return json(res, 200, { ok: true, qa, showCosts: SHOW_COSTS });
+}
+
+/**
+ * A Q&A as read, less the reader's questions no run is answering any more:
+ * each becomes an askError under the box it was asked from, so the page puts
+ * the question back in that box with the reason.
+ */
+export function withoutLostAsks(qa, going) {
+  const lost = (qa.items || []).filter((i) => i.asking && !going?.has(i.attempt));
+  if (!lost.length) return qa;
+  const askErrors = { ...(qa.askErrors || {}) };
+  for (const item of lost) {
+    askErrors[item.parent || ''] = { question: item.question, attempt: item.attempt, error: 'the shed restarted before it was answered: ask it again' };
+  }
+  const gone = new Set(lost.map((i) => i.id));
+  return { ...qa, items: qa.items.filter((i) => !gone.has(i.id)), askErrors };
+}
+
+/**
+ * Answer one question the reader typed into the Q&A: under an answer (`parent`
+ * its id), or at the top (`parent` null). The model reads a fresh copy of the reviewed tree, with the
+ * questions and answers above it in its prompt. The item is written at once,
+ * marked `asking`, so the page shows it waiting where it was asked and a reload
+ * keeps it; the answer lands on it when the run ends. A run that fails takes
+ * the item out again and leaves its question and reason in `askErrors`, keyed
+ * by the parent, for the page to put back in that box.
+ *
+ * One question waits at a time in each box: a second would share the box's one
+ * askErrors entry, and two failures (an outage) would keep only one question.
+ *
+ * Every write re-reads qa.json and changes only this item, synchronously, so
+ * two questions answered at once, or one answered while the reader asks
+ * another, never drop each other. A write that finds the file gone, about
+ * another diff, or without its item (Ask again replaced the tree) writes nothing.
+ */
+function handleQaAsk(payload, res, ctx, session) {
+  const { json, log, reqId } = ctx;
+  const review = readSessionReview(session);
+  if (!review) return json(res, 404, { ok: false, error: 'no review for this session' });
+  // Required, unlike a Q&A start's: a question is about the tree on the asker's
+  // screen, and without it one asked before a re-review would land in the new one.
+  if (typeof payload?.forDiff !== 'string') {
+    log('review.qa_ask_refused', { reqId, session, why: 'no forDiff' });
+    return json(res, 400, { ok: false, error: 'the request does not say which diff the question is about' });
+  }
+  const forDiff = payload.forDiff;
+  if (forDiff !== (review.createdAt ?? '')) {
+    log('review.qa_ask_refused', { reqId, session, why: 'other diff' });
+    return json(res, 409, {
+      ok: false, code: 'other-diff',
+      error: 'this review was taken again since the page loaded: reload it to ask about the newer diff',
+    });
+  }
+  if (takes.has(session)) {
+    return json(res, 409, { ok: false, code: 'retaking', error: 'this review is being taken again: ask once that has finished' });
+  }
+  // The run writes its whole tree on every step, and would write over the item.
+  if (qaRuns.has(session)) {
+    log('review.qa_ask_refused', { reqId, session, why: 'run going' });
+    return json(res, 409, { ok: false, code: 'running', error: 'the Q&A is still being written: ask once it has finished' });
+  }
+  const read = readQa(session);
+  if (!read || (read.forDiff ?? null) !== (review.createdAt ?? null)) {
+    return json(res, 409, { ok: false, code: 'no-qa', error: 'there is no Q&A for this diff to ask in' });
+  }
+  // Questions a restart cut off are handed back here for good, not only on reads:
+  // kept, a new question in that box would leave the old one's error under it.
+  const qa = withoutLostAsks(read, qaAsks.get(session));
+  const checked = validateUserQuestion(payload, qa.items);
+  if (!checked.ok) {
+    log('review.qa_ask_refused', { reqId, session, why: checked.error });
+    return json(res, 400, { ok: false, error: checked.error });
+  }
+  if (qa.items.some((i) => i.asking && (i.parent || '') === (checked.item.parent || ''))) {
+    log('review.qa_ask_refused', { reqId, session, why: 'one waiting in that box' });
+    return json(res, 409, { ok: false, code: 'asking', error: 'a question asked here is still being answered: ask this once it is' });
+  }
+  const token = randomBytes(8).toString('hex');
+  const item = { ...checked.item, mine: true, asking: true, attempt: token };
+  qa.items.push(item);
+  if (qa.askErrors) {
+    delete qa.askErrors[item.parent || ''];
+    if (!Object.keys(qa.askErrors).length) delete qa.askErrors;
+  }
+  writeQa({ session, qa });
+  if (!qaAsks.has(session)) qaAsks.set(session, new Set());
+  qaAsks.get(session).add(token);
+  log('review.qa_ask_started', { reqId, session, id: item.id, depth: item.depth });
+  answerUserQuestion({ ctx, session, review, item })
+    .catch(function unexpected(err) {
+      log('review.qa_ask_crashed', { session, id: item.id, error: err?.message });
+      try {
+        settleUserQuestion({ session, review, item, error: err?.message || 'the answer failed' });
+      } catch (again) {
+        log('review.qa_ask_failure_not_saved', { session, error: again?.message });
+      }
+    })
+    .finally(function release() {
+      const going = qaAsks.get(session);
+      if (!going) return;
+      going.delete(token);
+      if (!going.size) qaAsks.delete(session);
+    });
+  return json(res, 200, { ok: true, status: 'running', item });
+}
+
+function qaAskIsLive(session, attempt) {
+  return !!qaAsks.get(session)?.has(attempt);
+}
+
+async function answerUserQuestion({ ctx, session, review, item }) {
+  const { log } = ctx;
+  const live = () => qaAskIsLive(session, item.attempt);
+  const treeish = snapshotTreeish(review);
+  if (!treeish) {
+    return settleUserQuestion({ session, review, item, error: 'this review was taken before the Q&A could pin its code: press Re-review' });
+  }
+  const snapshot = await makeSnapshot({ repoDir: review.worktree, treeish, session });
+  try {
+    if (!snapshot.ok) log('review.qa_copy_failed', { session, error: snapshot.error });
+    if (!live()) return;
+    if (!snapshot.ok) return settleUserQuestion({ session, review, item, error: snapshot.error });
+    const files = readDiff(session)?.files || [];
+    // The tree as it is now, so the answerer sees the questions above this one
+    // with the answers they got, the reader's own among them.
+    const items = readQa(session)?.items || [item];
+    const answered = await qaRun({
+      ctx, session, live, files, kind: 'qa-ask',
+      argv: seniorArgv({
+        prompt: buildAnswersPrompt({
+          meta: review.meta, files, diffOnly: ctx.reviewAgent?.agent === 'codex', overview: readArtifact(session)?.overview || '', items, open: [{ ...item, answer: null }],
+        }),
+      }),
+      cwd: snapshot.dir,
+    });
+    if (!answered) return;
+    const open = [{ ...item, answer: null }];
+    const landed = answered.ok ? applyAnswers(open, answered.value) : 0;
+    if (!landed) {
+      const error = answered.ok ? 'the answer did not come back for this question' : answered.error;
+      log('review.qa_ask_failed', { session, id: item.id, error });
+      return settleUserQuestion({ session, review, item, error, costUsd: answered.costUsd });
+    }
+    settleUserQuestion({ session, review, item, answer: open[0].answer, costUsd: answered.costUsd });
+    log('review.qa_ask_answered', { session, id: item.id, depth: item.depth, costUsd: answered.costUsd, ms: answered.ms });
+  } finally {
+    if (snapshot.ok && !removeSnapshot(snapshot.dir)) {
+      log('review.qa_copy_not_removed', { session, dir: snapshot.dir });
+    }
+  }
+}
+
+/** Land an answer, or a failure, on a reader's question: the one write after the run. */
+function settleUserQuestion({ session, review, item, answer = null, error = null, costUsd = null }) {
+  if (!qaAskIsLive(session, item.attempt)) return;
+  const qa = readQa(session);
+  if (!qa || (qa.forDiff ?? null) !== (review.createdAt ?? null)) return;
+  // By its attempt as well as its id: a tree Ask again wrote since can have a
+  // new question under the same id, which this answer is not about.
+  const at = qa.items.findIndex((i) => i.id === item.id && i.attempt === item.attempt);
+  if (at === -1) return;
+  if (typeof costUsd === 'number') qa.costUsd = (qa.costUsd || 0) + costUsd;
+  if (answer) {
+    const { asking, attempt, ...rest } = qa.items[at];
+    qa.items[at] = { ...rest, answer };
+  } else {
+    const [lost] = qa.items.splice(at, 1);
+    qa.askErrors = { ...(qa.askErrors || {}), [lost.parent || '']: { question: lost.question, attempt: lost.attempt, error } };
+  }
+  writeQa({ session, qa });
+}
+
+// `forDiff` is the diff the asking page shows (the review's createdAt). A page
+// left open across a Re-review elsewhere would otherwise pay for a Q&A about a
+// diff it is not showing, and could not show; a caller that names none (a
+// script) asks about whatever the review is now.
+// `first`: the page asking by itself, on the tab's first opening, rather than a
+// person pressing Ask again. That one never replaces a Q&A this diff already
+// has: a tab that opened late, while another tab's run finished, would
+// otherwise pay to throw that one away.
+function handleQaStart(res, ctx, session, forDiff, first = false) {
+  const { json, log, reqId } = ctx;
+  const review = readSessionReview(session);
+  if (!review) return json(res, 404, { ok: false, error: 'no review for this session' });
+  if (forDiff !== null && forDiff !== (review.createdAt ?? '')) {
+    log('review.qa_refused_other_diff', { reqId, session });
+    return json(res, 409, {
+      ok: false, code: 'other-diff',
+      error: 'this review was taken again since the page loaded: reload it to ask about the newer diff',
+    });
+  }
+  // Before joining a run: during a take, the run going is the old diff's, which
+  // the take is about to cancel, and a request for the new diff would be lost with it.
+  if (takes.has(session)) {
+    log('review.qa_refused_retaking', { reqId, session });
+    return json(res, 409, { ok: false, code: 'retaking', error: 'this review is being taken again: ask once that has finished' });
+  }
+  const started = startQa({ ctx, session, review, first });
+  if (started.refused) return json(res, 409, { ok: false, code: 'retaking', error: 'a Q&A of the previous diff is still stopping: ask again in a moment' });
+  return json(res, 200, started.kept ? { ok: true, status: started.status, kept: true } : { ok: true, status: 'running' });
+}
+
+/**
+ * The take's own Q&A, best effort: by now the new diff is saved and its analysis started, so a Q&A that cannot start
+ * (qa.json unreadable, say) is logged rather than answered as a failed take. The tab's Ask then says why.
+ */
+function startQaAfterTake({ ctx, session, review }) {
+  try {
+    startQa({ ctx, session, review, first: true });
+  } catch (err) {
+    ctx.log('review.qa_not_started_after_take', { reqId: ctx.reqId, session, error: err?.message });
+  }
+}
+
+/**
+ * Start this diff's Q&A, or join or keep the one it has. Shared by the route and by the review's own start (the
+ * review opened, or taken again), which is why it answers rather than writes a response.
+ *
+ * `first`: keep a Q&A this diff already has, whatever its state, rather than pay for another (see handleQaStart).
+ *
+ * @returns {{joined: true} | {refused: true} | {kept: true, status: string} | {started: true}}
+ */
+function startQa({ ctx, session, review, first }) {
+  const { log, reqId } = ctx;
+  const going = qaRuns.get(session);
+  if (going) {
+    // Joined only when it is this diff's.
+    if ((going.forDiff ?? null) === (review.createdAt ?? null)) return { joined: true };
+    log('review.qa_refused_old_run', { reqId, session });
+    return { refused: true };
+  }
+  if (first) {
+    const had = readQa(session);
+    // Whatever its state: ready, failed, or cut off by a restart (still 'running'
+    // on disk, with no run going; one going was joined above). The page offers
+    // Ask again for each, and a first ask is not a person choosing to pay again.
+    if (had && (had.forDiff ?? null) === (review.createdAt ?? null)) {
+      log('review.qa_first_ask_kept', { reqId, session, status: had.status });
+      return { kept: true, status: had.status };
+    }
+  }
+  qaGen += 1;
+  const gen = qaGen;
+  qaRuns.set(session, { gen, forDiff: review.createdAt ?? null });
+  log('review.qa_started', { reqId, session, gen });
+  runQa({ ctx, session, review, gen })
+    .catch(function unexpected(err) {
+      log('review.qa_crashed', { session, error: err?.message });
+      // The crash is often the disk refusing qa.json, and this write can fail the
+      // same way. Thrown from here it would reject a promise nothing awaits, and
+      // an unhandled rejection ends the process hosting every review.
+      try {
+        if (qaIsLive(session, gen)) {
+          writeQa({ session, qa: failedQaRecord({ saved: readQa(session), review, err }) });
+        }
+      } catch (again) {
+        log('review.qa_failure_not_saved', { session, error: again?.message });
+      }
+    })
+    .finally(function release() {
+      if (qaIsLive(session, gen)) qaRuns.delete(session);
+    });
+  return { started: true };
+}
+
+/**
+ * What a crashed Q&A run leaves on disk: a failure, for the diff it was about.
+ *
+ * What the run saved is kept only when that file is this diff's: one left from
+ * an older diff (its delete failed) would otherwise be relabelled as this one's,
+ * its answers shown against code they are not about. And it always carries
+ * forDiff: a crash before the first save left no file to take it from, and one
+ * without it is read as another diff's, which hides the failure.
+ */
+export function failedQaRecord({ saved, review, err }) {
+  const forDiff = review?.createdAt ?? null;
+  const own = saved && (saved.forDiff ?? null) === forDiff ? saved : { items: [] };
+  return { ...own, forDiff, status: 'failed', phase: null, error: err?.message || 'the Q&A failed' };
+}
+
+const QA_START_RETRIES = 10;
+const QA_START_RETRY_MS = 15_000;
+
+/** One Q&A job: started (waiting out memory pressure), awaited, and read. */
+async function qaRun({ ctx, session, gen, argv, cwd, files, live = () => qaIsLive(session, gen), kind = 'qa' }) {
+  for (let tries = 0; tries < QA_START_RETRIES; tries += 1) {
+    if (!live()) return null;
+    const started = startReviewJob(ctx, { kind, session, argv, cwd, files });
+    if (started.ok) {
+      const job = await started.job.done;
+      if (!live()) return null;
+      return { ...extractStructured(job), ms: (job.endedAt || Date.now()) - (job.startedAt || Date.now()) };
+    }
+    if (started.status !== 503 && started.status !== 429) return { ok: false, error: started.error };
+    await delay(QA_START_RETRY_MS);
+  }
+  return { ok: false, error: 'the box stayed too busy to run the Q&A' };
+}
+
+/**
+ * Generate complete pairs in rounds, saving each level so the page can show the
+ * tree as it grows. A later failure preserves the pairs already written.
+ */
+async function runQa({ ctx, session, review, gen }) {
+  let snapshotDir = null;
+  try {
+    return await runQaRounds({ ctx, session, review, gen, pin: (dir) => { snapshotDir = dir; } });
+  } finally {
+    // However it ended (done, failed, cancelled, crashed), the copy goes. One
+    // that would not go keeps its room reserved, which can refuse later Q&As
+    // until the stale sweep takes it, so it is said.
+    if (!removeSnapshot(snapshotDir)) {
+      ctx.log('review.qa_copy_not_removed', { session, dir: snapshotDir });
+    }
+  }
+}
+
+async function runQaRounds({ ctx, session, review, gen, pin }) {
+  const { log } = ctx;
+  const diff = readDiff(session);
+  const files = diff?.files || [];
+  // Read again for each prompt: a Q&A asked for while the analysis is still
+  // going gets the overview in its later rounds, once there is one.
+  const overviewNow = () => readArtifact(session)?.overview || '';
+  const qa = {
+    status: 'running', phase: 'generating', depth: 1, items: [], error: null, stoppedEarly: null,
+    startedAt: new Date().toISOString(), generatedAt: null, costUsd: 0, headSha: review.headSha || null,
+    // Which diff it is about: the review's createdAt, which every re-review sets anew.
+    forDiff: review.createdAt ?? null,
+  };
+  const save = () => { if (qaIsLive(session, gen)) writeQa({ session, qa }); };
+  const fail = (error) => {
+    qa.status = 'failed'; qa.phase = null; qa.error = error;
+    save();
+    log('review.qa_failed', { session, depth: qa.depth, error });
+  };
+  const spent = (r) => { if (typeof r?.costUsd === 'number') qa.costUsd += r.costUsd; };
+  save();
+  if (!files.length) {
+    qa.status = 'ready'; qa.phase = null; qa.generatedAt = new Date().toISOString();
+    save();
+    return;
+  }
+
+  // The answers come from the code as this diff has it, not the live tree.
+  // First, so a review that cannot be pinned fails before anything is paid for.
+  const treeish = snapshotTreeish(review);
+  if (!treeish && review.snapshotError) {
+    return fail(`the reviewed code was not recorded when this review was taken (${review.snapshotError})`);
+  }
+  if (!treeish) return fail('this review was taken before the Q&A could pin its code: press Re-review, then ask again');
+  const snapshot = await makeSnapshot({ repoDir: review.worktree, treeish, session });
+  // Handed to runQa's finally before anything else, cancelled or not: one place
+  // removes the copy, and says so when it could not.
+  if (snapshot.ok) pin(snapshot.dir);
+  // Logged before the cancel check: a copy that failed and could not be removed
+  // keeps room reserved, and a Discard meanwhile must not hide that.
+  else log('review.qa_copy_failed', { session, error: snapshot.error });
+  if (!qaIsLive(session, gen)) return;
+  if (!snapshot.ok) return fail(snapshot.error);
+  log('review.qa_pinned', { session, treeish: treeish.slice(0, 12) });
+
+  let frontier = [];
+  for (let depth = 1; depth <= QA_MAX_DEPTH; depth += 1) {
+    qa.depth = depth;
+    save();
+    const generated = await qaRun({
+      ctx, session, gen, files,
+      argv: seniorArgv({
+        generated: true, followups: depth > 1,
+        prompt: buildGeneratedQaPrompt({
+          meta: review.meta, files, overview: overviewNow(), items: qa.items, frontier,
+          diffOnly: ctx.reviewAgent?.agent === 'codex',
+        }),
+      }),
+      cwd: snapshot.dir,
+    });
+    if (!generated) return;
+    spent(generated);
+    if (!generated.ok) {
+      if (depth === 1) return fail(generated.error);
+      qa.stoppedEarly = generated.error;
+      break;
+    }
+    frontier = generatedItems(generated.value, frontier);
+    if (!frontier.length) {
+      if (depth === 1) return fail('no complete questions and answers were written about this change');
+      if (Array.isArray(generated.value.questions) && generated.value.questions.length) {
+        qa.stoppedEarly = 'no complete follow-up questions and answers were written';
+      }
+      break;
+    }
+    qa.items.push(...frontier);
+    log('review.qa_answered', {
+      session, depth, asked: frontier.length, answered: frontier.length, costUsd: generated.costUsd, ms: generated.ms,
+    });
+  }
+
+  qa.status = 'ready'; qa.phase = null; qa.generatedAt = new Date().toISOString();
+  save();
+  log('review.qa_done', {
+    session, items: qa.items.length, deepest: Math.max(...qa.items.map((i) => i.depth)),
+    stoppedEarly: qa.stoppedEarly, costUsd: Number(qa.costUsd.toFixed(4)),
+  });
 }
 
 // --- startup ----------------------------------------------------------------

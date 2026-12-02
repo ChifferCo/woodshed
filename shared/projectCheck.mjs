@@ -2,13 +2,14 @@
 // is in, so a repo needs no tests of its own against Woodshed's code. Read-only, and offline: files in the checkout,
 // and git only to ask what it ignores and tracks. Every problem is named with its field, all of them at once.
 
-import { execFileSync } from 'node:child_process';
+import { runGit } from './git.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { databaseEnv, ENGINES } from './databases/index.mjs';
-import { PROJECT_FILE, readRepoFile, secretEnvName } from './project.mjs';
-import { CONSOLE_SECRETS, isSessionVariable, SESSION_PORTS } from './reservedNames.mjs';
+import { PROJECT_FILE, SINGLE_APP_NAME, envFileKeys, readRepoFile, secretEnvName, usesOldOverridesName } from './project.mjs';
+import { envKeys } from './repoSettings.mjs';
+import { isSessionVariable, SESSION_PORTS } from './reservedNames.mjs';
 import { jobMatches, pullRequestFilters, workflowJobs } from './workflowFile.mjs';
 
 const PLACEHOLDER = /^[A-Z_][A-Z0-9_]*\??$/;
@@ -81,7 +82,7 @@ function leavesRepo(file) {
 // Whether git ignores or tracks a file: an env file holds its secret's text, so a session must never commit it.
 function gitStatusOf(repoDir, file) {
   if (leavesRepo(file)) return 'outside';
-  const git = (args) => execFileSync('git', ['-C', repoDir, ...args], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+  const git = (args) => runGit(repoDir, args, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
   try {
     git(['rev-parse', '--git-dir']);
   } catch {
@@ -115,10 +116,8 @@ function envFileProblems(project, repoDir) {
   const problems = [];
   const files = project.envFiles;
   for (const p of repeated(files.map((f) => f.path))) problems.push(`envFiles has ${p} more than once: one entry a file`);
-  for (const s of repeated(files.map((f) => f.secret).filter(Boolean))) problems.push(`envFiles has the secret ${s} more than once: one file a secret`);
   files.forEach((file, i) => {
     const at = `envFiles[${i}]`;
-    if (file.secret && CONSOLE_SECRETS.includes(file.secret)) problems.push(`${at}.secret is ${file.secret}, one of the console's own secrets, which no session is handed`);
     if (file.secret && isSessionVariable(secretEnvName(file.secret))) {
       problems.push(`${at}.secret ${file.secret} reaches the session as ${secretEnvName(file.secret)}, one of Woodshed's own session variables: name it otherwise`);
     }
@@ -129,9 +128,13 @@ function envFileProblems(project, repoDir) {
       if (status === 'tracked') problems.push(`${at}.path ${file.path} is tracked by git: a session would write its secret over it, where a commit takes it`);
       if (status === 'not ignored') problems.push(`${at}.path ${file.path} is not ignored by git (.gitignore): a session could commit its secret`);
     }
-    file.lines.forEach((line, j) => {
-      if (!ENV_LINE.test(line)) problems.push(`${at}.lines[${j}] is not NAME=value: ${quoted(line.slice(0, 40))}`);
-      for (const near of nearPlaceholders(line)) problems.push(`${at}.lines[${j}] has {{${near}}}, which is not a placeholder: write {{NAME}} or {{NAME?}}, in capitals`);
+    file.defaults.forEach((line, j) => {
+      if (!ENV_LINE.test(line)) problems.push(`${at}.defaults[${j}] is not NAME=value: ${quoted(line.slice(0, 40))}`);
+    });
+    const overrides = `${at}.${usesOldOverridesName(file) ? 'lines' : 'overrides'}`;
+    file.overrides.forEach((line, j) => {
+      if (!ENV_LINE.test(line)) problems.push(`${overrides}[${j}] is not NAME=value: ${quoted(line.slice(0, 40))}`);
+      for (const near of nearPlaceholders(line)) problems.push(`${overrides}[${j}] has {{${near}}}, which is not a placeholder: write {{NAME}} or {{NAME?}}, in capitals`);
     });
   });
   return problems;
@@ -166,6 +169,44 @@ function databaseProblems(project, repoDir) {
   });
 }
 
+// What a service's file is in the checkout, without following a symlink: `symlink` for one, or a folder on the way that
+// is one (what it names is read as the file, which can be anything the reader may read: a CI runner's environment, a
+// file in the machine owner's home); `file` for the repo's own file; `missing` when the checkout has none, so the
+// default branch's is read; `other` for a folder, or a path through a file (`README.md/init.sh`).
+export function checkoutEntry(repoDir, file) {
+  const parts = file.split('/');
+  for (let i = 1; i <= parts.length; i += 1) {
+    let stat;
+    try {
+      stat = fs.lstatSync(path.join(repoDir, ...parts.slice(0, i)), { throwIfNoEntry: false });
+    } catch (err) {
+      if (err.code === 'ENOTDIR') return 'other';
+      throw err;
+    }
+    if (!stat) return 'missing';
+    if (stat.isSymbolicLink()) return 'symlink';
+    if (i < parts.length && !stat.isDirectory()) return 'other';
+    if (i === parts.length) return stat.isFile() ? 'file' : 'other';
+  }
+  return 'other';
+}
+
+// Each service's files must be in the repo, where its readers take them from, and each a file of the repo's own, never
+// a symlink, whose text could be any file of the reader's; and its variable is the installation's to set, so the
+// project's env setting it would hide the URL.
+export function serviceProblems(project, repoDir) {
+  return project.services.flatMap((service, i) => [
+    ...Object.entries(service.files).flatMap(([target, source]) => {
+      const at = `services[${i}].files.${target}`;
+      const entry = checkoutEntry(repoDir, source);
+      if (entry === 'symlink') return [`${at} is ${source}, which is a symlink, or under one, in the checkout: a service's file must be the repo's own`];
+      if (entry === 'other') return [`${at} is ${source}, which is not a file in the checkout`];
+      return entry === 'file' || readRepoFile(repoDir, source) ? [] : [`${at} is ${source}, which is not in the checkout or on the default branch`];
+    }),
+    ...(Object.hasOwn(project.env, service.variable) ? [`env.${service.variable} is services[${i}]'s variable, which its URL arrives in: leave it to the service`] : []),
+  ]);
+}
+
 // An `app.paths` entry is a prefix: `web/` is a folder, and `web` also matches `webhooks.md`, so something in the
 // checkout must start with it.
 function prefixExists(repoDir, prefix) {
@@ -180,22 +221,28 @@ function prefixExists(repoDir, prefix) {
   }
 }
 
+// The field an app's problems name: `app` for the one a project file's `app` gives, `apps[i]` for one of `apps`.
+export function appField(project, i) {
+  return project.apps.length === 1 && project.apps[0].name === SINGLE_APP_NAME ? 'app' : `apps[${i}]`;
+}
+
 function appProblems(project, repoDir) {
-  const { app } = project;
-  if (!app) return [];
   const taken = { ...SESSION_PORTS, ...Object.fromEntries(Object.values(ENGINES).flatMap((e) => e.viewers.map((v) => [v.port, `the ${v.name} viewer (${v.program})`]))) };
-  const problems = [];
-  for (const name of ['frontendPort', 'backendPort']) {
-    const port = app[name];
-    if (port < 1024) problems.push(`app.${name} is ${port}: a session runs the app as an unprivileged user, which cannot listen below 1024`);
-    if (taken[port]) problems.push(`app.${name} is ${port}, which ${taken[port]} listens on in every session`);
-  }
-  for (const name of ['start', 'stop']) if (app[name]) problems.push(...commandProblems(app[name], { repoDir, dir: '.', field: `app.${name}` }));
-  app.paths.forEach((p, i) => { if (!prefixExists(repoDir, p)) problems.push(`app.paths[${i}] is ${p}, and nothing in the checkout starts with it`); });
-  for (const [name, file] of Object.entries(app.logs)) {
-    if (!file.startsWith('~/') && (path.isAbsolute(file) || file.split('/').includes('..'))) problems.push(`app.logs.${name} must be under the home (~/...) or a path inside the repo`);
-  }
-  return problems;
+  return project.apps.flatMap((app, i) => {
+    const at = appField(project, i);
+    const problems = [];
+    for (const name of ['frontendPort', 'backendPort']) {
+      const port = app[name];
+      if (port < 1024) problems.push(`${at}.${name} is ${port}: a session runs the app as an unprivileged user, which cannot listen below 1024`);
+      if (taken[port]) problems.push(`${at}.${name} is ${port}, which ${taken[port]} listens on in every session`);
+    }
+    for (const name of ['start', 'stop']) if (app[name]) problems.push(...commandProblems(app[name], { repoDir, dir: '.', field: `${at}.${name}` }));
+    app.paths.forEach((p, j) => { if (!prefixExists(repoDir, p)) problems.push(`${at}.paths[${j}] is ${p}, and nothing in the checkout starts with it`); });
+    for (const [name, file] of Object.entries(app.logs)) {
+      if (!file.startsWith('~/') && (path.isAbsolute(file) || file.split('/').includes('..'))) problems.push(`${at}.logs.${name} must be under the home (~/...) or a path inside the repo`);
+    }
+    return problems;
+  });
 }
 
 function workflowText(repoDir, file, field) {
@@ -215,7 +262,8 @@ function pullRequestProblems(project, repoDir) {
       problems.push(err.message);
     }
   };
-  if (gates.review) attempt(() => workflowText(repoDir, gates.review.workflow, 'pullRequests.review.workflow'));
+  // A review that runs as a session (runner: woodshed) has no workflow file to check; only the actions runner names one.
+  if (gates.review?.workflow) attempt(() => workflowText(repoDir, gates.review.workflow, 'pullRequests.review.workflow'));
   gates.suites.forEach((suite, i) => attempt(() => {
     const at = `pullRequests.suites[${i}]`;
     const text = workflowText(repoDir, suite.workflow, `${at}.workflow`);
@@ -238,6 +286,12 @@ function pullRequestProblems(project, repoDir) {
   return problems;
 }
 
+// Each link opens its workflow's page on GitHub, which has one only for a file on the default branch.
+function workflowLinkProblems(project, repoDir) {
+  return (project.workflowLinks ?? []).flatMap((link, i) => (readRepoFile(repoDir, link.workflow)
+    ? [] : [`workflowLinks[${i}].workflow is ${link.workflow}, which is not in the checkout or on the default branch`]));
+}
+
 /**
  * Everything the checkout must have for the project file to work, beyond what parseProject reads in the file alone.
  * @returns {string[]}  each problem, naming its field; none when the file is right
@@ -250,7 +304,8 @@ export function repoProblems(project, repoDir) {
   }
   return [
     ...problems, ...envProblems(project), ...envFileProblems(project, repoDir), ...installProblems(project, repoDir),
-    ...databaseProblems(project, repoDir), ...appProblems(project, repoDir), ...pullRequestProblems(project, repoDir),
+    ...databaseProblems(project, repoDir), ...serviceProblems(project, repoDir), ...appProblems(project, repoDir), ...pullRequestProblems(project, repoDir),
+    ...workflowLinkProblems(project, repoDir),
   ];
 }
 
@@ -261,12 +316,53 @@ function installVariables(project, repoDir) {
     .flatMap((f) => [...fs.readFileSync(path.join(repoDir, install.dir, f), 'utf8').matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => `${m[1]} in ${install.dir}/${f}`)));
 }
 
-// The variables the env and the env files' lines take from the session that neither the project's env nor its
-// databases give: the installation's shared services, the app's key, and the like.
+// The variables the env and the env files' overrides take from the session that neither the project's env nor its
+// databases or services give: the installation's own services, the app's key, and the like.
 function takenFromSession(project) {
-  const texts = [...Object.values(project.env), ...project.envFiles.flatMap((f) => f.lines)];
-  const given = new Set([...Object.keys(project.env), ...Object.keys(databaseEnv({ project, env: { PGSSLMODE: 'x' } }))]);
+  const texts = [...Object.values(project.env), ...project.envFiles.flatMap((f) => f.overrides)];
+  const given = new Set([...Object.keys(project.env), ...Object.keys(databaseEnv({ project, env: { PGSSLMODE: 'x' } })), ...project.services.map((s) => s.variable)]);
   return [...new Set(texts.flatMap(placeholderNames))].filter((name) => !given.has(name) && !isSessionVariable(name));
+}
+
+/**
+ * The keys each env file's `overrides` set with no `{{…}}`: the same in every session, and still the session's, so no
+ * installation's or person's value replaces them. Not a problem, since a file may mean "always": a hint, one an env file.
+ * @returns {string[]}
+ */
+export function literalLineHints(project) {
+  return project.envFiles.flatMap((file, i) => {
+    const keys = envKeys(file.overrides.filter((line) => !line.includes('{{')).join('\n'));
+    if (!keys.length) return [];
+    return [`hint: envFiles[${i}] (${file.path}) overrides set ${keys.join(', ')} with no {{…}}: an override with none is the same in every session, and always wins, so move it to defaults if a person may change it`];
+  });
+}
+
+/**
+ * The env files that still write `overrides` by its deprecated name, `lines`: read the same, and never a problem until
+ * the old name is removed. A hint, one an env file.
+ * @returns {string[]}
+ */
+export function oldNameHints(project) {
+  return project.envFiles.flatMap((file, i) => (usesOldOverridesName(file) ? [`hint: envFiles[${i}] (${file.path}) uses lines, which is deprecated: rename it to overrides`] : []));
+}
+
+// One app as it always read; several by name, the default first.
+function appLine({ apps }) {
+  if (!apps.length) return 'app: none (no Start app)';
+  if (apps.length === 1 && apps[0].name === SINGLE_APP_NAME) return `app: \`${apps[0].start}\`, frontend on ${apps[0].frontendPort}`;
+  return `apps: ${apps.length} (${apps.map((a, i) => `${a.name}: \`${a.start}\`, frontend on ${a.frontendPort}${i === 0 ? ', the default' : ''}`).join('; ')})`;
+}
+
+// An env file as the summary names it: its path, its secret or the key made from its path, and its defaults.
+function envFileLine(file) {
+  const from = file.secret ? ` from ${file.secret}` : ` (key ${file.key})`;
+  return `${file.path}${from}${file.defaults.length ? `, ${file.defaults.length} default${file.defaults.length > 1 ? 's' : ''}` : ''}`;
+}
+
+// The keys more than one env file names, whose values each of them is written.
+function sharedKeys({ envFiles }) {
+  const shared = envFileKeys(envFiles).filter(({ paths }) => paths.length > 1);
+  return shared.map(({ key, paths }) => `; ${paths.slice(0, -1).join(', ')} and ${paths.at(-1)} share ${key}`).join('');
 }
 
 /**
@@ -279,16 +375,20 @@ export function checkSummary(project, repoDir) {
   const problems = repoProblems(project, repoDir);
   if (problems.length) throw new Error(problems.map((p) => `${label}: ${p}`).join('\n'));
   const list = (items) => (items.length ? `${items.length} (${items.join(', ')})` : 'none');
-  const { app, pullRequests: gates } = project;
+  const { pullRequests: gates } = project;
   return [
     `${PROJECT_FILE}: read from the ${project.from}`,
     `installs: ${list(project.dependencies.installs.map((i) => i.dir))}`,
     `install variables: ${list(installVariables(project, repoDir))}`,
     `databases: ${list(project.databases.map((d) => d.engine))}`,
-    `env files: ${list(project.envFiles.map((f) => (f.secret ? `${f.path} from ${f.secret}` : f.path)))}`,
+    `services: ${list(project.services.map((s) => `${s.name} in ${s.variable}`))}`,
+    `env files: ${list(project.envFiles.map(envFileLine))}${sharedKeys(project)}`,
     `from the session: ${list(takenFromSession(project))}`,
-    `app: ${app ? `\`${app.start}\`, frontend on ${app.frontendPort}` : 'none (no Start app)'}`,
-    `pull requests: ${gates ? `review ${gates.review ? gates.review.workflow : 'none'}, suites ${list(gates.suites.map((s) => `${s.name} in ${s.workflow}`))}` : 'none'}`,
+    appLine(project),
+    `pull requests: ${gates ? `review ${gates.review ? gates.review.workflow ?? 'in a session' : 'none'}, suites ${list(gates.suites.map((s) => `${s.name} in ${s.workflow}`))}` : 'none'}`,
     `rules: ${project.rules ?? 'none'}, setup: ${project.setup ?? 'none'}`,
+    `workflow links: ${project.workflowLinks ? list(project.workflowLinks.map((l) => `${l.label} to ${l.workflow}`)) : "the installation's (WOODSHED_ACTIONS_WORKFLOWS)"}`,
+    ...oldNameHints(project),
+    ...literalLineHints(project),
   ];
 }

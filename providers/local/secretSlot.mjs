@@ -14,7 +14,7 @@ import { createSecretStore as createAwsStore } from '../aws/secretStore.mjs';
 import { readKey, writeNewKey } from './secretKey.mjs';
 import { createSecretStore as createLocalStore } from './secretStore.mjs';
 
-export const DEFAULT_AWS_PREFIX = 'woodshed-cloud/';
+export const DEFAULT_AWS_PREFIX = 'woodshed/';
 const PREFIX_RE = /^[A-Za-z0-9/_+=.@-]{0,100}$/;
 
 function shown(message) {
@@ -115,6 +115,9 @@ export function createSecretSlot({ stateDir, specs, aws = awsCli }) {
   return {
     configure, describe,
     configured: () => backend !== null,
+    get maxValueBytes() { return backend?.maxValueBytes; },
+    // write() makes a missing secret whichever store is behind it (above), so the page may offer Set on it.
+    get createsOnWrite() { return backend !== null; },
     list: async () => (backend ? backend.list() : []),
     read: async (name) => (backend ? backend.read(name) : null),
     write, save,

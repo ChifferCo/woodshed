@@ -5,9 +5,46 @@ variable "region" {
 
 # No default for the values that name one installation: an apply without its -var-file fails on them, naming them,
 # rather than using another installation's.
-variable "domain" {
-  description = "The console's name, given its own Route 53 zone (dns.tf)."
+variable "name_prefix" {
+  description = "What every AWS resource, tag, secret and base box path of this installation is named after: woodshed by default (woodshed-base-box, /opt/woodshed). Changing it on an installation replaces all of it, and its secrets, Claude homes, images and state are left behind under the old names."
   type        = string
+  default     = "woodshed"
+
+  # The tightest limit is an S3 bucket's 63 characters, with -tfstate- and the 12-digit account id after it, and RDS's
+  # identifier, which is the prefix itself: a letter first, no "--" and no "-" last.
+  validation {
+    condition     = can(regex("^[a-z]([a-z0-9-]*[a-z0-9])?$", var.name_prefix)) && !strcontains(var.name_prefix, "--") && length(var.name_prefix) <= 20
+    error_message = "name_prefix is lowercase letters, digits and single dashes, starts with a letter, ends with a letter or digit, and is at most 20 long, such as woodshed."
+  }
+}
+
+locals {
+  p = var.name_prefix
+}
+
+# The installation's backend.hcl bucket and key, which the deploy workflow's plan role may write the lock beside.
+variable "tfstate_bucket" {
+  description = "The S3 bucket holding this Terraform's state, as backend.hcl names it. Empty (the default) for <name_prefix>-tfstate-<account id>."
+  type        = string
+  default     = ""
+}
+
+variable "tfstate_key" {
+  description = "The state's key in that bucket, as backend.hcl names it. Empty (the default) for <name_prefix>/terraform.tfstate."
+  type        = string
+  default     = ""
+}
+
+# Empty, the default, needs no DNS of your own: the console is woodshed.<the base box's IP, dashed>.sslip.io (dns.tf).
+variable "domain" {
+  description = "The console's name, given its own Route 53 zone (dns.tf), whose parent must delegate it. Empty (the default) names the console woodshed.<the base box's IP, with dashes>.sslip.io, with no zone and no DNS to set up: Caddy then gets a certificate for each name the first time it is opened, after asking the console (on-demand TLS)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.domain == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.domain))
+    error_message = "domain is a lowercase DNS name, such as woodshed.example.com, or empty for a name on sslip.io."
+  }
 }
 
 variable "budget_email" {
@@ -21,13 +58,21 @@ variable "monthly_budget_usd" {
 }
 
 variable "github_repo" {
-  description = "The repository sessions work on, owner/name; the GitHub roles trust its workflows (github.tf)."
+  description = "The repository that deploys this installation, owner/name: the GitHub roles trust its workflows (github.tf), and the session image is built from it. Sessions work on it too, unless sessions_on_github_repo is false."
   type        = string
 }
 
-# Empty, the default, leaves the console on github_repo alone, as before projects (console/projects.mjs).
+# False starts the console with no repo: an admin adds the ones sessions work on, on its Console settings page.
+variable "sessions_on_github_repo" {
+  description = "Whether github_repo is also a repo sessions work on, the console's default. False for a repo kept only to deploy the installation: the console then starts with no repo (or with projects alone), and the first repo an admin adds on the Console settings page becomes the default."
+  type        = bool
+  default     = true
+}
+
+# Empty, the default, leaves the console on github_repo alone, as before projects (console/projects.mjs), or on none
+# without sessions_on_github_repo.
 variable "projects" {
-  description = "The repos the console starts sessions on, handed to it as WOODSHED_CLOUD_PROJECTS: each with a name (lowercase words joined by single dashes, at most 32 long), its repo (owner/name), whether it is the default, and, when the App is installed on its repo's account under another installation, that installation's ID. [] (the default) for github_repo alone. Every project uses this installation's session image, task definition and databases for now."
+  description = "The repos the console starts sessions on, handed to it as WOODSHED_PROJECTS: each with a name (lowercase words joined by single dashes, at most 32 long), its repo (owner/name), whether it is the default, and, when the App is installed on its repo's account under another installation, that installation's ID. [] (the default) for github_repo alone, or for none when sessions_on_github_repo is false. Every project uses this installation's session image, task definition and databases for now."
   type = list(object({
     name            = string
     repo            = string
@@ -57,10 +102,11 @@ variable "projects" {
     condition     = length(var.projects) <= 1 || length([for p in var.projects : p if p.default]) == 1
     error_message = "With more than one project, exactly one is the default."
   }
-  # WOODSHED_CLOUD_REPO stays github_repo, and the console refuses a list whose default is another repo.
+  # WOODSHED_REPO stays github_repo, and the console refuses a list whose default is another repo. Without
+  # sessions_on_github_repo the console gets no WOODSHED_REPO, so any repo may be the default.
   validation {
-    condition     = length(var.projects) == 0 || anytrue([for p in var.projects : lower(p.repo) == lower(var.github_repo) && (p.default || length(var.projects) == 1)])
-    error_message = "The default project's repo is github_repo."
+    condition     = length(var.projects) == 0 || !var.sessions_on_github_repo || anytrue([for p in var.projects : lower(p.repo) == lower(var.github_repo) && (p.default || length(var.projects) == 1)])
+    error_message = "The default project's repo is github_repo, unless sessions_on_github_repo is false."
   }
 }
 
@@ -97,11 +143,6 @@ variable "database_user" {
   }
 }
 
-variable "env_files" {
-  description = "The repo's env files that sessions write, as secret name = path in the repo: the project file's envFiles that have a `secret` (.woodshed/project.yaml). Each becomes a Secrets Manager secret, set on the console's Secrets page, and a variable of the secret's name in capitals in the session task."
-  type        = map(string)
-}
-
 variable "install_secrets" {
   description = "Secrets the repo's dependency installs read, such as a private package registry's token, as secret name = the variable a session gets it in: the one the repo's own tools read (its .npmrc, say). Each becomes a Secrets Manager secret, set on the console's Secrets page, and a task-definition secret under that variable. The session image's build gets the same variables from its install_env build secret (session/README.md). {} for none."
   type        = map(string)
@@ -109,32 +150,21 @@ variable "install_secrets" {
 
   validation {
     condition = alltrue([for name, env_name in var.install_secrets : can(regex("^[a-z0-9-]+$", name)) && !contains(
-      ["anthropic-api-key", "openai-api-key", "github-app-key", "github-app-client-secret", "github-webhook-secret", "slack-bot-token", "slack-signing-secret"],
-    name) && !contains(keys(var.env_files), name)])
-    error_message = "An install secret's name is lowercase letters, digits and dashes, and is not one of the console's own secrets or an env file's."
+      ["anthropic-api-key", "openai-api-key", "gemini-api-key", "github-app-key", "github-app-client-secret", "github-reviewer-app-key", "github-webhook-secret", "slack-bot-token", "slack-signing-secret"],
+    name)])
+    error_message = "An install secret's name is lowercase letters, digits and dashes, and is not one of the console's own secrets."
   }
   validation {
     # Woodshed's own session variables: the same list as SESSION_VARIABLES in shared/reservedNames.mjs.
     condition = alltrue([for env_name in values(var.install_secrets) : can(regex("^[A-Z_][A-Z0-9_]*$", env_name)) && !startswith(env_name, "WOODSHED_") && !contains(
-      ["SESSION_ID", "SESSION_TOKEN", "TERMINAL_TOKEN", "SESSION_URL", "SESSION_KIND", "SESSION_MODE", "STARTED_BY", "ISSUE", "PR", "BRANCH", "PROMPT", "ASKED_BY", "AGENT", "MODEL", "EFFORT", "PERMISSION_MODE", "RESUME_SESSION", "ATTACHMENTS", "REVIEW_ONLY", "REPO_DIR", "GH_TOKEN", "ANTHROPIC_API_KEY", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSLMODE", "PGSSLROOTCERT", "PG_URL", "MONGODB_URI", "HOME", "PATH"],
-    env_name) && !contains([for name in keys(var.env_files) : upper(replace(name, "-", "_"))], env_name)]) && length(distinct(values(var.install_secrets))) == length(var.install_secrets)
-    error_message = "Each install secret's variable is a different name of capitals, digits and underscores, and not one of Woodshed's own (WOODSHED_*, SESSION_ID, GH_TOKEN, PGHOST and the rest) or an env file's."
-  }
-}
-
-variable "database_env_secrets" {
-  description = "Which of env_files the project's database commands read: every envFiles of the project file's databases. The db-admin task may read these and no others. [] (the default) without databases."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.databases) > 0 || length(var.database_env_secrets) == 0
-    error_message = "database_env_secrets is what the db-admin task's seed reads, and an installation with no databases has no db-admin task."
+      ["SESSION_ID", "SESSION_TOKEN", "TERMINAL_TOKEN", "SESSION_URL", "SESSION_APP_DOMAIN", "SESSION_KIND", "SESSION_MODE", "STARTED_BY", "ISSUE", "PR", "BRANCH", "PROMPT", "ASKED_BY", "AGENT", "MODEL", "EFFORT", "PERMISSION_MODE", "RESUME_SESSION", "ATTACHMENTS", "REVIEW_ONLY", "REPO_DIR", "GH_TOKEN", "ANTHROPIC_API_KEY", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSLMODE", "PGSSLROOTCERT", "PG_URL", "MONGODB_URI", "HOME", "PATH"],
+    env_name)]) && length(distinct(values(var.install_secrets))) == length(var.install_secrets)
+    error_message = "Each install secret's variable is a different name of capitals, digits and underscores, and not one of Woodshed's own (WOODSHED_*, SESSION_ID, GH_TOKEN, PGHOST and the rest)."
   }
 }
 
 variable "shared_services" {
-  description = "Containers the base box runs for every session, such as a fake S3, by name. Each listens on `port` (the same on the box), reaches sessions and the db-admin task as http://<the box>:<port> in `variable`, and gets `environment`. Each of `files` (path in the container = text) is mounted there read-only and executable, for an init script. {} for none."
+  description = "Being replaced by the project file's services (README.md, \"The project's services\"): keep here only one that keeps data, until the provider runs those. Containers the base box runs for every session, such as a fake S3, by name. Each listens on `port` (the same on the box), reaches sessions and the db-admin task as http://<the box>:<port> in `variable`, and gets `environment`. Each of `files` (path in the container = text) is mounted there read-only and executable, for an init script. {} for none."
   type = map(object({
     image       = string
     port        = number
@@ -169,7 +199,7 @@ variable "max_sessions" {
 }
 
 variable "console_name" {
-  description = "What the console calls itself: its pages' titles, the installed app's name and its GitHub comments, as WOODSHED_CLOUD_CONSOLE_NAME."
+  description = "What the console calls itself: its pages' titles, the installed app's name and its GitHub comments, as WOODSHED_CONSOLE_NAME."
   type        = string
   default     = "Woodshed"
 
@@ -181,7 +211,7 @@ variable "console_name" {
 }
 
 variable "console_workflow_links" {
-  description = "The console menu's GitHub Actions links, label to workflow file in the repo (such as its deploy workflow). None leaves the group out."
+  description = "The console menu's GitHub Actions links, label to workflow file in the repo (such as its deploy workflow), for a repo whose project file leaves out workflowLinks, which wins. None leaves the group out."
   type        = map(string)
   default     = {}
 
@@ -217,7 +247,23 @@ variable "github_app_installation_id" {
 }
 
 variable "base_box_instance_type" {
-  description = "x86, like the session image, so one build serves both."
+  description = "The base box's EC2 type, x86 like the session image so one build serves both. null picks by what the box runs: t3.small (2 GB) for the console and Caddy alone, t3.medium (4 GB) with mongo in databases or any shared_services. A type smaller than that is refused at plan."
   type        = string
-  default     = "t3.medium"
+  default     = null
+}
+
+variable "prod_mcp" {
+  description = "Production debugging (README.md, \"Production access\"): turns on the guarded network sessions that may use a production MCP server start on, the egress proxy's port on the base box and the console's OIDC signing key, so admins can add production servers on Console settings. `url` (with `people` and `repos`, GitHub logins and owner/name, [\"*\"] for all) also names one server from here, woodshed-prod, such as woodshed-prod-mcp; leave it out to add every server on the page. A tainted session is removed remove_after_hours after it stops, unless Console settings says otherwise. null, the default, for none: no production server can be added."
+  type = object({
+    url                = optional(string)
+    people             = optional(list(string), [])
+    repos              = optional(list(string), [])
+    remove_after_hours = optional(number, 24)
+  })
+  default = null
+
+  validation {
+    condition     = var.prod_mcp == null || (var.prod_mcp.remove_after_hours > 0 && (var.prod_mcp.url == null || (can(regex("^https://", var.prod_mcp.url)) && length(var.prod_mcp.people) > 0 && length(var.prod_mcp.repos) > 0)))
+    error_message = "prod_mcp's url must be https://, with at least one person and one repo (or [\"*\"]), and remove_after_hours above 0."
+  }
 }

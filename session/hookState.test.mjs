@@ -2,16 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-import { stateForHook, runningShells } from './hookState.mjs';
+import { agyAnswer, stateForAgyHook, stateForHook, runningShells } from './hookState.mjs';
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 
 const run = promisify(execFile);
 
 // The firings a turn produced in a probe on Claude Code 2.1.311, in order.
 test('a turn reads working, then needs-you at a dialog, then done', () => {
-  // SessionStart resets what an earlier claude in the container left; a Cloud session's first prompt comes after it.
+  // SessionStart resets what an earlier claude in the container left; a Woodshed session's first prompt comes after it.
   assert.equal(stateForHook({ hook_event_name: 'SessionStart', source: 'startup' }), 'done');
   assert.equal(stateForHook({ hook_event_name: 'UserPromptSubmit' }), 'working');
   assert.equal(stateForHook({ hook_event_name: 'PreToolUse', tool_name: 'Write' }), 'working');
@@ -83,4 +87,92 @@ test('the hook prints nothing, since a UserPromptSubmit hook\'s output goes into
   child.child.stdin.end(JSON.stringify({ hook_event_name: 'SubagentStop' }));
   const { stdout, stderr } = await child;
   assert.equal(stdout + stderr, '');
+});
+
+test('Grok Build\'s camelCase hooks read the same: a turn, an approval, an interrupt and its idle backstop', () => {
+  const grok = (hookEventName, extra = {}) => stateForHook({ hookEventName, sessionId: 's', promptId: 'p', ...extra });
+  assert.equal(grok('SessionStart'), 'done');
+  assert.equal(grok('UserPromptSubmit'), 'working');
+  assert.equal(grok('PreToolUse', { toolName: 'bash' }), 'working');
+  assert.equal(grok('Notification', { notificationType: 'permission_prompt' }), 'needs-you');
+  assert.equal(grok('PostToolUse', { toolName: 'bash' }), 'working');
+  assert.equal(grok('StopCancelled'), 'done');
+  assert.equal(grok('StopFailure'), 'done');
+  assert.equal(grok('Notification', { notificationType: 'idle_prompt' }), 'done');
+  assert.equal(grok('Notification', { notificationType: 'task_complete' }), null);
+  assert.equal(grok('Stop'), 'done');
+  // A subagent's events are not the session's.
+  assert.equal(grok('Stop', { subagentType: 'explore' }), null);
+  assert.equal(grok('PreToolUse', { subagentType: 'explore' }), null);
+  // claude's idle reminder still says nothing new.
+  assert.equal(stateForHook({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }), null);
+});
+
+test('the last prompt\'s time is kept through the hooks after it, for statusd to tell the console of each new prompt', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-state-'));
+  const stateFile = path.join(dir, 'state.json');
+  const script = fileURLToPath(new URL('./hookState.mjs', import.meta.url));
+  const fire = async (event) => {
+    const child = run('node', [script], { env: { ...isolatedEnv(), WOODSHED_CLAUDE_STATE_FILE: stateFile } });
+    child.child.stdin.end(JSON.stringify({ hook_event_name: event, tool_name: 'Bash' }));
+    await child;
+    return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  };
+  try {
+    assert.equal((await fire('SessionStart')).promptAt, null, 'no prompt yet');
+    const prompt = await fire('UserPromptSubmit');
+    assert.equal(prompt.promptAt, prompt.at);
+    const tool = await fire('PreToolUse');
+    assert.equal(tool.event, 'PreToolUse');
+    assert.equal(tool.promptAt, prompt.at, 'a tool\'s record keeps it');
+    assert.equal((await fire('Stop')).promptAt, prompt.at);
+    const next = await fire('UserPromptSubmit');
+    assert.ok(next.promptAt > prompt.at);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// agy 1.5.18's hooks (~/.gemini/config/hooks.json), in the order a turn with one command fired them, measured against a
+// stand-in model: none as it opens, SessionStart with the first message, then each model call and tool.
+test('agy\'s hooks: every event of a turn is working, its Stop is done, and the model call\'s end says nothing', () => {
+  const agy = (hookEventName) => stateForAgyHook({ hookEventName, conversationId: 'c', workspacePaths: ['/work/app'] });
+  assert.equal(agy('SessionStart'), 'working');
+  assert.equal(agy('PreInvocation'), 'working');
+  assert.equal(agy('PreToolUse'), 'working');
+  assert.equal(agy('PostToolUse'), 'working');
+  // It fires after each model call, tools included: another call, or the Stop, follows.
+  assert.equal(agy('PostInvocation'), null);
+  assert.equal(agy('Stop'), 'done');
+  assert.equal(agy('Notification'), null);
+});
+
+test('agy\'s hook answers allow to a tool call and {} to the rest, never the {} that denies one', () => {
+  assert.deepEqual(agyAnswer({ hookEventName: 'PreToolUse' }), { decision: 'allow' });
+  for (const hookEventName of ['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop', 'PostToolUse']) assert.deepEqual(agyAnswer({ hookEventName }), {}, hookEventName);
+});
+
+test('run for agy, the hook answers on stdout and records the state and the transcript it names', async () => {
+  const script = fileURLToPath(new URL('./hookState.mjs', import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-hook-'));
+  const stateFile = path.join(dir, 'state.json');
+  const fire = async (payload) => {
+    const child = run('node', [script, 'agy'], { env: { PATH: process.env.PATH, WOODSHED_CLAUDE_STATE_FILE: stateFile, WOODSHED_OPENED_PULLS_FILE: path.join(dir, 'pulls.json') } });
+    child.child.stdin.end(JSON.stringify(payload));
+    return (await child).stdout;
+  };
+  const conversationId = '23af8bc5-836e-4660-b87c-a649091d8ba1';
+  const transcriptPath = `/home/node/.gemini/antigravity-cli/brain/${conversationId}/.system_generated/logs/transcript_full.jsonl`;
+  assert.equal(await fire({ hookEventName: 'PreToolUse', conversationId, transcriptPath, toolCall: { name: 'run_command', args: {} } }), '{"decision":"allow"}');
+  const written = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.deepEqual([written.state, written.event, written.transcript, written.conversation], ['working', 'PreToolUse', transcriptPath, conversationId]);
+  assert.equal(await fire({ hookEventName: 'Stop', conversationId, transcriptPath, terminationReason: 'NO_TOOL_CALL' }), '{}');
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).state, 'done');
+  // An event that says nothing leaves the file as it was, and still answers.
+  assert.equal(await fire({ hookEventName: 'PostInvocation', conversationId }), '{}');
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).state, 'done');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

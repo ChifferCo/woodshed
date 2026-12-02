@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const read = (name) => fs.readFileSync(new URL(`./public/${name}`, import.meta.url), 'utf8');
 
 function loadCommon() {
-  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
   const context = vm.createContext({
     window, console,
     document: { addEventListener() {}, createElement: () => ({}) },
@@ -50,4 +50,101 @@ test('the app buttons\' title names the project\'s own ports, and the servers al
   assert.equal(W.serversTitle({ appServers: { ...servers, frontendPort: 5173, backendPort: 8080 } }), ' Backend :8080 down, frontend :5173 up.');
   assert.equal(W.serversTitle({ appServers: { ...servers, frontendPort: null, backendPort: null } }), ' Backend down, frontend up.');
   assert.equal(W.serversTitle({ appServers: null }), '');
+});
+
+test('a merged or closed pull request shows only while no newer one came after it', () => {
+  const states = { 1: 'merged', 2: 'open', 3: 'closed', 4: 'draft', 5: 'merged' };
+  const shown = (numbers) => [...W.shownPrs({ prs: numbers.map((n) => ({ url: `${n}`, pr: states[n] ? { state: states[n] } : null })) }).map((p) => p.url)];
+  assert.deepEqual(shown([]), []);
+  assert.deepEqual(shown([1]), ['1'], 'the only one stays, merged');
+  assert.deepEqual(shown([1, 2]), ['2'], 'a newer one hides the merged one');
+  assert.deepEqual(shown([2, 1]), ['2', '1'], 'an older open one stays beside the newest');
+  assert.deepEqual(shown([1, 3, 5]), ['5'], 'all settled: only the newest');
+  assert.deepEqual(shown([2, 3, 4]), ['2', '4']);
+  assert.deepEqual(shown([9, 1, 2]), ['9', '2'], 'one not read yet counts as open');
+  assert.deepEqual([...W.shownPrs({ prUrl: PR, pr: { state: 'merged' } }).map((p) => p.url)], [PR], 'a console from before the list');
+  assert.equal(W.shownPrs({ prUrl: null }).length, 0);
+});
+
+test('a pull request the console has not read yet waits for it, unless Woodshed is at work on it', () => {
+  const merged = { state: 'merged' };
+  const shown = (prs) => [...W.shownPrs({ prs }).map((p) => p.url)];
+  assert.deepEqual(shown([{ url: '1', pr: null, reading: true }, { url: '2', pr: null, reading: true }]), [], 'just after a start, nothing yet');
+  assert.equal(W.hasPrs({ prs: [{ url: '1', pr: null, reading: true }] }), false, 'the card shows its branch meanwhile');
+  assert.deepEqual(shown([{ url: '1', pr: merged }, { url: '2', pr: { state: 'open' } }]), ['2'], 'once read, the merged one never showed');
+  assert.deepEqual(shown([{ url: '1', pr: null, reading: false }]), ['1'], 'one the console never reads shows as it is');
+  assert.deepEqual(shown([{ url: '1', pr: null, reading: true, runs: ['review'] }]), ['1'], 'a review at work on it shows');
+});
+
+// common.js with a stand-in document whose elements keep their attributes and text, for what builds chips.
+function loadCommonWithElements() {
+  class Node {}
+  class El extends Node {
+    constructor(tag) { super(); this.tag = tag; this.attrs = {}; this.text = ''; }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    addEventListener() {}
+    append(child) { this.text += child.text ?? ''; }
+  }
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const context = vm.createContext({
+    window, console, Node,
+    document: { addEventListener() {}, createElement: (tag) => new El(tag), createTextNode: (text) => ({ text }) },
+    matchMedia: () => ({}),
+    fetch: () => new Promise(() => {}),
+  });
+  vm.runInContext(read('common.js'), context);
+  return window.Woodshed;
+}
+
+test('past the cap, the older pull requests fold into one +N chip, the newest shown', () => {
+  const prs = [1, 2, 3, 4].map((n) => ({ url: `https://github.com/o/r/pull/${n}`, pr: null }));
+  const W2 = loadCommonWithElements();
+  const chips = W2.prChips({ prs }, { max: 2 });
+  assert.deepEqual([...chips.map((c) => c.text)], ['+2', 'PR #3', 'PR #4']);
+  assert.match(chips[0].attrs.title, /2 more pull requests:\n#1\n#2/);
+  assert.deepEqual([...W2.prChips({ prs: prs.slice(0, 2) }, { max: 2 }).map((c) => c.text)], ['PR #1', 'PR #2'], 'at the cap, nothing folds');
+});
+
+test('a pull request Woodshed is reviewing or testing says so on its chip, never a tick', () => {
+  const W2 = loadCommonWithElements();
+  const green = { title: 'Fix', state: 'open', review: null, checks: { pass: 4, fail: 0, pending: 0, total: 4 } };
+  const chip = (pr, runs) => W2.prChip({ prUrl: 'https://github.com/o/r/pull/9', pr, runs });
+  assert.equal(chip(green, []).text, 'PR #9✓');
+  const reviewing = chip(green, ['review']);
+  assert.equal(reviewing.text, 'PR #9review', 'the ring has no glyph');
+  assert.match(reviewing.attrs.title, /all 4 checks passing · Woodshed review running/);
+  assert.match(chip(green, ['review', 'qa']).attrs.title, /Woodshed review and QA running/);
+  assert.equal(chip(green, ['review', 'qa']).text, 'PR #9review, QA');
+  assert.equal(chip({ ...green, checks: { pass: 3, fail: 1, pending: 0, total: 4 } }, ['qa']).text, 'PR #9QA✗', 'a failing check keeps its mark');
+  const unread = chip(null, ['qa']);
+  assert.equal(unread.text, 'PR #9QA');
+  assert.equal(unread.attrs.title, 'Woodshed QA running');
+  assert.equal(chip(null, undefined).text, 'PR #9', 'a console from before runs');
+});
+
+test('Start app offers a pick only with more than one app, and each line says what picking it does', () => {
+  const apps = [{ name: 'web', label: 'Web' }, { name: 'admin', label: 'Admin' }];
+  assert.equal(W.appChoices({ apps: null }), null, 'a session from an image before several apps');
+  assert.equal(W.appChoices({ apps: [apps[0]] }), null, 'one app: one Start app');
+  assert.equal(W.appChoices({ apps }).length, 2);
+  const running = { status: 'running', app: 'running', appName: 'admin', apps };
+  assert.equal(W.runningAppLabel(running), 'Admin');
+  assert.deepEqual(W.appChoiceItems(running, () => {}).map((i) => [i.label, i.note]),
+    [['Web', 'Stops Admin first, then starts this one'], ['Admin', 'Running now: starts it again']]);
+  assert.deepEqual(W.appChoiceItems({ ...running, app: 'stopped' }, () => {}).map((i) => i.note), ['Start it in this session', 'Start it in this session']);
+});
+
+test('a Codex session is named codex where a Claude session says claude', () => {
+  const codex = { options: { agent: 'codex' } };
+  assert.equal(W.agentOf(codex), 'codex');
+  assert.equal(W.agentOf({ options: null }), 'claude');
+  assert.equal(W.agentTitle(codex), 'Codex');
+  assert.equal(W.displayStatus(running({ ...codex, state: 'idle' })).word, 'codex exited');
+  assert.equal(W.displayStatus(running({ state: 'idle' })).word, 'claude exited');
+  assert.equal(W.setupAppToast('typed', codex), 'Asked codex to set up the app');
+  assert.match(W.setupAppToast('unknown', codex), /^No answer from the session: codex may have been asked/);
+  assert.match(W.setupAppToast('in-box', codex), /went into codex's box but was not sent/);
+  const opening = (s) => W.startProgress({ status: 'starting', startedAt: '2026-11-12T10:00:00Z', startSteps: {}, ...s }).steps.find((step) => step.key === 'claude').label;
+  assert.equal(opening(codex), 'Opening codex');
+  assert.equal(opening({}), 'Opening claude');
 });

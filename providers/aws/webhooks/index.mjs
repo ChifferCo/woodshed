@@ -3,8 +3,8 @@
 // console acts on, and queues a small message the console long-polls for. The
 // console itself never takes an inbound connection.
 //
-//   POST /github   GitHub webhooks, signed with the woodshed-cloud/github-webhook-secret value
-//   POST /slack    Slack's Events API, signed with the woodshed-cloud/slack-signing-secret value: a mention of
+//   POST /github   GitHub webhooks, signed with the <name_prefix>/github-webhook-secret value
+//   POST /slack    Slack's Events API, signed with the <name_prefix>/slack-signing-secret value: a mention of
 //                  the bot, which asks a question (the console's asks.mjs)
 //   anything else  404
 //
@@ -24,7 +24,7 @@ const NEEDS_HUMAN_PREFIX = /^\s*Needs a human:/i;
 const SLACK_MAX_AGE_SECONDS = 5 * 60;
 // What can change a pull request's chip, its review or its checks: the console reads the pull request again when it
 // is one a session opened. A workflow run lists the pull requests of its branch.
-const PULL_ACTIONS = new Set(['closed', 'reopened', 'synchronize', 'edited', 'ready_for_review', 'converted_to_draft', 'enqueued', 'dequeued']);
+const PULL_ACTIONS = new Set(['opened', 'closed', 'reopened', 'synchronize', 'edited', 'ready_for_review', 'converted_to_draft', 'enqueued', 'dequeued']);
 const REVIEW_ACTIONS = new Set(['submitted', 'dismissed']);
 const MAX_PULLS_PER_RUN = 10;
 

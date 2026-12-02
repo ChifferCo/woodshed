@@ -12,10 +12,10 @@ function ghMissing() {
 
 test('a pull request row carries its branch, age, draft and checks, counted as the chips count them', () => {
   const contexts = [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }, { state: 'SUCCESS' }];
-  const node = { number: 26308, title: 'fix', headRefName: 'woodshed-cloud/fix', updatedAt: '2026-10-28T22:20:00Z', isDraft: false,
+  const node = { number: 26308, title: 'fix', headRefName: 'woodshed/fix', updatedAt: '2026-10-28T22:20:00Z', isDraft: false,
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: contexts } } } }] } };
   assert.deepEqual(pullRow(node, 'yours'), {
-    number: 26308, title: 'fix', branch: 'woodshed-cloud/fix', why: 'yours', updatedAt: '2026-10-28T22:20:00Z', draft: false,
+    number: 26308, title: 'fix', branch: 'woodshed/fix', why: 'yours', updatedAt: '2026-10-28T22:20:00Z', draft: false,
     checks: { pass: 2, fail: 0, pending: 1, total: 3 },
   });
   assert.equal(pullRow({ number: 1, title: 't', headRefName: 'b', isDraft: true }, 'review').checks, null, 'no checks yet');
@@ -121,4 +121,53 @@ test('other gh failures pass through as they were', async () => {
   assert.equal(explainGhError(notFound), notFound);
   const github = createGitHub({ repo: 'o/r', run: async () => { throw notFound; } });
   assert.equal(await github.canWrite('sid'), false, 'a 404 still reads as not a collaborator');
+});
+
+test('a client given a getter follows the repo it names, the default branch read once for each', async () => {
+  let repo = 'acme/api';
+  const asked = [];
+  const run = async (cmd, args) => {
+    asked.push(args[1]);
+    return { stdout: JSON.stringify({ default_branch: args[1] === 'repos/acme/web' ? 'trunk' : 'main' }) };
+  };
+  const github = createGitHub({ repo: () => repo, run });
+  assert.equal(github.repo, 'acme/api');
+  assert.equal(await github.defaultBranch(), 'main');
+  assert.equal(await github.defaultBranch(), 'main');
+  repo = 'acme/web';
+  assert.equal(github.repo, 'acme/web');
+  assert.equal(await github.defaultBranch(), 'trunk', 'not the first repo\'s, kept from before');
+  await github.issue(7);
+  assert.deepEqual(asked, ['repos/acme/api', 'repos/acme/web', 'repos/acme/web/issues/7']);
+});
+
+test('who added a label is read from every page of the issue\'s events, the last add winning', async () => {
+  const page = (n) => Array.from({ length: n }, (_, i) => ({ event: 'commented', id: i }));
+  const pages = [
+    [...page(99), { event: 'labeled', label: { name: 'qa' }, actor: { login: 'ann' } }],
+    [{ event: 'labeled', label: { name: 'qa' }, actor: { login: 'joel' } }, { event: 'labeled', label: { name: 'bug' }, actor: { login: 'bob' } }],
+  ];
+  const run = async (_cmd, args) => ({ stdout: JSON.stringify(pages[Number(/&page=(\d+)/.exec(args.at(-1))[1]) - 1] ?? []) });
+  const github = createGitHub({ repo: 'o/r', run });
+  assert.equal(await github.labeledBy(7, 'qa'), 'joel');
+  assert.equal(await github.labeledBy(7, 'missing'), null);
+});
+
+test('the repo\'s open pull requests are read in one call, each with its branch and author, with how many there are', async () => {
+  let asked = null;
+  const run = async (_cmd, args) => {
+    asked = args;
+    return { stdout: JSON.stringify({ data: { repository: { pullRequests: { totalCount: 140, nodes: [
+      { number: 12, title: 'Fix login', isDraft: false, headRefName: 'fix-login', updatedAt: '2026-11-02T00:00:00Z', author: { login: 'ann' } },
+      { number: 9, title: 'Draft idea', isDraft: true, headRefName: 'idea', updatedAt: null, author: null },
+      null,
+    ] } } } }) };
+  };
+  const github = createGitHub({ repo: 'acme/api', run });
+  assert.deepEqual(await github.openPulls(), { total: 140, pulls: [
+    { number: 12, title: 'Fix login', branch: 'fix-login', author: 'ann', draft: false, updatedAt: '2026-11-02T00:00:00Z' },
+    { number: 9, title: 'Draft idea', branch: 'idea', author: null, draft: true, updatedAt: null },
+  ] });
+  assert.ok(asked.includes('owner=acme') && asked.includes('name=api'));
+  assert.match(asked.find((a) => a.startsWith('query=')), /pullRequests\(states: OPEN, first: 100, orderBy: \{field: UPDATED_AT, direction: DESC\}\)/);
 });

@@ -4,7 +4,7 @@
 resource "aws_ecr_repository" "images" {
   for_each = toset(["session", "console"])
 
-  name                 = "woodshed-cloud-${each.key}"
+  name                 = "${local.p}-${each.key}"
   image_tag_mutability = "MUTABLE"
   force_delete         = true
 }
@@ -24,11 +24,11 @@ resource "aws_ecr_lifecycle_policy" "images" {
 }
 
 resource "aws_ecs_cluster" "main" {
-  name = "woodshed-cloud"
+  name = local.p
 }
 
 resource "aws_cloudwatch_log_group" "sessions" {
-  name              = "/woodshed-cloud/sessions"
+  name              = "/${local.p}/sessions"
   retention_in_days = 14
 }
 
@@ -45,7 +45,7 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 # Pulls the image, writes logs and reads the secrets at start. There is no task
 # role at all, so code running in a session has no AWS credentials.
 resource "aws_iam_role" "session_execution" {
-  name               = "woodshed-cloud-session-execution"
+  name               = "${local.p}-session-execution"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
@@ -54,7 +54,10 @@ resource "aws_iam_role_policy_attachment" "session_execution" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
+# The install secrets, the only task secrets a session has: none without them, since a policy needs a resource.
 data "aws_iam_policy_document" "session_secrets" {
+  count = length(var.install_secrets) > 0 ? 1 : 0
+
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [for k, s in aws_secretsmanager_secret.session : s.arn if k != "anthropic_api_key"]
@@ -62,9 +65,17 @@ data "aws_iam_policy_document" "session_secrets" {
 }
 
 resource "aws_iam_role_policy" "session_secrets" {
+  count = length(var.install_secrets) > 0 ? 1 : 0
+
   name   = "read-session-secrets"
   role   = aws_iam_role.session_execution.id
-  policy = data.aws_iam_policy_document.session_secrets.json
+  policy = data.aws_iam_policy_document.session_secrets[0].json
+}
+
+# From before the count: an installation with install secrets keeps its policy rather than replacing it.
+moved {
+  from = aws_iam_role_policy.session_secrets
+  to   = aws_iam_role_policy.session_secrets[0]
 }
 
 locals {
@@ -93,11 +104,9 @@ locals {
   install_secret_env = { WOODSHED_INSTALL_SECRETS = join(" ", sort(values(var.install_secrets))) }
   # No Anthropic key: a session reaches Anthropic through the console's proxy, which adds it (console/anthropicProxy.mjs).
   # A task secret is in the environment of the container's PID 1 for the whole session, where its terminal reads it.
-  session_secrets = merge(
-    { for name, key in local.env_file_keys : upper(key) => aws_secretsmanager_secret.session[key].arn },
-    # Each under the variable the installation names for it: the entrypoint renames nothing.
-    { for env_name, key in local.install_secret_keys : env_name => aws_secretsmanager_secret.session[key].arn },
-  )
+  # Each install secret under the variable the installation names for it: the entrypoint renames nothing. The env files'
+  # values are the console's repo settings, which a session fetches at start (console/repoSettings.mjs).
+  session_secrets = { for env_name, key in local.install_secret_keys : env_name => aws_secretsmanager_secret.session[key].arn }
   # A session holds no database user or password from here: its entrypoint asks the console's session API for the
   # databases the console made for it, a shared session's own or a private session's owner's.
   session_container = {
@@ -125,7 +134,7 @@ locals {
 }
 
 resource "aws_ecs_task_definition" "session" {
-  family                   = "woodshed-cloud-session"
+  family                   = "${local.p}-session"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = 2048
@@ -150,8 +159,8 @@ resource "aws_ecs_task_definition" "session" {
 
 # The db-admin task (session/dbAdmin.mjs): the only thing that reads the databases' root passwords. It builds the
 # database template from master, and makes every other database user and database as a copy of it. The console runs
-# it for each person's databases and each shared session's; the template is the image workflow's, through the
-# base box (github.tf), or the db_template_command output's. All of it exists only with a database in var.databases.
+# it for each person's databases and each shared session's; the deploy workflow's session job builds the template through the
+# base box (github.tf), or the db_template_command output does. All of it exists only with a database in var.databases.
 locals {
   # Each database's host, as dbAdmin.mjs's flags: a database the installation does not run has none.
   db_admin_hosts = concat(
@@ -165,7 +174,7 @@ locals {
 resource "aws_iam_role" "db_admin_execution" {
   count = local.db_admin ? 1 : 0
 
-  name               = "woodshed-cloud-db-admin-execution"
+  name               = "${local.p}-db-admin-execution"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
@@ -185,8 +194,6 @@ data "aws_iam_policy_document" "db_admin_execution" {
     resources = concat(
       [for db in aws_db_instance.postgres : db.master_user_secret[0].secret_arn],
       [for s in aws_secretsmanager_secret.mongo_root : s.arn],
-      # Seeding writes the env files the seed reads (database_env_secrets), as a session does.
-      [for name in var.database_env_secrets : aws_secretsmanager_secret.session[local.env_file_keys[name]].arn],
     )
   }
 }
@@ -199,11 +206,11 @@ resource "aws_iam_role_policy" "db_admin_execution" {
   policy = data.aws_iam_policy_document.db_admin_execution[0].json
 }
 
-# What the task's own code may do: read each database user's password, and the base env files for the seed.
+# What the task's own code may do: read each database user's password, and the repo settings of the seed's env files.
 resource "aws_iam_role" "db_admin_task" {
   count = local.db_admin ? 1 : 0
 
-  name               = "woodshed-cloud-db-admin"
+  name               = "${local.p}-db-admin"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
@@ -214,16 +221,18 @@ data "aws_iam_policy_document" "db_admin_task" {
     sid     = "DatabasePasswords"
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
-      "arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:woodshed-cloud/users/*/database-??????",
-      "arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:woodshed-cloud/sessions/*/database-??????",
+      "arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:${local.p}/users/*/database-??????",
+      "arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:${local.p}/sessions/*/database-??????",
     ]
   }
 
-  # Read here, not given as a task secret: a run's overrides could replace a variable, but not this.
+  # Read here, not given as a task secret: a run's overrides could replace a variable, but not this. The default
+  # project's repo settings alone, since only its databases are seeded and the seed is that repo's code: one repo's seed
+  # must not read another's values.
   statement {
     sid       = "TheSeedsEnvFiles"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [for name in var.database_env_secrets : aws_secretsmanager_secret.session[local.env_file_keys[name]].arn]
+    resources = ["arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:${local.p}/repos/${local.seed_project}/env/*"]
   }
 }
 
@@ -238,7 +247,7 @@ resource "aws_iam_role_policy" "db_admin_task" {
 resource "aws_ecs_task_definition" "db_admin" {
   count = local.db_admin ? 1 : 0
 
-  family                   = "woodshed-cloud-db-admin"
+  family                   = "${local.p}-db-admin"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = 2048
@@ -272,8 +281,9 @@ resource "aws_ecs_task_definition" "db_admin" {
       ],
       local.db_admin_hosts,
       [
-        "--secret-prefix", "woodshed-cloud/",
+        "--secret-prefix", "${local.p}/",
         "--repo", "/work/${split("/", var.github_repo)[1]}",
+        "--project", local.seed_project,
         "--",
       ],
     )

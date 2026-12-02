@@ -1,9 +1,20 @@
 # An installation's values for this Terraform, passed with -var-file (providers/aws/README.md, "Setting it up"). Copy it into the
-# installation's own repo, such as .woodshed/install/aws/terraform.tfvars, and fill it in: none of these has a default,
-# and none is a secret.
-domain       = "woodshed.example.com"
+# installation's own repo, such as .woodshed/install/aws/terraform.tfvars, and fill it in: none of these is a secret, and
+# those without a comment saying otherwise have no default.
 github_repo  = "your-org/your-repo"
 budget_email = "you@example.com"
+
+# Optional. What every AWS resource, tag, secret and base box path is named after: woodshed when left out. Changing it
+# later makes everything again under the new name, empty.
+name_prefix = "woodshed"
+
+# Optional. The console's name, with a Route 53 zone the parent domain must delegate. Left out, the console is
+# woodshed.<its IP with dashes>.sslip.io, with nothing to set up in DNS.
+# domain = "woodshed.example.com"
+
+# Optional, true unless set. False when github_repo only deploys the installation: the console then starts with no repo,
+# and an admin adds the repos sessions work on, on the Console settings page.
+# sessions_on_github_repo = false
 
 # The database engines the installation hosts, each on its own: "postgres" (RDS), "mongo" (on the base box), or [] for
 # none, which leaves out RDS, Mongo and the db-admin task. Each of the project file's databases needs its engine here.
@@ -11,10 +22,6 @@ databases = ["postgres"]
 # With postgres: the database RDS starts with and its master user. Nothing else uses them, and a change replaces RDS.
 database_name = "yourapp"
 database_user = "yourapp_user"
-# The env files sessions write, as secret name = path in the repo (the project file's envFiles that have a `secret`),
-# and which of them the databases' commands read (each database's envFiles; [], the default, with no databases).
-env_files            = { "app-env" = "app/.env" }
-database_env_secrets = ["app-env"]
 # Optional: secrets the repo's dependency installs read, as secret name = the variable its tools read it from, such
 # as a private package registry's token. {} (the default) for none.
 # install_secrets = { "registry-token" = "REGISTRY_TOKEN" }
@@ -34,7 +41,7 @@ shared_services = {}
 github_app_id              = "0000000"
 github_app_installation_id = "00000000"
 
-# Optional: more repos sessions start on, each a project (console/README.md, WOODSHED_CLOUD_PROJECTS). The default
+# Optional: more repos sessions start on, each a project (console/README.md, WOODSHED_PROJECTS). The default
 # project's repo is github_repo. installation_id only when the App is installed on that repo's account under another
 # installation. Every project uses this installation's session image and databases for now. [] (the default) for
 # github_repo alone.
@@ -46,7 +53,8 @@ github_app_installation_id = "00000000"
 # Optional: what the console calls itself, on its pages, the installed app and its GitHub comments. Default Woodshed.
 # console_name = "Acme Woodshed"
 
-# Optional: the console menu's links to the repo's workflows that build the images and apply this Terraform.
+# Optional: the console menu's links to the repo's workflows that build the images and apply this Terraform. The
+# project file's workflowLinks names them now, and wins; this is for a repo whose file leaves them out.
 # console_workflow_links = {
 #   "Build images"       = "woodshed-images.yml"
 #   "Run infrastructure" = "woodshed-infra.yml"

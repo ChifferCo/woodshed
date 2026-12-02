@@ -5,7 +5,7 @@
 // The variables Woodshed itself gives a session (session/entrypoint.sh, its Environment), besides every WOODSHED_ one:
 // an install secret cannot arrive in one of them. providers/aws/terraform/variables.tf, install_secrets, repeats it.
 export const SESSION_VARIABLES = Object.freeze([
-  'SESSION_ID', 'SESSION_TOKEN', 'TERMINAL_TOKEN', 'SESSION_URL', 'SESSION_KIND', 'SESSION_MODE', 'STARTED_BY', 'ISSUE', 'PR',
+  'SESSION_ID', 'SESSION_TOKEN', 'TERMINAL_TOKEN', 'SESSION_URL', 'SESSION_APP_DOMAIN', 'SESSION_KIND', 'SESSION_MODE', 'STARTED_BY', 'ISSUE', 'PR',
   'BRANCH', 'PROMPT', 'ASKED_BY', 'AGENT', 'MODEL', 'EFFORT', 'PERMISSION_MODE', 'RESUME_SESSION', 'ATTACHMENTS', 'REVIEW_ONLY',
   'REPO_DIR', 'GH_TOKEN', 'ANTHROPIC_API_KEY', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE',
   'PGSSLROOTCERT', 'PG_URL', 'MONGODB_URI', 'HOME', 'PATH',
@@ -16,11 +16,11 @@ export function isSessionVariable(name) {
   return name.startsWith('WOODSHED_') || SESSION_VARIABLES.includes(name);
 }
 
-// The console's own secrets (console/secrets.mjs, secretSpecs), which no session is handed: an env file or install
-// secret of one of these names would be. Terraform's install_secrets repeats it.
+// The console's own secrets (console/secrets.mjs, secretSpecs), which no session is handed: an install secret of one
+// of these names would be. Terraform's install_secrets repeats it.
 export const CONSOLE_SECRETS = Object.freeze([
-  'anthropic-api-key', 'openai-api-key', 'github-app-key', 'github-app-client-secret', 'github-webhook-secret', 'slack-bot-token',
-  'slack-signing-secret',
+  'anthropic-api-key', 'openai-api-key', 'gemini-api-key', 'github-app-key', 'github-app-client-secret', 'github-reviewer-app-key', 'github-webhook-secret',
+  'slack-bot-token', 'slack-signing-secret',
 ]);
 
 // What listens inside a session besides the app (session/entrypoint.sh, statusd.mjs; the database viewers are each

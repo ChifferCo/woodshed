@@ -1,7 +1,15 @@
 // The People page: who may sign in, on top of write access to the repository. An admin can invite a handle, accept
 // or decline someone asking to join, and remove another member; nobody else can open it. Read again every 30 seconds, so a
 // request shows without a reload; the invite field keeps what is typed.
-(function () {
+// It reads as the other settings pages do (settingsRows.js): Asking to join is a group of plain rows, Members a group
+// whose box holds the table, a Role select and what that role can do, and inviting is the box's last row, which opens
+// on its form with a role of its own. The roles, and what each gives, come from /api/people (peopleRoles.mjs).
+// It is a tab of Settings, after General and Secrets & webhooks, on every console. Behind a hosting proxy whose program
+// hands over its list (`hosted` in /api/people), the program keeps who is in and whether each is an owner, so Add
+// someone goes to it, and nobody asks to join.
+// The program may say what it did on an add (`told`, an email sent), said in place of the hint that nothing is sent, and
+// note something beside each person (`note`). Both are its plain text, drawn as text.
+window.Woodshed.settingsPage('/people', (app, life) => {
   'use strict';
   const W = window.Woodshed;
   const { h } = W;
@@ -10,10 +18,21 @@
   let data = null;
   let loadError = null;
   let me = null;
+  // Known once /api/me or /api/people answers; until then the head is People's own.
+  let hosted = false;
   // The member whose Slack link is being typed, and what is typed: kept across the 30-second refresh.
   let editing = null;
+  // What the program said it did on the last add here, until the next one.
+  let told = null;
   const invite = h('input', { id: 'invite', class: 'field', placeholder: '@handle', autocomplete: 'off', spellcheck: 'false' });
   const inviteError = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  // The role someone new is given, picked from a table of the roles and what each can do. Until one is picked it is
+  // what someone new was before roles: behind a proxy Sessions from GitHub on and nothing else, on a console of its own
+  // every switch off.
+  let addAccess = null;
+  const defaultAccess = () => (hosted ? 'contributor' : 'private');
+
+  const { row, group, draw, follow } = window.WoodshedSettingsRows.create({ render });
 
   function isMe(login) {
     return W.sameLogin(me, login);
@@ -24,22 +43,29 @@
   }
 
   function who(login, line) {
-    const named = data.names?.[login];
+    const named = ownName(login);
     return h('div', { class: 'who' },
       h('b', null, named || `@${login}`),
       h('div', { class: 'meta' }, [named && `@${login}`, line].filter(Boolean).join(' · ')));
   }
 
-  async function act(action, login, button) {
-    if (action === 'remove' && !window.confirm(`Remove @${login}? They are signed out at once, and can ask to join again.`)) return;
+  async function act(action, login, button, extra = {}) {
+    const removing = hosted ? `Remove @${login}? They lose access at once.` : `Remove @${login}? They are signed out at once, and can ask to join again.`;
+    if (action === 'remove' && !window.confirm(removing)) return;
     if (button) button.disabled = true;
     try {
-      data = await W.postJson(`/api/people/${action}`, { login });
-      W.shell?.toast({ invite: `@${login} can sign in now`, accept: `@${login} is in`, decline: 'Declined', remove: `@${login} removed` }[action]);
+      data = await W.postJson(`/api/people/${action}`, { login, ...extra });
+      if (action === 'add') told = typeof data.told === 'string' && data.told ? data.told : null;
+      W.shell?.toast({ invite: `@${login} can sign in now`, add: `@${login} can sign in now`, accept: `@${login} is in`, decline: 'Declined', remove: `@${login} removed` }[action]);
     } catch (err) {
-      if (action === 'invite') {
+      if (action === 'invite' || action === 'add') {
         inviteError.textContent = err.message;
         inviteError.hidden = false;
+        // The last add's sentence is not this one's: the hint goes back to core's own beside the error.
+        if (action === 'add' && told) {
+          told = null;
+          render();
+        }
       } else {
         window.alert(`Not done: ${err.message}`);
       }
@@ -50,35 +76,80 @@
     return true;
   }
 
-  function requestsCard() {
-    if (!data.requests.length) return null;
-    return h('section', { class: 'people-card is-asking' },
-      h('div', { class: 'set-head' }, h('b', null, `Asking to join · ${data.requests.length}`)),
-      data.requests.map((r) => h('div', { class: 'person-row' },
-        who(r.login, `asked ${W.ago(r.askedAt)}`),
-        h('button', { type: 'button', class: 'btn btn-open', onclick: (e) => act('accept', r.login, e.currentTarget) }, 'Accept'),
-        h('button', { type: 'button', class: 'btn btn-quiet', onclick: (e) => act('decline', r.login, e.currentTarget) }, 'Decline'))));
+  // One plain row per person asking, with the answer on the row: there is nothing to open.
+  function requestsGroup() {
+    if (hosted || !data.requests.length) return null;
+    return group({ id: 'requests', label: `Asking to join · ${data.requests.length}` },
+      data.requests.map((r) => {
+        const named = data.names?.[r.login];
+        return row({
+          id: `request-${r.login}`, title: named || `@${r.login}`, value: [named && `@${r.login}`, `asked ${W.ago(r.askedAt)}`].filter(Boolean).join(' · '),
+          pill: h('span', { class: 'person-acts' },
+            h('button', { type: 'button', class: 'btn btn-open', onclick: (e) => act('accept', r.login, e.currentTarget) }, 'Accept'),
+            h('button', { type: 'button', class: 'btn btn-quiet', onclick: (e) => act('decline', r.login, e.currentTarget) }, 'Decline')),
+        });
+      }));
   }
 
-  function inviteCard() {
-    const button = h('button', { type: 'submit', class: 'btn btn-stop' }, 'Invite');
-    return h('form', {
-      class: 'field-block',
-      onsubmit: async (e) => {
-        e.preventDefault();
-        inviteError.hidden = true;
-        const login = invite.value.trim().replace(/^@/, '');
-        if (!login) return invite.focus();
-        if (await act('invite', login, button)) invite.value = '';
-      },
+  // The last row of Members' box, which opens on the form. Behind a hosting proxy it takes a handle and a role, kept by
+  // the program.
+  function inviteRow() {
+    const action = hosted ? 'add' : 'invite';
+    const button = h('button', { type: 'submit', class: 'btn btn-stop' }, hosted ? 'Add someone' : 'Invite');
+    const hint = h('p', { class: 'foot', id: 'add-hint' },
+      `They can sign in straight away. ${told || 'Nothing is sent to them: tell them the link.'}`);
+    return row({
+      id: 'invite-card', title: hosted ? 'Add someone' : 'Invite someone',
+      value: hosted ? 'By GitHub handle and a role' : 'By GitHub handle and a role. They need write access to the repo',
     },
-      h('label', { class: 'field-label', for: 'invite' }, 'Invite by GitHub handle'),
-      h('div', { class: 'invite-row' }, invite, button),
-      inviteError,
-      h('p', { class: 'foot' }, 'They can sign in straight away. Nothing is sent to them: tell them the link.'));
+      h('form', {
+        class: 'field-block', id: 'invite-form',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          inviteError.hidden = true;
+          const login = invite.value.trim().replace(/^@/, '');
+          if (!login) return invite.focus();
+          if (await act(action, login, button, { access: addAccess ?? defaultAccess() })) invite.value = '';
+        },
+      },
+        h('label', { class: 'field-label', for: 'invite' }, hosted ? 'Add someone by GitHub handle' : 'Invite by GitHub handle'),
+        h('div', { class: 'invite-row' }, invite),
+        rolePicker(),
+        h('div', { class: 'invite-send' }, button),
+        inviteError,
+        hint));
+  }
+
+  // The roles as a table, one row each with what it can do: picking a row is picking the role.
+  function rolePicker() {
+    const roles = data?.roles ?? [];
+    if (!roles.length) return null;
+    const current = addAccess ?? defaultAccess();
+    const word = (on) => (on ? 'Yes' : 'No');
+    const pick = (id) => { addAccess = id; render(); };
+    return h('fieldset', { class: 'role-pick', id: 'add-role' },
+      h('legend', { class: 'field-label' }, 'Role'),
+      h('div', { class: 'table-scroll' }, h('table', null,
+        h('thead', null, h('tr', null,
+          h('th', { scope: 'col' }, 'Role'),
+          h('th', { scope: 'col' }, 'Private sessions'),
+          h('th', { scope: 'col' }, 'Settings pages'),
+          h('th', { scope: 'col' }, 'Sessions from GitHub'),
+          h('th', { scope: 'col' }, 'Can be assigned'),
+          h('th', { scope: 'col' }, 'What they can do'))),
+        h('tbody', null, roles.map((r) => h('tr', { class: r.id === current ? 'is-picked' : null, onclick: () => pick(r.id) },
+          h('td', null, h('label', null,
+            h('input', { type: 'radio', name: 'add-role', value: r.id, checked: r.id === current, onchange: () => pick(r.id) }),
+            ' ', h('b', null, r.label))),
+          h('td', { class: r.privateSessions ? 'is-yes' : 'is-no' }, word(r.privateSessions)),
+          h('td', { class: r.admin ? 'is-yes' : 'is-no' }, word(r.admin)),
+          h('td', { class: r.githubSessions ? 'is-yes' : 'is-no' }, word(r.githubSessions)),
+          h('td', { class: r.assignable ? 'is-yes' : 'is-no' }, word(r.assignable)),
+          h('td', { class: 'foot' }, r.explain)))))));
   }
 
   function addedLine(m) {
+    if (hosted) return m.note || null;
     if (m.how === 'first to sign in') return 'the first to sign in';
     if (m.how === 'already using the console') return `already using the console when the list started, ${day(m.addedAt)}`;
     const by = isMe(m.addedBy) ? 'you' : W.personText(m.addedBy);
@@ -157,93 +228,149 @@
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { editing = login; render(); } }, link ? 'Change' : 'Link'));
   }
 
-  // The table's switches, one column each. Can be assigned needs sessions from GitHub, so it is greyed out without it;
-  // the console checks the same, and turning GitHub off turns it off too. Each starts off for a new member.
-  const SWITCHES = [
-    { field: 'admin', label: 'Admin', note: 'opens these pages', path: 'admin', body: (on) => ({ admin: on }),
-      toast: (login, on) => (on ? `@${login} is an admin` : `@${login} is no longer an admin`) },
-    { field: 'githubSessions', label: 'Sessions from GitHub', note: 'label, /woodshed, Everyone', path: 'github-sessions', body: (on) => ({ on }), split: true,
-      toast: (login, on) => (on ? `@${login} can start sessions from GitHub` : `@${login} can no longer start sessions from GitHub`) },
-    { field: 'assignable', label: 'Can be assigned', note: 'has shared sessions', path: 'assignable', body: (on) => ({ on }), needs: 'githubSessions',
-      toast: (login, on) => (on ? `@${login} can be assigned sessions` : `@${login} cannot be assigned sessions`) },
-  ];
+  const roleNamed = (id) => (data?.roles ?? []).find((r) => r.id === id) ?? null;
 
-  async function setSwitch(sw, login, on, box) {
-    box.disabled = true;
+  // A role sets the person's three switches at once (Admin or the program's owner, Sessions from GitHub, Can be assigned).
+  // Giving up your own Owner takes these pages away at once, with no way back from here: it is asked first, as Remove is.
+  function confirmLeavingOwner(login, access) {
+    const mine = isMe(login) && data.members.find((m) => W.sameLogin(m.login, login));
+    if (!mine?.admin || access === 'owner') return true;
+    const label = roleNamed(access)?.label ?? access;
+    return window.confirm(`Make yourself ${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}? You stop being an owner at once and lose these settings pages. Only another owner can make you one again.`);
+  }
+
+  async function setAccess(login, access, was, select) {
+    if (!confirmLeavingOwner(login, access)) {
+      select.value = was;
+      return;
+    }
+    select.disabled = true;
     try {
-      data = await W.postJson(`/api/people/${sw.path}`, { login, ...sw.body(on) });
-      W.shell?.toast(sw.toast(login, on));
+      data = await W.postJson('/api/people/access', { login, access });
+      W.shell?.toast(`@${login} is ${/^[aeiou]/i.test(roleNamed(access)?.label ?? '') ? 'an' : 'a'} ${roleNamed(access)?.label ?? access}`);
     } catch (err) {
       window.alert(`Not done: ${err.message}`);
-      box.checked = !on;
-      box.disabled = false;
+      select.value = was;
+      select.disabled = false;
       return;
     }
     render();
   }
 
-  function switchCell(sw, m) {
-    const on = Boolean(m[sw.field]);
-    const blocked = sw.needs && !m[sw.needs];
-    const by = m[`${sw.field}By`];
-    const title = blocked ? 'Needs Sessions from GitHub first'
-      : on && by ? `Turned on by ${isMe(by) ? 'you' : W.personText(by)}, ${day(m[`${sw.field}At`])}` : null;
-    return h('td', { class: `switch-cell${sw.split ? ' is-split' : ''}`, title },
-      h('input', {
-        type: 'checkbox', checked: on, disabled: blocked, 'aria-label': `${sw.label}: @${m.login}`,
-        onchange: (e) => setSwitch(sw, m.login, e.currentTarget.checked, e.currentTarget),
-      }));
+  // An owner whose switches are not all on (a hosted owner, or an admin from before roles) is "Owner (partly)", an
+  // option of its own that is not Owner, so picking Owner sends the change and turns the rest on.
+  function roleCell(m) {
+    const partly = Boolean(m.accessDiffers);
+    const shown = partly ? '' : m.access;
+    return h('td', { class: 'switch-cell' },
+      h('select', { class: 'field', 'aria-label': `Role: @${m.login}`, onchange: (e) => e.currentTarget.value && setAccess(m.login, e.currentTarget.value, shown, e.currentTarget) },
+        partly && h('option', { value: '', selected: true, disabled: true }, `${roleNamed(m.access)?.label ?? 'Owner'} (partly)`),
+        (data.roles ?? []).map((r) => h('option', { value: r.id, selected: !partly && r.id === m.access }, r.label))));
+  }
+
+  // What the role gives, in words; an owner from before roles with a switch off says what they have instead.
+  function canCell(m) {
+    return h('td', { class: 'role-can' }, h('span', { class: 'foot' }, m.accessDiffers || roleNamed(m.access)?.explain || ''));
   }
 
   function memberRows(m) {
     const row = h('tr', null,
       h('td', null, who(m.login, addedLine(m))),
-      SWITCHES.map((sw) => switchCell(sw, m)),
+      roleCell(m),
+      canCell(m),
+      signInsShown() && h('td', { class: 'sign-ins' }, signInsCell(m)),
       data.slack !== null && h('td', null, slackLine(m.login)),
       h('td', { class: 'end-cell' }, isMe(m.login) ? h('span', { class: 'foot' }, 'you')
         : h('button', { type: 'button', class: 'btn btn-delete', onclick: (e) => act('remove', m.login, e.currentTarget) }, 'Remove')));
     if (editing !== m.login) return [row];
-    return [row, h('tr', { class: 'edit-row' }, h('td', { colspan: String(SWITCHES.length + 3) }, slackEditor(m.login, data.slack?.[m.login])))];
+    return [row, h('tr', { class: 'edit-row' }, h('td', { colspan: String(columns()) }, slackEditor(m.login, data.slack?.[m.login])))];
   }
 
-  function membersCard() {
-    return h('section', { class: 'people-card' },
-      h('div', { class: 'set-head' }, h('b', null, `Members · ${data.members.length}`),
-        h('span', { class: 'foot' }, 'A tick is on. Each change saves at once; new members start with all of them off.')),
+  // A console with no My settings sends no sign-ins, and the column is left out.
+  const signInsShown = () => data.members.some((m) => Array.isArray(m.signIns));
+  const columns = () => 4 + (signInsShown() ? 1 : 0) + (data.slack !== null ? 1 : 0);
+
+  // The personal tokens a member saved on My settings (Claude, Codex, …, GitHub connected), by name alone.
+  function signInsCell(m) {
+    if (!m.signIns?.length) return h('span', { class: 'foot' }, 'None');
+    return h('span', { class: 'sign-in-list' }, m.signIns.map((name) => h('span', { class: 'pill is-ok' }, name)));
+  }
+
+  // The name the reply gives, read as its own string entry: a handle such as `constructor` falls back to itself.
+  const ownName = (login) => {
+    const named = data.names && Object.hasOwn(data.names, login) ? data.names[login] : null;
+    return typeof named === 'string' && named ? named : null;
+  };
+  const nameOf = (m) => ownName(m.login) ?? m.login;
+
+  // Members by role, in the order the roles are offered (Owner first), each role's people by name: a body of its own
+  // per role, headed by a row naming it.
+  function roleSections() {
+    const order = (data.roles ?? []).map((r) => r.id);
+    const rank = (m) => { const i = order.indexOf(m.access); return i === -1 ? order.length : i; };
+    const sorted = [...data.members].sort((a, b) => rank(a) - rank(b)
+      || nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' }) || a.login.localeCompare(b.login));
+    const bodies = [];
+    for (const m of sorted) {
+      if (bodies.at(-1)?.access !== m.access) bodies.push({ access: m.access, members: [] });
+      bodies.at(-1).members.push(m);
+    }
+    return bodies.map(({ access, members }) => h('tbody', { class: 'role-group' },
+      h('tr', { class: 'role-head' }, h('th', { scope: 'rowgroup', colspan: String(columns()) },
+        `${roleNamed(access)?.label ?? 'Other'} · ${members.length}`)),
+      members.flatMap(memberRows)));
+  }
+
+  // The table sits in the group's box, and scrolls sideways inside it on a phone.
+  function membersGroup() {
+    return group({
+      id: 'members', label: `Members · ${data.members.length}`,
+      note: 'A role sets what someone can do, and saves at once.',
+    },
       h('div', { class: 'table-scroll' }, h('table', { class: 'people-table' },
         h('thead', null, h('tr', null,
           h('th', { scope: 'col' }, 'Member'),
-          SWITCHES.map((sw) => h('th', { scope: 'col', class: `switch-cell${sw.split ? ' is-split' : ''}` }, sw.label, h('div', { class: 'th-note' }, sw.note))),
+          h('th', { scope: 'col', class: 'switch-cell' }, 'Role'),
+          h('th', { scope: 'col' }, 'What they can do'),
+          signInsShown() && h('th', { scope: 'col' }, 'Personal tokens'),
           data.slack !== null && h('th', { scope: 'col' }, 'Slack'),
           h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Remove')))),
-        h('tbody', null, data.members.flatMap(memberRows)))));
+        roleSections())),
+      inviteRow());
   }
 
   function render() {
-    const app = document.getElementById('app');
+    // People is a tab of Settings, as Secrets & webhooks is.
     const head = h('header', { class: 'page-head' },
       h('div', null,
-        h('h1', { class: 'title' }, 'People'),
-        h('p', { class: 'sub' }, 'Only these people can sign in, and each still needs write access to the repository. Admins choose what each member can do.')));
-    const body = data ? [requestsCard(), inviteCard(), membersCard()]
+        h('h1', { class: 'title' }, 'Settings ', W.scopePill('/people')),
+        W.settingsTabs('/people'),
+        h('p', { class: 'sub' }, hosted
+          ? 'Who can sign in. Owners choose what each person can do.'
+          : 'Who can sign in. Each person also needs write access to the repo.')));
+    const body = data ? [requestsGroup(), membersGroup()]
       : h('p', { class: 'empty' }, loadError ? `Could not load the list: ${loadError}` : 'Loading…');
-    app.replaceChildren(h('div', { class: 'page' }, W.nav('/people'), head, body));
+    // A row's head is a new node after each draw: draw gives it its focus back.
+    draw(app, h('div', { class: 'page' }, life.nav('/people'), head, body));
   }
 
   async function load() {
     try {
       const [people, meReply] = await Promise.all([W.getJson('/api/people'), me ? null : W.getJson('/api/me')]);
       data = people;
+      hosted = Boolean(people.hosted);
       if (meReply) me = meReply.login;
       loadError = null;
     } catch (err) {
       loadError = err.message;
     }
     // A refresh leaves the page alone while the invite field has the focus, or a Slack link is being typed, so typing is never interrupted.
-    if (document.activeElement !== invite && !editing) render();
+    if (document.activeElement !== invite && document.activeElement?.name !== 'add-role' && !editing) render();
   }
 
   render();
   load();
-  setInterval(load, REFRESH_MS);
-})();
+  // The search, or a link, that names the invite row opens it.
+  follow(life);
+  life.interval(load, REFRESH_MS);
+});
