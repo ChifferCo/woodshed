@@ -9,6 +9,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
+import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
@@ -3584,25 +3585,37 @@ export function createFleet({
   // starts on the head commit once the review approves it, as whoever added the label, and never on a commit a QA
   // session already ran or runs on, which is how a start from the webhook shows. With no review it is the label's own
   // start, on the same condition.
+  // Failures are logged and skipped: a project file that does not parse, or one pull request GitHub will not read, must
+  // not stop the rest of the poll, which is the only way /woodshed comments arrive with webhooks off.
   async function pollQaLabels(project, events, afterId, on) {
-    const gates = await pullRequests(project.name);
+    const own = triggersOf(project).label;
+    if (!events.some((e) => e.event === 'labeled' && e.id > afterId && e.issue?.pull_request && !sameLabel(e.label?.name, own))) return;
+    let gates;
+    try {
+      gates = await pullRequests(project.name);
+    } catch (err) {
+      console.warn('fleet: QA labels not polled, the project file could not be read', { message: firstLine(err), ...on });
+      return;
+    }
     const qa = gates?.qa;
     if (!qa || qa.runner !== 'woodshed') return;
     for (const t of labelTriggers(events, { label: qa.label, afterId })) {
       if (t.kind !== 'pr') continue;
-      if (gates.review) {
-        const result = await qaAfterReview({ number: t.number, project: on.project ?? null });
+      try {
+        const result = await pollQaLabel(project, gates, t, on);
         console.log('fleet: QA label seen by the poll', { number: t.number, login: t.login, outcome: result.outcome ?? 'nothing to start', ...on });
-        continue;
+      } catch (err) {
+        console.warn('fleet: QA label seen by the poll, not handled', { number: t.number, message: firstLine(err), ...on });
       }
-      const pull = await githubOf(project).pull(t.number);
-      if (state.sessions.some((s) => isQa(s) && s.number === t.number && onProject(s, project) && s.qa.sha === pull.head?.sha)) {
-        console.log('fleet: QA label seen by the poll, already tested at this commit', { number: t.number, ...on });
-        continue;
-      }
-      const result = await handleQaLabel({ number: t.number, label: qa.label, login: t.login, project: on.project ?? null });
-      console.log('fleet: QA label seen by the poll', { number: t.number, login: t.login, outcome: result.outcome ?? 'nothing to start', ...on });
     }
+  }
+
+  async function pollQaLabel(project, gates, t, on) {
+    if (gates.review) return qaAfterReview({ number: t.number, project: on.project ?? null });
+    const pull = await githubOf(project).pull(t.number);
+    const tested = state.sessions.some((s) => isQa(s) && s.number === t.number && onProject(s, project) && s.qa.sha === pull.head?.sha);
+    if (tested) return { outcome: 'already tested at this commit' };
+    return handleQaLabel({ number: t.number, label: gates.qa.label, login: t.login, project: on.project ?? null });
   }
 
   // The session's statusd runs the project file's `app.start`; the next status check says when the app is up, or down.

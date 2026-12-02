@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -2784,6 +2784,29 @@ test('a QA label the poll finds before the review approves waits for the review,
   await fleet.pollGitHub();
   assert.equal(fleet.sessions().length, 0);
   assert.deepEqual(calls.checks ?? [], [], 'the webhook posted the Waiting check, or the approval starts QA');
+});
+
+test('with no review, a QA label the poll finds starts QA, once for each commit', async () => {
+  const { fleet, github } = qaSetup({ gates: { ...QA_GATES, review: null } });
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1);
+  fleet.sessions()[0].status = 'stopped';
+  github.events = [qaLabelEvent(102)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1, 'already tested at this commit');
+});
+
+test('a project file that does not parse leaves the poll reading /woodshed comments', async () => {
+  const { fleet, github, advance, store } = qaSetup({ gates: async () => { throw new Error('.woodshed/project.yaml: pullRequests.qa.lable is not a field'); } });
+  await fleet.pollGitHub();
+  advance(1000);
+  github.events = [qaLabelEvent(101)];
+  const before = store.state.github.commentsSince;
+  await fleet.pollGitHub();
+  assert.equal(store.state.github.lastEventId, 101);
+  assert.notEqual(store.state.github.commentsSince, before, 'the poll went on to read comments');
 });
 
 test('a QA label before the review approves the head posts a waiting check and starts nothing', async () => {
