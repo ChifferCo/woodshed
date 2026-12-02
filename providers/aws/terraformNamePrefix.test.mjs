@@ -16,8 +16,9 @@ const BEFORE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '__fixt
 const DEFAULT = 'woodshed';
 const OTHER = 'acme';
 
-// The console's state folder inside its container is the image's own (console/Dockerfile), not the box's.
-const CONTAINER_PATH = /(?<=STATE_DIR=\/var\/lib\/|:\/var\/lib\/)woodshed$/;
+// The console's state folder inside its container is the image's own (console/Dockerfile), not the box's, and stays
+// where it always was, so an upgraded console finds its state.
+const CONTAINER_PATH = /(?<=STATE_DIR=\/var\/lib\/|:\/var\/lib\/)woodshed-cloud$/;
 
 // The locals the names are made of, with tfstate_bucket and tfstate_key left unset, as an installation leaves them.
 function locals(prefix) {
@@ -67,18 +68,18 @@ test('with name_prefix = "woodshed" every name, tag, path and value is the one i
   assert.equal(checked, 106);
 });
 
-test('with another name_prefix each of those names follows it, and only the container\'s own path keeps woodshed', () => {
+test('with another name_prefix each of those names follows it, and only the container\'s own path stays', () => {
   for (const [file, lines] of Object.entries(BEFORE)) {
     const now = renderedLines(file, OTHER);
     for (const line of lines) {
-      const expected = line.replace(CONTAINER_PATH, '\0').replaceAll(DEFAULT, OTHER).replace('\0', DEFAULT);
+      const expected = line.replace(CONTAINER_PATH, '\0').replaceAll(DEFAULT, OTHER).replace('\0', 'woodshed-cloud');
       assert.ok(now.has(expected), `${file} should render: ${expected.trim()}`);
     }
   }
   // And no name from before name_prefix existed is left in what it renders.
   const files = fs.readdirSync(DIR).filter((f) => /\.(tf|tftpl)$/.test(f));
   const left = files.flatMap((file) => render(file, OTHER).split('\n')
-    .filter((line) => /woodshed-cloud/i.test(line) && !isProse(file, line))
+    .filter((line) => /woodshed-cloud/i.test(line) && !isProse(file, line) && !CONTAINER_PATH.test(line))
     .map((line) => `${file}: ${line.trim()}`));
   assert.deepEqual(left, []);
 });
@@ -136,6 +137,14 @@ test('a console given none of them uses the default prefix\'s names, the ones it
   assert.deepEqual(awsNames(loadConfig(stackEnv(OTHER), { readGhToken: false })), {
     secretPrefix: 'acme/', webhookQueue: 'acme-webhooks', webhookFunction: 'acme-webhooks',
   });
+});
+
+test('the console\'s state folder in its container is the one it has always been, the image\'s and the default\'s', () => {
+  const stack = render('baseBoxStack.sh.tftpl', DEFAULT);
+  assert.match(stack, /^ {6}- WOODSHED_STATE_DIR=\/var\/lib\/woodshed-cloud$/m);
+  assert.match(stack, /^ {6}- \/var\/lib\/woodshed\/console:\/var\/lib\/woodshed-cloud$/m);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '../../console/Dockerfile'), 'utf8'), /mkdir -p \/var\/lib\/woodshed-cloud && chown node:node \/var\/lib\/woodshed-cloud/);
+  assert.equal(loadConfig({}, { readGhToken: false }).stateDir, '/var/lib/woodshed-cloud', 'a console with no WOODSHED_STATE_DIR opens the store it always did');
 });
 
 test('the Webhooks page points at the log of the installation\'s own function', () => {

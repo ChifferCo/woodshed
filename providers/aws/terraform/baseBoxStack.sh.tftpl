@@ -158,7 +158,7 @@ services:
 %{ endif ~}
       - WOODSHED_HOSTS=${public_ip}
       - WOODSHED_REQUIRE_SIGN_IN=1
-      - WOODSHED_STATE_DIR=/var/lib/woodshed
+      - WOODSHED_STATE_DIR=/var/lib/woodshed-cloud
 %{ if repo != "" ~}
       - WOODSHED_REPO=${repo}
 %{ endif ~}
@@ -198,7 +198,7 @@ services:
       - WOODSHED_TUNNEL_MONGO=${private_ip}:27017
 %{ endif ~}
     volumes:
-      - /var/lib/${name_prefix}/console:/var/lib/woodshed
+      - /var/lib/${name_prefix}/console:/var/lib/woodshed-cloud
 
   caddy:
     # Built by ${name_prefix}-up with `docker build`: Compose's own build needs a newer buildx than

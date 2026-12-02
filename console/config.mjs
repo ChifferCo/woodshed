@@ -357,7 +357,8 @@ export function loadConfig(env = process.env, { readGhToken = true } = {}) {
     // A trusted proxy's identity header is sign-in, and always required (trustedIdentity.mjs).
     requireSignIn: envValue(env, 'REQUIRE_SIGN_IN') === '1' || Boolean(identitySecret),
     trustedIdentitySecret: identitySecret,
-    stateDir: envValue(env, 'STATE_DIR') || '/var/lib/woodshed',
+    // Where a console's state has always been by default: moving it would open an empty store on upgrade.
+    stateDir: envValue(env, 'STATE_DIR') || '/var/lib/woodshed-cloud',
     // The repos this installation works on (projects.mjs), or none until an admin adds one on the Console settings page.
     projects: loadProjects(env),
     // A folder of `<owner>/<name>.yaml` project files, each for a repo with no .woodshed/project.yaml of its own
