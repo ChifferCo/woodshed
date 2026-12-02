@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createPrAnnouncer } from './prAnnouncer.mjs';
+import { feedbackFor, passedNotesFor } from './prMessages.mjs';
 import { reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
@@ -32,13 +33,14 @@ const UNEXPANDED_SKIP = {
 
 function setup({
   reviews = [verdict('APPROVED')], runs = allShards('success'), pull = {}, heard = false, files = ['app/page.tsx'], qaWaitMs, flowing = false,
-  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW },
+  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW }, ownApp = null, runsOnName = null,
 } = {}) {
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const github = {
     reviews: async () => reviews,
     checkRuns: async () => runs,
     pullFiles: async () => files,
+    pullFileChanges: async () => files.map((f) => (typeof f === 'string' ? { filename: f, previousFilename: null, status: 'modified', patch: '' } : f)),
     defaultBranchFile: async (path) => workflows[path] ?? null,
     comments: [],
     comment: async function (number, body) { github.comments.push({ number, body }); return 1; },
@@ -56,10 +58,19 @@ function setup({
     pull: async (number) => ({
       reads: ++github.reads,
       number, title: 'Add GTM', html_url: `https://github.com/acme/app/pull/${number}`, state: 'open', draft: false, head: { sha: 'abc' },
-      created_at: '2026-10-26T12:00:00Z', ...pull,
+      created_at: '2026-10-26T12:00:00Z', user: { login: 'joel' }, ...pull,
     }),
   };
-  const slack = { available: true, posts: [], async postPr(pr) { this.posts.push(pr); return true; } };
+  const slack = {
+    available: true, posts: [], replies: [], reactions: [],
+    async postPr(pr) { this.posts.push(pr); return this.postResult ?? true; },
+    async reply(r) { this.replies.push(r); return true; },
+    async react(r) {
+      this.reactions.push(r);
+      if ((this.missingEmoji ?? []).includes(r.name)) return { ok: false, error: 'invalid_name' };
+      return this.reactError ? { ok: false, error: this.reactError } : { ok: true, error: null };
+    },
+  };
   const store = { state: {}, save() {} };
   const told = [];
   const dropped = [];
@@ -70,8 +81,9 @@ function setup({
   };
   const holder = { gates };
   const announcer = createPrAnnouncer({
-    store, github, slack, gates: async () => (typeof holder.gates === 'function' ? holder.gates() : holder.gates), now: () => clock, events,
-    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
+    store, github, slack, gates: async (name, number) => (typeof holder.gates === 'function' ? holder.gates(name, number) : holder.gates), now: () => clock, events,
+    ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), ...(ownApp && { ownApp: () => ownApp }), ...(runsOnName && { runsOnName: () => runsOnName }),
+    webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
   });
   const session = { id: 's1', prUrl: 'https://github.com/acme/app/pull/7', createdAt: '2026-10-26T11:00:00Z' };
   return { announcer, github, slack, store, session, told, dropped, gaveUp, holder, advance: (ms) => { clock += ms; } };
@@ -101,6 +113,15 @@ test('an approved pull request with a green suite is posted, then no longer wait
   assert.deepEqual(slack.posts.map((p) => [p.title, p.url]), [['Add GTM', 'https://github.com/acme/app/pull/7']], 'the one line, as before');
   assert.match(slack.posts[0].brief, /^👉 \*\*Please look before merging\*\*/, 'the thread starts with the verdict: the post above has the title');
   assert.deepEqual(store.state.slackPending, []);
+});
+
+test('a pull request whose author chose no review is posted with no verdict: its gates come without the review', async () => {
+  const asked = [];
+  const { announcer, slack, session } = setup({ reviews: [], gates: (name, number) => { asked.push(number); return { ...GATES, review: null }; } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(asked, [7], 'the gates are asked for this pull request');
+  assert.deepEqual(slack.posts.map((p) => p.title), ['Add GTM']);
 });
 
 for (const [why, opts] of [
@@ -416,7 +437,7 @@ test('the brief is one PR comment, written once and then updated in place, and t
   assert.match(first.slack.posts[0].brief, /\[Full brief →\]\(https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1\)$/);
 
   const again = setup();
-  again.github.onPr = [{ id: 42, user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, body: '## 🧭 Decision brief\n\nold' }];
+  again.github.onPr = [{ id: 42, user: { login: 'acme-woodshed[bot]', type: 'Bot' }, body: '## 🧭 Decision brief\n\nold' }];
   await again.announcer.track(again.session);
   await again.announcer.check();
   assert.deepEqual(again.github.comments, [], 'no second comment');
@@ -680,4 +701,701 @@ test('a tracked pull request whose channel is cleared waits for one, and is stil
   await announcer.check();
   assert.deepEqual(dropped.map((d) => [d.item.number, d.why]), [[7, 'closed'], [8, 'no Slack channel']]);
   assert.deepEqual(store.state.slackPending, []);
+});
+
+test('a watched pull request is never posted, hears its pass once per commit, and ends with its session', async () => {
+  const { announcer, slack, store, session, told, dropped, github } = setup({ heard: true });
+  let listening = 'yes';
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => listening },
+  });
+  assert.equal(announcer.available, true);
+  const { pull } = github;
+  github.pull = async (number) => ({ ...(await pull(number)), user: { login: 'joel' } });
+  await watcher.track({ ...session, owner: 'Joel', createdAt: '2026-10-27T00:00:00Z' }, null, { watch: true });
+  assert.deepEqual(store.state.slackPending.map((p) => [p.number, p.watch]), [[7, true]], 'watched though older than the session: its owner opened it');
+  assert.deepEqual([...watcher.waitingSessions()], []);
+  await watcher.check();
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 1, 'the second read of the same commit says nothing');
+  assert.match(told[0], /^PR #7 at abc passed its review and suites: the review verdict is APPROVE \(https:.*\), and e2e suite passed\. .*\[review\]\[e2e\].*say here what you decline and why.*`gh pr checks 7`: wait for any other check still pending .*name each check that still fails and why it is not your change.s, and stop\.$/);
+  assert.doesNotMatch(told[0], /PR comment/, 'its owner reads the terminal');
+  assert.deepEqual(slack.posts, []);
+  assert.deepEqual(github.comments, []);
+  listening = 'ended';
+  clock += MINUTE;
+  await watcher.check();
+  assert.deepEqual([store.state.slackPending, dropped], [[], ['its session ended']]);
+});
+
+test('a watched pull request runs out of time with nothing written on GitHub, and one with no gates is not watched', async () => {
+  const { store, session, told, dropped, github } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const holder = { gates: GATES };
+  const gaveUp = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => holder.gates, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, gaveUp: () => { gaveUp.push(1); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.match(told[0], /asks for changes/);
+  clock += 61 * MINUTE;
+  await watcher.check();
+  assert.deepEqual([dropped, gaveUp, github.comments, told.length], [['watched as long as a pull request may wait'], [], [], 1]);
+  holder.gates = null;
+  await watcher.track({ ...session, id: 's2', owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.deepEqual(dropped.at(-1), 'no review or suite to watch');
+});
+
+test('a green watched pull request is dropped at the deadline, untold of anything after it', async () => {
+  const { store, session, told, dropped, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.equal(told.length, 1, 'the pass');
+  clock += 61 * MINUTE;
+  github.pull = async (number) => ({ number, state: 'open', draft: false, head: { sha: 'def' }, created_at: '2026-10-26T12:00:00Z', user: { login: 'joel' } });
+  await watcher.check();
+  assert.deepEqual([told.length, dropped, store.state.slackPending], [1, ['watched as long as a pull request may wait'], []]);
+});
+
+test('two My Woodshed sessions and a shared one on one pull request are each tracked, and each private one is told', async () => {
+  const { announcer, store, session, told, slack } = setup({ heard: true, reviews: [verdict('CHANGES_REQUESTED')] });
+  const tellers = [];
+  const watcher = createPrAnnouncer({
+    store, github: setup({ reviews: [verdict('CHANGES_REQUESTED')] }).github, slack, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { tellers.push(item.sessionId); told.push(text); return true; } },
+  });
+  await watcher.track({ ...session, id: 'p1', owner: 'joel' }, null, { watch: true });
+  await watcher.track({ ...session, id: 'p2', owner: 'joel' }, null, { watch: true });
+  await watcher.track({ ...session, id: 'p1', owner: 'joel' }, null, { watch: true });
+  await watcher.track(session);
+  assert.deepEqual(store.state.slackPending.map((p) => [p.sessionId, Boolean(p.watch)]), [['p1', true], ['p2', true], ['s1', false]]);
+  assert.deepEqual([...watcher.waitingSessions()], ['s1'], 'the shared one still waits for its post');
+  assert.deepEqual(watcher.stale([7]), [7]);
+  await watcher.check();
+  assert.deepEqual(tellers, ['p1', 'p2', 's1']);
+  assert.equal(announcer.available, true);
+});
+
+for (const [what, pull, watched] of [
+  ['a teammate\'s pull request opened after the session started', { user: { login: 'ana-dev' }, body: 'Started by @ana-dev via Woodshed.' }, false],
+  ['a teammate\'s pull request whose body names the owner', { user: { login: 'ana-dev' }, body: 'Started by @joel via Woodshed.' }, false],
+  ['a pull request the App opened from the session\'s branch after it started', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' } }, true],
+  ['a pull request another app opened from the session\'s branch', { user: { login: 'other-bot[bot]', type: 'Bot' } }, false],
+  ['a pull request the App opened from a branch differing from the session\'s only in case', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/Joel-s1', repo: { full_name: 'acme/app' } } }, false],
+  ['a pull request the App opened from the branch the console made for an issue\'s session', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/42-s1', repo: { full_name: 'acme/app' } } }, true],
+  ['a pull request the App opened from a teammate\'s branch the session checked out', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/ana-dev-s1', repo: { full_name: 'acme/app' } } }, false],
+  ['a pull request the App opened from an existing branch the session was started on', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'feature/shared', repo: { full_name: 'acme/app' } } }, false],
+  ['a pull request the App opened from a fork\'s branch of the same name', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/joel-s1', repo: { full_name: 'someone/app' } } }, false],
+  ['a pull request the App opened from another branch', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/other' } }, false],
+  ['a pull request the App opened before the session started', { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, created_at: '2026-10-26T10:00:00Z' }, false],
+]) {
+  test(`a My Woodshed session watches ${what}: ${watched}`, async () => {
+    const repo = { full_name: 'acme/app' };
+    const { store, session, github } = setup({ pull: { head: { sha: 'abc', ref: 'woodshed/joel-s1', repo }, base: { repo }, ...pull } });
+    const watcher = createPrAnnouncer({
+      store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'), ownApp: () => ({ slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' }),
+    });
+    // The console made the session `woodshed/joel-s1` (or `woodshed/42-s1` for an issue), except a session started on
+    // an existing branch, which has no branch of its own; each is checked out on the pull request's branch.
+    const ref = pull.head?.ref ?? 'woodshed/joel-s1';
+    const madeBranch = ref === 'feature/shared' ? undefined : ref === 'woodshed/42-s1' ? ref : 'woodshed/joel-s1';
+    assert.equal(await watcher.track({ ...session, owner: 'joel', branch: ref, ...(madeBranch ? { madeBranch } : {}) }, null, { watch: true }), watched);
+    assert.equal((store.state.slackPending ?? []).length, watched ? 1 : 0);
+  });
+}
+
+test('a watch renewed by a resumed session starts its wait over', async () => {
+  const { store, session, told, dropped, github } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  clock += 61 * MINUTE;
+  watcher.renew(session.id);
+  await watcher.check();
+  assert.deepEqual([store.state.slackPending.length, dropped], [1, []]);
+  assert.match(told[0], /asks for changes/);
+});
+
+test('an app\'s pull request waits for the App\'s login before it is watched or not', async () => {
+  const repo = { full_name: 'acme/app' };
+  const { store, session, github } = setup({ pull: { user: { login: 'woodshed-cloud[bot]', type: 'Bot' }, head: { sha: 'abc', ref: 'woodshed/joel-s1', repo }, base: { repo } } });
+  let app = null;
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const watcher = createPrAnnouncer({ store, github, slack: null, gates: async () => GATES, now: () => clock, ownApp: () => app });
+  const mine = { ...session, owner: 'joel', branch: 'woodshed/joel-s1', madeBranch: 'woodshed/joel-s1' };
+  assert.equal(await watcher.track(mine, null, { watch: true }), 'later');
+  const reads = github.reads;
+  assert.equal(await watcher.track(mine, null, { watch: true }), 'later');
+  assert.equal(github.reads, reads, 'not read again within the minute');
+  clock += MINUTE;
+  app = { slug: 'other', login: 'other-bot[bot]' };
+  assert.equal(await watcher.track(mine, null, { watch: true }), false);
+  app = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
+  assert.equal(await watcher.track(mine, null, { watch: true }), true);
+});
+
+test('the pass note names a suite its path filters leave out as not run, not passed', async () => {
+  const { store, session, told, github } = setup({ runs: [], files: ['docs/readme.md'] });
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { told.push(text); return true; } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.match(told[0], /APPROVE \(https:[^)]*\), and e2e suite does not run for the files this PR changes\./);
+  assert.doesNotMatch(told[0], /e2e suite passed/);
+});
+
+test('a watched session not typed into yet is told again at the next check', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let answer = 'later';
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return answer; }, dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  answer = true;
+  clock += MINUTE;
+  await watcher.check();
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'told again once, then not again');
+  assert.deepEqual([dropped, store.state.slackPending.length], [[], 1]);
+});
+
+test('a watch whose wait runs out while GitHub is read tells the session nothing', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const { checkRuns } = github;
+  github.checkRuns = async (sha) => { clock += 2 * MINUTE; return checkRuns(sha); };
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  clock += 59 * MINUTE;
+  await watcher.check();
+  assert.deepEqual([told, dropped], [[], ['watched as long as a pull request may wait']]);
+});
+
+test('the pass note of a pull request with no review says only its suites passed', () => {
+  const text = passedNotesFor({ number: 7, sha: 'abcdef1', review: null, suites: [{ name: 'e2e suite' }], gates: { ...GATES, review: null } });
+  assert.match(text, /^PR #7 at abcdef1 passed its suites: e2e suite passed\. If there is nothing left to do, run `gh pr checks 7`/);
+  assert.doesNotMatch(text, /review/);
+});
+
+test('a resumed session\'s watch tells the new run where the pull request stands, whatever the old run heard', async () => {
+  const { store, session, github } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; } },
+  });
+  const mine = { ...session, owner: 'joel' };
+  await watcher.track(mine, null, { watch: true });
+  await watcher.check();
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 1);
+  watcher.renew(mine.id);
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'the verdict is told to the resumed run');
+  assert.match(told[1], /asks for changes/);
+});
+
+test('a check whose GitHub reads span a resume tells the new run nothing from them', async () => {
+  const { store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; } },
+  });
+  const mine = { ...session, owner: 'joel' };
+  await watcher.track(mine, null, { watch: true });
+  const { checkRuns } = github;
+  let resumeDuringRead = true;
+  github.checkRuns = async (sha) => {
+    if (resumeDuringRead) {
+      resumeDuringRead = false;
+      watcher.renew(mine.id);
+    }
+    return checkRuns(sha);
+  };
+  await watcher.check();
+  assert.deepEqual([told, store.state.slackPending[0].passedSha], [[], undefined], 'the old run\'s reads are dropped');
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 1, 'the new run is told on its own check');
+});
+
+test('a closed pull request read before a resume does not drop the renewed watch', async () => {
+  const { store, session, github } = setup({ pull: { state: 'closed' } });
+  const mine = { ...session, owner: 'joel' };
+  const watcher = createPrAnnouncer({ store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z') });
+  await watcher.track(mine, null, { watch: true });
+  const { pull } = github;
+  let resumeDuringRead = true;
+  github.pull = async (number) => {
+    const read = await pull(number);
+    if (resumeDuringRead) {
+      resumeDuringRead = false;
+      watcher.renew(mine.id);
+    }
+    return read;
+  };
+  await watcher.check();
+  assert.deepEqual(store.state.slackPending.map((p) => [p.number, p.run]), [[7, 1]]);
+});
+
+test('a watched session not told yet is tried each minute while webhooks flow, and back to the fallback once told', async () => {
+  const { store, session, github } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let answer = 'later';
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, webhooksFlowing: () => true, fallbackMs: 5 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return answer; } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  answer = true;
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'tried again a minute later, not at the fallback');
+  github.reviews = async () => [verdict('CHANGES_REQUESTED')];
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'told: read again only at the fallback or a webhook');
+});
+
+test('a private session\'s feedback asks its owner at the terminal, never Slack or a Needs a human comment', () => {
+  const runs = [shard(1, 'failure')];
+  for (const broken of [[{ suite: SUITE, outcome: 'failed' }], [{ suite: SUITE, outcome: 'skipped' }]]) {
+    const text = feedbackFor({ number: 7, sha: 'abcdef1', review: verdict('CHANGES_REQUESTED'), broken, runs, gates: GATES, watch: true });
+    assert.doesNotMatch(text, /Slack|Needs a human/);
+    assert.match(text, /ask what to do, then wait for the answer/);
+    assert.match(feedbackFor({ number: 7, sha: 'abcdef1', review: null, broken, runs, gates: GATES }), /Needs a human/, 'a shared session\'s is as it was');
+  }
+});
+
+test('a watch whose session is on another pull request for now waits, keeping what it told, and goes on once it is back', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let where = 'yes';
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => where },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  where = 'elsewhere';
+  github.checkRuns = async () => [...allShards('success').slice(0, 3), shard(4, 'failure')];
+  clock += MINUTE;
+  await watcher.check();
+  assert.deepEqual([told.length, dropped, store.state.slackPending.length], [1, [], 1], 'waits, told nothing');
+  where = 'yes';
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2);
+  assert.match(told[1], /e2e suite failed/);
+  assert.doesNotMatch(told[1], /asks for changes/, 'the verdict it heard before is not told again');
+});
+
+test('a watch that ran out is not started again by its session coming back, only by a resume', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => 'elsewhere' },
+  });
+  const mine = { ...session, owner: 'joel' };
+  await watcher.track(mine, null, { watch: true });
+  clock += 61 * MINUTE;
+  await watcher.check();
+  assert.deepEqual([dropped, store.state.slackPending], [['watched as long as a pull request may wait'], []]);
+  assert.equal(await watcher.track(mine, null, { watch: true }), false, 'back on it: not watched again');
+  assert.deepEqual(store.state.slackPending, []);
+  watcher.renew(mine.id);
+  assert.equal(await watcher.track(mine, null, { watch: true }), true, 'resumed: watched again');
+});
+
+test('a waiting watch still ends when its pull request closes', async () => {
+  const { store, session, github, dropped } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: () => true, dropped: (item, why) => { dropped.push(why); }, listening: () => 'elsewhere' },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.equal(store.state.slackPending.length, 1);
+  const { pull } = github;
+  github.pull = async (number) => ({ ...(await pull(number)), state: 'closed' });
+  clock += MINUTE;
+  await watcher.check();
+  assert.deepEqual([dropped, store.state.slackPending], [['closed'], []]);
+});
+
+test('a project removed while a watch reads its gates ends the watch, reading nothing of another repo', async () => {
+  const { store, session, github, dropped } = setup();
+  let gone = false;
+  const defaultReads = [];
+  const defaultRepo = { pull: async (number) => { defaultReads.push(number); return { number, state: 'closed', head: { sha: 'zzz' } }; } };
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github: defaultRepo, githubOf: (name) => (name === 'web' && !gone ? github : defaultRepo), slack: null,
+    gates: async () => { gone = true; return GATES; }, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => (gone ? 'ended' : 'yes') },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, { name: 'web', repo: 'acme/web' }, { watch: true });
+  await watcher.check();
+  assert.deepEqual([dropped, defaultReads, told], [['its session ended'], [], []]);
+});
+
+test('a push while a watch reads the gates tells nothing of the old commit', async () => {
+  const { store, session, github } = setup();
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { told.push(text); return true; } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  const { pull } = github;
+  let pushed = false;
+  github.pull = async (number) => ({ ...(await pull(number)), head: { sha: pushed ? 'def' : 'abc' } });
+  const { checkRuns } = github;
+  github.checkRuns = async (sha) => { pushed = true; return checkRuns(sha); };
+  await watcher.check();
+  assert.deepEqual([told, store.state.slackPending[0].passedSha], [[], undefined]);
+});
+
+test('a pull request closed while a watch reads its gates ends the watch, telling nothing', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('CHANGES_REQUESTED')] });
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  const { pull } = github;
+  let closed = false;
+  github.pull = async (number) => ({ ...(await pull(number)), state: closed ? 'closed' : 'open' });
+  const { checkRuns } = github;
+  github.checkRuns = async (sha) => { closed = true; return checkRuns(sha); };
+  await watcher.check();
+  assert.deepEqual([told, dropped, store.state.slackPending], [[], ['closed'], []]);
+});
+
+test('a session\'s ran-out watch is remembered however many others run out, and forgotten once the session is gone', async () => {
+  const { store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const known = new Set(['s1']);
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock, giveUpMs: () => 60 * MINUTE,
+    events: { feedback: () => true, listening: () => 'elsewhere' }, sessionKnown: (id) => known.has(id),
+  });
+  const mine = { ...session, owner: 'joel' };
+  await watcher.track(mine, null, { watch: true });
+  for (let n = 0; n < 600; n++) {
+    known.add(`o${n}`);
+    await watcher.track({ ...session, id: `o${n}`, owner: 'joel' }, null, { watch: true });
+  }
+  clock += 61 * MINUTE;
+  await watcher.check();
+  assert.equal(Object.keys(store.state.watchesExpired).length, 601);
+  assert.equal(await watcher.track(mine, null, { watch: true }), false, 'still remembered');
+  known.delete('s1');
+  await watcher.check();
+  assert.equal(store.state.watchesExpired.s1, undefined);
+});
+
+test('a waiting watch ends when its project file drops every gate', async () => {
+  const { store, session, github, dropped } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const holder = { gates: GATES };
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => holder.gates, now: () => clock,
+    events: { feedback: () => true, dropped: (item, why) => { dropped.push(why); }, listening: () => 'elsewhere' },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  holder.gates = null;
+  clock += MINUTE;
+  await watcher.check();
+  assert.deepEqual([dropped, store.state.slackPending], [['no review or suite to watch'], []]);
+});
+
+// A trusted Low merge-risk check and a passing QA check on the head, so the brief's tier is Low and QA passed. The
+// Merge risk check links run 41700000001, which the harness maps to review.yml on `abc`, so the console trusts it.
+const LOW_RISK = {
+  name: 'Merge risk', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'neutral',
+  output: { title: 'Low: a one-line copy change', summary: '' }, details_url: 'https://github.com/acme/app/actions/runs/41700000001',
+};
+const QA_PASS = { name: 'QA', app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success', output: { title: 'Pass: 2 test cases passed' } };
+const OWN_BRANCH = { head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { ref: 'main', repo: { full_name: 'acme/app', default_branch: 'main' } } };
+const AUTO = (over = {}) => ({ ...GATES, autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'], ...over } });
+
+function autoSetup(gatesOver, setupOver = {}) {
+  const calls = { merged: [], enqueued: [] };
+  const s = setup({
+    runs: [...allShards('success'), LOW_RISK, QA_PASS],
+    pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...(setupOver.pull ?? {}) }, files: ['docs/x.md'], gates: gatesOver,
+    ...setupOver, ...(setupOver.pull ? { pull: { labels: [{ name: 'qa' }], ...OWN_BRANCH, ...setupOver.pull } } : {}),
+  });
+  s.github.mergeInfo = async () => ({ nodeId: 'PR_1', headSha: 'abc', state: 'open', draft: false, mergeableState: 'clean', mergeQueueEnabled: false, inMergeQueue: false, ...(setupOver.mergeInfo ?? {}) });
+  s.github.squashMergePull = async (number, headSha, subject) => { calls.merged.push({ number, headSha, subject }); return 'd'.repeat(40); };
+  s.github.combinedStatus = async () => setupOver.status ?? 'pending';
+  s.github.enqueuePull = async (nodeId, headSha) => { calls.enqueued.push({ nodeId, headSha }); return 1; };
+  return { ...s, calls };
+}
+
+test('auto-merge: an eligible pull request is squash-merged when there is no merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO());
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [{ number: 7, headSha: 'abc', subject: 'Add GTM (#7)' }]);
+  assert.deepEqual(calls.enqueued, []);
+});
+
+test('auto-merge: it enqueues instead when the base branch has a merge queue', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { mergeQueueEnabled: true } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.enqueued, [{ nodeId: 'PR_1', headSha: 'abc' }]);
+  assert.deepEqual(calls.merged, []);
+});
+
+test('auto-merge: off, a disallowed tier, and a file outside the paths each hold it', async () => {
+  for (const over of [{ enabled: false }, { tiers: ['Medium'] }, { paths: ['src/'] }]) {
+    const { announcer, session, calls } = autoSetup(AUTO(over));
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(over));
+  }
+});
+
+test('auto-merge: a head that moved since the brief is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { mergeInfo: { headSha: 'moved' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a failing check that is not a configured suite holds it', async () => {
+  const lint = { name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status: 'completed', conclusion: 'failure' };
+  const { announcer, session, calls } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: only the console pullRequests.runsOn names merges', async () => {
+  const other = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' } });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console holds it');
+  const named = autoSetup({ ...AUTO(), runsOn: 'woodshed-internal[bot]' }, { ownApp: { slug: 'woodshed-internal', login: 'woodshed-internal[bot]' } });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a runsOn naming one of an App\'s consoles merges only from that console', async () => {
+  const app = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
+  const gates = { ...AUTO(), runsOn: 'woodshed-cloud[bot]/team-a' };
+  const other = autoSetup(gates, { ownApp: app, runsOnName: 'team-b' });
+  await other.announcer.track(other.session);
+  await other.announcer.check();
+  assert.deepEqual([other.calls.merged, other.calls.enqueued], [[], []], 'another console of the same App holds it');
+  const named = autoSetup(gates, { ownApp: app, runsOnName: 'team-a' });
+  await named.announcer.track(named.session);
+  await named.announcer.check();
+  assert.equal(named.calls.merged.length, 1, 'the named console merges');
+});
+
+test('auto-merge: a branch from a fork, or from a deleted fork, is not merged', async () => {
+  for (const repo of [{ full_name: 'someone/app' }, null]) {
+    const { announcer, session, calls } = autoSetup(AUTO(), { pull: { head: { sha: 'abc', repo } } });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], JSON.stringify(repo));
+  }
+});
+
+test('auto-merge: QA with nothing to test passes only for a change the paths confine', async () => {
+  const skipped = { ...QA_PASS, conclusion: 'neutral', output: { title: 'Not covered: nothing to test' } };
+  const runs = [...allShards('success'), LOW_RISK, skipped];
+  const inPaths = autoSetup(AUTO(), { runs });
+  await inPaths.announcer.track(inPaths.session);
+  await inPaths.announcer.check();
+  assert.equal(inPaths.calls.merged.length, 1, 'a docs change QA had nothing to test in merges');
+  const anyPath = autoSetup(AUTO({ paths: [] }), { runs, files: ['src/app.ts'] });
+  await anyPath.announcer.track(anyPath.session);
+  await anyPath.announcer.check();
+  assert.deepEqual(anyPath.calls.merged, [], 'with no paths, QA has to pass');
+});
+
+test('auto-merge: a change to the repo\'s CI or agent instructions waits for a person', async () => {
+  for (const name of ['.github/workflows/ci.yml', 'docs/CLAUDE.md']) {
+    const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [name] });
+    await announcer.track(session);
+    await announcer.check();
+    assert.deepEqual([calls.merged, calls.enqueued], [[], []], name);
+  }
+});
+
+test('auto-merge: a pull request that weakens its tests waits for a person', async () => {
+  const weaker = { filename: 'src/a.test.ts', previousFilename: null, status: 'modified', patch: "+  it.skip('works', () => {" };
+  const { announcer, session, calls } = autoSetup(AUTO({ paths: [] }), { files: [weaker] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a check still running is waited for, and the pull request is posted once', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, slack, store, session, calls, advance, dropped } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(calls.merged, [], 'not while lint runs');
+  assert.equal(slack.posts.length, 1);
+  assert.equal(store.state.slackPending.length, 1, 'it keeps waiting');
+  assert.deepEqual(dropped, ['posted'], 'its session hears it was posted');
+  assert.equal(announcer.waitingSessions().size, 0, 'and is not kept running for the merge');
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'success')];
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1, 'merged once lint passed');
+  assert.equal(slack.posts.length, 1, 'not posted again');
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a check that fails while it is waited for lets the pull request go unmerged', async () => {
+  const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
+  await announcer.track(session);
+  await announcer.check();
+  github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'failure')];
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, []);
+});
+
+test('auto-merge: a pull request into a branch other than the default one is not merged', async () => {
+  const { announcer, session, calls } = autoSetup(AUTO(), { pull: { base: { ref: 'release-1', repo: { full_name: 'acme/app', default_branch: 'main' } } } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+});
+
+test('auto-merge: a commit status failing or pending holds it until GitHub no longer calls it unstable', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
+  assert.equal(store.state.slackPending.length, 1, 'decided again later');
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => ({ ...(await read(n)), mergeableState: 'clean' });
+  advance(5 * 60 * 1000);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1);
+});
+
+test('auto-merge: a failing commit status holds it for good, and GitHub still working it out is decided again', async () => {
+  const failing = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' }, status: 'failure' });
+  await failing.announcer.track(failing.session);
+  await failing.announcer.check();
+  assert.deepEqual(failing.calls.merged, []);
+  assert.deepEqual(failing.store.state.slackPending, [], 'not read again');
+  const unknown = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unknown' } });
+  await unknown.announcer.track(unknown.session);
+  await unknown.announcer.check();
+  assert.equal(unknown.store.state.slackPending.length, 1, 'read again');
+});
+
+test('auto-merge: a merge waiting on checks is read every 5 minutes and let go after 3 hours', async () => {
+  const { announcer, github, store, session, calls, advance } = autoSetup(AUTO(), { mergeInfo: { mergeableState: 'unstable' } });
+  await announcer.track(session);
+  await announcer.check();
+  let reads = 0;
+  const read = github.mergeInfo;
+  github.mergeInfo = async (n) => { reads++; return read(n); };
+  advance(2 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 0, 'not read again within 5 minutes');
+  advance(3 * 60 * 1000);
+  await announcer.check();
+  assert.equal(reads, 1);
+  advance(3 * 60 * 60 * 1000);
+  await announcer.check();
+  assert.deepEqual(calls.merged, []);
+  assert.deepEqual(store.state.slackPending, [], 'let go once the wait ran out');
+});
+
+test('auto-merge: the Slack post gets a :merge: reaction and a line in its thread once the console merges it', async () => {
+  const { announcer, slack, session, calls } = autoSetup(AUTO());
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(calls.merged.length, 1);
+  assert.deepEqual(slack.reactions, [{ channel: 'C1', ts: '111.222', name: 'merge' }]);
+  assert.deepEqual(slack.replies, [{ channel: 'C1', threadTs: '111.222', markdown: '🤖 Merged as `ddddddd`: Low merge risk, within the auto-merge rules.' }]);
+});
+
+test('auto-merge: a pull request added to the merge queue says so in its thread', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO(), { mergeInfo: { mergeQueueEnabled: true } });
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.replies.map((r) => r.markdown), ['🤖 Added to the merge queue: Low merge risk, within the auto-merge rules.']);
+});
+
+test('auto-merge: a held pull request gets nothing in Slack beyond its post', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO({ tiers: ['Medium'] }));
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([slack.reactions, slack.replies], [[], []]);
+});
+
+test('auto-merge: a workspace without a :merge: emoji gets a check mark instead', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO());
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  slack.missingEmoji = ['merge'];
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.reactions.map((r) => r.name), ['merge', 'white_check_mark']);
+});
+
+test('auto-merge: a :merge: reaction refused for another reason is not swapped for a check mark', async () => {
+  const { announcer, slack, session } = autoSetup(AUTO());
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  slack.reactError = 'already_reacted';
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.reactions.map((r) => r.name), ['merge']);
 });

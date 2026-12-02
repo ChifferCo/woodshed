@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { appendedBySecret, createProjectReader } from './projectFile.mjs';
+import { createProjectReader } from './projectFile.mjs';
 
 const PROJECT = `
 version: 1
@@ -11,12 +11,12 @@ env: {}
 envFiles:
   - path: app/.env
     secret: app-env
-    lines:
+    overrides:
       - DATABASE_HOST={{PGHOST}}
       - PORT={{PORT}}
   - path: app/.env.local
     secret: null
-    lines: [X=1]
+    overrides: [X=1]
 databases: []
 app: null
 editor: true
@@ -25,24 +25,30 @@ setup: null
 pullRequests: null
 `;
 
-test('the variables each secret\'s env file always gets are its lines\' names; a file with no secret has none listed', () => {
-  assert.deepEqual([...appendedBySecret(PROJECT)], [['app-env', ['DATABASE_HOST', 'PORT']]]);
-});
+// The names one env file's overrides write, read through repoLayer; none when the file could not be read.
+async function overridesOf(reader, secret) {
+  try {
+    const layer = await reader.repoLayer();
+    return layer.envFiles.find((f) => f.secret === secret)?.overrides.map((l) => l.split('=')[0]) ?? [];
+  } catch {
+    return [];
+  }
+}
 
 test('the reader keeps what it read for a while, and a repo with no project file or an unreadable one lists nothing', async () => {
   let reads = 0;
   let clock = 0;
   const reader = createProjectReader({ github: { projectFile: async () => { reads += 1; return PROJECT; } }, now: () => clock });
-  assert.deepEqual(await reader.appendedFor('app-env'), ['DATABASE_HOST', 'PORT']);
-  assert.deepEqual(await reader.appendedFor('other'), []);
+  assert.deepEqual(await overridesOf(reader, 'app-env'), ['DATABASE_HOST', 'PORT']);
+  assert.deepEqual(await overridesOf(reader, 'other'), []);
   assert.equal(reads, 1);
   clock = 11 * 60_000;
-  await reader.appendedFor('app-env');
+  await overridesOf(reader, 'app-env');
   assert.equal(reads, 2, 'read again after ten minutes');
   const none = createProjectReader({ github: { projectFile: async () => null } });
-  assert.deepEqual(await none.appendedFor('app-env'), []);
+  assert.deepEqual(await overridesOf(none, 'app-env'), []);
   const broken = createProjectReader({ github: { projectFile: async () => { throw new Error('boom'); } } });
-  assert.deepEqual(await broken.appendedFor('app-env'), []);
+  assert.deepEqual(await overridesOf(broken, 'app-env'), []);
 });
 
 test('the gates for a pull request are the file\'s pullRequests; an unread file is an error, not a repo with none', async (t) => {
@@ -53,7 +59,7 @@ test('the gates for a pull request are the file\'s pullRequests; an unread file 
   ].join('\n'));
   const reader = createProjectReader({ github: { projectFile: async () => gated } });
   assert.deepEqual(await reader.pullRequests(), {
-    review: null, suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: '[e2e]' }], qa: null, mergeRisk: null,
+    review: null, suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: '[e2e]' }], qa: null, mergeRisk: null, autoMerge: null,
   });
   assert.equal(await createProjectReader({ github: { projectFile: async () => PROJECT } }).pullRequests(), null);
   assert.equal(await createProjectReader({ github: { projectFile: async () => null } }).pullRequests(), null, 'no project file');
@@ -93,7 +99,7 @@ test('files asked for at once share one read, and none of them sees an empty ans
   let reads = 0;
   const github = { projectFile: async () => { reads += 1; await new Promise((r) => setTimeout(r, 20)); return PROJECT; } };
   const reader = createProjectReader({ github });
-  const [a, b, c] = await Promise.all([reader.appendedFor('app-env'), reader.appendedFor('app-env'), reader.appendedFor('other')]);
+  const [a, b, c] = await Promise.all([overridesOf(reader, 'app-env'), overridesOf(reader, 'app-env'), overridesOf(reader, 'other')]);
   assert.deepEqual([a, b, c], [['DATABASE_HOST', 'PORT'], ['DATABASE_HOST', 'PORT'], []]);
   assert.equal(reads, 1);
 });
@@ -123,12 +129,12 @@ test('a repo with no project file on its default branch is read from the install
   t.mock.method(console, 'log', (message, fields) => logs.push([message, fields]));
   const supplied = { text: PROJECT.replace('editor: true', 'editor: false'), path: '/files/acme/app.yaml' };
   const fromInstallation = createProjectReader({ github: { projectFile: async () => null }, installationFile: () => supplied });
-  assert.deepEqual(await fromInstallation.appendedFor('app-env'), ['DATABASE_HOST', 'PORT']);
+  assert.deepEqual(await overridesOf(fromInstallation, 'app-env'), ['DATABASE_HOST', 'PORT']);
   assert.deepEqual(logs.at(-1), ['projectFile: read', { found: true, from: 'installation', envFiles: 2, pullRequests: false, databases: [] }]);
 
   let asked = 0;
   const own = createProjectReader({ github: { projectFile: async () => PROJECT.replace('PORT={{PORT}}', 'OWN=1') }, installationFile: () => { asked += 1; return supplied; } });
-  assert.deepEqual(await own.appendedFor('app-env'), ['DATABASE_HOST', 'OWN']);
+  assert.deepEqual(await overridesOf(own, 'app-env'), ['DATABASE_HOST', 'OWN']);
   assert.equal(logs.at(-1)[1].from, 'default branch');
   assert.equal(asked, 0, 'the installation\'s file is not read while the repo has its own');
 
@@ -142,4 +148,45 @@ test('a malformed installation file is an unread file, as a malformed repo file 
   const reader = createProjectReader({ github: { projectFile: async () => null }, installationFile: () => ({ text: 'version: 1\nenvfiles: []\n' }) });
   await assert.rejects(reader.pullRequests(), /the project file could not be read: .*envfiles, which is not a field/);
   assert.equal(await reader.databases(), null);
+});
+
+test('a default branch\'s file that does not parse gives way to the installation\'s, saying why; with none it is unread', async (t) => {
+  const logs = [];
+  t.mock.method(console, 'log', (message, fields) => logs.push([message, fields]));
+  t.mock.method(console, 'warn', (message, fields) => logs.push([message, fields]));
+  const old = 'version: 1\ndatabase: null\n';
+  const supplied = { text: PROJECT, path: '/files/acme/app.yaml' };
+  const reader = createProjectReader({ github: { projectFile: async () => old }, installationFile: () => supplied });
+  assert.deepEqual(await overridesOf(reader, 'app-env'), ['DATABASE_HOST', 'PORT']);
+  assert.equal(await reader.pullRequests(), null, 'read, so nothing waits on it');
+  const [message, fields] = logs.at(-1);
+  assert.equal(message, 'projectFile: read');
+  assert.equal(fields.from, 'installation');
+  assert.match(fields.repoFileError, /has database, which is not a field/);
+
+  const alone = createProjectReader({ github: { projectFile: async () => old }, installationFile: () => null });
+  await assert.rejects(alone.pullRequests(), /the project file could not be read: .*has database, which is not a field/);
+  assert.equal(logs.at(-1)[0], 'projectFile: not readable');
+
+  const bothBad = createProjectReader({ github: { projectFile: async () => old }, installationFile: () => ({ text: 'version: 1\nenvfiles: []\n' }) });
+  await assert.rejects(bothBad.pullRequests(), /envfiles, which is not a field/, 'a malformed installation file is unread too');
+});
+
+test('with no repo yet the reader asks GitHub nothing, and reads the default repo again once there is one', async () => {
+  const github = { repo: '', asked: 0, async projectFile() { this.asked += 1; return PROJECT; } };
+  const reader = createProjectReader({ github, now: () => 0 });
+  assert.equal(await reader.pullRequests(), null, 'no file, and no error: nothing waits on it');
+  assert.equal(github.asked, 0);
+  github.repo = 'acme/app';
+  assert.deepEqual(await overridesOf(reader, 'app-env'), ['DATABASE_HOST', 'PORT'], 'the same clock: the cache follows the repo, not only the time');
+  assert.equal(github.asked, 1);
+});
+
+test('Repo settings reads each env file with its key and defaults, none with no project file, and an unreadable file throws', async () => {
+  const reader = createProjectReader({ github: { projectFile: async () => PROJECT } });
+  const layer = await reader.repoLayer();
+  assert.deepEqual(layer.envFiles.map((f) => [f.key, f.path, f.defaults]), [['app-env', 'app/.env', []], ['app-env-local', 'app/.env.local', []]]);
+  assert.deepEqual([layer.env, layer.rules, layer.setup], [{}, null, null]);
+  assert.deepEqual(await createProjectReader({ github: { projectFile: async () => null } }).repoLayer(), { envFiles: [], env: {}, rules: null, setup: null });
+  await assert.rejects(createProjectReader({ github: { projectFile: async () => { throw new Error('HTTP 502'); } } }).repoLayer(), /could not be read: HTTP 502/);
 });

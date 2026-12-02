@@ -7,19 +7,22 @@ import { hostedEngines } from '../../shared/databases/index.mjs';
 
 // The databases are optional (`databases` in variables.tf), so what was always there gained a `count`. An installation
 // from before must keep each at its address, or the next apply destroys and makes again its RDS instance and secrets:
-// these read the Terraform as text, since no test here runs terraform.
+// these read the Terraform as text, since no test here runs terraform. The console's DNS zone is optional the same way
+// (`domain`), and a zone made again gets new nameservers, so it is held to the same rules. So is the sessions' policy
+// on their task secrets, which only an installation with install secrets has now.
 const DIR = path.join(import.meta.dirname, 'terraform');
 const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.tf'));
 const text = files.map((f) => fs.readFileSync(path.join(DIR, f), 'utf8')).join('\n');
-const counted = [...text.matchAll(/^resource "([a-z0-9_]+)" "([a-z0-9_]+)" \{\n {2}count = local\.(postgres|mongo|db_admin) \? 1 : 0\n/gm)]
-  .map((m) => ({ address: `${m[1]}.${m[2]}`, by: m[3] }));
+const counted = [...text.matchAll(/^resource "([a-z0-9_]+)" "([a-z0-9_]+)" \{\n {2}count = (?:local\.(postgres|mongo|db_admin|own_domain)|length\(var\.(install_secrets)\) > 0) \? 1 : 0\n/gm)]
+  .map((m) => ({ address: `${m[1]}.${m[2]}`, by: m[3] ?? m[4] }));
 const moved = [...text.matchAll(/^moved \{\n {2}from = ([a-z0-9_.]+)\n {2}to {3}= ([a-z0-9_.]+)\[0\]\n\}/gm)].map((m) => [m[1], m[2]]);
 
-test('every resource a database decides has a moved block from the address it had before', () => {
+test('every resource a database or the domain decides has a moved block from the address it had before', () => {
   assert.deepEqual(counted.map((c) => c.address).sort(), [
     'aws_db_instance.postgres', 'aws_db_subnet_group.main', 'aws_ecs_task_definition.db_admin', 'aws_iam_role.db_admin_execution',
     'aws_iam_role.db_admin_task', 'aws_iam_role_policy.db_admin_execution', 'aws_iam_role_policy.db_admin_task',
-    'aws_iam_role_policy_attachment.db_admin_execution', 'aws_secretsmanager_secret.mongo_root', 'aws_security_group.database',
+    'aws_iam_role_policy.session_secrets', 'aws_iam_role_policy_attachment.db_admin_execution', 'aws_route53_record.console', 'aws_route53_record.console_caa',
+    'aws_route53_record.session_apps', 'aws_route53_zone.console', 'aws_secretsmanager_secret.mongo_root', 'aws_security_group.database',
     'aws_ssm_document.refresh_db_template',
   ]);
   for (const { address } of counted) assert.ok(moved.some(([from, to]) => from === address && to === address), `${address} has no moved block`);
@@ -40,9 +43,9 @@ test('the rules and settings keyed by a database keep their keys, and come only 
   assert.match(text, /local\.mongo \? \{ mongo = 27017 \} : \{\}/, 'the Mongo ingress rule keeps its key, mongo');
   const stack = fs.readFileSync(path.join(DIR, 'baseBoxStack.sh.tftpl'), 'utf8');
   assert.match(stack, /%\{ if mongo ~\}\n {2}# Every database has a user of its own[^]*?\n {2}mongo:\n[^]*?%\{ endif ~\}\n%\{ for name, service in services ~\}/);
-  assert.match(stack, /%\{ if mongo ~\}\n\/usr\/local\/bin\/woodshed-cloud-mongo-root\n%\{ endif ~\}/);
-  assert.match(stack, / {6}- WOODSHED_CLOUD_DATABASES=\$\{databases\}\n/);
-  assert.match(stack, /%\{ if db_admin_task != "" ~\}\n {6}- WOODSHED_CLOUD_ECS_DB_ADMIN_TASK_DEFINITION=\$\{db_admin_task\}\n%\{ endif ~\}/);
+  assert.match(stack, /%\{ if mongo ~\}\n\/usr\/local\/bin\/\$\{name_prefix\}-mongo-root\n%\{ endif ~\}/);
+  assert.match(stack, / {6}- WOODSHED_DATABASES=\$\{databases\}\n/);
+  assert.match(stack, /%\{ if db_admin_task != "" ~\}\n {6}- WOODSHED_ECS_DB_ADMIN_TASK_DEFINITION=\$\{db_admin_task\}\n%\{ endif ~\}/);
 });
 
 test('an installation with both databases gets the db-admin entryPoint and secrets in the order they always had', () => {
@@ -51,6 +54,22 @@ test('an installation with both databases gets the db-admin entryPoint and secre
   assert.ok(hosts.indexOf('"--pg-host"') < hosts.indexOf('"--pg-root-user"') && hosts.indexOf('"--pg-ca"') < hosts.indexOf('"--mongo-host"'));
   const secrets = /secrets = concat\(([^]*?)\n {4}\)/.exec(ecs)[1];
   assert.ok(secrets.indexOf('PG_ROOT_PASSWORD') < secrets.indexOf('MONGO_ROOT_PASSWORD'));
+});
+
+// The seed's env files come from the default project's repo settings (session/dbAdmin.mjs, seedEnvFiles): the entryPoint
+// names the project, which a run cannot override, and the task role reads that project's values and no other repo's.
+test('the db-admin task seeds from the default project\'s repo settings, and may read only that project\'s', () => {
+  const ecs = fs.readFileSync(path.join(DIR, 'ecs.tf'), 'utf8');
+  const entryPoint = /entryPoint = concat\(([^]*?)\n {4}\)/.exec(ecs)[1];
+  assert.match(entryPoint, /"--repo", [^\n]+,\n {8}"--project", local\.seed_project,\n {8}"--",/);
+  const statement = /sid {7}= "TheSeedsEnvFiles"\n[^\n]*\n {4}resources = (\[[^\n]*\])/.exec(ecs)[1];
+  assert.match(statement, /"arn:aws:secretsmanager:\$\{var\.region\}:\$\{local\.account_id\}:secret:\$\{local\.p\}\/repos\/\$\{local\.seed_project\}\/env\/\*"/);
+  assert.doesNotMatch(statement, /repos\/\*/, 'never every repo\'s');
+  assert.doesNotMatch(statement, /users\//, 'never anyone\'s own values');
+  assert.doesNotMatch(ecs, /database_env_secrets|env_file_keys/, 'no env file secret of Terraform\'s');
+  const database = fs.readFileSync(path.join(DIR, 'database.tf'), 'utf8');
+  assert.match(database, /seed_project = coalesce\(\n {4}one\(\[for p in var\.projects : p\.name if p\.default \|\| length\(var\.projects\) == 1\]\),/,
+    'the projects\' default first, as console/projects.mjs\'s defaultProject');
 });
 
 // A session's databases are its engines' (shared/databases/): the task definition gives each engine's server in the

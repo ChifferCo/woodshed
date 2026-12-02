@@ -1,7 +1,7 @@
 // Everything that talks to GitHub, via the `gh` CLI already installed and
 // authenticated on the box.
 //
-// Every call is spawn(binary, [argv]) via exec.mjs — no shell is constructed
+// Calls pass argv through exec.mjs — no shell is constructed
 // anywhere here, which is why server.mjs's `shQuote` is deliberately
 // unused here. `shQuote` exists for tmux's `new-session <command>` string,
 // which really is handed to /bin/sh; there is no equivalent on this path.
@@ -14,8 +14,58 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { run } from './exec.mjs';
+import { aiReviewsOf } from './aiReviews.mjs';
+import { checkRunsOf } from './prChecks.mjs';
 
 const GH_TIMEOUT_MS = 30_000;
+const REVIEW_IMAGE_TYPES = new Map([
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'], ['.webp', 'image/webp'], ['.avif', 'image/avif'],
+]);
+
+// prAssets.sh links to a commit, including for private repositories where the
+// browser's cross-site request to github.com may have no GitHub cookie.
+async function fetchPrImage({ slug, src, log }, env) {
+  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/([a-f0-9]{40})\/([^?#]+)\?raw=true$/i.exec(src || '');
+  if (!match || match[1].toLowerCase() !== slug.toLowerCase()) return null;
+  const [, , sha, rawPath] = match;
+  let parts;
+  try {
+    parts = rawPath.split('/').map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  if (parts.some((part) => !part || part === '.' || part === '..' || /[/\\\x00-\x1f\x7f]/.test(part))) return null;
+  const type = REVIEW_IMAGE_TYPES.get(path.extname(parts.at(-1)).toLowerCase());
+  if (!type) return null;
+  const file = parts.map(encodeURIComponent).join('/');
+  const read = await run('gh', [
+    'api', `repos/${slug}/contents/${file}?ref=${sha}`, '-H', 'Accept: application/vnd.github.raw',
+  ], { env, binary: true, timeoutMs: GH_TIMEOUT_MS, maxBytes: 10 * 1024 * 1024 });
+  if (read.truncated || read.timedOut || read.status !== 0) {
+    const reason = read.truncated ? 'size limit' : read.timedOut ? 'timeout' : 'subprocess failure';
+    log?.('review.image_not_loaded', { reason });
+    return null;
+  }
+  return read.stdout.length ? { type, bytes: read.stdout } : null;
+}
+
+// Snapshot the credential once. The session's gh wrapper honors GH_TOKEN, so
+// validation and the contents request use the same token even during a refresh.
+export async function personalGithubEnv() {
+  const token = await run('gh', ['auth', 'token', '--hostname', 'github.com'], { timeoutMs: GH_TIMEOUT_MS });
+  const value = token.stdout.trim();
+  if (token.status !== 0 || !value || /\s/.test(value)) return null;
+  const env = { ...process.env, GH_HOST: 'github.com', GH_TOKEN: value };
+  const user = await run('gh', ['api', 'user', '--jq', '.login'], { env, timeoutMs: GH_TIMEOUT_MS });
+  if (user.status !== 0 || !/^[A-Za-z0-9-]{1,39}$/.test(user.stdout.trim())) return null;
+  return env;
+}
+
+export async function personalPrImageReader() {
+  const env = await personalGithubEnv();
+  return env ? (image) => fetchPrImage(image, env) : null;
+}
 // The three things a review can say, and nothing else reaches argv. A map
 // rather than a check-then-interpolate, so an unknown action cannot become a
 // flag.
@@ -259,11 +309,14 @@ export async function setPrTitle({ pr, slug, title }) {
 // startLine and originalStartLine and no side at all. Without it a comment
 // written on a deleted line is drawn beside the added one that replaced it,
 // which is the wrong row and looks confident.
+const CHECK_RUN_FIELDS = 'databaseId name status conclusion title summary detailsUrl permalink startedAt completedAt';
+
 const PENDING_QUERY = `query($owner:String!,$repo:String!,$pr:Int!){
   repository(owner:$owner,name:$repo){
     pullRequest(number:$pr){
       id
       headRefOid
+      baseRefName
       body
       bodyHTML
       author{ login }
@@ -277,19 +330,20 @@ const PENDING_QUERY = `query($owner:String!,$repo:String!,$pr:Int!){
           }
         }
       }
-      verdicts: reviews(first:30,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){
-        nodes{ id author{ login } state body url submittedAt isMinimized viewerDidAuthor }
+      verdicts: reviews(last:30,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){
+        nodes{ id author{ __typename login } state body url submittedAt isMinimized viewerDidAuthor commit{ oid } }
       }
       comments(first:30){
         nodes{ id fullDatabaseId author{ login } body url createdAt isMinimized viewerCanDelete viewerDidAuthor }
       }
+      labels(first:30){ nodes{ name } }
       reviewThreads(first:100){
         pageInfo{ hasNextPage }
         nodes{
-          id path diffSide line startLine isResolved isOutdated
+          id path diffSide line originalLine startLine isResolved isOutdated
           comments(first:50){
             pageInfo{ hasNextPage }
-            nodes{ id fullDatabaseId author{ login } body state url createdAt viewerCanDelete viewerDidAuthor }
+            nodes{ id fullDatabaseId author{ login } body state url createdAt viewerCanDelete viewerDidAuthor pullRequestReview{ id } }
           }
         }
       }
@@ -456,11 +510,9 @@ export async function fetchReviewState({ pr, slug }) {
     description: {
       author: node.author?.login || 'someone',
       body: (node.body || '').trim(),
-      // GitHub's own rendering, which is the only way to show an image on a
-      // private repository: its links come back signed for about five
-      // minutes, where the markdown's point at github.com and need a login
-      // cookie a cross-site image request does not carry. The page rebuilds
-      // it through an allowlist rather than inserting it.
+      // GitHub signs some image URLs in its own rendering. The page rebuilds
+      // that HTML through an allowlist and can retry unsigned repository
+      // screenshots through the review's image route.
       html: node.bodyHTML || '',
       at: node.createdAt || null,
       url: node.url || null,
@@ -469,6 +521,12 @@ export async function fetchReviewState({ pr, slug }) {
     threads,
     outdated,
     said,
+    // The reviews Woodshed's review (Claude Code, Codex or both) posted, read
+    // into verdicts and findings: aiReviews.mjs.
+    // The base and the labels, for the merge risk and QA (prChecks.mjs); their checks are fetchPrChecks's own read.
+    baseRef: node.baseRefName || null,
+    labels: (node.labels?.nodes || []).map((l) => l?.name).filter(Boolean),
+    aiReviews: aiReviewsOf({ verdicts: node.verdicts?.nodes || [], threads: node.reviewThreads?.nodes || [], headSha: node.headRefOid || null }),
     truncated,
   };
 }
@@ -836,6 +894,111 @@ export function graphqlArgv({ query, strings = {}, numbers = {} }) {
     args.push('-F', `${key}=${n}`);
   }
   return args;
+}
+
+const UNRESOLVED_QUERY = `query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){
+  repository(owner:$owner,name:$repo){
+    pullRequest(number:$pr){
+      state
+      reviewThreads(first:100,after:$cursor){
+        pageInfo{ hasNextPage endCursor }
+        nodes{
+          id path line originalLine isResolved isOutdated viewerCanResolve
+          comments(first:1){ nodes{ state body url author{ login } } }
+        }
+      }
+    }
+  }
+}`;
+
+export async function fetchUnresolvedThreads({ pr, slug }, env) {
+  const [owner, repo] = slug.split('/');
+  const threads = [];
+  let cursor = null;
+  do {
+    const result = await run('gh', graphqlArgv({
+      query: UNRESOLVED_QUERY, strings: { owner, repo, cursor }, numbers: { pr },
+    }), { env, timeoutMs: GH_TIMEOUT_MS });
+    const read = readGraphql(result);
+    if (!read.ok) return read;
+    const pull = read.data?.repository?.pullRequest;
+    if (pull?.state !== 'OPEN') {
+      return { ok: false, status: 409, error: 'this pull request is no longer open' };
+    }
+    const { nodes, pageInfo } = pull.reviewThreads;
+    for (const thread of nodes) {
+      const comment = thread.comments.nodes[0];
+      if (thread.isResolved || !comment || comment.state === 'PENDING') continue;
+      threads.push({
+        id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine,
+        outdated: thread.isOutdated, canResolve: thread.viewerCanResolve,
+        author: comment.author?.login || 'someone', body: comment.body, url: comment.url,
+      });
+    }
+    cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+  } while (cursor);
+  return { ok: true, threads };
+}
+
+// Send only IDs the caller matched against the current pull request. Aliases
+// keep the number of GitHub round trips small even for a long review.
+export async function resolveReviewThreads(ids, env) {
+  for (let start = 0; start < ids.length; start += 50) {
+    const strings = Object.fromEntries(ids.slice(start, start + 50).map((id, index) => ['id' + index, id]));
+    const keys = Object.keys(strings);
+    const variables = keys.map((key) => '$' + key + ':ID!').join(',');
+    const fields = keys.map((key) => `${key}:resolveReviewThread(input:{threadId:$${key}}){thread{isResolved}}`).join(' ');
+    const result = await run('gh', graphqlArgv({
+      query: `mutation(${variables}){${fields}}`, strings,
+    }), { env, timeoutMs: GH_TIMEOUT_MS });
+    const read = readGraphql(result);
+    if (!read.ok) {
+      const reason = result.timedOut ? 'timeout' : result.status !== 0 ? 'gh-failed' : 'invalid-graphql-response';
+      return { ...read, reason };
+    }
+    if (keys.some((key) => read.data?.[key]?.thread?.isResolved !== true)) {
+      return { ok: false, status: 502, error: 'GitHub did not confirm every resolution', reason: 'unconfirmed-resolution' };
+    }
+  }
+  return { ok: true };
+}
+
+// The merge risk and QA checks on the head commit, by name, in a read of their own: a token GitHub refuses part of a
+// check suite to (an App it may not see) then costs the tab its two boxes, never the comments or a verdict, which
+// fetchReviewState reads. No App field is asked for, since that is what a restricted token was refused.
+const CHECKS_QUERY = `query($owner:String!,$repo:String!,$pr:Int!,$risk:String!,$qa:String!){
+  repository(owner:$owner,name:$repo){
+    pullRequest(number:$pr){
+      commits(last:1){
+        nodes{ commit{ oid checkSuites(first:100){
+          pageInfo{ hasNextPage }
+          nodes{
+            risk: checkRuns(first:10,filterBy:{checkName:$risk,checkType:LATEST}){ nodes{ ${CHECK_RUN_FIELDS} } }
+            qa: checkRuns(first:10,filterBy:{checkName:$qa,checkType:LATEST}){ nodes{ ${CHECK_RUN_FIELDS} } }
+          }
+        } } }
+      }
+    }
+  }
+}`;
+
+/**
+ * The head commit's runs of the merge risk and QA checks, by their names (prChecks.mjs, checkNamesOf). `partial`: the
+ * commit has more check suites than one page, so a check not found may only be past it.
+ *
+ * @returns {Promise<{ok: true, runs: object[], partial: boolean} | {ok: false, status: number, error: string}>}
+ */
+export async function fetchPrChecks({ pr, slug, names }) {
+  const [owner, repo] = String(slug).split('/');
+  const result = await run(
+    'gh',
+    graphqlArgv({ query: CHECKS_QUERY, strings: { owner, repo, risk: names.mergeRisk, qa: names.qa }, numbers: { pr } }),
+    { timeoutMs: GH_TIMEOUT_MS },
+  );
+  const read = readGraphql(result);
+  if (!read.ok) return read;
+  const commit = read.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit;
+  return { ok: true, runs: checkRunsOf(commit), partial: !!commit?.checkSuites?.pageInfo?.hasNextPage };
 }
 
 const VIEWED_QUERY = `query($owner:String!,$repo:String!,$pr:Int!,$after:String){

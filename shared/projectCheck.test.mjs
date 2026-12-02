@@ -53,7 +53,7 @@ const DB = {
 const PROJECT = {
   dependencies: { installs: [{ dir: 'api', files: ['package.json', 'deps.lock', '.npmrc', '*.toml'], command: 'npm ci', output: ['node_modules'] }] },
   env: { PORT: '8080', DATABASE_URL: '{{PG_URL}}' },
-  envFiles: [{ path: 'api/.env', secret: 'api-env', lines: ['DB={{PGDATABASE}}', 'STORE={{STORE_URL}}', 'KEY={{KEY?}}'] }],
+  envFiles: [{ path: 'api/.env', secret: 'api-env', overrides: ['DB={{PGDATABASE}}', 'STORE={{STORE_URL}}', 'KEY={{KEY?}}'] }],
   databases: [DB],
   app: fixtureApp({
     start: 'PORT=9000 bash scripts/app.sh start', stop: 'bash scripts/app.sh stop', logs: { api: '~/.cache/app/{{CHECKOUT}}/api.log' }, paths: ['web/', 'api'],
@@ -143,15 +143,55 @@ test('pullRequests: a suite\'s workflow has an on: section the console can read 
     /^pullRequests\.suites\[0\]\.workflow \.github\/workflows\/ci\.yml's on: section is not read \(.*anchor.*\): the console reads its paths-ignore from it$/);
 });
 
-test('envFiles: one entry a file and a secret, and no secret Woodshed keeps for itself', (t) => {
+test('envFiles: one entry a file and a secret, and no secret reaching the session as one of Woodshed\'s variables', (t) => {
   const file = PROJECT.envFiles[0];
   const files = (...list) => ({ project: { envFiles: list, databases: [] } });
   assertProblem(t, files(file, { ...file, secret: 'web-env' }), /^envFiles has api\/\.env more than once: one entry a file$/);
-  assertProblem(t, { project: { envFiles: [file, { ...file, path: 'web/.env' }] }, files: { '.gitignore': 'api/.env\nweb/.env\n' } },
-    /^envFiles has the secret api-env more than once: one file a secret$/);
-  assertProblem(t, files({ ...file, secret: 'github-app-key' }), /^envFiles\[0\]\.secret is github-app-key, one of the console's own secrets, which no session is handed$/);
+  assert.throws(() => problems(t, { project: { envFiles: [{ ...file, secret: null }, { ...file, path: 'web/.env' }], databases: [] }, files: { '.gitignore': 'api/.env\nweb/.env\n' } }),
+    /envFiles\[0\] \(api\/\.env\) and envFiles\[1\] \(web\/\.env\) both have the key api-env: give one a secret, or give both the same secret to share its values$/, 'a key made from a path is one file\'s, as a start reads it');
+  // Its values are kept under repos/<project>/env/<key>, apart from the console's own secrets, so a name like one is fine.
+  assert.deepEqual(problems(t, files({ ...file, secret: 'github-app-key' })), []);
   assertProblem(t, files({ ...file, secret: 'gh-token' }), /^envFiles\[0\]\.secret gh-token reaches the session as GH_TOKEN, one of Woodshed's own session variables/);
   assertProblem(t, files({ ...file, secret: 'woodshed-x' }), /reaches the session as WOODSHED_X/);
+});
+
+test('check hints at each env file\'s overrides with no {{…}}, the same in every session, and still passes', (t) => {
+  const dir = checkout(t, { project: { envFiles: [
+    { ...PROJECT.envFiles[0], overrides: ['DB={{PGDATABASE}}', 'FEATURE_PREVIEW=true', '# A comment', 'PORT=8080', 'KEY={{KEY?}}'] },
+    { path: 'api/.env.test', defaults: ['LOG_LEVEL=info'], overrides: ['DB={{PGDATABASE}}'] },
+  ] }, files: { '.gitignore': 'api/.env\napi/.env.test\napi/node_modules/\n' } });
+  const run = cli(dir);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^env files: 2 \(api\/\.env from api-env, api\/\.env\.test \(key api-env-test\), 1 default\)$/m);
+  const hints = run.stdout.split('\n').filter((line) => line.startsWith('hint: '));
+  assert.deepEqual(hints, ['hint: envFiles[0] (api/.env) overrides set FEATURE_PREVIEW, PORT with no {{…}}: an override with none is the same in every session, and always wins, so move it to defaults if a person may change it']);
+  assert.doesNotMatch(cli(checkout(t)).stdout, /^hint: /m, 'every line of the passing file has a placeholder');
+});
+
+test('check reads lines, the deprecated name of overrides, with a hint to rename it, and still passes', (t) => {
+  const { overrides, ...file } = PROJECT.envFiles[0];
+  const old = checkout(t, { project: { envFiles: [{ ...file, lines: overrides }] } });
+  const run = cli(old);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.split('\n').filter((line) => line.startsWith('hint: ')), ['hint: envFiles[0] (api/.env) uses lines, which is deprecated: rename it to overrides']);
+  assert.equal(run.stdout, cli(checkout(t)).stdout.replace(/\n$/, '\nhint: envFiles[0] (api/.env) uses lines, which is deprecated: rename it to overrides\n'), 'the rest of the summary is the same');
+  assertProblem(t, { project: { envFiles: [{ ...file, lines: ['just words'] }] } }, /^envFiles\[0\]\.lines\[0\] is not NAME=value: "just words"$/);
+});
+
+test('check passes two env files that name one secret, and says they share its values', (t) => {
+  const dir = checkout(t, { project: { envFiles: [
+    { path: 'api/.env', secret: 'app-env', overrides: ['PORT=8080'] },
+    { path: 'worker/.env', secret: 'app-env', defaults: ['LOG_LEVEL=info'], overrides: ['ROLE=worker'] },
+  ], databases: [{ ...DB, envFiles: ['app-env'] }] }, files: { '.gitignore': 'api/.env\nworker/.env\napi/node_modules/\n' } });
+  const run = cli(dir);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^env files: 2 \(api\/\.env from app-env, worker\/\.env from app-env, 1 default\); api\/\.env and worker\/\.env share app-env$/m);
+});
+
+test('envFiles: each default is NAME=value or a comment', (t) => {
+  const defaults = (...d) => ({ project: { envFiles: [{ ...PROJECT.envFiles[0], defaults: d }] } });
+  assert.deepEqual(problems(t, defaults('export A=1', 'B=', '# A comment')), []);
+  assertProblem(t, defaults('A=1', 'just words'), /^envFiles\[0\]\.defaults\[1\] is not NAME=value: "just words"$/);
 });
 
 test('envFiles: each path is a file git ignores, never one it tracks, a folder or the project file', (t) => {
@@ -164,11 +204,11 @@ test('envFiles: each path is a file git ignores, never one it tracks, a folder o
 });
 
 test('envFiles and env: each line is NAME=value, and a placeholder is written in capitals in double braces', (t) => {
-  const lines = (...l) => ({ project: { envFiles: [{ ...PROJECT.envFiles[0], lines: l }] } });
+  const lines = (...l) => ({ project: { envFiles: [{ ...PROJECT.envFiles[0], overrides: l }] } });
   assert.deepEqual(problems(t, lines('export A=1', 'B.C=2', 'D=', '# A comment')), []);
-  assertProblem(t, lines('just words'), /^envFiles\[0\]\.lines\[0\] is not NAME=value: "just words"$/);
-  assertProblem(t, lines('DB={{ PGHOST }}'), /^envFiles\[0\]\.lines\[0\] has \{\{ PGHOST \}\}, which is not a placeholder: write \{\{NAME\}\} or \{\{NAME\?\}\}, in capitals$/);
-  assertProblem(t, lines('A=1', 'DB={{pgHost}}'), /^envFiles\[0\]\.lines\[1\] has \{\{pgHost\}\}/);
+  assertProblem(t, lines('just words'), /^envFiles\[0\]\.overrides\[0\] is not NAME=value: "just words"$/);
+  assertProblem(t, lines('DB={{ PGHOST }}'), /^envFiles\[0\]\.overrides\[0\] has \{\{ PGHOST \}\}, which is not a placeholder: write \{\{NAME\}\} or \{\{NAME\?\}\}, in capitals$/);
+  assertProblem(t, lines('A=1', 'DB={{pgHost}}'), /^envFiles\[0\]\.overrides\[1\] has \{\{pgHost\}\}/);
   assertProblem(t, { project: { env: { URL: 'http://{{ host }}' } } }, /^env\.URL has \{\{ host \}\}, which is not a placeholder/);
   assertProblem(t, { project: { env: { PATH: '/bin' } } }, /^env\.PATH is one of Woodshed's own session variables/);
 });
@@ -203,6 +243,22 @@ test('app: ports a session leaves free and an unprivileged user can listen on, i
   assertProblem(t, app({ paths: ['web/', 'mobile/'] }), /^app\.paths\[1\] is mobile\/, and nothing in the checkout starts with it$/);
   assert.deepEqual(problems(t, app({ paths: ['we', 'api/db/'] })), [], 'a prefix of a name is enough');
   assertProblem(t, app({ logs: { api: '/var/log/api.log' } }), /^app\.logs\.api must be under the home/);
+});
+
+test('apps: every app\'s ports, commands, paths and logs are checked, each named by its place in the list', (t) => {
+  const web = { name: 'web', label: 'Web', ...PROJECT.app };
+  const admin = { name: 'admin', ...PROJECT.app, frontendPort: 3000, paths: ['web/'] };
+  const apps = (change) => ({ project: { app: null, apps: [web, { ...admin, ...change }] } });
+  assert.deepEqual(problems(t, apps({})), [], 'two apps that are right pass');
+  assertProblem(t, apps({ frontendPort: 7682 }), /^apps\[1\]\.frontendPort is 7682, which statusd listens on in every session$/);
+  assertProblem(t, apps({ backendPort: 443 }), /^apps\[1\]\.backendPort is 443: a session runs the app as an unprivileged user/);
+  assertProblem(t, apps({ start: 'bash scripts/admin.sh' }), /^apps\[1\]\.start runs scripts\/admin\.sh, which is not in the checkout$/);
+  assertProblem(t, apps({ stop: 'npm run stop' }), /^apps\[1\]\.stop runs `npm run stop`, and package\.json is not in the checkout$/);
+  assertProblem(t, apps({ paths: ['admin/'] }), /^apps\[1\]\.paths\[0\] is admin\/, and nothing in the checkout starts with it$/);
+  assertProblem(t, apps({ logs: { admin: '../admin.log' } }), /^apps\[1\]\.logs\.admin must be under the home/);
+  const run = cli(checkout(t, apps({})));
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^apps: 2 \(web: `PORT=9000 bash scripts\/app\.sh start`, frontend on 3001, the default; admin: `.+`, frontend on 3000\)$/m);
 });
 
 test('rules and setup name files in the checkout', (t) => {

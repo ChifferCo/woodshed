@@ -1,5 +1,5 @@
 output "console_url" {
-  value = "https://${var.domain}"
+  value = "https://${local.console_domain}"
 }
 
 output "base_box_instance_id" {
@@ -17,17 +17,17 @@ output "ecr_repositories" {
 }
 
 output "github_images_role_arn" {
-  description = "The WOODSHED_CLOUD_AWS_ROLE_ARN repository variable, for the deploy workflow's image jobs."
+  description = "The WOODSHED_AWS_ROLE_ARN repository variable, for the deploy workflow's image jobs."
   value       = aws_iam_role.github_images.arn
 }
 
 output "github_plan_role_arn" {
-  description = "The WOODSHED_CLOUD_PLAN_ROLE_ARN repository variable, for the deploy workflow's plan job."
+  description = "The WOODSHED_PLAN_ROLE_ARN repository variable, for the deploy workflow's plan job."
   value       = aws_iam_role.github_infra["plan"].arn
 }
 
 output "github_infra_role_arn" {
-  description = "The WOODSHED_CLOUD_INFRA_ROLE_ARN repository variable, for the deploy workflow's apply job."
+  description = "The WOODSHED_INFRA_ROLE_ARN repository variable, for the deploy workflow's apply job."
   value       = aws_iam_role.github_infra["infra"].arn
 }
 
@@ -65,6 +65,6 @@ output "slack_events_url" {
 }
 
 output "dns_nameservers" {
-  description = "Delegate var.domain to these: an NS record for each, where the parent domain's DNS is hosted."
-  value       = aws_route53_zone.console.name_servers
+  description = "Delegate var.domain to these: an NS record for each, where the parent domain's DNS is hosted. Empty with no domain: sslip.io needs nothing."
+  value       = flatten(aws_route53_zone.console[*].name_servers)
 }

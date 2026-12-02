@@ -6,10 +6,10 @@
 //
 //   node woodshed/providers/aws/bin/askInImage.mjs <image> [question]
 //
-// Needs Docker, the image (the installation's ECR `woodshed-cloud-session` repository, from Terraform's
+// Needs Docker, the image (the installation's ECR `<name_prefix>-session` repository, from Terraform's
 // `ecr_repositories` output, with `:latest`, after `aws ecr get-login-password | docker login`; or a tag built
 // locally), `gh auth token` for a GitHub token, and ANTHROPIC_API_KEY in the environment. Nothing
-// reaches Slack. WOODSHED_CLOUD_INSTALL_SECRETS, as the console's (`secret=VARIABLE` pairs, from its compose.yml), adds
+// reaches Slack. WOODSHED_INSTALL_SECRET_PAIRS, as the console's (`secret=VARIABLE` pairs, from its compose.yml), adds
 // the installation's install secrets to the task definition's, with dummy values; without it there are none.
 
 import http from 'node:http';
@@ -23,7 +23,7 @@ import { sessionOverrides } from '../ecsLauncher.mjs';
 import { createFleet } from '../../../console/fleet.mjs';
 import { createSessionApi } from '../../../console/sessionApi.mjs';
 import { installSecrets } from '../../../console/config.mjs';
-import { loadProject } from '../../../shared/project.mjs';
+import { envValue } from '../../../shared/envNames.mjs';
 import { leakPattern, taskDefinitionEnv } from './askInImageEnv.mjs';
 
 const IMAGE = process.argv[2];
@@ -35,13 +35,10 @@ const QUESTION = process.argv[3] || 'What happens when someone adds the woodshed
 const PORT = 7697;
 const CONTAINER = 'woodshed-ask-in-image';
 const ANSWER_WAIT_MS = 10 * 60_000;
-const REPO = path.resolve(import.meta.dirname, '../../../..');
 
-// As in AWS: the task definition's own variables, its secrets those of the env files the repo's project file lists and
-// the installation's install secrets.
-const PROJECT = loadProject(REPO);
-const INSTALL_SECRETS = installSecrets(process.env, PROJECT.envFiles.filter((file) => file.secret));
-const TASK_DEFINITION_ENV = taskDefinitionEnv({ project: PROJECT, installSecrets: INSTALL_SECRETS, port: PORT });
+// As in AWS: the task definition's own variables, its secrets the installation's install secrets.
+const INSTALL_SECRETS = installSecrets(process.env);
+const TASK_DEFINITION_ENV = taskDefinitionEnv({ installSecrets: INSTALL_SECRETS, port: PORT });
 
 function teamKey() {
   if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
@@ -61,7 +58,7 @@ async function askEnv() {
   };
   // As in AWS: no GH_TOKEN and no Anthropic key for sessions.
   const config = {
-    repo: process.env.WOODSHED_CLOUD_REPO || 'example-org/example-repo', label: 'woodshed', publicUrl: 'https://woodshed.example', maxRunning: 5,
+    repo: envValue(process.env, 'REPO') || 'example-org/example-repo', label: 'woodshed', publicUrl: 'https://woodshed.example', maxRunning: 5,
     limits: { idleMs: 3_600_000, lifetimeMs: 3_600_000, startTimeoutMs: 900_000 },
     sessionEnv: {}, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 3,
   };
@@ -112,7 +109,7 @@ try {
   // A start that died leaves nothing to look inside.
   const running = docker('inspect', '-f', '{{.State.Running}}', CONTAINER).trim() === 'true';
   const leaked = running
-    ? docker('exec', CONTAINER, 'bash', '-c', `tmux show-environment -g 2>/dev/null | grep -c -E '${leakPattern({ project: PROJECT, installSecrets: INSTALL_SECRETS })}' || true`).trim()
+    ? docker('exec', CONTAINER, 'bash', '-c', `tmux show-environment -g 2>/dev/null | grep -c -E '${leakPattern({ installSecrets: INSTALL_SECRETS })}' || true`).trim()
     : 'unknown, the container exited';
   console.log(`--- secrets left in claude's environment: ${leaked}`);
   console.log(answer ? `--- answer posted (${answer.length} chars)\n${answer}`

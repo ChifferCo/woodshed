@@ -4,6 +4,7 @@ Modules the console and the sessions both run. They import nothing outside this 
 Woodshed can embed them too.
 
 - `review/` (with its own README) and `prStatus.mjs`, which import each other: code review and a session's pull requests.
+- `dictation.mjs`: browser speech recognition for the console composers and the standalone review page.
 - `sessionState.mjs`: what a session's pane and transcript say it is doing.
 - `terminalImages.mjs` and `devServerProcs.mjs`: which file a click in a terminal may open, and which dev servers may be
   stopped.
@@ -13,7 +14,13 @@ Woodshed can embed them too.
   and a full file for tests. `projectCheck.mjs` is `project.mjs check`'s checks against the checkout, and
   `workflowFile.mjs` what it and the console read from a GitHub Actions workflow. `__fixtures__/yamlLite/` holds the
   YAML reader's cases, each beside the JSON js-yaml reads it as.
+- `qa/`: QA's prompts and rubric (`.txt`, so the images ship them) and `qa.mjs`, which builds the prompts and reads a
+  run's report into its verdict. The QA actions in `.github/actions/qa/` and a QA session both use it, so they agree.
 - `reservedNames.mjs`: the variables, secrets and ports Woodshed keeps for itself in a session.
+- `repoSettings.mjs`: a repo's settings in layers (the repo's, the installation's, a person's, the session's): an env
+  file's text from them, which keys a later layer replaces, which the session wires, and a session's rules with the
+  installation's and the person's instructions after them. Pure, so the console and the session agree.
+- `envNames.mjs`: the console's settings and the name each is read by, and the refusal of their retired names.
 
 Rules:
 

@@ -8,19 +8,42 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { SERVICE_VARIABLE } from '../../shared/project.mjs';
+import { isSessionVariable } from '../../shared/reservedNames.mjs';
+
 const execFileAsync = promisify(execFile);
 
 // Everything else a session needs comes from the task definition.
 // Never a person's own secret: anyone who can describe a task reads these. A private session fetches those at start.
 const PER_SESSION_ENV = [
   'SESSION_ID', 'SESSION_TOKEN', 'TERMINAL_TOKEN', 'STARTED_BY', 'SESSION_URL', 'ISSUE', 'PR', 'BRANCH', 'PROMPT',
-  'SESSION_KIND', 'AGENT', 'MODEL', 'EFFORT', 'PERMISSION_MODE', 'RESUME_SESSION', 'ATTACHMENTS', 'REVIEW_ONLY', 'SESSION_MODE', 'ASKED_BY', 'PROJECT_REPO',
+  'SESSION_KIND', 'AGENT', 'MODEL', 'EFFORT', 'PERMISSION_MODE', 'RESUME_SESSION', 'ATTACHMENTS', 'REVIEW_ONLY', 'SESSION_MODE', 'ASKED_BY', 'QA_BASE', 'REVIEW_BASE', 'REVIEW_AUTHOR', 'REVIEW_AGENTS', 'REVIEW_MODELS', 'REVIEW_CODEX_AUTH', 'REVIEW_CODEX_ACCOUNT', 'REVIEW_OPENCODE_PROVIDER', 'PROJECT_REPO',
+  'SESSION_APP_DOMAIN',
+  // A review's own knobs (session/review.sh), from the installation's session env: how long Codex, Grok Build and
+  // OpenCode may take, and Grok Build's and OpenCode's homes for a review. Numbers and paths, never a credential: the
+  // author's sign-in stays in the console (reviewAgentProxy.mjs).
+  'REVIEW_CODEX_MINUTES', 'REVIEW_AGENT_MINUTES', 'REVIEW_GROK_HOME', 'REVIEW_OPENCODE_HOME',
+  // The tag that asks for the repo's review, for a coding session's rules (console/defaultReview.mjs).
+  'WOODSHED_REVIEW_TAG',
+  // A private session whose agent's terminal comes from its person's Herdr, as a child of theirs (cli/hc.mjs).
+  'WOODSHED_HERDR_PARENT',
+  // A private session's token for starting sessions of its person's (console/sessionStarts.mjs): of the session's
+  // run, like SESSION_TOKEN, and dead once it stops.
+  'WOODSHED_START_TOKEN',
+  // MCP servers and production access (console/mcpServers.mjs): the servers it has, whether it may be tainted, is, and its egress proxy.
+  'WOODSHED_PROD_MCP', 'WOODSHED_MCP_SERVERS', 'WOODSHED_TAINTED', 'WOODSHED_EGRESS_PROXY',
 ];
 const CONTAINER = 'session';
 const IP_WAIT_MS = 90_000;
 const IP_POLL_MS = 3_000;
 const STARTED_BY_PREFIX = 'started-by:';
-const endpointOf = (taskArn, host) => ({ ref: taskArn, host, termPort: 7681, statusPort: 7682, shellPort: 7684 });
+const endpointOf = (taskArn, host, guarded = false) => ({ ref: taskArn, host, termPort: 7681, statusPort: 7682, shellPort: 7684, ...(guarded ? { guarded: true } : {}) });
+
+/** @returns {string|null}  the subnet a task's network interface is in */
+export function taskSubnet(task) {
+  const details = task?.attachments?.find((a) => a.type === 'ElasticNetworkInterface')?.details ?? [];
+  return details.find((d) => d.name === 'subnetId')?.value ?? null;
+}
 // ECS caps a run's overrides at 8192 characters; the prompt, a comment's text, is the only part that can grow.
 const MAX_PROMPT_CHARS = 6000;
 const TRUNCATED_NOTE = '\n\n[Cut short to fit the task. Read the whole comment on the issue or PR.]';
@@ -103,19 +126,42 @@ export function taskPrivateIp(task) {
  * @returns {{name: string, value: string}[]}  only the per-session keys, the prompt cut to fit
  */
 export function sessionOverrides(env) {
-  return PER_SESSION_ENV.filter((key) => env[key] !== undefined).map((name) => {
+  const services = serviceOverrides(env);
+  // The services' URLs share the cap with the prompt, which gives way: a session is no use without them.
+  const promptChars = MAX_PROMPT_CHARS - JSON.stringify(services).length;
+  const own = PER_SESSION_ENV.filter((key) => env[key] !== undefined).map((name) => {
     const value = String(env[name]);
-    if (name !== 'PROMPT' || value.length <= MAX_PROMPT_CHARS) return { name, value };
-    return { name, value: value.slice(0, MAX_PROMPT_CHARS) + TRUNCATED_NOTE };
+    if (name !== 'PROMPT' || value.length <= promptChars) return { name, value };
+    return { name, value: value.slice(0, promptChars) + TRUNCATED_NOTE };
   });
+  return [...own, ...services];
+}
+
+// The project file's services the base box runs (services.mjs), which the console adds to a session's env at start:
+// WOODSHED_SERVICES and each variable it lists that the env sets, which replace the task definition's. One it lists
+// and does not set is Terraform's shared_services', whose URL the task definition holds. Only a service's variable,
+// never one of Woodshed's own.
+function serviceOverrides(env) {
+  if (env.WOODSHED_SERVICES === undefined) return [];
+  const names = String(env.WOODSHED_SERVICES).split(/\s+/).filter(Boolean);
+  for (const name of names) {
+    if (!SERVICE_VARIABLE.test(name) || isSessionVariable(name)) throw new Error(`WOODSHED_SERVICES names ${name}, which is not a service's variable`);
+  }
+  return [{ name: 'WOODSHED_SERVICES', value: names.join(' ') }, ...names.filter((name) => env[name] !== undefined).map((name) => ({ name, value: String(env[name]) }))];
 }
 
 /**
  * @param {{cluster: string, taskDefinition: string, subnets: string[], securityGroup: string,
- *          logGroup: string, aws?: typeof awsCli, sleep?: (ms: number) => Promise<void>}} opts
+ *          logGroup: string, guarded?: {subnets: string[], securityGroup: string}|null,
+ *          aws?: typeof awsCli, sleep?: (ms: number) => Promise<void>}} opts
+ *   `guarded` is Terraform's network for sessions that may use production (providers/aws/README.md, "Production
+ *   access"): subnets with no route out and a security group whose only way out is the console's egress proxy. A
+ *   Fargate task's security groups cannot change once it runs, so such a session starts there, before it is tainted,
+ *   and the proxy holds the taint. Without it no session can be locked down.
  */
-export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, logGroup, aws = awsCli, sleep }) {
+export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, logGroup, guarded = null, aws = awsCli, sleep }) {
   const wait = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const guardedSubnets = new Set(guarded?.subnets ?? []);
 
   async function describe(taskArn) {
     const out = await aws(['ecs', 'describe-tasks', '--cluster', cluster, '--tasks', taskArn]);
@@ -134,6 +180,8 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
 
   return {
     kind: 'ecs',
+    // Its sessions that may use production reach the internet only through the console's egress proxy, from the start.
+    guardsEgress: Boolean(guarded),
 
     // A task's ARN is only known once it runs; until then it is found by the session id it was started with.
     refFor(sessionId) {
@@ -141,7 +189,13 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
     },
 
     async start(sessionId, env) {
-      const network = { awsvpcConfiguration: { subnets, securityGroups: [securityGroup], assignPublicIp: 'ENABLED' } };
+      const production = env.WOODSHED_PROD_MCP === '1' || env.WOODSHED_TAINTED === '1';
+      // A tainted session starts nowhere but the guarded network: there is no other way to hold it to the lockdown.
+      if (env.WOODSHED_TAINTED === '1' && !guarded) throw new Error('this session has seen production data, and the console has no guarded network to start it on (Terraform\'s prod_mcp)');
+      const onGuarded = production && Boolean(guarded);
+      const network = onGuarded
+        ? { awsvpcConfiguration: { subnets: guarded.subnets, securityGroups: [guarded.securityGroup], assignPublicIp: 'DISABLED' } }
+        : { awsvpcConfiguration: { subnets, securityGroups: [securityGroup], assignPublicIp: 'ENABLED' } };
       const overrides = { containerOverrides: [{ name: CONTAINER, environment: sessionOverrides(env) }] };
       const out = await aws([
         'ecs', 'run-task', '--cluster', cluster, '--task-definition', taskDefinition, '--launch-type', 'FARGATE',
@@ -151,14 +205,14 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
       ]);
       const taskArn = out?.tasks?.[0]?.taskArn;
       if (!taskArn) throw new Error(`run-task started nothing: ${out?.failures?.[0]?.reason ?? 'no reason given'}`);
-      console.log('launcher: task started', { sessionId, taskArn, private: env.SESSION_KIND === 'private' });
+      console.log('launcher: task started', { sessionId, taskArn, private: env.SESSION_KIND === 'private', guarded: onGuarded });
 
       // Once run-task succeeds, any failure here must stop the task: the session is marked failed and nothing else would.
       try {
         for (let waited = 0; waited < IP_WAIT_MS; waited += IP_POLL_MS) {
           const task = await describe(taskArn);
           const host = taskPrivateIp(task);
-          if (host) return endpointOf(taskArn, host);
+          if (host) return endpointOf(taskArn, host, onGuarded);
           if (task?.lastStatus === 'STOPPED') throw new Error(`task stopped before it had an address: ${task.stoppedReason ?? 'no reason given'}`);
           await wait(IP_POLL_MS);
         }
@@ -175,8 +229,22 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
     async find(sessionId) {
       const taskArn = (await aws(['ecs', 'list-tasks', '--cluster', cluster, '--started-by', sessionId]))?.taskArns?.[0];
       if (!taskArn) return null;
-      const host = taskPrivateIp(await describe(taskArn));
-      return host ? endpointOf(taskArn, host) : null;
+      const task = await describe(taskArn);
+      const host = taskPrivateIp(task);
+      return host ? endpointOf(taskArn, host, guardedSubnets.has(taskSubnet(task))) : null;
+    },
+
+    /**
+     * A running session's lockdown, which on AWS is already in place or never can be: only a task on the guarded
+     * network, checked by its subnet as ECS describes it, reaches nothing but the console. The egress proxy then holds
+     * it to the tainted rules from the moment the fleet starts locking it (fleet.isLocked).
+     * @returns {Promise<{locked: true}>}
+     */
+    async lockDown(taskArn) {
+      if (!guarded) throw new Error('this console has no guarded network for sessions (Terraform\'s prod_mcp)');
+      const subnet = taskSubnet(await describe(taskArn));
+      if (!guardedSubnets.has(subnet)) throw new Error(`the session runs outside the guarded network (subnet ${subnet ?? 'unknown'}): start a new My Woodshed session, which starts there`);
+      return { locked: true };
     },
 
     async isAlive(taskArn) {
@@ -205,8 +273,12 @@ export function ecsLauncher({ cluster, taskDefinition, subnets, securityGroup, l
         'logs', 'get-log-events', '--log-group-name', logGroup, '--log-stream-name', stream, '--limit', String(lines), '--no-start-from-head',
       ]).catch(() => null);
       const text = (events?.events ?? []).map((e) => e.message.trimEnd()).join('\n');
-      // A task that never ran has no logs; its stop reason (a pull or secrets error) is the line that explains it.
-      return [text, task?.stoppedReason].filter(Boolean).join('\n');
+      // A task that never ran has no logs; its stop reason (a pull or secrets error) is the line that explains it. The
+      // exit code tells a crash (1) from an out-of-memory kill (137) when the session logged no ERROR.
+      const container = task?.containers?.find((c) => c.name === CONTAINER) ?? task?.containers?.[0];
+      const exit = typeof container?.exitCode === 'number' ? `exit code ${container.exitCode}` : null;
+      const stopped = task?.stoppedReason ? [task.stoppedReason, [exit, container?.reason].filter(Boolean).join(', ')].filter(Boolean).join(': ') : null;
+      return [text, stopped].filter(Boolean).join('\n');
     },
 
     async stop(ref) {

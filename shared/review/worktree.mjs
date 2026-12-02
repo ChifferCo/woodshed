@@ -41,10 +41,13 @@ function stagingRef(sessionId) {
   return `refs/bridge-session/${sessionId}`;
 }
 
+// What a diff cut off at the runner's cap is refused with, rather than reviewed with files missing.
+const TOO_LARGE = 'the diff is larger than a review reads (64 MiB): it would be shown with files missing';
+
 // `repoRoot` is really "whatever directory to run in" — the worktree review
 // passes a session's own worktree, which is a git directory in its own right.
-function git(repoRoot, args, timeoutMs = GIT_TIMEOUT_MS, env) {
-  return run('git', ['-C', repoRoot, ...args], env ? { timeoutMs, env } : { timeoutMs });
+function git(repoRoot, args, timeoutMs = GIT_TIMEOUT_MS, env, maxBytes) {
+  return run('git', ['-C', repoRoot, ...args], { timeoutMs, ...(env ? { env } : {}), ...(maxBytes ? { maxBytes } : {}) });
 }
 
 /**
@@ -120,6 +123,8 @@ export function dropStagingRef({ repoRoot, sessionId }) {
 /**
  * Fetch the target and check it out as a session worktree.
  *
+ * `detach` checks the head out with no branch at all (`branchName` unused, `ownsBranch` false).
+ *
  * `onPrBranch` says `branchName` is the pull request's own branch on origin
  * (see prBranchFor) rather than a private review/* branch. `ownsBranch` in the
  * answer says whether this call created the branch, which is what decides
@@ -131,7 +136,7 @@ export function dropStagingRef({ repoRoot, sessionId }) {
  *                 | {ok: false, status: number, error: string, stderr?: string}>}
  */
 export async function createReviewWorktree({
-  repoRoot, sessionId, target, baseRef, worktreePath, branchName, onPrBranch = false,
+  repoRoot, sessionId, target, baseRef, worktreePath, branchName, onPrBranch = false, detach = false,
 }) {
   const fetched = await fetchTargetHead({ repoRoot, sessionId, target, baseRef });
   if (!fetched.ok) return fetched;
@@ -145,9 +150,12 @@ export async function createReviewWorktree({
       return { ok: false, status: 500, error: `${worktreePath} already exists` };
     }
 
-    let ownsBranch = true;
-    let addArgs = ['worktree', 'add', '-b', branchName, worktreePath, ref];
-    if (onPrBranch) {
+    // Detached: no branch made, taken or moved; the worktree's own HEAD holds the objects.
+    let ownsBranch = !detach;
+    let addArgs = detach
+      ? ['worktree', 'add', '--detach', worktreePath, headSha]
+      : ['worktree', 'add', '-b', branchName, worktreePath, ref];
+    if (onPrBranch && !detach) {
       const prepared = await preparePrBranch({ repoRoot, branchName, headSha });
       if (!prepared.ok) return prepared;
       ownsBranch = !prepared.existed;
@@ -164,7 +172,7 @@ export async function createReviewWorktree({
         stderr: (added.stderr || '').trim().slice(0, 400),
       };
     }
-    if (onPrBranch) await trackOrigin({ repoRoot, branchName });
+    if (onPrBranch && !detach) await trackOrigin({ repoRoot, branchName });
     return { ok: true, headSha, baseFetched, ownsBranch };
   } finally {
     // Whatever happened, the staging ref has done its job: on success the
@@ -457,12 +465,9 @@ export async function defaultBranch(repoRoot, env = process.env) {
  * head, so commits landing on the base after the branch forked do not turn up
  * as reversed changes in someone's review.
  */
-export async function branchDiff({ repoRoot, baseRef, headSha }) {
-  const result = await git(
-    repoRoot,
-    ['diff', '--no-color', '--find-renames', `refs/remotes/origin/${baseRef}...${headSha}`],
-    GIT_TIMEOUT_MS,
-  );
+export async function branchDiff({ repoRoot, baseRef, headSha, maxBytes }) {
+  const args = ['-C', repoRoot, 'diff', '--no-color', '--find-renames', `refs/remotes/origin/${baseRef}...${headSha}`];
+  const result = await run('git', args, maxBytes ? { timeoutMs: GIT_TIMEOUT_MS, maxBytes } : { timeoutMs: GIT_TIMEOUT_MS });
   if (result.status !== 0) {
     return {
       ok: false,
@@ -471,6 +476,9 @@ export async function branchDiff({ repoRoot, baseRef, headSha }) {
       stderr: (result.stderr || '').trim().slice(0, 400),
     };
   }
+  // Cut off at the runner's cap with a clean exit, a diff would parse as whole
+  // and be reviewed with its last files missing.
+  if (result.truncated) return { ok: false, status: 413, error: TOO_LARGE };
   return { ok: true, patch: result.stdout || '' };
 }
 
@@ -642,10 +650,17 @@ const INDEX_TIMEOUT_MS = 120_000;
  * own changes reversed.
  *
  * @param {{repoRoot: string, worktreePath: string, baseRef: string, indexFile: string}} params
- * @returns {Promise<{ok: true, patch: string, baseSha: string, headSha: string, baseFetched: boolean}
+ * The scratch index is also written out as a tree object (`write-tree`): the
+ * exact tree this diff describes, uncommitted and untracked files included, so
+ * the Q&A can answer from it rather than from a tree that has moved on since.
+ * The caller holds it with a ref (holdTree), so git's gc keeps it while the
+ * review stands; `treeSha` is null, with `treeError` saying why, when it could
+ * not be written, which costs only the Q&A.
+ *
+ * @returns {Promise<{ok: true, patch: string, baseSha: string, headSha: string, treeSha: string|null, treeError: string|null, baseFetched: boolean}
  *                 | {ok: false, status: number, error: string, stderr?: string}>}
  */
-export async function worktreeDiff({ repoRoot, worktreePath, baseRef, indexFile }) {
+export async function worktreeDiff({ repoRoot, worktreePath, baseRef, indexFile, maxBytes }) {
   if (!fs.existsSync(worktreePath)) {
     return { ok: false, status: 409, error: 'this session no longer has a worktree' };
   }
@@ -704,6 +719,7 @@ export async function worktreeDiff({ repoRoot, worktreePath, baseRef, indexFile 
       ['diff', '--cached', '--no-color', '--find-renames', baseSha],
       INDEX_TIMEOUT_MS,
       env,
+      maxBytes,
     );
     if (diffed.status !== 0) {
       return {
@@ -713,7 +729,16 @@ export async function worktreeDiff({ repoRoot, worktreePath, baseRef, indexFile 
         stderr: (diffed.stderr || '').trim().slice(0, 400),
       };
     }
-    return { ok: true, patch: diffed.stdout || '', baseSha, headSha, baseFetched };
+    if (diffed.truncated) return { ok: false, status: 413, error: TOO_LARGE };
+    const written = await git(worktreePath, ['write-tree'], INDEX_TIMEOUT_MS, env);
+    // 40 hex for SHA-1, 64 for a repository on SHA-256.
+    const treeSha = written.status === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test((written.stdout || '').trim())
+      ? written.stdout.trim() : null;
+    // Why there is no tree, kept with the review: the Q&A says it, rather than
+    // taking the review for one recorded before trees were.
+    const treeError = treeSha ? null
+      : `git write-tree ${written.status === 0 ? 'gave no tree id' : `failed: ${(written.stderr || '').trim().slice(0, 200) || written.status}`}`;
+    return { ok: true, patch: diffed.stdout || '', baseSha, headSha, treeSha, treeError, baseFetched };
   } finally {
     // The scratch index is ours alone and is worthless the moment the diff is
     // taken. Leaving it would cost a few MB per review on a box that runs
@@ -724,6 +749,119 @@ export async function worktreeDiff({ repoRoot, worktreePath, baseRef, indexFile 
       // Nothing useful to do about it, and the diff already succeeded.
     }
   }
+}
+
+/**
+ * Hold a worktree review's tree with a ref, so git's gc cannot prune it while
+ * the review stands: written by no commit and named by nothing else, the tree
+ * would otherwise go after gc's grace period, and the Q&A with it.
+ *
+ * One ref per tree, `refs/woodshed-qa/<session>/<tree>`, made before the review
+ * record names the tree, and pruned after it (pruneHeldTrees) down to the one
+ * the record names then. That is sound only because index.mjs takes a session's
+ * review one at a time (oneTakeAtATime): two takes interleaving could prune the
+ * tree the other was about to record. Outside refs/heads and refs/tags, so no
+ * push carries them.
+ *
+ * @returns {Promise<{ok: boolean, error?: string}>}
+ */
+export async function holdTree({ worktreePath, sessionName, treeSha }) {
+  // A single ref by the session's own name, from before one per tree, would
+  // block every ref under that name: git keeps a ref and a folder of refs apart.
+  await git(worktreePath, ['update-ref', '-d', `refs/woodshed-qa/${sessionName}`], 30_000);
+  const held = await git(worktreePath, ['update-ref', `refs/woodshed-qa/${sessionName}/${treeSha}`, treeSha], 30_000);
+  return held.status === 0 ? { ok: true } : { ok: false, error: (held.stderr || '').trim().slice(0, 200) || `exit ${held.status}` };
+}
+
+/**
+ * Let go of every tree held for the session but `keep` (none, when the review is
+ * being removed).
+ *
+ * @returns {Promise<{ok: boolean, released: number, error?: string}>}
+ */
+export async function pruneHeldTrees({ worktreePath, sessionName, keep = null }) {
+  if (!worktreePath || !fs.existsSync(worktreePath)) return { ok: true, released: 0 };
+  const listed = await git(worktreePath, ['for-each-ref', '--format=%(refname)', `refs/woodshed-qa/${sessionName}/`], 30_000);
+  if (listed.status !== 0) return { ok: false, released: 0, error: (listed.stderr || '').trim().slice(0, 200) };
+  let released = 0;
+  for (const ref of (listed.stdout || '').split('\n').filter(Boolean)) {
+    if (keep && ref === `refs/woodshed-qa/${sessionName}/${keep}`) continue;
+    const gone = await git(worktreePath, ['update-ref', '-d', ref], 30_000);
+    if (gone.status !== 0) return { ok: false, released, error: (gone.stderr || '').trim().slice(0, 200) };
+    released += 1;
+  }
+  return { ok: true, released };
+}
+
+/** Let go of every tree held for the session, as removing its review does. */
+export function releaseTree({ worktreePath, sessionName }) {
+  return pruneHeldTrees({ worktreePath, sessionName, keep: null });
+}
+
+/**
+ * Bring a session's own checkout up to what origin has on its branch, before a Re-review reads it.
+ *
+ * A session's branch also moves on GitHub: a push from another session, a laptop, or a suggestion committed on the
+ * pull request. A Re-review that only re-read the tree would read the old code again and say nothing about it.
+ *
+ * Only ever a fast-forward. This is somebody's working tree, so anything else is theirs to decide: a branch that has
+ * moved both here and there, or a pull git refuses because it would overwrite an uncommitted file, is left as it was
+ * and the reason handed back for the page to say. No branch, or none on origin yet, is nothing to pull and says
+ * nothing: the review is of the tree, as before.
+ *
+ * @param {{worktreePath: string}} params
+ * @returns {Promise<{pulled: number, from?: string, to?: string, branch?: string, refused?: string}>}
+ */
+export async function pullWorktreeBranch({ worktreePath }) {
+  const named = await git(worktreePath, ['symbolic-ref', '--short', '-q', 'HEAD'], 30_000);
+  const branch = named.status === 0 ? (named.stdout || '').trim() : '';
+  if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch)) return { pulled: 0 };
+  const remoteRef = `refs/remotes/origin/${branch}`;
+  const fetched = await git(
+    worktreePath,
+    ['fetch', '--no-tags', 'origin', `+refs/heads/${branch}:${remoteRef}`],
+    FETCH_TIMEOUT_MS,
+  );
+  if (fetched.status !== 0) {
+    // Most often a branch never pushed. A fetch that failed for another reason is said, since the review then reads
+    // a tree that may be behind.
+    const stderr = (fetched.stderr || '').trim();
+    if (/couldn't find remote ref|could not find remote ref/i.test(stderr)) return { pulled: 0, branch };
+    return { pulled: 0, branch, refused: `origin could not be reached (${firstLine(stderr) || 'git fetch failed'})` };
+  }
+  const head = (await git(worktreePath, ['rev-parse', 'HEAD'], 30_000)).stdout?.trim() || '';
+  const remote = (await git(worktreePath, ['rev-parse', '--verify', '--quiet', remoteRef], 30_000)).stdout?.trim() || '';
+  if (!/^[0-9a-f]{40}$/.test(head) || !/^[0-9a-f]{40}$/.test(remote)) return { pulled: 0, branch };
+  if (head === remote) return { pulled: 0, branch };
+  // origin is behind or equal: the session has commits it has not pushed, which is not a reason to touch anything.
+  const remoteWithin = await git(worktreePath, ['merge-base', '--is-ancestor', remote, head], 30_000);
+  if (remoteWithin.status === 0) return { pulled: 0, branch };
+  const headWithin = await git(worktreePath, ['merge-base', '--is-ancestor', head, remote], 30_000);
+  if (headWithin.status !== 0) {
+    const ours = await git(worktreePath, ['rev-list', '--count', `${remote}..${head}`], 30_000);
+    const theirs = await git(worktreePath, ['rev-list', '--count', `${head}..${remote}`], 30_000);
+    const here = (ours.stdout || '?').trim();
+    return {
+      pulled: 0,
+      branch,
+      refused: `this checkout and origin/${branch} have both moved (${here} commit${here === '1' ? '' : 's'} here, `
+        + `${(theirs.stdout || '?').trim()} there): pull or rebase it in the session`,
+    };
+  }
+  const counted = await git(worktreePath, ['rev-list', '--count', `${head}..${remote}`], 30_000);
+  const merged = await git(worktreePath, ['merge', '--ff-only', '--quiet', remote]);
+  if (merged.status !== 0) {
+    return {
+      pulled: 0,
+      branch,
+      refused: `git would not fast-forward to origin/${branch} (${firstLine((merged.stderr || '').trim()) || 'merge failed'})`,
+    };
+  }
+  return { pulled: Number((counted.stdout || '').trim()) || 1, branch, from: head, to: remote };
+}
+
+function firstLine(text) {
+  return String(text || '').split('\n').find((l) => l.trim())?.replace(/^(error|fatal):\s*/i, '').trim().slice(0, 200) || '';
 }
 
 /** One-line summary of where a worktree stands, for the review header. */

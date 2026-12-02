@@ -13,7 +13,7 @@ dependencies:
   installs:
     - # Required. The folder in the repo the command runs in.
       dir: api
-      # Required, at least one. Files in the dir, globs allowed within one folder, which the image workflow stages for
+      # Required, at least one. Files in the dir, globs allowed within one folder, which the deploy workflow's session job stages for
       # the build and whose change runs the install again at a session's start.
       files: [package.json, package-lock.json, .npmrc]
       # Required. One line, run with bash in the dir.
@@ -27,15 +27,25 @@ env:
   NODE_ENV: development
   PORT: '9000'
 
-# Default: []. The env files a session writes, each from its secret, then the owner's own lines, then `lines`.
+# Default: []. The env files a session writes, in layers, later ones winning: `defaults`, the installation's values and
+# the owner's own (the console's Repo settings, under the file's key), then `overrides`.
 envFiles:
   - # Required. Where the file goes, in the repo.
     path: api/.env
-    # Default: null (no base text). The installation's secret holding the file's base text; it reaches the session as
-    # its name in capitals (api-env is API_ENV), and on My settings each person adds their own lines to it.
+    # Default: null, and the file's key is made from its path (web/.env.local is web-env-local). The file's key, which
+    # the console's Repo settings keep its values under: the installation's on Console settings, each person's own on
+    # My settings. Two files that name one secret share its values (api/.env and worker/.env both from app-env), each
+    # with its own defaults and overrides.
     secret: api-env
-    # Default: []. Lines written last, so they win. `{{NAME}}` and `{{NAME?}}` as in `env`.
-    lines:
+    # Default: []. The repo's own values, written first, so the installation's and each person's replace them. Plain
+    # NAME=value lines, no {{…}}, and never a secret: this file is in git.
+    defaults:
+      - LOG_LEVEL=info
+      - FEATURE_SEARCH=false
+    # Default: []. The session's wiring, written last, so nothing replaces it. `{{NAME}}` and `{{NAME?}}` as in `env`.
+    # A line with neither is the same in every session: put it in `defaults` if a person may change it. Its old name,
+    # `lines`, is deprecated: still read, with a hint from `project.mjs check`.
+    overrides:
       - DATABASE_URL={{PG_URL}}
       - DB_PASSWORD={{PGPASSWORD}}
       - S3_ENDPOINT={{S3_ENDPOINT?}}
@@ -43,7 +53,7 @@ envFiles:
 # Default: [] (no databases: the db-admin task refuses to run, and sessions get none). The databases each session gets
 # its own copy of, each on the engine it names and a copy of a template the db-admin task builds after each session
 # image. The installation must host each engine (its `databases`; docs/reference.md, "Databases"). Each engine gives
-# sessions its own variables for the env and env file lines: postgres PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE,
+# sessions its own variables for the env and env file overrides: postgres PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE,
 # PGSSLMODE and PG_URL; mongo MONGODB_URI.
 databases:
   - # Required. postgres or mongo; one database an engine.
@@ -54,9 +64,10 @@ databases:
     # with a new template its seed, in this list's order, with every database's variables set.
     migrate: npm run migrate
     seed: npm run seed
-    # Default: []. Which envFiles' secrets the commands read: each must be an `envFiles` entry's `secret`.
+    # Default: []. Which env files the commands read, each an `envFiles` entry's key: its `secret`, or with none the
+    # key its path makes (web/.env.local is web-env-local). The seed gets the installation's values for them.
     envFiles: [api-env]
-    # Default: []. What the template is built from: the image workflow builds it again when any changed.
+    # Default: []. What the template is built from: the deploy workflow's session job builds it again when any changed.
     paths: [api/db/]
     # Default: null. The folder under `paths` where a new file only migrates a copy, not rebuilds the template.
     migrations: api/db/migrations
@@ -80,6 +91,47 @@ databases:
     user: app_user
     name: app
 
+# Default: [] (none). The containers sessions need beside them, such as a fake S3 or a PDF renderer, each reached at
+# its URL in its `variable` (a session and the seed get WOODSHED_SERVICES, the list of those variables, too). Where they
+# run is the installation's: the base box on AWS, the compose stack on a local install, or beside each session on a host
+# that gives every session a machine of its own. A service with no `data` is stateless, so a copy can serve everyone;
+# `data` says whose a copy's data is. Each reader takes the default branch's, so a branch cannot change what runs.
+services:
+  - # Required. Lowercase letters, digits and dashes, at most 32: the container's name, and its host on the sessions'
+    # network. Not postgres, mongo, console or caddy, which Woodshed runs.
+    name: localstack
+    # Required. With its version, a tag or a digest, and never latest.
+    image: localstack/localstack:4.14.0
+    # Required. What it listens on. Not 80, 443, 5432, 7691 or 27017.
+    port: 4566
+    # Required. Where its URL arrives, in capitals ending in _URL or _ENDPOINT, each service its own. Not REDIS_URL,
+    # the session's own Redis, nor another of Woodshed's (PG_URL, WOODSHED_*).
+    variable: S3_ENDPOINT
+    # Default: {}. The container's environment. Quote numbers.
+    environment:
+      SERVICES: s3,lambda
+      PERSISTENCE: '1'
+    # Default: {}. Files put in the container, read-only and executable, such as an init script: the path there, then
+    # the file in the repo it is read from, the repo's own and never a symlink.
+    files:
+      /etc/localstack/init/ready.d/create-bucket.sh: .woodshed/services/create-bucket.sh
+    # Default: 768m. Its memory limit, in m or g.
+    memory: 1g
+    # Default: null (stateless: it keeps nothing worth keeping, and one copy serves every session). What it keeps.
+    data:
+      # Required. The folder in the container it keeps its data in.
+      dir: /var/lib/localstack
+      # Required. person: a private session's data is its owner's, the same in each of their sessions and kept between
+      # them, and a shared session (an issue's, a review's, QA's) gets its own, empty, gone when it ends. session:
+      # every session's starts empty and goes when it ends. An init script in `files` runs at each start, so it must
+      # be safe to run again on data it made before.
+      keep: person
+    # Default: false. true for a service that starts containers of its own, such as LocalStack running Lambda
+    # functions (SERVICES: s3,lambda): it gets a Docker daemon's socket at /var/run/docker.sock, where the installation
+    # can give it one. It runs the code sessions give it, so it needs `data`, and gets a copy for each person or
+    # session. The AWS provider runs no service with `data` yet, so none with this either.
+    docker: true
+
 # Default: null (no app: no Start app, no ports probed, and no pull request refused for an untested app).
 app:
   # Required. Starts the app; statusd's Start app runs it.
@@ -99,6 +151,33 @@ app:
   # Required. What readyGate tells a session that opens a pull request without having started the app.
   howToProve: Run `make serve` and check each change in the browser.
 
+# Default: null. Instead of `app`, for a repo with more than one app: never both. A list, the first the default, one
+# running at a time: Start app in the console picks one, and starting another runs the running one's `stop` first.
+# Each entry has every field `app` has, plus `name` and `label`. Commented out here, since a file may not have both.
+# apps:
+#   - # Required. Lowercase letters, digits and dashes, at most 32, each its own: Start app sends it, and logs name it.
+#     name: web
+#     # Default: the name. What the console's Start app menu calls it.
+#     label: Web app
+#     start: make serve
+#     stop: make stop
+#     frontendPort: 3001
+#     backendPort: 9000
+#     logs:
+#       api: ~/.cache/app/{{CHECKOUT}}/api.log
+#       web: ~/.cache/app/{{CHECKOUT}}/web.log
+#     # A change under these needs this app started, not just any of them, before a pull request opens ready.
+#     paths: [web/]
+#     howToProve: Run `make serve` and check each change in the browser.
+#   - name: admin
+#     start: make serve-admin
+#     stop: make stop
+#     # The same backend beside a second frontend: two apps may share a port, as one runs at a time.
+#     frontendPort: 3000
+#     backendPort: 9000
+#     paths: [admin/]
+#     howToProve: Run `make serve-admin` and check the admin pages in the browser.
+
 # Default: false. VS Code in the browser on each session's checkout (Editor ↗).
 editor: true
 
@@ -106,6 +185,15 @@ editor: true
 # comments (a session started, resumed or failed, a refusal) and the session's link in its pull requests. For a public
 # repo, whose readers are not the installation's.
 consoleLinks: false
+
+# Default: null (the installation's WOODSHED_ACTIONS_WORKFLOWS, which named them before this field; write [] for none).
+# The console's avatar menu links to these workflows of the repo, each with its Run workflow button, such as the deploy
+# workflow. Read from the default branch of the installation's default repo.
+workflowLinks:
+  - # Required. What the menu calls it: 1 to 40 printable characters.
+    label: Deploy
+    # Required. The workflow file, directly in .github/workflows/, on the default branch.
+    workflow: .github/workflows/deploy.yml
 
 # Default: full. How far a private session's GitHub token reaches; a private session acts as its owner either way.
 # full is the owner's token as GitHub issued it, reaching every repo they can write to that the GitHub App is on. repo
@@ -128,11 +216,21 @@ pullRequests:
     workflow: .github/workflows/review.yml
     # Default: null. What a commit subject carries to run the review again.
     rerun: '[review]'
+    # Default: []. Other tags that start the review too, as `rerun` does: a shortcut the repo already uses, say. The
+    # console still names `rerun` wherever it says how to start a review. Needs `rerun`.
+    rerunAliases: ['[ai]']
     # Default: null. Who posts the review's PR comment, whose risk areas the decision brief quotes.
     commentAuthor: review-bot[bot]
-  # Default: []. Test suites that must pass on the head commit.
+    # Default: actions. Where the review runs: `actions` in the `workflow` above, or `woodshed` in a review session the
+    # console starts on the `rerun` tag (or on a push that dismissed its approval), which posts the verdict and the Merge risk check as the console's App. With
+    # `woodshed`, `workflow` may be left out, `commentAuthor` is the App's `<slug>[bot]` login, and `author` is the reviewer
+    # App's (console/README.md, "The reviewer App"), since GitHub refuses an approval from the pull request's author.
+    runner: actions
+  # Default: []. Test suites that must pass on the head commit. A pull request touching only paths the workflow's
+  # `on.pull_request` ignores is not held for it (the console reads the workflow from the default branch).
   suites:
-    - # Required. The name shown, the workflow file, and the prefix of its jobs' names.
+    - # Required. The name shown, the workflow file, and the prefix of its jobs' names (a skipped matrix's one run counts
+      # by the `jobs` name quoted in it).
       name: e2e suite
       workflow: .github/workflows/e2e.yml
       jobs: e2e run
@@ -140,12 +238,51 @@ pullRequests:
       rerun: '[e2e]'
   # Default: null (no QA waited for).
   qa:
-    # Required. The QA check run's name, the label that asks for it, and the author and heading of its comment.
+    # Required. The QA check run's name (a title starting `Waiting` is not a result yet), the label that asks for it, and
+    # the author and heading of its comment.
+    # `author` may be left out with `runner: woodshed`, whose report is the console's check, not a comment.
     check: QA
     label: qa
     heading: '## QA'
     author: qa-bot[bot]
+    # Default: actions. Where QA runs: `actions` in the repo's own CI (the QA actions, docs/reference.md), or `woodshed`
+    # in a QA session the console starts when `label` goes on a pull request, which posts the comment and the check as
+    # the console's GitHub App. With `woodshed`, the decision brief reads the report from that check and not `author`'s
+    # comment; never name the App as `author`, since sessions comment as the App too.
+    runner: actions
+    # Default: false. With `runner: woodshed` and a `review`, true has the console add the label to each new pull request.
+    # QA still starts only once the review approves; removing the label opts a pull request out.
+    autoLabel: false
+    # Default: signed-in. Who may watch a QA session's browser recordings from its comment, with `runner: woodshed`:
+    # `signed-in` whoever may open the session on the console, `public` anyone with the comment's link, which names the
+    # console's address even with `consoleLinks: false`, at an unguessable name. For a public repo, whose readers are not
+    # the installation's: only the videos and their still open, never the session or anything else on the console.
+    recordings: signed-in
   # Default: null. The check run that rates the merge; it needs `review`, whose workflow must post it.
   mergeRisk:
     # Required.
     check: Merge risk
+  # Default: none. For a repo connected to more than one console: the login of the GitHub App whose console does the
+  # automatic work, meaning sessions from the label or a comment, the review and QA. Other consoles skip it and still
+  # start sessions by hand. Consoles that act as the same App all match it, unless a slash names one by the name it is
+  # given (WOODSHED_RUNS_ON_NAME): acme-woodshed[bot]/staging.
+  runsOn: acme-woodshed[bot]
+  # Default: null. The console merges a pull request by itself once its rules pass. It needs `review` (it merges only
+  # what the review approved) and `mergeRisk` (it gates on the tier). With `qa` set, QA must pass, though its "nothing to
+  # test" counts when `paths` is set. Any other check failing or still running, or a branch from a fork, blocks it. With
+  # `runsOn` set, only that console merges.
+  autoMerge:
+    # Required. The off switch: nothing auto-merges unless this is true.
+    enabled: true
+    # Default: [Low]. The merge-risk tiers allowed to auto-merge.
+    tiers: [Low]
+    # Default: []. When set, every changed file must be within one of these: a path, a directory (ending in `/`), a
+    # prefix (ending in `*`), or a glob as in a workflow's `paths` (`**/*.test.ts`). Empty allows any files.
+    paths: [docs/, README.md, '**/*.md']
+    # Default: .github/, .woodshed/, .claude/ and every CLAUDE.md, AGENTS.md and SKILL.md. A change to any of these
+    # always waits for a person, whatever its tier: they are how a pull request could vouch for itself. Same rule forms
+    # as `paths`; [] holds none.
+    holdPaths: [.github/, .woodshed/, .claude/, '**/CLAUDE.md', '**/AGENTS.md', '**/SKILL.md']
+    # Default: `paths`. When QA's planner finds nothing to test, the pull request may still merge if every changed file
+    # is within these. Empty or unset with `paths` empty: QA must pass.
+    qaSkipPaths: ['**/*.md']

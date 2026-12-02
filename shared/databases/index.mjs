@@ -1,7 +1,7 @@
 // The database engines a project file's `databases` can name, each a module here: postgres.mjs, mongo.mjs. An engine
 // says how the db-admin task makes, copies and drops its databases, which variables a session gets for one, and its
-// viewers. Adding one is a module here, its entry in ENGINES, and its server in each provider (docs/reference.md,
-// "Databases").
+// viewers. Adding one is a module here, its entry in ENGINES (engines.mjs), and its server in each provider
+// (docs/reference.md, "Databases").
 //
 //   node databases/index.mjs env                the project's databases' variables, as `export` lines for the
 //                                               entrypoint to eval. The console's credentials, when it made them,
@@ -14,26 +14,18 @@
 //                                               list's order: engine, dir and command, each ended by a NUL
 //   node databases/index.mjs secret-vars        every engine's variables that hold a password, one a line
 //   node databases/index.mjs paths              every database's `paths`, one a line: what the templates are built from
-//   node databases/index.mjs viewers            starts each hosted database's viewers, in the background
+//   node databases/index.mjs viewers            starts each hosted database's viewers, in the background, and says
+//                                               which engines' as its last line, `started: postgres mongo` (or `none`)
 //
 // The repo is REPO_DIR, read as project.mjs reads it.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
-import mongo from './mongo.mjs';
-import postgres from './postgres.mjs';
+import { ENGINES, ENGINE_NAMES, engine } from './engines.mjs';
 import { isMain } from '../isMain.mjs';
 import { loadProject } from '../project.mjs';
 
-export const ENGINES = Object.freeze({ postgres, mongo });
-export const ENGINE_NAMES = Object.freeze(Object.keys(ENGINES));
-
-/** @returns {typeof postgres} */
-export function engine(name) {
-  const found = ENGINES[name];
-  if (!found) throw new Error(`no database engine called ${name} (there are ${ENGINE_NAMES.join(', ')})`);
-  return found;
-}
+export { ENGINES, ENGINE_NAMES, engine };
 
 /** @returns {string[]}  the engines whose server the installation gives a session (its environment) */
 export function hostedEngines(env) {
@@ -58,7 +50,7 @@ export function notHostedReason({ project, hosted }) {
 
 /**
  * Every variable the project's databases give a session: each engine's own names (PGHOST, MONGODB_URI), which its env
- * file lines and `env` map to whatever the app reads.
+ * file overrides and `env` map to whatever the app reads.
  * @param {{project: {databases: object[]}, env: Record<string, string|undefined>,
  *          credentials?: {user: string, password: string, name: string}|null}} args
  * @returns {Record<string, string>}
@@ -90,6 +82,14 @@ function shellQuote(value) {
 function credentialsFrom(env) {
   const { WOODSHED_DB_USER: user, WOODSHED_DB_PASSWORD: password, WOODSHED_DB_NAME: name } = env;
   return user && password && name ? { user, password, name } : null;
+}
+
+/**
+ * Whether a session's viewers also open its restore copy: a private session's, on the databases the console made for
+ * its owner (WOODSHED_DB_RESTORE_COPY, the entrypoint's). A database the environment names has no copy beside it.
+ */
+export function viewsRestoreCopy(env) {
+  return env.SESSION_KIND === 'private' && Boolean(env.WOODSHED_DB_RESTORE_COPY);
 }
 
 // A viewer outlives this process: the entrypoint goes on to become statusd.
@@ -124,7 +124,7 @@ function main([command, arg]) {
   } else if (command === 'viewers') {
     const engines = projectEngines(project).filter((name) => hosted.includes(name));
     const log = (...parts) => process.stdout.write(`${parts.join(' ')}\n`);
-    for (const name of engines) engine(name).startViewers({ env, sessionId: env.SESSION_ID, own: env.SESSION_KIND === 'private', start: startDetached, log });
+    for (const name of engines) engine(name).startViewers({ env, sessionId: env.SESSION_ID, own: viewsRestoreCopy(env), start: startDetached, log });
     out([`started: ${engines.join(' ') || 'none'}`]);
   } else {
     throw new Error(`unknown command: ${command} (expected env, check, hosted, engines, given, commands, paths, secret-vars or viewers)`);

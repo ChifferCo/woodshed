@@ -1,6 +1,8 @@
-// The shed's terminal, around a session's ttyd frame (same-origin, so its window's `term` is xterm's): copy out by
+// The shed's terminal, around a session's terminal frame (terminalPage.js, same-origin, so its window's `term` is
+// xterm's; a dropped connection is that page's to open again): copy out by
 // OSC 52, tap a link on a phone, a picture's path opens it (a thumbnail on hover, a viewer on click), a file pasted or
-// dropped is saved in the session and its path typed at the prompt, and a swipe on a phone scrolls tmux. Copy is a
+// dropped is saved in the session and its path typed at the prompt, and the wheel or a swipe scrolls the browser's own
+// history of the pane, or tmux's (terminalScroll.cjs says whose), and ⌘F finds text in it (terminalFind.cjs). Copy is a
 // chain this page does not own: with tmux's mouse on, claude copies through `tmux load-buffer -w`, tmux writes an OSC 52
 // sequence to the client, and the handler on the frame's `term` takes it; a browser that allows the clipboard write
 // only inside a key press gets the text held and a toast asking for the copy key. Files go through the console to the
@@ -9,8 +11,12 @@
   'use strict';
   const W = window.Woodshed;
   const { h } = W;
+  const SCROLL = window.WoodshedTerminalScroll;
+  const FIND = window.WoodshedTerminalFind;
+  const PASTE = window.WoodshedTerminalPaste;
+  const MAC = /Mac|iPhone|iPad/.test(window.navigator.platform || window.navigator.userAgent);
   const TERM_POLL_MS = 250;
-  // ttyd sets window.term after its token fetch, which the proxy gives 30 s.
+  // The terminal page sets window.term as its scripts run: a slow network can hold them that long.
   const TERM_WAIT_MS = 60_000;
   const OSC_DEDUPE_MS = 1000;
   // How long a copy the browser refused waits for the copy key.
@@ -20,9 +26,6 @@
   const SWIPE_PX = 20;
   const MAX_URL_ROWS = 16;
   const EDGE_COLS = 2;
-  const MAX_FILES = 8;
-  const MAX_FILE_MB = 25;
-  const MAX_TOTAL_MB = 40;
   const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
   const URL_STOP = new Set([' ', '\t', '<', '>', '"', '\'', '`']);
   const URL_TRAIL = new Set(['.', ',', ';', ':', ')', ']', '}', '!', '?']);
@@ -377,45 +380,65 @@
     doc.addEventListener('mouseleave', hidePeek, true);
   }
 
-  // ---- files pasted or dropped: saved in the session, their paths typed with no Enter ----
-  async function attachToSession(sessionId, pane, files) {
-    if (files.length > MAX_FILES) return toast(`At most ${MAX_FILES} files at a time`);
-    const big = files.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
-    if (big) return toast(`${big.name || 'That file'} is over ${MAX_FILE_MB} MB`);
-    if (files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL_MB * 1024 * 1024) return toast(`Those add up to more than ${MAX_TOTAL_MB} MB`);
-    toast(files.length === 1 ? `Attaching ${files[0].name || 'the file'}…` : `Attaching ${files.length} files…`);
-    let typed = 0;
-    for (const file of files) {
-      // A pasted screenshot has no name; its type gives it one.
-      const name = file.name || `pasted.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '')}`;
+  // ---- files pasted or dropped, and Ctrl+V: saved in the session, their paths typed with no Enter (terminalPaste.cjs) ----
+  function bindFiles(doc, sessionId, pane) {
+    const upload = async (file, name) => {
       const res = await fetch(`/api/sessions/${sessionId}/upload?${new URLSearchParams({ name, pane })}`, {
         method: 'POST', headers: { 'x-woodshed': '1', 'content-type': 'application/octet-stream' }, body: file,
-      }).catch(() => null);
-      const body = await res?.json().catch(() => ({}));
-      if (!res?.ok) return toast(body?.error ? `Not attached: ${body.error}` : 'Attach failed');
-      typed++;
-    }
-    toast(`${typed} path${typed === 1 ? '' : 's'} typed at the prompt: add your question and press enter`);
+      });
+      return { ok: res.ok, body: await res.json().catch(() => ({})) };
+    };
+    PASTE.bind(doc, { pane, mac: MAC, upload, toast });
   }
 
-  function bindFiles(doc, sessionId, pane) {
-    const take = (e, list) => {
-      const files = [...(list || [])];
-      if (!files.length) return;
+  // ---- scrolling back: the browser's own history of the pane, or tmux's ----
+  // After handing the view to tmux's copy mode, the title says so within tmux's status-interval: until then, the rest
+  // of the gesture is tmux's too.
+  const HANDOFF_MS = 1500;
+
+  /** @returns {object|null}  the frame's xterm, when its scrolling is the browser's own (terminalScroll.cjs) */
+  function ownScroller(frame, handoff) {
+    const win = frame.contentWindow;
+    const term = win && win.term;
+    if (!term || Date.now() < handoff.until || !SCROLL.scrollsItself(win.document.title)) return null;
+    return term;
+  }
+
+  /** The view moved `lines` (negative: up) in the browser's history, or, past its top, tmux's copy mode taking over. */
+  function scrollOwn(term, sessionId, pane, lines, handoff) {
+    const to = SCROLL.plan(term.buffer.active, lines);
+    if ('own' in to) return term.scrollLines(to.own);
+    // tmux redraws the screen, so that is what has to be in view.
+    term.scrollToBottom();
+    handoff.until = Date.now() + HANDOFF_MS;
+    queueScroll(sessionId, pane, to.tmux);
+  }
+
+  /** @returns {number}  the height of one row, in the frame's pixels */
+  function rowPx(term) {
+    return (term.element && term.element.clientHeight / term.rows) || 16;
+  }
+
+  // A wheel over a pane on the main screen scrolls the browser's history. Taken before xterm sees it: with tmux's mouse
+  // on, xterm sends every wheel to tmux. Anything else (Ctrl for zoom, a full-screen program, copy mode) goes on to
+  // tmux as before.
+  function bindWheel(frame, doc, sessionId, pane, handoff) {
+    let carry = 0;
+    doc.addEventListener('wheel', (e) => {
+      const term = !e.ctrlKey && !e.metaKey && ownScroller(frame, handoff);
+      if (!term) return;
       e.preventDefault();
       e.stopPropagation();
-      attachToSession(sessionId, pane, files);
-    };
-    doc.addEventListener('paste', (e) => take(e, e.clipboardData?.files), true);
-    doc.addEventListener('dragover', (e) => {
-      if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-    }, true);
-    doc.addEventListener('drop', (e) => take(e, e.dataTransfer?.files), true);
+      const px = rowPx(term);
+      carry += e.deltaMode === 1 ? e.deltaY * px : e.deltaMode === 2 ? e.deltaY * term.rows * px : e.deltaY;
+      const lines = Math.trunc(carry / px);
+      if (!lines) return;
+      carry -= lines * px;
+      scrollOwn(term, sessionId, pane, lines, handoff);
+    }, { capture: true, passive: false });
   }
 
-  // ---- a phone: a swipe scrolls tmux, a tap opens a link or a picture ----
+  // ---- a phone: a swipe scrolls the pane, a tap opens a link or a picture ----
   const scrolls = new Map();
   function queueScroll(sessionId, pane, notches) {
     const key = `${sessionId}|${pane}`;
@@ -437,10 +460,13 @@
     if (entry.pending) flushScroll(sessionId, pane, key);
   }
 
-  function bindTouch(frame, doc, sessionId, pane) {
+  function bindTouch(frame, doc, sessionId, pane, handoff) {
     let lastY = null;
     let carry = 0;
     let tap = null;
+    // Whose this swipe is, decided as it starts: a row at a time under the finger in the browser's history, a step
+    // per SWIPE_PX through tmux.
+    let own = null;
     const opts = { capture: true, passive: true };
     // The swipe is tmux's alone: left to the browser, a swipe down at the top of the page is a pull to refresh.
     doc.documentElement.style.overscrollBehavior = 'none';
@@ -452,6 +478,7 @@
       }
       lastY = e.touches[0].clientY;
       carry = 0;
+      own = ownScroller(frame, handoff);
       tap = { x: e.touches[0].clientX, y: lastY, at: Date.now() };
     }, opts);
     doc.addEventListener('touchmove', (e) => {
@@ -461,10 +488,13 @@
       if (tap && (Math.abs(e.touches[0].clientX - tap.x) > TAP_PX || Math.abs(y - tap.y) > TAP_PX)) tap = null;
       carry += lastY - y;
       lastY = y;
-      const notches = Math.trunc(carry / SWIPE_PX);
+      if (own && Date.now() < handoff.until) own = null;
+      const step = own ? rowPx(own) : SWIPE_PX;
+      const notches = Math.trunc(carry / step);
       if (!notches) return;
-      carry -= notches * SWIPE_PX;
-      queueScroll(sessionId, pane, notches);
+      carry -= notches * step;
+      if (own) scrollOwn(own, sessionId, pane, notches, handoff);
+      else queueScroll(sessionId, pane, notches);
     }, { capture: true, passive: false });
     doc.addEventListener('touchend', (e) => {
       lastY = null;
@@ -485,53 +515,135 @@
     }, { capture: true, passive: false });
   }
 
-  // ---- a dropped connection: ttyd's "Press ⏎ to Reconnect", pressed for you ----
-  // A phone closes the terminal's websocket while the page is in the background, and ttyd then waits for a key. Its
-  // overlay is a bare div on the terminal; an Enter on xterm's textarea is the key it waits for, and with the socket
-  // closed it reaches no program. Pressed once the page is in front, at most RECONNECTS_PER_MINUTE times, so a session
-  // that is gone for good is left on the overlay.
-  // A pattern, not the string: the return symbol has more than one spelling, and only ttyd's own one matches exactly.
-  const RECONNECT_RE = /^Press\s+\S+\s+to\s+Reconnect$/;
-  const RECONNECTS_PER_MINUTE = 3;
-  function bindReconnect(frame, sessionId) {
-    whenTerm(frame, (win, term) => {
-      const tries = [];
-      // ttyd adds its overlay once and changes only its text after: "Connection Closed", then the reconnect prompt.
-      const overlays = () => [...term.element.children].filter((d) => d.tagName === 'DIV' && !d.className && d.children.length === 0);
-      const waiting = () => overlays().some((d) => RECONNECT_RE.test(d.textContent.trim()));
-      const watched = new WeakSet();
-      function press() {
-        if (!frame.isConnected || document.hidden || !waiting()) return;
-        const now = Date.now();
-        while (tries.length && now - tries[0] > 60_000) tries.shift();
-        if (tries.length >= RECONNECTS_PER_MINUTE) return;
-        tries.push(now);
-        console.log('terminal: reconnecting', { sessionId, tries: tries.length });
-        for (const type of ['keydown', 'keypress']) {
-          term.textarea.dispatchEvent(new win.KeyboardEvent(type, {
-            key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true,
-          }));
-        }
-      }
-      // The overlay can be there before this runs (ttyd shows the terminal's size in it as it opens), so it is looked
-      // for at once as well as when one is added.
-      const observer = new win.MutationObserver(scan);
-      function scan() {
-        for (const d of overlays()) {
-          if (watched.has(d)) continue;
-          watched.add(d);
-          observer.observe(d, { childList: true, characterData: true, subtree: true });
-        }
-        setTimeout(press, 300);
-      }
-      observer.observe(term.element, { childList: true });
-      scan();
-      function onShown() {
-        if (!frame.isConnected) return document.removeEventListener('visibilitychange', onShown);
-        if (!document.hidden) setTimeout(press, 300);
-      }
-      document.addEventListener('visibilitychange', onShown);
-    });
+  // ---- find: ⌘F (Ctrl+Shift+F off a Mac) searches the terminal's buffer, as the browser's find cannot ----
+  // The buffer is the screen and what the browser kept since the terminal attached (10000 lines, session/entrypoint.sh).
+  // Matches are painted with xterm's decorations, not its selection: the terminal page copies every selection to the clipboard, so
+  // stepping through matches would overwrite it. Enter goes to an older match, Shift+Enter a newer one.
+  const FIND_WATCH_MS = 400;
+  // The design system's bar-amber-line under every match, and bar-amber under the one shown, with the terminal's ground
+  // as its text.
+  const FIND_WASH = '#6b4a17';
+  const FIND_CURRENT = { backgroundColor: '#f0b45f', foregroundColor: '#14171d' };
+  // Matches painted at once, around the one shown: past a few hundred, more add nothing but work.
+  const FIND_PAINTED = 400;
+  const finder = {
+    frame: null, matches: [], index: -1, at: null, timer: null, painted: [],
+    input: h('input', { type: 'search', class: 'tfind-input', placeholder: 'Find in the terminal', 'aria-label': 'Find in the terminal', spellcheck: 'false', autocomplete: 'off' }),
+    count: h('span', { class: 'tfind-count', 'aria-live': 'polite' }),
+  };
+  const findButton = (label, title, onclick) => h('button', { type: 'button', class: 'tfind-btn', title, 'aria-label': title, onclick }, label);
+  finder.el = h('div', { class: 'tfind', role: 'search', hidden: true },
+    finder.input, finder.count,
+    findButton('↑', 'Older match (Enter)', () => findStep(-1)),
+    findButton('↓', 'Newer match (Shift+Enter)', () => findStep(1)),
+    findButton('✕', 'Close (Esc)', () => closeFind()));
+  finder.input.addEventListener('input', () => findStep(0));
+  finder.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeFind();
+    else if (e.key === 'Enter') findStep(e.shiftKey ? 1 : -1);
+    else if (FIND.isFindKey(e, MAC)) finder.input.select();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  const shown = (frame) => Boolean(frame && frame.isConnected && !frame.hidden && frame.getClientRects().length);
+
+  function placeFind() {
+    const box = finder.frame.getBoundingClientRect();
+    finder.el.style.top = `${Math.max(8, box.top + 8)}px`;
+    finder.el.style.right = `${Math.max(8, window.innerWidth - box.right + 8)}px`;
+  }
+
+  /** Opens find over a terminal frame, with what is selected in it as the query when that is one line. */
+  function openFind(frame) {
+    const term = frame?.contentWindow?.term;
+    if (!term || !shown(frame)) return;
+    if (finder.frame !== frame) {
+      closeFind({ focus: false });
+      finder.frame = frame;
+      finder.at = null;
+    }
+    const picked = term.hasSelection() ? term.getSelection() : '';
+    if (picked && !picked.includes('\n') && picked.length <= 200) finder.input.value = picked;
+    finder.el.hidden = false;
+    placeFind();
+    finder.input.focus();
+    finder.input.select();
+    findStep(0);
+    // Switching tab or session hides the frame under it: find goes with it.
+    clearInterval(finder.timer);
+    finder.timer = setInterval(() => (shown(finder.frame) ? placeFind() : closeFind({ focus: false })), FIND_WATCH_MS);
+  }
+
+  function closeFind({ focus = true } = {}) {
+    if (finder.el.hidden) return;
+    finder.el.hidden = true;
+    clearInterval(finder.timer);
+    unpaint();
+    const term = finder.frame?.contentWindow?.term;
+    if (term && focus) term.focus();
+  }
+
+  function unpaint() {
+    for (const d of finder.painted) d.dispose();
+    finder.painted = [];
+  }
+
+  // A match a row at a time, as it wraps: a decoration covers cells of one row.
+  function paint(term, buf, m, colors) {
+    let { row, col } = m;
+    let left = m.cells;
+    while (left > 0) {
+      const width = Math.min(left, term.cols - col);
+      const marker = term.registerMarker(row - (buf.baseY + buf.cursorY));
+      const d = marker && term.registerDecoration({ marker, x: col, width, ...colors });
+      if (d) {
+        d.onDispose(() => marker.dispose());
+        finder.painted.push(d);
+      } else marker?.dispose();
+      left -= width;
+      row++;
+      col = 0;
+    }
+  }
+
+  /** Reads the matches again (the terminal keeps printing) and shows the one `dir` from the last: see terminalFind.cjs. */
+  function findStep(dir) {
+    const term = finder.frame?.contentWindow?.term;
+    if (!term) return closeFind({ focus: false });
+    const query = finder.input.value;
+    const buf = term.buffer.active;
+    finder.matches = FIND.findAll(buf, query, term.cols);
+    finder.index = FIND.step(finder.matches, finder.at, dir);
+    const m = finder.matches[finder.index];
+    finder.el.classList.toggle('is-none', Boolean(query) && !m);
+    finder.count.textContent = !query ? '' : m ? `${finder.index + 1} of ${finder.matches.length}` : 'No match';
+    finder.count.title = query && !m ? 'Find reads what this terminal showed since it opened. For older lines, scroll up past its top into tmux\'s history and press ? to search there.' : '';
+    unpaint();
+    if (!m) {
+      finder.at = null;
+      return;
+    }
+    finder.at = { row: m.row, col: m.col };
+    try {
+      const from = Math.max(0, finder.index - FIND_PAINTED / 2);
+      finder.matches.slice(from, from + FIND_PAINTED).forEach((other) => other !== m && paint(term, buf, other, { backgroundColor: FIND_WASH }));
+      paint(term, buf, m, FIND_CURRENT);
+    } catch {
+      // An xterm without decorations: the match is shown as its selection instead, which the terminal page also copies.
+      term.select(m.col, m.row, m.cells);
+    }
+    if (m.row < buf.viewportY || m.row >= buf.viewportY + term.rows) term.scrollToLine(Math.max(0, m.row - Math.floor(term.rows / 3)));
+  }
+
+  function bindFind(frame, doc) {
+    doc.addEventListener('keydown', (e) => {
+      if (!FIND.isFindKey(e, MAC)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openFind(frame);
+    }, true);
   }
 
   /**
@@ -545,15 +657,17 @@
       if (!doc || doc.__woodshedTerminal) return;
       doc.__woodshedTerminal = true;
       bindFiles(doc, session, pane);
-      bindTouch(frame, doc, session, pane);
+      const handoff = { until: 0 };
+      bindWheel(frame, doc, session, pane, handoff);
+      bindTouch(frame, doc, session, pane, handoff);
       bindClipboard(frame);
       bindImages(frame, doc, session);
-      bindReconnect(frame, session);
+      bindFind(frame, doc);
     } catch {
       // Not same-origin after all: the terminal works, without these.
     }
   }
 
-  document.body.append(peek.el, viewer.el);
-  W.terminal = { bind };
+  document.body.append(peek.el, viewer.el, finder.el);
+  W.terminal = { bind, openFind, closeFind, isFindKey: (e) => FIND.isFindKey(e, MAC) };
 })();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createDbAdminRunner, taskOutcome } from './dbAdminRunner.mjs';
 
 // What the console does with these runs is in console/databases.test.mjs, over this runner.
-const ECS = { cluster: 'woodshed-cloud', dbAdminTaskDefinition: 'woodshed-cloud-db-admin', subnets: ['subnet-1'], securityGroup: 'sg-1' };
+const ECS = { cluster: 'woodshed', dbAdminTaskDefinition: 'woodshed-db-admin', subnets: ['subnet-1'], securityGroup: 'sg-1' };
 
 test('taskOutcome is done once the container exits, before the task itself is called STOPPED', () => {
   const deprovisioning = (exitCode) => ({ lastStatus: 'DEPROVISIONING', containers: [{ name: 'db-admin', lastStatus: 'STOPPED', exitCode }] });
