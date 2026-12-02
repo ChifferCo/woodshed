@@ -179,9 +179,20 @@ test('Remove deletes a secret only where the store makes it again, never the Git
   await local.replace('registry-token', 'npm_x');
   await local.replace('openai-api-key', 'sk-test-1');
   await local.replace('github-app-client-secret', 'client-secret');
+  await local.replace('github-reviewer-app-key', PEM);
+  await local.replace('slack-bot-token', 'xoxb-1');
+  await local.replace('slack-signing-secret', 'abcdef0123456789');
   const removable = (await local.view()).secrets.filter((s) => s.removable).map((s) => s.name);
-  assert.deepEqual(removable, ['openai-api-key', 'registry-token'], 'set, and not the App\'s: an unset one has nothing to remove');
+  assert.deepEqual(removable, ['openai-api-key', 'registry-token'], 'set, and none of the Apps\' or Slack\'s: an unset one has nothing to remove');
   await assert.rejects(local.remove('github-app-client-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
+  // GitHub shows the reviewer App's key once, and every review it submits reads it.
+  await assert.rejects(local.remove('github-reviewer-app-key'), (err) => err.shown && /reviewer App's key, which GitHub shows only once/.test(err.message));
+  assert.equal(await local.reveal('registry-token'), 'npm_x');
+  for (const name of ['slack-bot-token', 'slack-signing-secret']) {
+    await assert.rejects(local.remove(name), (err) => err.shown && /Disconnect it on Settings, Slack/.test(err.message), name);
+  }
+  const kept = (await local.view()).secrets.filter((s) => ['github-reviewer-app-key', 'slack-bot-token', 'slack-signing-secret'].includes(s.name));
+  assert.deepEqual(kept.map((s) => [s.name, s.set]), [['github-reviewer-app-key', true], ['slack-bot-token', true], ['slack-signing-secret', true]], 'still there');
   await assert.rejects(local.remove('github-webhook-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
   await assert.rejects(local.remove('no-such-secret'), (err) => err.shown && /no secret called/.test(err.message));
 

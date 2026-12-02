@@ -155,6 +155,14 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
   }
 
   const REMOVE_EFFECT = 'New sessions start without it. Running sessions keep the value they started with until they stop.';
+  // The team's model keys never reach a session: the console's proxies add them to each call, and keep the one they
+  // read for 5 minutes (anthropicProxy.mjs, openaiProxy.mjs, geminiProxy.mjs).
+  const MODEL_KEYS = { 'anthropic-api-key': 'Anthropic', 'openai-api-key': 'OpenAI', 'gemini-api-key': 'Gemini' };
+  function removeEffect(name) {
+    const provider = MODEL_KEYS[name];
+    if (!provider) return REMOVE_EFFECT;
+    return `Every session on the team key, running ones included, stops reaching ${provider} within 5 minutes: the console keeps the key it read for that long. Until then, new sessions can still use it. Sessions on their owner's own sign-in are not affected.`;
+  }
 
   // Only where the server says the store makes it again on its next write (settings.mjs, removable): Set on this row
   // then brings it back.
@@ -165,7 +173,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
         title: `Remove ${s.name}?`,
         before: `the value from ${W.when(s.changedAt)}`,
         after: 'no value; it is deleted, and not kept',
-        effect: REMOVE_EFFECT,
+        effect: removeEffect(s.name),
         word: s.name,
         goLabel: 'Remove',
         run: async () => {

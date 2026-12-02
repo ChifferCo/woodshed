@@ -4,13 +4,17 @@
 // typed confirmation before calling any of these.
 
 import { createTokenSource } from './githubApp.mjs';
+import { REVIEWER_KEY_SECRET } from './reviewerApp.mjs';
 import { checkValue, newWebhookSecret, secretSpecs } from './secrets.mjs';
+import { SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slack.mjs';
 import { defaultProject } from './projects.mjs';
 
 export const WEBHOOK_SECRET = 'github-webhook-secret';
 export const APP_KEY_SECRET = 'github-app-key';
 // The GitHub App's own secrets, which a console that borrows its GitHub access has none of.
 const APP_SECRETS = [APP_KEY_SECRET, WEBHOOK_SECRET, 'github-app-client-secret'];
+// Slack's two keys (slackSetup.mjs): never removed from the Secrets page.
+const SLACK_SECRETS = [SLACK_TOKEN_SECRET, SLACK_SIGNING_SECRET];
 // What the console acts on; the webhook receiver drops every other event. Without the last two, pull requests are still read,
 // on the polls' full speed (pullWebhooks.mjs).
 export const WEBHOOK_EVENTS = ['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'workflow_run'];
@@ -71,7 +75,7 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
     const list = await secrets.list();
     // A store that makes a secret on its first write lets the page offer Set before the secret exists.
     const creates = Boolean(secrets.createsOnWrite);
-    return list.map((s) => ({ ...s, creatable: creates && !s.exists, removable: creates && s.exists && removableName(s.name) }));
+    return list.map((s) => ({ ...s, creatable: creates && !s.exists, removable: canRemove() && s.exists && removableName(s.name) }));
   }
 
   async function view() {
@@ -102,13 +106,22 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
   }
 
   // Remove deletes the secret, so only where the store makes it again on its next write (a Terraform-made one, as on
-  // AWS, would be gone until the next apply, with no Set on this page meanwhile). Never the GitHub App's own: the
-  // console holds its key and client secret, and makes the webhook secret, and without them nobody signs in.
+  // AWS, would be gone until the next apply, with no Set on this page meanwhile).
   const canRemove = () => Boolean(secrets.createsOnWrite && typeof secrets.remove === 'function');
-  function removableName(name) {
+  // Why a secret is never removed here, whatever the store: null when it may be.
+  function keptBecause(name) {
     const spec = specs.find((s) => s.name === name);
-    return Boolean(spec) && spec.kind !== 'webhook' && !APP_SECRETS.includes(name);
+    if (!spec) return null;
+    // The console holds the App's key and client secret, and makes its webhook secret: without them nobody signs in.
+    if (spec.kind === 'webhook' || APP_SECRETS.includes(name)) return `${name} is the GitHub App's own: replace it instead`;
+    // GitHub made it for the reviewer App, and shows it once: every review that App submits reads it, and nobody could
+    // set it again by pasting it (reviewerApp.mjs).
+    if (name === REVIEWER_KEY_SECRET) return `${name} is the reviewer App's key, which GitHub shows only once: replace it instead`;
+    // Set and removed together on the Slack card, whose Disconnect is the one way to take them away (slackSetup.mjs).
+    if (SLACK_SECRETS.includes(name)) return `${name} is Slack's: Disconnect it on Settings, Slack`;
+    return null;
   }
+  const removableName = (name) => keptBecause(name) === null;
 
   function specOrThrow(name) {
     const spec = specs.find((s) => s.name === name);
@@ -150,7 +163,8 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
 
   async function remove(name) {
     specOrThrow(name);
-    if (!removableName(name)) throw refusal(`${name} is the GitHub App's own: replace it instead`);
+    const kept = keptBecause(name);
+    if (kept) throw refusal(kept);
     if (!canRemove()) throw refusal('this console\'s secret store cannot make a secret again once it is deleted: replace it instead');
     await secrets.remove(name);
     console.log('settings: secret removed', { name });

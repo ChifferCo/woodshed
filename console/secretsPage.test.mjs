@@ -28,7 +28,7 @@ function walk(el, out = []) {
 
 const row = (name, fields) => ({ name, group: 'session', kind: 'line', readable: true, exists: true, set: true, description: '', changedAt: '2026-10-01T00:00:00Z', ...fields });
 
-async function loadPage(secrets, webhook = null, { hash = '', manager = { canChoose: false, configured: true, kind: 'aws' }, checks = { active: true, secret: true, url: true, missingEvents: [] } } = {}) {
+async function loadPage(secrets, webhook = null, { hash = '', manager = { canChoose: false, configured: true, kind: 'aws' }, checks = { active: true, secret: true, url: true, missingEvents: [] }, confirmChange = () => {} } = {}) {
   const app = element('div');
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
@@ -46,7 +46,7 @@ async function loadPage(secrets, webhook = null, { hash = '', manager = { canCho
     h, nav: () => element('nav'), settingsTabs: () => element('nav'), scopePill: () => element('span'), when: (iso) => `at ${iso}`, providerWords: {}, capitalised: (s) => s,
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), interval: (fn, ms) => context.setInterval?.(fn, ms), timeout: (fn, ms) => context.setTimeout(fn, ms), on: (target, type, fn) => target.addEventListener?.(type, fn) }),
     getJson: async (path) => answers[path],
-    webhookChecks: () => checks, eventName: (e) => e,
+    webhookChecks: () => checks, eventName: (e) => e, confirmChange,
   };
   const context = vm.createContext({ window: { Woodshed: W, location: { hash } }, document: { getElementById: () => app, activeElement: null }, setTimeout });
   vm.runInContext(rowsSource, context);
@@ -109,6 +109,19 @@ test('an open row has Remove only where the server says the secret can be remove
   assert.deepEqual(buttonsIn(rowOf(app, 'secret-openai-api-key')), ['Review change', 'Cancel']);
   assert.deepEqual(buttonsIn(rowOf(app, 'secret-anthropic-api-key')), ['Review change', 'Cancel']);
   assert.equal(walk(rowOf(app, 'secret-registry-token')).find((e) => textOf(e) === 'Remove' && e.tag === 'button').className, 'btn btn-danger');
+});
+
+test('Remove\'s dialog says a team model key leaves running sessions within 5 minutes, and any other secret only new ones', async () => {
+  const asked = [];
+  const app = await loadPage([row('anthropic-api-key', { readable: false, removable: true }), row('registry-token', { removable: true })], null, { confirmChange: (opts) => asked.push(opts) });
+  for (const name of ['anthropic-api-key', 'registry-token']) {
+    await openRow(app, `secret-${name}`);
+    walk(rowOf(app, `secret-${name}`)).find((e) => e.tag === 'button' && textOf(e) === 'Remove').listeners.click();
+  }
+  assert.deepEqual(asked.map((o) => [o.title, o.word, o.goLabel]), [['Remove anthropic-api-key?', 'anthropic-api-key', 'Remove'], ['Remove registry-token?', 'registry-token', 'Remove']]);
+  assert.match(asked[0].effect, /running ones included, stops reaching Anthropic within 5 minutes/);
+  assert.match(asked[0].effect, /own sign-in are not affected/);
+  assert.equal(asked[1].effect, 'New sessions start without it. Running sessions keep the value they started with until they stop.');
 });
 
 test('a link that names a secret opens its row', async () => {
