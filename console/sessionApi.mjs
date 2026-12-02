@@ -171,12 +171,15 @@ export function sessionForToken(given, sessions) {
  *          tokensFor?: ((session: object) => {project: string, default: boolean, sessions: object, asks: object})|null,
  *          asks?: {answer: (session: object, text: string) => Promise<boolean>}|null,
  *          githubAccess?: ((project: string) => Promise<'full'|'repo'|null>)|null,
+ *          githubWorkflows?: ((project: string) => Promise<'none'|'write'|null>)|null,
  *          repoSettings?: {forSession: (session: object) => Promise<object|null>,
  *                          filesForSession: (session: object) => Promise<Record<string, string>>}|null,
  *          mcpRelay?: ReturnType<typeof import('./mcpRelay.mjs').createMcpRelay>|null,
  *          egress?: {sessionUrl: string|null, caPem: () => Promise<string>}|null}} opts
  *   `mcpRelay` relays sessions' calls to the console's MCP servers, and `egress` is the proxy a tainted session leaves through
   *   `githubAccess` reads a project's `githubAccess` (null when its file could not be read)
+ *   `githubWorkflows` reads a project's `githubWorkflows`: `write` gives its coding sessions' tokens workflows: write
+ *   (the scoped owner's token and the App's), and anything else, or a file that cannot be read, leaves it out
  *   `ownerTokenRepos`, for a console whose GitHub App is installed beyond its own repos (a host's, installation.mjs's
  *   `githubConnect`), gives the console's repos (owner/name): the person's own token would reach all the App's, so a
  *   private session's is always scoped by GitHub. To these repos, those of its project repo's owner, when its project
@@ -187,7 +190,7 @@ export function sessionForToken(given, sessions) {
  */
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
-  reviewAgentProxy = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, repoSettings = null, sessionStarts = null,
+  reviewAgentProxy = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
   ownerTokenRepos = null, mcpRelay = null, egress = null,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
@@ -201,6 +204,25 @@ export function createSessionApi({
     }
     loggedAccess.set(session.id, access);
     console.log('sessionApi: github access for a private session', { sessionId: session.id, project: own?.project ?? null, access });
+  }
+
+  // Whether a coding session's token may change the repo's workflows, from its project file's `githubWorkflows`: only
+  // `write` says yes, and a file that cannot be read says no. Logged as the access is, when decided and when it changes.
+  const loggedWorkflows = new Map();
+  async function workflowsFor(session, own) {
+    if (!githubWorkflows || !own?.workflowSessions || !own.workflowPermissions) return false;
+    const read = await githubWorkflows(own.project).catch(() => null);
+    if (!read) console.warn('sessionApi: project file not read, no workflows for the session', { sessionId: session.id, project: own.project });
+    const allowed = read === 'write';
+    if (loggedWorkflows.get(session.id) !== allowed) {
+      if (loggedWorkflows.size >= 500) {
+        const live = new Set(fleet.sessions().map((s) => s.id));
+        for (const id of loggedWorkflows.keys()) if (!live.has(id)) loggedWorkflows.delete(id);
+      }
+      loggedWorkflows.set(session.id, allowed);
+      console.log('sessionApi: github workflows for a session', { sessionId: session.id, project: own.project, workflows: allowed ? 'write' : 'none' });
+    }
+    return allowed;
   }
 
   // `full` or `repo`, from the session's project file; behind a host, `repos` for its `full`. One that cannot be read
@@ -285,10 +307,12 @@ export function createSessionApi({
     const readOnly = isAsk(session) || isQa(session) || isReview(session);
     const access = session.owner && githubUser && !readOnly ? await accessFor(session, own) : null;
     const ownerToken = access === 'full';
+    // A coding session on a project that allows it gets workflows: write on top, in the scoped token and the App's.
+    const workflows = !readOnly && await workflowsFor(session, own);
     if ((access === 'repo' || access === 'repos') && githubUser.scopedTokenFor && own?.repo) {
       let scopedToken;
       try {
-        const scope = { repo: own.repo, permissions: own.permissions };
+        const scope = { repo: own.repo, permissions: workflows ? own.workflowPermissions : own.permissions };
         scopedToken = await githubUser.scopedTokenFor(session.owner, access === 'repos' ? { ...scope, repos: ownerTokenRepos() } : scope);
       } catch (err) {
         if (!err.shown) throw err;
@@ -322,8 +346,17 @@ export function createSessionApi({
       console.warn('sessionApi: no read-only token for the session', { sessionId: session.id, qa: isQa(session), review: isReview(session) });
       return reply(res, 404, { error: 'this console mints no read-only tokens' });
     }
-    const { token, expiresAt } = await source.token();
-    console.log('sessionApi: github token handed out', { sessionId: session.id, readOnly, token: 'installation', ...(own ? { project: own.project } : {}) });
+    // An App whose installation was not granted workflows makes GitHub refuse the wider token: the session still gets
+    // the one it had before the project asked, and the log says why its workflow pushes will be refused.
+    let minted = null;
+    if (workflows) {
+      minted = await own.workflowSessions.token().catch((err) => {
+        console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+        return null;
+      });
+    }
+    const { token, expiresAt } = minted ?? await source.token();
+    console.log('sessionApi: github token handed out', { sessionId: session.id, readOnly, token: 'installation', ...(own ? { project: own.project } : {}), ...(workflows ? { workflows: minted ? 'write' : 'refused' } : {}) });
     return reply(res, 200, { token, expiresAt: new Date(expiresAt).toISOString() });
   };
 }

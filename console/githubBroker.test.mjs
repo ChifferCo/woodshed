@@ -180,6 +180,8 @@ test('with a broker, each project\'s console, sessions and ask sessions get thei
   assert.deepEqual([api.project, api.default], ['api', false]);
   await api.sessions.token();
   assert.equal(asked.at(-1).repo, 'acme/api');
+  await api.workflowSessions.token();
+  assert.deepEqual(asked.at(-1), { repo: 'acme/api', permissions: { ...SESSION_PERMISSIONS, workflows: 'write' } }, 'a project that allows workflows asks for them');
   assert.equal(createProjectTokens({ config: { ...config, githubBroker: null } }), null, 'neither an App nor a broker: no tokens');
 });
 

@@ -696,6 +696,9 @@ session. A connected owner's private session then:
   (no client secret, or it refuses), a `repo` session gets the project's App token,
   which reaches its repo alone: its commits are still authored as the owner (the
   git identity below), but pushed and opened as the App;
+  a project file that says `githubWorkflows: write` adds `workflows: write` to the
+  scoped token and to the App's (`sessionApi: github workflows for a session` logs
+  it), and each is made and kept apart from the one without;
 - commits with their name and `<id>+<login>@users.noreply.github.com`, which
   My settings can change.
 
@@ -2400,7 +2403,8 @@ Content-Type: application/json
 
 `permissions` narrows the token as GitHub's own `POST /app/installations/{id}/access_tokens` does, so the host passes
 it on: the console asks with none for itself, with `SESSION_PERMISSIONS` (`projectTokens.mjs`: no workflows) for a
-coding session, and read-only for a question from Slack. When it asked for some, the answer must give the token's
+coding session, `SESSION_WORKFLOW_PERMISSIONS` (the same with `workflows: write`) for one on a repo whose project file
+says `githubWorkflows: write` (docs/reference.md, "The project file"), and read-only for a question from Slack. When it asked for some, the answer must give the token's
 `permissions` as GitHub answered them, and a token that says nothing, or may do more than was asked, is not used
 (`githubBroker: token wider than asked, not used`): a session gets no token rather than a wider one. Each repo's token
 with the same permissions is kept until 5 minutes before `expiresAt`. The file is read at each ask, so the host can

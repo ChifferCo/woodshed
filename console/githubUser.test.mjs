@@ -194,6 +194,17 @@ test('a scoped token reaches one repo with the given permissions, is made once a
   assert.equal(github.scoped.at(-1).access_token, 'ghu_1');
 });
 
+test('a scoped token asked for with workflows is GitHub\'s to scope so, and kept apart from the one without', async () => {
+  const { user, github } = setup();
+  await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
+  const withWorkflows = { ...TOOLS, permissions: { ...TOOLS.permissions, workflows: 'write' } };
+  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_1');
+  assert.equal((await user.scopedTokenFor('octocat', withWorkflows)).token, 'ghu_scoped_2', 'not the token made without workflows');
+  assert.deepEqual(github.scoped.at(-1), { access_token: 'ghu_first', target: 'acme', repositories: ['tools'], permissions: withWorkflows.permissions });
+  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_1', 'each is kept');
+  assert.equal(github.scoped.length, 2);
+});
+
 test('a scoped token can reach several of one owner\'s repos, and never another owner\'s', async () => {
   const { user, github } = setup();
   await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });

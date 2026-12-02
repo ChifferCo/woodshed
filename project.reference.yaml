@@ -201,6 +201,12 @@ workflowLinks:
 # public issues and comments. Shared sessions and questions use the App's token, whatever this says.
 githubAccess: repo
 
+# Default: none. Whether a coding session's GitHub token may change the repo's GitHub Actions workflows: write adds
+# workflows: write to it, so a session can push a change under .github/workflows/, which GitHub otherwise refuses. A
+# workflow can read the repo's secrets, so leave it none where sessions start from content outsiders write. Read from
+# the default branch; the GitHub App must have Workflows: Read and write. Questions, reviews and QA stay read-only.
+githubWorkflows: write
+
 # Default: null. Files in the repo: its rules for sessions, added after Woodshed's own, and its environment notes.
 rules: .woodshed/rules.md
 setup: .woodshed/setup.md

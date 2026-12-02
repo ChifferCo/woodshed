@@ -207,7 +207,9 @@ export function createGitHubUser({
     const names = [...new Set([scope.repo, ...(scope.repos ?? [])]
       .filter((r) => r.split('/')[0].toLowerCase() === owner)
       .map((r) => r.split('/')[1].toLowerCase()))].sort();
-    const key = `${loginKey(login)}\n${owner}/${names.join(',')}`;
+    // A project whose file starts or stops allowing workflows gets a token of its own, never one made for the other.
+    const perms = Object.keys(scope.permissions ?? {}).sort().map((name) => `${name}=${scope.permissions[name]}`).join(',');
+    const key = `${loginKey(login)}\n${owner}/${names.join(',')}\n${perms}`;
     const held = scoped.get(key);
     if (held && held.from === from.token && held.expiresAt - now() >= REFRESH_MARGIN_MS) return { token: held.token, expiresAt: held.expiresAt };
     if (!scoping.has(key)) {

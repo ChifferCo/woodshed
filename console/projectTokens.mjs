@@ -15,6 +15,9 @@ import { defaultProject, installationIdFor, projectFor } from './projects.mjs';
 export const SESSION_PERMISSIONS = {
   contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', checks: 'read', actions: 'write', statuses: 'read',
 };
+// A coding session on a project whose file says `githubWorkflows: write` may also change `.github/workflows/`, which
+// GitHub refuses to push without it. A workflow can read the repo's secrets, so it is the project's choice, never the default.
+export const SESSION_WORKFLOW_PERMISSIONS = { ...SESSION_PERMISSIONS, workflows: 'write' };
 // An ask session (asks.mjs) reads the code, its history and its pull requests, and writes nothing.
 const ASK_PERMISSIONS = { contents: 'read', pull_requests: 'read', issues: 'read', metadata: 'read' };
 
@@ -24,6 +27,7 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
     return {
       console: broker.tokenSource({ repo: project.repo, label: `console${suffix}` }),
       sessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_PERMISSIONS, label: `sessions${suffix}` }),
+      workflowSessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}` }),
       asks: broker.tokenSource({ repo: project.repo, permissions: ASK_PERMISSIONS, label: `asks${suffix}` }),
     };
   }
@@ -31,6 +35,7 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
   return {
     console: createTokenSource({ ...app, label: `console${suffix}` }),
     sessions: createTokenSource({ ...app, permissions: SESSION_PERMISSIONS, label: `sessions${suffix}` }),
+    workflowSessions: createTokenSource({ ...app, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}` }),
     asks: createTokenSource({ ...app, permissions: ASK_PERMISSIONS, label: `asks${suffix}` }),
   };
 }
@@ -39,8 +44,9 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
  * @param {{config: object, privateKey: string|(() => string|null), fetchImpl?: typeof fetch, now?: () => number}} opts
  * @returns {null|{console: object, sessions: object, asks: object,
  *   forSession: (session: object) => {project: string, default: boolean, repo: string, permissions: object,
- *     console: object, sessions: object, asks: object}}}
- *   the default project's sources, and `forSession` for the project a session runs on; null without a GitHub App or
+ *     workflowPermissions: object, console: object, sessions: object, workflowSessions: object, asks: object}}}
+ *   the default project's sources, and `forSession` for the project a session runs on (`workflowSessions` and
+ *   `workflowPermissions` for a coding session whose project file says `githubWorkflows: write`); null without a GitHub App or
  *   a broker. With a broker, `borrowFor(repo)` asks it for a read-only token to any repo, which is how the Console
  *   settings page checks a repo it is asked to add (addedProjects.mjs) where there is no App to ask.
  */
@@ -76,7 +82,7 @@ export function createProjectTokens({ config, privateKey, fetchImpl, now }) {
       const project = projectFor(config, session);
       return {
         project: project.name, default: project.name === defaultProject(config).name, repo: project.repo, permissions: SESSION_PERMISSIONS,
-        ...sourcesOf(project),
+        workflowPermissions: SESSION_WORKFLOW_PERMISSIONS, ...sourcesOf(project),
       };
     },
   };

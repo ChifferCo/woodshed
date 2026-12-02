@@ -132,6 +132,15 @@ export function createProjectReader({ github, installationFile = () => null, now
       return project?.githubAccess ?? 'full';
     },
     /**
+     * @returns {Promise<'none'|'write'|null>}  whether a coding session's GitHub token may change the repo's workflows
+     *   (`githubWorkflows`, none with no project file); null when the file could not be read
+     */
+    async githubWorkflows() {
+      const { project, error } = await read();
+      if (error) return null;
+      return project?.githubWorkflows ?? 'none';
+    },
+    /**
      * @returns {Promise<{engine: string, migrate: string|null, migrationsTable: object|null, dump: object}[]|null>}  the project's databases ([] with no project file); null when the file
      *   could not be read, which refuses nothing: the session checks its own copy at start
      */

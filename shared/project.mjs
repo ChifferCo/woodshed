@@ -62,7 +62,7 @@ export function checkoutDir(repo) {
 
 // Each section's fields, by its path ('' is the file): project.reference.yaml writes each one, which a test checks.
 export const PROJECT_FIELDS = Object.freeze({
-  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'githubAccess', 'rules', 'setup', 'pullRequests'],
+  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'githubAccess', 'githubWorkflows', 'rules', 'setup', 'pullRequests'],
   dependencies: ['installs'],
   'dependencies.installs': ['dir', 'files', 'command', 'output'],
   envFiles: ['path', 'secret', 'defaults', 'overrides'],
@@ -117,6 +117,14 @@ export const GITHUB_ACCESS = Object.freeze(['full', 'repo']);
 
 function githubAccess(value) {
   if (!GITHUB_ACCESS.includes(value)) fail(`githubAccess must be one of ${GITHUB_ACCESS.join(', ')} (it is ${JSON.stringify(value)})`);
+  return value;
+}
+
+// Whether a coding session's GitHub token may change `.github/workflows/`: `none` leaves workflows out, `write` adds it.
+export const GITHUB_WORKFLOWS = Object.freeze(['none', 'write']);
+
+function githubWorkflows(value) {
+  if (!GITHUB_WORKFLOWS.includes(value)) fail(`githubWorkflows must be one of ${GITHUB_WORKFLOWS.join(', ')} (it is ${JSON.stringify(value)})`);
   return value;
 }
 
@@ -628,7 +636,7 @@ function workflowLinks(value) {
 // Only `version` must be written: everything else left out is none.
 const TOP_DEFAULTS = {
   dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: null, editor: false, consoleLinks: true, workflowLinks: null,
-  githubAccess: 'full', rules: null, setup: null, pullRequests: null,
+  githubAccess: 'full', githubWorkflows: 'none', rules: null, setup: null, pullRequests: null,
 };
 
 /**
@@ -641,7 +649,7 @@ const TOP_DEFAULTS = {
  *   app: object|null,
  *   apps: {name: string, label: string}[],
  *   editor: boolean, consoleLinks: boolean, workflowLinks: {label: string, workflow: string}[]|null, githubAccess: 'full'|'repo',
- *   rules: string|null, setup: string|null, pullRequests: object|null}}
+ *   githubWorkflows: 'none'|'write', rules: string|null, setup: string|null, pullRequests: object|null}}
  * @throws {Error}  naming the field that is wrong or missing
  */
 export function parseProject(raw) {
@@ -663,6 +671,7 @@ export function parseProject(raw) {
     consoleLinks: boolean(project.consoleLinks, 'consoleLinks'),
     workflowLinks: nullable(project.workflowLinks, 'workflowLinks', workflowLinks),
     githubAccess: githubAccess(project.githubAccess),
+    githubWorkflows: githubWorkflows(project.githubWorkflows),
     rules: nullable(project.rules, 'rules', repoPath),
     setup: nullable(project.setup, 'setup', repoPath),
     pullRequests: nullable(project.pullRequests, 'pullRequests', pullRequests),
@@ -672,7 +681,7 @@ export function parseProject(raw) {
 /** What a repo with no project file gets: Woodshed's own rules, and nothing else. */
 export const EMPTY_PROJECT = Object.freeze({
   version: PROJECT_VERSION, dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: [], editor: false, consoleLinks: true,
-  workflowLinks: null, githubAccess: 'full', rules: null, setup: null, pullRequests: null,
+  workflowLinks: null, githubAccess: 'full', githubWorkflows: 'none', rules: null, setup: null, pullRequests: null,
 });
 
 // The default branch's copy, or null when it has no such file. Anything else git fails on (no remote branch, not a
