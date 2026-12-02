@@ -48,11 +48,11 @@ test('mongorestore says each collection it will restore, then each one it has', 
 
 test('mongorestore 100.20, the console image\'s, quotes each namespace in backticks', () => {
   // Lines as mongorestore 100.20.1 printed them, restoring a conversations archive.
-  assert.deepEqual(mongoRestoreLine('2026-11-06T17:05:39.605+0000\treading metadata for `woodshed_octocat__restore.conversations` from "archive `/var/lib/woodshed-cloud/restores/octocat.dump`"'),
+  assert.deepEqual(mongoRestoreLine('2026-11-06T17:05:39.605+0000\treading metadata for `woodshed_octocat__restore.conversations` from "archive `/var/lib/woodshed/restores/octocat.dump`"'),
     { collection: 'conversations', started: null, finished: null });
   assert.deepEqual(mongoRestoreLine('2026-11-06T17:06:29.597+0000\tfinished restoring `woodshed_octocat__restore.conversations` (677 documents, 0 failures)'),
     { collection: null, started: null, finished: { name: 'conversations', rows: 677 } });
-  assert.equal(mongoRestoreLine('2026-11-06T17:10:47.300+0000\trestoring `woodshed_octocat__restore.agentruns` from "archive `/var/lib/woodshed-cloud/restores/octocat.dump`"').started, 'agentruns');
+  assert.equal(mongoRestoreLine('2026-11-06T17:10:47.300+0000\trestoring `woodshed_octocat__restore.agentruns` from "archive `/var/lib/woodshed/restores/octocat.dump`"').started, 'agentruns');
   assert.equal(mongoRestoreLine('2026-11-06T17:10:47.400+0000\trestoring indexes for collection `woodshed_octocat__restore.agentruns` from metadata').started, null, 'indexes come after its documents');
 });
 

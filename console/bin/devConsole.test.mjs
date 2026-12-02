@@ -37,10 +37,10 @@ const SHELL = Object.fromEntries(Object.entries(isolatedEnv()).filter(([key]) =>
 // CLAUDE.md proves console changes with it, so it must start with nothing set in the shell.
 test('the dev console starts with no console settings and serves its sessions', (t) => startsAndServes(t, SHELL));
 
-// A real console's settings in the shell, under either name, and a session's own variables, are left behind.
-test('the dev console leaves the shell\'s console settings out, under the old names and the new', (t) => startsAndServes(t, {
-  ...SHELL, WOODSHED_LAUNCHER: 'ecs', WOODSHED_CLOUD_LAUNCHER: 'ecs', WOODSHED_REQUIRE_SIGN_IN: '1', WOODSHED_CLOUD_REQUIRE_SIGN_IN: '1',
-  WOODSHED_CLOUD_GITHUB_APP_ID: '1', WOODSHED_INSTALL_SECRETS: 'REGISTRY_TOKEN', WOODSHED_PROJECT_FILES_DIR: '/nowhere',
+// A real console's settings in the shell, and a session's own variables, are left behind.
+test('the dev console leaves the shell\'s console settings out', (t) => startsAndServes(t, {
+  ...SHELL, WOODSHED_LAUNCHER: 'ecs', WOODSHED_REQUIRE_SIGN_IN: '1', WOODSHED_GITHUB_APP_ID: '1',
+  WOODSHED_INSTALL_SECRETS: 'REGISTRY_TOKEN', WOODSHED_PROJECT_FILES_DIR: '/nowhere',
 }));
 
 // The Repos card as on a hosted console: scripts/devHostConsole.mjs's made-up hook keeps the list, so Add a repo offers

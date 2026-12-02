@@ -616,19 +616,16 @@ from a branch whose own file differs stops at start with the same reason (`requi
 
 ## Renamed variables
 
-The console's settings, and `WOODSHED_PROJECT_FILES_DIR` in a session, were named `WOODSHED_CLOUD_<NAME>` before the
-project was called Woodshed. Each is now `WOODSHED_<NAME>`, except two whose plain rename a session already has with
-another meaning: `WOODSHED_CLOUD_INSTALL_SECRETS` is `WOODSHED_INSTALL_SECRET_PAIRS`, and `WOODSHED_CLOUD_CONSOLE_URL`
-(`console/bin/start-session.mjs`) is `WOODSHED_CONSOLE_WEB_URL`. `shared/envNames.mjs` lists them all.
-
-The old names still work. Each is read when its new name is unset, and the console logs
-`config: deprecated variable, use WOODSHED_<NAME>` once for each, with the old name and never the value; `install.sh`
-says the same once a run for each old name its `stack.env` still has. Where both are set, the new one is read. Until a
-later release, Terraform writes both names into the base box's compose file, since it can reach the box before the
-console image that reads the new ones, and the local provider hands a session both `WOODSHED_PROJECT_FILES_DIR` names,
-since an older session image reads only the old one. The deploy workflow's repository variables
-(`WOODSHED_CLOUD_AWS_ROLE_ARN` and the rest, `providers/aws/README.md`) are the installation's GitHub settings and keep
-their names for now.
+Two settings are not named after a plain `WOODSHED_` and their setting, since that name means something else in a
+session: the install secrets' pairs are `WOODSHED_INSTALL_SECRET_PAIRS` (`WOODSHED_INSTALL_SECRETS` lists their
+variables), and the console's web address for `console/bin/start-session.mjs` is `WOODSHED_CONSOLE_WEB_URL`
+(`WOODSHED_CONSOLE_URL` is the session API's). `shared/envNames.mjs` lists every setting. The names the settings had
+before the project was called Woodshed are no longer read. A console given one whose current name is not set refuses to
+start, and `install.sh` stops, each naming the variables and what they are called now (never a value): run as if it were
+unset, a console that required sign-in by an old name would start open. Rename them and start again. An old name beside
+its current one loses nothing, so the console starts and logs `config: retired variables ignored, their current names
+are set` once with their names: a base box's compose file has every setting under both until its next `terraform
+apply`, which takes them out.
 
 ## License
 

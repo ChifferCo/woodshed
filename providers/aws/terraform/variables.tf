@@ -5,11 +5,10 @@ variable "region" {
 
 # No default for the values that name one installation: an apply without its -var-file fails on them, naming them,
 # rather than using another installation's.
-# No default for name_prefix either: an installation made before it existed is named woodshed-cloud, and an apply that
-# guessed woodshed would make every resource again under the new name, empty.
 variable "name_prefix" {
-  description = "What every AWS resource, tag, secret and base box path of this installation is named after, such as woodshed (woodshed-base-box, /opt/woodshed). woodshed-cloud for an installation made before this setting existed: any other value replaces all of it, and its secrets, Claude homes, images and state are left behind under the old names."
+  description = "What every AWS resource, tag, secret and base box path of this installation is named after: woodshed by default (woodshed-base-box, /opt/woodshed). Changing it on an installation replaces all of it, and its secrets, Claude homes, images and state are left behind under the old names."
   type        = string
+  default     = "woodshed"
 
   # The tightest limit is an S3 bucket's 63 characters, with -tfstate- and the 12-digit account id after it, and RDS's
   # identifier, which is the prefix itself: a letter first, no "--" and no "-" last.

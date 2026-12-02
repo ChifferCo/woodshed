@@ -8,7 +8,7 @@ import path from 'node:path';
 import { MAX_CLI_PROCESSES, awsCli, cliError, ecsLauncher, sessionOverrides, taskPrivateIp, taskSubnet } from './ecsLauncher.mjs';
 import { createMcpServers, mcpSettings } from '../../console/mcpServers.mjs';
 
-const ARN = 'arn:aws:ecs:us-east-1:123:task/woodshed-cloud/abc123';
+const ARN = 'arn:aws:ecs:us-east-1:123:task/woodshed/abc123';
 
 function runningTask({ ip = '10.42.1.57', lastStatus = 'PROVISIONING' } = {}) {
   return {
@@ -31,8 +31,8 @@ function fakeAws(answers) {
 
 function launcher(aws) {
   return ecsLauncher({
-    cluster: 'woodshed-cloud', taskDefinition: 'woodshed-cloud-session', subnets: ['subnet-a', 'subnet-b'],
-    securityGroup: 'sg-sessions', logGroup: '/woodshed-cloud/sessions', aws, sleep: async () => {},
+    cluster: 'woodshed', taskDefinition: 'woodshed-session', subnets: ['subnet-a', 'subnet-b'],
+    securityGroup: 'sg-sessions', logGroup: '/woodshed/sessions', aws, sleep: async () => {},
   });
 }
 
@@ -159,13 +159,13 @@ test('shared and private sessions run from the one task definition, which holds 
     'ecs describe-tasks': { tasks: [runningTask()] },
   });
   const launcher = ecsLauncher({
-    cluster: 'woodshed-cloud', taskDefinition: 'woodshed-cloud-session',
-    subnets: ['subnet-a'], securityGroup: 'sg-sessions', logGroup: '/woodshed-cloud/sessions', aws, sleep: async () => {},
+    cluster: 'woodshed', taskDefinition: 'woodshed-session',
+    subnets: ['subnet-a'], securityGroup: 'sg-sessions', logGroup: '/woodshed/sessions', aws, sleep: async () => {},
   });
   await launcher.start('0a1b2c3d', { SESSION_ID: '0a1b2c3d', SESSION_KIND: 'private' });
   await launcher.start('1a1b2c3d', { SESSION_ID: '1a1b2c3d' });
   const definitions = calls.filter((c) => c[1] === 'run-task').map((c) => c[c.indexOf('--task-definition') + 1]);
-  assert.deepEqual(definitions, ['woodshed-cloud-session', 'woodshed-cloud-session']);
+  assert.deepEqual(definitions, ['woodshed-session', 'woodshed-session']);
 });
 
 test('start reports why a task stopped before it had an address', async () => {

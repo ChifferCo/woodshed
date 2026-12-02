@@ -620,11 +620,6 @@ test('the CLI reads the installation\'s file from WOODSHED_PROJECT_FILES_DIR, an
   assert.equal(cli(['installs'], { WOODSHED_PROJECT_FILES_DIR: dir }), 'install\tapi\tdeps.lock\tvendor ~/.cache/tool\tmake deps\n');
   assert.equal(cli(['get', 'from']), 'none\n');
   assert.equal(cli(['get', 'from'], { WOODSHED_PROJECT_FILES_DIR: '' }), 'none\n');
-  // A session the console gives both names, while older images read only the old one, and an older console's.
-  const both = { WOODSHED_PROJECT_FILES_DIR: dir, WOODSHED_CLOUD_PROJECT_FILES_DIR: dir };
-  assert.equal(cli(['get', 'from'], both), 'installation\n', 'both names, as the docker launcher passes them');
-  assert.equal(cli(['get', 'from'], { WOODSHED_CLOUD_PROJECT_FILES_DIR: dir }), 'installation\n', 'the old name alone');
-  assert.equal(cli(['get', 'from'], { WOODSHED_PROJECT_FILES_DIR: '', WOODSHED_CLOUD_PROJECT_FILES_DIR: dir }), 'none\n', 'the new name wins, empty too');
 });
 
 // The image runs as uid 1000, which need not own the installation's files.

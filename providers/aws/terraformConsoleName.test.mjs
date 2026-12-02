@@ -12,7 +12,7 @@ const read = (file) => fs.readFileSync(path.join(DIR, file), 'utf8');
 test('the console gets console_name as WOODSHED_CONSOLE_NAME, quoted for YAML, defaulting to Woodshed', () => {
   assert.match(read('variables.tf'), /variable "console_name" \{[^}]*default {5}= "Woodshed"/);
   assert.match(read('baseBox.tf'), / {4}console_name {7}= var\.console_name\n/);
-  assert.match(read('baseBoxStack.sh.tftpl'), / {6}- \$\{jsonencode\("\$\{prefix\}CONSOLE_NAME=\$\{replace\(console_name, "\$", "\$\$"\)\}"\)\}\n/);
+  assert.match(read('baseBoxStack.sh.tftpl'), / {6}- \$\{jsonencode\("WOODSHED_CONSOLE_NAME=\$\{replace\(console_name, "\$", "\$\$"\)\}"\)\}\n/);
 });
 
 test('the line the template writes is a YAML string the console reads back as the same name', () => {

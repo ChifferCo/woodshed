@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { currentName, envValue, isSettingName } from '../../shared/envNames.mjs';
+import { currentName, envValue, isSettingName, retiredNames } from '../../shared/envNames.mjs';
 import { startDevAppsSession } from './devAppsSession.mjs';
 import { startDevChatSession } from './devChatSession.mjs';
 import { devAnalytics } from './devAnalytics.mjs';
@@ -522,7 +522,9 @@ fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, g
 const HOSTED = ['GITHUB_BROKER_URL', 'GITHUB_BROKER_TOKEN_FILE', 'TRUSTED_IDENTITY_SECRET', 'CONSOLE_NAME'];
 const hosted = Object.fromEntries(HOSTED.map((name) => [currentName(name), envValue(process.env, name)]).filter(([, value]) => value !== undefined));
 const projects = envValue(process.env, 'PROJECTS');
-const inherited = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !isSettingName(key))), ...hosted };
+// A setting under its retired name too, which a real console refuses to start with.
+const retired = new Set(retiredNames(process.env));
+const inherited = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !isSettingName(key) && !retired.has(key))), ...hosted };
 
 function freePort() {
   return new Promise((resolve, reject) => {

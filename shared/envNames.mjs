@@ -1,11 +1,10 @@
-// Woodshed's settings were named WOODSHED_CLOUD_<NAME> before the project was called Woodshed. Each is read as
-// WOODSHED_<NAME> first and under its old name after, which logs once that it is deprecated. Only names are ever
-// logged, never a value: several of these settings are secrets. install.sh has the same reader for its stack.env.
+// Woodshed's settings, each read by its current name alone. Their names from before the project was called Woodshed are
+// no longer read (docs/reference.md, "Renamed variables"), and a console given one refuses to start (refuseRetiredNames):
+// running as if it were unset would drop a sign-in setting without a word, and open the console to its first visitor.
 
-export const OLD_PREFIX = 'WOODSHED_CLOUD_';
+const RETIRED_PREFIX = 'WOODSHED_CLOUD_';
 
-// Every setting renamed, without its prefix. The deploy workflow's own repository variables (WOODSHED_CLOUD_AWS_ROLE_ARN
-// and the rest) are an installation's GitHub settings, not Woodshed's, and keep their names for now.
+// Every setting, without its prefix.
 export const SETTINGS = Object.freeze([
   'ACTIONS_WORKFLOWS', 'APP_DOMAIN', 'APP_PORTS', 'CHECKOUT', 'CONSOLE_NAME', 'CONSOLE_URL', 'DATABASES', 'DB_ENV_SECRETS', 'ECS_CLUSTER',
   'ECS_DB_ADMIN_TASK_DEFINITION', 'ECS_LOG_GROUP', 'ECS_SECURITY_GROUP', 'ECS_SUBNETS', 'ECS_TASK_DEFINITION',
@@ -25,47 +24,56 @@ const RENAMES = Object.freeze({
   CONSOLE_URL: 'WOODSHED_CONSOLE_WEB_URL',
 });
 
-const warned = new Set();
-
 /** @param {string} name  the setting without its prefix, as `CONSOLE_NAME` @returns {string} its current name */
 export function currentName(name) {
   return RENAMES[name] ?? `WOODSHED_${name}`;
 }
 
-/** @param {string} name  the setting without its prefix @returns {string} the name it had before */
-export function oldName(name) {
-  return OLD_PREFIX + name;
-}
-
 /**
  * @param {Record<string, string|undefined>} env
  * @param {string} name  the setting without its prefix, as `CONSOLE_NAME`
- * @returns {string|undefined}  its current name's value when that is set, even empty, or else its old name's
+ * @returns {string|undefined}  its value, even empty, when it is set
  */
 export function envValue(env, name) {
   if (!SETTINGS.includes(name)) throw new Error(`envValue: ${name} is not one of Woodshed's settings`);
-  const value = env[currentName(name)];
-  if (value !== undefined) return value;
-  const old = env[oldName(name)];
-  if (old !== undefined && !warned.has(name)) {
-    warned.add(name);
-    console.warn(`config: deprecated variable, use ${currentName(name)}`, { name: oldName(name) });
-  }
-  return old;
+  return env[currentName(name)];
 }
+
+/** @param {string} key @returns {boolean}  whether this variable is one of the settings */
+export function isSettingName(key) {
+  return SETTINGS.some((name) => key === currentName(name));
+}
+
+/** @param {Record<string, string|undefined>} env @returns {string[]}  the variables set under the retired prefix, sorted */
+export function retiredNames(env) {
+  return Object.keys(env).filter((key) => key.startsWith(RETIRED_PREFIX) && env[key] !== undefined).sort();
+}
+
+/** @param {string} key  a variable by the retired prefix @returns {string}  what it is called now */
+function nowName(key) {
+  const name = key.slice(RETIRED_PREFIX.length);
+  return SETTINGS.includes(name) ? currentName(name) : `WOODSHED_${name}`;
+}
+
+let saidIgnored = false;
 
 /**
- * The value under both names, for what a console hands a session while an older session image, which reads only the
- * old name, may still be running.
- * @param {string} name  the setting without its prefix
- * @param {string} value
- * @returns {Record<string, string>}
+ * Throws, naming each variable and what it is called now (never a value), when the environment still has one by the
+ * retired prefix whose current name is not set: a console must not start without what it said, such as
+ * WOODSHED_REQUIRE_SIGN_IN. One whose current name is set loses nothing, since the current one is read: Terraform wrote
+ * every setting under both names into a base box's compose file until the next apply, which a console-only redeploy
+ * does not wait for. Those are said once, by name, and the console starts.
+ * @param {Record<string, string|undefined>} env
  */
-export function bothNames(name, value) {
-  return { [currentName(name)]: value, [oldName(name)]: value };
-}
-
-/** @param {string} key @returns {boolean}  whether this variable is one of the settings, under either name */
-export function isSettingName(key) {
-  return key.startsWith(OLD_PREFIX) || SETTINGS.some((name) => key === currentName(name));
+export function refuseRetiredNames(env) {
+  const names = retiredNames(env);
+  const unmatched = names.filter((key) => env[nowName(key)] === undefined);
+  const matched = names.filter((key) => env[nowName(key)] !== undefined);
+  if (matched.length && !saidIgnored) {
+    saidIgnored = true;
+    console.warn('config: retired variables ignored, their current names are set', { names: matched });
+  }
+  if (!unmatched.length) return;
+  const renames = unmatched.map((key) => `${key} is ${nowName(key)}`);
+  throw new Error(`these settings still have their names from before Woodshed was called Woodshed, which are no longer read: ${renames.join(', ')}. Rename them, then start again (docs/reference.md, "Renamed variables")`);
 }

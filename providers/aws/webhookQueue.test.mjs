@@ -13,7 +13,7 @@ function eventsLog(opts = {}) {
   return createWebhookEvents({ file, ...opts });
 }
 
-const URL = 'https://sqs.us-east-1.amazonaws.com/1/woodshed-cloud-webhooks';
+const URL = 'https://sqs.us-east-1.amazonaws.com/1/woodshed-webhooks';
 // The queue over a fake AWS CLI, handing what it receives to the console's real dispatch.
 function createWebhookConsumer({ queue, aws, ...dispatchOpts }) {
   const handler = createWebhookDispatch(dispatchOpts);
