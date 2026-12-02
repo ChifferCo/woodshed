@@ -47,10 +47,29 @@ runClaude() {
     || true
 }
 
-# Background facts the planner reads from files, as the plan action gathers them: the pull request and its linked issues.
+# Background facts the planner reads from files, as the plan action (.github/actions/qa/plan) gathers them: the pull
+# request, the issues it closes or is part of, and recent fixes to the files it changes. Each part is best effort.
 gatherContext() {
+  local issues files fixes n f
   gh pr view "$PR" --json title,body --jq '"# Pull request: \(.title)\n\n\(.body)\n"' > "$DIR/logs/pr-context.md" 2>/dev/null || true
+  # Capped, since "Part of" often names a large umbrella issue.
+  issues=$(gh pr view "$PR" --json body,closingIssuesReferences \
+    --jq '[.closingIssuesReferences[].number] + [(.body // "") | scan("(?i)part of #([0-9]+)") | .[0] | tonumber]
+      | unique | .[:3] | .[]' 2>/dev/null | grep -E '^[0-9]+$' || true)
+  for n in $issues; do
+    gh issue view "$n" --json title,body --jq '"# Linked issue: \(.title)\n\n\((.body // "")[:6000])\n"' \
+      >> "$DIR/logs/pr-context.md" 2>/dev/null || true
+  done
+  # Tests, docs and CI are left out.
+  files=$(gh pr diff "$PR" --name-only 2>/dev/null | grep -vE '(^|/)(\.github|docs)/|\.(test|spec)\.[a-z]+$|\.md$' | head -10 || true)
   : > "$DIR/logs/past-fixes.md"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    fixes=$(gh api "repos/{owner}/{repo}/commits?path=$(jq -rn --arg p "$f" '$p | @uri')&per_page=30" \
+      --jq '.[] | .commit.message | split("\n")[0] | select(test("\\bfix(es|ed)?\\b"; "i")) | "- \(.)"' 2>/dev/null | head -5 || true)
+    if [ -n "$fixes" ]; then printf '### %s\n%s\n\n' "$f" "$fixes" >> "$DIR/logs/past-fixes.md"; fi
+  done <<< "$files"
+  say "Context: $(echo $issues | wc -w | tr -d ' ') linked issues, $(grep -c '^- ' "$DIR/logs/past-fixes.md" || true) past fixes"
 }
 
 # The tests' own Playwright MCP, as the image adds it for claude (session/Dockerfile) but recording each page into
