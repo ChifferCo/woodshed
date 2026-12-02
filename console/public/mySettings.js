@@ -285,7 +285,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     );
     return row({
       id: 'claude', title: 'Claude', pill,
-      value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start from GitHub' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
+      value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
     },
       set ? howTo('How to make a token', how) : how,
       h('label', { class: 'field-label', for: 'claude-token' }, h('span', null, set ? 'Replace the token' : 'Paste your token')),
@@ -305,7 +305,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       status);
   }
 
-  // Whether the shared sessions you start from GitHub run on your token too. Only with a token saved: removing it
+  // Whether the shared sessions you start, from GitHub or the console, run on your token too. Only with a token saved: removing it
   // turns this off in effect, though the choice is kept for the next token.
   function sharedSwitch() {
     const saved = me.claudeToken.set;
@@ -315,7 +315,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': 'own-shared-label', disabled: !saved || !me.available || busy.has('token'),
         onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start run on the team key.' : 'On: shared sessions you start run on your plan.'),
       }),
-      h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start from GitHub'),
+      h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
         ? 'On: sessions you start from GitHub run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),

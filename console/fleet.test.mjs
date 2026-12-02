@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -2165,10 +2165,55 @@ test('a resume by someone else runs on the starter\'s plan, decided again at tha
   assert.equal(session.plan, null, 'switched off since: the team key from this launch');
 });
 
-test('a session started from the console\'s API never runs on a personal plan, whoever it names', async () => {
-  const ctx = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+test('a session started from the console\'s API runs on a personal plan only when its starter is the person signed in', async () => {
+  const unsigned = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+  const named = await unsigned.fleet.startManual({ number: 42, startedBy: 'joel' });
+  assert.equal(named.plan, null, 'a console with no sign-in takes the name from the body: it could be anyone\'s');
+  const signed = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+  const mine = await signed.fleet.startManual({ number: 42, startedBy: 'joel', signedIn: true });
+  assert.equal(mine.plan, 'joel');
+  assert.equal(mine.signedIn, true);
+});
+
+const noTeamKey = async () => null;
+
+test('a shared session with no Claude to run on fails at its start, saying why and both fixes, on the issue', async () => {
+  for (const [settings, why, fix] of [
+    [ownTokens({ on: [], tokens: {} }), /@joel has no Claude token saved, and this console has no Anthropic key/, /@joel can save their Claude token on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\)/],
+    [ownTokens({ on: [] }), /@joel has their own Claude switched off for shared sessions/, /turn on "Also use it for shared sessions I start" on \[My settings → Claude\]/],
+  ]) {
+    const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: noTeamKey });
+    await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+    const [session] = ctx.fleet.sessions();
+    assert.equal(session.status, 'failed');
+    assert.deepEqual(ctx.calls.started, [], 'no container is started for a claude that cannot call Anthropic');
+    assert.match(session.error, why, 'the card says why');
+    const body = ctx.calls.comments.map((c) => c.body).join('\n');
+    assert.match(body, /did not start: /);
+    assert.match(body, why);
+    assert.match(body, fix);
+    assert.match(body, /an admin can set `anthropic-api-key` on \[Settings → Secrets & webhooks\]\(https:\/\/console\.test\/secrets#secret-anthropic-api-key\)/);
+  }
+});
+
+test('a session with a plan, or a team key, or a team key the store would not read, starts as before', async () => {
+  const onPlan = setup({ userSettings: ownTokens(), databases: madeDatabases(), teamKey: noTeamKey });
+  await onPlan.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  assert.deepEqual(onPlan.fleet.sessions().map((s) => [s.status, s.plan]), [['starting', 'joel']], 'its own Claude needs no team key');
+  for (const teamKey of [async () => 'sk-ant-api', async () => { throw new Error('AccessDeniedException'); }]) {
+    const ctx = setup({ userSettings: ownTokens({ on: [], tokens: {} }), databases: madeDatabases(), teamKey });
+    await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+    const [session] = ctx.fleet.sessions();
+    assert.deepEqual([session.status, session.plan, session.noClaude], ['starting', null, null]);
+  }
+});
+
+test('a console start that is no one\'s to vouch for says only the console\'s key is missing', async () => {
+  const ctx = setup({ userSettings: ownTokens(), databases: madeDatabases(), teamKey: noTeamKey });
   const session = await ctx.fleet.startManual({ number: 42, startedBy: 'joel' });
-  assert.equal(session.plan, null, 'GitHub did not vouch for this starter');
+  assert.equal(session.status, 'failed');
+  assert.deepEqual(session.noClaude, { login: null, why: 'not-vouched' });
+  assert.equal(session.error, 'it runs on this console\'s Anthropic key, and none is set. To fix it, an admin can set anthropic-api-key on Settings → Secrets & webhooks.', 'plain text on the card');
 });
 
 test('a console that makes no shared databases still runs a session from GitHub on its starter\'s plan', async () => {

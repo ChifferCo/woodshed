@@ -38,7 +38,7 @@
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
 //   POST /api/my/claude-token/remove
-//   POST /api/my/claude-token/shared {"on": true}   shared sessions you start from GitHub run on your token
+//   POST /api/my/claude-token/shared {"on": true}   shared sessions you start (GitHub or the console) run on your token
 //   POST /api/my/remove          {"confirm": "<your login>"}  Remove My Woodshed: stops your sessions, deletes your settings
 //   GET  /api/my/pulls           your open pull requests on every repo you may start on, and those waiting on your review, for the rail
 //   POST /api/my/pulls/<number>/review {"project": "<name>"}   the console's review of your own open pull request, now
@@ -3213,7 +3213,8 @@ export function createHandler({
       const startedBy = login ?? body.startedBy;
       if (typeof startedBy !== 'string' || !startedBy) return reply(res, 400, { error: 'startedBy is required' });
       try {
-        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? '') });
+        // Only a starter the console signed in may run it on their own Claude: a body's name could be anyone's.
+        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? ''), signedIn: Boolean(login) });
         return reply(res, 201, publicSession(session));
       } catch (err) {
         return reply(res, 409, { error: err.message });

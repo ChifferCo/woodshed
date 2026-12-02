@@ -81,7 +81,9 @@ const FORGET_TIMEOUT_MS = 30_000;
 const NO_ROOM_RE = /limit on the number of vCPUs|LimitExceeded|Capacity is unavailable|RESOURCE:(CPU|MEMORY)/i;
 // A start AWS had no room for waits in the queue this long before it is tried again.
 const NO_ROOM_RETRY_MS = 60_000;
-// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on.
+// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
+// console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
+// with no sign-in takes the name from the request's body, which could name anyone.
 const GITHUB_TRIGGERS = new Set(['label', 'comment', 'qa', 'review']);
 // The merge risk labels' colours, the Actions review's.
 const MERGE_RISK_COLORS = { Low: '0e8a16', Medium: 'fbca04', High: 'd93f0b' };
@@ -274,11 +276,45 @@ export function refusalComment({ login, label, unlabeled, member, publicUrl, con
  * @returns {string}
  */
 export function failedComment({ session, publicUrl, linkQuery = null, consoleName = DEFAULT_CONSOLE_NAME, label = 'woodshed' }) {
+  // No Claude to run on is the console's own sentence, with no secret in it: said here, with its fixes, as on the card.
+  if (session.noClaude) {
+    return [
+      `The ${consoleName} session for @${session.startedBy} did not start: ${noClaudeText(session.noClaude, publicUrl)}`,
+      '',
+      `Then add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
+    ].join('\n');
+  }
   return [
     `The ${consoleName} session for @${session.startedBy} failed to start. The console shows why${publicUrl ? `: ${sessionLink(publicUrl, session.id, linkQuery)}` : '.'}`,
     '',
     `Add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
   ].join('\n');
+}
+
+/**
+ * Why a session that would run on the console's Anthropic key cannot, and the two ways to fix it: the person's own
+ * Claude token, or the console's key. Links where the console has an address.
+ * @param {{login: string|null, why: 'no-token'|'switched-off'|'not-vouched'|'slack'}} noClaude  whose plan it would
+ *   have run on, and why it does not
+ * @param {string|null} publicUrl
+ * @param {{markdown?: boolean}} [opts]  markdown for a comment or a Slack thread; plain for the session's card
+ * @returns {string}
+ */
+export function noClaudeText({ login, why }, publicUrl = null, { markdown = true } = {}) {
+  const at = (path, words) => (markdown && publicUrl ? `[${words}](${publicUrl.replace(/\/+$/, '')}${path})` : words);
+  const key = markdown ? '`anthropic-api-key`' : 'anthropic-api-key';
+  const mySettings = at('/settings#claude', 'My settings → Claude');
+  const secrets = at('/secrets#secret-anthropic-api-key', 'Settings → Secrets & webhooks');
+  const person = {
+    'no-token': `@${login} has no Claude token saved, and this console has no Anthropic key for it to run on instead.`,
+    'switched-off': `@${login} has their own Claude switched off for shared sessions, and this console has no Anthropic key for it to run on instead.`,
+    'not-vouched': 'it runs on this console\'s Anthropic key, and none is set.',
+    slack: 'questions from Slack run on this console\'s Anthropic key, and none is set.',
+  }[why];
+  const own = why === 'switched-off'
+    ? `@${login} can turn on "Also use it for shared sessions I start" on ${mySettings}`
+    : why === 'no-token' ? `@${login} can save their Claude token on ${mySettings}` : null;
+  return `${person} To fix it, ${own ? `${own}, or ` : ''}an admin can set ${key} on ${secrets}.`;
 }
 
 // What Details lists of the messages between a person's sessions (noteMessage): the newest, each cut to a line.
@@ -311,9 +347,11 @@ export function createFleet({
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null,
 }) {
   const { state } = store;
+  // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
+  const runsClaude = (session) => !session.options?.agent || session.options.agent === 'claude';
   // Each repo's label and whether its label and /woodshed comments start anything (repoTriggers.mjs).
   const triggersOf = (project) => repoTriggers?.of(project?.name ?? null) ?? { label: config.label, labels: true, comments: true };
   const nowIso = () => new Date(now()).toISOString();
@@ -693,17 +731,38 @@ export function createFleet({
   // Only a label or a /woodshed comment: GitHub says who that was, and checked their write access. Whether or not the
   // console makes the session's databases: the entrypoint asks the session API's /settings for the plan either way, so
   // a console with no db-admin (or a project with no database) is no reason to fall back to a team key it may not have.
+  // `why` says, when it is the team key, why not the starter's plan: what the page and the issue say when the console
+  // has no team key either (noClaudeText).
   async function planFor(session) {
-    if (session.owner || !GITHUB_TRIGGERS.has(session.trigger) || session.review?.teamKey || session.qa?.teamKey) return null;
+    if (isAsk(session)) return { plan: null, why: 'slack' };
+    const vouched = GITHUB_TRIGGERS.has(session.trigger) || (session.trigger === 'console' && session.signedIn === true);
+    if (!vouched || session.review?.teamKey || session.qa?.teamKey) return { plan: null, why: 'not-vouched' };
     await userSettings?.refresh?.(session.startedBy, { force: true });
-    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) return null;
+    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) {
+      const saved = await userSettings?.claudeToken(session.startedBy).catch(() => null);
+      return { plan: null, why: saved ? 'switched-off' : 'no-token' };
+    }
     try {
-      if (await userSettings.claudeToken(session.startedBy)) return session.startedBy;
+      if (await userSettings.claudeToken(session.startedBy)) return { plan: session.startedBy, why: null };
       console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: session.startedBy });
     } catch (err) {
       console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: session.startedBy, message: firstLine(err) });
+      // Not read is not missing: the team key is tried, and the proxy says so if there is none.
+      return { plan: null, why: null };
     }
-    return null;
+    return { plan: null, why: 'no-token' };
+  }
+
+  // Whether the console's Anthropic key is set. Not read (the secret store failing) counts as set: the start goes on,
+  // and the proxy says so at its first call, as before.
+  async function hasTeamKey() {
+    if (!teamKey) return true;
+    try {
+      return Boolean(await teamKey());
+    } catch (err) {
+      console.warn('fleet: the team Anthropic key not read, starting anyway', { message: firstLine(err) });
+      return true;
+    }
   }
 
   async function launch(session) {
@@ -721,9 +780,19 @@ export function createFleet({
     update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null });
     console.log('fleet: starting session', { id: session.id, number: session.number, launcher: launcher.kind });
     if (!session.owner) {
-      const plan = await planFor(session);
-      update(session, { plan });
+      const { plan, why } = await planFor(session);
+      update(session, { plan, noClaude: null });
       console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key' });
+      // A claude on the team key with no team key would stop at its first call, in a terminal nobody may be watching:
+      // it fails here instead, saying why and how to fix it, on the card, the issue and the Slack thread. A review
+      // leaves Claude Code out by itself when nothing can run it (reviewAgents.mjs), and Codex runs on OpenAI's.
+      if (!plan && !isReview(session) && runsClaude(session) && !(await hasTeamKey())) {
+        const noClaude = { login: why === 'slack' || why === 'not-vouched' ? null : session.startedBy, why: why ?? 'not-vouched' };
+        console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why });
+        update(session, { status: 'failed', stoppedAt: nowIso(), error: noClaudeText(noClaude, null, { markdown: false }), noClaude });
+        await announceFailure(session);
+        return;
+      }
     }
     // Whether this session may use production is decided at a start, its first or a Resume (a new container either way),
     // once and for good, and only such a session can ever be tainted
@@ -827,7 +896,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -866,6 +935,8 @@ export function createFleet({
       ...(owner && startedFrom ? { startedFrom, ...(startedApart ? { startedApart: true } : {}) } : {}),
       ...(qa ? { qa } : {}),
       ...(review ? { review } : {}),
+      // Started from the console by the person signed in, who may then run it on their own Claude (planFor).
+      ...(trigger === 'console' && signedIn ? { signedIn: true } : {}),
       ...(assignTo ? { assignee: assignTo.login, assignedBy: assignTo.login, assignedHow: assignTo.how, assignedAt: nowIso() } : {}),
     };
     state.sessions.push(session);
@@ -1986,7 +2057,7 @@ export function createFleet({
     return run;
   }
 
-  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config) }) {
+  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config), signedIn = false }) {
     const gh = githubOf(project);
     let target = { title, kind };
     if (!title) {
@@ -1999,7 +2070,7 @@ export function createFleet({
     const assignTo = members?.isAssignable(login) ? { login: assignableSpelling(login), how: trigger } : null;
     if (!assignTo) console.log('fleet: session starts unassigned, its starter cannot be assigned', { number, login, trigger });
     const session = await createSession({
-      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project,
+      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project, signedIn,
     });
     if (session.kind === 'issue') {
       await safely('issue in progress', () => issueTrackingOf(project).markInProgress(number));
@@ -2022,15 +2093,16 @@ export function createFleet({
 
   /**
    * A session started from the console's API, by whoever is signed in (server.mjs), with nothing posted to GitHub.
-   * It always runs on the team key: its starter is not one GitHub vouched for.
+   * It runs on the starter's own Claude, as a label's does, only when they are the person signed in (`signedIn`): on a
+   * console with no sign-in the name is the request's word, so it runs on the team key.
    *
-   * @param {{number: number, startedBy: string, prompt?: string}} args
+   * @param {{number: number, startedBy: string, prompt?: string, signedIn?: boolean}} args
    */
-  async function startManual({ number, startedBy, prompt = '' }) {
+  async function startManual({ number, startedBy, prompt = '', signedIn = false }) {
     const route = routeTrigger({ sessions: state.sessions, number, trigger: 'label' });
     if (route.action === 'ignore') throw new Error(`#${number} ${route.reason}`);
     if (route.action === 'resume') return resumeShared(find(route.sessionId), { text: prompt, by: startedBy, why: 'console' });
-    return startFromGitHub({ number, login: startedBy, trigger: 'console', text: prompt, resumeBranch: route.resumeBranch, announce: false });
+    return startFromGitHub({ number, login: startedBy, trigger: 'console', text: prompt, resumeBranch: route.resumeBranch, announce: false, signedIn });
   }
 
   async function targetFor(on, project = defaultProject(config)) {

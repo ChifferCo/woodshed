@@ -16,7 +16,7 @@ const PEOPLE = {
   X1: { name: 'Xia', member: true, team: 'T9' },
 };
 
-function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[user] ?? null } = {}) {
+function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[user] ?? null, teamKey = null } = {}) {
   let clock = Date.parse('2026-10-27T10:00:00.000Z');
   const calls = { started: [], stopped: [], sent: [], replies: [], reactions: [], threadReads: [] };
   const alive = new Set();
@@ -42,7 +42,7 @@ function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[
     sessionEnv: { PGHOST: 'db', GH_TOKEN: 'ghp_writes' }, ghToken: null, pollMs: 30_000, fallbackPollMs: 300_000, maxPrivatePerPerson: 3,
   };
   const github = { async pull() { return { state: 'open' }; } };
-  const fleet = createFleet({ config, store, launcher, github, databases, statusd, now: () => clock });
+  const fleet = createFleet({ config, store, launcher, github, databases, statusd, now: () => clock, teamKey });
   const slack = {
     async reply(args) { calls.replies.push(args); return replyOk; },
     async react(args) { calls.reactions.push(args); },
@@ -54,6 +54,17 @@ function setup({ thread = null, replyOk = true, person = async (user) => PEOPLE[
 }
 
 const mention = { eventId: 'Ev1', team: 'T1', channel: 'C1', user: 'U1', ts: '100.1', threadTs: null, text: '<@B1> how do retries work?' };
+
+test('a question with no Anthropic key to run on is not started, and its thread says why and how to fix it', async () => {
+  const { asks, fleet, calls } = setup({ teamKey: async () => null });
+  const result = await asks.handleMention(mention);
+  const session = fleet.find(result.sessionId);
+  assert.equal(session.status, 'failed');
+  assert.deepEqual(calls.started, []);
+  await asks.tick();
+  const notice = calls.replies.find((r) => /no answer/.test(r.markdown));
+  assert.equal(notice.markdown, 'Sorry, no answer: questions from Slack run on this console\'s Anthropic key, and none is set. To fix it, an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). Then mention me again in this thread.');
+});
 
 test('questionText drops the mention of the bot that leads the message, and nothing else', () => {
   assert.equal(questionText('<@B1> how do retries work?'), 'how do retries work?');
