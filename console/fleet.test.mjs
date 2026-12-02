@@ -584,15 +584,18 @@ test('Extend puts an idle pause off by an hour, and a session\'s own limits repl
 });
 
 // GitHub deletes a merged pull request's branch, and a checkpoint pushed to it after that brings it back (#13).
-async function runningWithPull({ state, merged = false }) {
+async function runningWithPull({ state, merged = false, headRef = null }) {
   const ctx = setup();
+  // The pull request's branch: the session's own, as it started.
+  let prBranch = headRef;
   ctx.github.pull = async (number) => {
     if (state === 'unreadable') throw new Error('gh: HTTP 502');
-    return { number, state, merged_at: merged ? '2026-10-21T10:30:00Z' : null, head: { ref: 'woodshed/42-x' } };
+    return { number, state, merged_at: merged ? '2026-10-21T10:30:00Z' : null, head: { ref: prBranch } };
   };
   await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
   const [session] = ctx.fleet.sessions();
-  ctx.statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  prBranch ??= session.branch;
+  ctx.statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7', branch: session.branch };
   await ctx.fleet.tick();
   return { ...ctx, session, checkpoints: () => ctx.calls.statusd.filter((c) => c.path === '/checkpoint') };
 }
@@ -604,6 +607,24 @@ test('a stop after the session\'s pull request merged or closed keeps its checkp
     assert.equal(session.status, 'stopped');
     assert.deepEqual(checkpoints().map((c) => c.body), [{ branch: false }], `merged: ${merged}`);
   }
+});
+
+test('a session that switched from its merged pull request\'s branch to one with none pushes that branch at its stop', async () => {
+  const ctx = await runningWithPull({ state: 'closed', merged: true });
+  const { fleet, session, statuses, checkpoints, github, answers } = ctx;
+  // The pull request merged; the session went on on a new branch, which has none: statusd reports no prUrl for it, and
+  // the console keeps the old one.
+  statuses[session.id] = { state: 'done', branch: 'woodshed/next-thing', prUrl: null };
+  await fleet.tick();
+  assert.equal(session.prUrl, 'https://github.com/o/r/pull/7');
+  assert.equal(session.branch, 'woodshed/next-thing');
+  answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/heads/woodshed/next-thing' };
+  await fleet.stop(session, 'stopped from the console');
+  assert.deepEqual(checkpoints().map((c) => c.body), [undefined], 'the new branch is pushed, as before');
+  assert.equal(session.checkpointRef, undefined, 'no ref for the retention to delete');
+  // Retention runs from the old pull request's close, and the clean-up deletes no ref: the new branch stays on GitHub.
+  github.deleteRef = async () => assert.fail('deleted a ref');
+  await fleet.deleteShared(session, 'joel');
 });
 
 test('a manual stop with the pull request open, or its state unreadable, pushes the branch as before', async () => {

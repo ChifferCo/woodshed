@@ -1120,9 +1120,17 @@ export function createFleet({
     if (!number) return false;
     try {
       const pull = await githubOf(projectFor(config, session)).pull(number);
-      const closed = pull?.state === 'closed';
-      if (closed) console.log('fleet: pull request closed, the checkpoint keeps off its branch', { id: session.id, number, merged: Boolean(pull.merged_at) });
-      return closed;
+      if (pull?.state !== 'closed') return false;
+      // prUrl stays the last pull request the session reported, also once it switched to a branch with none: that one's
+      // work is not the closed pull request's, and its branch gets the push. Kept off it only when the closed pull
+      // request's branch is the one checked out (statusd's last `branch`), or the session never said.
+      const head = pull.head?.ref ?? null;
+      if (head && session.branch && head !== session.branch) {
+        console.log('fleet: a closed pull request of another branch, the checkpoint pushes the branch', { id: session.id, number });
+        return false;
+      }
+      console.log('fleet: pull request closed, the checkpoint keeps off its branch', { id: session.id, number, merged: Boolean(pull.merged_at) });
+      return true;
     } catch (err) {
       console.warn('fleet: pull request state not read, the checkpoint pushes the branch', { id: session.id, number, message: firstLine(err) });
       return false;
