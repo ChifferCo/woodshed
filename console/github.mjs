@@ -706,7 +706,8 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
     },
     /**
      * @param {string} ref  a full name, such as refs/woodshed/checkpoints/<session id>
-     * @returns {Promise<boolean>}  true once GitHub deleted it, false when the repo had no such ref (GitHub's 422)
+     * @returns {Promise<boolean>}  true once GitHub deleted it, false when the repo had no such ref (GitHub's 422
+     *   `Reference does not exist`, or a 404). Any other 422, such as a throttled delete, throws, for a retry
      */
     async deleteRef(ref) {
       if (!/^refs\/[\w./-]+$/.test(ref) || ref.split('/').includes('..')) throw new Error(`not a ref name: ${ref}`);
@@ -714,7 +715,8 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
         await ghApi(['--method', 'DELETE', `repos/${currentRepo()}/git/${ref.split('/').map(encodeURIComponent).join('/')}`]);
         return true;
       } catch (err) {
-        if (/HTTP 422|HTTP 404/.test(`${err?.stderr ?? ''}${err?.message ?? ''}`)) return false;
+        const said = `${err?.stderr ?? ''}${err?.message ?? ''}`;
+        if (/HTTP 404/.test(said) || (/HTTP 422/.test(said) && /Reference does not exist/i.test(said))) return false;
         throw err;
       }
     },
