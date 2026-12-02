@@ -3141,7 +3141,10 @@ A follow-up has to mention the bot too: the app reads mentions only
 
 **Whose Claude a question runs on.** The person who first mentioned the bot in
 the thread is its asker, and follow-ups from anyone else in it run in the same
-session, so on the asker's Claude too. At each launch (a resume too) the fleet
+session, so on the asker's Claude too, a resume included. A question whose
+session never started (it failed before claude ran, keeping no conversation)
+is not resumed: the next mention in its thread starts a new session, whose
+asker is whoever made that mention. At each launch (a resume too) the fleet
 maps the asker's Slack user to their GitHub login through People's Slack link
 (`slackPeople.mjs`, `onlyLoginFor`), records it as the session's `askerLogin`,
 checks it as a label's starter is checked (the handle is still that account's,
