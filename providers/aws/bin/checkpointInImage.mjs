@@ -16,6 +16,10 @@
 //               the default branch`
 //   reopened    the branch is still there and the ref is ahead of it (closed, then reopened): `Moved the branch to the
 //               checkpoint of a closed pull request`
+//   pr          a pull request session (PR=7) whose branch is gone: `gh pr checkout` fails, and the start checks out
+//               refs/pull/7/head (`Checked out the head of a PR whose branch is gone`), then moves to the ref. gh is a
+//               stand-in put ahead of the image's, since the scratch remote is no GitHub: its `pr checkout` fetches the
+//               branch by name, as gh does, and `pr view` names the branch
 // and prints PASSED or FAILED with each container's log.
 //
 //   node woodshed/providers/aws/bin/checkpointInImage.mjs <image> [case ...]
@@ -36,7 +40,9 @@ import { createFleet } from '../../../console/fleet.mjs';
 import { createSessionApi } from '../../../console/sessionApi.mjs';
 import { taskDefinitionEnv } from './askInImageEnv.mjs';
 
-const CASES = ['checkpoint', 'no-ref', 'reopened'];
+const CASES = ['checkpoint', 'no-ref', 'reopened', 'pr'];
+const PR_NUMBER = 7;
+const PR_BRANCH = 'in-image/pr-branch';
 const [IMAGE, ...picked] = process.argv.slice(2);
 if (!IMAGE || picked.some((c) => !CASES.includes(c))) {
   console.error(`usage: checkpointInImage.mjs <image> [${CASES.join('|')} ...]`);
@@ -55,14 +61,26 @@ const EXPECT = {
   checkpoint: { line: /Resumed the checkpoint of a closed pull request/, files: ['pushed.txt', 'wip.txt'] },
   'no-ref': { line: /Created branch from the default branch/, files: [], absent: ['pushed.txt', 'wip.txt'] },
   reopened: { line: /Moved the branch to the checkpoint of a closed pull request/, files: ['pushed.txt', 'wip.txt'] },
+  pr: { line: /Checked out the head of a PR whose branch is gone[\s\S]*Moved the branch to the checkpoint of a closed pull request/, files: ['pushed.txt', 'wip.txt'] },
 };
+
+// gh as the start uses it for a pull request, against the scratch remote: `pr checkout` fetches the branch by name, as
+// gh does (and fails once it is gone), `pr view` names it. Anything else goes to the image's gh.
+const STAND_IN_GH = `#!/bin/bash
+if [ "$1 $2" = "pr checkout" ]; then
+  git fetch --quiet origin "+refs/heads/${PR_BRANCH}:refs/remotes/origin/${PR_BRANCH}" && git checkout --quiet -B "${PR_BRANCH}" "origin/${PR_BRANCH}"
+  exit $?
+fi
+if [ "$1 $2" = "pr view" ]; then echo "${PR_BRANCH}"; exit 0; fi
+exec /usr/local/bin/gh "$@"
+`;
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
 function docker(...args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-async function sessionEnv() {
+async function sessionEnv(kase) {
   const started = [];
   const launcher = {
     kind: 'fake',
@@ -79,7 +97,7 @@ async function sessionEnv() {
   };
   const fleet = createFleet({ config, store: { state: { sessions: [], github: null }, save() {} }, launcher, github: {}, statusd: async () => ({}) });
   const session = await fleet.createSession({
-    kind: 'task', number: null, title: 'checkpointInImage', startedBy: 'in-image', trigger: 'my-woodshed', owner: 'in-image',
+    ...(kase === 'pr' ? { kind: 'pr', number: PR_NUMBER, branch: PR_BRANCH } : { kind: 'task', number: null }), title: 'checkpointInImage', startedBy: 'in-image', trigger: 'my-woodshed', owner: 'in-image',
     prompt: 'Say hello, then stop.', options: { agent: 'claude', model: '', effort: '', permissionMode: 'auto' },
   });
   const overrides = sessionOverrides(started.at(-1));
@@ -121,7 +139,7 @@ function scratchRemote(base, { sessionId, branch, kase }) {
   };
   git(work, 'checkout', '-q', '-b', branch);
   commit('pushed.txt');
-  git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+  git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`, ...(kase === 'pr' ? [`HEAD:refs/pull/${PR_NUMBER}/head`] : []));
   // GitHub deleting the branch once the pull request merged; a reopened one keeps it.
   if (kase !== 'reopened') git(remote, 'update-ref', '-d', `refs/heads/${branch}`);
   // The stop after the merge: statusd's checkpoint with `branch: false` pushes what the remote lacked to the ref.
@@ -133,9 +151,10 @@ function scratchRemote(base, { sessionId, branch, kase }) {
 }
 
 async function runCase(kase, base) {
-  const { fleet, session, overrides } = await sessionEnv();
-  const refs = scratchRemote(base, { sessionId: session.id, branch: session.branch, kase });
-  console.log(`\n=== ${kase} (session ${session.id}, branch ${session.branch})\n--- the scratch remote's refs\n${refs.join('\n')}`);
+  const { fleet, session, overrides } = await sessionEnv(kase);
+  const branch = kase === 'pr' ? PR_BRANCH : session.branch;
+  const refs = scratchRemote(base, { sessionId: session.id, branch, kase });
+  console.log(`\n=== ${kase} (session ${session.id}, branch ${branch})\n--- the scratch remote's refs\n${refs.join('\n')}`);
   const server = await serve(fleet);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checkpoint-in-image-'));
   const envFile = path.join(dir, 'task.env');
@@ -154,6 +173,12 @@ async function runCase(kase, base) {
     docker('create', '--init', '--name', CONTAINER, '--add-host', 'host.docker.internal:host-gateway', '--env-file', envFile, IMAGE, 'session');
     docker('cp', `${path.join(WOODSHED, 'session')}/.`, `${CONTAINER}:/opt/woodshed/session/`);
     docker('cp', `${path.join(WOODSHED, 'shared')}/.`, `${CONTAINER}:/opt/woodshed/shared/`);
+    if (kase === 'pr') {
+      // /usr/local/sbin is ahead of the image's /usr/local/bin on the session's PATH.
+      const standIn = path.join(dir, 'gh');
+      fs.writeFileSync(standIn, STAND_IN_GH, { mode: 0o755 });
+      docker('cp', standIn, `${CONTAINER}:/usr/local/sbin/gh`);
+    }
     docker('start', CONTAINER);
     const until = Date.now() + START_WAIT_MS;
     let log = '';
@@ -172,7 +197,7 @@ async function runCase(kase, base) {
     console.log(`--- the checkout\n${checkout}`);
     const want = EXPECT[kase];
     const passed = want.line.test(log) && !/ERROR/.test(log)
-      && checkout.includes(`branch: ${session.branch}`)
+      && checkout.includes(`branch: ${branch}`)
       && want.files.every((f) => checkout.includes(f)) && (want.absent ?? []).every((f) => !checkout.includes(f));
     console.log(`--- ${kase}: ${passed ? 'PASSED' : 'FAILED'}`);
     return passed;

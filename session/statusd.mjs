@@ -1848,11 +1848,26 @@ async function pushCheckpointRef(committed) {
     return null;
   }
   const pushedTo = checkpointRef(process.env.SESSION_ID);
-  // Forced, so a retry of the same stop, or a later one of a resumed session, writes over the last.
-  await git('push', '--force', 'origin', `HEAD:${pushedTo}`);
+  const commit = await keepingEarlierCheckpoint(pushedTo);
+  // Forced, so a retry of the same stop, or a later one of a resumed session, writes over the last: an earlier
+  // checkpoint this one does not hold is a parent of the commit pushed (keepingEarlierCheckpoint), never dropped.
+  await git('push', '--force', 'origin', `${commit}:${pushedTo}`);
   // The ref's name has the session id, so the console logs it (`pushedTo`) and this line does not.
-  console.log('statusd: checkpoint pushed off the branch, the pull request is closed', { committed, unpushed });
+  console.log('statusd: checkpoint pushed off the branch, the pull request is closed', { committed, unpushed, keptEarlier: commit !== 'HEAD' });
   return pushedTo;
+}
+
+// The ref's last checkpoint, when HEAD does not hold it: a resume that found it diverged from the branch (entrypoint.sh,
+// checkoutBranch) left it aside, and the ref is its only copy. The commit pushed is then HEAD's tree on HEAD and that
+// checkpoint: the work as it is now, with the earlier one still reachable. HEAD itself is left as it was.
+async function keepingEarlierCheckpoint(ref) {
+  const remote = (await git('ls-remote', 'origin', ref)).split(/\s/)[0];
+  if (!remote) return 'HEAD';
+  await git('fetch', '--quiet', 'origin', ref);
+  const earlier = await git('rev-parse', 'FETCH_HEAD');
+  const held = await git('merge-base', '--is-ancestor', earlier, 'HEAD').then(() => true, () => false);
+  if (held) return 'HEAD';
+  return git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', earlier, '-m', 'WIP: Woodshed checkpoint before stop, keeping an earlier checkpoint');
 }
 
 /** @returns {string}  where a session whose pull request closed keeps its last work (entrypoint.sh checkoutBranch reads it) */

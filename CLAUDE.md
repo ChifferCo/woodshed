@@ -1275,12 +1275,13 @@ settings, with typed values kept for two env files and a made-up source on for o
 `repoSettings: handed out` line, the container's log and the names (never a value) in each written file, and passes when
 the sourced file names the source's variables and not the typed ones. `IN_IMAGE_NETWORK` puts the container on a Docker
 network, where this computer is itself a container on one.
-`providers/aws/bin/checkpointInImage.mjs <image> [checkpoint|no-ref|reopened ...]` is the copy for the resume of a
+`providers/aws/bin/checkpointInImage.mjs <image> [checkpoint|no-ref|reopened|pr ...]` is the copy for the resume of a
 session whose pull request closed: a scratch bare repo served with `git daemon` stands in for GitHub (the container's
 clone reaches it through an insteadOf, so nothing touches GitHub), with the session's branch deleted or kept and its
 stop's work on `refs/woodshed/checkpoints/<id>`. Each case runs a private claude start and checks the start log's
 checkout line (`Resumed the checkpoint of a closed pull request`, `Created branch from the default branch`, `Moved the
-branch to the checkpoint …`) and the files in the checkout, and prints PASSED or FAILED.
+branch to the checkpoint …`, and for `pr`, a PR session whose branch is gone, `Checked out the head of a PR whose branch
+is gone` through a stand-in `gh`) and the files in the checkout, and prints PASSED or FAILED.
 
 ## Checking a console page change in a browser
 

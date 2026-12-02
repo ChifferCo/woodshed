@@ -1142,8 +1142,12 @@ export function createFleet({
         const body = { ...(requireCheckpoint ? { keepRunningOnFailure: true } : {}), ...(offBranch ? { branch: false } : {}) };
         const result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(Object.keys(body).length ? { body } : {}) });
         console.log('fleet: checkpoint pushed', { id: session.id, committed: result?.committed, head: result?.head, pushedTo: result?.pushedTo ?? null });
-        // Kept for the session's clean-up, which deletes it (deleteCheckpointRef): nothing else would.
-        if (String(result?.pushedTo ?? '').startsWith('refs/woodshed/checkpoints/')) update(session, { checkpointRef: result.pushedTo });
+        // Kept for the session's clean-up, which deletes it (deleteCheckpointRef): nothing else would. Only its own ref,
+        // named here: a session that answered another name never has the console delete what that names.
+        if (result?.pushedTo) {
+          if (result.pushedTo === checkpointRefOf(session)) update(session, { checkpointRef: true });
+          else if (!String(result.pushedTo).startsWith('refs/heads/')) console.warn('fleet: checkpoint pushed to a ref not the session\'s own, ignored', { id: session.id });
+        }
       } catch (err) {
         if (requireCheckpoint) {
           // Its container and checkout stay: what it could not push is still there, and it runs on as it did.
@@ -1666,22 +1670,26 @@ export function createFleet({
     update(session, { homeDeletePending: false });
   }
 
+  // statusd.mjs's checkpointRef, from the console's own record of the session.
+  const checkpointRefOf = (session) => `refs/woodshed/checkpoints/${session.id}`;
+
   // The ref a stop after its pull request closed pushed to (statusd.mjs, checkpoint) goes with the session's other
   // leftovers: nothing else deletes it, and every session's would pile up on the repo. One GitHub would not delete now
   // is tried again on a later tick, while the session is still listed.
   async function deleteCheckpointRef(session) {
     if (!session.checkpointRef) return;
+    const ref = checkpointRefOf(session);
     if (now() - (checkpointRefTriedAt.get(session.id) ?? -Infinity) < HOME_DELETE_RETRY_MS) return;
     checkpointRefTriedAt.set(session.id, now());
     try {
-      const deleted = await githubOf(projectFor(config, session)).deleteRef(session.checkpointRef);
-      console.log('fleet: checkpoint ref deleted', { id: session.id, ref: session.checkpointRef, deleted });
+      const deleted = await githubOf(projectFor(config, session)).deleteRef(ref);
+      console.log('fleet: checkpoint ref deleted', { id: session.id, ref, deleted });
     } catch (err) {
-      console.warn('fleet: checkpoint ref not deleted, tried again later', { id: session.id, ref: session.checkpointRef, message: firstLine(err) });
+      console.warn('fleet: checkpoint ref not deleted, tried again later', { id: session.id, ref, message: firstLine(err) });
       return;
     }
     checkpointRefTriedAt.delete(session.id);
-    update(session, { checkpointRef: null });
+    update(session, { checkpointRef: false });
   }
 
   // A shared session that ended keeping nothing: deleted, or one that never ran. Only its card is left.

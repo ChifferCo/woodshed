@@ -625,7 +625,7 @@ test('the checkpoint ref a closed pull request\'s stop pushed to is deleted when
   const ref = `refs/woodshed/checkpoints/${session.id}`;
   answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: ref };
   await fleet.stop(session, 'posted to Slack');
-  assert.equal(session.checkpointRef, ref);
+  assert.equal(session.checkpointRef, true);
   const deletes = [];
   let down = true;
   github.deleteRef = async (name) => {
@@ -635,14 +635,14 @@ test('the checkpoint ref a closed pull request\'s stop pushed to is deleted when
   };
   await fleet.deleteShared(session, 'joel');
   assert.deepEqual(deletes, [ref]);
-  assert.equal(session.checkpointRef, ref, 'kept for another try');
+  assert.equal(session.checkpointRef, true, 'kept for another try');
   await fleet.tick();
   assert.equal(deletes.length, 1, 'not again within ten minutes');
   down = false;
   ctx.advance(11 * 60_000);
   await fleet.tick();
   assert.deepEqual(deletes, [ref, ref]);
-  assert.equal(session.checkpointRef, null);
+  assert.equal(session.checkpointRef, false);
   await fleet.tick();
   assert.equal(deletes.length, 2);
 });
@@ -652,6 +652,13 @@ test('a stop that pushed the branch leaves no checkpoint ref to delete, and a pr
   shared.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/heads/woodshed/42-x' };
   await shared.fleet.stop(shared.session, 'stopped from the console');
   assert.equal(shared.session.checkpointRef, undefined);
+  // A session that names another's ref is not taken at its word: nothing is recorded, so nothing is deleted.
+  const other = await runningWithPull({ state: 'closed' });
+  other.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/woodshed/checkpoints/someoneelse' };
+  await other.fleet.stop(other.session, 'posted to Slack');
+  assert.equal(other.session.checkpointRef, undefined);
+  other.github.deleteRef = async () => assert.fail('deleted a ref the session only named');
+  await other.fleet.deleteShared(other.session, 'joel');
 
   const ctx = setup();
   const deletes = [];

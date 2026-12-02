@@ -2112,12 +2112,25 @@ test('a checkpoint told the pull request closed pushes uncommitted work and unpu
   assert.equal(await git(remote, 'rev-parse', '--short', 'refs/woodshed/checkpoints/0a1b2c3d'), body.head);
   assert.deepEqual((await git(remote, 'ls-tree', '--name-only', 'refs/woodshed/checkpoints/0a1b2c3d')).split('\n'), ['done.txt', 'local.txt', 'wip.txt']);
 
-  // A later stop's work, on another commit than the ref's, writes over it rather than failing on it.
-  await git(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  const first = await git(remote, 'rev-parse', 'refs/woodshed/checkpoints/0a1b2c3d');
+
+  // A later stop on top of it (a resume from the ref) moves the ref on.
+  await fs.writeFile(path.join(repo, 'more.txt'), 'more\n');
+  const later = await checkpoint({ branch: false });
+  assert.equal(await git(remote, 'rev-parse', '--short', 'refs/woodshed/checkpoints/0a1b2c3d'), later.body.head);
+  assert.equal(await git(repo, 'rev-parse', 'HEAD~1'), first);
+
+  // One on another line than the ref's (a resume that found it diverged, and left it aside) keeps it: the ref is the
+  // work as it is now, with the earlier checkpoint a second parent, and the checkout is left as it was.
+  const kept = await git(remote, 'rev-parse', 'refs/woodshed/checkpoints/0a1b2c3d');
+  await git(repo, 'reset', '-q', '--hard', 'HEAD~2');
   await fs.writeFile(path.join(repo, 'other.txt'), 'other\n');
   const again = await checkpoint({ branch: false });
   assert.equal(again.status, 200);
-  assert.equal(await git(remote, 'rev-parse', '--short', 'refs/woodshed/checkpoints/0a1b2c3d'), again.body.head);
+  const parents = (await git(remote, 'rev-list', '--parents', '-n', '1', 'refs/woodshed/checkpoints/0a1b2c3d')).split(' ').slice(1);
+  assert.deepEqual(parents, [await git(repo, 'rev-parse', 'HEAD'), kept]);
+  assert.equal(await git(repo, 'rev-parse', '--short', 'HEAD'), again.body.head, 'HEAD is not the merge');
+  assert.deepEqual((await git(remote, 'ls-tree', '--name-only', 'refs/woodshed/checkpoints/0a1b2c3d')).split('\n'), ['done.txt', 'local.txt', 'other.txt']);
 });
 
 test('a checkpoint with no body, as every other stop sends, pushes the branch as before', async (t) => {
