@@ -1,5 +1,5 @@
 // The settings' names (shared/envNames.mjs): each is read by its WOODSHED_ name alone. The names they had before the
-// project was called Woodshed are no longer read, and nothing in the repo names one.
+// project was called Woodshed are no longer read: a console given one refuses to start, and nothing else names one.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,10 +9,10 @@ import path from 'node:path';
 
 import { loadConfig } from '../console/config.mjs';
 import { providerName } from '../providers/console.mjs';
-import { SETTINGS, currentName, envValue } from '../shared/envNames.mjs';
+import { SETTINGS, currentName, envValue, retiredNames } from '../shared/envNames.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-// The prefix the settings had before the rename. Only the tests that it is ignored name it: this file and install.sh's.
+// The prefix the settings had before the rename. Only what refuses it (shared/envNames.mjs, install.sh) and its tests name it.
 const OLD_PREFIX = 'WOODSHED_CLOUD_';
 
 // An AWS console's settings, as the base box's compose file gives them, and a few more.
@@ -30,25 +30,38 @@ const AWS_CONSOLE = {
 const named = (rename) => Object.fromEntries(Object.entries(AWS_CONSOLE).map(([name, value]) => [rename(name), value]));
 const oldName = (name) => OLD_PREFIX + name;
 
-test('a console given the old names alone runs as if none were set, and says nothing of them', (t) => {
+test('a console given the old names refuses to start, naming each and its current name, never a value', (t) => {
   const warned = [];
   t.mock.method(console, 'warn', (...args) => warned.push(args));
-  const old = loadConfig(named(oldName), { readGhToken: false });
-  assert.deepEqual(old, loadConfig({}, { readGhToken: false }));
-  assert.notDeepEqual(old, loadConfig(named(currentName), { readGhToken: false }), 'the current names do set them');
-  assert.notEqual(providerName(named(oldName)), 'aws');
+  let refused = null;
+  try { loadConfig(named(oldName), { readGhToken: false }); } catch (err) { refused = err; }
+  assert.ok(refused, 'the old names alone do not start a console');
+  for (const name of Object.keys(AWS_CONSOLE)) assert.ok(refused.message.includes(`${oldName(name)} is ${currentName(name)}`), oldName(name));
+  assert.doesNotMatch(refused.message, /acme|registry-token|10\.0\.0\.5|203\.0\.113/, 'names only, never a value');
+  assert.match(refused.message, /no longer read/);
+  assert.notEqual(providerName(named(oldName)), 'aws', 'and nothing reads them meanwhile');
   for (const name of SETTINGS) assert.equal(envValue({ [oldName(name)]: 'x' }, name), undefined, oldName(name));
   assert.deepEqual(warned, []);
 });
 
-test('with both names set, the current one is the one read', () => {
-  const config = loadConfig({ ...named(currentName), [oldName('MAX_SESSIONS')]: '99' }, { readGhToken: false });
+// What the review of the removal found: a console behind a proxy that required sign-in by the old name alone would
+// have started open, its first visitor an admin. It refuses to start instead.
+test('a console whose sign-in is set by an old name alone does not start open', () => {
+  for (const env of [{ WOODSHED_CLOUD_REQUIRE_SIGN_IN: '1' }, { WOODSHED_CLOUD_TRUSTED_IDENTITY_SECRET: 's3cret-value' }, { WOODSHED_HOST: '127.0.0.1', WOODSHED_REQUIRE_SIGN_IN: '1', WOODSHED_CLOUD_GITHUB_APP_ID: '12' }]) {
+    assert.throws(() => loadConfig(env, { readGhToken: false }), (err) => /no longer read/.test(err.message) && !err.message.includes('s3cret-value'), JSON.stringify(Object.keys(env)));
+  }
+  assert.deepEqual(retiredNames({ WOODSHED_CLOUD_PORT: '1', WOODSHED_PORT: '2', WOODSHED_CLOUD_UNSET: undefined }), ['WOODSHED_CLOUD_PORT']);
+});
+
+test('with the current names alone a console starts as it did', () => {
+  const config = loadConfig(named(currentName), { readGhToken: false });
   assert.equal(config.maxRunning, 7);
+  assert.equal(providerName(named(currentName)), 'aws');
 });
 
 test('nothing in the repo names a setting by its old prefix', () => {
   const files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const ignoredHere = new Set([path.relative(ROOT, import.meta.filename), 'test/install.test.mjs']);
+  const ignoredHere = new Set([path.relative(ROOT, import.meta.filename), 'test/install.test.mjs', 'shared/envNames.mjs', 'install.sh']);
   const found = [];
   for (const file of files) {
     if (ignoredHere.has(file) || !fs.existsSync(path.join(ROOT, file))) continue;

@@ -109,6 +109,15 @@ savedConsoleSetting() {
   savedSetting "$1" "WOODSHED_$2"
 }
 
+# The settings' names from before the project was called Woodshed are no longer read (shared/envNames.mjs): one left in
+# stack.env or this run's environment stops the run here, naming it and never its value, rather than set up a console
+# that would start without it (its sign-in among them), which the console itself refuses too.
+refuseRetiredNames() {
+  local file=$1 names
+  names=$({ [ ! -f "$file" ] || sed -n 's/^\(WOODSHED_CLOUD_[A-Z0-9_]*\)=.*/\1/p' "$file"; compgen -e | grep '^WOODSHED_CLOUD_' || true; } | sort -u | paste -sd ' ' -)
+  [ -z "$names" ] || fail "$names: these settings still have their names from before Woodshed was called Woodshed, which are no longer read. Rename each to WOODSHED_ and the rest of its name (INSTALL_SECRETS is WOODSHED_INSTALL_SECRET_PAIRS), in $file or this shell, then run this again"
+}
+
 # The same once stack.env is sourced.
 consoleSetting() {
   local current="WOODSHED_$1"
@@ -578,6 +587,7 @@ main() {
   mkdir -p "$home"
   chmod 700 "$home"
   local stackEnv=$home/stack.env
+  refuseRetiredNames "$stackEnv"
   local src
   src=$(findSource "$home")
 

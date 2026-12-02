@@ -1,5 +1,8 @@
 // Woodshed's settings, each read by its current name alone. Their names from before the project was called Woodshed are
-// no longer read (docs/reference.md, "Renamed variables"): a console given one runs as if it were unset.
+// no longer read (docs/reference.md, "Renamed variables"), and a console given one refuses to start (refuseRetiredNames):
+// running as if it were unset would drop a sign-in setting without a word, and open the console to its first visitor.
+
+const RETIRED_PREFIX = 'WOODSHED_CLOUD_';
 
 // Every setting, without its prefix.
 export const SETTINGS = Object.freeze([
@@ -39,4 +42,24 @@ export function envValue(env, name) {
 /** @param {string} key @returns {boolean}  whether this variable is one of the settings */
 export function isSettingName(key) {
   return SETTINGS.some((name) => key === currentName(name));
+}
+
+/** @param {Record<string, string|undefined>} env @returns {string[]}  the variables set under the retired prefix, sorted */
+export function retiredNames(env) {
+  return Object.keys(env).filter((key) => key.startsWith(RETIRED_PREFIX) && env[key] !== undefined).sort();
+}
+
+/**
+ * Throws, naming each variable and what it is called now (never a value), when the environment still has one by the
+ * retired prefix: a console must not start without what it said, such as WOODSHED_REQUIRE_SIGN_IN.
+ * @param {Record<string, string|undefined>} env
+ */
+export function refuseRetiredNames(env) {
+  const names = retiredNames(env);
+  if (!names.length) return;
+  const renames = names.map((key) => {
+    const name = key.slice(RETIRED_PREFIX.length);
+    return `${key} is ${SETTINGS.includes(name) ? currentName(name) : `WOODSHED_${name}`}`;
+  });
+  throw new Error(`these settings still have their names from before Woodshed was called Woodshed, which are no longer read: ${renames.join(', ')}. Rename them, then start again (docs/reference.md, "Renamed variables")`);
 }

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 import { ENGINE_NAMES } from '../shared/databases/index.mjs';
-import { currentName, envValue } from '../shared/envNames.mjs';
+import { currentName, envValue, refuseRetiredNames } from '../shared/envNames.mjs';
 import { RUNS_ON_NAME } from '../shared/project.mjs';
 import { isSessionVariable } from '../shared/reservedNames.mjs';
 import { parseAppPorts } from './appPorts.mjs';
@@ -321,6 +321,7 @@ function guardedNetwork(env) {
 }
 
 export function loadConfig(env = process.env, { readGhToken = true } = {}) {
+  refuseRetiredNames(env);
   const port = number(envValue(env, 'PORT'), 7690);
   const publicUrl = (envValue(env, 'PUBLIC_URL') || `http://localhost:${port}`).replace(/\/+$/, '');
   const sessionEnv = readSessionEnv(envValue(env, 'SESSION_ENV_FILE'));

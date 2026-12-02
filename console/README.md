@@ -3536,8 +3536,8 @@ page names the repo it left out.
 | `WOODSHED_ECS_GUARDED_SUBNETS`, `_ECS_GUARDED_SECURITY_GROUP` | none | For `ecs` with `prod_mcp`: the network a session that may use production starts on (`../providers/aws/README.md`, "Production access"). Both or neither |
 | `GH_TOKEN` | `gh auth token` | Without the App: polls, comments and reacts. Sessions push with it too unless the env file sets its own `GH_TOKEN`, and the console warns at startup when it does not: your own token reaches far more than this repo, which undoes the narrow token "Why permissions are off" in `../session/README.md` relies on |
 
-These had an older prefix until the project became Woodshed, which is no longer read (`../docs/reference.md`,
-"Renamed variables", which also has the two named otherwise).
+These had an older prefix until the project became Woodshed, which is no longer read: a console given one refuses to
+start, naming it (`../docs/reference.md`, "Renamed variables", which also has the two named otherwise).
 
 Tests: `node --test woodshed/console/*.test.mjs`.
 

@@ -324,6 +324,10 @@ URL on top of each env file's Repo settings values
   machine has no `gh`, which every GitHub call goes through, the App's included: it logs `console: gh not installed,
   GitHub calls will fail` at start, and `auth: sign-in failed` and `console: github poll failed` name it. Install it
   (https://cli.github.com) and restart. The console image has it; the local provider's host needs it.
+- **The console does not start, or `install.sh` stops, saying `these settings still have their names from before
+  Woodshed was called Woodshed`.** Its environment or `stack.env` still sets a variable by the prefix the settings had
+  before the rename (`shared/envNames.mjs`, `refuseRetiredNames`), which is no longer read: the message names each and
+  what it is called now. Rename them and start again (docs/reference.md, "Renamed variables").
 - **The console does not start, logging `WOODSHED_REQUIRE_SIGN_IN needs
   the GitHub App`.** The base box always requires sign-in, and sign-in needs
   the App: check `WOODSHED_GITHUB_APP_ID` in `compose.yml`.
