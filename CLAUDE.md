@@ -1269,6 +1269,10 @@ FAILED. `IN_IMAGE_TERMINAL=herdr` runs it with the owner's Agent terminal set to
 `woodshed session new --herdr --parent`: it runs the whole start under ECS's init (`--init`) and waits for the agent's
 terminal, which a terminal in this computer's Herdr makes once the machine is added with `--via 'docker exec -i
 woodshed-herdr-parent-in-image sh -c'` (cli/hc.mjs, `startAgentTerminal`).
+`providers/aws/bin/sharedPlanInImage.mjs <image>` is the copy for a shared session started from the console by the person
+signed in, on a console with no team key: the real fleet starts it (`startManual` with `signedIn`) on that person's
+made-up token, and it passes when the session's log says `Runs on the starter's Claude plan` and `claude runs on a Claude
+plan, through the console`, with the token nowhere in it. `IN_IMAGE_CONTAINER` names its container.
 `providers/aws/bin/envSourcesInImage.mjs <image>` is the copy for a console whose embedding program gives an env
 file's installation values from a source of its own (`envSources`): a private claude start against the real repo
 settings, with typed values kept for two env files and a made-up source on for one. It prints the console's

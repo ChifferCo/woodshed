@@ -2177,10 +2177,11 @@ test('a session started from the console\'s API runs on a personal plan only whe
 
 const noTeamKey = async () => null;
 
-test('a shared session with no Claude to run on fails at its start, saying why and both fixes, on the issue', async () => {
+test('a shared session with no Claude to run on fails at its start: the card says why and both fixes, the issue only where to look', async () => {
   for (const [settings, why, fix] of [
-    [ownTokens({ on: [], tokens: {} }), /@joel has no Claude token saved, and this console has no Anthropic key/, /@joel can save their Claude token on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\)/],
-    [ownTokens({ on: [] }), /@joel has their own Claude switched off for shared sessions/, /turn on "Also use it for shared sessions I start" on \[My settings → Claude\]/],
+    [ownTokens({ on: [], tokens: {} }), /@joel has no Claude token saved, and this console has no Anthropic key/, /@joel can save their Claude token on My settings → Claude, or an admin can set anthropic-api-key on Settings → Secrets & webhooks\.$/],
+    [ownTokens({ on: [] }), /@joel has their own Claude switched off for shared sessions/, /turn on "Also use it for shared sessions I start" on My settings → Claude, or an admin/],
+    [ownTokens({ unreadable: ['joel'] }), /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
   ]) {
     const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: noTeamKey });
     await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
@@ -2188,12 +2189,21 @@ test('a shared session with no Claude to run on fails at its start, saying why a
     assert.equal(session.status, 'failed');
     assert.deepEqual(ctx.calls.started, [], 'no container is started for a claude that cannot call Anthropic');
     assert.match(session.error, why, 'the card says why');
+    assert.match(session.error, fix);
+    // The issue may be public: whether @joel saved a token, or turned their switch off, stays on the console.
     const body = ctx.calls.comments.map((c) => c.body).join('\n');
-    assert.match(body, /did not start: /);
-    assert.match(body, why);
-    assert.match(body, fix);
-    assert.match(body, /an admin can set `anthropic-api-key` on \[Settings → Secrets & webhooks\]\(https:\/\/console\.test\/secrets#secret-anthropic-api-key\)/);
+    assert.match(body, new RegExp(`did not start: it has no Claude to run on\\. The console says why and how to fix it: https://console\\.test/s/${session.id}`));
+    assert.doesNotMatch(body, /token|switched|My settings/);
   }
+});
+
+test('the starter\'s token is read for the reason only when there is no team key to start on', async () => {
+  let reads = 0;
+  const settings = { usesOwnTokenForShared: () => false, async claudeToken() { reads += 1; return 'sk-ant-oat01-joel'; } };
+  const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: async () => 'sk-ant-api' });
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  assert.equal(ctx.fleet.sessions()[0].status, 'starting');
+  assert.equal(reads, 0, 'switched off, on the team key: nothing to read');
 });
 
 test('a session with a plan, or a team key, or a team key the store would not read, starts as before', async () => {
@@ -2819,6 +2829,19 @@ test('a QA label whose webhook was lost is started by the poll, and one the webh
   hooked.github.events = [qaLabelEvent(101)];
   await hooked.fleet.pollGitHub();
   assert.equal(hooked.fleet.sessions().length, 1, 'already tested at this commit');
+});
+
+test('a QA run with no Claude to run on says so in its QA comment, and never posts it as running', async () => {
+  const { fleet, calls } = qaSetup({ userSettings: ownTokens({ on: [], tokens: {} }), databases: madeDatabases(), teamKey: async () => null });
+  await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  const [session] = fleet.sessions();
+  assert.equal(session.status, 'failed');
+  assert.deepEqual(calls.started, []);
+  assert.match(session.error, /@joel has no Claude token saved/);
+  const bodies = calls.comments.map((c) => c.body);
+  assert.equal(bodies.length, 1, 'one QA comment');
+  assert.equal(bodies[0], `## QA\n\n**Did not start**: it has no Claude to run on. The console says why and how to fix it: https://console.test/s/${session.id}\n`);
+  assert.equal(session.qa.commentId != null, true, 'kept as the QA comment, which a later run writes over');
 });
 
 test('a QA label the poll finds before the review approves waits for the review, posting nothing', async () => {

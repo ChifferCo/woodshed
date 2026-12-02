@@ -13,7 +13,7 @@ import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
-import { finishedComment, runningComment } from './qaSessions.mjs';
+import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
@@ -276,10 +276,11 @@ export function refusalComment({ login, label, unlabeled, member, publicUrl, con
  * @returns {string}
  */
 export function failedComment({ session, publicUrl, linkQuery = null, consoleName = DEFAULT_CONSOLE_NAME, label = 'woodshed' }) {
-  // No Claude to run on is the console's own sentence, with no secret in it: said here, with its fixes, as on the card.
+  // No Claude to run on: the reason names the starter's own settings (no token saved, their switch off), which the
+  // issue's readers need not see, a public repo's above all. The card says it, with its fixes; this points there.
   if (session.noClaude) {
     return [
-      `The ${consoleName} session for @${session.startedBy} did not start: ${noClaudeText(session.noClaude, publicUrl)}`,
+      `The ${consoleName} session for @${session.startedBy} did not start: it has no Claude to run on. ${noClaudeHint(publicUrl, session.id, linkQuery)}`,
       '',
       `Then add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
     ].join('\n');
@@ -292,9 +293,17 @@ export function failedComment({ session, publicUrl, linkQuery = null, consoleNam
 }
 
 /**
+ * Where a public comment sends its readers for why a session has no Claude to run on: the session's page, which says it.
+ * @returns {string}
+ */
+export function noClaudeHint(publicUrl, id, linkQuery = null) {
+  return publicUrl ? `The console says why and how to fix it: ${sessionLink(publicUrl, id, linkQuery)}` : 'The console says why and how to fix it.';
+}
+
+/**
  * Why a session that would run on the console's Anthropic key cannot, and the two ways to fix it: the person's own
  * Claude token, or the console's key. Links where the console has an address.
- * @param {{login: string|null, why: 'no-token'|'switched-off'|'not-vouched'|'slack'}} noClaude  whose plan it would
+ * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'}} noClaude  whose plan it would
  *   have run on, and why it does not
  * @param {string|null} publicUrl
  * @param {{markdown?: boolean}} [opts]  markdown for a comment or a Slack thread; plain for the session's card
@@ -308,9 +317,11 @@ export function noClaudeText({ login, why }, publicUrl = null, { markdown = true
   const person = {
     'no-token': `@${login} has no Claude token saved, and this console has no Anthropic key for it to run on instead.`,
     'switched-off': `@${login} has their own Claude switched off for shared sessions, and this console has no Anthropic key for it to run on instead.`,
+    'token-unread': `@${login}'s Claude token could not be read just now, and this console has no Anthropic key for it to run on instead.`,
     'not-vouched': 'it runs on this console\'s Anthropic key, and none is set.',
     slack: 'questions from Slack run on this console\'s Anthropic key, and none is set.',
   }[why];
+  if (why === 'token-unread') return `${person} Start it again in a minute, or an admin can set ${key} on ${secrets}.`;
   const own = why === 'switched-off'
     ? `@${login} can turn on "Also use it for shared sessions I start" on ${mySettings}`
     : why === 'no-token' ? `@${login} can save their Claude token on ${mySettings}` : null;
@@ -738,19 +749,22 @@ export function createFleet({
     const vouched = GITHUB_TRIGGERS.has(session.trigger) || (session.trigger === 'console' && session.signedIn === true);
     if (!vouched || session.review?.teamKey || session.qa?.teamKey) return { plan: null, why: 'not-vouched' };
     await userSettings?.refresh?.(session.startedBy, { force: true });
-    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) {
-      const saved = await userSettings?.claudeToken(session.startedBy).catch(() => null);
-      return { plan: null, why: saved ? 'switched-off' : 'no-token' };
-    }
+    // Off, or no token saved: which of the two is asked only when the reason is shown (offReason), not at every start.
+    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) return { plan: null, why: 'off' };
     try {
       if (await userSettings.claudeToken(session.startedBy)) return { plan: session.startedBy, why: null };
       console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: session.startedBy });
     } catch (err) {
       console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: session.startedBy, message: firstLine(err) });
-      // Not read is not missing: the team key is tried, and the proxy says so if there is none.
-      return { plan: null, why: null };
+      return { plan: null, why: 'token-unread' };
     }
     return { plan: null, why: 'no-token' };
+  }
+
+  // The starter's switch off, or no token saved: a token saved means they turned it off.
+  async function offReason(login) {
+    const saved = await userSettings?.claudeToken(login).catch(() => null);
+    return saved ? 'switched-off' : 'no-token';
   }
 
   // Whether the console's Anthropic key is set. Not read (the secret store failing) counts as set: the start goes on,
@@ -787,10 +801,15 @@ export function createFleet({
       // it fails here instead, saying why and how to fix it, on the card, the issue and the Slack thread. A review
       // leaves Claude Code out by itself when nothing can run it (reviewAgents.mjs), and Codex runs on OpenAI's.
       if (!plan && !isReview(session) && runsClaude(session) && !(await hasTeamKey())) {
-        const noClaude = { login: why === 'slack' || why === 'not-vouched' ? null : session.startedBy, why: why ?? 'not-vouched' };
+        const reason = why === 'off' ? await offReason(session.startedBy) : why;
+        const noClaude = { login: reason === 'slack' || reason === 'not-vouched' ? null : session.startedBy, why: reason };
         console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why });
         update(session, { status: 'failed', stoppedAt: nowIso(), error: noClaudeText(noClaude, null, { markdown: false }), noClaude });
-        await announceFailure(session);
+        // A QA run says so in its own comment, which it keeps writing over (postQaComment); the rest as any failure.
+        if (isQa(session)) {
+          const project = projectFor(config, session);
+          await postQaComment(session, githubOf(project), qaNotStartedComment({ heading: session.qa.heading, hint: noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery) }));
+        } else await announceFailure(session);
         return;
       }
     }
@@ -2846,7 +2865,8 @@ export function createFleet({
         ...(qa.recordings === 'public' ? { share: newRecordingSecret() } : {}),
       },
     });
-    await postQaComment(session, gh, runningComment({ heading: qa.heading, sessionUrl: await qaSessionUrl(session, project) }));
+    // A run refused at its start (no Claude to run on) already wrote its comment saying so.
+    if (session.status !== 'failed') await postQaComment(session, gh, runningComment({ heading: qa.heading, sessionUrl: await qaSessionUrl(session, project) }));
     console.log('fleet: QA session started', { id: session.id, number, login, why, base: pull.base.ref, ...projectField(project) });
     return { outcome: 'started', sessionId: session.id };
   }

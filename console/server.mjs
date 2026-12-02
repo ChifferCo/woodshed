@@ -3213,8 +3213,9 @@ export function createHandler({
       const startedBy = login ?? body.startedBy;
       if (typeof startedBy !== 'string' || !startedBy) return reply(res, 400, { error: 'startedBy is required' });
       try {
-        // Only a starter the console signed in may run it on their own Claude: a body's name could be anyone's.
-        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? ''), signedIn: Boolean(login) });
+        // Only a starter the console signed in may run it on their own Claude: a body's name could be anyone's, and a
+        // console with sign-in off answers its local login for whoever reaches it.
+        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? ''), signedIn: signInOn() && Boolean(login) });
         return reply(res, 201, publicSession(session));
       } catch (err) {
         return reply(res, 409, { error: err.message });

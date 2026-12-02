@@ -2207,6 +2207,22 @@ test('a manual start on a console with no sign-in is the body\'s word, and never
   assert.deepEqual([started[0].startedBy, started[0].signedIn], ['joel', false]);
 });
 
+test('a manual start on a local console with sign-in off is its local login\'s, and still never runs on their own Claude', async (t) => {
+  // Sign-in off, the console answers its local login for whoever reaches it: no one signed in.
+  const started = [];
+  const fleet = { sessions: () => [], async startManual(args) { started.push(args); return { id: '0a1b2c3d', status: 'queued', title: 't' }; } };
+  const config = {
+    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
+    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, launcher: { kind: 'docker' }, localLogin: 'joel',
+  };
+  const handle = createHandler({ config, fleet });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  assert.equal((await post(port, '/api/sessions', { number: 123, startedBy: 'mallory' })).status, 201);
+  assert.deepEqual([started[0].startedBy, started[0].signedIn], ['joel', false]);
+});
+
 test('the pages get the display name of each handle they show: the signed-in person, starters and plans, webhook senders', async (t) => {
   const shared = { id: '0a1b2c3d', status: 'running', title: 't', startedBy: 'joel', plan: 'joel' };
   const other = { id: '1a1b2c3d', status: 'stopped', title: 't', startedBy: 'nameless' };
