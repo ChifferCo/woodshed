@@ -331,6 +331,7 @@ export function createFleet({
   // Private sessions whose statusd last refused or missed review feedback, so it is warned of once.
   const untypedSaid = new Set();
   const homeDeleteTriedAt = new Map();
+  const checkpointRefTriedAt = new Map();
   const forgetTriedAt = new Map();
   let ticking = false;
   // The quick check has its own guard: sharing the tick's would skip ticks while starting sessions time out.
@@ -1135,9 +1136,14 @@ export function createFleet({
     }
     if (session.endpoint) {
       try {
-        const body = { ...(requireCheckpoint ? { keepRunningOnFailure: true } : {}), ...((await prClosedForCheckpoint(session)) ? { branch: false } : {}) };
+        // A hand-off's stop pushes the branch whatever its pull request did: the new session starts from the branch by
+        // name, and the person asked for the work to go on there.
+        const offBranch = !requireCheckpoint && (await prClosedForCheckpoint(session));
+        const body = { ...(requireCheckpoint ? { keepRunningOnFailure: true } : {}), ...(offBranch ? { branch: false } : {}) };
         const result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(Object.keys(body).length ? { body } : {}) });
         console.log('fleet: checkpoint pushed', { id: session.id, committed: result?.committed, head: result?.head, pushedTo: result?.pushedTo ?? null });
+        // Kept for the session's clean-up, which deletes it (deleteCheckpointRef): nothing else would.
+        if (String(result?.pushedTo ?? '').startsWith('refs/woodshed/checkpoints/')) update(session, { checkpointRef: result.pushedTo });
       } catch (err) {
         if (requireCheckpoint) {
           // Its container and checkout stay: what it could not push is still there, and it runs on as it did.
@@ -1592,6 +1598,7 @@ export function createFleet({
   async function retain(session) {
     endedRunHome(session);
     if (session.homeDeletePending) await deleteHome(session);
+    if (session.checkpointRef && isGone(session)) await deleteCheckpointRef(session);
     if (isGone(session)) return dropIfDue(session);
     if (session.owner || !session.kept || ACTIVE_STATUSES.has(session.status)) return;
     const number = pullNumber(session.prUrl);
@@ -1641,6 +1648,7 @@ export function createFleet({
     prCheckedAt.delete(session.id);
     console.log('fleet: kept session cleaned up', { id: session.id, why });
     await deleteHome(session);
+    await deleteCheckpointRef(session);
     await attemptForget(session.id);
   }
 
@@ -1656,6 +1664,24 @@ export function createFleet({
     }
     homeDeleteTriedAt.delete(session.id);
     update(session, { homeDeletePending: false });
+  }
+
+  // The ref a stop after its pull request closed pushed to (statusd.mjs, checkpoint) goes with the session's other
+  // leftovers: nothing else deletes it, and every session's would pile up on the repo. One GitHub would not delete now
+  // is tried again on a later tick, while the session is still listed.
+  async function deleteCheckpointRef(session) {
+    if (!session.checkpointRef) return;
+    if (now() - (checkpointRefTriedAt.get(session.id) ?? -Infinity) < HOME_DELETE_RETRY_MS) return;
+    checkpointRefTriedAt.set(session.id, now());
+    try {
+      const deleted = await githubOf(projectFor(config, session)).deleteRef(session.checkpointRef);
+      console.log('fleet: checkpoint ref deleted', { id: session.id, ref: session.checkpointRef, deleted });
+    } catch (err) {
+      console.warn('fleet: checkpoint ref not deleted, tried again later', { id: session.id, ref: session.checkpointRef, message: firstLine(err) });
+      return;
+    }
+    checkpointRefTriedAt.delete(session.id);
+    update(session, { checkpointRef: null });
   }
 
   // A shared session that ended keeping nothing: deleted, or one that never ran. Only its card is left.
@@ -2503,6 +2529,7 @@ export function createFleet({
   // A tainted session's is tried again until it goes (retryTaintedHomes): it may hold what the session saw.
   async function forgetPrivateData(session) {
     await dropAttachments(session);
+    await deleteCheckpointRef(session);
     if (!homes) return;
     const name = privateSessionHomeName(session.owner, session.id);
     await homes.remove(name).catch((err) => {
@@ -2526,7 +2553,7 @@ export function createFleet({
     // tick, which never sees a session off the list, so it is finished here, or its task would run on, unwatched.
     const interrupted = theirs.filter((s) => s.status === 'stopping' && !stopsInFlight.has(s.id));
     await Promise.all([...live.map((s) => stop(s, 'My Woodshed removed')), ...interrupted.map(finishInterruptedStop)]);
-    await Promise.all(theirs.map(dropAttachments));
+    await Promise.all(theirs.map(async (s) => { await dropAttachments(s); await deleteCheckpointRef(s); }));
     state.sessions = state.sessions.filter((s) => s.owner !== owner);
     // Nor does the Analytics page keep any of them, those removed one by one before included.
     const forgotten = forgetUsage(state, owner);

@@ -2072,7 +2072,7 @@ async function statusdWithRemote(t) {
   await git(repo, 'push', '-q', '-u', 'origin', 'HEAD');
   const port = await freePort();
   const child = spawn(process.execPath, [fileURLToPath(new URL('./statusd.mjs', import.meta.url))], {
-    env: { ...process.env, SESSION_TOKEN: 'sess', STATUSD_PORT: String(port), REPO_DIR: repo, SESSION_ID: '0a1b2c3d', WOODSHED_CONSOLE_URL: '', SESSION_MODE: '', AGENT: '' },
+    env: { ...isolatedEnv(), SESSION_TOKEN: 'sess', STATUSD_PORT: String(port), REPO_DIR: repo, SESSION_ID: '0a1b2c3d', WOODSHED_CONSOLE_URL: '', SESSION_MODE: '', AGENT: '' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   t.after(() => child.kill());

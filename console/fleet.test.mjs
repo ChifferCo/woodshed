@@ -619,6 +619,52 @@ test('a manual stop with the pull request open, or its state unreadable, pushes 
   assert.deepEqual(calls.statusd.filter((c) => c.path === '/checkpoint').map((c) => c.body), [undefined]);
 });
 
+test('the checkpoint ref a closed pull request\'s stop pushed to is deleted when the session is, and tried again when GitHub fails', async () => {
+  const ctx = await runningWithPull({ state: 'closed', merged: true });
+  const { fleet, session, answers, github } = ctx;
+  const ref = `refs/woodshed/checkpoints/${session.id}`;
+  answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: ref };
+  await fleet.stop(session, 'posted to Slack');
+  assert.equal(session.checkpointRef, ref);
+  const deletes = [];
+  let down = true;
+  github.deleteRef = async (name) => {
+    deletes.push(name);
+    if (down) throw new Error('gh: HTTP 502');
+    return true;
+  };
+  await fleet.deleteShared(session, 'joel');
+  assert.deepEqual(deletes, [ref]);
+  assert.equal(session.checkpointRef, ref, 'kept for another try');
+  await fleet.tick();
+  assert.equal(deletes.length, 1, 'not again within ten minutes');
+  down = false;
+  ctx.advance(11 * 60_000);
+  await fleet.tick();
+  assert.deepEqual(deletes, [ref, ref]);
+  assert.equal(session.checkpointRef, null);
+  await fleet.tick();
+  assert.equal(deletes.length, 2);
+});
+
+test('a stop that pushed the branch leaves no checkpoint ref to delete, and a private session\'s goes with its removal', async () => {
+  const shared = await runningWithPull({ state: 'open' });
+  shared.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/heads/woodshed/42-x' };
+  await shared.fleet.stop(shared.session, 'stopped from the console');
+  assert.equal(shared.session.checkpointRef, undefined);
+
+  const ctx = setup();
+  const deletes = [];
+  ctx.github.deleteRef = async (name) => { deletes.push(name); return false; };
+  const mine = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'mine' });
+  ctx.statuses[mine.id] = { state: 'done' };
+  await ctx.fleet.tick();
+  ctx.answers['/checkpoint'] = { committed: false, head: 'abc', pushedTo: `refs/woodshed/checkpoints/${mine.id}` };
+  await ctx.fleet.stop(mine, 'stopped from the console');
+  await ctx.fleet.removePrivateSession({ owner: 'joel', id: mine.id });
+  assert.deepEqual(deletes, [`refs/woodshed/checkpoints/${mine.id}`]);
+});
+
 test('the first poll only records where GitHub is, so history is never replayed', async () => {
   const { fleet, github, store } = setup();
   github.events = [{ id: 99, event: 'labeled', label: { name: 'woodshed' }, actor: { login: 'joel' }, issue: { number: 1, title: 'old' } }];
@@ -4733,6 +4779,17 @@ test('Hand off without the conversation reads none and attaches nothing; a taint
   assert.match(next.prompt, /from a Codex session/);
   assert.match(next.prompt, /was not handed over/);
   assert.equal(next.options.agent, 'claude');
+});
+
+test('a hand-off pushes the branch even after its pull request closed: the new session starts from it', async () => {
+  const { fleet, calls, statuses, answers, github } = setup({ attachments: fakeAttachments() });
+  github.pull = async (number) => ({ number, state: 'closed', merged_at: '2026-10-21T10:30:00Z', head: { ref: 'joel/fix' } });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  answers['/transcript'] = { entries: [] };
+  await fleet.handOffPrivate({ owner: 'joel', id: first.id, agent: 'codex' });
+  assert.deepEqual(calls.statusd.filter((c) => c.path === '/checkpoint').map((c) => c.body), [{ keepRunningOnFailure: true }]);
 });
 
 test('a hand-off whose push is refused leaves the session running with its checkout, and starts nothing', async () => {

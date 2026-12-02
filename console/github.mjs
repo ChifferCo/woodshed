@@ -704,6 +704,20 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       }
       return true;
     },
+    /**
+     * @param {string} ref  a full name, such as refs/woodshed/checkpoints/<session id>
+     * @returns {Promise<boolean>}  true once GitHub deleted it, false when the repo had no such ref (GitHub's 422)
+     */
+    async deleteRef(ref) {
+      if (!/^refs\/[\w./-]+$/.test(ref) || ref.split('/').includes('..')) throw new Error(`not a ref name: ${ref}`);
+      try {
+        await ghApi(['--method', 'DELETE', `repos/${currentRepo()}/git/${ref.split('/').map(encodeURIComponent).join('/')}`]);
+        return true;
+      } catch (err) {
+        if (/HTTP 422|HTTP 404/.test(`${err?.stderr ?? ''}${err?.message ?? ''}`)) return false;
+        throw err;
+      }
+    },
     /** @returns {Promise<true>}  once GitHub took the label off; a label that was not there answers 404 and throws */
     async removeLabel(number, label) {
       await ghApi(['--method', 'DELETE', `repos/${currentRepo()}/issues/${number}/labels/${encodeURIComponent(label)}`]);

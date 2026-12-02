@@ -171,3 +171,16 @@ test('the repo\'s open pull requests are read in one call, each with its branch 
   assert.ok(asked.includes('owner=acme') && asked.includes('name=api'));
   assert.match(asked.find((a) => a.startsWith('query=')), /pullRequests\(states: OPEN, first: 100, orderBy: \{field: UPDATED_AT, direction: DESC\}\)/);
 });
+
+test('deleteRef deletes a ref by its full name, says false when the repo had none, and refuses what is not a ref', async () => {
+  const asked = [];
+  const github = createGitHub({ repo: 'o/r', run: async (cmd, args) => { asked.push(args); return { stdout: '' }; } });
+  assert.equal(await github.deleteRef('refs/woodshed/checkpoints/0a1b2c3d'), true);
+  assert.deepEqual(asked[0].slice(1, 4), ['--method', 'DELETE', 'repos/o/r/git/refs/woodshed/checkpoints/0a1b2c3d']);
+  const missing = Object.assign(new Error('Command failed'), { code: 1, stderr: 'gh: Reference does not exist (HTTP 422)' });
+  assert.equal(await createGitHub({ repo: 'o/r', run: async () => { throw missing; } }).deleteRef('refs/woodshed/checkpoints/0a1b2c3d'), false);
+  const down = Object.assign(new Error('Command failed'), { code: 1, stderr: 'gh: Server Error (HTTP 502)' });
+  await assert.rejects(createGitHub({ repo: 'o/r', run: async () => { throw down; } }).deleteRef('refs/woodshed/checkpoints/x'), /Command failed/);
+  for (const bad of ['heads/main', 'refs/../x', 'refs/a b']) await assert.rejects(github.deleteRef(bad), /not a ref name/);
+  assert.equal(asked.length, 1);
+});
