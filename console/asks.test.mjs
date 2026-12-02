@@ -68,13 +68,24 @@ test('a question with no Anthropic key to run on is not started, and its thread 
 });
 
 test('a question runs on its asker\'s own Claude, and with none and no key its thread says how to fix it, naming no one', async () => {
-  const userSettings = { usesOwnTokenForShared: (login) => login === 'joel', claudeToken: async (login) => (login === 'joel' ? 'sk-ant-oat01-joel' : null) };
+  // ana has a token saved and the switch on, but the store would not read it just now.
+  const userSettings = {
+    usesOwnTokenForShared: (login) => login === 'joel' || login === 'ana',
+    async claudeToken(login) {
+      if (login === 'ana') throw new Error('ThrottlingException');
+      return login === 'joel' ? 'sk-ant-oat01-joel' : null;
+    },
+  };
   const linked = setup({ teamKey: async () => null, slackLogin: (id) => ({ U1: 'joel' })[id] ?? null, userSettings });
   const own = linked.fleet.find((await linked.asks.handleMention(mention)).sessionId);
   assert.deepEqual([own.status, own.plan, own.askerLogin], ['starting', 'joel', 'joel']);
 
   // Everyone in the channel reads the thread: the reason (whose link, which setting) stays on the session's page.
-  for (const [slackLogin, cardSays] of [[() => null, /not linked to a GitHub account on People/], [() => 'mia', /@mia, who asked, has no Claude token saved/]]) {
+  for (const [slackLogin, cardSays] of [
+    [() => null, /not linked to a GitHub account on People/],
+    [() => 'mia', /@mia, who asked, has no Claude token saved/],
+    [() => 'ana', /@ana's Claude token could not be read just now/],
+  ]) {
     const ctx = setup({ teamKey: async () => null, slackLogin, userSettings });
     const session = ctx.fleet.find((await ctx.asks.handleMention(mention)).sessionId);
     assert.equal(session.status, 'failed');
@@ -85,7 +96,7 @@ test('a question runs on its asker\'s own Claude, and with none and no key its t
       + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), '
       + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
       + `[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session's page says which: https://console.test/s/${session.id} Then mention me again in this thread.`);
-    assert.doesNotMatch(notice.markdown, /mia|no Claude token saved|not linked/);
+    assert.doesNotMatch(notice.markdown, /mia|ana|no Claude token saved|not linked|could not be read/);
   }
 });
 

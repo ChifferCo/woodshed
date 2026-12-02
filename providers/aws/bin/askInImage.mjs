@@ -70,7 +70,13 @@ function teamKey() {
 // The asker's token, read from the file at each call and never printed: a Claude home's credentials hold it as JSON.
 function askerToken() {
   const text = fs.readFileSync(ASKER_TOKEN_FILE, 'utf8').trim();
-  return text.startsWith('{') ? JSON.parse(text).claudeAiOauth?.accessToken ?? null : text;
+  if (!text.startsWith('{')) return text;
+  try {
+    return JSON.parse(text).claudeAiOauth?.accessToken ?? null;
+  } catch {
+    // Node's message can quote the file's bytes, a credential's among them: none of it is said.
+    throw new Error(`${ASKER_TOKEN_FILE} is not JSON that can be read`);
+  }
 }
 
 // My settings, as far as the fleet, the session API and the proxy read them, for the one asker.

@@ -324,9 +324,9 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
   const keyFix = `an admin can set ${key} on ${secrets}`;
   const switchName = '"Also use it for shared sessions I start"';
   const asker = why?.startsWith('asker-');
-  // A Slack thread: one sentence whatever the asker's reason, naming no one, with the session's page for which.
+  // A Slack thread: one sentence whatever the asker's reason, naming no one, with the session's page for which. A token
+  // not read just now is said there too: that one would tell the channel they saved one.
   if (shown && (asker || why === 'token-unread')) {
-    if (why === 'token-unread') return `the Claude token of the person who asked could not be read just now, ${noKey} Try again in a minute, or ${keyFix}.`;
     const which = sessionUrl ? ` The session's page says which: ${sessionUrl}` : '';
     return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
       + `their Claude token and keep ${switchName} on, on ${mySettings}, an admin can check their Slack link and Sessions from `

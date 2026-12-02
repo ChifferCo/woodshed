@@ -2310,8 +2310,8 @@ test('the thread\'s words for a question with no Claude are Markdown, with links
     + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
     + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session\'s page says which: https://console.test/s/abcd1234');
   assert.doesNotMatch(shown[0], /joel/);
-  assert.equal(noClaudeText({ login: 'joel', why: 'token-unread' }, at, { shown: true }),
-    'the Claude token of the person who asked could not be read just now, and this console has no Anthropic key for it to run on instead. Try again in a minute, or an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key).');
+  assert.equal(noClaudeText({ login: 'joel', why: 'token-unread' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }), shown[0],
+    'a token not read just now reads as the others: it would say they saved one');
 });
 
 test('a console that makes no shared databases still runs a session from GitHub on its starter\'s plan', async () => {

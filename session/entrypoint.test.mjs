@@ -515,7 +515,7 @@ test('an ask asks the console for its asker\'s plan before it chooses how claude
     `consoleCall() { printf '%s' '${answer.body}' > "$2"; printf '%s' '${answer.status}'; }`,
     `SETTINGS_ANSWER=${home}/settings.json`, "PLAN_ONLY_HEADER='X-Woodshed-Plan-Only: 1'",
     fn('fetchStarterPlan'), fn('chooseClaudeAuth'), 'fetchStarterPlan', 'chooseClaudeAuth', 'echo "auth=${WOODSHED_CLAUDE_AUTH:-none}"',
-  ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, SESSION_DIR, SESSION_MODE: 'ask', WOODSHED_CONSOLE_URL: 'http://console:7691', SESSION_TOKEN: 't' } });
+  ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, HOME: home, SESSION_DIR, SESSION_MODE: 'ask', WOODSHED_CONSOLE_URL: 'http://console:7691', SESSION_TOKEN: 't' }) });
   const plan = run({ status: 200, body: '{"plan":"joel"}' });
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
   assert.match(plan.stdout, /claude runs on a Claude plan, through the console \(plan: joel\)/);
