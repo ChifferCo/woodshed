@@ -2283,6 +2283,20 @@ test('a question whose asker\'s Slack link moved to another account stays with t
   assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'mia'], 'the conversation stays the first account\'s to open; the plan\'s asker follows the link');
 });
 
+test('a question made before openTo was kept stays with the asker it ran on, when its link moved before its next launch', async () => {
+  const links = { U1: 'joel' };
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: (id) => links[id] ?? null });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // As a question kept from before the deploy: no openTo at all, the asker it ran on in askerLogin.
+  delete session.openTo;
+  links.U1 = 'mia';
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'mia']);
+});
+
 test('a relinked question that cannot launch tells its first asker nothing of the new account', async () => {
   const links = { U1: 'joel' };
   let teamKeySet = true;

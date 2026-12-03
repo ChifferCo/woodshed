@@ -890,7 +890,12 @@ export function createFleet({
       // An ask's asker is mapped again at each launch (a Resume too), so a link changed on People since is followed.
       // `openTo` is set once, at the first confirmed link that names someone: an asker linked only later gets their question,
       // and one whose link moved to another account keeps it with the account that saw it first.
-      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login, ...(!session.openTo && login ? { openTo: login } : {}) } : {}) });
+      // A question made before `openTo` was kept takes the asker it last ran on (its askerLogin, read before this launch
+      // replaces it), as canSee does, never the link now.
+      let openTo = session.openTo;
+      if (openTo === undefined) openTo = session.askerLogin ?? login;
+      else if (!openTo) openTo = login;
+      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login, openTo: openTo ?? null } : {}) });
       const relinked = isAsk(session) && Boolean(login && session.openTo && login.toLowerCase() !== session.openTo.toLowerCase());
       if (relinked) {
         console.log('fleet: the asker\'s link names another account now, the question stays with the first', { id: session.id, openTo: session.openTo, asker: login });
