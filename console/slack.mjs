@@ -36,6 +36,28 @@ function filesHost(url) {
   }
 }
 
+// The body, read no further than `maxBytes`: null past it. The size Slack lists is not trusted to bound the memory.
+async function readCapped(res, maxBytes) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const whole = Buffer.from(await res.arrayBuffer());
+    return whole.length > maxBytes ? null : whole;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /**
  * The pictures of a message's `files`, as `download` takes them: no deleted file, none the workspace's plan hides, none
  * past the size the console fetches.
@@ -379,11 +401,12 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
 
   /**
    * The messages of a thread, oldest first, as `conversations.replies` gives them (needs `channels:history`; the app has no
-   * `groups:history`, so private channels are refused). Messages by bots and other subtypes (joins, edits' notices) are left out, so the bot's own
+   * `groups:history`, so private channels are refused). Messages by bots and other subtypes (joins, edits' notices), but a
+   * person's `file_share`, are left out, so the bot's own
    * answers are not among them. At most `THREAD_PAGES` calls, from the oldest message: a longer thread gives its first pages.
    * @param {{channel: string, threadTs: string, before?: string, after?: string, inclusive?: boolean}} args  `before` is a
    *   message `ts` the read stops short of; `after` one it starts after (both exclusive, unless `inclusive`)
-   * @returns {Promise<{messages: {user: string, team: string|null, text: string, ts: string, files: SlackFile[]}[]}|{error: string}>}
+   * @returns {Promise<{messages: {user: string, team: string|null, text: string, ts: string, files: SlackFile[]}[], truncated: boolean}|{error: string}>}
    *   `files`: the pictures attached to each message that the bot may download (`download`); others are left out
    *   `error` is Slack's (`missing_scope`, `thread_not_found`), or `no bot token yet`
    * @throws {Error}  when Slack could not be reached
@@ -405,14 +428,15 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
         return { error: answer?.error ?? `status ${status}` };
       }
       for (const m of answer.messages ?? []) {
-        // A message that is only a picture has no subtype, and its text is empty.
-        if (m.bot_id || m.subtype || !m.user || typeof m.text !== 'string') continue;
+        // A picture someone shared comes as a plain message with `files`, or as a `file_share` one: both are a person's.
+        if (m.bot_id || (m.subtype && m.subtype !== 'file_share') || !m.user || typeof m.text !== 'string') continue;
         all.push({ user: m.user, team: m.team ?? m.user_team ?? null, text: m.text, ts: m.ts, files: picturesOf(m.files) });
       }
       cursor = answer.response_metadata?.next_cursor || null;
       if (!cursor) break;
     }
-    return { messages: all };
+    // `truncated`: Slack had more past the pages read, the newest of them, the question's own message among them.
+    return { messages: all, truncated: Boolean(cursor) };
   }
 
   /**
@@ -440,9 +464,10 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     const type = String(res.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!res.ok) return { error: `status ${res.status}` };
     if (!PICTURE_TYPES.has(type)) return { error: type === 'text/html' ? 'Slack sent a page, not the file: the app may lack files:read' : `not a picture (${type || 'no type'})` };
-    const bytes = Buffer.from(await res.arrayBuffer());
+    if (Number(res.headers?.get?.('content-length') ?? 0) > maxBytes) return { error: 'too big' };
+    const bytes = await readCapped(res, maxBytes);
+    if (!bytes) return { error: 'too big' };
     if (!bytes.length) return { error: 'empty' };
-    if (bytes.length > maxBytes) return { error: 'too big' };
     return { bytes, type };
   }
 

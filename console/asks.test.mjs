@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createAsks, questionText, threadBlock } from './asks.mjs';
+import { createAsks, picturesNote, questionText, threadBlock } from './asks.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createFleet } from './fleet.mjs';
 
@@ -437,4 +437,69 @@ test('a follow-up that resumes a stopped question keeps its pictures for the sta
   assert.deepEqual(held(sessionId), ['1-later.png']);
   assert.match(session.pendingMessages.at(-1), /\[Picture from Ana: \/tmp\/uploads\/1-later\.png\]$/);
   assert.equal(calls.started.filter((s) => s.id === sessionId).at(-1).env.ATTACHMENTS, '1');
+});
+
+test('a question\'s own picture is read on its own when the thread is longer than the pages read', async (t) => {
+  const thread = async (args) => (args.after === '100.5'
+    ? { messages: [{ user: 'U1', team: 'T1', text: inThread.text, ts: '100.5', files: [pic('FQ')] }], truncated: false }
+    : { messages: [{ user: 'U2', team: 'T1', text: 'old', ts: '100.2' }], truncated: true });
+  const { asks, calls, held, dir } = setup({ thread, download: fetchedOk });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { sessionId } = await asks.handleMention(inThread);
+  assert.deepEqual(calls.threadReads.at(-1), { channel: 'C1', threadTs: '100.1', before: '100.5', after: '100.5', inclusive: true });
+  assert.deepEqual(held(sessionId), ['1-FQ.png']);
+});
+
+test('a follow-up to a session still starting names none of its pictures, and says they did not reach it', async (t) => {
+  let messages = [{ user: 'U1', team: 'T1', text: mention.text, ts: mention.ts }];
+  const { asks, fleet, calls, dir } = setup({ thread: async () => ({ messages }), download: fetchedOk });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { sessionId } = await asks.handleMention(mention);
+  assert.equal(fleet.find(sessionId).status, 'starting');
+  messages = [...messages, { user: 'U1', team: 'T1', text: 'see', ts: '100.5', files: [pic('F2')] }];
+  await asks.handleMention({ ...mention, eventId: 'Ev2', ts: '100.5', threadTs: '100.1', text: '<@B1> see' });
+  assert.equal(calls.uploads.length, 0);
+  const sent = [...calls.sent.map((c) => c.text), ...fleet.find(sessionId).pendingMessages.map((m) => (typeof m === 'string' ? m : m.text))].join('\n');
+  assert.doesNotMatch(sent, /\/tmp\/uploads/);
+  assert.match(sent, /\[1 picture\(s\) posted in the thread could not be passed on to you\.\]/);
+});
+
+test('a question that ends without being kept leaves no pictures behind', async (t) => {
+  const messages = [{ user: 'U1', team: 'T1', text: mention.text, ts: mention.ts, files: [pic('F1')] }];
+  const { asks, fleet, dir } = setup({ thread: async () => ({ messages }), download: fetchedOk, teamKey: async () => null });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { sessionId } = await asks.handleMention(mention);
+  assert.equal(fleet.find(sessionId).status, 'failed');
+  assert.equal(fs.existsSync(path.join(dir, 'sessions', sessionId)), true);
+  await asks.tick();
+  assert.equal(fs.existsSync(path.join(dir, 'sessions', sessionId)), false);
+});
+
+test('pictures download one at a time across questions, and none is kept in the temp folder after', async (t) => {
+  let at = 0;
+  let most = 0;
+  const download = async (file) => {
+    most = Math.max(most, ++at);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    at -= 1;
+    return fetchedOk(file);
+  };
+  const thread = async (args) => ({ messages: [{ user: 'U1', team: 'T1', text: 'q', ts: args.before, files: [pic(`A${args.before}`), pic(`B${args.before}`)] }] });
+  const { asks, dir } = setup({ thread, download });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ours = () => new Set(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('woodshed-ask-pictures-')));
+  const before = ours();
+  await Promise.all([asks.handleMention(mention), asks.handleMention({ ...mention, eventId: 'Ev9', ts: '300.1', text: '<@B1> other' })]);
+  assert.equal(most, 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...ours()].filter((f) => !before.has(f)), [], 'each question\'s folder is removed once handed over');
+});
+
+test('picturesNote names the paths that fit, and sums up the rest', () => {
+  const lines = Array.from({ length: 50 }, (_, i) => `[Picture from Ana: /tmp/uploads/${i + 1}-screen.png]`);
+  const note = picturesNote(lines, 0, 600);
+  assert.ok(note.length <= 600, `${note.length}`);
+  assert.match(note, /\/tmp\/uploads\/1-screen\.png/);
+  assert.match(note, /\[\d+ more picture\(s\), saved beside these in \/tmp\/uploads: list the folder to find them\.\]$/);
+  assert.equal(picturesNote(lines.slice(0, 2), 0).split('\n').length, 5, 'all of them, with no room given');
 });

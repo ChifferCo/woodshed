@@ -310,6 +310,7 @@ test('thread reads conversations.replies as a query, pages through the cursor, a
   const slack = createSlack({ store: storeWith('C0123456789'), secrets: { async read() { return 'xoxb-1'; } }, fetchImpl });
   const read = await slack.thread({ channel: 'C1', threadTs: '1.0', before: '1.9', after: '0.5' });
   assert.deepEqual(read.messages.map((m) => m.text), ['root', 'two']);
+  assert.equal(read.truncated, false, 'every page was read');
   assert.equal(urls.length, 2);
   assert.match(urls[0], /conversations\.replies\?channel=C1&ts=1\.0&limit=200&latest=1\.9&oldest=0\.5$/);
   assert.match(urls[1], /cursor=c2$/);
@@ -324,6 +325,16 @@ test('thread reads through the question when asked, and gives each message\'s pi
   const read = await slack.thread({ channel: 'C1', threadTs: '1.0', before: '1.0', inclusive: true });
   assert.match(urls[0], /&latest=1\.0&inclusive=true$/);
   assert.deepEqual(read.messages[0].files, [{ id: 'F1', name: 'shot.png', type: 'image/png', size: 2_000, url: png.url_private_download }], 'a message that is only a picture is kept; a PDF is not a picture');
+});
+
+test('thread keeps a person\'s file_share message for its pictures, and says when Slack had more pages', async () => {
+  const png = { id: 'F1', name: 'shot.png', mimetype: 'image/png', size: 10, url_private_download: 'https://files.slack.com/shot.png' };
+  const page = { ok: true, messages: [{ user: 'U1', subtype: 'file_share', text: '', ts: '1.1', files: [png] }], response_metadata: { next_cursor: 'more' } };
+  const fetchImpl = async () => ({ status: 200, async json() { return page; } });
+  const slack = createSlack({ store: storeWith(null), secrets: { async read() { return 'xoxb-1'; } }, fetchImpl });
+  const read = await slack.thread({ channel: 'C1', threadTs: '1.0' });
+  assert.deepEqual(read.messages[0].files.map((f) => f.id), ['F1']);
+  assert.equal(read.truncated, true, 'five full pages leave the newest unread');
 });
 
 test('picturesOf keeps pictures on Slack\'s file host the console may fetch, and nothing else', () => {
@@ -365,6 +376,20 @@ test('download fetches a picture as the bot, following a redirect only on Slack\
     [picture.url, 'Bearer xoxb-1', 'manual'],
     ['https://files.slack.com/files-pri/T1-F1/a2.png', 'Bearer xoxb-1', 'manual'],
   ]);
+});
+
+test('download stops reading a body past the limit, whatever size Slack listed', async () => {
+  const chunks = [Buffer.alloc(6), Buffer.alloc(6), Buffer.alloc(6)];
+  let read = 0;
+  let cancelled = false;
+  const fetchImpl = async () => ({
+    status: 200, ok: true, headers: { get: (h) => (h.toLowerCase() === 'content-type' ? 'image/png' : null) },
+    body: { getReader: () => ({ async read() { return read < chunks.length ? { done: false, value: chunks[read++] } : { done: true }; }, async cancel() { cancelled = true; } }) },
+  });
+  const slack = createSlack({ store: storeWith(null), secrets: { async read() { return 'xoxb-1'; } }, fetchImpl });
+  assert.equal((await slack.download({ ...picture, size: 1 }, { maxBytes: 10 })).error, 'too big');
+  assert.equal(read, 2, 'the third chunk is never read');
+  assert.equal(cancelled, true);
 });
 
 test('download never sends the token off Slack\'s file host, and refuses what is not a picture', async () => {

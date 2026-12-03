@@ -872,7 +872,9 @@ URL on top of each env file's Repo settings values
   with `pictures` (how many it found), then `asks: picture not fetched` with Slack's `error` for each it could not
   download: `Slack sent a page, not the file: the app may lack files:read` means the app was made before that scope:
   the Slack card lists it as missing, and reinstalling the app adds it. `asks: picture not handed to the session` is
-  statusd's `/upload` or the attachments folder failing. Only png, jpeg, gif and webp up to 10 MB are looked for; other files are never passed on.
+  statusd's `/upload` or the attachments folder failing, or a follow-up sent while its session was still starting
+  (`the session is starting`). The session's own log has `Attachments fetched (files: N)` at its start, or `WARNING:
+  attachments not fetched` with the status. Only png, jpeg, gif and webp up to 10 MB are looked for; other files are never passed on.
 - **People, Secrets & webhooks, Webhook events or Console settings say `only an admin can do this`.** The
   person's Admin switch on People is off: the console logs `console: admin call refused` with the path, and
   `members: admin changed` with who turned a switch. Their avatar menu has no Console group. With no admin left,
@@ -1256,7 +1258,9 @@ The console's real session API and Anthropic proxy answer the container from the
 environment, and the answer, and exits 1 without an answer. `IN_IMAGE_ASKER_TOKEN_FILE` runs it on a linked asker's own
 Claude instead (a file with their token, read by the console's proxy alone), and passes only when the log says `claude
 runs on a Claude plan, through the console`; with `IN_IMAGE_ANTHROPIC=stand-in` the proxy forwards to `modelStandIn.mjs`
-on this computer, never Anthropic, for a made-up token, and passes on the start alone. To try a start change before the image is built, build the
+on this computer, never Anthropic, for a made-up token, and passes on the start alone. `IN_IMAGE_PICTURE=<file>` adds a picture, as one
+posted in the question's thread is, and the run then also needs it in the session's `/tmp/uploads`, byte for byte, and
+named in its prompt. To try a start change before the image is built, build the
 image from the worktree and pass its tag. For another kind of session, copy it: change the `createSession` call and what
 the stand-in session API serves.
 `providers/aws/bin/qaInImage.mjs <image> <pull request number>` is that copy for a QA session: it keeps the report

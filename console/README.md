@@ -3211,15 +3211,19 @@ anyone Slack will not say anything about.
    with its conversation once it has stopped. A mention in a new thread is a new
    question.
 5. **Pictures** (png, jpeg, gif, webp, up to 10 MB each) that full members posted in the thread, the question's own
-   included, reach the session as files. The console downloads them with the bot token (the `files:read` scope),
-   only from `files.slack.com` and following no redirect elsewhere, so the session never holds the token. A new
-   question's go in as its attachments (`console/attachments.mjs`): the entrypoint fetches them into `/tmp/uploads`
-   and lists them under the prompt. A follow-up's go to a running session through statusd's `POST /upload`, named in
-   the message typed in, and are kept by the console too, so a Resume puts each back at the same path. Each is handed
-   over once, however many the thread has. One that could not be fetched or handed
-   over is logged (`asks: picture not fetched`, `asks: picture not handed to the session`) and counted in the
-   message, so the session says it did not see it. They go when the kept session is cleaned up. Other files (videos,
-   documents) are not passed on.
+   included (a plain message's `files` or a `file_share`), reach the session as files. The console downloads them with
+   the bot token (the `files:read` scope), only from `files.slack.com` and following no redirect elsewhere, so the
+   session never holds the token. One downloads at a time across the console, read no further than 10 MB, and goes to
+   disk before the next, so a thread of many pictures never sits in the console's memory. A new question's go in as its
+   attachments (`console/attachments.mjs`): the ask's start (`runAsk` in `session/entrypoint.sh`) fetches them into
+   `/tmp/uploads` and lists them under the question. A follow-up's go to a running session through statusd's `POST
+   /upload`, named in the message typed in (past what one message holds, the rest are summed up in a line), and are
+   kept by the console too, so a Resume puts each back at the same path; a stopped session keeps them for the start its
+   follow-up resumes, and one still starting or stopping gets none. Each is handed over once, however many the thread
+   has. One that could not be fetched or handed over is logged (`asks: picture not fetched`, `asks: picture not
+   handed to the session`) and counted in the message, so the session says it did not see it. They go when the kept
+   session is cleaned up, or when a question fails or stops without being kept. Other files (videos, documents) are
+   not passed on.
 6. It stops after 5 minutes without working, so soon after it answers, or 2
    hours in all. Both are under the Slack card's Questions row, behind Limits,
    apart from the shared sessions' limits. One that failed, or stopped
