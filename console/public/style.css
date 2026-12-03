@@ -706,6 +706,7 @@ dialog.wizard:focus { outline: none; }
 .otag.is-private { background: var(--private); color: var(--private-ink); }
 .otag.is-private::before { content: ""; display: inline-block; width: 6px; height: 5px; background: currentColor; border-radius: 1px; margin-right: 4px; box-shadow: 0 -3px 0 -1px currentColor; }
 /* A session that has seen production data (console/prodMcp.mjs): filled like Private, with the same lock, in its own colour. */
+.otag.is-question { background: var(--private); color: var(--private-ink); }
 .otag.is-production { background: var(--prod); color: var(--prod-ink); }
 .otag.is-production::before { content: ""; display: inline-block; width: 6px; height: 5px; background: currentColor; border-radius: 1px; margin-right: 4px; box-shadow: 0 -3px 0 -1px currentColor; }
 .pane-bar > .otag.is-production, .pphone-meta > .otag.is-production { align-self: center; }

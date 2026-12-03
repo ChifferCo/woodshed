@@ -1,6 +1,9 @@
 A tag is a small uppercase label on a card's first line, to the right of the title. It says who owns the session, not what state it is in.
 
 - **Assigned**: outlined, `slate`. **Private**: filled `private` with `private-ink` and a CSS lock. **Unassigned**: `stopped` fill, `sub` text.
+- **Slack**: filled `private` with `private-ink` and no lock, on a question asked of the bot in Slack. Only its asker
+  opens it in the console, and it sits on their Mine; anyone in its Slack thread follows up there, which is why it has
+  no lock. Its title says both.
 - **Production**: filled `prod` with `prod-ink` and the same lock, on a private session that has seen production data
   (console/mcpRelay.mjs), in place of Private: it is still its owner's alone, and this says more. It shows on every
   such card, even on a rail that would leave Private out, and on its pane bar as **Production data**, after the status

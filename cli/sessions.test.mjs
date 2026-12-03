@@ -1156,7 +1156,7 @@ test('session list, get and --json name review and QA runs, and the pull request
   assert.equal(text.code, EXIT.done, text.err);
   assert.match(text.out, /7e7e0010 +working +review #145 +you +in 42m, idle +app +Review: Fix the login bug/, 'a review of your pull request is yours');
   assert.match(text.out, /9a9a0012 +working +qa #146 +@octocat +in 42m, idle +app +QA: Make the App optional/);
-  assert.match(text.out, /a5a50013 +done +ask +shared /, 'a question from Slack is not a plain shared session');
+  assert.match(text.out, /a5a50013 +done +ask +you /, 'a question you asked in Slack is yours, not a plain shared session');
   assert.doesNotMatch(text.out, /7f7f0011/, 'a finished review is not kept, so it has ended: --all lists it');
   assert.match((await c.run(['session', 'list', '--all'])).out, /7f7f0011 +stopped +review #144 +@octocat /);
 
