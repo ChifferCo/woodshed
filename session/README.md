@@ -282,7 +282,7 @@ attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `
 ## A tainted session
 
 A session gets the MCP servers the console hands it (`WOODSHED_MCP_SERVERS`, `configureMcp`, `taint.mjs mcp-config`),
-each at the console's relay in claude's `--mcp-config` (`/tmp/woodshed-mcp.json`, which holds the session token). A My
+when one is production (and the session is not tainted yet), `writeRules` adds `prodMcp.md` to claude's rules: name it, production only through it, the repo's own servers are local, no cloud credentials, ask for `/mcp`. Each is at the console's relay in claude's `--mcp-config` (`/tmp/woodshed-mcp.json`, which holds the session token). A My
 Woodshed session that may use production has its production server there too, on in `/mcp` with its tools listed
 (`WOODSHED_PROD_MCP` keeps the launcher able to lock it down). claude asks its person before a tool of it runs: `taint.mjs`
 writes `/tmp/woodshed-claude-settings.json` (`claudeHooks.json` plus an ask rule `mcp__<name>` and the `prodAsk.mjs`

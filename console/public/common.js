@@ -181,8 +181,8 @@
 
   /** @returns {number|null}  where a private session waits in its owner's line, from 1, or null when it is not in it */
   function linePlace(s, sessions) {
-    if (!s.owner || s.status !== 'queued' || waitsForRetry(s)) return null;
-    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForRetry(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
+    if (!s.owner || s.status !== 'queued' || waitsForProvider(s)) return null;
+    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForProvider(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
     return line.indexOf(s) + 1 || null;
   }
 
@@ -190,6 +190,12 @@
   // The server's copy is waitsForRetry in sessions.mjs: change both.
   function waitsForRetry(s) {
     return s.status === 'queued' && Boolean(s.retryAt) && Date.parse(s.retryAt) > Date.now();
+  }
+
+  // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
+  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
+  function waitsForProvider(s) {
+    return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
   }
 
   function ordinal(n) {
@@ -755,7 +761,7 @@
   // The line under a card's title: claude's last message, or what the console knows.
   function lastLine(s) {
     if (s.status === 'failed') return { who: 'console', text: s.error || 'The container did not start.', error: true };
-    if (waitsForRetry(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
+    if (waitsForProvider(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
     if (s.status === 'queued') return { who: 'console', text: s.owner ? 'Waiting in line for one of your slots.' : 'Waiting for a free slot.' };
     if (s.status === 'starting') return { who: 'console', text: 'Starting the container and checking out the branch.' };
     if (s.status === 'stopping') return { who: 'console', text: 'Pushing work in progress, then stopping.' };
@@ -2223,7 +2229,7 @@
   window.Woodshed = {
     fitField,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,

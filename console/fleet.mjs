@@ -154,10 +154,21 @@ function shown(message) {
   return Object.assign(new Error(message), { shown: true });
 }
 
-/** @returns {string}  why a start failed, said plainly when AWS had no room for it */
-export function startError(err) {
+// A launcher that has no room for now throws `Capacity is unavailable: <why>` (providers/README.md): the reason is its own.
+const PROVIDER_REASON_RE = /Capacity is unavailable: (.+)/i;
+
+/**
+ * @param {unknown} err
+ * @param {{name?: string|null}|null} [provider]  where sessions run
+ * @returns {string}  why a start failed. When there was no room: a launcher's own `Capacity is unavailable: <why>` is
+ *   its `<why>`; ECS's words are put in AWS's (Fargate's quota); on any other provider the raw line stays, the page supplying the provider's words.
+ */
+export function startError(err, provider = null) {
   const line = firstLine(err);
   if (!NO_ROOM_RE.test(line)) return line;
+  const own = PROVIDER_REASON_RE.exec(line);
+  if (own) return own[1].trim();
+  if (provider?.name && provider.name !== 'aws') return line;
   return `AWS has no room for another session: the account's Fargate vCPU quota or the region's capacity is used up. Stop a session and try again, or raise the quota (${line})`;
 }
 
@@ -398,7 +409,7 @@ export function createFleet({
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -886,7 +897,7 @@ export function createFleet({
   async function launchNow(session) {
     // Two callers can list the same queued session before either has launched it.
     if (session.status !== 'queued') return;
-    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null });
+    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null, error: null });
     console.log('fleet: starting session', { id: session.id, number: session.number, launcher: launcher.kind });
     if (!session.owner) {
       const { plan, why, login, refused } = await planFor(session);
@@ -955,11 +966,11 @@ export function createFleet({
       // image, and start it on a new one (keptMachine). A launcher that keeps none has nothing to leave.
       started = await launcher.start(session.id, { ...sessionEnv(session), ...startTokenFor(session) }, ...(session.latestImage ? [{ latestImage: true }] : []));
     } catch (err) {
-      const error = startError(err);
-      // No room is AWS being full for now, not the session failing: it waits in the queue until a task stops.
+      const error = startError(err, provider);
+      // No room is the provider being full for now, not the session failing: it waits in the queue until a task stops.
       if (NO_ROOM_RE.test(firstLine(err))) {
         update(session, { status: 'queued', startedAt: null, error, retryAt: new Date(now() + NO_ROOM_RETRY_MS).toISOString() });
-        console.warn('fleet: AWS has no room, session back in the queue', { id: session.id, retryInMs: NO_ROOM_RETRY_MS });
+        console.warn('fleet: provider has no room, session back in the queue', { id: session.id, retryInMs: NO_ROOM_RETRY_MS });
         // Not waited for: the queue goes on, and checkWaiting reads it again within a couple of seconds.
         readProgress(session).catch((err) => console.error('fleet: wait progress failed', { id: session.id, message: firstLine(err) }));
         return;

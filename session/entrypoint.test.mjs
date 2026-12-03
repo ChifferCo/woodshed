@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null }) {
+function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -50,6 +50,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     fn('leaveOutConsoleLinks'),
     fn('readProjectFrom'),
     fn('appRules'),
+    'tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ]; }',
     fn('writeRules').replaceAll('/tmp/', `${tmp}/`),
     'writePrompt',
     'writeRules',
@@ -59,7 +60,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   try {
     const out = execFileSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}) },
+      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {})  }),
     });
     return {
       out,
@@ -335,7 +336,7 @@ test('every file outside the repo that Woodshed points claude at is one claude r
   // What claude is told: Woodshed's rules for each kind of session, the notes' pointer, and the dependencies' status,
   // which the project's notes have claude wait for.
   const told = [
-    ...['prompt.md', 'ask.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
+    ...['prompt.md', 'ask.md', 'prodMcp.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
     fn('writeRules').split('\n').find((line) => line.includes('Environment notes (')),
   ].join('\n');
   const paths = [...new Set([...told.matchAll(/\/tmp\/[\w.\-/]+/g)].map((m) => m[0]))];
@@ -1915,4 +1916,25 @@ test('claude opens on the settings with the production ask rule when the session
   assert.ok(flags({}).includes(`--settings ${settings}`));
   assert.doesNotMatch(flags({}), /claudeHooks\.json/);
   assert.match(flags({ MCP_CONFIG: '' }), /claudeHooks\.json/, 'agents that get no MCP servers keep the plain settings');
+});
+
+test('a session offered a production MCP server is told it exists, that it is the only way to production, and to ask for /mcp', () => {
+  const prod = [{ name: 'woodshed-prod-mcp', production: true }, { name: 'docs', production: false }];
+  const { rules } = writePrompt({ attachments: false, mcp: prod });
+  assert.match(rules, /production MCP server: `woodshed-prod-mcp`\. It is on in `\/mcp`, with its tools listed/);
+  assert.doesNotMatch(rules, /`docs`/, 'an ordinary server is not named');
+  assert.match(rules, /Production data is reached only through it/);
+  assert.match(rules, /repo's own MCP servers .* local or development data only/s);
+  assert.match(rules, /Never ask for or use cloud or production database credentials/);
+  assert.match(rules, /approving locks the session down\s+for good: no internet and no other MCP servers/);
+  assert.doesNotMatch(rules, /\{\{/);
+  const two = writePrompt({ attachments: false, mcp: [...prod, { name: 'other-prod', production: true }] }).rules;
+  assert.match(two, /: `woodshed-prod-mcp` and `other-prod`\./);
+});
+
+test('a session with no production server, a tainted one, or an agent other than claude gets no production note', () => {
+  const prod = [{ name: 'woodshed-prod-mcp', production: true }];
+  for (const args of [{}, { mcp: [{ name: 'docs', production: false }] }, { mcp: prod, tainted: true }, { mcp: prod, agent: 'codex' }]) {
+    assert.doesNotMatch(writePrompt({ attachments: false, ...args }).rules, /## Production data/, JSON.stringify(args));
+  }
 });

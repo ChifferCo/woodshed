@@ -61,6 +61,21 @@ test('on AWS the start checklist and the wait for room read as they always have'
   assert.match(W.providerWords.capacityNote, /^AWS also limits sessions by the account's Fargate vCPU quota \(2 vCPU each\)/);
 });
 
+test('a queued session the provider had no room for is never put in its owner\'s line, retry due or not', () => {
+  const W = pageFor({ name: 'pool', words: { noRoom: { title: 'Waiting for a host', line: 'Waiting for a host.', detail: 'No host is free.' } } });
+  const mine = { id: 'a', owner: 'joel', status: 'queued', createdAt: STARTED };
+  const retrying = { ...mine, retryAt: new Date(Date.now() + 60_000).toISOString(), error: 'getting the image onto a host' };
+  const due = { ...retrying, retryAt: new Date(Date.now() - 1000).toISOString() };
+  for (const s of [retrying, due]) {
+    assert.equal(W.linePlace(s, [s]), null);
+    assert.equal(W.waitsForProvider(s), true);
+    assert.deepEqual(plain(W.lastLine(s)), { who: 'console', text: 'Waiting for a host.' });
+  }
+  assert.equal(W.linePlace(mine, [mine]), 1, 'one at its owner\'s limit keeps the line');
+  assert.equal(W.waitsForProvider(mine), false);
+  assert.equal(W.lineText(W.linePlace(mine, [retrying, mine])), 'next in line', 'a retrying one is not ahead of it');
+});
+
 test('on the local provider the checklist names a container, and has no wait for a pull docker never reports', () => {
   const W = pageFor({ name: 'local', words: LOCAL });
   const steps = labels(W, starting({}));

@@ -267,11 +267,15 @@ if (isMain(import.meta.url)) {
   } else if (what === 'proxy') {
     await fs.writeFile(EGRESS_ENV_FILE, egressEnvText({ proxy: arg, token, env: process.env }), { mode: 0o600 });
     console.log('egress: through the console');
+  } else if (what === 'production-servers') {
+    // The names for the rules (prodMcp.md), as `a`, `a and b` or `a, b and c`, in code quotes; nothing when there is none.
+    const names = serversOf(process.env).filter((s) => s.production).map((s) => `\`${s.name}\``);
+    console.log(names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''));
   } else if (what === 'mcp-config') {
     const { servers, production } = await writeMcpConfig({ env: process.env, repoDir, tainted: isTainted() || process.env.WOODSHED_TAINTED === '1' });
     console.log(JSON.stringify({ servers, production }));
   } else {
-    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config');
+    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config | production-servers');
     process.exit(2);
   }
 }
