@@ -786,7 +786,8 @@ a box to untick each. Escape closes it until the tab is looked at again; the lin
 (`/settings?confirm=<id>`) opens it at once.
 
 `set` waits for the answer for up to 2 minutes (`--no-wait`: not at all), then exits 2 with the link, its value never
-repeated: a change waits 10 minutes, and the same `set` again waits on the same yes. A change that would change nothing
+repeated: a change waits 10 minutes; once it is answered, `config get` says what was saved. The same `set` again before
+then waits on the same yes (after it, a switch or `default-repo` would ask anew). A change that would change nothing
 is made at once, with nothing to confirm, except `reviews default` before the wider default is accepted (saving it
 accepts it), a switch (it reads `off` while it has no effect, but keeps what was set for the token or sign-in saved
 later) and `default-repo` (a personal repo may still be stored behind the installation's). A value of a fixed

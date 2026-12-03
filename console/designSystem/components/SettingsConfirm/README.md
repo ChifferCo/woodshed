@@ -15,5 +15,6 @@ A settings change the command line asked for, waiting for the person's own yes (
   3**, or **Confirm 2** when one is unticked). The dialog opens with focus on Deny, and Confirm is disabled for its first
   second: a key pressed in a terminal as it opens is never the yes.
 - Escape closes it for now: it opens again when the tab is focused, or on the next page, until it is answered or
-  expires. A route that refuses the change on Confirm is a toast, **Not changed: <its reason>**; a yes is **Changed**,
+  expires. A route that refuses the change on Confirm is a toast, **Not changed: <its reason>**, with what was made first
+  when a batch was only partly made (**Changed 1; Not changed: <its reason>**); a yes is **Changed**,
   a no **Denied: nothing changed**.

@@ -97,8 +97,10 @@
         for (const c of waiting) if (!picked.has(c.id)) await W.postJson(`${PATH}/${c.id}/deny`, {}).catch(() => {});
       }
       dialog.close();
-      const refused = said.find((s) => s.state === 'refused');
-      if (refused) W.notify(`Not changed: ${refused.error}`);
+      // What changed and what did not, both: in a batch some may be made while the route refuses another.
+      const refused = said.filter((s) => s.state === 'refused');
+      const made = said.length - refused.length;
+      if (refused.length) W.notify(`${made ? `Changed ${made}; ` : ''}Not changed${refused.length > 1 ? ` (${refused.length})` : ''}: ${refused[0].error}`);
       else W.notify(choice === 'deny' ? 'Denied: nothing changed' : said.length > 1 ? `Changed ${said.length} settings` : 'Changed');
     }
     go.addEventListener('click', () => { if (armed && picked.size) answer([...picked], 'confirm'); });

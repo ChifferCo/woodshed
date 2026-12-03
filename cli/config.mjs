@@ -9,7 +9,8 @@
 // A set is never made by the command line's token alone: the console keeps it waiting for the person's own yes, in a
 // dialog on any page of the console they have open, or at the link printed here (console/configConfirm.mjs). The token
 // may be an agent's, and an agent's client may approve its own calls. set waits for the answer (2 minutes at most,
-// --no-wait not at all), and exits 2 with the link while it is still waiting: the same set again waits on the same yes.
+// --no-wait not at all), and exits 2 with the link while it is still waiting: once it is answered, `config get` says what
+// was saved. The same set again before then waits on the same yes; after it, a switch or default-repo asks anew.
 
 import { printable } from './sessions.mjs';
 
@@ -269,8 +270,8 @@ export async function configCommand({ origin, rest }, ctx) {
     // On stderr: stdout stays the value set, for a script.
     else tell(`Waiting for your yes on ${origin} to change ${settings.join(', ') || key}: a dialog asks on any page of it you have open, or open ${url}`);
     const stillWaiting = () => {
-      if (json) emit({ event: 'waiting', status: 'confirm', key, url, expiresAt, error: `Not changed yet: it waits for your yes on the console until ${expiresAt}. Confirm it at ${url}, then run the same set again to see it.` });
-      else tell(`Not changed yet: confirm it at ${url}. The same set again waits on the same yes.`);
+      if (json) emit({ event: 'waiting', status: 'confirm', key, url, expiresAt, error: `Not changed yet: it waits for your yes on the console until ${expiresAt}. Confirm it at ${url}; once you have, woodshed config get ${key} shows what was saved.` });
+      else tell(`Not changed yet: confirm it at ${url}. Once you have, woodshed config get ${key} shows what was saved.`);
       return EXIT.waiting;
     };
     if (noWait) return stillWaiting();

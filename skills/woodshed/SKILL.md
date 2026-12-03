@@ -534,7 +534,8 @@ Keys and values: `terminal` (`tmux`, `herdr`), `reviews` (`none`, `claude`, `cod
 Change one only when the person asks. Every `set` waits for the person's own yes on the console: a dialog opens on any
 page of it they have open, and the `pending` event's `url` opens it too. Tell them to confirm it there, with the link.
 `set` waits up to 2 minutes; exit 2 with `"status":"confirm"` means it is still waiting: give them the link and stop,
-then run the same `set` again once they say they confirmed it (it waits on the same change). Never try to confirm it
+then, once they say they confirmed it, run `woodshed config get <key>` to see what was saved (not the same `set`
+again, which for a switch or `default-repo` asks anew). Never try to confirm it
 yourself, by a browser or otherwise: the yes is theirs. `set` prints a `note` when the change reaches only sessions
 started after it (`terminal`: running sessions keep theirs); pass it on. Exit 3 is final, a change they denied too: an invalid value says `Valid: …` (pick from
 that, or ask), and `On My settings: <link>` means a step only the person does on the page first (save a Claude token or
