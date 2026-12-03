@@ -75,7 +75,9 @@
       // From the address each time: a move back to /all in place brings its own ?status=.
       status = askedStatus();
       last = { data, picked };
-      const shared = data.sessions.filter((s) => !W.isPrivate(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+      // A question you asked in Slack is on your Mine, as on the rail (W.inMine): never shared work here.
+      const shared = data.sessions.filter((s) => !W.isPrivate(s) && !(W.isQuestion(s) && W.inMine(s, data.login))
+        && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
       const tabCounts = Object.fromEntries(STATUS_TABS.map((t) => [t.id, shared.filter((s) => matchesStatus(s, t.id)).length]));
       const visible = shared.filter((s) => matchesStatus(s, status));
       head.replaceChildren(h('header', { class: 'page-head' },

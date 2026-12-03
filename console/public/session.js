@@ -2147,7 +2147,10 @@
       row('Runs on', claude),
       s.kind !== 'ask' && s.runsOn && row('Pauses', limitsLine(s)),
       !W.isPrivate(s) && s.kind !== 'ask' && row('Assigned to', assignedLine(s)),
-      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      // A question opens to its asker alone here (sessions.mjs, canSee); its Slack thread is anyone's there.
+      row('Visible to', W.isPrivate(s) ? 'Only you'
+        : W.isQuestion(s) ? `${myQuestion(s) ? 'Only you' : 'Only the person who asked'} on the console; anyone in its Slack thread follows up there`
+          : 'Everyone on the console'),
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
