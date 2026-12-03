@@ -37,7 +37,10 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   a tainted session's calls to any other server are refused, and nothing it holds is copied anywhere that outlives it.
   Never extend it without the same lockdown: no production access for a shared session, a question from Slack, QA or
   a review, no MCP server of production in the image, a project file or a Claude home, and no enforcing it with
-  anything inside the container (iptables, `HTTPS_PROXY`), which its agent can undo.
+  anything inside the container (iptables, `HTTPS_PROXY`), which its agent can undo. The machine's Docker socket stays
+  out of a session that may use production, unless its launcher sets `lockdownOutsideMachine` because the lockdown is
+  enforced outside the machine the socket is of (a VM of the session's own behind its host's firewall): even then a
+  session tainted at its start never gets it.
 - **On one local server, whoever can start a session is trusted with the other sessions on it.** Where the machine has
   Sysbox, every session runs its own Docker (providers/local/README.md, "Docker in a session"), whose root reaches
   nothing of the machine's but can reach the network the sessions share, and so another session's calls to the

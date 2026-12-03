@@ -658,7 +658,7 @@ export function createFleet({
         }
       }
       // Root on the machine could join the session to any network again: only a session without it is locked down.
-      if (session.endpoint.docker === 'host') {
+      if (session.endpoint.docker === 'host' && !session.endpoint.lockdownOutside) {
         throw shown('this session holds the machine\'s Docker socket, which could undo a lockdown: start a new My Woodshed session, which production access starts without it');
       }
       if (typeof launcher.lockDown !== 'function') throw shown(`this console's sessions (${launcher.kind}) cannot be locked down`);

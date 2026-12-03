@@ -247,7 +247,7 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   read its own project's repo even when that is public (so a resumed session gets its branch), and nothing else: no
   other public repo, no push to a public one, no gist, other organization, new or forked repo, or change of a repo's
   settings. A session on a public repo can push its work nowhere once tainted. No package
-  registry, no other website, no DNS for the internet, no Docker of the machine's, no other MCP server, no web search
+  registry, no other website, no DNS for the internet, no Docker of the machine's (unless the launcher's `lockdownOutsideMachine` says a firewall outside the machine enforces the lockdown: a session already tainted at its start still has none, one that taints while running keeps the socket it had), no other MCP server, no web search
   or fetch (the Anthropic proxy refuses calls that would have Anthropic reach the internet), no Remote Control, no
   editor and no shared app. claude reopens on the console's Anthropic proxy, and is told what changed.
   - Local: the session moves to a docker network of its own with no route out and no address of the machine's
