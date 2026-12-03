@@ -361,9 +361,33 @@ test('describeConfigWrite reads a write as the dialog shows it, and tells a chan
   assert.deepEqual(identity.map((r) => [r.now, r.after, r.same]), [['Mia Dev', 'Mia Dev', false], ['mia@example.com', 'mia@example.com', true]], 'a mark left out of what is shown is still a change');
   assert.equal(describeConfigWrite('/api/my/reviews', { choice: null }, before)[0].same, false, 'saving default accepts the wider default: never nothing');
   assert.equal(describeConfigWrite('/api/my/claude-token/shared', { on: false }, { 'claude-token-shared': 'off' })[0].same, false, 'a switch reads off with no token saved, while what is stored may be on: never nothing');
+  assert.equal(describeConfigWrite('/api/my/reviews', { choice: null }, before, { wideDefaultAccepted: true })[0].same, true, 'default again, once the wider default is accepted, is nothing: setup sends it every run');
+  assert.equal(describeConfigWrite('/api/my/projects/default', { project: 'app' }, { 'default-repo': 'app' })[0].same, false, 'a personal repo may be stored behind the one in effect: never nothing');
   assert.deepEqual(describeConfigWrite('/api/my/reviews', { models: { claude: 'sonnet' } }, before).map((r) => r.after), ['claude=sonnet']);
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: 3 }, before), null);
   assert.equal(describeConfigWrite('/api/my/reviews', {}, before), null, 'nothing it reads as a change');
   assert.equal(describeConfigWrite('/api/my/elsewhere', { terminal: 'herdr' }, before), null);
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: `a\nb${'x'.repeat(300)}` }, before)[0].after.length, 200, 'one line, and not a page long');
+});
+
+test('a refusal on Confirm is logged by its status, never its reason, which may quote what was sent', async (t) => {
+  const c = await consoleFor(t);
+  const marker = 'made-up-marker-not-a-repo-0123456789';
+  const asked = await c.call('/api/my/projects/default', { method: 'POST', body: { project: marker } });
+  assert.equal(asked.status, 202);
+  const logged = [];
+  const log = console.log;
+  console.log = (...args) => { logged.push(JSON.stringify(args)); };
+  let answered;
+  try {
+    answered = await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } });
+  } finally {
+    console.log = log;
+  }
+  assert.equal(answered.body.state, 'refused');
+  const line = logged.find((l) => l.includes('configConfirm: refused'));
+  assert.ok(line, 'the refusal is logged');
+  assert.match(line, /"status":403/);
+  assert.ok(!logged.some((l) => l.includes('made-up-marker')), 'nothing of what was sent is in the log');
+  assert.match((await c.call(`/api/cli/config/pending/${asked.body.pending.id}`)).body.pending.error, /made-up-marker/, 'the command line still gets the route\'s reason');
 });

@@ -62,10 +62,12 @@ const shown = (v) => (v === null || v === undefined ? '(none)' : String(v).repla
  * @param {string} pathname  one of CONFIG_ROUTES' writes
  * @param {unknown} body  what the command line sent
  * @param {Record<string, string|null>} before  configView's answer now
+ * @param {{wideDefaultAccepted?: boolean}} [opts]  whether the person saved the wider review default already (not just
+ *   uses it: one who never chose has it recorded only by that save, which a sign-in found later depends on)
  * @returns {{what: string, now: string, after: string, same: boolean}[]|null}  every row, the unchanged ones too, or null for a body
  *   the console cannot read as a change (the page's route would refuse it as well)
  */
-export function describeConfigWrite(pathname, body, before) {
+export function describeConfigWrite(pathname, body, before, { wideDefaultAccepted = false } = {}) {
   const rowsOf = WRITES[pathname];
   if (!rowsOf || !body || typeof body !== 'object' || Array.isArray(body)) return null;
   const rows = rowsOf(body);
@@ -74,8 +76,11 @@ export function describeConfigWrite(pathname, body, before) {
   // Saving `default` for who reviews is never nothing, though it reads the same: it accepts the wider default for someone
   // still on the previous one (cli/README.md, setup's reviews). Nor is a switch: it reads `off` wherever it has no effect
   // (no token or sign-in saved), while what is stored may be on, and an off saved then is kept for the one saved later.
-  const accepts = pathname === '/api/my/reviews' && body.choice === null;
-  const unknown = (key) => SWITCHES.has(key) || (accepts && key === 'reviews');
+  // Once the wider default is accepted, `default` again is nothing: else setup, which sends it every run, asks every run.
+  // The default repo neither: the one in effect may be the installation's while a personal one is still stored (one the
+  // person cannot open now), and saving the installation's clears it.
+  const accepts = pathname === '/api/my/reviews' && body.choice === null && !wideDefaultAccepted;
+  const unknown = (key) => SWITCHES.has(key) || key === 'default-repo' || (accepts && key === 'reviews');
   return rows.map(([key, what, after]) => ({ what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
 }
 

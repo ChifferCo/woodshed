@@ -3414,7 +3414,7 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     const view = () => configView({ userSettings, projectsView }, login);
-    const rows = describeConfigWrite(pathname, body, await view());
+    const rows = describeConfigWrite(pathname, body, await view(), { wideDefaultAccepted: userSettings?.acceptedReviewDefault?.(login) === true });
     if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
     if (rows.every((r) => r.same)) return reply(res, 200, await view());
     const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })) });

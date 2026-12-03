@@ -672,6 +672,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    * @param {string|null} login
    * @returns {boolean}
    */
+  /** @returns {boolean}  whether the person saved the wider review default themselves (setReviewAgents with null) */
+  function acceptedReviewDefault(login) {
+    return recordFor(login)?.reviewDefault === 'all';
+  }
+
   function usesExpandedReviewDefault(login) {
     if (!login) return true;
     return recordFor(login)?.reviewDefault !== 'legacy';
@@ -731,7 +736,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

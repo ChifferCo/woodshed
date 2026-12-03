@@ -106,7 +106,8 @@
     dialog.addEventListener('cancel', () => { for (const c of waiting) later.add(c.id); });
     dialog.addEventListener('close', () => {
       dialog.remove();
-      open = null;
+      // Only its own: closed for a newer dialog, this close comes after that one is open.
+      if (open?.dialog === dialog) open = null;
     });
     document.body.append(dialog);
     open = { dialog, ids: waiting.map((c) => c.id).join(), busy: false };

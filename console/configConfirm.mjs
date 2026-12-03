@@ -101,7 +101,9 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     c.error = error;
     c.status = status;
     c.answeredAt = now();
-    console.log(`configConfirm: ${state}`, { login, id, by: c.by, path: c.path, ...(error ? { error } : {}) });
+    // The route's status, never its error: a route's refusal may quote what was sent (default-repo's does), and what a
+    // command line sent can be anything, a credential pasted in the wrong place included. The command line gets it back.
+    console.log(`configConfirm: ${state}`, { login, id, by: c.by, path: c.path, ...(status ? { status } : {}) });
   }
 
   function view(c) {

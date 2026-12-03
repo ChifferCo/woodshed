@@ -23,10 +23,12 @@ function listen(server) {
 // signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
 // while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
 // none. `answered` is each change she was shown, and her answer.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm' } = {}) {
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
+    // Still on the review default from before every reviewer was in it (userSettings.mjs, reviewDefault).
+    ...(previousReviewDefault ? { reviewDefault: 'legacy' } : {}),
     ...(github ? { github: { connectedAt: '2026-11-01T00:00:00.000Z', name: 'Mia Dev', email: 'mia@example.com', ...(typeof github === 'object' ? github : {}) } } : {}),
   };
   const store = { state: { people: { 'mia-dev': record } }, save() {} };
@@ -307,4 +309,14 @@ test('a switch set off with no sign-in saved yet is kept, though it already read
   await c.userSettings.setClaudeToken?.('mia-dev', 'sk-ant-oat01-made-up');
   c.userSettings.view('mia-dev');
   assert.equal(c.userSettings.usesOwnTokenForShared('mia-dev'), false, 'off, as she set it before she had a token');
+});
+
+test('reviews default is asked for once: after it is confirmed, the same set again is done at once, as setup sends it every run', async (t) => {
+  const c = await consoleFor(t, { previousReviewDefault: true });
+  const first = await c.run(['config', 'set', 'reviews', 'default']);
+  assert.equal(first.code, EXIT.done, first.err);
+  assert.equal(c.answered.length, 1, 'asked: saving default accepts the wider one');
+  const again = await c.run(['config', 'set', 'reviews', 'default']);
+  assert.equal(again.code, EXIT.done, again.err);
+  assert.equal(c.answered.length, 1, 'not asked again: it is accepted already');
 });

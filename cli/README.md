@@ -787,8 +787,9 @@ a box to untick each. Escape closes it until the tab is looked at again; the lin
 
 `set` waits for the answer for up to 2 minutes (`--no-wait`: not at all), then exits 2 with the link, its value never
 repeated: a change waits 10 minutes, and the same `set` again waits on the same yes. A change that would change nothing
-is made at once, with nothing to confirm (except `reviews default`, which accepts the wider default, and a switch, which
-reads `off` while it has no effect but keeps what was set for the token or sign-in saved later). A value of a fixed
+is made at once, with nothing to confirm, except `reviews default` before the wider default is accepted (saving it
+accepts it), a switch (it reads `off` while it has no effect, but keeps what was set for the token or sign-in saved
+later) and `default-repo` (a personal repo may still be stored behind the installation's). A value of a fixed
 list (`terminal`, the switches) and a git identity with its other half empty are refused before anyone is asked; the
 rest is the page route's own check, run when you confirm, whose refusal `set` gives as before. `woodshed setup` saves
 its reviewer and terminal choices the same way: on a terminal it shows the link and waits; otherwise it stops at that
