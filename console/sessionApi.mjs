@@ -64,6 +64,13 @@
 //                        the call goes on, or refused (503) and left untainted when the lockdown fails
 //   POST /egress         ->  {"proxy", "ca"}: a tainted session's way out, the console's egress proxy (egressProxy.mjs),
 //                        and the certificate authority it shows for GitHub. 404 for a session that is not tainted
+//   GET  /image-builds[?builtFrom=<commit>]  ->  the image builds of the session's own project, from the program that
+//                        embeds the console and builds its session images (`imageBuilds`, README.md "Embedding the
+//                        console"): 200 with its answer, `{project, repo, builds}`, `builds` null when it has none for the
+//                        repo; 404 where the console builds no images (no hook), 502 when the hook failed or answered
+//                        something else, 504 past IMAGE_BUILDS_TIMEOUT_MS. `builtFrom`, the commit the image says it was
+//                        built from (/work/build-sha), is handed on for the program to tell which build the session runs.
+//                        For `woodshed-session image` (session/startSessions.mjs)
 //   *    /sessions[/<id>] a person's own session starting sessions of theirs, and following them, with its start token
 //                        rather than SESSION_TOKEN (sessionStarts.mjs)
 //
@@ -115,6 +122,10 @@ const MAX_QA_REPORT_BYTES = MAX_REPORT_CHARS * 6 + 10_000;
 // can neither pass MAX_QA_VIDEOS together nor fill the console's memory (a QA session runs the pull request's code,
 // which holds its token).
 const qaVideosSending = new Set();
+// The program's answer about a project's image builds: a few builds' facts, never more than this.
+const MAX_IMAGE_BUILDS_BYTES = 64 * 1024;
+export const IMAGE_BUILDS_TIMEOUT_MS = 10_000;
+const COMMIT_RE = /^[0-9a-f]{7,40}$/;
 
 function reply(res, code, body) {
   res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -175,7 +186,12 @@ export function sessionForToken(given, sessions) {
  *          repoSettings?: {forSession: (session: object) => Promise<object|null>,
  *                          filesForSession: (session: object) => Promise<Record<string, string>>}|null,
  *          mcpRelay?: ReturnType<typeof import('./mcpRelay.mjs').createMcpRelay>|null,
- *          egress?: {sessionUrl: string|null, caPem: () => Promise<string>}|null}} opts
+ *          egress?: {sessionUrl: string|null, caPem: () => Promise<string>}|null,
+ *          imageBuilds?: ((args: {session: {id: string, owner: string|null, kind: string, startedAt: string|null,
+ *                          builtFrom: string|null}, project: string, repo: string}) => Promise<object|null>)|null,
+ *          projectOf?: ((session: object) => {name: string, repo: string})|null}} opts
+ *   `imageBuilds` answers the image builds of a session's project, where a program builds the session images
+ *   (`GET /image-builds`); `projectOf` names the project a session runs on, which the hook is asked about and no other
  *   `mcpRelay` relays sessions' calls to the console's MCP servers, and `egress` is the proxy a tainted session leaves through
   *   `githubAccess` reads a project's `githubAccess` (null when its file could not be read)
  *   `githubWorkflows` reads a project's `githubWorkflows`: `write` gives its coding sessions' tokens workflows: write
@@ -192,7 +208,7 @@ export function sessionForToken(given, sessions) {
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
   reviewAgentProxy = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
-  ownerTokenRepos = null, mcpRelay = null, egress = null,
+  ownerTokenRepos = null, mcpRelay = null, egress = null, imageBuilds = null, projectOf = null, imageBuildsTimeoutMs = IMAGE_BUILDS_TIMEOUT_MS,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
   // logged when it is first made and when it changes, not each time. Ended sessions are dropped once it grows.
@@ -280,12 +296,14 @@ export function createSessionApi({
     // Its own token, not the session token (sessionStarts.mjs).
     if (sessionStarts?.isPath(pathname)) return sessionStarts.handle(req, res);
     const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/review-report', '/egress', '/state-changed'];
-    if (req.method !== 'POST' || !routes.includes(pathname)) return reply(res, 404, { error: 'not found' });
+    const read = req.method === 'GET' && pathname === '/image-builds';
+    if (!read && (req.method !== 'POST' || !routes.includes(pathname))) return reply(res, 404, { error: 'not found' });
     const session = sessionForAuthorization(req.headers.authorization, fleet.sessions());
     if (!session) {
       console.warn('sessionApi: request refused, no active session has that token', { pathname, from: req.socket.remoteAddress });
       return reply(res, 401, { error: 'unauthorized' });
     }
+    if (read) return imageBuildsReply(req, res, session, { imageBuilds, projectOf, timeoutMs: imageBuildsTimeoutMs });
     if (pathname === '/settings') return settingsReply(res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet });
     if (pathname === '/repo-settings') return repoSettingsReply(req, res, session, repoSettings);
     if (pathname === '/codex-auth') return codexAuthReply(req, res, session, userSettings, fleet);
@@ -458,6 +476,60 @@ async function repoSettingsReply(req, res, session, repoSettings) {
 
 // The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
 // the console created it.
+/**
+ * `GET /image-builds`: what the program that builds the session images says of the session's own project's builds.
+ * The hook is asked about that project and repo alone, whatever the request says, and handed only the session's id,
+ * owner, kind, start and the commit its image says it was built from: never its token.
+ */
+async function imageBuildsReply(req, res, session, { imageBuilds, projectOf, timeoutMs }) {
+  req.resume();
+  if (!imageBuilds || !projectOf) return reply(res, 404, { error: 'this console builds no session images: nothing to say about their builds' });
+  const project = projectOf(session);
+  if (!project?.repo) return reply(res, 404, { error: 'this session\'s project has no repo' });
+  const given = new URL(req.url, 'http://console').searchParams.get('builtFrom');
+  const builtFrom = given && COMMIT_RE.test(given) ? given : null;
+  const kind = isAsk(session) ? 'ask' : isQa(session) ? 'qa' : isReview(session) ? 'review' : session.owner ? 'private' : 'shared';
+  const args = {
+    session: { id: session.id, owner: session.owner ?? null, kind, startedAt: session.startedAt ?? null, builtFrom },
+    project: project.name, repo: project.repo,
+  };
+  let timer;
+  let builds;
+  try {
+    builds = await Promise.race([
+      Promise.resolve().then(() => imageBuilds(args)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { timedOut: true })), timeoutMs); }),
+    ]);
+  } catch (err) {
+    if (err?.timedOut) {
+      console.warn('sessionApi: image builds not read, the program did not answer in time', { sessionId: session.id, project: project.name, seconds: timeoutMs / 1000 });
+      return reply(res, 504, { error: `the console's image builds did not answer in ${timeoutMs / 1000} s: try again` });
+    }
+    // The program's own words stay out of the log, as with its other hooks: only the error's class.
+    console.warn('sessionApi: image builds not read, the program failed', { sessionId: session.id, project: project.name, error: err?.constructor?.name ?? typeof err });
+    return reply(res, 502, { error: 'the console could not read its image builds: try again' });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (builds !== null && (typeof builds !== 'object' || Array.isArray(builds))) return refusedAnswer(res, session, project, 'not an object or null');
+  // An answer that names a repo names this session's: never another's builds.
+  if (builds && typeof builds.repo === 'string' && builds.repo.toLowerCase() !== project.repo.toLowerCase()) return refusedAnswer(res, session, project, 'another repo');
+  let body;
+  try {
+    body = JSON.stringify({ project: project.name, repo: project.repo, builds });
+  } catch {
+    return refusedAnswer(res, session, project, 'not JSON');
+  }
+  if (Buffer.byteLength(body) > MAX_IMAGE_BUILDS_BYTES) return refusedAnswer(res, session, project, 'too large');
+  res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(body);
+}
+
+function refusedAnswer(res, session, project, why) {
+  console.warn('sessionApi: image builds refused, the program answered something else', { sessionId: session.id, project: project.name, why });
+  return reply(res, 502, { error: 'the console could not read its image builds: try again' });
+}
+
 async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
   // A review session has no databases; it asks /settings only for the plan it runs on.
   if (isReview(session)) {

@@ -432,6 +432,12 @@ URL on top of each env file's Repo settings values
   session, the new one did not start` gives why; the old one is stopped with its work pushed, and Resume reopens it. A
   new session with no `handoff.md` in `/tmp/uploads` was handed off with the conversation left behind, or its
   attachments were not fetched (`WARNING: attachments not fetched` in its log).
+- **`woodshed-session image` fails, or says the console builds no session images.** It asks the session API's `GET
+  /image-builds` with the session's `SESSION_TOKEN` (console/README.md, "A repo's session image builds"). `builds no
+  session images` is a console given no `imageBuilds` hook (every self-hosted one); `a console from before GET
+  /image-builds` a console older than the route. A 502 or 504 is the program's hook: the console logs `sessionApi: image
+  builds not read` (`the program failed` with the error's class, or `did not answer in time`) or `image builds refused,
+  the program answered something else` with `why`.
 - **`woodshed-session` in a session refuses, or the session it started is missing.** It says why (console/README.md,
   "Sessions that start sessions"): `only a My Woodshed session can` is no `/tmp/woodshed-start-token` (a shared session,
   a question, review or QA run, a tainted one, or an image from before it; the session's log says `Session starts on`
@@ -1333,6 +1339,10 @@ offers Resume on the latest image (`keptMachine`, providers/README.md). With
 Needs setup card on New session and the Repos card; with `WOODSHED_PROJECTS` naming the three, the default can be the
 blocked one. The dev console has no sign-in, so everyone is an admin: to see the card as anyone else, answer `/api/me`
 with `admin: false` from the Playwright browser (`page.route`).
+`DEV_CONSOLE_IMAGE_BUILDS=1` (with `DEV_CONSOLE_HOST_REPOS=1` and `DEV_CONSOLE_SESSION_API_PORT=<port>`) gives it a made-up
+`imageBuilds` hook (`scripts/devHostConsole.mjs`), for the session API's `GET /image-builds` and `woodshed-session image`
+with a made-up session's token: a rebuild queued at the first ask, building 20 s later and pushed 90 s after it (`fail`
+ends it failed).
 `DEV_CONSOLE_REPO_SETTINGS=1` gives it a local secret store and two made-up repos, `example-org/example-repo` and
 `example-org/example-tools`, whose project files its stand-in `gh` answers (three env files on the first, one on the second), so My settings' Repo settings card saves:
 env file values, instructions and Your files, each per repo. The first's file names a Deploy workflow link, which the

@@ -1192,6 +1192,29 @@ The console logs `sessionStarts: message` with `from`, `to`, the `chars` and `ou
 `unknown`, `answered a wait`), `sessionStarts: wait answered at once, the other session waits on this one`, `sessionStarts: session stopped`, `sessionStarts: resume` with the `status`, `sessionStarts: session renamed`, and `sessionStarts: transcript
 not read` when the other's statusd did not answer.
 
+### A repo's session image builds
+
+A session runs the copy of Woodshed and the repo's installs its image was built with, and reads its branch's project
+file with that copy: a branch that uses a field newer than the image (`has githubWorkflows, which is not a field`) fails
+at start until the image is rebuilt. Where a program that embeds the console builds the session images (a hosted console,
+whose builds have Woodshed's commit, the core pin, among their inputs), a session can ask about its own repo's builds
+instead of starting sessions that fail the same way: `woodshed-session image` (`session/startSessions.mjs`, session/README.md).
+
+- **The route**: `GET /image-builds` on the session API, with the session's own `SESSION_TOKEN` as a bearer, like every
+  other session route: any active session, private or shared, a question, a review or a QA run. It answers `200
+  {project, repo, builds}`, `builds` being the program's answer, `null` when it has no builds of that repo. The console
+  asks the program about the session's own project (`projectFor`) and no other: nothing in the request names a repo,
+  and an answer whose `repo` is another is refused. `?builtFrom=<commit>`, the commit the session's image says its
+  checkout was built from (`/work/build-sha`), is handed on (7 to 40 hex, else none).
+- **The hook**: `imageBuilds({session, project, repo})`, passed to `createInstallation` (below, "Embedding the
+  console"). Without it the route answers 404 `this console builds no session images`, as on every console that builds
+  none (a self-hosted one, whose image is built by its deploy workflow or `install.sh`).
+- **Refusals**: 401 for a token of no active session, 502 when the hook throws or answers anything but an object or
+  `null` (an array, another repo's builds, over 64 KB), 504 when it has not answered in 10 s
+  (`IMAGE_BUILDS_TIMEOUT_MS`). The console logs `sessionApi: image builds not read, the program failed` with the
+  error's class (never its message), `the program did not answer in time`, or `image builds refused, the program
+  answered something else` with `why`. A read that answers logs nothing: `image --wait` asks every 20 s.
+
 ### MCP servers
 
 Admins give sessions' claude MCP servers on Console settings' **MCP servers** card, or through its API
@@ -2665,6 +2688,23 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   settings and Console settings and at each start (an answer is kept 10 seconds), and shows and refuses with it as
   with its own (above, "Databases"); a link that is neither https nor a path, or a step with no text, is dropped. A
   hook that throws blocks nothing: core logs `console: project readiness not read` and runs its own check.
+- `imageBuilds({session, project, repo})`: the session image builds of a session's own project, for the session API's
+  `GET /image-builds` and `woodshed-session image` (above, "A repo's session image builds"). Async; asked only for the
+  calling session's project, with `session: {id, owner, kind, startedAt, builtFrom}` (`kind` is `private`, `shared`,
+  `ask`, `qa` or `review`; `owner` null for a shared one; `builtFrom` the commit the session's image says its checkout
+  was built from, or null), never the session's token. It answers `null` when it has no builds of `repo`, or an object
+  of its own, at most 64 KB, which the session gets as it is. The command prints these fields of it, all optional:
+  - `current`: the build the calling session runs, `{id, corePin, repoCommit, pushedAt}`, null when the program cannot
+    place it (an image from before its records, or one it did not build).
+  - `serving`: the build new sessions get now, in the same shape.
+  - `latest`: the newest build of the repo, `{id, state, corePin, repoCommit, queuedAt?, startedAt?, pushedAt?,
+    failure?}`, `state` one of `queued`, `building`, `pushed`, `failed`, and `failure` one short line of why it
+    failed.
+  - `newerWanted`: true when a newer image is wanted than `serving` (its inputs changed, such as the core pin, and no
+    build of them has been pushed yet), whether or not it is queued.
+  - `repo`, when given, must be `repo`, else the answer is refused.
+  `image --wait` ends when `latest.state` is `pushed` and `newerWanted` is not true, or `latest.state` is `failed`. A
+  hook that throws or does not answer in 10 s answers 502 or 504 and logs the error's class, never its message.
 - `hostApp: {login(), reviewer?}`: the App whose GitHub access the program lends (`githubBroker`), which the console
   cannot ask GitHub about itself. `login()` answers its `<slug>[bot]` (or null while unknown), asked each time, so the
   console trusts its comments, the QA label it adds (`qa.autoLabel`) and a review session's PR comment as that App's.

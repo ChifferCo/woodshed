@@ -165,6 +165,18 @@ API's `POST /state-changed` when the state there changed (`stateAnnounce.mjs`; c
 up"). The call carries the session's token and nothing else, and one that fails is not tried again: the console still
 reads the session at its own looks.
 
+Any session can ask what the console knows of its repo's session image builds: `woodshed-session image`
+(`startSessions.mjs`) calls the session API's `GET /image-builds` with the session's own `SESSION_TOKEN`, not the start
+token, so a shared session, a question or a review can too, and prints the image this session runs, the image new
+sessions get, the newest build with its state (`queued`, `building`, `pushed`, `failed` and why) and whether a newer
+image is wanted. It sends the commit the image's checkout was built from, `/work/build-sha` (written by the Dockerfile;
+none in an image built with no repo), as `builtFrom`, so the console's program can tell which build the session runs;
+the image records nothing else of its build. `--wait` asks every 20 s until the newest build is pushed and no newer one is
+wanted (exit 0), or it failed or `--timeout` minutes (default 30, at most 120) passed (exit 1): a session that failed on
+an image older than its branch's project file waits for the rebuild there, rather than start sessions that fail the same
+way. `--json` prints the console's answer. Only a console whose program builds the session images answers it
+(console/README.md, "A repo's session image builds"); any other says `this console builds no session images`.
+
 `entrypoint.sh seed` migrates and seeds the next database template, as its own
 user. Only the db-admin task runs it (`session/dbAdmin.mjs`), after emptying it. It writes the env files as a shared
 session does, from the repo settings db-admin read for the databases' env files (`WOODSHED_SEED_REPO_SETTINGS`).

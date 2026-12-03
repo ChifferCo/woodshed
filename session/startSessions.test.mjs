@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { describe, parseArgs, run } from './startSessions.mjs';
+import { buildsSettled, describe, imageLines, parseArgs, run } from './startSessions.mjs';
 
 const TOKEN = `wst_${'a'.repeat(64)}`;
 
@@ -246,4 +246,87 @@ test('a question ends the turn: --question with --wait is refused, and nothing i
   assert.equal(await run({ ...args, argv: ['reply', '--question', '--wait', 'Developers', 'or', 'customers?'] }), 1);
   assert.match(out.stderr, /--question asks and ends the turn/);
   assert.equal(out.calls.filter((c) => c.method === 'POST').length, 0);
+});
+
+const IMAGE_ENV = { WOODSHED_CONSOLE_URL: 'http://10.8.0.1:7691/', SESSION_TOKEN: 'session-token' };
+const builds = (latest, more = {}) => ({
+  project: 'app', repo: 'acme/app',
+  builds: {
+    current: { id: 'b-41', corePin: '0cc7d85a1b2c3d4e5f60718293a4b5c6d7e8f901', repoCommit: 'c0ffee1', pushedAt: '2026-12-03T09:00:00Z' },
+    serving: { id: 'b-41', corePin: '0cc7d85', repoCommit: 'c0ffee1', pushedAt: '2026-12-03T09:00:00Z' },
+    latest, newerWanted: false, ...more,
+  },
+});
+
+test('image asks GET /image-builds on the session\'s own token, with the commit its image was built from, and needs no start token', async () => {
+  const { out, args } = io({ env: IMAGE_ENV, files: { '/work/build-sha': 'c0ffee1aa\n' }, answers: [[200, builds({ id: 'b-42', state: 'building', corePin: 'b77e314a', repoCommit: 'c0ffee1', startedAt: '2026-12-03T10:12:00Z' }, { newerWanted: true })]] });
+  assert.equal(await run({ ...args, argv: ['image'] }), 0);
+  assert.deepEqual(out.calls, [{ url: 'http://10.8.0.1:7691/image-builds?builtFrom=c0ffee1aa', method: undefined, auth: 'Bearer session-token', body: null }]);
+  assert.equal(out.stdout, [
+    'Session image builds of acme/app',
+    '  This session runs: build b-41 (core 0cc7d85a1b2c, repo c0ffee1, pushed 2026-12-03 09:00 UTC)',
+    '  New sessions get: build b-41 (core 0cc7d85, repo c0ffee1, pushed 2026-12-03 09:00 UTC)',
+    '  Newest build:      b-42, building (core b77e314a, repo c0ffee1, started 2026-12-03 10:12 UTC)',
+    '  A newer image is wanted than the one new sessions get: sessions started now get the old one. Wait with woodshed-session image --wait.',
+    '',
+  ].join('\n'));
+});
+
+test('image --json prints the console\'s answer; no builds, a failed one and an image the console cannot place read plainly', async () => {
+  const answer = builds({ id: 'b-42', state: 'failed', failure: 'npm ci: ERESOLVE\nmore lines' }, { current: null });
+  const json = io({ env: IMAGE_ENV, answers: [[200, answer]] });
+  assert.equal(await run({ ...json.args, argv: ['image', '--json'] }), 0);
+  assert.deepEqual(JSON.parse(json.out.stdout), answer);
+  assert.equal(json.out.calls[0].url, 'http://10.8.0.1:7691/image-builds', 'no build-sha file: no commit sent');
+  const lines = imageLines(answer).join('\n');
+  assert.match(lines, /This session runs: an image the console cannot place/);
+  assert.match(lines, /Newest build: {6}b-42, failed\n {4}failed: npm ci: ERESOLVE$/);
+  assert.deepEqual(imageLines({ repo: 'acme/web', builds: null }), ['No session image builds for acme/web: the console has none on record.']);
+});
+
+test('image says why when the console builds no images, predates the route, or the session has no session API', async () => {
+  const none = io({ env: IMAGE_ENV, answers: [[404, { error: 'this console builds no session images: nothing to say about their builds' }]] });
+  assert.equal(await run({ ...none.args, argv: ['image'] }), 1);
+  assert.match(none.out.stderr, /builds no session images/);
+  const old = io({ env: IMAGE_ENV, answers: [[404, { error: 'not found' }]] });
+  assert.equal(await run({ ...old.args, argv: ['image'] }), 1);
+  assert.match(old.out.stderr, /a console from before GET \/image-builds/);
+  const bare = io({ env: { WOODSHED_CONSOLE_URL: 'http://10.8.0.1:7691' } });
+  assert.equal(await run({ ...bare.args, argv: ['image'] }), 1);
+  assert.match(bare.out.stderr, /SESSION_TOKEN/);
+  assert.equal(bare.out.calls.length, 0);
+  const words = io({ env: IMAGE_ENV });
+  assert.equal(await run({ ...words.args, argv: ['image', '--timeout', '5'] }), 1);
+  assert.match(words.out.stderr, /--timeout is for --wait/);
+});
+
+test('image --wait asks until the newest build is pushed with no newer one wanted, saying each change once', async () => {
+  let clock = Date.parse('2026-12-03T10:00:00Z');
+  const queued = builds({ id: 'b-42', state: 'queued' }, { newerWanted: true });
+  const building = builds({ id: 'b-42', state: 'building' }, { newerWanted: true });
+  const pushed = builds({ id: 'b-42', state: 'pushed', pushedAt: '2026-12-03T10:20:00Z' });
+  const { out, args } = io({ env: IMAGE_ENV, answers: [[200, queued], [200, building], [200, building], [200, pushed]] });
+  const slept = [];
+  const code = await run({ ...args, argv: ['image', '--wait'], now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; } });
+  assert.equal(code, 0);
+  assert.equal(out.calls.length, 4);
+  assert.deepEqual(slept, [20_000, 20_000, 20_000]);
+  assert.match(out.stdout, /^10:00 UTC {2}newest build b-42: queued, a newer image is wanted\n10:00 UTC {2}newest build b-42: building, a newer image is wanted\n10:01 UTC {2}newest build b-42: pushed\nSession image builds/);
+  assert.match(out.stdout, /New sessions get the newest image\.\n$/);
+});
+
+test('image --wait ends at a failed build with 1, and gives up after --timeout', async () => {
+  let clock = 0;
+  const failed = io({ env: IMAGE_ENV, answers: [[200, builds({ id: 'b-42', state: 'building' })], [200, builds({ id: 'b-42', state: 'failed', failure: 'docker: no space left' })]] });
+  assert.equal(await run({ ...failed.args, argv: ['image', '--wait', '--json'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 1);
+  assert.equal(JSON.parse(failed.out.stdout).waited, 'failed');
+  clock = 0;
+  const building = builds({ id: 'b-42', state: 'building' });
+  const slow = io({ env: IMAGE_ENV, answers: Array.from({ length: 10 }, () => [200, building]) });
+  assert.equal(await run({ ...slow.args, argv: ['image', '--wait', '--timeout', '1'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 1);
+  assert.equal(slow.out.calls.length, 4, 'asked at 0, 20, 40 and 60 s');
+  assert.match(slow.out.stdout, /Still not done after 1 min/);
+  const none = io({ env: IMAGE_ENV, answers: [[200, { project: 'x', repo: 'acme/x', builds: null }]] });
+  assert.equal(await run({ ...none.args, argv: ['image', '--wait'] }), 0, 'no builds: nothing to wait for');
+  assert.equal(buildsSettled({ latest: { state: 'pushed' }, newerWanted: true }), null, 'pushed, but a newer one is wanted and not queued yet');
 });
