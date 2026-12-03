@@ -99,7 +99,7 @@ test('statusd takes a notice as done only once the whole setup was, never from t
 });
 
 test('taint.mjs production-servers names the production servers alone, for the rules', () => {
-  const run = (list) => execFileSync('node', [path.join(import.meta.dirname, 'taint.mjs'), 'production-servers'], { encoding: 'utf8', env: isolatedEnv({ WOODSHED_MCP_SERVERS: JSON.stringify(list) }) }).trim();
+  const run = (list) => execFileSync(process.execPath, [path.join(import.meta.dirname, 'taint.mjs'), 'production-servers'], { encoding: 'utf8', env: isolatedEnv({ WOODSHED_MCP_SERVERS: JSON.stringify(list) }) }).trim();
   assert.equal(run([{ name: 'a-prod', production: true }, { name: 'docs', production: false }]), '`a-prod`');
   assert.equal(run([{ name: 'a', production: true }, { name: 'b', production: true }, { name: 'c', production: true }]), '`a`, `b` and `c`');
   assert.equal(run([{ name: 'docs', production: false }]), '');
