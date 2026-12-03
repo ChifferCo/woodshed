@@ -629,22 +629,6 @@ test('a Grok Build or OpenCode session runs none of the branch\'s installs by it
   }
 });
 
-test('a review whose Antigravity CLI runs on its author\'s login runs none of the branch\'s installs, and one on the team key runs them', (t) => {
-  const own = depsRepo(t);
-  fs.writeFileSync(path.join(own.repoDir, 'api/deps.lock'), 'v2');
-  const skipped = refreshDeps(own, { SESSION_MODE: 'review', REVIEW_ANTIGRAVITY_AUTH: 'own' });
-  assert.equal(skipped.runs, 0, 'the branch\'s command never ran');
-  assert.match(skipped.status, /^skipped: /);
-  assert.match(skipped.stdout, /Dependencies not refreshed/);
-  const key = depsRepo(t);
-  fs.writeFileSync(path.join(key.repoDir, 'api/deps.lock'), 'v2');
-  const ran = refreshDeps(key, { SESSION_MODE: 'review', REVIEW_ANTIGRAVITY_AUTH: 'key' });
-  assert.deepEqual([ran.status, ran.runs], ['ready\n', 1], 'a review on the team key runs the install as before');
-  const other = depsRepo(t);
-  fs.writeFileSync(path.join(other.repoDir, 'api/deps.lock'), 'v2');
-  assert.equal(refreshDeps(other, { REVIEW_ANTIGRAVITY_AUTH: 'own' }).runs, 1, 'outside a review the variable means nothing');
-});
-
 test('a reinstall reads the install secrets already in the session\'s environment, and not the manifest on its stdin', (t) => {
   const repo = depsRepo(t, { command: 'cat > /dev/null; printf %s "$REGISTRY_TOKEN" > token; echo run >> ran' });
   fs.writeFileSync(path.join(repo.repoDir, 'api/deps.lock'), 'v2');

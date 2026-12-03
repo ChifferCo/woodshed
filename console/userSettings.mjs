@@ -603,7 +603,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /** @returns {boolean}  the switch is on and a sign-in is saved */
   function usesOwnAgentForReviews(login, id) {
     const record = recordFor(login);
-    // An agent with a team key too (Antigravity CLI) puts its login into the review session, so it is on only when they said so.
+    // An agent with a team key too (Antigravity CLI) would swap the team's key for their plan's limits, so it is on only when they said so.
     const on = agents.OWN_LOGIN_REVIEWERS.includes(id) ? record?.ownAgentForReviews?.[id] === true : record?.ownAgentForReviews?.[id] !== false;
     return Boolean(agents.OWN_SIGN_IN_AGENTS.includes(id) && on && record?.agentAuthAt?.[id]);
   }

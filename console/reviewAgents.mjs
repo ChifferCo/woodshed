@@ -7,9 +7,9 @@
 //   Grok Build    the author's own Grok sign-in (an xAI key, or a login that has not expired) while they use it for
 //                 reviews. There is no team key for it
 //   Antigravity   the team's gemini-api-key, through the console's /gemini, or the author's own Google login (their
-//                 Antigravity plan) when they turned it on for reviews. agy cannot be given a login by the console's
-//                 proxy, so that login is handed to the review session itself (sessionApi.mjs): the one exception to
-//                 "no sign-in enters the review session", off until the author says so
+//                 Antigravity plan: its daily, weekly and monthly limits, no API meter) when they turned it on for
+//                 reviews. The console adds the login to agy's calls (antigravityLoginProxy.mjs) through a relay in the
+//                 review session, which holds a stand-in, so no sign-in enters the review session. Off until the author says so
 //   OpenCode      the author's own OpenCode sign-ins while they use them for reviews, and only an API key of a provider
 //                 the proxy forwards (shared/agents.cjs, OPENCODE_REVIEW_PROVIDERS). There is no team key for it either
 //
@@ -150,8 +150,8 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     }
   }
 
-  // The author's own Google login for Antigravity CLI, when they turned it on for reviews. It is not added by a proxy:
-  // the review session is handed it (sessionApi.mjs), so only the login's name is recorded here.
+  // The author's own Google login for Antigravity CLI, when they turned it on for reviews. The console's proxy adds it to agy's
+  // calls (antigravityLoginProxy.mjs), so only the login's name is recorded here.
   function ownLogin(login) {
     const id = 'antigravity';
     if (!login || !agentsRegistry.OWN_LOGIN_REVIEWERS.includes(id) || !userSettings?.usesOwnAgentForReviews?.(login, id)) return null;

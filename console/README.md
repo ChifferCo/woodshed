@@ -1618,28 +1618,25 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   refresh keeps every other field of `auth.json`, and nothing of it, no token, is logged.
 - **Antigravity CLI** reviews on the team's `gemini-api-key`, through the console's `/gemini` (`geminiProxy.mjs`,
   which lets a review whose `review.agents` names it use the key, as it does an Antigravity session), or on the author's
-  own Google login when they turned on **Also use it for reviews of my pull requests** under their Antigravity sign-in
-  on My settings (off until they do: a login saved for sessions never reaches a review by itself, and removing it turns
-  the switch off). It is offered while the console has the key or the author has that switch on, and is in the default
-  then; their own login wins over the team key. agy cannot be given a login by a proxy, so this is the one personal
-  credential a review session holds. `review.sh` asks `/settings` for it (header `X-Woodshed-Review-Login`) just before
-  agy runs, and the console answers once per run (`sessionApi: Antigravity login handed to a review`; only when
-  `review.ownSignIns.antigravity` was recorded at the start and the switch is still on), so another reviewer asking with the
-  session's token gets none. On the login agy runs alone, after every other reviewer ended (`REVIEW_ANTIGRAVITY_AUTH=own`) and every process they started
-  was killed (all the user's processes that did not exist when the review began), and it reads no text a third party wrote (no discussion, inline comments or
-  linked issues, only the title, description, diff and base rules), from a home of its own whose login file is deleted when
-  it ends. `scrubLogin.mjs` removes the login's token values, and any token of Google's shape, from anything the review
-  wrote, and if it cannot, nothing agy wrote is used. Overlapping asks for the login are claimed atomically, so only one
-  gets it. agy does not run in the checkout at all: it runs in a copy of the commit as it was before the other reviewers started (a tar file of the recorded `HEAD` made at registration, its hash kept in the shell and checked before it is extracted, since git's objects are the user's to write; replace refs off), in a folder of its own for its files that is made empty, whatever the commit tracks under that name, outside the checkout, with no `.git`, no ignored or untracked file and nothing an edit that keeps a file's size and time could hide; what it writes there is copied back for the report. The integrity check also covers the checkout agy runs in (git's config and hooks, `HEAD`, `git status` with `.review` left out, so a planted `core.fsmonitor`, `GEMINI.md` or edited file fails it closed) and the inputs agy's folder is built from (`instructions.md`, `base-rules`, `risk-areas.md`, `context.md`), and runs before the checkout is read. The credentialed steps run with `PATH` pinned to root's folders (the user's own bins, which another reviewer could plant a `jq` in, are left out) and `curl -q`, the check hashes the whole `session/` and `shared/` trees, and the console takes any token of the login out of the run log it keeps (`sessionApi.redactLogin`). A review on the login runs none of the branch's installs at start (they would run before the secret is registered), a registration that loses gets a 409, the files that run with the login (`bin/agy`, `antigravitySettings.mjs`, `scrubLogin.mjs`, which the same user could rewrite) are hashed before any reviewer starts and checked again before the login is asked for, and the discussion and the other reviewers' folders and logs are moved out of the checkout while agy runs. agy runs in a home made fresh once the other reviewers ended, so a startup hook one of them left in the usual one is not run with the login present. The registered secret is kept as a hash on the session record (a console restart does not open registration again), and the report check also looks at every string the report decodes to, so a JSON-escaped token is caught. The session's token alone does not get the login: `review.sh` registers a secret of its own with
-  the console before any reviewer starts (held in a shell variable, never exported), and asks with it, so a prompt-injected
-  reviewer holding only the token gets nothing. The console also refuses a report, from whoever sends it, that carries the
-  author's token or a token of Google's shape (`sessionApi: a report refused, it carries its author's login`). **Not
-  closed:** a process of the same user could read that shell variable's memory where the kernel allows it, or read the login
-  file while agy runs. That is why it is opt-in. While the
-  review runs it is its author's alone in the console (`canSee`): its terminal and every other way in are closed to other
-  members. The pull request's own code still runs beside agy, which is why it is opt-in. `session/review.sh` runs `agy --print` in a home of its own, with the session's token as
-  `GEMINI_API_KEY` on the team key, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
-  whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
+  own Google login, which spends their Antigravity plan's daily, weekly and monthly limits and no API meter. The login
+  is used when they turned on **Also use it for reviews of my pull requests** under their Antigravity sign-in on My
+  settings (off until they do: a login saved for sessions never reaches a review by itself, and removing it turns the
+  switch off), and wins over the team key. It is offered while the console has the key or the author has that switch on.
+  The review session never holds the login, as it holds no Claude or Codex login: `review.sh` gives agy a stand-in login
+  that is worth nothing, and agy, which honours `HTTPS_PROXY`, goes through a relay on the session's own 127.0.0.1
+  (`session/agyRelay.mjs`) that trusts only a certificate made for the run. The relay sends each call for one of three
+  Google hosts to the console's `/antigravity/<host>/<path>` with the session's token, and the console
+  (`antigravityLoginProxy.mjs`) adds the author's access token, read at each call, so a switch turned off or a login
+  removed mid-review stops it at once (`antigravityLogin: refused, the author's login not usable`). Only the calls agy was
+  measured to make pass, each with its one method (the model's turns and the reads of the account's plan and models). The
+  access token lasts about an hour: the console renews it with the refresh token at Google's token endpoint, with agy's
+  OAuth client, whose id is public and whose secret is the console's `antigravity-oauth-client-secret` (Secrets page, set
+  once for the installation: it is the secret agy itself sends in the same call). Google's refresh token does not rotate,
+  so nothing is saved back. Only a personal Google account's login (`auth_method: consumer`) is used. `session/review.sh`
+  runs `agy --print` in a home of its own, and does not run it at all on a pull request that ships `.agents`, `.agent`,
+  `_agents` or `_agent`, whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
+  Not closed: agy's profile call returns the author's Google name and email into the review, and no body is checked (the
+  model calls are agy's own, built in the container).
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
   Its own config points that provider alone at the console's `/opencode/<provider>/v1` (its `baseURL`), with the

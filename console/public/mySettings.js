@@ -205,8 +205,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       }),
       h('span', { class: 'toggle-label', id: `${id}-reviews-label` }, 'Also use it for reviews of my pull requests'),
       loginReviewer ? h('p', { class: 'sub' }, on
-        ? `On: reviews of your pull requests run ${a.name} on your own Google login, in place of the team\u2019s key. Unlike your other sign-ins, this one is given to the review session, which checks out the pull request\u2019s code. ${a.name} then runs alone, the login is deleted when it ends, and the running review is visible to you alone. A pull request that ships its own agent hooks is not reviewed by ${a.name}.`
-        : `Off: ${a.name} reviews your pull requests on the team\u2019s key, when the console has one, and never holds your login.`)
+        ? `On: reviews of your pull requests run ${a.name} on your own Google login, in place of the team\u2019s key. The review session never holds the login: the console adds it to ${a.name}\u2019s calls, as it does for Claude Code, and the review spends your Antigravity plan\u2019s limits, not an API meter. A pull request that ships its own agent hooks is not reviewed by ${a.name}.`
+        : `Off: ${a.name} reviews your pull requests on the team\u2019s key, when the console has one, and your login stays unused.`)
       : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),

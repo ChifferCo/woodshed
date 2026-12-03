@@ -151,9 +151,9 @@
    */
   const OWN_SIGN_IN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && !AGENTS[id].teamCredential));
   /**
-   * The reviewers that have a team credential and may also review on their author's own login, which the console cannot add
-   * to the agent's calls, so the review session holds it (Antigravity CLI's Google login). A switch on My settings, off
-   * until the author turns it on: nothing saved for sessions ever reaches a review by itself.
+   * The reviewers that have a team credential and may also review on their author's own login, (Antigravity CLI's Google login, which the
+   * console's proxy adds to agy's calls: antigravityLoginProxy.mjs). A switch on My settings, off until the author turns it on:
+   * a login saved for sessions is never used by a review by itself, and an author's plan spends its own limits.
    */
   const OWN_LOGIN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && AGENTS[id].teamCredential));
   /**

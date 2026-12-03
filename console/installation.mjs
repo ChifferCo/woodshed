@@ -40,6 +40,7 @@ import { createMcpServers, mcpSettings } from './mcpServers.mjs';
 import { createOpenAiProxy } from './openaiProxy.mjs';
 import { createGeminiProxy } from './geminiProxy.mjs';
 import { createReviewAgentProxy } from './reviewAgentProxy.mjs';
+import { createAntigravityLoginProxy } from './antigravityLoginProxy.mjs';
 import { createCodexModels } from './codexModels.mjs';
 import { createGrokModels } from './grokModels.mjs';
 import { createAntigravityModels } from './antigravityModels.mjs';
@@ -432,6 +433,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // A Grok login is refreshed by the console only while none of its owner's Grok sessions runs (grokLogin.mjs).
   const grokLogin = createGrokLogin({ userSettings, sessions: () => fleet.sessions() });
   const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
+  // A review's Antigravity CLI on its author's own Google login, added to its calls here and never in the session.
+  const antigravityLogin = createAntigravityLoginProxy({ userSettings, secrets });
   const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
   const grokModels = createGrokModels({ userSettings, grokLogin });
   const anthropic = createAnthropicProxy({
@@ -669,7 +672,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     canWrite: (login) => startsWriteAccess.allowed(login),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
-    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, attachments, askTokens: tokens?.asks ?? null, asks,
+    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,
     githubAccess: (name) => readerOf(name).githubAccess(),
     githubWorkflows: (name) => readerOf(name).githubWorkflows(),
     mcpRelay, egress: access.egress, sessionStarts,

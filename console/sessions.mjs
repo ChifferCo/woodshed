@@ -175,11 +175,6 @@ export function routeQa({ sessions, number }) {
  */
 export function canSee(session, login) {
   if (session.owner) return session.owner === login;
-  // A review running on its author's own Google login (reviewAgents.mjs) holds that login in its container, so while it
-  // runs its terminal and every other way into it is the author's alone: another member could read the login there.
-  // With no sign-in to tell people apart (no login), nobody is kept out.
-  const heldLogin = isReview(session) && ACTIVE_STATUSES.has(session.status) ? session.review?.ownSignIns?.antigravity?.login : null;
-  if (heldLogin && login) return sameLogin(heldLogin, login);
   // A question made before `openTo` was kept has none at all (not null): its asker is the one its plan recorded.
   if (isAsk(session)) return !login || sameLogin(session.openTo === undefined ? session.askerLogin : session.openTo, login);
   return true;
@@ -453,7 +448,7 @@ export function runsCodex(session) {
  * in it (fleet.allowAgent): the team's Gemini key (geminiProxy.mjs) is for it as for an Antigravity session. Never once the
  * session has seen production data, for an agent started beside another. */
 export function runsAntigravity(session) {
-  // A review whose Antigravity reviews beside the others (reviewAgents.mjs): on the team key, or on its author's own login, which holds no key of the console's.
+  // A review whose Antigravity reviews beside the others (reviewAgents.mjs): on the team key alone, never a login.
   if (isReview(session)) return Boolean(session.review.agents?.includes('antigravity'));
   return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('antigravity'));
 }

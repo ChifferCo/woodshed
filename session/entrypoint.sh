@@ -352,9 +352,6 @@ refreshDeps() {
     # install could read from any session's environment anyway.
     antigravity) [ "${WOODSHED_AGY_AUTH:-}" != own ] || product='Antigravity CLI' ;;
   esac
-  # A review whose Antigravity CLI runs on its author's own login: the branch's installs would run as the review starts, before
-  # review.sh registers its secret and takes its snapshot, and could ask the console for the login first.
-  if [ "${SESSION_MODE:-}" = review ] && [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then product='Antigravity CLI (on its author'"'"'s login)'; fi
   local -a left=()
   # Each install's dir is relative to the checkout, and its record is keyed on it (deps.sh). This is its own shell.
   cd "$REPO_DIR" || { echo "failed: the checkout $REPO_DIR is not there" > "$DEPS_STATUS"; return; }
