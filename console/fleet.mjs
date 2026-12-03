@@ -1936,6 +1936,11 @@ export function createFleet({
     }
     const reason = MERGE_STOP_REASONS[why] ?? 'posted to Slack';
     if (session.status === 'queued' || session.status === 'starting' || session.status === 'running') await stop(session, reason);
+    // Idle-paused while it waited: its work is done now, so it reads as finished, not paused. A person's stop is theirs.
+    else if (session.status === 'stopped' && !session.stoppedBy && /^idle for /.test(session.stopReason ?? '')) {
+      update(session, { stopReason: reason });
+      console.log('fleet: paused session finished, its pull request stopped waiting', { id: session.id, number: item.number, why });
+    }
   }
 
   // The announcer gave up on a pull request: its assignee hears it, besides the GitHub comment the announcer leaves.

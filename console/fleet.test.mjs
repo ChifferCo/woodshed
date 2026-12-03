@@ -1845,6 +1845,40 @@ test('a posted pull request that cannot merge yet keeps its session running, tol
   assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge']);
 });
 
+// A thread a person opens once the pull request is in Slack, then pauses or stops the session.
+async function postedWithThread() {
+  const ctx = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  const { fleet, github, slack, statuses, session, advance } = ctx;
+  github.reviews = async () => approvedReview();
+  github.checkRuns = async () => e2eRuns();
+  github.threads = [{ id: 'T1', isResolved: false }];
+  github.reviewThreads = async () => (slack.posts.length ? github.threads : []);
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  advance(APPROVAL_GRACE_MS);
+  await fleet.tick();
+  assert.deepEqual([slack.posts.length, session.status], [1, 'running']);
+  return ctx;
+}
+
+test('a session paused while its posted pull request waited reads finished once that pull request can merge', async () => {
+  const { fleet, github, session } = await postedWithThread();
+  await fleet.stop(session, 'idle for 1 h');
+  github.threads = [];
+  fleet.pullsChanged([7]);
+  await fleet.tick();
+  assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge']);
+});
+
+test('a session a person stopped while its posted pull request waited keeps their stop', async () => {
+  const { fleet, github, session } = await postedWithThread();
+  await fleet.stop(session, 'stopped by @joel', { by: 'joel' });
+  github.threads = [];
+  fleet.pullsChanged([7]);
+  await fleet.tick();
+  assert.deepEqual([session.stopReason, session.stoppedBy], ['stopped by @joel', 'joel']);
+});
+
 test('review feedback is typed into a running session, and resumes a stopped one', async () => {
   const { fleet, github, statuses, session, calls, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
   github.reviews = async () => [{

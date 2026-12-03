@@ -2803,7 +2803,9 @@ or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers
   read across every page, and a pull request with more than a thousand of either fails its check rather than being
   decided on part of them.
 - **On the rail.** A session stopped by the end of this wait is Finished; one paused while its pull request still waits
-  shows as paused, and a new thing to act on resumes it.
+  shows as paused, and a new thing to act on resumes it. A session paused for idle when the wait ends takes the wait's
+  stop reason then, and reads Finished (`fleet: paused session finished, its pull request stopped waiting`); one a person
+  stopped keeps their stop.
 - **Auto-merge.** A pull request whose auto-merge waits on checks still running is decided again as before; once that
   is decided (merged, held, or its wait ran out), it waits as above, and a merged one ends it.
 
