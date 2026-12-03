@@ -2182,6 +2182,8 @@ test('a shared session with no Claude to run on fails at its start: the card say
     [ownTokens({ on: [], tokens: {} }), /@joel has no Claude token saved, and this console has no Anthropic key/, /@joel can save their Claude token on My settings → Claude, or an admin can set anthropic-api-key on Settings → Secrets & webhooks\.$/],
     [ownTokens({ on: [] }), /@joel has their own Claude switched off for shared sessions/, /turn on "Also use it for shared sessions I start" on My settings → Claude, or an admin/],
     [ownTokens({ unreadable: ['joel'] }), /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
+    // Switched off, and the token not read for the reason: never told to save one they may have.
+    [ownTokens({ on: [], unreadable: ['joel'] }), /@joel's Claude token could not be read just now/, /Start it again in a minute/],
   ]) {
     const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: noTeamKey });
     await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
@@ -2192,8 +2194,9 @@ test('a shared session with no Claude to run on fails at its start: the card say
     assert.match(session.error, fix);
     // The issue may be public: whether @joel saved a token, or turned their switch off, stays on the console.
     const body = ctx.calls.comments.map((c) => c.body).join('\n');
-    assert.match(body, new RegExp(`did not start: it has no Claude to run on\\. The console says why and how to fix it: https://console\\.test/s/${session.id}`));
+    assert.ok(body.includes(`did not start: it has no Claude to run on. The console says why and how to fix it: https://console.test/s/${session.id}`), body);
     assert.doesNotMatch(body, /token|switched|My settings/);
+    assert.deepEqual([ctx.calls.statusMoves, ctx.calls.assignees], [[], []], 'nothing runs, so the issue is not marked in progress or assigned');
   }
 });
 
@@ -2833,7 +2836,9 @@ test('a QA label whose webhook was lost is started by the poll, and one the webh
 
 test('a QA run with no Claude to run on says so in its QA comment, and never posts it as running', async () => {
   const { fleet, calls } = qaSetup({ userSettings: ownTokens({ on: [], tokens: {} }), databases: madeDatabases(), teamKey: async () => null });
-  await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  const result = await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  assert.equal(result.outcome, 'ignored', 'not reported as started');
+  assert.match(result.reason, /^it has no Claude to run on\. The console says why and how to fix it: /);
   const [session] = fleet.sessions();
   assert.equal(session.status, 'failed');
   assert.deepEqual(calls.started, []);
@@ -3966,7 +3971,8 @@ test('a QA run with no Claude to run on releases the held approval without the s
     await t.fleet.tick();
     assert.deepEqual(t.calls.reviews.map((r) => r.event), ['APPROVE']);
     const qaLink = `https://console.test/s/${qa.id}`;
-    assert.ok(t.calls.reviews[0].body.endsWith(`QA did not finish: it had no Claude to run on. The console says why and how to fix it: ${qaLink}.`), t.calls.reviews[0].body);
+    // Refused at its start, so released at once as not started; one that waited in line is released by the tick instead.
+    assert.ok(t.calls.reviews[0].body.endsWith(`QA did not start: it has no Claude to run on. The console says why and how to fix it: ${qaLink}.`), t.calls.reviews[0].body);
     const published = [...t.calls.reviews.map((r) => r.body), ...t.calls.comments.map((c) => c.body)].join('\n');
     assert.doesNotMatch(published, /token|switched|My settings|anthropic-api-key/, 'nothing of the starter\'s settings on the pull request');
   }

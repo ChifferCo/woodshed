@@ -61,6 +61,7 @@ test('a question with no Anthropic key to run on is not started, and its thread 
   const session = fleet.find(result.sessionId);
   assert.equal(session.status, 'failed');
   assert.deepEqual(calls.started, []);
+  assert.deepEqual(calls.replies, [], 'no "Looking into it" for a question that is not looked into');
   await asks.tick();
   const notice = calls.replies.find((r) => /no answer/.test(r.markdown));
   assert.equal(notice.markdown, 'Sorry, no answer: questions from Slack run on this console\'s Anthropic key, and none is set. To fix it, an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). Then mention me again in this thread.');

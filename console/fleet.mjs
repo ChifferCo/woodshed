@@ -763,8 +763,13 @@ export function createFleet({
 
   // The starter's switch off, or no token saved: a token saved means they turned it off.
   async function offReason(login) {
-    const saved = await userSettings?.claudeToken(login).catch(() => null);
-    return saved ? 'switched-off' : 'no-token';
+    try {
+      return (await userSettings?.claudeToken(login)) ? 'switched-off' : 'no-token';
+    } catch (err) {
+      // Not read is not missing: telling them to save a token they may have would send them the wrong way.
+      console.warn('fleet: the starter\'s Claude token could not be read for the reason', { login, message: firstLine(err) });
+      return 'token-unread';
+    }
   }
 
   // Whether the console's Anthropic key is set. Not read (the secret store failing) counts as set: the start goes on,
@@ -2091,7 +2096,8 @@ export function createFleet({
     const session = await createSession({
       kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project, signedIn,
     });
-    if (session.kind === 'issue') {
+    // A start refused for want of Claude runs nothing: the board and the assignee stay as they were.
+    if (session.kind === 'issue' && !session.noClaude) {
       await safely('issue in progress', () => issueTrackingOf(project).markInProgress(number));
       if (session.assignee) await mirrorAssignee(session);
     }
@@ -2866,7 +2872,12 @@ export function createFleet({
       },
     });
     // A run refused at its start (no Claude to run on) already wrote its comment saying so.
-    if (session.status !== 'failed') await postQaComment(session, gh, runningComment({ heading: qa.heading, sessionUrl: await qaSessionUrl(session, project) }));
+    if (session.noClaude) {
+      console.log('fleet: QA not started, no Claude to run on', { id: session.id, number, login, why, reason: session.noClaude.why, ...projectField(project) });
+      // The reason may reach the pull request (a held approval released with it): the link, never the starter's settings.
+      return { outcome: 'ignored', reason: `it has no Claude to run on. ${noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery)}`, sessionId: session.id };
+    }
+    await postQaComment(session, gh, runningComment({ heading: qa.heading, sessionUrl: await qaSessionUrl(session, project) }));
     console.log('fleet: QA session started', { id: session.id, number, login, why, base: pull.base.ref, ...projectField(project) });
     return { outcome: 'started', sessionId: session.id };
   }

@@ -106,6 +106,8 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
       kind: 'ask', number: null, title: titleFrom(text), startedBy: `slack:${user}`, trigger: 'slack', prompt: context ? `${text}\n\n${context}` : text,
       slack: { channel, threadTs, user, name },
     });
+    // Refused at its start (no Claude to run on): the thread hears that, and how to fix it, from tick alone.
+    if (session.noClaude) return { outcome: 'started', sessionId: session.id };
     await slack.reply({ channel, threadTs, markdown: `Looking into it. [Watch it read the code](${sessionLink(publicUrl, session.id, linkQuery)}).` })
       .catch((err) => console.warn('asks: start reply not posted', { id: session.id, message: String(err?.message ?? err) }));
     return { outcome: 'started', sessionId: session.id };

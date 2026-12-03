@@ -1047,12 +1047,19 @@ Artifact tool does not work there, nor on the team key.
 A shared session, QA run or question from Slack that would run on the team key
 when none is set does not start: claude would only stop at its first call, in a
 terminal nobody may be watching. It fails at once (`fleet: session not started,
-no Claude to run on` with `why`: `no-token`, `switched-off`, `not-vouched` or
-`slack`), and says why and how to fix it, with links: the starter saves their
-Claude token on My settings, or turns the switch on, or an admin sets
-`anthropic-api-key` on Secrets & webhooks. It says so on the session's card, in
-the comment on its issue or pull request, and in a question's Slack thread. A
-team key the secret store would not read counts as set, and the start goes on.
+no Claude to run on` with `why`: `no-token`, `switched-off`, `token-unread`,
+`not-vouched` or `slack`). The session's card says why and how to fix it: the
+starter saves their Claude token on My settings, or turns the switch on, or
+starts it again once their token can be read, or an admin sets
+`anthropic-api-key` on Secrets & webhooks. Everywhere others read, the reason
+stays on the console, since it names the starter's own settings: the comment on
+its issue or pull request, a QA run's comment and a held approval QA released
+say only that it had no Claude to run on, with a link to the session's page. A
+question's Slack thread gets its reason and fixes, which name no one's settings
+(a question runs on the team key alone), and no "Looking into it" first. A refused start moves no issue to In progress and assigns no one on
+GitHub, and a refused QA run is logged as `fleet: QA not started, no Claude to
+run on`. A team key the secret store would not read counts as set, and the start
+goes on.
 Reviews are not refused: Claude Code is left out of a review when nothing can
 run it (reviewAgents.mjs), and the others review.
 
