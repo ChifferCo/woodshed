@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  Refusal, answerApproval, answerQuestions, matchApproval, matchQuestion, matchReview, planMoves, readApproval, readPrompt,
+  Refusal, answerApproval, answerQuestions, answerText, matchApproval, matchQuestion, matchReview, planMoves, readApproval, readPrompt,
   readQuestionPicker, readTabs, typeMessage, composerEmpty, composerText,
 } from './panePrompt.mjs';
 import { createPicker } from '../shared/__fixtures__/claudePicker.mjs';
@@ -180,6 +180,10 @@ function paneOf(spec, { after } = {}) {
           picker.press(k);
           after?.(k, picker);
         }
+      },
+      literal: async (text) => {
+        pressed.push(`text:${text}`);
+        picker.type(text);
       },
       sleep: async () => {},
       waitMs: 50,
@@ -552,4 +556,122 @@ test('a label claude wrapped at a word matches the one given whole, and another 
   // A label that is only the first line of the one on screen: what follows it is not its description.
   const firstLine = 'Blue-green deployment behind the load balancer with an automatic';
   assert.equal(matchQuestion(screen, { question, options: [firstLine, 'Rolling update'], descriptions }).why, 'other-options');
+});
+
+// Claude Code 2.1.335, captured: a typed answer, a multi-select question turned on and off, its Next, and the review.
+const CRUST = { question: 'Which crust?', options: ['Thin', 'Thick'], descriptions: ['Thin crust.', 'Thick crust.'] };
+const TOPPINGS = { question: 'Which toppings?', options: ['Cheese', 'Olives', 'Mushrooms'], descriptions: ['Add cheese.', 'Add olives.', 'Add mushrooms.'], multiSelect: true };
+const RED_BLUE = { question: 'Which colour do you prefer: red or blue?', options: ['Red', 'Blue'], descriptions: ['You prefer red.', 'You prefer blue.'] };
+
+test('the row an answer is typed into is read apart from the options, before and after the text goes in', () => {
+  const empty = readQuestionPicker(pane('pane-ask-type-highlighted.txt'));
+  assert.deepEqual(empty.options.map((o) => o.label), ['Red', 'Blue']);
+  assert.deepEqual(empty.own, { n: 3, typed: false, text: '', highlighted: true, chosen: false });
+  assert.equal(empty.highlighted, 2, 'the highlight on the own row is counted after the options');
+  assert.equal(empty.next, null);
+  assert.ok(matchQuestion(empty, RED_BLUE).ok);
+
+  const typed = readQuestionPicker(pane('pane-ask-typed.txt'));
+  assert.deepEqual(typed.options.map((o) => o.label), ['Red', 'Blue'], 'the text typed is no option');
+  assert.equal(typed.own.typed, true);
+  assert.equal(typed.own.text, 'Green, but a dark one, like forest');
+  assert.ok(matchQuestion(typed, { ...RED_BLUE, text: 'Green, but a dark one, like forest' }).ok, 'its own text, typed');
+  assert.equal(matchQuestion(typed, RED_BLUE).why, 'other-options', 'text typed in the TUI tab is not this answer\'s');
+  assert.equal(matchQuestion(typed, { ...RED_BLUE, text: 'Green' }).why, 'other-options');
+
+  const wrapped = readQuestionPicker(pane('pane-ask-typed-wrapped.txt'));
+  assert.equal(wrapped.own.text, 'Neither: a stuffed crust with mozzarella in the rim, baked a little longer than usual so the bottom is crisp and the edges brown nicely', 'with the line it wrapped onto');
+  assert.deepEqual(wrapped.tabs.questions.map((q) => q.answered), [true, false]);
+});
+
+test('a multi-select question: its checkboxes, its own row, and its Next row with no number', () => {
+  const first = readQuestionPicker(pane('pane-ask-multi-first.txt'));
+  assert.equal(first.multiSelect, true);
+  assert.equal(first.question, 'Which toppings?');
+  assert.deepEqual(first.options.map((o) => [o.label, o.chosen]), [['Cheese', false], ['Olives', false], ['Mushrooms', false]]);
+  assert.deepEqual(first.own, { n: 4, typed: false, text: '', highlighted: false, chosen: false });
+  assert.deepEqual(first.next, { label: 'Next', highlighted: false });
+  assert.equal(first.rows.length, 5);
+  assert.equal(first.highlighted, 0);
+  assert.ok(matchQuestion(first, TOPPINGS).ok);
+  assert.equal(matchQuestion(first, { ...TOPPINGS, multiSelect: false }).why, 'multi-select');
+  assert.equal(matchQuestion(readQuestionPicker(pane('pane-ask-typed-wrapped.txt')), { ...CRUST, multiSelect: true }).why, 'other-options');
+
+  const toggled = readQuestionPicker(pane('pane-ask-multi-toggled.txt'));
+  assert.deepEqual(toggled.options.map((o) => o.chosen), [true, false, true], 'a ticked box is a chosen option');
+  assert.equal(toggled.highlighted, 2);
+
+  const typed = readQuestionPicker(pane('pane-ask-multi-typed.txt'));
+  assert.deepEqual(typed.own, { n: 4, typed: true, text: 'pineapple', highlighted: true, chosen: true }, 'not the Next under it');
+  assert.ok(matchQuestion(typed, { ...TOPPINGS, picks: [0, 2], text: 'pineapple' }).ok);
+
+  const next = readQuestionPicker(pane('pane-ask-multi-next.txt'));
+  assert.deepEqual(next.next, { label: 'Next', highlighted: true });
+  assert.equal(next.highlighted, 4);
+  assert.deepEqual(planMoves(next, 0), ['Up', 'Up', 'Up', 'Up']);
+
+  const one = readQuestionPicker(pane('pane-ask-multi-one-submit.txt'));
+  assert.deepEqual(one.next, { label: 'Submit', highlighted: true }, 'the only question\'s Next says Submit');
+  assert.deepEqual(one.tabs, { questions: [{ name: 'Days', answered: true }], submit: true });
+});
+
+test('the review shows a multi-select\'s options and the text typed, after commas', () => {
+  const review = readQuestionPicker(pane('pane-ask-multi-review.txt'));
+  const wants = [
+    { ...TOPPINGS, picks: [2, 0], text: 'pineapple' },
+    { ...CRUST, text: 'Neither: a stuffed crust with mozzarella in the rim, baked a little longer than usual so the bottom is crisp and the edges brown nicely' },
+  ];
+  assert.equal(answerText(wants[0]), 'Cheese, Mushrooms, pineapple', 'in the options\' order, whatever order they were sent in');
+  assert.ok(matchReview(review, wants).ok);
+  assert.equal(matchReview(review, [{ ...wants[0], picks: [0] }, wants[1]]).why, 'other-answers');
+  assert.equal(matchReview(review, [wants[0], { ...CRUST, pick: 0 }]).why, 'other-answers');
+});
+
+// For the stand-in picker, which draws each option's description as `<label> is one of the options`.
+const STAND_IN_TOPPINGS = { ...TOPPINGS, descriptions: TOPPINGS.options };
+const STAND_IN_CRUST = { ...CRUST, descriptions: CRUST.options };
+const PIZZA = { questions: [{ ...STAND_IN_TOPPINGS, header: 'Toppings' }, { ...STAND_IN_CRUST, header: 'Crust' }] };
+
+test('an answer of the person\'s own: moved onto Type something, typed as text, checked on screen, then Enter', async () => {
+  const { io, picker, pressed } = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  await answerQuestions(io, [{ ...COLOUR, text: 'Teal, if there is one' }]);
+  assert.deepEqual(picker.state.done, { answers: ['Teal, if there is one'] });
+  assert.deepEqual(pressed, ['Down', 'Down', 'Down', 'text:Teal, if there is one', 'Enter']);
+
+  // A terminal that types no text as it is (Herdr) takes none: an Enter in it would answer early.
+  const herdr = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  delete herdr.io.literal;
+  await assert.rejects(answerQuestions(herdr.io, [{ ...COLOUR, text: 'Teal' }]), { why: 'no-typing' });
+  assert.deepEqual(herdr.pressed, []);
+
+  // Text that does not show where it went: nothing more is pressed.
+  const lost = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  lost.io.literal = async () => {};
+  await assert.rejects(answerQuestions(lost.io, [{ ...COLOUR, text: 'Teal' }]), { why: 'not-typed' });
+  assert.deepEqual(lost.pressed, ['Down', 'Down', 'Down'], 'no Enter after text it did not see');
+});
+
+test('a multi-select question: each option turned on, the text typed, Next, then the next question and the review', async () => {
+  const { io, picker, pressed } = paneOf(PIZZA);
+  const done = await answerQuestions(io, [{ ...STAND_IN_TOPPINGS, picks: [2, 0], text: 'pineapple' }, { ...STAND_IN_CRUST, pick: 1 }]);
+  assert.deepEqual(picker.state.done, { answers: ['Cheese, Mushrooms, pineapple', 'Thick'] });
+  assert.deepEqual(pressed, ['Enter', 'Down', 'Down', 'Enter', 'Down', 'text:pineapple', 'Down', 'Enter', 'Down', 'Enter', 'Enter']);
+  assert.equal(done.moves, 5);
+
+  // Options alone, and one already on that should be off.
+  const again = paneOf(PIZZA);
+  again.picker.press('Enter');
+  await answerQuestions(again.io, [{ ...STAND_IN_TOPPINGS, picks: [1] }, { ...STAND_IN_CRUST, text: 'Stuffed' }]);
+  assert.deepEqual(again.picker.state.done, { answers: ['Olives', 'Stuffed'] });
+
+  // The only question, multi-select: its Submit row opens the review.
+  const one = paneOf({ questions: [{ ...STAND_IN_TOPPINGS, header: 'Toppings' }] });
+  await answerQuestions(one.io, [{ ...STAND_IN_TOPPINGS, picks: [0, 1] }]);
+  assert.deepEqual(one.picker.state.done, { answers: ['Cheese, Olives'] });
+});
+
+test('an option that does not turn on stops the answer before Next', async () => {
+  const { io, pressed } = paneOf(PIZZA, { after: (k, picker) => { if (k === 'Enter' && picker.state.tab === 0) picker.state.picks[0] = []; } });
+  await assert.rejects(answerQuestions(io, [{ ...STAND_IN_TOPPINGS, picks: [0] }, { ...STAND_IN_CRUST, pick: 0 }]), { why: 'not-picked' });
+  assert.deepEqual(pressed, ['Enter']);
 });

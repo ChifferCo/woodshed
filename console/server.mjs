@@ -2286,14 +2286,31 @@ export function createHandler({
     req.pipe(upstream);
   }
 
-  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing.
+  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing. Each
+  // question has one option picked (`pick`), or text of the person's own (`text`); a multi-select one the options
+  // turned on (`picks`), its own text, or both.
   function answerBody(body) {
     const str = (v) => typeof v === 'string' && v.length <= 1000;
     if (body?.kind === 'question' && Array.isArray(body.questions) && body.questions.length >= 1 && body.questions.length <= 4) {
       const descriptionsOf = (q) => (Array.isArray(q.descriptions) && q.descriptions.length === q.options.length
         && q.descriptions.every((d) => typeof d === 'string' && d.length <= 300) ? { descriptions: q.descriptions } : {});
-      const questions = body.questions.map((q) => (str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str)
-        && Number.isInteger(q.pick) && q.pick >= 0 && q.pick < q.options.length ? { question: q.question, options: q.options, ...descriptionsOf(q), pick: q.pick } : null));
+      // One line: it is typed into the picker's row, where an Enter would answer.
+      const own = (v) => str(v) && v.trim() && !/[\u0000-\u001f\u007f]/.test(v);
+      const pickedOf = (q) => {
+        const index = (n) => Number.isInteger(n) && n >= 0 && n < q.options.length;
+        if (q.text !== undefined && !own(q.text)) return null;
+        const text = q.text === undefined ? {} : { text: q.text };
+        if (q.multiSelect === true) {
+          return Array.isArray(q.picks) && q.picks.every(index) && new Set(q.picks).size === q.picks.length && (q.picks.length || text.text)
+            ? { multiSelect: true, picks: q.picks, ...text } : null;
+        }
+        if (text.text) return q.pick === undefined ? text : null;
+        return index(q.pick) ? { pick: q.pick } : null;
+      };
+      const questions = body.questions.map((q) => {
+        const picked = str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str) ? pickedOf(q) : null;
+        return picked && { question: q.question, options: q.options, ...descriptionsOf(q), ...picked };
+      });
       return questions.every(Boolean) ? { kind: 'question', questions } : null;
     }
     if (body?.kind === 'approval' && (body.decision === 'approve' || body.decision === 'deny')
@@ -2553,10 +2570,15 @@ export function createHandler({
     if (action === 'answer') {
       const sent = answerBody(body);
       if (!sent) return reply(res, 400, { error: 'not an answer: a question\'s picks, or approve or deny' });
-      // Which picks, never their text: an answer can say anything.
+      // Which picks, never their text: an answer can say anything. `own` is an answer of the person's own.
+      const picksOf = (q) => {
+        const numbers = (q.multiSelect ? q.picks : q.pick === undefined ? [] : [q.pick]).map((n) => n + 1);
+        const all = q.text ? [...numbers, 'own'] : numbers;
+        return q.multiSelect ? all : all[0];
+      };
       console.log('console: answer typed in from the page', {
         id: session.id, kind: sent.kind,
-        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map((q) => q.pick + 1) } : { decision: sent.decision }),
+        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map(picksOf) } : { decision: sent.decision }),
       });
       // Its card changes from what this does: read again in a moment, and often for a while.
       fleet.soon?.(session);

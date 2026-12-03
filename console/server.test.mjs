@@ -468,13 +468,37 @@ test('the Chat tab\'s answer goes to the running session\'s statusd with only th
   assert.notEqual((await post('0a1b2c3d', approval, {})).status, 200, 'a cross-site form cannot send it');
   assert.equal(asked.length, 3);
 
+  // An answer of the person's own, and a multi-select question's options: passed on, and logged as `own`, never its text.
+  answerStatus = 200;
+  const typed = { kind: 'question', questions: [
+    { question: 'Which toppings?', options: ['Cheese', 'Olives'], multiSelect: true, picks: [1], text: 'Basil leaves' },
+    { question: 'Which crust?', options: ['Thin', 'Thick'], text: 'Stuffed crust' },
+  ] };
+  lines.length = 0;
+  console.log = (...args) => { lines.push(args); };
+  try {
+    assert.equal((await post('0a1b2c3d', typed)).status, 200);
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(JSON.parse(asked[3].body), typed);
+  assert.match(JSON.stringify(lines), /"picks":\[\[2,"own"\],"own"\]/);
+  assert.doesNotMatch(JSON.stringify(lines), /Basil|Stuffed/, 'the log never carries what the person typed');
+  for (const bad of [
+    { question: 'q', options: ['a'], pick: 0, text: 'both' },
+    { question: 'q', options: ['a'], text: 'two\nlines' },
+    { question: 'q', options: ['a'], multiSelect: true, picks: [] },
+    { question: 'q', options: ['a'], multiSelect: true, picks: [0, 0] },
+  ]) assert.equal((await post('0a1b2c3d', { kind: 'question', questions: [bad] })).status, 400, JSON.stringify(bad));
+  assert.equal(asked.length, 4);
+
   const prompt = await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/prompt`);
   assert.equal(prompt.status, 200);
   assert.equal((await prompt.json()).prompt.kind, 'approval');
-  assert.deepEqual(asked[3], { method: 'GET', url: '/prompt', authorization: 'Bearer tok', body: '' });
+  assert.deepEqual(asked[4], { method: 'GET', url: '/prompt', authorization: 'Bearer tok', body: '' });
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/prompt`)).status, 409);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/prompt`)).status, 404);
-  assert.equal(asked.length, 4);
+  assert.equal(asked.length, 5);
 });
 
 test('with sign-in on, everything but the sign-in pages needs a session', async (t) => {

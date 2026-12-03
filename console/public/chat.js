@@ -4,8 +4,9 @@
 // and each run of tool calls between them as one work log that folds open (chatThread.cjs). The composer under it
 // types a message into the live agent (POST …/send, as the phone's message box does), with files from the picker or
 // dropped or pasted, and Stop sends it Esc (POST …/interrupt). The agent still runs in its terminal, which stays on the
-// TUI tab. claude's questions (AskUserQuestion) are answered here: one option picked for each, then Send answers
-// (POST …/answer), which the session types into the picker once its pane shows that same question. An approval the
+// TUI tab. claude's questions (AskUserQuestion) are answered here: an option picked for each (several, where it takes
+// several), or an answer of the person's own typed in the row under them, then Send answers (POST …/answer), which the
+// session types into the picker once its pane shows that same question. An approval the
 // pane shows (claude's permission dialog, codex's and the other agents' approvals; GET …/prompt) is on the Needs you line with Approve and
 // Deny, under the same check. Anything else it asks there shows as Needs you, with a button to the TUI tab. The code
 // each turn changed shows under its last work log that edited a file, from the edits' diffs the record carries.
@@ -129,9 +130,11 @@
     const sending = new Set();
     // The work logs a person opened or closed, by session and key, so a redraw keeps them as they were left.
     const folds = new Map();
-    // Per question card (session and key): the option picked for each question, and where its answer stands:
-    // {state: 'sending'|'sent'|'refused', error?}.
+    // Per question card (session and key): the option picked for each question (its index, or 'own'; a multi-select
+    // question's, the indexes turned on), what was typed as an answer of the person's own for each, and where its answer
+    // stands: {state: 'sending'|'sent'|'refused', error?}.
     const picks = new Map();
+    const owns = new Map();
     const answers = new Map();
     // What the pane asks while the session needs the person (GET …/prompt): null until it is read for this turn at Needs
     // you, then {id, prompt} (prompt null when the pane shows nothing the page can answer). An approval's answer on its
@@ -431,55 +434,127 @@
       return details;
     }
 
-    // What the agent asked, with its options. The open one takes the person's picks, one a question, and Send answers
-    // has the session type them into the agent's picker; a question that takes several options is the TUI tab's.
+    // What the agent asked, with its options. The open one takes the person's picks (one a question, or several where
+    // it takes several) or an answer of their own typed in the row under them, as claude's Type something takes it, and
+    // Send answers has the session type them into the agent's picker.
     function askCard(item, open) {
       const key = `${session.id}:${item.key}`;
       const sent = answers.get(key);
       const live = open && T.canAnswer(item) && sent?.state !== 'sending' && sent?.state !== 'sent';
       const chosen = picks.get(key) ?? [];
+      const typed = owns.get(key) ?? [];
       const said = item.answered ? 'Answered' : item.declined || ended() ? 'Not answered'
         : sent?.state === 'sending' ? 'Sending your answers…' : sent?.state === 'sent' ? `Sent, waiting for ${agent()}` : 'Waiting for your answer';
-      const pick = (qi, oi) => {
-        const next = [...chosen];
-        next[qi] = oi;
-        picks.set(key, next);
+      const several = item.questions.length > 1;
+      const anyMulti = item.questions.some((q) => q.multiSelect);
+      // Read from the maps each time, not from this drawing's copy: typing changes them without drawing the card again.
+      const isOn = (q, qi, oi) => {
+        const now = picks.get(key) ?? [];
+        return q.multiSelect ? (now[qi] ?? []).includes(oi) : now[qi] === oi;
+      };
+      const ownOn = (q, qi) => (q.multiSelect ? Boolean(T.ownText((owns.get(key) ?? [])[qi])) : (picks.get(key) ?? [])[qi] === 'own');
+      const refreshed = () => {
         if (answers.get(key)?.state === 'refused') answers.delete(key);
+      };
+      const pick = (q, qi, oi) => {
+        const next = [...(picks.get(key) ?? [])];
+        if (q.multiSelect) {
+          const on = next[qi] ?? [];
+          next[qi] = on.includes(oi) ? on.filter((n) => n !== oi) : [...on, oi];
+        } else next[qi] = oi;
+        picks.set(key, next);
+        refreshed();
         drawThread(false);
+      };
+      // Typing marks the own row picked (turned on, for a multi-select one) without drawing the card again, which would
+      // take the field from under the person's fingers: the rows and Send are set in place (sync below).
+      const rows = [];
+      let send = null;
+      let note = null;
+      const noteText = (body) => (body ? `${agent()} gets ${several ? 'them' : 'it'} in its terminal`
+        : anyMulti ? (several ? 'Answer each question: pick options or type your own' : 'Pick any, or type your own')
+          : several ? 'Pick one for each question, or type your own' : 'Pick one, or type your own');
+      const sync = () => {
+        const body = T.answerBody(item, picks.get(key) ?? [], owns.get(key) ?? []);
+        for (const { q, qi, oi, row, mark } of rows) {
+          const on = oi === 'own' ? ownOn(q, qi) : isOn(q, qi, oi);
+          row.setAttribute('aria-pressed', on ? 'true' : 'false');
+          mark.hidden = !on;
+        }
+        if (send) send.disabled = !body;
+        if (note) note.firstChild.textContent = noteText(body);
+      };
+      const optionRow = (q, qi, oi, label) => {
+        const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !isOn(q, qi, oi) }, '✓');
+        const row = h('button', {
+          type: 'button', class: 'chat-opt', 'aria-pressed': isOn(q, qi, oi) ? 'true' : 'false', onclick: () => pick(q, qi, oi),
+        }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`), h('span', { class: 'chat-opt-label' }, label), mark);
+        rows.push({ q, qi, oi, row, mark });
+        return row;
+      };
+      const ownRow = (q, qi) => {
+        const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !ownOn(q, qi) }, '✓');
+        const input = h('input', {
+          type: 'text', class: 'chat-opt-own-field', maxlength: '1000', enterkeyhint: 'send', autocomplete: 'off',
+          placeholder: 'Type your own answer', 'aria-label': `Your own answer to: ${q.question}`, 'data-keep': `own:${key}:${qi}`,
+          oninput: (e) => {
+            const nextTyped = [...(owns.get(key) ?? [])];
+            nextTyped[qi] = e.target.value;
+            owns.set(key, nextTyped);
+            if (!q.multiSelect && T.ownText(e.target.value)) {
+              const next = [...(picks.get(key) ?? [])];
+              next[qi] = 'own';
+              picks.set(key, next);
+            }
+            refreshed();
+            sync();
+          },
+          onfocus: () => {
+            if (q.multiSelect || !T.ownText(input.value)) return;
+            const next = [...(picks.get(key) ?? [])];
+            next[qi] = 'own';
+            picks.set(key, next);
+            sync();
+          },
+          onkeydown: (e) => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            if (T.answerBody(item, picks.get(key) ?? [], owns.get(key) ?? [])) sendAnswers(item, key);
+          },
+        });
+        input.value = typed[qi] ?? '';
+        const row = h('div', { class: 'chat-opt chat-opt-own', 'aria-pressed': ownOn(q, qi) ? 'true' : 'false', onclick: () => input.focus() },
+          h('span', { class: 'chat-opt-n' }, `${q.options.length + 1}.`), input, mark);
+        rows.push({ q, qi, oi: 'own', row, mark });
+        return row;
       };
       const optionList = (q, qi) => {
         if (!live) {
-          return q.options.length > 0 && h('ol', null, ...q.options.map((o, oi) => h('li', { class: sent && chosen[qi] === oi ? 'is-picked' : null }, o)));
+          const own = sent && T.ownText(typed[qi]) && ownOn(q, qi) && h('li', { class: 'is-picked' }, T.ownText(typed[qi]));
+          return (q.options.length > 0 || own) && h('ol', null, ...q.options.map((o, oi) => h('li', { class: sent && isOn(q, qi, oi) ? 'is-picked' : null }, o)), own);
         }
-        return h('div', { class: 'chat-opts', role: 'group', 'aria-label': q.question },
-          ...q.options.map((o, oi) => h('button', {
-            type: 'button', class: 'chat-opt', 'aria-pressed': chosen[qi] === oi ? 'true' : 'false', onclick: () => pick(qi, oi),
-          }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`), h('span', { class: 'chat-opt-label' }, o),
-          chosen[qi] === oi && h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true' }, '✓'))));
+        return h('div', { class: 'chat-opts', role: 'group', 'aria-label': q.multiSelect ? `${q.question} (pick any)` : q.question },
+          ...q.options.map((o, oi) => optionRow(q, qi, oi, o)), ownRow(q, qi));
       };
-      const body = T.answerBody(item, chosen);
-      const several = item.questions.length > 1;
+      const body = T.answerBody(item, chosen, typed);
       const agentTab = (text) => h('button', { type: 'button', class: 'chat-link', onclick: openTerminal }, text);
       let foot = null;
       if (live) {
-        foot = h('div', { class: 'chat-ask-foot' },
-          h('button', { type: 'button', class: 'btn btn-sm btn-plain chat-ask-send', disabled: !body, onclick: () => sendAnswers(item, key) }, several ? 'Send answers' : 'Send answer'),
-          h('span', { class: 'chat-ask-note' }, body ? `${agent()} gets ${several ? 'them' : 'it'} in its terminal` : several ? 'Pick one for each question' : 'Pick one',
-            ' · to type your own, use the ', agentTab('TUI tab')));
-      } else if (open && !item.answered && !item.declined && item.questions.some((q) => q.multiSelect)) {
-        foot = h('div', { class: 'chat-ask-foot' }, h('span', { class: 'chat-ask-note' }, 'This takes several options: pick them in the ', agentTab('TUI tab')));
+        send = h('button', { type: 'button', class: 'btn btn-sm btn-plain chat-ask-send', disabled: !body, onclick: () => sendAnswers(item, key) }, several ? 'Send answers' : 'Send answer');
+        note = h('span', { class: 'chat-ask-note' }, noteText(body), ' · or answer in the ', agentTab('TUI tab'));
+        foot = h('div', { class: 'chat-ask-foot' }, send, note);
       }
       const refused = sent?.state === 'refused' && !item.answered && !item.declined
         && h('p', { class: 'chat-ask-error', role: 'alert' }, `Not answered: ${sent.error}. `, agentTab('Answer in the TUI tab'));
       return h('div', { class: `chat-ask${live ? ' is-open' : ''}` },
         h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()} asks`), h('span', { class: 'chat-ask-state' }, said)),
-        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' }, h('p', null, q.question), optionList(q, qi))),
+        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' }, h('p', null, q.question, q.multiSelect && h('span', { class: 'chat-ask-many' }, ' · pick any')), optionList(q, qi))),
         refused, foot);
     }
 
     async function sendAnswers(item, key) {
       const id = session?.id;
-      const body = T.answerBody(item, picks.get(key) ?? []);
+      const body = T.answerBody(item, picks.get(key) ?? [], owns.get(key) ?? []);
       if (!id || !body) return;
       const api = apiOf(session);
       answers.set(key, { state: 'sending' });
@@ -562,7 +637,16 @@
       if (!session) return;
       const stick = follow || nearFoot();
       const top = scroller.scrollTop;
+      // A field of the thread's being typed in (an own answer) is drawn again with the rest: the new one takes the
+      // focus and the caret back, so a read that lands mid-word takes nothing from under the person's fingers.
+      const typing = document.activeElement?.dataset?.keep && thread.contains(document.activeElement) ? document.activeElement : null;
+      const caret = typing && [typing.selectionStart, typing.selectionEnd];
       thread.replaceChildren(...messageNodes());
+      const again = typing && [...thread.querySelectorAll('[data-keep]')].find((n) => n.dataset.keep === typing.dataset.keep);
+      if (again) {
+        again.focus({ preventScroll: true });
+        if (caret[0] !== null) again.setSelectionRange(caret[0], caret[1]);
+      }
       if (stick) scroller.scrollTop = scroller.scrollHeight;
       else scroller.scrollTop = top;
       drawStatus();

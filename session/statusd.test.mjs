@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { isolatedEnv } from '../test/isolatedEnv.mjs';
-import { AGENT_PANE_FORMAT, sendNotAfter, sendWithinMs, stillThePull, appState, branchPullsQuery, createBranchPulls, createPrLookup, githubRepoOf, isAgentCommand, prLookupKey, sendAgentOnly, claudeState, handleUpgrade, isAuthorized, memoryPeakMb, paneState, parseAnswerBody, parseSendBody, pickApp, homeArchiveArgs, homeChangedSince, lastInterruptAt, openToolCalls, typingError, typingSteps, typeableText, changedLogin } from './statusd.mjs';
+import { AGENT_PANE_FORMAT, sendNotAfter, sendWithinMs, stillThePull, appState, branchPullsQuery, createBranchPulls, createPrLookup, githubRepoOf, isAgentCommand, prLookupKey, sendAgentOnly, claudeState, handleUpgrade, isAuthorized, memoryPeakMb, paneState, parseAnswerBody, answerPicks, parseSendBody, pickApp, homeArchiveArgs, homeChangedSince, lastInterruptAt, openToolCalls, typingError, typingSteps, typeableText, changedLogin } from './statusd.mjs';
 import { fixtureApp, fixtureProject } from '../shared/projectFixture.mjs';
 
 const RULE = '─'.repeat(40);
@@ -804,6 +804,28 @@ test('parseAnswerBody takes a question\'s picks or an approval\'s decision, and 
   ]) assert.throws(() => parseAnswerBody(bad), undefined, bad);
 });
 
+test('parseAnswerBody takes an answer of the person\'s own, and a multi-select question\'s options', () => {
+  const q = { question: 'Which toppings?', options: ['Cheese', 'Olives'] };
+  const parse = (question) => parseAnswerBody(JSON.stringify({ kind: 'question', questions: [question] })).questions[0];
+  assert.deepEqual(parse({ ...q, text: 'Pineapple' }), { ...q, text: 'Pineapple' });
+  assert.deepEqual(parse({ ...q, multiSelect: true, picks: [1, 0], text: 'Basil' }), { ...q, multiSelect: true, picks: [1, 0], text: 'Basil' });
+  assert.deepEqual(parse({ ...q, multiSelect: true, picks: [0] }), { ...q, multiSelect: true, picks: [0] });
+  assert.deepEqual(parse({ ...q, multiSelect: true, picks: [], text: 'None of these' }), { ...q, multiSelect: true, picks: [], text: 'None of these' });
+  for (const bad of [
+    { ...q, pick: 0, text: 'both' },
+    { ...q, text: '' },
+    { ...q, text: '   ' },
+    { ...q, text: 'two\nlines' },
+    { ...q, text: 'x'.repeat(1001) },
+    { ...q, picks: [0] },
+    { ...q, multiSelect: true, picks: [] },
+    { ...q, multiSelect: true, picks: [0, 0] },
+    { ...q, multiSelect: true, picks: [2] },
+    { ...q, multiSelect: true, pick: 0, picks: [0] },
+  ]) assert.throws(() => parseAnswerBody(JSON.stringify({ kind: 'question', questions: [bad] })), undefined, JSON.stringify(bad));
+  assert.deepEqual(answerPicks([{ ...q, pick: 1 }, { ...q, text: 'Basil' }, { ...q, multiSelect: true, picks: [0, 1], text: 'Basil' }]), [2, 'own', [1, 2, 'own']]);
+});
+
 // The stand-in picker (shared/__fixtures__/claudePicker.mjs) in a tmux pane of the test's own, where statusd reads
 // and types as in a session: what it picked is written to a file once the picker closes.
 async function pickerPane(t, spec) {
@@ -864,6 +886,25 @@ test('POST /answer picks each question\'s option and submits, in a real tmux pan
   const again = await call('POST', '/answer', 'sess', body([1, 2]));
   assert.equal(again.status, 409, 'answered already: the pane has no question');
   assert.equal(again.body.why, 'no-picker');
+});
+
+test('POST /answer types an answer of the person\'s own and a multi-select\'s options into a real tmux pane', async (t) => {
+  const spec = { questions: [
+    { question: 'Which toppings?', header: 'Toppings', options: ['Cheese', 'Olives', 'Mushrooms'], multiSelect: true },
+    { question: 'Which crust?', header: 'Crust', options: ['Thin', 'Thick'] },
+  ] };
+  const { call, answers } = await pickerPane(t, spec);
+  const prompt = (await call('GET', '/prompt')).body.prompt;
+  assert.equal(prompt.multiSelect, true);
+  const descriptions = (q) => q.options.map((o) => `${o} is one of the options`);
+  const own = 'Stuffed, with "mozzarella" & $HOME; not 1. 2. 3.';
+  const body = JSON.stringify({ kind: 'question', questions: [
+    { question: spec.questions[0].question, options: spec.questions[0].options, descriptions: descriptions(spec.questions[0]), multiSelect: true, picks: [2, 0], text: 'pineapple' },
+    { question: spec.questions[1].question, options: spec.questions[1].options, descriptions: descriptions(spec.questions[1]), text: own },
+  ] });
+  const done = await call('POST', '/answer', 'sess', body);
+  assert.deepEqual(done.body, { ok: true });
+  assert.deepEqual(await answers(), { answers: ['Cheese, Mushrooms, pineapple', own] }, 'the text as it was sent, quotes, $ and digits included');
 });
 
 test('POST /answer approves or denies the approval on screen, and refuses one the page did not show', async (t) => {
