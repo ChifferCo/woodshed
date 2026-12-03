@@ -636,7 +636,7 @@ writeRules() {
   if tainted; then
     rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"
   elif [ "${AGENT:-claude}" = claude ] && [ -n "${WOODSHED_MCP_SERVERS:-}" ] && [ -n "${WOODSHED_CONSOLE_URL:-}" ]; then
-    # A production MCP server is off in /mcp until the person turns it on, so claude is told it exists (prodMcp.md).
+    # A production MCP server is on in /mcp and asks before a tool runs, so claude is told it exists and why (prodMcp.md).
     local prod
     prod=$(node "$SESSION_DIR/taint.mjs" production-servers) || prod=
     [ -z "$prod" ] || rules+=$'\n'"$(sed "s/{{SERVERS}}/$prod/" "$SESSION_DIR/prodMcp.md")"
