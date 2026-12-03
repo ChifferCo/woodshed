@@ -792,7 +792,11 @@ is made at once, with nothing to confirm, except `reviews default` before the wi
 accepts it), a switch (it reads `off` while it has no effect, but keeps what was set for the token or sign-in saved
 later) and `default-repo` (a personal repo may still be stored behind the installation's). A value of a fixed
 list (`terminal`, the switches) and a git identity with its other half empty are refused before anyone is asked; the
-rest is the page route's own check, run when you confirm, whose refusal `set` gives as before. `woodshed setup` saves
+rest is the page route's own check, run when you confirm, whose refusal `set` gives as before. A `woodshed` from before this waits for
+nothing: a console with it answers that one's `set` 409, `not changed yet: confirm it at <link> (this woodshed is too
+old to wait for it: update it)`, which it prints and exits 3 on, and keeps the change for the yes all the same (the new
+`set` sends `x-woodshed-confirms: 1`). Update the command line (and an MCP server that runs it) for its exit code to
+mean the change was made. `woodshed setup` saves
 its reviewer and terminal choices the same way: on a terminal it shows the link and waits; otherwise it stops at that
 step with the link, and goes on from there when run again.
 

@@ -30,6 +30,8 @@ function reviewModelsBody(value) {
 }
 
 export const CONFIG_UNAVAILABLE = 'config-unavailable';
+// What a config write sends to say it waits for the person's yes (console/configConfirm.mjs, CONFIRMS_HEADER).
+const CONFIRMS_HEADER = 'x-woodshed-confirms';
 
 // How long set waits for the person's yes, and how often it asks: an agent's call should not outlive its client's.
 const CONFIRM_WAIT_MS = 120_000;
@@ -194,7 +196,10 @@ export async function configCommand({ origin, rest }, ctx) {
   }
 
   async function ask(pathname, { method = 'GET', body, timeoutMs } = {}) {
-    const out = await call(origin, pathname, { method, body, token: ctx.token, ...(timeoutMs ? { timeoutMs } : {}) });
+    // A write says this command line waits for the person's yes: a console answers one that does not say so (an older
+    // woodshed) with a refusal and the link, never a 202 it would take for the change made.
+    const headers = method === 'POST' ? { [CONFIRMS_HEADER]: '1' } : {};
+    const out = await call(origin, pathname, { method, body, token: ctx.token, headers, ...(timeoutMs ? { timeoutMs } : {}) });
     const why = printable(out.body?.error);
     if (out.status === 401) {
       throw fail(`The sign-in to ${origin} ended: ${why ?? 'it was revoked, or it expired'}. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });

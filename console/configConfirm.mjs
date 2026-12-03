@@ -18,6 +18,9 @@
 import crypto from 'node:crypto';
 
 export const CONFIG_CONFIRM_PATH = '/api/my/config-confirm';
+// What a command line sends with a config write to say it waits for the yes (cli/config.mjs). One that does not, a
+// woodshed from before, would take the 202 for the change made and say so: it is answered 409 with the link instead.
+export const CONFIRMS_HEADER = 'x-woodshed-confirms';
 export const CONFIG_CONFIRM_RE = /^\/api\/my\/config-confirm\/([0-9a-f]{32})\/(confirm|deny)$/;
 export const CONFIG_PENDING_PATH = '/api/cli/config/pending';
 export const CONFIG_PENDING_RE = /^\/api\/cli\/config\/pending\/([0-9a-f]{32})$/;

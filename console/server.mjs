@@ -266,7 +266,7 @@ import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
 import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
-import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, createConfigConfirm } from './configConfirm.mjs';
+import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
 import { MAX_ATTACHMENT_BYTES } from './attachments.mjs';
@@ -3430,7 +3430,14 @@ export function createHandler({
     const keep = rows.filter((r) => r.same && KEPT_FIELDS[r.key]).map((r) => r.key);
     const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep });
     if (!change) return reply(res, 429, { error });
-    return reply(res, 202, { pending: { ...change, path: `/settings?confirm=${change.id}` } });
+    const path = `/settings?confirm=${change.id}`;
+    // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
+    if (req.headers[CONFIRMS_HEADER] !== '1') {
+      const link = config.publicUrl ? `${String(config.publicUrl).replace(/\/$/, '')}${path}` : path;
+      // The link first, and short: an older woodshed prints at most 200 characters of a console's reason.
+      return reply(res, 409, { error: `not changed yet: confirm it at ${link} (this woodshed is too old to wait for it: update it)` });
+    }
+    return reply(res, 202, { pending: { ...change, path } });
   }
 
   // The page's answer to a change the command line asked for: its own route, run as the page's write is, with what the

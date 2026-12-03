@@ -70,9 +70,12 @@ async function consoleFor(t, { writers = null, rememberSecrets = false, saves = 
     return cli.poll(deviceCode).token;
   };
   const tokens = { 'mia-dev': tokenOf('mia-dev'), octocat: tokenOf('octocat') };
-  async function call(pathname, { method = 'GET', token = tokens['mia-dev'], headers = {}, body } = {}) {
+  // A token's write says it waits for the yes, as the command line's does (cli/config.mjs); `old` leaves that out, as
+  // a woodshed from before it.
+  async function call(pathname, { method = 'GET', token = tokens['mia-dev'], headers = {}, body, old = false } = {}) {
+    const confirms = token && method === 'POST' && !old ? { 'x-woodshed-confirms': '1' } : {};
     const res = await fetch(`${origin}${pathname}`, {
-      method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
+      method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...confirms, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, body: await res.json().catch(() => null) };
@@ -472,4 +475,16 @@ test('a change whose Confirm cannot read the settings is answered as refused, ne
   assert.equal(answered.status, 500);
   const read = await c.call(`/api/cli/config/pending/${asked.body.pending.id}`);
   assert.deepEqual([read.body.pending.state, read.body.pending.status], ['refused', 500], 'answered, so the command line is told, and the same set asks again');
+});
+
+test('a woodshed from before confirmation is answered 409 with the link, never a success it would take for the change made', async (t) => {
+  const c = await consoleFor(t);
+  const asked = await c.call('/api/my/terminal', { method: 'POST', body: { terminal: 'herdr' }, old: true });
+  assert.equal(asked.status, 409, 'not a success: an older command line prints and exits 0 on any');
+  assert.match(asked.body.error, new RegExp(`^not changed yet: confirm it at ${c.origin}/settings\\?confirm=[0-9a-f]{32} \\(this woodshed is too old to wait for it: update it\\)$`));
+  assert.ok(asked.body.error.length <= 200, 'whole within what an older woodshed prints of a reason (200)');
+  assert.equal(c.userSettings.terminal('mia-dev'), 'tmux');
+  const { waiting } = (await c.call('/api/my/config-confirm', { token: null, headers: { cookie: 'woodshed_session=mia-dev' } })).body;
+  assert.equal(waiting.length, 1, 'kept for the person all the same: the link opens its dialog');
+  assert.equal((await c.call('/api/my/terminal', { method: 'POST', body: { terminal: 'tmux' }, old: true })).status, 200, 'a write that changes nothing is answered as before');
 });
