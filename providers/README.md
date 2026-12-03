@@ -56,7 +56,8 @@ whose `write` creates a missing secret should declare it too.
 ### A wait's progress
 
 A launcher whose `start` throws one of the fleet's "no room" errors (`NO_ROOM_RE` in `console/fleet.mjs`) puts the
-session back in the queue, to be tried again a minute later. When the wait is for something the launcher can follow,
+session back in the queue, to be tried again a minute later. The error `Capacity is unavailable: <why>` is the
+convention for a launcher's own: the session's page shows `<why>` plainly under the provider's `words.noRoom`. When the wait is for something the launcher can follow,
 such as a machine being set up for the sessions, it may also have `progress(sessionId)`, which answers
 `{steps: [{label, state, note, at}]}`, or `null` for nothing to show:
 
