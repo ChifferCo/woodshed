@@ -15,6 +15,7 @@ export const DEFAULT_RETENTION = {
   openPrMs: 14 * DAY_MS,
   slackGiveUpMs: 7 * DAY_MS,
   qaWaitMs: 30 * MINUTE_MS,
+  mergeWaitMs: 24 * HOUR_MS,
   removeAfterDeleteMs: 14 * DAY_MS,
 };
 
@@ -96,6 +97,11 @@ export const SETTINGS = [
     help: 'After it is approved and green. Then the brief says QA was not run.',
     read: (config) => retention(config).qaWaitMs / MINUTE_MS,
   },
+  {
+    key: 'mergeWaitHours', group: 'slack', label: 'Keep a posted pull request\'s session until it can merge for at most', unit: 'hours', min: 1, max: 168, step: 1,
+    help: 'Until its CI passed, the latest review approves its head commit and no review thread is unresolved. Then a note on the pull request says what is still pending, and the session stops.',
+    read: (config) => retention(config).mergeWaitMs / HOUR_MS,
+  },
 ];
 
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
@@ -168,6 +174,7 @@ export function liveConfig(config, store, { hostProjects = null } = {}) {
       get withoutPrMs() { return value('keepWithoutPrDays') * DAY_MS; },
       get slackGiveUpMs() { return value('slackGiveUpDays') * DAY_MS; },
       get qaWaitMs() { return value('qaWaitMinutes') * MINUTE_MS; },
+      get mergeWaitMs() { return value('mergeWaitHours') * HOUR_MS; },
       get removeAfterDeleteMs() { return value('removeDeletedDays') * DAY_MS; },
       get taintedRemoveAfterMs() { return value('taintedRemoveHours') * HOUR_MS; },
     },

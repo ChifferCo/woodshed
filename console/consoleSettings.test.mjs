@@ -85,3 +85,12 @@ test('the wait for the QA check before a decision brief is 30 minutes until set,
   assert.equal(settings.view().find((s) => s.key === 'qaWaitMinutes').group, 'slack');
   assert.throws(() => settings.setMany({ values: { qaWaitMinutes: 7 }, by: 'joel' }), (err) => err.shown && /steps of 5 minutes/.test(err.message));
 });
+
+test('how long a posted pull request\'s session waits for it to be able to merge is 24 hours until set, and read live', () => {
+  const { live, settings } = setup();
+  assert.equal(live.retention.mergeWaitMs, 24 * 60 * 60_000);
+  settings.setMany({ values: { mergeWaitHours: 48 }, by: 'joel' });
+  assert.equal(live.retention.mergeWaitMs, 48 * 60 * 60_000);
+  assert.equal(settings.view().find((s) => s.key === 'mergeWaitHours').group, 'slack');
+  assert.throws(() => settings.setMany({ values: { mergeWaitHours: 200 }, by: 'joel' }), (err) => err.shown && /from 1 to 168 hours/.test(err.message));
+});

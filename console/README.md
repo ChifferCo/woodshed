@@ -381,7 +381,7 @@ page has a tab for each:
 | State | Container | Moves on when |
 | --- | --- | --- |
 | **Working** | running (or queued, starting, stopping) | claude's turn ends, or it asks something. Paused at 8 hours. *Waiting on a job* is here too: claude's turn ended on an open pull request with a background shell still waiting on something that ends (a poll loop or `sleep`, a `gh`, `curl` or `aws … wait` check, a test or build run; a dev server does not count), and it wakes itself when the shell ends |
-| **Waiting for input**: *needs you*, *done*, *in review* | running | someone answers, review feedback comes in, the PR is posted to Slack, or an hour passes |
+| **Waiting for input**: *needs you*, *done*, *in review* | running | someone answers, review feedback comes in, the PR posted to Slack can merge, or an hour passes |
 | **Waiting for input**: *paused* | stopped | it is resumed. With no pull request it is deleted 7 days after it stopped |
 | **Stopped** (folded) | stopped | it is resumed. Someone pressed Stop on the console; otherwise the same as *paused*. A question from Slack goes to Ended instead |
 | **Finished** | stopped | its pull request merges or closes, or it is resumed. Deleted 14 days after it stopped if its pull request stays open |
@@ -2755,12 +2755,38 @@ file that cannot be read holds every pull request until it can. A My Woodshed se
 pull request is never posted: it is watched instead (below). Until then the
 pull request waits in `state.json` (`slackPending`), checked once a minute and
 past the session's end; one closed, or still waiting after a week (a number on
-the Console settings page), is dropped unposted. Once it is posted, its session stops (`posted to Slack`) and is
-Finished. While it waits, a review verdict asking for changes on
+the Console settings page), is dropped unposted. Once it is posted, its session goes on until the pull request can
+merge (below), then stops and is Finished. While it waits, a review verdict asking for changes on
 its head commit, or a suite that failed or was skipped there, is typed
 into the session, once each, with the `rerun` tags to put on the next commit, and a paused session is resumed with it.
 A pull request older than the session is never posted: a resumed
 branch's, or the one a PR's own session works on.
+
+**After the post, the session waits until its pull request can merge** (`mergeSince` on its `slackPending` item,
+`prAnnouncer.mjs`, `mergeWatch`): CI finished and passed on the head commit (every check run completed as success,
+neutral or skipped, the review's merge risk check aside, since its conclusion is its tier), the latest review verdict
+(APPROVED or CHANGES_REQUESTED; a comment is none) approves that head commit with no reviewer's request for changes still
+standing, and no review thread is unresolved (an outdated one counts, as GitHub's conversation rule counts it). A draft
+or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers`).
+
+- **When it is read.** Right after the post, then on each webhook about the pull request (a push, a review, a workflow
+  run) and on the fallback poll (every 5 minutes while webhooks arrive, otherwise every minute). Resolving a thread
+  sends no webhook the console subscribes to, so it is seen at the next poll. A posted pull request is still read with
+  Slack disconnected.
+- **What the session hears.** What it can act on (a failed check, changes asked for, unresolved threads, a conflict),
+  once for each head commit and set of blockers, with how to list and resolve the threads and the `rerun` tags for a
+  commit it pushes. A check still running or a review still to come is waited for, not told. A paused session is
+  resumed with it, as for review feedback. The console logs `slack: posted pull request cannot merge yet` with what is
+  `pending` each time that changes, and `slack: posted pull request's session told what keeps it from merging`.
+- **How it ends.** Once it can merge, the session stops (`posted to Slack, ready to merge`); once it merges or closes,
+  `posted to Slack, merged` or `closed`. Still not ready when **Keep a posted pull request's session until it can merge
+  for at most** runs out (24 hours from the post, on the Console settings page), the console comments on the pull
+  request with what is still pending, tagging the person on its `Started by @…` line, and stops the session (`posted to
+  Slack, not ready to merge in time`; `slack: told the pull request why its session stopped waiting for it to merge`).
+  A session with another pull request still waiting stops only once that one is done too. The rail shows such a session
+  as *in review* while it waits, and Finished once it stopped.
+- **Auto-merge.** A pull request whose auto-merge waits on checks still running is decided again as before; once that
+  is decided (merged, held, or its wait ran out), it waits as above, and a merged one ends it.
 
 **A My Woodshed session's pull request is watched**, with or without Slack (`watch` on its `slackPending` item), so
 the session keeps going until its review and suites pass:
@@ -3214,6 +3240,7 @@ save's. Its closed row says **Defaults**, **Changed**, or **Not saved** while a 
 | Retention | Remove a stopped session that saw production data after | 1 to 168 hours | `WOODSHED_PROD_MCP_REMOVE_AFTER_HOURS`, 24 |
 | Slack, Pull requests' Limits | Stop waiting for the review and the suite after | 1 to 30 days | 7 |
 | Slack, Pull requests' Limits | Wait for the QA check before the brief for at most | 0 to 180 minutes | 30 |
+| Slack, Pull requests' Limits | Keep a posted pull request's session until it can merge for at most | 1 to 168 hours | 24 |
 | Slack, Pull requests | Channel | picked from the channel picker (a channel ID where the app cannot list them), or none for no posts; a project with its own channel on its repo's Settings posts there instead | none |
 | Slack, Questions' Limits | Questions running at once | 1 to 10 | 3 |
 | Slack, Questions' Limits | Stop a question's session when idle for | 1 to 120 minutes | 5 |

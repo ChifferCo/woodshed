@@ -57,6 +57,50 @@ export function checksPass(checkRuns) {
   return (checkRuns ?? []).every((r) => r.status === 'completed' && PASSING.has(r.conclusion));
 }
 
+const NAMES_LISTED = 4;
+const listOf = (names) => names.slice(0, NAMES_LISTED).join(', ') + (names.length > NAMES_LISTED ? ` and ${names.length - NAMES_LISTED} more` : '');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * What still keeps a pull request from merging, once it is in Slack: CI finished and passed on its head commit, the
+ * latest review is an approval of that commit with no reviewer's changes still asked for, and no review thread is left
+ * unresolved (an outdated one counts, as GitHub's own conversation rule counts it). A draft or a conflict keeps it too.
+ * Pure: over what GitHub answered.
+ * @param {{pull: object, runs: object[], reviews: object[], threads: {isResolved: boolean}[], ignore?: string[]}} args
+ *   `reviews` oldest first; `ignore` check names that are no CI result, such as the review's merge risk check, whose
+ *   conclusion is its tier
+ * @returns {{kind: 'draft'|'conflict'|'failing'|'running'|'changes'|'review'|'threads', text: string, act: boolean}[]}
+ *   none when it can merge; `act` for what the session can act on (a fix, an answer), not only wait for
+ */
+export function mergeBlockers({ pull, runs, reviews, threads, ignore = [] }) {
+  const sha = String(pull.head?.sha ?? '');
+  const short = sha.slice(0, 7);
+  const blockers = [];
+  if (pull.draft) blockers.push({ kind: 'draft', text: 'it is a draft', act: false });
+  if (pull.mergeable_state === 'dirty') blockers.push({ kind: 'conflict', text: 'it has conflicts with its base branch', act: true });
+  const checks = (runs ?? []).filter((r) => !ignore.includes(r.name));
+  const failing = checks.filter((r) => r.status === 'completed' && !PASSING.has(r.conclusion)).map((r) => String(r.name));
+  const running = checks.filter((r) => r.status !== 'completed').map((r) => String(r.name));
+  if (failing.length) blockers.push({ kind: 'failing', text: `${plural(failing.length, 'check')} failed on ${short}: ${listOf(failing)}`, act: true });
+  if (running.length) blockers.push({ kind: 'running', text: `${plural(running.length, 'check')} still running on ${short}: ${listOf(running)}`, act: false });
+  // Each reviewer's own latest verdict: a request for changes stands until its reviewer approves or it is dismissed.
+  const verdicts = (reviews ?? []).filter((r) => r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED');
+  const byReviewer = new Map();
+  for (const r of verdicts) byReviewer.set(r.user?.login ?? '', r);
+  const asking = [...byReviewer.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
+  const latest = verdicts.at(-1) ?? null;
+  if (asking.length) {
+    blockers.push({ kind: 'changes', text: `changes asked for by ${listOf(asking.map((r) => `${r.user?.login ?? 'a reviewer'}${r.html_url ? ` (${r.html_url})` : ''}`))}`, act: true });
+  } else if (!latest) {
+    blockers.push({ kind: 'review', text: `no review has approved ${short}`, act: false });
+  } else if (latest.commit_id && latest.commit_id !== sha) {
+    blockers.push({ kind: 'review', text: `the latest approval is of ${String(latest.commit_id).slice(0, 7)}, not of the head commit ${short}`, act: false });
+  }
+  const open = (threads ?? []).filter((t) => !t.isResolved).length;
+  if (open) blockers.push({ kind: 'threads', text: `${plural(open, 'review thread')} unresolved`, act: true });
+  return blockers;
+}
+
 // A GitHub Actions path filter as a regular expression: `**` crosses folders, `*` and `?` do not.
 export function filterPattern(glob) {
   let out = '';

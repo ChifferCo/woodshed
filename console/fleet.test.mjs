@@ -1626,7 +1626,7 @@ test('posting one pull request does not stop a session whose other pull request 
   advance(APPROVAL_GRACE_MS);
   await fleet.tick();
   assert.equal(slack.posts.length, 2);
-  assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack']);
+  assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge']);
 });
 
 test('a pull request that closes after another was posted does not stop the session', async () => {
@@ -1774,11 +1774,44 @@ test('a stopped shared session is kept; posting its pull request to Slack stops 
   await fleet.tick();
   assert.deepEqual([...fleet.slackWaiting()], []);
   assert.equal(slack.posts.length, 1);
-  assert.deepEqual([session.status, session.stopReason, session.kept], ['stopped', 'posted to Slack', true]);
+  assert.deepEqual([session.status, session.stopReason, session.kept], ['stopped', 'posted to Slack, ready to merge', true]);
   assert.ok(session.slackPostedAt);
   advance(60_000);
   await fleet.tick();
   assert.deepEqual(store.state.slackPending, []);
+});
+
+test('a posted pull request that cannot merge yet keeps its session running, told what to fix, until it can', async () => {
+  const { fleet, github, slack, statuses, session, calls, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  github.reviews = async () => approvedReview();
+  github.checkRuns = async () => e2eRuns();
+  github.threads = [{ id: 'T1', isResolved: false, isOutdated: false, commentId: 5, author: 'mia-dev' }];
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  advance(APPROVAL_GRACE_MS);
+  await fleet.tick();
+  assert.equal(slack.posts.length, 1);
+  assert.ok(session.slackPostedAt, 'the post is kept with the session');
+  assert.equal(session.status, 'running', 'kept until its pull request can merge');
+  assert.deepEqual([...fleet.slackWaiting()], [session.id], 'and shows as in review');
+  const sent = calls.statusd.filter((c) => c.path === '/send' && c.id === session.id);
+  assert.match(sent.at(-1).body.text, /^PR #7 is in Slack, but cannot merge yet at abc: 1 review thread unresolved/);
+
+  // Paused while it waits: a new thing to act on resumes it, as review feedback does.
+  await fleet.stop(session, 'idle for 1 h');
+  github.checkRuns = async () => e2eRuns((n) => (n === 2 ? 'failure' : 'success'));
+  advance(60_000);
+  await fleet.tick();
+  assert.deepEqual([session.status, session.resumedBy], ['starting', 'woodshed'], 'resumed with what to fix');
+  assert.match(session.pendingMessages.at(-1), /1 check failed on abc: e2e run \(2\/4\)/);
+  await fleet.tick();
+  assert.equal(session.status, 'running');
+
+  github.checkRuns = async () => e2eRuns();
+  github.threads = [{ ...github.threads[0], isResolved: true }];
+  fleet.pullsChanged([7]);
+  await fleet.tick();
+  assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge']);
 });
 
 test('review feedback is typed into a running session, and resumes a stopped one', async () => {

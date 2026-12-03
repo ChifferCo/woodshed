@@ -84,6 +84,13 @@ const NO_ROOM_RETRY_MS = 60_000;
 // The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
 // console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
 // with no sign-in takes the name from the request's body, which could name anyone.
+// Why a shared session stopped once its pull request, posted to Slack, stopped waiting (prAnnouncer.mjs, mergeWatch).
+export const MERGE_STOP_REASONS = {
+  'ready to merge': 'posted to Slack, ready to merge',
+  merged: 'posted to Slack, merged',
+  closed: 'posted to Slack, closed',
+  'not ready to merge in time': 'posted to Slack, not ready to merge in time',
+};
 const GITHUB_TRIGGERS = new Set(['label', 'comment', 'qa', 'review']);
 // The merge risk labels' colours, the Actions review's.
 const MERGE_RISK_COLORS = { Low: '0e8a16', Medium: 'fbca04', High: 'd93f0b' };
@@ -370,7 +377,8 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening },
+    mergeWaitMs: () => retention().mergeWaitMs ?? DEFAULT_RETENTION.mergeWaitMs,
+    events: { dropped: prDropped, posted: prPosted, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -1894,19 +1902,28 @@ export function createFleet({
     return session;
   }
 
-  // The announcer says a pull request stopped waiting. Once one is in Slack and none of the session's others is
-  // still waiting, its work is done: it stops, keeping what it has, and shows as finished. Only a post stops it: a
-  // pull request that closed or gave up may be about to be replaced by one statusd has not reported yet.
+  // The announcer posted a pull request to Slack. Where the post is stays with it, so its thread is found again after the
+  // project's channel changes. The session goes on until the pull request can merge (prDropped).
+  function prPosted(item) {
+    const session = find(item.sessionId);
+    if (!session) return;
+    update(session, { slackPostedAt: nowIso(), ...(item.post ? { slackPost: item.post } : {}) });
+    console.log('fleet: session kept until its pull request can merge', { id: session.id, number: item.number });
+  }
+
+  // The announcer says a pull request stopped waiting. Once one that was in Slack can merge, closed, or ran out of its
+  // wait to merge, and none of the session's others is still waiting, its work is done: it stops, keeping what it has,
+  // and shows as finished. One never posted does not stop it: a pull request that closed or gave up may be about to be
+  // replaced by one statusd has not reported yet.
   async function prDropped(item, why) {
     const session = find(item.sessionId);
-    if (!session || why !== 'posted') return;
-    // Where the post is stays with it, so its thread is found again after the project's channel changes.
-    update(session, { slackPostedAt: nowIso(), ...(item.post ? { slackPost: item.post } : {}) });
+    if (!session || !item.mergeSince) return;
     if (announcer.waitingSessions().has(session.id)) {
       console.log('fleet: session kept, another pull request is still waiting', { id: session.id, number: item.number });
       return;
     }
-    if (session.status === 'queued' || session.status === 'starting' || session.status === 'running') await stop(session, 'posted to Slack');
+    const reason = MERGE_STOP_REASONS[why] ?? 'posted to Slack';
+    if (session.status === 'queued' || session.status === 'starting' || session.status === 'running') await stop(session, reason);
   }
 
   // The announcer gave up on a pull request: its assignee hears it, besides the GitHub comment the announcer leaves.

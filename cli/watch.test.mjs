@@ -57,6 +57,9 @@ test('endOf tells an idle pause, a stop at its lifetime or by a person, and a fi
   assert.deepEqual(endOf({ ...mine, stopReason: 'idle for 2 h', stoppedBy: 'mia' }, 'private'), { event: 'stopped', why: 'person' },
     'one paused and then stopped by its person is theirs');
   assert.deepEqual(endOf({ ...mine, stopReason: 'posted to Slack' }, 'private'), { event: 'finished', why: 'posted' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, ready to merge' }, 'shared'), { event: 'finished', why: 'ready' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, not ready to merge in time' }, 'shared'), { event: 'finished', why: 'unready' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, merged' }, 'shared'), { event: 'finished', why: 'merged' });
   assert.deepEqual(endOf({ status: 'stopped', kept: true, prClosedAt: 'x', prMerged: true }, 'shared'), { event: 'finished', why: 'merged' });
   assert.deepEqual(endOf({ status: 'stopped', kept: true, prClosedAt: 'x' }, 'shared'), { event: 'finished', why: 'closed' });
   assert.deepEqual(endOf({ status: 'stopped', stopReason: 'Review finished: APPROVE', review: { conclusion: 'APPROVE', reported: true } }, 'review'), { event: 'finished', why: 'reported' });

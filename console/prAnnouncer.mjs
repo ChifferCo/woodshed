@@ -9,6 +9,13 @@
 // place, which the brief links to. A pull request goes to its project's own channel when the project has one, and
 // otherwise to the console's; where it went is kept with the post (`slackPost` on the session, by the fleet).
 //
+// Once posted, the pull request keeps waiting (`mergeSince` on its item), and its session with it, until it can merge:
+// CI finished and passed on its head commit, the latest review approves that commit, and no review thread is unresolved
+// (pullGates.mjs, mergeBlockers). It is read again on each new commit and review (a webhook marks it due) and on the
+// fallback poll, and the session hears what it can act on (a failed check, changes asked for, threads left open), once for
+// each head commit and set of blockers. Once it can merge, or it closes, the session stops; after the Console settings
+// page's merge wait it gives up, with a note on the pull request saying what is still pending, and the session stops.
+//
 // A My Woodshed session's pull request is watched instead (`watch` on its item): never posted, with or without Slack,
 // it hands the session the same feedback, and once the gates pass on a head commit, the approval's notes, once for each
 // commit. It keeps watching while the session runs, so a fix pushed after an approval is watched to its own verdict, and
@@ -17,8 +24,8 @@
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
 import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
-import { approvalNotesFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
-import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
+import { approvalNotesFor, feedbackFor, gaveUpComment, mergeBlockedNotesFor, mergeWaitEndedComment, passedNotesFor } from './prMessages.mjs';
+import { checksPass, mergeBlockers, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
 const CHECK_EVERY_MS = 60_000;
@@ -72,7 +79,8 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          ownApp?: () => {slug: string, login: string}|null,
  *          runsOnName?: () => string|null,
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
- *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
+ *          mergeWaitMs?: () => number,
+ *          events?: {dropped?: (item: object, why: string) => Promise<void>|void, posted?: (item: object) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
                     listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    mention?: (item: object) => Promise<string|null>|string|null}}} deps
@@ -81,8 +89,10 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *   pull request a session on that project opened (an item with `project`),
  *   and throws when the file could not be read, which leaves each pull request waiting for its next check;
  *   `giveUpMs` is how long a pull request may wait, and `qaWaitMs` how long an approved, green one waits for its QA
- *   check, both read at each check (the Console settings page's numbers); `events` tells the fleet a pull request stopped
- *   waiting (`why` is `posted` once it is in Slack), hands it what the session should hear, and asks it
+ *   check, and `mergeWaitMs` how long a posted one may wait to be able to merge, each read at each check (the Console
+ *   settings page's numbers); `events` tells the fleet a pull request is in Slack (`posted`, its item still waiting to
+ *   be able to merge, with `mergeSince`) and that one stopped waiting (`dropped`: `why` is `ready to merge`, `merged`,
+ *   `closed` or `not ready to merge in time` for a posted one, whose item has `mergeSince`), hands it what the session should hear, and asks it
  *   whose Slack member ID to mention in the post's thread; `listening` says whether a watched pull request's session
  *   can still be told about it (`yes`), is on another pull request or none for now (`elsewhere`), or ended (`ended`), and `feedback` answers true when it was, and `later` when a watched one's session
  *   could not be typed into just now. While pull request webhooks arrive (`webhooksFlowing`), a
@@ -91,7 +101,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  */
 export function createPrAnnouncer({
   store, github, githubOf = null, defaultProjectName = () => null, slack, gates: gatesOf = async () => null, now = Date.now, giveUpMs = () => DEFAULT_RETENTION.slackGiveUpMs,
-  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
+  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, mergeWaitMs = () => DEFAULT_RETENTION.mergeWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
   sessionKnown = () => true,
 }) {
   const { state } = store;
@@ -480,17 +490,63 @@ export function createPrAnnouncer({
     const posted = await slack.postPr({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
+    if (!posted) return drop(item, 'Slack did not take it');
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
+    // In Slack: it keeps waiting, and its session with it, until it can merge.
+    item.mergeSince = new Date(now()).toISOString();
+    store.save();
+    console.log('slack: pull request posted, waiting until it can merge', { number: item.number, sessionId: item.sessionId, waitHours: mergeWaitMs() / 3_600_000 });
+    await events.posted?.(item);
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
     // Only checks still running held the merge: the pull request waits for them, and is decided again, not posted again.
-    if (decision?.retry && posted) {
+    if (decision?.retry) {
       item.autoMergeSince = new Date(now()).toISOString();
       store.save();
-      // It is posted: its session is told so, and may stop, as for any other post.
-      await events.dropped?.(item, 'posted');
       return;
     }
-    return drop(item, posted ? 'posted' : 'Slack did not take it');
+    return mergeWatch(item);
+  }
+
+  // A posted pull request: whether it can merge now, read afresh. One that can, or that closed, stops waiting; one past
+  // the merge wait gives up with a note on it; otherwise its session hears what it can act on.
+  async function mergeWatch(item) {
+    const gates = await gatesOf(item.project ?? null, item.number);
+    const pull = await gh(item).pull(item.number);
+    if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
+    const sha = pull.head.sha;
+    const [runs, reviews, threads] = await Promise.all([gh(item).checkRuns(sha), gh(item).reviews(item.number), gh(item).reviewThreads(item.number)]);
+    const blockers = mergeBlockers({ pull, runs, reviews, threads, ignore: [gates?.mergeRisk?.check].filter(Boolean) });
+    if (!blockers.length) return drop(item, 'ready to merge');
+    const said = `${sha}:${blockers.map((b) => b.text).join('|')}`;
+    if (item.mergeSaid !== said) {
+      item.mergeSaid = said;
+      store.save();
+      console.log('slack: posted pull request cannot merge yet', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: blockers.map((b) => b.kind) });
+    }
+    if (now() - Date.parse(item.mergeSince) > mergeWaitMs()) {
+      await noteMergeWaitEnded(item, pull, blockers);
+      return drop(item, 'not ready to merge in time');
+    }
+    const actionable = blockers.filter((b) => b.act);
+    // Once for each head commit and what is left to act on: a session told already is not told again on every read.
+    const told = `${sha}:${actionable.map((b) => b.text).join('|')}`;
+    if (!actionable.length || item.mergeTold === told) return;
+    item.mergeTold = told;
+    store.save();
+    console.log('slack: posted pull request\'s session told what keeps it from merging', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: actionable.map((b) => b.kind) });
+    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates }), { sha });
+  }
+
+  // The console speaks for the session it is about to stop, and tags whoever started it.
+  async function noteMergeWaitEnded(item, pull, blockers) {
+    const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
+    const hours = Math.round(mergeWaitMs() / 3_600_000);
+    try {
+      await gh(item).comment(item.number, mergeWaitEndedComment({ starter, sha: pull.head.sha, hours, blockers }));
+      console.log('slack: told the pull request why its session stopped waiting for it to merge', { number: item.number, tagged: Boolean(starter), pending: blockers.map((b) => b.kind) });
+    } catch (err) {
+      console.warn('slack: could not comment on a thread', { number: item.number, pull: item.number, message: firstLine(err) });
+    }
   }
 
   // Merge the pull request when the auto-merge rules pass. Reached only with the review approving the head and every
@@ -561,21 +617,31 @@ export function createPrAnnouncer({
   }
 
   // A pull request posted already, whose merge waited only on checks still running: decided again with each read, and
-  // let go once the decision is final or the wait runs out. It is never posted twice.
+  // let go once the decision is final or the wait runs out, back to waiting until it can merge. It is never posted twice.
   async function decideAgain(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
-    if (pull.state !== 'open') return drop(item, 'closed');
-    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
+    if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
+    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return autoMergeDone(item, 'checks still running when the wait ran out');
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
-    if (!passed) return drop(item, 'no longer approved and green');
+    if (!passed) return autoMergeDone(item, 'no longer approved and green');
     const qa = qaFor(item, pull, runs, gates?.qa ?? null);
     const comments = (await gh(item).issueComments(item.number)) ?? [];
     const reviewRuns = await reviewRunsFor(item, runs, pull.head.sha, gates);
     const brief = buildBrief({ pull, review, runs, comments, suites, qa, gates, reviewRuns, ownApp: ownApp() });
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
-    if (!decision?.retry) return drop(item, 'auto-merge decided');
+    if (!decision?.retry) return autoMergeDone(item, 'auto-merge decided');
+  }
+
+  // The auto-merge is decided: the pull request goes on waiting until it can merge (one merged just now is read closed).
+  async function autoMergeDone(item, why) {
+    delete item.autoMergeSince;
+    // One posted before posts waited to merge has none: its wait starts now.
+    item.mergeSince ??= new Date(now()).toISOString();
+    store.save();
+    console.log('auto-merge: no longer deciding, waiting until it can merge', { number: item.number, why });
+    return mergeWatch(item);
   }
 
   // The pull request's Slack post says the console merged it: a reaction on the post, so the channel sees it at a glance,
@@ -620,6 +686,7 @@ export function createPrAnnouncer({
       }
     }
     if (item.autoMergeSince) return decideAgain(item);
+    if (item.mergeSince) return mergeWatch(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
@@ -679,7 +746,8 @@ export function createPrAnnouncer({
    * the watched ones are read. */
   async function check() {
     forgetGoneSessions();
-    for (const item of pending().filter((p) => (watched(p) || slack?.available) && due(p))) {
+    // A posted pull request is followed to its merge even if Slack was disconnected since.
+    for (const item of pending().filter((p) => (watched(p) || p.mergeSince || slack?.available) && due(p))) {
       checkedAt.set(itemKey(item), now());
       try {
         await checkOne(item);
@@ -689,9 +757,9 @@ export function createPrAnnouncer({
     }
   }
 
-  /** @returns {Set<string>}  the sessions whose pull request is still waiting to be posted */
+  /** @returns {Set<string>}  the sessions whose pull request is still waiting: to be posted, or posted and to be able to merge */
   function waitingSessions() {
-    return new Set(pending().filter((p) => !watched(p) && !p.autoMergeSince).map((p) => p.sessionId));
+    return new Set(pending().filter((p) => !watched(p)).map((p) => p.sessionId));
   }
 
   // A getter: the channel is a setting, and can be set or cleared while the console runs.

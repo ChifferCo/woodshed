@@ -31,7 +31,7 @@ export function approvalNotesFor({ number, sha, review, gates, graceMinutes }) {
   const tags = rerunTags(gates);
   const waitsFor = gates.suites.length ? 'the new review and suite' : 'the new review';
   return `The review verdict on PR #${number} at ${sha.slice(0, 7)} is APPROVE: ${review.html_url}. The pull request is posted to Slack in ${graceMinutes} minutes at the earliest, `
-    + `${gates.qa ? `once ${gates.qa.check} has finished on it, ` : ''}and this session stops then. Before that, read the review's notes with \`gh pr view ${number} --comments\` and \`gh api repos/{owner}/{repo}/pulls/${number}/comments\`. `
+    + `${gates.qa ? `once ${gates.qa.check} has finished on it, ` : ''}and this session stops once it can merge after that: its CI passed, the latest review approves its head commit, and no review thread is unresolved. Before that, read the review's notes with \`gh pr view ${number} --comments\` and \`gh api repos/{owner}/{repo}/pulls/${number}/comments\`. `
     + `Fix what is real with a commit${tags ? ` whose subject has ${tags}` : ''} (the post then waits for ${waitsFor}), `
     + 'and answer what you decline in a PR comment with the reason. If there is nothing to act on, do nothing.';
 }
@@ -112,4 +112,37 @@ export function gaveUpComment({ starter, pull, review, suites, gates }) {
     : `It is ${pull.draft ? 'still a draft' : 'out of draft, and its checks have not all passed'}.`;
   return `Needs a human: ${starter ? `@${starter} ` : ''}${GAVE_UP_TEXT}, so it was not posted to Slack. ${state} `
     + `Look at the runs on ${pull.head.sha.slice(0, 7)} (a cancelled job can be re-run from the Actions page), then push a fix or ask for another run.`;
+}
+
+/**
+ * @param {{number: number, sha: string, repo: string, blockers: {text: string, kind: string, act: boolean}[], gates: object|null}} args
+ *   `blockers` what keeps the pull request from merging (pullGates.mjs, mergeBlockers), some of them the session's to act on
+ * @returns {string}  what a shared session hears while its posted pull request cannot merge yet
+ */
+export function mergeBlockedNotesFor({ number, sha, repo, blockers, gates }) {
+  const [owner, name] = String(repo ?? '').split('/');
+  const threadsQuery = `query { repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${number}) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 10) { nodes { path line body author { login } } } } } } } }`;
+  const kinds = new Set(blockers.map((b) => b.kind));
+  const todo = [
+    kinds.has('failing') ? `find out why each failed check failed (\`gh pr checks ${number}\`), and fix it if the change caused it` : null,
+    kinds.has('conflict') ? 'merge the base branch in and resolve the conflicts' : null,
+    kinds.has('changes') ? `read the reviews asking for changes (\`gh pr view ${number} --comments\`) and fix the blocking findings` : null,
+    kinds.has('threads') ? `read each unresolved review thread (\`gh api graphql -f query='${threadsQuery}'\`): fix what is real, reply in the thread with what you did or why you decline it, and resolve the ones that are settled with \`gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }' -f id=<thread id>\`` : null,
+  ].filter(Boolean);
+  const tags = gates ? rerunTags(gates) : '';
+  return `PR #${number} is in Slack, but cannot merge yet at ${sha.slice(0, 7)}: ${blockers.map((b) => b.text).join('; ')}. `
+    + 'This session stays until it can, and hears again when that changes. '
+    + `${capital(todo.join('; then '))}. ${tags ? `Put ${tags} in the subject of any commit you push, so the review and suites run on it again. ` : ''}`
+    + `If what is left needs a person's decision, ${NEEDS_HUMAN}`;
+}
+
+/**
+ * @param {{starter: string|null, sha: string, hours: number, blockers: {text: string}[]}} args
+ * @returns {string}  the note left on a posted pull request when the console stopped waiting for it to be able to merge
+ */
+export function mergeWaitEndedComment({ starter, sha, hours, blockers }) {
+  const waited = hours >= 48 && hours % 24 === 0 ? `${hours / 24} days` : `${hours} hour${hours === 1 ? '' : 's'}`;
+  return `${starter ? `@${starter} ` : ''}This pull request still could not merge ${waited} after it was posted to Slack, so its session was stopped. `
+    + `Still pending at ${sha.slice(0, 7)}:\n\n${blockers.map((b) => `- ${capital(b.text)}`).join('\n')}\n\n`
+    + 'A `/woodshed` comment resumes the session to work on it.';
 }
