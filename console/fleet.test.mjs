@@ -2254,6 +2254,52 @@ test('a question runs on its asker\'s plan through a confirmed link, and on nobo
   const unconfirmed = setup({ userSettings: ownTokens(), slackLogin: () => ({ login: 'joel', confirmed: false }), teamKey: async () => 'sk-ant-api' });
   const onKey = await ask(unconfirmed);
   assert.deepEqual([onKey.status, onKey.plan, onKey.askerLogin], ['starting', null, null], 'the team key, recorded as nobody\'s question');
+  assert.equal(onKey.openTo, null, 'and opens to nobody in the console: the link may point at someone else');
+});
+
+test('a question waiting in its line is its asker\'s already: mapped as it is made, and again at its launch', async () => {
+  const ctx = setup({ userSettings: ownTokens(), slackLogin: slackLinks(), teamKey: async () => 'sk-ant-api' });
+  // Three questions at once by default (ASK_DEFAULTS): the fourth waits.
+  for (let i = 0; i < 3; i += 1) await ask(ctx);
+  const waiting = await ask(ctx);
+  assert.deepEqual([waiting.status, waiting.openTo, waiting.plan], ['queued', 'joel', undefined], 'whose it is, and no plan before its launch');
+  const unlinked = setup({ userSettings: ownTokens(), slackLogin: slackLinks({}), teamKey: async () => 'sk-ant-api' });
+  for (let i = 0; i < 3; i += 1) await ask(unlinked);
+  assert.equal((await ask(unlinked)).openTo, null, 'not linked on People: nobody\'s to open');
+  const unread = setup({ userSettings: ownTokens(), slackLogin: () => { throw new Error('state not read'); }, teamKey: async () => 'sk-ant-api' });
+  assert.equal((await ask(unread)).openTo, null, 'a mapping that failed is no one\'s either');
+});
+
+test('a question whose asker\'s Slack link moved to another account stays with the first to open', async () => {
+  const links = { U1: 'joel' };
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: (id) => links[id] ?? null });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // An admin relinks U1 on People to another GitHub account; a follow-up in the thread resumes the question.
+  links.U1 = 'mia';
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'mia'], 'the conversation stays the first account\'s to open; the plan\'s asker follows the link');
+});
+
+test('a relinked question that cannot launch tells its first asker nothing of the new account', async () => {
+  const links = { U1: 'joel' };
+  let teamKeySet = true;
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel'], tokens: { joel: 'sk-ant-oat01-joel' } }), slackLogin: (id) => links[id] ?? null, teamKey: async () => (teamKeySet ? 'sk-ant-api' : null) });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // Relinked to mia, who may not run it on her own Claude here, on a console whose team key is gone since.
+  links.U1 = 'mia';
+  teamKeySet = false;
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.equal(session.status, 'failed');
+  assert.equal(session.openTo, 'joel');
+  assert.deepEqual(session.noClaude, { login: null, why: 'asker-refused' }, 'mia is refused here, and neither her login nor the reason is kept');
+  assert.doesNotMatch(session.error, /mia/, 'no login of the new account on the card');
+  assert.match(session.error, /^this question cannot run on the Claude of the person who asked/, 'the sentence the thread gets, naming nobody');
 });
 
 test('a follow-up from someone else, resumed, still runs on the first asker\'s Claude', async () => {
@@ -2319,7 +2365,7 @@ test('the thread\'s words for a question with no Claude are Markdown, with links
   assert.equal(shown[0], 'this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
     + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), and confirm their Slack account on [My settings → Slack](https://console.test/settings#my-slack), '
     + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
-    + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session\'s page says which: https://console.test/s/abcd1234');
+    + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The question\'s page says which, for the person who asked: https://console.test/s/abcd1234');
   assert.doesNotMatch(shown[0], /joel/);
   assert.equal(noClaudeText({ login: 'joel', why: 'token-unread' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }), shown[0],
     'a token not read just now reads as the others: it would say they saved one');

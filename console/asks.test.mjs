@@ -95,7 +95,7 @@ test('a question runs on its asker\'s own Claude, and with none and no key its t
     assert.equal(notice.markdown, 'Sorry, no answer: this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
       + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), and confirm their Slack account on [My settings → Slack](https://console.test/settings#my-slack), '
       + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
-      + `[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session's page says which: https://console.test/s/${session.id} Then mention me again in this thread.`);
+      + `[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The question's page says which, for the person who asked: https://console.test/s/${session.id} Then mention me again in this thread.`);
     assert.doesNotMatch(notice.markdown, /mia|ana|no Claude token saved|not linked|could not be read/);
   }
 });
@@ -190,6 +190,20 @@ test('a mention in the thread is typed into its running session', async () => {
   assert.equal(calls.sent.length, 1);
   assert.match(calls.sent[0].text, /from the person who asked:\nand for loops\?$/);
   assert.equal(fleet.sessions().length, 1);
+});
+
+test('a question is its asker\'s to open in the console, and anyone in the thread still follows up there', async () => {
+  const { asks, fleet, calls } = setup({ slackLogin: (id) => ({ U1: 'joel', U2: 'mia' })[id] ?? null });
+  const { sessionId } = await asks.handleMention(mention);
+  const session = fleet.find(sessionId);
+  assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'joel']);
+  // The link opens for the person who asked alone (sessions.mjs, canSee): it says so.
+  assert.equal(calls.replies[0].markdown, `Looking into it. The person who asked can [watch it read the code](https://console.test/s/${sessionId}) in the console.`);
+  await fleet.tick();
+  const result = await asks.handleMention({ ...mention, eventId: 'Ev2', user: 'U2', ts: '100.5', threadTs: '100.1', text: '<@B1> and for loops?' });
+  assert.deepEqual(result, { outcome: 'sent', sessionId }, 'a follow-up from someone else is typed into the same session');
+  assert.match(calls.sent[0].text, /from someone else:\nand for loops\?$/);
+  assert.equal(session.askerLogin, 'joel', 'and it stays the first asker\'s');
 });
 
 test('a mention in the thread of a stopped question resumes it, and one in a new thread starts another', async () => {

@@ -327,7 +327,9 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
   // A Slack thread: one sentence whatever the asker's reason, naming no one, with the session's page for which. A token
   // not read just now is said there too: that one would tell the channel they saved one.
   if (shown && (asker || why === 'token-unread')) {
-    const which = sessionUrl ? ` The session's page says which: ${sessionUrl}` : '';
+    // The page opens only for the person who asked (sessions.mjs, canSee): the rest of the thread is not sent to a
+    // page that refuses them.
+    const which = sessionUrl ? ` The question's page says which, for the person who asked: ${sessionUrl}` : '';
     return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
       + `their Claude token and keep ${switchName} on, on ${mySettings}, and confirm their Slack account on `
       + `${at('/settings#my-slack', 'My settings → Slack')}, an admin can check their Slack link and Sessions from GitHub on `
@@ -793,14 +795,7 @@ export function createFleet({
   // the only name the proxy and the session API accept for an ask's plan (sessions.mjs, planStarter).
   async function askPlan(session) {
     if (!slackLogin) return { plan: null, why: 'slack', login: null };
-    let found = null;
-    try {
-      found = session.slack?.user ? slackLogin(session.slack.user) : null;
-    } catch (err) {
-      console.warn('fleet: the asker\'s GitHub login not read, the team key it is', { id: session.id, message: firstLine(err) });
-    }
-    // A bare login is a link that needs no confirming (a caller with no confirmations, such as askInImage.mjs).
-    const { login = null, confirmed = true } = typeof found === 'string' ? { login: found } : found ?? {};
+    const { login, confirmed } = askerLinkOf(session, 'fleet: the asker\'s GitHub login not read, the team key it is');
     if (!login) return { plan: null, why: 'asker-unlinked', login: null };
     // A link matched by email that neither its person nor an admin confirmed may point at someone else (a work email
     // Slack gave to a new person): it spends nobody's plan, and the question is recorded as nobody's.
@@ -814,6 +809,28 @@ export function createFleet({
       return { plan: null, why: 'asker-refused', login, refused };
     }
     return ownPlan(session, login);
+  }
+
+  // The GitHub login People links a question's first asker to (slackPeople.mjs), and whether the link is confirmed: a
+  // login of null when not linked, or not read. A bare login is a link that needs no confirming (a caller with no
+  // confirmations, such as askInImage.mjs).
+  function askerLinkOf(session, warning) {
+    if (!slackLogin || !session.slack?.user) return { login: null, confirmed: false };
+    let found = null;
+    try {
+      found = slackLogin(session.slack.user);
+    } catch (err) {
+      console.warn(warning, { id: session.id, message: firstLine(err) });
+    }
+    const { login = null, confirmed = true } = typeof found === 'string' ? { login: found } : found ?? {};
+    return { login, confirmed };
+  }
+
+  // Who may open a question in the console: its asker through a confirmed link alone, as only that link may spend their
+  // plan. One not confirmed may point at someone else (a work email Slack gave to a new person), so it opens to nobody.
+  function askerLoginOf(session, warning) {
+    const { login, confirmed } = askerLinkOf(session, warning);
+    return confirmed ? login : null;
   }
 
   // The person's own plan when their switch for shared sessions is on and a token is saved; otherwise why not.
@@ -871,7 +888,13 @@ export function createFleet({
     if (!session.owner) {
       const { plan, why, login, refused } = await planFor(session);
       // An ask's asker is mapped again at each launch (a Resume too), so a link changed on People since is followed.
-      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login } : {}) });
+      // `openTo` is set once, at the first confirmed link that names someone: an asker linked only later gets their question,
+      // and one whose link moved to another account keeps it with the account that saw it first.
+      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login, ...(!session.openTo && login ? { openTo: login } : {}) } : {}) });
+      const relinked = isAsk(session) && Boolean(login && session.openTo && login.toLowerCase() !== session.openTo.toLowerCase());
+      if (relinked) {
+        console.log('fleet: the asker\'s link names another account now, the question stays with the first', { id: session.id, openTo: session.openTo, asker: login });
+      }
       console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key', ...(isAsk(session) ? { asker: login } : {}) });
       // A claude on the team key with no team key would stop at its first call, in a terminal nobody may be watching:
       // it fails here instead, saying why and how to fix it, on the card, the issue and the Slack thread. A review
@@ -881,8 +904,13 @@ export function createFleet({
         // A question's reasons say it was its asker's (noClaudeText), all but a token not read just now.
         const shownWhy = isAsk(session) && (reason === 'no-token' || reason === 'switched-off') ? `asker-${reason}` : reason;
         const noClaude = { login: login ?? null, why: shownWhy ?? (isAsk(session) ? 'slack' : 'not-vouched'), ...(refused ? { reason: refused } : {}) };
-        console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why });
-        update(session, { status: 'failed', stoppedAt: nowIso(), error: noClaudeText(noClaude, null, { markdown: false }), noClaude });
+        console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why, ...(relinked ? { asker: login, openTo: session.openTo } : {}) });
+        // A question its asker's link moved off is still the first account's to open: its card names nothing of the new
+        // account's (its login, or which of its settings is missing), only the fixes the Slack thread is given. The
+        // line above says which, for whoever reads the console's log.
+        const kept = relinked ? { login: null, why: noClaude.why } : noClaude;
+        const error = relinked ? noClaudeText(kept, null, { markdown: false, shown: true }) : noClaudeText(noClaude, null, { markdown: false });
+        update(session, { status: 'failed', stoppedAt: nowIso(), error, noClaude: kept });
         // A QA run says so in its own comment, which it keeps writing over (postQaComment); the rest as any failure.
         if (isQa(session)) {
           const project = projectFor(config, session);
@@ -1036,10 +1064,16 @@ export function createFleet({
       ...(trigger === 'console' && signedIn ? { signedIn: true } : {}),
       ...(assignTo ? { assignee: assignTo.login, assignedBy: assignTo.login, assignedHow: assignTo.how, assignedAt: nowIso() } : {}),
     };
+    // Who may open a question in the console (`openTo`, sessions.mjs canSee) is its asker, mapped as it is made, so a
+    // question waiting in its line or starting is theirs already. It is kept apart from `askerLogin`, which the launch
+    // maps again for the plan (askPlan): a Slack link changed on People since never hands an earlier conversation to
+    // another account.
+    if (kind === 'ask') session.openTo = askerLoginOf(session, 'fleet: the asker\'s GitHub login not read, nobody opens the question in the console');
     state.sessions.push(session);
     store.save();
     console.log('fleet: session created', {
       id, kind, number, trigger, startedBy, private: Boolean(owner), resumed: Boolean(branch), background, assignee: session.assignee ?? null, qa: Boolean(qa),
+      ...(kind === 'ask' ? { asker: session.openTo } : {}),
       ...(project.default ? {} : { project: project.name, repo: project.repo }),
       ...(session.herdrParent ? { herdrParent: true } : {}),
       ...(session.startedFrom ? { startedFrom: session.startedFrom, ...(session.startedApart ? { startedApart: true } : {}) } : {}),

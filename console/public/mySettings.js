@@ -318,7 +318,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       }),
       h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
-        ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
+        ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see and type into the shared sessions; a question is yours alone to open in the console, and anyone in its Slack thread can follow up there, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
       !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'));
   }

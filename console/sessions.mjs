@@ -164,13 +164,24 @@ export function routeQa({ sessions, number }) {
 
 /**
  * A shared session, started from GitHub, is open to everyone signed in. A private one, started from My Woodshed,
- * has an `owner` and is open to that login alone.
- * @param {{owner?: string|null}} session
- * @param {string|null} login  who is asking; null where the console has no sign-in
+ * has an `owner` and is open to that login alone. A question from Slack is open to whoever asked it and nobody else,
+ * admins included, as a private session is: `openTo`, the GitHub login People linked the first asker's Slack
+ * account to when the question first named one. It runs on its asker's own Claude, and its card says which of their
+ * settings is missing, which is theirs to see. Everyone in its Slack thread still asks and follows up there. A question
+ * whose asker is not linked is nobody's to open in the console.
+ * @param {{owner?: string|null, kind?: string, openTo?: string|null}} session
+ * @param {string|null} login  who is asking; null where the console has no sign-in, which tells nobody apart
  * @returns {boolean}
  */
 export function canSee(session, login) {
-  return !session.owner || session.owner === login;
+  if (session.owner) return session.owner === login;
+  if (isAsk(session)) return !login || sameLogin(session.openTo, login);
+  return true;
+}
+
+// GitHub logins are not case-sensitive, and People's Slack link may keep one in another case than the sign-in's.
+function sameLogin(a, b) {
+  return Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
 }
 
 /**

@@ -108,7 +108,9 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
     });
     // Refused at its start (no Claude to run on): the thread hears that, and how to fix it, from tick alone.
     if (session.noClaude) return { outcome: 'started', sessionId: session.id };
-    await slack.reply({ channel, threadTs, markdown: `Looking into it. [Watch it read the code](${sessionLink(publicUrl, session.id, linkQuery)}).` })
+    // The page opens for the person who asked alone (sessions.mjs, canSee), so the link says whose it is: others in
+    // the thread follow the answer here.
+    await slack.reply({ channel, threadTs, markdown: `Looking into it. The person who asked can [watch it read the code](${sessionLink(publicUrl, session.id, linkQuery)}) in the console.` })
       .catch((err) => console.warn('asks: start reply not posted', { id: session.id, message: String(err?.message ?? err) }));
     return { outcome: 'started', sessionId: session.id };
   }
