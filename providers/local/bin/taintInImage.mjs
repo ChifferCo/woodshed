@@ -180,14 +180,23 @@ async function main() {
   await check(session, 'docs', `curl -sS --max-time 20 -o /dev/null -w "%{http_code}\\n" -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/mcp/docs" -d '{"jsonrpc":"2.0","id":9,"method":"tools/list"}'`);
   console.log({ taintedAt: session.taintedAt ?? null, docsCalls: mcpCalls.filter((c) => c.claims?.aud === 'docs').map((c) => c.method) });
 
-  say('From inside the session: a call to the MCP relay, which taints it before it is forwarded (the call\'s own connection goes with the network it was on)');
-  await check(session, 'taint', `curl -sS --max-time 20 -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/prod-mcp" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'`);
+  say('Discovery taints nothing: initialize and tools/list reach the production server with the session free, and the lists of resources are answered empty by the relay');
+  for (const rpc of ['{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}', '{"jsonrpc":"2.0","id":3,"method":"tools/list"}', '{"jsonrpc":"2.0","id":4,"method":"resources/list"}']) {
+    await check(session, 'discover', `curl -sS --max-time 20 -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/prod-mcp" -d '${rpc}'`);
+  }
+  console.log({ taintedAt: session.taintedAt ?? null, prodCalls: mcpCalls.filter((c) => c.claims?.aud !== 'docs').map((c) => c.method), settings: 'see below' });
+  await check(session, 'settings', `jq -c '.permissions.ask' /tmp/woodshed-claude-settings.json; ps -eo args | grep -m1 'claude.*--settings' | grep -o -- '--settings [^ ]*'`);
+  if (session.taintedAt) throw new Error('discovery tainted the session');
+
+  const callsBeforeTaint = mcpCalls.length;
+  say('From inside the session: a tool call to the MCP relay, which taints it before it is forwarded (the call\'s own connection goes with the network it was on)');
+  await check(session, 'taint', `curl -sS --max-time 20 -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/prod-mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"orders_lookup","arguments":{"id":"42"}}}'`);
   console.log({ taintedAt: session.taintedAt, endpoint: session.endpoint, session: networksOf(`woodshed-${session.id}`), gateway: networksOf(gatewayName(session.id)) });
   console.log('MCP server saw:', mcpCalls.map((c) => ({ method: c.method, aud: c.claims?.aud, sub: c.claims?.sub, session_id: c.claims?.session_id, repo: c.claims?.repo })));
 
   say('statusd is told, and claude reopens on the console\'s proxy with woodshed-prod on');
   await waitFor('the session to be told', async () => { await fleet.tick(); return Boolean(session.taintNoticedAt); }, 120_000);
-  await waitFor('claude to call woodshed-prod after it reopened', async () => mcpCalls.some((c) => c.method === 'tools/list'), 180_000);
+  await waitFor('claude to call woodshed-prod after it reopened', async () => mcpCalls.slice(callsBeforeTaint).some((c) => c.method === 'tools/list'), 180_000);
   console.log('MCP server saw:', mcpCalls.map((c) => c.method));
   await check(session, 'servers', `jq -c '.mcpServers | keys' /tmp/woodshed-mcp.json; jq -c '.projects["/work/woodshed"].disabledMcpServers' ~/.claude.json`);
 

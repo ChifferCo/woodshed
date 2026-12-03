@@ -32,7 +32,8 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   server lists, may read production through it (such as woodshed-prod-mcp), relayed by the console (docs/reference.md
   "Production access"). Admins add one on Console settings, or the installation names one (`WOODSHED_PROD_MCP_URL`),
   and only where the console can lock a session down. Its tools are listed in /mcp from the start (the relay lets
-  `initialize`, `ping` and the lists through untainted: names and descriptions, no records), and claude asks the person
+  `initialize`, `ping` and `tools/list` through untainted: names and descriptions, no records; the lists of resources and
+  prompts it answers empty itself), and claude asks the person
   before one runs, an ask rule that holds in auto mode too, which is a courtesy and not the guard. Its first relayed call
   that can return production data (anything not on `NON_TAINTING` in `console/mcpRelay.mjs`) taints the session, and the call goes on
   only once its network is locked down, outside its container (the docker launcher's isolated network, AWS's guarded
@@ -173,7 +174,7 @@ URL on top of each env file's Repo settings values
   that existed when it started: its log says `MCP servers offered` with them, or nothing when it got none
   (a production server is on in `/mcp` and asks before a tool runs: `/tmp/woodshed-claude-settings.json` in the session
   holds the rule and hook, written by `taint.mjs mcp-config`; a claude that does not ask was opened on `claudeHooks.json`
-  alone, an image from before; `mcpRelay: first call relayed` has `taints` for whether that call locked it down)
+  alone, an image from before; `mcpRelay: first call relayed` is logged for a session's first call to the server and again for the first that locked it down, `taints` says which)
   (`WOODSHED_MCP_SERVERS`, from `mcpServers.forSession`: a QA run, a review and a Codex session get none, a shared one
   only those marked for shared sessions, a production one only where the console can lock a session down). The console
   logs `mcpRelay: refused` with `server` and `why` (a person or repo the server does not list, a session that is not

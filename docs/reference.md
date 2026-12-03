@@ -241,16 +241,18 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
 - **The taint.** The first relayed call to a production server that can return production data taints the session
   before it is forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and
   sends the call on. Which calls those are is an allowlist of the ones that cannot (`NON_TAINTING` in
-  `console/mcpRelay.mjs`): `initialize`, `server/discover` (what Claude Code sends first), `notifications/initialized`, `notifications/cancelled`, `ping`, `tools/list`,
-  `resources/list`, `resources/templates/list` and `prompts/list`. They answer with the server's name, capabilities and
-  instructions, and the names, descriptions and schemas of what it offers, which it writes once for every caller, so
-  claude connects and lists the tools with the session still free. Anything else taints: `tools/call`, `resources/read`,
-  `prompts/get`, `completion/complete`, any other method, a response to the server's own request, a batch with one of
-  those in it, a body over 256 KB or that is not JSON-RPC. The relay forwards a non-tainting call as it read it
-  (re-serialized), so a duplicate key cannot be read one way here and another by the server. A GET (the stream a server
-  opens to send what it was not asked for) is answered 405 until the taint. This relies on a production server listing
-  only names and descriptions there, as woodshed-prod-mcp does: one whose `resources/list` or tool descriptions hold
-  records is not one to add.
+  `console/mcpRelay.mjs`): `initialize`, `server/discover` (what Claude Code sends first), `notifications/initialized`, `notifications/cancelled`,
+  `ping` and `tools/list`. They answer with the server's name, capabilities and instructions, and its tools' names,
+  descriptions and schemas, which it writes once for every caller, so claude connects and lists the tools with the
+  session still free. The lists of what a server holds (`resources/list`, `resources/templates/list`, `prompts/list`)
+  could name records, so the relay never forwards them before the taint: it answers them empty itself, and the reopened
+  claude lists them again through the lockdown. Anything else taints: `tools/call`, `resources/read`, `prompts/get`,
+  `completion/complete`, any other method, a response to the server's own request, a batch with one of those in it,
+  a body over 256 KB or that is not JSON-RPC. The relay forwards a non-tainting call as it read it (re-serialized), so
+  a duplicate key cannot be read one way here and another by the server. A GET (the stream a server opens to send what
+  it was not asked for) is answered 405 until the taint. A session that started before it could be locked down
+  (`mayUseProduction`) gets none of it: 503, as for a tainting call. This relies on a production server putting no
+  records in its tools' names and descriptions, as woodshed-prod-mcp does: one that does is not one to add.
 - **The ask.** Before the taint, claude's settings (`/tmp/woodshed-claude-settings.json`: `claudeHooks.json` and,
   for each production server, a `permissions.ask` rule `mcp__<name>` and a PreToolUse hook, `session/prodAsk.mjs`)
   make claude ask the person before any tool of a production server runs, and the prompt says that approving locks

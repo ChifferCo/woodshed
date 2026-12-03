@@ -9,7 +9,8 @@
 // A production server's first call from a session that can return production data taints the session before the call
 // goes on: the fleet locks its network down and only then is the call forwarded (fleet.taint). Which calls those are is
 // an allowlist of the ones that cannot (NON_TAINTING): initialize, server/discover, the initialized notification, ping
-// and the lists. Everything else taints: tools/call, resources/read, prompts/get, completion/complete, a response to the
+// and tools/list. The lists of resources, resource templates and prompts could hold records, so the relay answers them
+// empty itself and never forwards them before the taint. Everything else taints: tools/call, resources/read, prompts/get, completion/complete, a response to the
 // server's own request, a batch with one such message in it, and a body the relay cannot read as JSON-RPC. So claude
 // can connect to a production server and list its tools while the session is still free. A session that cannot be
 // locked down is refused and stays untainted. Nothing ever makes a session untainted again, and a tainted session's
@@ -31,14 +32,17 @@ const HEADER_CACHE_MS = 60_000;
 // Authorization, a cookie or anything hop-by-hop.
 // The only JSON-RPC methods a production server is called with before the taint. What each can answer: initialize
 // and server/discover (which Claude Code 2.1.336 sends first), the server's name, version, capabilities and
-// instructions; tools/list, its tools' names, descriptions and input
-// schemas, which the server writes once for all callers; resources/list and prompts/list, the names and descriptions
-// of what it offers; ping and the notifications, nothing. None of them reads a record. Not here: anything that names a
+// instructions; tools/list, its tools' names, descriptions and input schemas, which the server writes once for all
+// callers (a server that puts records in them is not one to add as production); ping and the notifications, nothing.
+// None of them reads a record. Not here: anything that names a
 // record or runs a tool (tools/call, resources/read, prompts/get, completion/complete) or that the relay does not know.
 export const NON_TAINTING = new Set([
-  'initialize', 'server/discover', 'notifications/initialized', 'notifications/cancelled', 'ping',
-  'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list',
+  'initialize', 'server/discover', 'notifications/initialized', 'notifications/cancelled', 'ping', 'tools/list',
 ]);
+// Lists of what a server holds are not forwarded before the taint, since a server may list live records (a resource
+// per invoice, say) whose names or links are data. The relay answers them empty itself, so claude sees none yet; the
+// taint reopens claude, which lists them again through the lockdown.
+const EMPTY_LISTS = { 'resources/list': { resources: [] }, 'resources/templates/list': { resourceTemplates: [] }, 'prompts/list': { prompts: [] } };
 // A body larger than this is not read for its method: it taints.
 const PEEK_BYTES = 256 * 1024;
 
@@ -51,6 +55,8 @@ const PEEK_BYTES = 256 * 1024;
 export function classifyCall(body) {
   try {
     const parsed = JSON.parse(body.toString('utf8'));
+    const empty = !Array.isArray(parsed) && typeof parsed?.method === 'string' && parsed.id !== undefined && parsed.id !== null ? EMPTY_LISTS[parsed.method] : undefined;
+    if (empty) return { taints: false, methods: [parsed.method], body: null, answer: Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: empty })) };
     const list = Array.isArray(parsed) ? parsed : [parsed];
     const methods = list.map((m) => (m && typeof m === 'object' && typeof m.method === 'string' ? m.method : null));
     if (!methods.length || !methods.every((m) => m && NON_TAINTING.has(m))) return { taints: true, methods: methods.filter(Boolean), body: null };
@@ -269,6 +275,7 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     let sent = null;
     let taints = Boolean(server.production);
     let methods = [];
+    let answer = null;
     if (server.production && !session.taintedAt) {
       if (req.method === 'GET') {
         // The stream a server opens to send claude what it was not asked for: it may carry anything, so it is not opened
@@ -285,9 +292,20 @@ function forward(req, res, session, server, suffix, added, sent = null) {
         taints = verdict.taints;
         methods = verdict.methods;
         sent = verdict.taints ? peeked : { body: verdict.body };
+        answer = verdict.answer ?? null;
       }
     } else if (server.production) {
       taints = false;
+    }
+    // A session that could not be locked down when it started (fleet.taint refuses it) gets nothing before the taint
+    // either, not even a list of tools.
+    if (server.production && !taints && !session.taintedAt && !session.mayUseProduction) {
+      return refuse(503, 'this session started before it could use production, so it cannot be locked down: start a new My Woodshed session, which starts ready for it. This call was not sent.',
+        { message: 'mcpRelay: refused, the session was not locked down', fields: { sessionId: session.id, server: server.name, owner: session.owner, why: 'started before it could use production' } });
+    }
+    if (answer) {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      return res.end(answer);
     }
     if (server.production && taints && !session.taintedAt) {
       try {
@@ -306,7 +324,8 @@ function forward(req, res, session, server, suffix, added, sent = null) {
       return refuse(err?.status ?? 503, err?.shown ? err.message : `the console could not make what ${server.name} takes`,
         { message: 'mcpRelay: auth not added', fields: { sessionId: session.id, server: server.name, auth: server.auth, message: err?.message } });
     }
-    const key = `${session.id}\n${server.name}`;
+    // The first call and the first one that locked the session down are logged apart: connecting comes first.
+    const key = `${session.id}\n${server.name}\n${Boolean(server.production && taints)}`;
     if (!relayed.has(key)) {
       if (relayed.size >= 5000) relayed.clear();
       relayed.add(key);

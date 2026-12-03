@@ -1299,7 +1299,7 @@ with `WOODSHED_PROD_MCP_PEOPLE` and `_REPOS`).
 - **The relay** (`mcpRelay.mjs`): `/mcp/<name>` (and `/prod-mcp` for the environment's `woodshed-prod`) on the session
   API. Each call goes on with the server's auth, for woodshed-prod-mcp a signed token with `aud` `woodshed-prod-mcp`.
 - **The session.** An eligible session's claude gets the production server from `--mcp-config` (`/tmp/woodshed-mcp.json`),
-  on in `/mcp`: claude connects and lists its tools, which the relay lets through untainted (`NON_TAINTING`, docs/reference.md
+  on in `/mcp`: claude connects and lists its tools, which the relay lets through untainted (`NON_TAINTING`; the lists of resources and prompts it answers empty itself, docs/reference.md
   "Production access"), and asks its person before a tool runs (`permissions.ask`, session/README.md). It is
   never started without the machine's Docker socket, which would let it undo a lockdown (its own, under Sysbox, stays).
 - **Who can be tainted**: only a session that could use a production server when it started, first or on a Resume (`mayUseProduction` on

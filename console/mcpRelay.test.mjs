@@ -190,7 +190,7 @@ test('a production server\'s initialize, lists and ping go on with the session f
   const mcp = await fakeMcp(t);
   const settings = mcpSettings({ WOODSHED_PROD_MCP_URL: mcp.url, WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://c.test');
   const order = [];
-  const session = { id: 'a1b2c3d4', owner: 'joel', kind: 'task' };
+  const session = { id: 'a1b2c3d4', owner: 'joel', kind: 'task', mayUseProduction: true };
   const { base, as } = await relayOn(t, {
     settings,
     taint: async (s, { why }) => { order.push(`${why} (forwarded so far: ${mcp.seen.length})`); s.taintedAt = 'now'; return s; },
@@ -198,12 +198,20 @@ test('a production server\'s initialize, lists and ping go on with the session f
   as(session);
   const post = (body) => fetch(`${base}/prod-mcp`, { method: 'POST', headers: { authorization: 'Bearer T', 'content-type': 'application/json' }, body });
   const rpc = (method, id = 1) => JSON.stringify({ jsonrpc: '2.0', id, method, params: {} });
-  for (const method of ['initialize', 'server/discover', 'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list', 'ping']) {
+  for (const method of ['initialize', 'server/discover', 'tools/list', 'ping']) {
     assert.equal((await post(rpc(method))).status, 200, method);
   }
+  // What a server holds is never forwarded before the taint: a resource per invoice, say, is data. The relay answers
+  // the lists empty itself.
+  const before = mcp.seen.length;
+  for (const [method, key] of [['resources/list', 'resources'], ['resources/templates/list', 'resourceTemplates'], ['prompts/list', 'prompts']]) {
+    const answer = await (await post(rpc(method, 7))).json();
+    assert.deepEqual(answer, { jsonrpc: '2.0', id: 7, result: { [key]: [] } }, method);
+  }
+  assert.equal(mcp.seen.length, before, 'none reached the server');
   assert.equal((await post(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))).status, 200);
   assert.equal((await post(`[${rpc('ping')},${rpc('tools/list', 2)}]`)).status, 200, 'a batch of them');
-  assert.equal(mcp.seen.length, 9, 'each went on');
+  assert.equal(mcp.seen.length, 6, 'each went on');
   assert.deepEqual(order, [], 'none of them tainted the session');
   assert.equal(session.taintedAt, undefined);
   assert.ok(mcp.seen.every((c) => /^Bearer /.test(c.headers.authorization) && c.headers.authorization !== 'Bearer T'));
@@ -211,19 +219,19 @@ test('a production server\'s initialize, lists and ping go on with the session f
   // The stream a server opens by itself may carry anything: not before the taint.
   const stream = await fetch(`${base}/prod-mcp`, { headers: { authorization: 'Bearer T', accept: 'text/event-stream' } });
   assert.equal(stream.status, 405);
-  assert.equal(mcp.seen.length, 9);
+  assert.equal(mcp.seen.length, 6);
   assert.deepEqual(order, []);
 
   // A duplicate key is read one way by JSON.parse and may be read the other by the server: what goes on is the body as
   // the relay read it, not the bytes it was sent.
   await post('{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/list"}');
-  assert.equal(JSON.parse(mcp.seen[9].body).method, 'tools/list');
-  assert.equal(mcp.seen[9].body.match(/"method"/g).length, 1, 'one method, the one decided on');
+  assert.equal(JSON.parse(mcp.seen[6].body).method, 'tools/list');
+  assert.equal(mcp.seen[6].body.match(/"method"/g).length, 1, 'one method, the one decided on');
   assert.deepEqual(order, []);
 
   // Anything else taints, and the lock down comes before it is sent. These each get their own untainted session.
   const cases = [
-    rpc('tools/call'), rpc('resources/read'), rpc('prompts/get'), rpc('completion/complete'), rpc('logging/setLevel'),
+    rpc('tools/call'), rpc('resources/read'), `[${rpc('resources/list')}]`, JSON.stringify({ jsonrpc: '2.0', method: 'resources/list' }), rpc('prompts/get'), rpc('completion/complete'), rpc('logging/setLevel'),
     JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), '[]', 'not json', `[${rpc('ping')},${rpc('tools/call', 2)}]`,
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(300 * 1024) }),
   ];
@@ -231,7 +239,7 @@ test('a production server\'s initialize, lists and ping go on with the session f
   for (const body of cases) {
     order.length = 0;
     const before = mcp.seen.length;
-    as({ id: `s${n += 1}`, owner: 'joel', kind: 'task' });
+    as({ id: `s${n += 1}`, owner: 'joel', kind: 'task', mayUseProduction: true });
     await post(body);
     assert.equal(order.length, 1, `${body.slice(0, 40)} taints`);
     assert.match(order[0], /\(forwarded so far: \d+\)/);
@@ -239,6 +247,20 @@ test('a production server\'s initialize, lists and ping go on with the session f
     assert.equal(mcp.seen.length, before + 1);
     assert.equal(mcp.seen.at(-1).body.length >= body.length || body === '[]', true, 'a tainting body goes on as it came');
   }
+});
+
+test('a session that started before it could be locked down gets nothing from a production server, not even a list of tools', async (t) => {
+  quietly(t);
+  const mcp = await fakeMcp(t);
+  const settings = mcpSettings({ WOODSHED_PROD_MCP_URL: mcp.url, WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://c.test');
+  const { base, as } = await relayOn(t, { settings, taint: async () => {} });
+  as({ id: 'old', owner: 'joel', kind: 'task' });
+  for (const method of ['initialize', 'tools/list', 'resources/list']) {
+    const res = await fetch(`${base}/prod-mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }) });
+    assert.equal(res.status, 503, method);
+    assert.match((await res.json()).error, /started before it could use production/);
+  }
+  assert.equal(mcp.seen.length, 0);
 });
 
 test('the relay refuses a session it may not serve, and one it could not lock down, sending nothing on', async (t) => {
