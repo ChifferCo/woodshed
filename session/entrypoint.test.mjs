@@ -1910,7 +1910,7 @@ test('a session offered a production MCP server is told it exists, that it is th
   assert.doesNotMatch(rules, /`docs`/, 'an ordinary server is not named');
   assert.match(rules, /Production data is reached only through it/);
   assert.match(rules, /repo's own MCP servers .* local or development data only/s);
-  assert.match(rules, /Never ask for or use cloud or database credentials/);
+  assert.match(rules, /Never ask for or use cloud or production database credentials/);
   assert.match(rules, /first call locks the session down for good:\s+no internet and no other MCP servers/);
   assert.doesNotMatch(rules, /\{\{/);
   const two = writePrompt({ attachments: false, mcp: [...prod, { name: 'other-prod', production: true }] }).rules;
