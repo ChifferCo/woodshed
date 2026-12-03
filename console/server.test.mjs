@@ -3142,11 +3142,12 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   };
   let hasClaude = false;
   let hasGrok = false;
+  let grokSaved = 'xai-dummy-owner-grok-key';
   const userSettings = {
     claudeToken: async () => hasClaude ? 'dummy-owner-claude-token' : null,
     agentAuth: async (owner, agent) => {
       if (owner !== 'local') return null;
-      if (agent === 'grok' && hasGrok) return 'xai-dummy-owner-grok-key';
+      if (agent === 'grok' && hasGrok) return grokSaved;
       return null;
     },
   };
@@ -3167,7 +3168,7 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   assert.equal((await call('/api/sessions/2c3d4e5f/agents', { agent: 'claude' })).status, 409, 'a tainted session starts none');
   const missingGrok = await call('/api/sessions/0a1b2c3d/agents', { agent: 'grok' });
   assert.equal(missingGrok.status, 409);
-  assert.match((await missingGrok.json()).error, /save an xAI API key on My settings/);
+  assert.match((await missingGrok.json()).error, /@local has no Grok Build sign-in saved: save a Grok Build sign-in on My settings to run Grok alongside another agent$/);
   assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'opencode', model: 'openai/gpt-5' })).status, 409);
   const missingClaude = await call('/api/sessions/3d4e5f6a/agents', { agent: 'claude' });
   assert.equal(missingClaude.status, 409);
@@ -3200,6 +3201,20 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
   assert.deepEqual(JSON.parse(asked.at(-1).body), { agent: 'grok', model: '', effort: '', permissionMode: 'plan', prompt: '' });
   assert.equal((await call('/api/sessions/3d4e5f6a/agents', { agent: 'grok' })).status, 200);
   assert.equal(JSON.parse(asked.at(-1).body).grokAuth, undefined, 'a Grok session already has its owner’s sign-in');
+  // A saved login runs Grok beside another agent too, while it has not ended; the console holds it, so the start carries none of it.
+  const loginAt = (ms) => JSON.stringify({ 'https://auth.x.ai::made-up': { key: 'made-up-dummy-login-access', refresh_token: 'made-up-dummy-login-refresh', expires_at: new Date(Date.now() + ms).toISOString() } });
+  grokSaved = loginAt(3_600_000);
+  const before = asked.length;
+  assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'grok' })).status, 200, 'a login that has not ended starts Grok beside another agent');
+  assert.equal(asked.length, before + 1);
+  assert.equal(asked.at(-1).url, '/agents/with-grok-proxy');
+  assert.ok(!asked.at(-1).body.includes('made-up-dummy-login'), 'no part of the login is sent to the session');
+  grokSaved = loginAt(-3_600_000);
+  const ended = await call('/api/sessions/0a1b2c3d/agents', { agent: 'grok' });
+  assert.equal(ended.status, 409, 'a login that has ended is refused before anything starts');
+  assert.match((await ended.json()).error, /@local's saved Grok Build login has expired: save a Grok Build sign-in on My settings/);
+  assert.equal(asked.length, before + 1, 'nothing reached the session for it');
+  grokSaved = 'xai-dummy-owner-grok-key';
   const calls = asked.length;
   assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'opencode' })).status, 409);
   assert.equal(asked.length, calls, 'OpenCode credentials never enter this session');

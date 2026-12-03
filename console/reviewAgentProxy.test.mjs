@@ -522,12 +522,53 @@ test('interactive Grok grants model access only and reads the current API key at
   assert.equal(seen.at(-1).headers.authorization, `Bearer ${SIGN_INS.grok.gil}`);
   assert.equal((await call(session.token, '/grok/v1/files', { method: 'GET' })).status, 404);
   assert.equal((await call(session.token, '/grok/v1/responses', { body: { model: 'grok-build', store: true } })).status, 403);
-  signIns.grok.gil = SIGN_INS.grok.lou;
-  assert.equal((await call(session.token)).status, 403, 'interactive use requires an API key');
   signIns.grok.gil = 'xai-made-up-replacement-key';
   assert.equal((await call(session.token)).status, 200);
   assert.equal(seen.at(-1).headers.authorization, 'Bearer xai-made-up-replacement-key');
   session.taintedAt = 'now';
   assert.equal((await call(session.token)).status, 403);
   assert.equal(seen.length, 2);
+});
+
+test('interactive Grok runs on a saved login too, on the login upstream, and a login that has ended is refused', async (t) => {
+  const session = { id: '77777777', status: 'running', token: 'interactive-login', owner: 'gil' };
+  SESSIONS.push(session);
+  t.after(() => SESSIONS.splice(SESSIONS.indexOf(session), 1));
+  const signIns = { ...SIGN_INS, grok: { ...SIGN_INS.grok, gil: SIGN_INS.grok.lou } };
+  const { call, seen } = await setup(t, { on: {}, signIns });
+  beginInteractiveGrok(session)(200);
+  const ok = await call(session.token, '/grok/v1/responses');
+  assert.equal(ok.status, 200, 'a login that has not ended is accepted, with no switch for reviews on');
+  assert.match(seen.at(-1).url, /^\/grok-login\/v1\/responses/, 'a login goes to the login upstream, not the key\'s');
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer made-up-lou-access', 'the console adds the login: the helper sent only its session token');
+  assert.ok(!JSON.stringify(seen.at(-1).headers).includes(session.token), 'the session\'s own token is not passed on');
+  signIns.grok.gil = SIGN_INS.grok.old;
+  const ended = await call(session.token, '/grok/v1/responses');
+  assert.equal(ended.status, 403);
+  assert.match(ended.body, /@gil's saved Grok Build login has expired/);
+  assert.equal(seen.length, 1, 'nothing reached xAI for a login that has ended');
+  signIns.grok.gil = null;
+  const none = await call(session.token, '/grok/v1/responses');
+  assert.equal(none.status, 403);
+  assert.match(none.body, /@gil has no Grok Build sign-in saved/);
+});
+
+test('interactive Grok refreshes a login that is ending before the call, and says why when it cannot', async (t) => {
+  const session = { id: '88888888', status: 'running', token: 'interactive-refresh', owner: 'old' };
+  SESSIONS.push(session);
+  t.after(() => SESSIONS.splice(SESSIONS.indexOf(session), 1));
+  const renewed = JSON.stringify({ 'https://auth.x.ai::made-up': { key: 'made-up-renewed-access', refresh_token: 'made-up-renewed-refresh', expires_at: '2026-11-18T18:00:00Z' } });
+  let state = 'refreshed';
+  const grokLogin = { fresh: async () => (state === 'refreshed'
+    ? { saved: renewed, state: 'refreshed', why: null }
+    : { saved: SIGN_INS.grok.old, state: 'expired', why: "the author's saved Grok Build login has expired, and a Grok session of the author's is running: it refreshes the login when it stops" }) };
+  const { call, seen } = await setup(t, { on: {}, grokLogin });
+  beginInteractiveGrok(session)(200);
+  assert.equal((await call(session.token, '/grok/v1/responses')).status, 200);
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer made-up-renewed-access', 'the refreshed login is the one used');
+  state = 'held';
+  const held = await call(session.token, '/grok/v1/responses');
+  assert.equal(held.status, 403);
+  assert.match(held.body, /@old's saved Grok Build login has expired, and a Grok session of @old's is running/);
+  assert.equal(seen.length, 1);
 });
