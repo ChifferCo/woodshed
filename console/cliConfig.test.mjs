@@ -380,6 +380,8 @@ test('a value that holds a credential, or one no form takes, is refused before i
   // A made-up key of a known kind's shape, and a harmless marker where a repo goes.
   const key = `sk-ant-oat01-${'x'.repeat(40)}`;
   const marker = 'made-up-marker-not-a-repo-0123456789';
+  const xai = `xai-${'Ab1'.repeat(16)}`;
+  const unlisted = `Zz9${'Qx7'.repeat(12)}`;
   const logged = [];
   const log = console.log;
   console.log = (...args) => { logged.push(JSON.stringify(args)); };
@@ -391,17 +393,26 @@ test('a value that holds a credential, or one no form takes, is refused before i
       await c.call('/api/my/reviews', { method: 'POST', body: { models: { claude: key } } }),
       await c.call('/api/my/projects/default', { method: 'POST', body: { project: marker } }),
       await c.call('/api/my/github/identity', { method: 'POST', body: { name: 'Mia', email: marker } }),
+      // An xAI key as a Grok Build sign-in takes it, as a commit name; and a long mixed run no list names, as one.
+      await c.call('/api/my/github/identity', { method: 'POST', body: { name: xai, email: 'mia@example.com' } }),
+      await c.call('/api/my/github/identity', { method: 'POST', body: { name: `Mia ${unlisted}`, email: 'mia@example.com' } }),
+      // A JSON null, sent as it is (the harness's call sends no body for null).
+      await fetch(`${c.origin}/api/my/terminal`, { method: 'POST', headers: { authorization: `Bearer ${c.tokens['mia-dev']}`, 'content-type': 'application/json' }, body: 'null' })
+        .then(async (r) => ({ status: r.status, body: await r.json() })),
     ];
   } finally {
     console.log = log;
   }
-  assert.deepEqual(answers.map((a) => a.status), [400, 400, 400, 403, 400]);
+  assert.deepEqual(answers.map((a) => a.status), [400, 400, 400, 403, 400, 400, 400, 400]);
+  assert.match(answers[5].body.error, /holds an xAI API key/);
+  assert.match(answers[6].body.error, /looks like a key or token/);
+  assert.match(answers[7].body.error, /does not read/, 'a JSON null, refused by its shape, not a crash');
   assert.match(answers[0].body.error, /holds an Anthropic API key: it is never sent here, nor shown to confirm/);
   assert.equal(answers[3].body.error, 'that is not a repo you can start sessions on');
   assert.equal(answers[4].body.error, 'that is not an email address');
-  for (const a of answers) assert.ok(!JSON.stringify(a.body).includes(key) && !JSON.stringify(a.body).includes(marker), 'the reason never repeats the value');
+  for (const a of answers) assert.ok(![key, marker, xai, unlisted].some((v) => JSON.stringify(a.body).includes(v)), 'the reason never repeats the value');
   assert.deepEqual((await c.call('/api/my/config-confirm', page)).body, { waiting: [] }, 'nothing kept, so nothing for a page to show');
-  assert.ok(!logged.some((l) => l.includes('sk-ant-oat01') || l.includes('made-up-marker')), 'nor in the log');
+  assert.ok(!logged.some((l) => [key, marker, xai, unlisted].some((v) => l.includes(v))), 'nor in the log');
 });
 
 test('each confirmed change answers its command line with the config as it left it, though a batch answered more after', async (t) => {

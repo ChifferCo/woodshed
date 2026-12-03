@@ -40,17 +40,19 @@
   function show(waiting) {
     const asking = [...new Set(waiting.map((c) => c.by))];
     const several = waiting.length > 1;
+    // Boxes to tick: for several, or for one left alone that the person had unticked, which stays as they left it.
+    const boxed = several || waiting.some((c) => unticked.has(c.id));
     // A change alone has no box to untick: it is the one asked about.
-    const picked = new Set(waiting.map((c) => c.id).filter((id) => !several || !unticked.has(id)));
+    const picked = new Set(waiting.map((c) => c.id).filter((id) => !unticked.has(id)));
     const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true });
     const deny = h('button', { type: 'button', class: 'btn btn-quiet' }, several ? 'Deny all' : 'Deny');
     const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
     const label = () => {
-      go.textContent = !several ? 'Confirm' : picked.size === waiting.length ? `Confirm all ${waiting.length}` : `Confirm ${picked.size}`;
+      go.textContent = !boxed ? 'Confirm' : !several ? 'Confirm' : picked.size === waiting.length ? `Confirm all ${waiting.length}` : `Confirm ${picked.size}`;
     };
     label();
     const changes = waiting.map((c) => {
-      const box = several ? h('input', { type: 'checkbox', checked: picked.has(c.id), 'aria-label': `Confirm the change asked ${W.when(c.askedAt)}` }) : null;
+      const box = boxed ? h('input', { type: 'checkbox', checked: picked.has(c.id), 'aria-label': `Confirm the change asked ${W.when(c.askedAt)}` }) : null;
       box?.addEventListener('change', () => {
         if (box.checked) {
           picked.add(c.id);
@@ -63,7 +65,7 @@
         if (armed) go.disabled = picked.size === 0;
       });
       // Several: each in a box of its own with its checkbox, the whole box the click target.
-      return several
+      return boxed
         ? h('label', { class: 'toggle-row' }, box, h('span', null, h('span', { class: 'toggle-label' }, `Asked ${W.when(c.askedAt)}`), table(c.rows)))
         : table(c.rows);
     });

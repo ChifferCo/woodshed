@@ -73,8 +73,14 @@ const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object'
  * @returns {string|null}
  */
 export function configWriteProblem(pathname, body, { projects, checkModels = null }) {
-  const kind = textsOf(body).map((t) => secretContent(t)).find(Boolean);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'not a change the console can show you to confirm: the command line sent something it does not read';
+  const texts = textsOf(body);
+  const kind = texts.map((t) => secretContent(t)).find(Boolean);
   if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm. Save a credential on My settings`;
+  // A kind no list names yet looks like one all the same: a known key's start, or a long mixed run no setting's value is.
+  if (texts.some((t) => t.split(/[\s,;:=]+/).some((word) => agents.looksLikeSecret(word)))) {
+    return 'that looks like a key or token: it is never sent here, nor shown to confirm. Save a credential on My settings';
+  }
   if (pathname === '/api/my/terminal' && !TERMINALS.includes(body.terminal)) return `the terminal must be one of ${TERMINALS.join(', ')}`;
   if (pathname === '/api/my/reviews') {
     if (Object.hasOwn(body, 'choice') && body.choice !== null && !agents.reviewersOf(body.choice)) {
