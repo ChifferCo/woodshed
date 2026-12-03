@@ -1636,9 +1636,10 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   so nothing is saved back. Only a personal Google account's login (`auth_method: consumer`) is used. `session/review.sh`
   runs `agy --print` in a home of its own, and does not run it at all on a pull request that ships `.agents`, `.agent`,
   `_agents` or `_agent`, whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
-  agy's read of the account's profile is answered with a made-up one and never sent to Google, so the author's name and
-  email do not reach the review. Not closed: no request body is checked (the model calls are agy's own, built in the container),
-  and the plan's tier and Cloud project id come back in agy's other reads.
+  What Google says of the account stays at the console: agy's reads of the profile, settings and quota are answered with
+  made-up ones, its write of trajectory ACLs is acknowledged and not sent, and `loadCodeAssist`'s answer is cut to the tiers'
+  ids and names and the project calls are made on, so the author's name, email, region and quota do not reach the review. Not closed: no request body is checked (the model calls are agy's own, built in the container),
+  and the plan's tier and Cloud project id reach agy, which needs them.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
   Its own config points that provider alone at the console's `/opencode/<provider>/v1` (its `baseURL`), with the

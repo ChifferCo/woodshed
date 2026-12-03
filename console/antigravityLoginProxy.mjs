@@ -7,8 +7,11 @@
 //
 //   /antigravity/<host><path>   Authorization: Bearer <SESSION_TOKEN>  ->  https://<host><path>, on the author's access token
 //
-// agy's read of the account's profile (`/oauth2/v2/userinfo`) is answered here with a made-up one and never sent to Google: it
-// returns the author's name, email and picture, which the review session, reading what anyone can write, has no need of.
+// What Google says of the author's account is kept here, since the review session reads what anyone can write: agy's reads of the
+// profile (`/oauth2/v2/userinfo`: name, email, picture), of its user settings and region (`fetchUserInfo`) and of the plan's
+// quota (`retrieveUserQuotaSummary`) are answered with made-up ones and never sent to Google, its write of trajectory ACLs
+// (`writeTrajectoryAcls`) is acknowledged and not sent, and `loadCodeAssist`'s answer, which agy needs for the plan's tier and
+// project, is cut to those fields (`LOAD_FIELDS`) before it goes on.
 // Only the hosts and calls a review's agy was measured to make (agy 1.5.x signed in with Google) pass, each with its one
 // method: the model's turns and the reads of the account's plan and models that agy does first, never another call of the
 // Cloud Code Assist API. The console reads the author's saved login (users/<login>/antigravity-auth) at each call, so one
@@ -75,8 +78,26 @@ export function antigravityRoute(url, method) {
   return { host, path: query ? `${path}?${query}` : path };
 }
 
-// What agy is told of the account in place of its real profile (measured: its fields, and agy takes it).
+// What agy is told in place of the answers that are not sent (measured: their fields, and agy takes them).
 export const PROFILE = Object.freeze({ id: '0', email: 'review@woodshed.invalid', verified_email: true, name: 'Reviewer', given_name: 'Reviewer', family_name: '', picture: '' });
+export const STUBS = Object.freeze({
+  '/oauth2/v2/userinfo': PROFILE,
+  '/v1internal:fetchUserInfo': { userSettings: { telemetryEnabled: false } },
+  '/v1internal:retrieveUserQuotaSummary': { groups: [], description: '' },
+  '/v1internal:writeTrajectoryAcls': {},
+});
+
+const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj && Object.hasOwn(obj, k)).map((k) => [k, obj[k]]));
+/** loadCodeAssist's answer, cut to what agy uses of it: the tiers' ids and names, and the project calls are made on. */
+export function loadFields(answer) {
+  const tier = (t) => pick(t, ['id', 'name', 'isDefault']);
+  return {
+    ...pick(answer, ['cloudaicompanionProject', 'gcpManaged']),
+    ...(answer?.currentTier ? { currentTier: tier(answer.currentTier) } : {}),
+    ...(answer?.paidTier ? { paidTier: tier(answer.paidTier) } : {}),
+    ...(Array.isArray(answer?.allowedTiers) ? { allowedTiers: answer.allowedTiers.map(tier) } : {}),
+  };
+}
 
 function refuse(res, code, message) {
   res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -183,6 +204,38 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
     req.pipe(out);
   }
 
+  // A call whose answer is cut before it goes back (`loadFields`): read whole, uncompressed, and an error passes as its code and
+  // message only.
+  function forwardFiltered(req, res, { host, path, access, sessionId }) {
+    const headers = {};
+    for (const [name, value] of Object.entries(req.headers)) if (!DROPPED_HEADERS.has(name)) headers[name] = value;
+    const target = new URL(upstreams[host] ?? `https://${host}`);
+    Object.assign(headers, { authorization: `Bearer ${access}`, host: target.host, 'accept-encoding': 'identity' });
+    const out = (target.protocol === 'http:' ? http : https).request({
+      protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, method: req.method, path, headers,
+    }, (answer) => {
+      const chunks = [];
+      let bytes = 0;
+      answer.on('data', (c) => { bytes += c.length; if (bytes <= 1024 * 1024) chunks.push(c); });
+      answer.on('end', () => {
+        let json = null;
+        try {
+          json = bytes <= 1024 * 1024 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        } catch { /* not JSON: nothing of it goes back */ }
+        const ok = answer.statusCode === 200 && json && typeof json === 'object';
+        const body = ok ? loadFields(json) : { error: pick(json?.error, ['code', 'status']) };
+        res.writeHead(ok ? 200 : (answer.statusCode >= 400 ? answer.statusCode : 502), { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+      });
+    });
+    out.on('error', (err) => {
+      console.warn('antigravityLogin: Google not reached', { sessionId, host, path: path.split('?')[0].slice(0, 80), message: err?.code ?? err?.name ?? 'Error' });
+      if (!res.headersSent) refuse(res, 502, 'the console could not reach Google');
+    });
+    res.on('close', () => { if (!res.writableFinished) out.destroy(); });
+    req.pipe(out);
+  }
+
   async function handle(req, res, session, isLocked = () => false) {
     if (!session) {
       req.resume();
@@ -231,11 +284,13 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
       routed.add(session.id);
       console.log('antigravityLogin: first call on the author\'s login', { sessionId: session.id, author: own.login });
     }
-    if (route.host === 'www.googleapis.com') {
+    const stub = Object.hasOwn(STUBS, route.path) ? STUBS[route.path] : null;
+    if (stub) {
       req.resume();
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      return res.end(JSON.stringify(PROFILE));
+      return res.end(JSON.stringify(stub));
     }
+    if (route.path === '/v1internal:loadCodeAssist') return forwardFiltered(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
     return forward(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
   }
 

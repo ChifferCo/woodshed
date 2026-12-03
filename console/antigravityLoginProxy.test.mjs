@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { antigravityRoute, createAntigravityLoginProxy, readLogin, CLIENT_SECRET_NAME, PROFILE } from './antigravityLoginProxy.mjs';
+import { antigravityRoute, createAntigravityLoginProxy, readLogin, loadFields, CLIENT_SECRET_NAME, PROFILE, STUBS } from './antigravityLoginProxy.mjs';
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const FAR = '2100-01-01T00:00:00Z';
@@ -82,6 +82,25 @@ test('agy\'s read of the profile is answered with a made-up one and never reache
   assert.equal(res.status, 200);
   assert.deepEqual(JSON.parse(res.text), PROFILE);
   assert.equal(seen.length, 0);
+});
+
+test('what Google says of the account stays here: stubs for the profile, settings, quota and ACLs, and loadCodeAssist cut to its tiers and project', async (t) => {
+  const { call, seen } = await setup(t);
+  for (const [path, stub] of Object.entries(STUBS)) {
+    const host = path.startsWith('/oauth2') ? 'www.googleapis.com' : 'daily-cloudcode-pa.googleapis.com';
+    const res = await call(`/antigravity/${host}${path}`, { method: path.startsWith('/oauth2') ? 'GET' : 'POST' });
+    assert.equal(res.status, 200, path);
+    assert.deepEqual(JSON.parse(res.text), stub, path);
+  }
+  assert.equal(seen.length, 0, 'none of them reached Google');
+  const load = await call('/antigravity/daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist');
+  assert.equal(load.status, 200);
+  assert.deepEqual(JSON.parse(load.text), {}, 'the upstream answer {"ok":true} is cut to the fields agy uses');
+  assert.equal(seen.at(-1).headers['accept-encoding'], 'identity');
+  const raw = { cloudaicompanionProject: 'proj-1', gcpManaged: false, currentTier: { id: 'pro', name: 'Pro', description: 'x', upgradeSubscriptionUri: 'https://x', privacyNotice: { noticeText: 'y' } },
+    allowedTiers: [{ id: 'a', name: 'A', isDefault: true, description: 'd' }], paidTier: { id: 'pro', name: 'Pro', upgradeSubscriptionText: 'z' }, email: 'me@example.com', other: 1 };
+  assert.deepEqual(loadFields(raw), { cloudaicompanionProject: 'proj-1', gcpManaged: false, currentTier: { id: 'pro', name: 'Pro' },
+    paidTier: { id: 'pro', name: 'Pro' }, allowedTiers: [{ id: 'a', name: 'A', isDefault: true }] });
 });
 
 test('a login that ends soon is renewed with the console\'s OAuth client, once for calls at the same time', async (t) => {
