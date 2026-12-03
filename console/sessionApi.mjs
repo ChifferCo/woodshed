@@ -102,6 +102,7 @@ import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, runsCodex } from '
 import { parseReviewReport } from './reviewSessions.mjs';
 import { MAX_CONVERSATION_BYTES, parseSavedConversation } from '../shared/savedConversation.mjs';
 import agents from '../shared/agents.cjs';
+import { isLockedDown } from './lockdown.mjs';
 
 // A step name is a word; the body is never more than a few of them.
 const MAX_PROGRESS_BYTES = 256;
@@ -545,7 +546,7 @@ function isOlderLogin({ incoming, current }) {
 // stop working once a session used it. Only the owner's own sign-in is ever replaced, and only by their own session.
 async function codexAuthReply(req, res, session, userSettings, fleet) {
   // A tainted session sends nothing back (runsCodex): what it holds never reaches the owner's later sessions.
-  if (!userSettings || !session.owner || !runsCodex(session) || session.taintedAt) {
+  if (!userSettings || !session.owner || !runsCodex(session) || isLockedDown(session)) {
     req.resume();
     return reply(res, 404, { error: 'only a private Codex session keeps a sign-in' });
   }
@@ -565,7 +566,7 @@ async function codexAuthReply(req, res, session, userSettings, fleet) {
   }
   // Asked again last, just before the save: a lockdown that started while it arrived or was compared takes a Codex
   // agent's access (fleet.taint).
-  if (!runsCodex(session) || session.taintedAt || fleet?.isLocked?.(session)) {
+  if (!runsCodex(session) || isLockedDown(session) || fleet?.isLocked?.(session)) {
     console.log('sessionApi: Codex sign-in not kept, the session was locked down', { sessionId: session.id, owner: session.owner });
     return reply(res, 404, { error: 'only a private Codex session keeps a sign-in' });
   }
@@ -606,7 +607,7 @@ async function agentAuthReply(req, res, session, userSettings, fleet) {
   const requested = new URL(req.url, 'http://console').searchParams.get('agent');
   const id = requested === null ? session.options?.agent : null;
   const agent = agents.isAgent(id) ? agents.agent(id) : null;
-  if (!userSettings || !session.owner || !agent?.signIn?.rotates || session.taintedAt || fleet.isLocked?.(session)) {
+  if (!userSettings || !session.owner || !agent?.signIn?.rotates || isLockedDown(session) || fleet.isLocked?.(session)) {
     req.resume();
     return reply(res, 404, { error: 'only a private Grok Build or OpenCode session keeps a sign-in' });
   }
@@ -622,7 +623,7 @@ async function agentAuthReply(req, res, session, userSettings, fleet) {
   const refuse = (code, body) => { reply(res, code, body); return true; };
   const answered = await turn(session.owner, agent.id, async ({ read, save }) => {
     const current = await read();
-    if (session.taintedAt || fleet.isLocked?.(session)) return refuse(409, { error: 'the session was locked' });
+    if (isLockedDown(session) || fleet.isLocked?.(session)) return refuse(409, { error: 'the session was locked' });
     if (!current) {
       console.log(`sessionApi: ${agent.product} sign-in not kept, the owner has none saved`, { sessionId: session.id, owner: session.owner });
       return refuse(409, { error: `the owner saved no ${agent.product} sign-in` });
@@ -853,7 +854,7 @@ async function reportReply(req, res, session, { kind, mine, sent, parse, finish 
 // A tainted session's way out, for its entrypoint when it is resumed: its statusd is handed the same when it is tainted.
 async function egressReply(req, res, session, egress) {
   req.resume();
-  if (!session.taintedAt || !egress?.sessionUrl) return reply(res, 404, { error: 'only a tainted session leaves through the egress proxy' });
+  if (!isLockedDown(session) || !egress?.sessionUrl) return reply(res, 404, { error: 'only a tainted session leaves through the egress proxy' });
   let ca;
   try {
     ca = await egress.caPem();

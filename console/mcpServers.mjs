@@ -25,6 +25,7 @@ import net from 'node:net';
 import { issuerFrom } from './oidcIssuer.mjs';
 import { isAsk, isQa, isReview } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
+import { isLockedDown } from './lockdown.mjs';
 
 export const ENVIRONMENT_SERVER_NAME = 'woodshed-prod';
 export const PROD_MCP_AUDIENCE = 'woodshed-prod-mcp';
@@ -154,7 +155,7 @@ export function serverEligibility(server, session, repo) {
     return { ok: false, why: `${server.name} is for My Woodshed sessions only` };
   }
   if (!inList(server.repos, repo)) return { ok: false, why: `${repo ?? 'this repo'} is not allowed ${server.name} on this console` };
-  if (session?.taintedAt && !server.production) return { ok: false, why: 'this session has seen production data, so only its production servers are open to it' };
+  if (isLockedDown(session) && !server.production) return { ok: false, why: 'this session has seen production data, so only its production servers are open to it' };
   return { ok: true };
 }
 

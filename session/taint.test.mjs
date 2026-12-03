@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { TAINTED_CLAUDE_FLAGS, applyTaint, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
+import { TAINTED_CLAUDE_FLAGS, applyLockdown, applyTaint, isLocked, isTaintSetUp, isTainted, markTaintSetUp, egressEnvText, mcpConfig, noProxyFor, proxyWithToken, serversOf, withProdServers, writeMcpConfig } from './taint.mjs';
 
 const ENV = {
   WOODSHED_CONSOLE_URL: 'http://host.docker.internal:7691', PGHOST: 'postgres', WOODSHED_MONGO_HOST: 'mongo:27017',
@@ -44,7 +44,7 @@ test('claude\'s MCP config points each server at the console\'s relay with the s
 test('applyTaint writes the marker, the egress variables readable by the session alone, a bundle of both authorities, and turns woodshed-prod on', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const files = { marker: path.join(dir, 'tainted'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), claudeJson: path.join(dir, 'claude.json'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [path.join(dir, '.profile')] };
+  const files = { marker: path.join(dir, 'tainted'), lock: path.join(dir, 'locked'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), claudeJson: path.join(dir, 'claude.json'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [path.join(dir, '.profile')] };
   const env = { ...ENV, SESSION_TOKEN: 'tok', WOODSHED_MCP_SERVERS: JSON.stringify([{ name: 'woodshed-prod', production: true }, { name: 'docs', production: false }]) };
   await writeMcpConfig({ env, repoDir: '/work/r', tainted: false, file: files.mcpConfig, claudeJson: files.claudeJson });
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(files.mcpConfig, 'utf8')).mcpServers), ['woodshed-prod', 'docs']);
@@ -74,7 +74,7 @@ test('a setup that failed after the marker is not taken for done: the next notic
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const setUp = path.join(dir, 'set-up');
-  const files = { marker: path.join(dir, 'tainted'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [path.join(dir, '.profile')],
+  const files = { marker: path.join(dir, 'tainted'), lock: path.join(dir, 'locked'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [path.join(dir, '.profile')],
     claudeJson: path.join(dir, 'missing', 'claude.json') };
   const env = { ...ENV, SESSION_TOKEN: 'tok', WOODSHED_MCP_SERVERS: JSON.stringify([{ name: 'woodshed-prod', production: true }]) };
   // Claude's config cannot be written: the marker is down, the setup is not.
@@ -94,4 +94,21 @@ test('statusd takes a notice as done only once the whole setup was, never from t
   assert.match(body, /if \(isTaintSetUp\(TAINT_FILES\.setUp\)\) return \{ already: true \}/);
   assert.ok(body.indexOf('await markTaintSetUp(TAINT_FILES.setUp)') > body.indexOf('await applyTaint('), 'marked after the setup');
   assert.ok(!/isTainted\(|tainted\(\)/.test(body));
+});
+
+test('a lockdown writes its own marker and not the taint\'s; a taint writes both, and a taint alone counts as locked', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = { marker: path.join(dir, 'tainted'), lock: path.join(dir, 'locked'), envFile: path.join(dir, 'egress.env'), bundle: path.join(dir, 'ca.pem'), claudeJson: path.join(dir, 'claude.json'), mcpConfig: path.join(dir, 'mcp.json'), profiles: [] };
+  const env = { ...ENV, SESSION_TOKEN: 'tok' };
+  assert.equal(isLocked(files.lock, files.marker), false);
+  const done = await applyLockdown({ proxy: 'http://gw:7693', ca: 'x', token: 'tok', env, repoDir: '/work/r', files });
+  assert.equal(done.egress, true);
+  assert.equal(isLocked(files.lock, files.marker), true);
+  assert.equal(isTainted(files.marker), false, 'a lockdown is not a taint');
+  await applyTaint({ proxy: 'http://gw:7693', ca: 'x', token: 'tok', env, repoDir: '/work/r', files });
+  assert.equal(isTainted(files.marker), true);
+  // A session tainted before the lock marker existed has only the taint's.
+  fs.rmSync(files.lock);
+  assert.equal(isLocked(files.lock, files.marker), true);
 });

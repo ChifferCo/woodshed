@@ -33,6 +33,7 @@ import agents from '../shared/agents.cjs';
 import { isReview } from './sessions.mjs';
 import { ownReviewCredential } from './reviewAgents.mjs';
 import { refusedField, withoutReasoningIds } from './reviewAgentScope.mjs';
+import { isLockedDown } from './lockdown.mjs';
 
 const GROK_PREFIX = '/grok';
 const OPENCODE_PREFIX = '/opencode';
@@ -291,7 +292,7 @@ export function createReviewAgentProxy({ userSettings = null, grokLogin = null, 
       return refuse(res, 403, `only a review of its author's pull request runs ${product} through the console`);
     }
     // A review is never tainted (production access is a private session's alone): one that is, is refused all the same.
-    if (session.taintedAt || isLocked(session)) {
+    if (isLockedDown(session) || isLocked(session)) {
       req.resume();
       console.warn('reviewAgentProxy: refused, a tainted session', { sessionId: session.id });
       return refuse(res, 403, 'this session has seen production data');
@@ -333,7 +334,7 @@ export function createReviewAgentProxy({ userSettings = null, grokLogin = null, 
       console.warn('reviewAgentProxy: credential not read', { sessionId: session.id, agent: route.agent, message: err?.name ?? 'Error' });
       return refuse(res, 502, 'the console could not read the credential for this call');
     }
-    if (session.taintedAt || isLocked(session)) return refuse(res, 403, 'this session has seen production data');
+    if (isLockedDown(session) || isLocked(session)) return refuse(res, 403, 'this session has seen production data');
     if (interactive && (session.status !== 'running' || session.token !== grant.token)) return refuse(res, 403, 'the session is no longer running');
     if (cred.refused) {
       req.resume();

@@ -20,6 +20,7 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import { isLockedDown } from './lockdown.mjs';
 
 const PREFIX = '/anthropic';
 const TEAM_KEY_SECRET = 'anthropic-api-key';
@@ -164,7 +165,7 @@ export function createAnthropicProxy({ userSettings = null, secrets = null, team
 
   // A tainted session's call, read whole and checked before it goes: null when it was refused (and answered).
   async function checkedBody(req, res, session) {
-    if (!session.taintedAt || req.method === 'GET' || req.method === 'HEAD') return undefined;
+    if (!isLockedDown(session) || req.method === 'GET' || req.method === 'HEAD') return undefined;
     // Read, or not sent: a call the console cannot check never goes.
     if (req.method !== 'POST' || !/json/i.test(String(req.headers['content-type'] ?? ''))) {
       req.resume();

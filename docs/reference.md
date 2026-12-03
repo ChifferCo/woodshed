@@ -236,6 +236,12 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and sends the
   call on. A lockdown that fails refuses the call (503) and leaves the session untainted. Nothing untaints a session:
   Resume starts it locked down. Its other MCP servers are gone from claude's config, and the relay refuses them. Its card says **Production**, its pane bar **Production data**.
+- **Lockdown and taint are two things.** A *lockdown* is what the session's network reaches (`lockedAt`, `lockLevel`
+  on the session, `WOODSHED_LOCKED` and `/tmp/woodshed-locked` inside it; `console/lockdown.mjs`). A *taint* is that the
+  session has seen production data (`taintedAt`, `WOODSHED_TAINTED`, `/tmp/woodshed-tainted`). The rules of production
+  data below (its own databases and Claude home, its removal, nothing copied out of it, no shared app) follow the
+  taint alone; what the network refuses follows the lockdown. A taint always brings a lockdown, at the sealed level, and
+  nothing else locks a session yet, so the two are never apart today. Levels only tighten.
 - **The lockdown.** Enforced outside the session's container, by its network. A tainted session reaches only the
   console (its session API, the Anthropic proxy, the MCP relay and the egress proxy), its own databases and the shared
   services. The console's egress proxy lets it reach GitHub's git and API on its own organization's private repos, and

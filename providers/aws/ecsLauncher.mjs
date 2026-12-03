@@ -31,7 +31,7 @@ const PER_SESSION_ENV = [
   // run, like SESSION_TOKEN, and dead once it stops.
   'WOODSHED_START_TOKEN',
   // MCP servers and production access (console/mcpServers.mjs): the servers it has, whether it may be tainted, is, and its egress proxy.
-  'WOODSHED_PROD_MCP', 'WOODSHED_MCP_SERVERS', 'WOODSHED_TAINTED', 'WOODSHED_EGRESS_PROXY',
+  'WOODSHED_PROD_MCP', 'WOODSHED_MCP_SERVERS', 'WOODSHED_TAINTED', 'WOODSHED_LOCKED', 'WOODSHED_EGRESS_PROXY',
 ];
 const CONTAINER = 'session';
 const IP_WAIT_MS = 90_000;

@@ -15,6 +15,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 import { ENVIRONMENT_SERVER_NAME, isLinkLocal, mcpLookup, serverEligibility } from './mcpServers.mjs';
+import { isLockedDown } from './lockdown.mjs';
 
 const PREFIX = '/mcp/';
 const LEGACY = '/prod-mcp';
@@ -217,7 +218,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
       console.log('mcpRelay: first call relayed', { sessionId: session.id, server: server.name, production: server.production, owner: session.owner ?? null, repo: repoOf(session), taintedAt: session.taintedAt ?? null });
     }
     // A lockdown that started while the auth was made: the call does not go.
-    if (!server.production && (session.taintedAt || fleet.isLocked?.(session))) {
+    if (!server.production && (isLockedDown(session) || fleet.isLocked?.(session))) {
       return refuse(403, 'this session is being locked down for production data, so only its production servers are open to it');
     }
     // The server changed while the auth was made (made production, moved, its auth changed): the call was decided on a

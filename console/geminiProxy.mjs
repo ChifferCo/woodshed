@@ -28,6 +28,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { runsAntigravity } from './sessions.mjs';
+import { isLockedDown } from './lockdown.mjs';
 
 const PREFIX = '/gemini';
 const TEAM_KEY_SECRET = 'gemini-api-key';
@@ -292,7 +293,7 @@ export function createGeminiProxy({ secrets = null, teamKey = null, upstream = '
       return null;
     }
     // Asked now, with the body read: a lockdown that started while it arrived makes this a tainted session's call.
-    const reach = session.taintedAt ? serverSideReach(parsed) : null;
+    const reach = isLockedDown(session) ? serverSideReach(parsed) : null;
     if (reach) {
       console.warn('geminiProxy: refused, a tainted session asked Google to reach out', { sessionId: session.id, what: reach });
       refuse(res, 403, `this session has seen production data, so ${reach} is off: Google would reach out for it`);

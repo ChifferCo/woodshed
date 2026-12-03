@@ -87,7 +87,7 @@ import { readDisk, readUsage, usageBetween } from './usage.mjs';
 import { readPlanUsage } from './planUsage.mjs';
 import { readCodexPlanUsage } from './codexPlanUsage.mjs';
 import { readGrokPlanUsage } from './grokPlanUsage.mjs';
-import { TAINTED_CLAUDE_FLAGS, applyTaint, isTaintSetUp, isTainted, markTaintSetUp } from './taint.mjs';
+import { TAINTED_CLAUDE_FLAGS, applyTaint, isLocked, isTaintSetUp, isTainted, markTaintSetUp } from './taint.mjs';
 import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
@@ -662,7 +662,7 @@ const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && process.
   claudeEnv: AGENTS.agent(AGENT).teamCredential ? undefined : claudeBeside,
   uploadsDir: process.env.UPLOADS_DIR || '/tmp/uploads',
   stateDir: process.env.WOODSHED_AGENT_STATE_DIR || '/tmp',
-  tainted: () => tainted(),
+  tainted: () => locked(),
   // Where the session's own agent runs, the agents beside it run too: tmux, or Herdr (agentPane.mjs).
   terminal: process.env.WOODSHED_TERMINAL === 'herdr' ? 'herdr' : 'tmux',
   hcBin: process.env.WOODSHED_HC_BIN || 'hc',
@@ -1161,7 +1161,7 @@ const readAgent = stateReader({ qa: QA, agent: AGENT, terminal: TERMINAL });
 async function keepCodexAuth() {
   // An extra Codex agent in a session that has since seen production data sends nothing back (the console refuses
   // it too): its sign-in file is the session's to write.
-  if (!(CODEX || (agents?.ranCodex() && !tainted())) || !CONSOLE_URL || process.env.SESSION_KIND !== 'private') return;
+  if (!(CODEX || (agents?.ranCodex() && !locked())) || !CONSOLE_URL || process.env.SESSION_KIND !== 'private') return;
   try {
     const [body, given] = await Promise.all([fs.readFile(CODEX_AUTH_FILE, 'utf8'), fs.readFile(CODEX_GIVEN_FILE, 'utf8').catch(() => null)]);
     // Only a login this session refreshed goes back: another session's newer one must not be written over by a stale copy.
@@ -1186,7 +1186,7 @@ async function keepAgentAuth() {
   const agent = AGENT;
   const file = OWN_AUTH_FILES[agent];
   const givenFile = AGENT_GIVEN_FILE;
-  if (!file || !CONSOLE_URL || tainted() || process.env.SESSION_KIND !== 'private') return;
+  if (!file || !CONSOLE_URL || locked() || process.env.SESSION_KIND !== 'private') return;
   const name = AGENTS.agent(agent).product;
   try {
     const [body, given] = await Promise.all([fs.readFile(file, 'utf8'), fs.readFile(givenFile, 'utf8').catch(() => null)]);
@@ -1376,7 +1376,7 @@ async function hasRemoteControlCommand() {
 // Terminal tab's prompt, where the code is pasted. Nothing else may be typed through this route.
 async function startClaudeLogin() {
   // The console refuses it too: Remote Control would carry what the session saw to claude.ai.
-  if (tainted()) throw Object.assign(new Error('this session has seen production data, so Remote Control is off'), { status: 409 });
+  if (locked()) throw Object.assign(new Error('this session has seen production data, so Remote Control is off'), { status: 409 });
   if (await hasRemoteControlCommand()) {
     // Typed as a message is: one thing at a time, and only between turns, when no prompt can open under its Enter.
     if (!paneLock.take('login')) throw new Error('a message is going in to claude: sign in once it has');
@@ -1837,12 +1837,15 @@ async function checkpointNow() {
 const TAINT_DIR = process.env.WOODSHED_TAINT_DIR || null;
 const inTaintDir = (name) => path.join(TAINT_DIR, name);
 const TAINT_FILES = TAINT_DIR
-  ? { marker: inTaintDir('tainted'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json') }
+  ? { marker: inTaintDir('tainted'), lock: inTaintDir('locked'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json') }
   : {};
 const RULES_FILE = TAINT_DIR ? inTaintDir('rules.md') : '/tmp/woodshed-rules.md';
 const TAINT_MESSAGE_FILE = TAINT_DIR ? inTaintDir('message.md') : '/tmp/woodshed-taint-message.md';
 const CLAUDE_BIN = process.env.WOODSHED_CLAUDE_BIN || path.join(import.meta.dirname, 'bin', 'claude');
+// Two questions a taint answers together: has the session seen production data (what it may keep), and is its network
+// locked down (what it reaches). Today only a taint locks it.
 const tainted = () => isTainted(TAINT_FILES.marker);
+const locked = () => isLocked(TAINT_FILES.lock, TAINT_FILES.marker);
 // How long claude's turn may run before it is reopened anyway, and how long it has to stop.
 const TAINT_TURN_WAIT_MS = 5 * 60_000;
 let tainting = null;
@@ -1993,7 +1996,7 @@ function forwardToApp(req, res) {
 export function handleUpgrade(req, socket, head, { token = TOKEN, port = APP_PORT, editorPort = EDITOR.port, editorOn = !ASK && PROJECT?.editor === true } = {}) {
   // The exec pipe, from the console for the session's person (execPipe.mjs): never an app's request.
   if (!(APP_HEADER in req.headers) && String(req.url || '/').split('?')[0] === EXEC_PATH) {
-    return handleExecUpgrade(req, socket, head, { isAuthorized: (header) => isAuthorized(header, token), cwd: REPO_DIR, tainted, ask: ASK });
+    return handleExecUpgrade(req, socket, head, { isAuthorized: (header) => isAuthorized(header, token), cwd: REPO_DIR, tainted: locked, ask: ASK });
   }
   if (!(APP_HEADER in req.headers) && EDITOR_RE.test(new URL(req.url || '/', 'http://statusd').pathname)) {
     if (!isAuthorized(req.headers.authorization, token)) {

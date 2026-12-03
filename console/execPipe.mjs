@@ -32,6 +32,7 @@ import logins from './public/logins.cjs';
 import { basicAuth } from './terminalProxy.mjs';
 import { LINE_HEADER, PROTOCOL, decodeLine } from '../shared/execFrames.mjs';
 import { OP, encodeFrame, isKey } from '../shared/wsFrames.mjs';
+import { isLockedDown } from './lockdown.mjs';
 const { loginKey } = logins;
 
 const PATH_RE = /^\/api\/tunnel\/exec\/([0-9a-f]{8})$/;
@@ -86,7 +87,7 @@ export function createExecPipe({ fleet, cli, mayOpen = ownerOnly, now = Date.now
     if (!session || !mayOpen(session, login) || session.kind === 'ask') {
       return { status: 404, text: 'Not Found', message: 'no session of yours by that id\n', why: 'not theirs' };
     }
-    if (session.taintedAt || fleet.isLocked?.(session)) {
+    if (isLockedDown(session) || fleet.isLocked?.(session)) {
       return { status: 409, text: 'Conflict', message: 'this session has seen production data: nothing runs in it from outside\n', why: 'tainted' };
     }
     if (session.status !== 'running' || !session.endpoint?.statusPort || !session.token) {
