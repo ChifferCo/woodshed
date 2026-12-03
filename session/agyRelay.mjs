@@ -46,6 +46,9 @@ export function createAgyRelay({ cert, key, consoleUrl, token }) {
       delete back['transfer-encoding'];
       res.writeHead(answer.statusCode, back);
       answer.pipe(res);
+      // The console cutting a stream partway ends the call to agy too.
+      answer.on('error', () => res.destroy());
+      answer.on('aborted', () => res.destroy());
     });
     out.on('error', (err) => {
       if (!res.headersSent) {

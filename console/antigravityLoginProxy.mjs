@@ -194,6 +194,9 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
     }, (answer) => {
       res.writeHead(answer.statusCode, answer.headers);
       answer.pipe(res);
+      // A stream Google cuts partway ends the call, so agy sees it drop rather than wait on it.
+      answer.on('error', () => res.destroy());
+      answer.on('aborted', () => res.destroy());
     });
     out.on('error', (err) => {
       console.warn('antigravityLogin: Google not reached', { sessionId, host, path: path.split('?')[0].slice(0, 80), message: err?.code ?? err?.name ?? 'Error' });
