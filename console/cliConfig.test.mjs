@@ -360,6 +360,7 @@ test('describeConfigWrite reads a write as the dialog shows it, and tells a chan
   const identity = describeConfigWrite('/api/my/github/identity', { name: 'Mia Dev', email: 'mia@example.com' }, before);
   assert.deepEqual(identity.map((r) => [r.now, r.after, r.same]), [['Mia Dev', 'Mia Dev', false], ['mia@example.com', 'mia@example.com', true]], 'a mark left out of what is shown is still a change');
   assert.equal(describeConfigWrite('/api/my/reviews', { choice: null }, before)[0].same, false, 'saving default accepts the wider default: never nothing');
+  assert.equal(describeConfigWrite('/api/my/claude-token/shared', { on: false }, { 'claude-token-shared': 'off' })[0].same, false, 'a switch reads off with no token saved, while what is stored may be on: never nothing');
   assert.deepEqual(describeConfigWrite('/api/my/reviews', { models: { claude: 'sonnet' } }, before).map((r) => r.after), ['claude=sonnet']);
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: 3 }, before), null);
   assert.equal(describeConfigWrite('/api/my/reviews', {}, before), null, 'nothing it reads as a change');

@@ -73,6 +73,8 @@
     }, ARM_MS);
 
     async function answer(ids, choice) {
+      // While the answer is on its way, the poll leaves this dialog as it is.
+      if (open?.dialog === dialog) open.busy = true;
       go.disabled = true;
       deny.disabled = true;
       error.hidden = true;
@@ -87,6 +89,7 @@
         error.hidden = false;
         deny.disabled = false;
         go.disabled = picked.size === 0;
+        if (open?.dialog === dialog) open.busy = false;
         return;
       }
       // Those not picked are denied with the rest: the dialog asked about each.
@@ -106,7 +109,7 @@
       open = null;
     });
     document.body.append(dialog);
-    open = { dialog, ids: waiting.map((c) => c.id).join() };
+    open = { dialog, ids: waiting.map((c) => c.id).join(), busy: false };
     dialog.showModal();
     deny.focus();
   }
@@ -120,7 +123,7 @@
       // Not signed in, or a console from before it: nothing to ask.
       return;
     }
-    if (!Array.isArray(waiting)) return;
+    if (!Array.isArray(waiting) || open?.busy) return;
     if (asked && waiting.some((c) => c.id === asked)) later.delete(asked);
     asked = null;
     const shown = waiting.filter((c) => !later.has(c.id));

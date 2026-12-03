@@ -36,6 +36,8 @@ export function isConfigWrite(pathname) {
 
 // What each write changes, as My settings names it: [the view's key, its label, the value the body sets, as the view
 // would say it]. Read from the body the command line sent, which is what Confirm runs.
+// The switches, whose value as configView reads it is not what is stored (above).
+const SWITCHES = new Set(['codex-reviews', 'grok-reviews', 'opencode-reviews', 'claude-token-shared']);
 const onOff = (on) => (on === true ? 'on' : on === false ? 'off' : undefined);
 const text = (v) => (typeof v === 'string' || v === null ? v : undefined);
 const WRITES = {
@@ -70,9 +72,11 @@ export function describeConfigWrite(pathname, body, before) {
   if (!rows.length || rows.some(([, , after]) => after === undefined)) return null;
   // `same` is told by the values themselves, never by what is shown: a mark the dialog leaves out is still a change.
   // Saving `default` for who reviews is never nothing, though it reads the same: it accepts the wider default for someone
-  // still on the previous one (cli/README.md, setup's reviews).
+  // still on the previous one (cli/README.md, setup's reviews). Nor is a switch: it reads `off` wherever it has no effect
+  // (no token or sign-in saved), while what is stored may be on, and an off saved then is kept for the one saved later.
   const accepts = pathname === '/api/my/reviews' && body.choice === null;
-  return rows.map(([key, what, after]) => ({ what, now: shown(before[key]), after: shown(after), same: !(accepts && key === 'reviews') && (before[key] ?? null) === after }));
+  const unknown = (key) => SWITCHES.has(key) || (accepts && key === 'reviews');
+  return rows.map(([key, what, after]) => ({ what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
 }
 
 /**

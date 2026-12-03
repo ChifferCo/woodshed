@@ -296,3 +296,15 @@ test('config set waits for the person\'s yes: denied exits 3, --no-wait and a wa
 
   assert.equal((await c.run(['config', 'list', '--no-wait'])).code, EXIT.failed, '--no-wait goes with set');
 });
+
+test('a switch set off with no sign-in saved yet is kept, though it already reads off, and asks for the yes', async (t) => {
+  const c = await consoleFor(t, { claudeToken: false });
+  assert.equal((await c.run(['config', 'get', 'claude-token-shared'])).out, 'off\n', 'reads off: no token saved');
+  const off = await c.run(['config', 'set', 'claude-token-shared', 'off']);
+  assert.equal(off.code, EXIT.done, off.err);
+  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Shared sessions I start run on my own Claude token', now: 'off', after: 'off' }]], 'asked, as any change: what is stored is not what the switch reads');
+  // Her token, saved later on My settings: her choice stays.
+  await c.userSettings.setClaudeToken?.('mia-dev', 'sk-ant-oat01-made-up');
+  c.userSettings.view('mia-dev');
+  assert.equal(c.userSettings.usesOwnTokenForShared('mia-dev'), false, 'off, as she set it before she had a token');
+});
