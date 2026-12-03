@@ -1871,7 +1871,7 @@ async function checkpointNow() {
 const TAINT_DIR = process.env.WOODSHED_TAINT_DIR || null;
 const inTaintDir = (name) => path.join(TAINT_DIR, name);
 const TAINT_FILES = TAINT_DIR
-  ? { marker: inTaintDir('tainted'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json') }
+  ? { marker: inTaintDir('tainted'), setUp: inTaintDir('set-up'), envFile: inTaintDir('egress.env'), bundle: inTaintDir('egress-ca.pem'), claudeJson: inTaintDir('claude.json'), profiles: [], mcpConfig: inTaintDir('mcp.json'), settings: inTaintDir('claude-settings.json') }
   : {};
 const RULES_FILE = TAINT_DIR ? inTaintDir('rules.md') : '/tmp/woodshed-rules.md';
 const TAINT_MESSAGE_FILE = TAINT_DIR ? inTaintDir('message.md') : '/tmp/woodshed-taint-message.md';

@@ -283,8 +283,11 @@ attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `
 
 A session gets the MCP servers the console hands it (`WOODSHED_MCP_SERVERS`, `configureMcp`, `taint.mjs mcp-config`),
 when one is production (and the session is not tainted yet), `writeRules` adds `prodMcp.md` to claude's rules: name it, production only through it, the repo's own servers are local, no cloud credentials, ask for `/mcp`. Each is at the console's relay in claude's `--mcp-config` (`/tmp/woodshed-mcp.json`, which holds the session token). A My
-Woodshed session that may use production has its production server there too, turned off in `/mcp` until its person
-turns it on (`WOODSHED_PROD_MCP` keeps the launcher able to lock it down). Its first call taints it, and the console locks its network down
+Woodshed session that may use production has its production server there too, on in `/mcp` with its tools listed
+(`WOODSHED_PROD_MCP` keeps the launcher able to lock it down). claude asks its person before a tool of it runs: `taint.mjs`
+writes `/tmp/woodshed-claude-settings.json` (`claudeHooks.json` plus an ask rule `mcp__<name>` and the `prodAsk.mjs`
+hook, which says that approving locks the session down), which `claudeFlags` passes as `--settings` in its place, and
+writes it again without them at the taint. Listing the tools taints nothing; the first tool call does, and the console locks its network down
 from outside (`../docs/reference.md`, "Production access"). Inside, `taint.mjs` makes the session work within that:
 statusd's `POST /taint`, or the entrypoint of a resumed one (`WOODSHED_TAINTED`), writes `/tmp/woodshed-tainted`, points
 every tool at the console's egress proxy (`/tmp/woodshed-egress.env`, sourced by `~/.profile` and `~/.bashrc`), trusts

@@ -1903,15 +1903,30 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
 });
 
+test('claude opens on the settings with the production ask rule when the session has a production server, and on claudeHooks.json otherwise', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-flags-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mcp = path.join(tmp, 'mcp.json');
+  const settings = path.join(tmp, 'settings.json');
+  fs.writeFileSync(mcp, '{}');
+  const flags = (env) => execFileSync('bash', ['-c', ['set -euo pipefail', 'tainted() { return 1; }', fn('claudeFlags'), 'claudeFlags'].join('\n')],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, MCP_CONFIG: mcp, CLAUDE_SETTINGS: settings, ...env } });
+  assert.match(flags({}), /--settings \S*claudeHooks\.json/, 'no production server, so no settings file');
+  fs.writeFileSync(settings, '{}');
+  assert.ok(flags({}).includes(`--settings ${settings}`));
+  assert.doesNotMatch(flags({}), /claudeHooks\.json/);
+  assert.match(flags({ MCP_CONFIG: '' }), /claudeHooks\.json/, 'agents that get no MCP servers keep the plain settings');
+});
+
 test('a session offered a production MCP server is told it exists, that it is the only way to production, and to ask for /mcp', () => {
   const prod = [{ name: 'woodshed-prod-mcp', production: true }, { name: 'docs', production: false }];
   const { rules } = writePrompt({ attachments: false, mcp: prod });
-  assert.match(rules, /production MCP server: `woodshed-prod-mcp`\. It is off until the person turns it on in `\/mcp`/);
+  assert.match(rules, /production MCP server: `woodshed-prod-mcp`\. It is on in `\/mcp`, with its tools listed/);
   assert.doesNotMatch(rules, /`docs`/, 'an ordinary server is not named');
   assert.match(rules, /Production data is reached only through it/);
   assert.match(rules, /repo's own MCP servers .* local or development data only/s);
   assert.match(rules, /Never ask for or use cloud or production database credentials/);
-  assert.match(rules, /first call locks the session down for good:\s+no internet and no other MCP servers/);
+  assert.match(rules, /approving locks the session down\s+for good: no internet and no other MCP servers/);
   assert.doesNotMatch(rules, /\{\{/);
   const two = writePrompt({ attachments: false, mcp: [...prod, { name: 'other-prod', production: true }] }).rules;
   assert.match(two, /: `woodshed-prod-mcp` and `other-prod`\./);
