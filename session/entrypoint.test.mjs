@@ -60,7 +60,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   try {
     const out = execFileSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {}) },
+      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {})  }),
     });
     return {
       out,
