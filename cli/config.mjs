@@ -76,7 +76,7 @@ export const CONFIG_KEYS = Object.freeze({
     about: 'shared sessions you start (from GitHub or the console), and questions you ask the bot in Slack, run on your own Claude token (saved on My settings)',
     path: '/api/my/claude-token/shared',
     body: (value) => ({ on: value === 'on' }),
-    after: 'It applies to each shared session or Slack question you start or resume from now on; running ones keep theirs.',
+    after: 'It applies from now on to each shared session and Slack question you started, when it starts or is resumed, by you or anyone else; running ones keep theirs.',
   },
   'default-repo': {
     values: null,

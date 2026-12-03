@@ -119,7 +119,7 @@ test('config set changes a choice through the page\'s route, and says when it re
   assert.equal((await c.run(['config', 'set', 'review-models', 'default', '--json'])).lines[0].value, 'default');
   assert.deepEqual(c.userSettings.reviewModels('mia-dev'), {});
 
-  assert.equal((await c.run(['config', 'set', 'claude-token-shared', 'off'])).out, 'claude-token-shared is off. It applies to each shared session or Slack question you start or resume from now on; running ones keep theirs.\n');
+  assert.equal((await c.run(['config', 'set', 'claude-token-shared', 'off'])).out, 'claude-token-shared is off. It applies from now on to each shared session and Slack question you started, when it starts or is resumed, by you or anyone else; running ones keep theirs.\n');
   assert.equal(c.userSettings.usesOwnTokenForShared('mia-dev'), false);
   assert.equal((await c.run(['config', 'set', 'claude-token-shared', 'on'])).code, EXIT.done, 'and on again, with her token saved');
   assert.equal(c.userSettings.usesOwnTokenForShared('mia-dev'), true);
