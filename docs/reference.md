@@ -252,7 +252,8 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   a duplicate key cannot be read one way here and another by the server. Before the taint only the server's own endpoint is reached: a path beneath it (a trailing slash too) or a query of the client's is refused (403), since a route there may answer with records whatever the body says. A GET (the stream a server opens to send what
   it was not asked for) is answered 405 until the taint. A session that started before it could be locked down
   (`mayUseProduction`) gets none of it: 503, as for a tainting call. This relies on a production server putting no
-  records in its tools' names and descriptions, as woodshed-prod-mcp does: one that does is not one to add.
+  records in its tools' names and descriptions, and sending no messages of its own on the answer to an allowed call
+  (a streamed answer can carry some), as woodshed-prod-mcp does: one that does is not one to add.
 - **The ask.** Before the taint, claude's settings (`/tmp/woodshed-claude-settings.json`: `claudeHooks.json` and,
   for each production server, a `permissions.ask` rule `mcp__<name>` and a PreToolUse hook, `session/prodAsk.mjs`)
   make claude ask the person before any tool of a production server runs, and the prompt says that approving locks

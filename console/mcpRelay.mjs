@@ -55,7 +55,7 @@ const PEEK_BYTES = 256 * 1024;
 export function classifyCall(body) {
   try {
     const parsed = JSON.parse(body.toString('utf8'));
-    const empty = !Array.isArray(parsed) && typeof parsed?.method === 'string' && parsed.id !== undefined && parsed.id !== null ? EMPTY_LISTS[parsed.method] : undefined;
+    const empty = !Array.isArray(parsed) && typeof parsed?.method === 'string' && parsed.id !== undefined && parsed.id !== null && Object.hasOwn(EMPTY_LISTS, parsed.method) ? EMPTY_LISTS[parsed.method] : undefined;
     if (empty) return { taints: false, methods: [parsed.method], body: null, answer: Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: empty })) };
     const list = Array.isArray(parsed) ? parsed : [parsed];
     const methods = list.map((m) => (m && typeof m === 'object' && typeof m.method === 'string' ? m.method : null));

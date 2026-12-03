@@ -242,7 +242,7 @@ test('a production server\'s initialize, lists and ping go on with the session f
 
   // Anything else taints, and the lock down comes before it is sent. These each get their own untainted session.
   const cases = [
-    rpc('tools/call'), rpc('resources/read'), `[${rpc('resources/list')}]`, JSON.stringify({ jsonrpc: '2.0', method: 'resources/list' }), rpc('prompts/get'), rpc('completion/complete'), rpc('logging/setLevel'),
+    rpc('tools/call'), rpc('toString'), rpc('constructor'), rpc('__proto__'), rpc('hasOwnProperty'), rpc('resources/read'), `[${rpc('resources/list')}]`, JSON.stringify({ jsonrpc: '2.0', method: 'resources/list' }), rpc('prompts/get'), rpc('completion/complete'), rpc('logging/setLevel'),
     JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), '[]', 'not json', `[${rpc('ping')},${rpc('tools/call', 2)}]`,
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'x'.repeat(300 * 1024) }),
   ];
