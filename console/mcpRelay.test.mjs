@@ -369,6 +369,17 @@ test('an ordinary server\'s stream open as the session\'s lockdown starts is cut
   assert.equal(seen.length, 2);
 });
 
+test('a server configured with a trailing slash and a query is called at exactly that path, never the slashless one', async (t) => {
+  quietly(t);
+  const mcp = await fakeMcp(t);
+  const settings = mcpSettings({ WOODSHED_PROD_MCP_URL: `${mcp.url}/?tenant=demo`, WOODSHED_PROD_MCP_PEOPLE: 'joel', WOODSHED_PROD_MCP_REPOS: 'o/r' }, 'https://c.test');
+  const { base, as } = await relayOn(t, { settings, taint: async () => {} });
+  as({ id: 'p', owner: 'joel', kind: 'task', mayUseProduction: true });
+  const res = await fetch(`${base}/prod-mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
+  assert.equal(res.status, 200);
+  assert.equal(mcp.seen[0].url, '/mcp/?tenant=demo', 'the slash the admin configured is kept: /mcp may be another route');
+});
+
 test('a server at its root with a query gets /?query, never a bare query', async (t) => {
   quietly(t);
   const seen = [];
