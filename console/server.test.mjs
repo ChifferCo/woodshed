@@ -97,6 +97,7 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
   const settings = {
     async replace(name, value) { done.push(['replace', name, value]); },
     async reveal(name) { done.push(['reveal', name]); return 'the-value'; },
+    async remove(name, store) { done.push(['remove', name, ...(store ? [store] : [])]); },
     async rotateWebhookSecret() { done.push(['rotate']); },
     async applyWebhook() { done.push(['apply']); },
     async setWebhookUrl(url) {
@@ -115,16 +116,21 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
 
   assert.equal((await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'registry-token' }, { origin: 'https://evil.example' })).status, 403);
   assert.deepEqual(await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'npm' }), { status: 400, body: { error: 'type registry-token to confirm' } });
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'npm' })).status, 400);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', {})).status, 400);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token' }, { origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/webhook/rotate', { confirm: 'webhook' })).status, 400);
   assert.equal((await post(port, '/api/webhook/apply', null)).status, 400);
   assert.deepEqual(done, []);
 
   assert.equal((await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'registry-token' })).status, 200);
   assert.deepEqual(await post(port, '/api/secrets/registry-token/reveal', {}), { status: 200, body: { value: 'the-value' } });
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token' })).status, 200);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token', store: { kind: 'aws', prefix: 'a/' } })).status, 200);
   assert.equal((await post(port, '/api/webhook/rotate', { confirm: 'github-webhook-secret' })).status, 200);
   assert.equal((await post(port, '/api/webhook/apply', { confirm: 'webhook' })).status, 200);
   assert.deepEqual(await post(port, '/api/webhook/url', { url: 'http://x', confirm: 'webhook' }), { status: 409, body: { error: 'GitHub must post over https' } });
-  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['rotate'], ['apply'], ['url', 'http://x']]);
+  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['remove', 'registry-token'], ['remove', 'registry-token', { kind: 'aws', prefix: 'a/' }], ['rotate'], ['apply'], ['url', 'http://x']]);
 });
 
 function getWith(port, path, headers = {}) {
@@ -595,7 +601,7 @@ test('with sign-in always required, no route but sign-in\'s own answers a signed
     }
     const posts = ['/api/sessions', '/api/sessions/0a1b2c3d/stop', '/api/sessions/0a1b2c3d/app/start', '/api/sessions/0a1b2c3d/app/stop',
       '/api/sessions/0a1b2c3d/resume', '/api/sessions/0a1b2c3d/delete',
-      '/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url', '/term/0a1b2c3d/'];
+      '/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/secrets/registry-token/remove', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url', '/term/0a1b2c3d/'];
     for (const path of posts) assert.equal(await request(port, { method: 'POST', path, headers: write }), 401, `POST ${path}`);
     for (const method of ['PUT', 'DELETE', 'PATCH']) assert.equal(await request(port, { method, path: '/api/sessions', headers: write }), 401, method);
 
@@ -782,7 +788,7 @@ test('a member who is not an admin loads the console\'s own pages, and every cal
   assert.equal((await getWith(port, '/console-settings/repos/Not_A_Name', { ...mia, accept: 'text/html' })).status, 404, 'only a project\'s name');
   const reads = ['/api/people', '/api/people/slack-search?q=ana', '/api/secrets', '/api/webhook/deliveries', '/api/webhook-events', '/api/console-settings', '/api/console-settings/updates', '/api/console-settings/repos/app', '/api/console-settings/slack', '/api/console-settings/slack/channels?q=a'];
   for (const path of reads) assert.equal((await getWith(port, path, sam)).status, 403, `GET ${path}`);
-  const writes = ['/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url',
+  const writes = ['/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/secrets/registry-token/remove', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url',
     '/api/console-settings', '/api/console-settings/clean', '/api/console-settings/projects/color', '/api/console-settings/projects/slack-channel', '/api/console-settings/projects/triggers', '/api/people/invite',
     '/api/console-settings/updates/check', '/api/console-settings/updates/update', '/api/console-settings/webhooks', '/api/console-settings/reviews', '/api/console-settings/slack', '/api/console-settings/slack/check', '/api/console-settings/slack/channels', '/api/console-settings/slack/disconnect'];
   for (const path of writes) assert.equal((await post(port, path, { confirm: 'x', login: 'ana-k', values: {} }, sam)).status, 403, `POST ${path}`);

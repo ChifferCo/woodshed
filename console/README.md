@@ -1740,7 +1740,19 @@ you out.
   settings (`public/settingsRows.js`), one row per secret. A closed row says what the secret is for, when it last
   changed and whether it is set; open, it has the value behind Show and the form that sets or replaces it. A link to
   `#secret-<name>` opens that row. Replace saves a new version, so the one before stays restorable as
-  `AWSPREVIOUS`. Show reveals a session secret, since anyone who reaches the
+  `AWSPREVIOUS`. Remove deletes a secret, with its name typed, where the secret store makes a secret again on its
+  next write (`createsOnWrite`), so Set on the row brings it back: local sealed files, the store this page chooses
+  (Local files, or AWS Secrets Manager, where Remove deletes the AWS secret at once with every version it kept; AWS
+  finishes deleting it in the background, so a Set right after waits up to half a minute for it, then says to try again; Remove names the store the page showed, and is
+  refused, deleting nothing, when another tab switched the secrets manager since), or a
+  host's store that says so. The AWS provider's own store, whose secrets Terraform makes, has no Remove. Never
+  removed here: the GitHub App's key, client secret and webhook secret (the console holds them, and nobody signs in
+  without them), the reviewer App's key (GitHub shows it once, and every review that App submits reads it), and
+  Slack's two keys (Disconnect on the Slack card takes them away). Removing a team model key (Anthropic, OpenAI,
+  Gemini) reaches every session on it within 5 minutes, running ones included, as the console's proxies keep the key
+  they read that long; Anthropic's and OpenAI's then go on with the console's own `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY` where its settings set one. The dialog says so, and the page's note promises a restorable previous
+  value (`AWSPREVIOUS`) for Replace alone. The console logs `settings: secret removed` with the name. Show reveals a session secret, since anyone who reaches the
   console can already read it in a session's terminal; the GitHub App's key is
   write-only. Slack's two keys are not listed: they are set on the Slack card
   (below, "Slack"), and a row says so. A new App key is used at once, after a test token minted with it
