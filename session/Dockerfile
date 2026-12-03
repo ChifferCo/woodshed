@@ -138,6 +138,14 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
 COPY --link --from=sosedoff/pgweb:0.17.0@sha256:a5256d416e2e8b92d69a4459058e3eca33a9f075d8325491644411d0bc3bd70b /usr/bin/pgweb /usr/local/bin/pgweb
 COPY --link --from=mongo-express:1.0.2-20-alpine3.19@sha256:1aae0077525133249133d42980ba23998712a1077e02ac0ac295b50a7a79d550 /app /opt/mongo-express
 
+# Keep OpenClaw's newer Node private to its launcher. Session tools and project installs still use the base image's Node.
+FROM node:24.22.3-bookworm-slim AS openclaw
+ARG OPENCLAW_VERSION=2026.11.12
+RUN mkdir -p /opt/openclaw/bin \
+  && cp /usr/local/bin/node /opt/openclaw/bin/node \
+  && npm install --prefix /opt/openclaw --omit=dev --no-audit --no-fund "openclaw@${OPENCLAW_VERSION}" \
+  && /opt/openclaw/bin/node /opt/openclaw/node_modules/.bin/openclaw --version
+
 FROM base AS runtime
 
 RUN npm install -g npm@10.9.0 "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "redis-commander@${REDIS_COMMANDER_VERSION}" "@openai/codex@${CODEX_VERSION}" \
@@ -388,6 +396,7 @@ RUN --mount=type=bind,source=woodshed-deps.installs,target=/tmp/woodshed-install
 
 # Copied under the repo's own layout so the session's relative imports of woodshed/shared/ resolve the same way here
 # as they do in a checkout.
+COPY --link --from=openclaw /opt/openclaw /opt/openclaw
 COPY --chown=node:node woodshed/session/ /opt/woodshed/session/
 # What the shed and Woodshed's sessions share, whole: the review feature, whose page and server run in statusd
 # (session/reviewShed), the pane classifier, the project file's reader and the rest. Its tests and fixtures stay out

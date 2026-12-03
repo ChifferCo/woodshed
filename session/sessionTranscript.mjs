@@ -811,7 +811,7 @@ async function newestRollout(codexHome, skip = null) {
  * @param {{agent: string, claudeDir: string, codexHome: string, home?: string, root?: string,
  *          limit?: number, since?: number, writtenFrom?: number, resume?: string|null, skip?: Set<string>|null,
  *          file?: string|null}} opts
- *   agent: claude, codex, grok, opencode or antigravity (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
+ *   agent: claude, codex, grok, opencode, antigravity or openclaw (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
  *   the home the other agents keep theirs in. root: the repo, which edits' paths are given relative to, and whose conversations are read.
  *   since: the writtenAt of the caller's last answer. writtenFrom, resume: which of claude's are this session's
  *   (ownClaudeTranscript). skip: the session's other agents' records (agents.mjs): claude's by name, codex's by path.
@@ -828,8 +828,8 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
     if (read.unchanged) return { agent, unchanged: true, writtenAt: read.writtenAt };
     return { agent, entries: capDiffs(read.entries.slice(-max)), partial: read.partial || read.entries.length > max, writtenAt: read.writtenAt };
   }
-  // agy's record is the one its own hooks named (statusd, agents.mjs): none until its first message.
-  if (agent === 'antigravity' && file === undefined) return { agent, entries: [], partial: false, writtenAt: null };
+  // OpenClaw's conversation is available in its TUI. agy's hooks name its record once it has a message.
+  if (agent === 'openclaw' || (agent === 'antigravity' && file === undefined)) return { agent, entries: [], partial: false, writtenAt: null };
   const newest = file !== undefined ? await fileStat(file)
     : agent === 'codex' ? await newestRollout(codexHome, skip)
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })

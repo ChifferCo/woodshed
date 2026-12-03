@@ -19,6 +19,7 @@
   const A = window.WoodshedAgents;
   const AGENT_WORDS = {
     claude: 'Claude Code, on your Claude plan', codex: 'OpenAI Codex, on your Codex sign-in or the team key',
+    openclaw: 'OpenClaw in the TUI, on your personal OpenAI API key',
     grok: 'Grok Build, on your own xAI sign-in', opencode: 'OpenCode, on the providers you signed in to',
     antigravity: 'Antigravity CLI, on your Google plan or the team key',
   };
@@ -31,10 +32,10 @@
   const ownModes = (id) => A.agent(id).permissionModes.map((m) => [m, m, A.agent(id).modeWords?.[m] ?? OWN_MODE_WORDS[m]]);
   const ownEfforts = (id) => (A.agent(id).efforts ?? ['']).map((e) => [e, e || 'default']);
   // What a session of that agent runs on, for the line under Start.
-  const RUNS_ON = { claude: 'Claude plan', codex: 'Codex sign-in or the team key', antigravity: 'Antigravity sign-in or the team key' };
+  const RUNS_ON = { openclaw: 'personal OpenAI API key', claude: 'Claude plan', codex: 'Codex sign-in or the team key', antigravity: 'Antigravity sign-in or the team key' };
   const runsOn = (id) => RUNS_ON[id] ?? `own ${A.agent(id).product} sign-in`;
   // The same, short, for the agent's card on New session.
-  const CARD_LINES = { claude: 'Your Claude plan', codex: 'Your sign-in or the team key', antigravity: 'Your Google plan or the team key' };
+  const CARD_LINES = { openclaw: 'Your personal OpenAI API key', claude: 'Your Claude plan', codex: 'Your sign-in or the team key', antigravity: 'Your Google plan or the team key' };
   const cardLine = (id) => CARD_LINES[id] ?? `Your ${A.agent(id).product} sign-in`;
   // Codex's models and efforts are OpenAI's catalog's, as the console reads it for you (GET /api/my/codex-models,
   // codexModels.mjs); its permission modes are CODEX_PERMISSION_MODES in sessions.mjs.

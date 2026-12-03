@@ -467,7 +467,7 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   }
   if (!session.owner) return sharedSettingsReply(res, session, databases, userSettings, { planOnly });
   const codex = session.options?.agent === 'codex';
-  // Grok Build and OpenCode run on their owner's own sign-in, and on nothing else (shared/agents.cjs). Antigravity runs on
+  // Grok Build, OpenCode and OpenClaw run on their owner's own sign-in (shared/agents.cjs). Antigravity runs on
   // it when they saved one, and otherwise on the team's Gemini key through /gemini (`signIn.optional`): the answer then has
   // no `agentAuth`, which is how the session knows.
   const own = agents.OWN_SIGN_IN_AGENTS.includes(session.options?.agent) ? agents.agent(session.options.agent) : null;

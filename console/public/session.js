@@ -303,7 +303,7 @@
     const C = W.agentChoices;
     const select = (options) => h('select', { class: 'field' }, options.map(([value, label, title]) => h('option', { value, title }, label)));
     const fill = (el, options) => el.replaceChildren(...options.map(([value, label, title]) => h('option', { value, title }, label)));
-    const agent = select(C.AGENTS.filter(([id]) => id !== 'opencode' || W.agentOf(s) === 'opencode'));
+    const agent = select(C.AGENTS.filter(([id]) => window.WoodshedAgents.EXTRA_AGENT_IDS.includes(id) && (id !== 'opencode' || W.agentOf(s) === 'opencode')));
     const model = select(C.MODELS);
     const customModel = h('input', { class: 'field', type: 'text', 'aria-label': 'Model', placeholder: 'Default', hidden: true, disabled: true });
     const effort = select(C.EFFORTS);
@@ -603,7 +603,8 @@
     };
     agent.addEventListener('change', pickAgent);
     pickAgent();
-    let carry = true;
+    const canCarry = from !== 'openclaw';
+    let carry = canCarry;
     const carrySub = h('p', { class: 'sub' });
     const carrySwitch = h('button', { type: 'button', class: 'switch-ui', role: 'switch', 'aria-labelledby': 'handoff-carry-label' });
     const carryRow = h('div', { class: 'toggle-row' }, carrySwitch, h('span', { class: 'toggle-label', id: 'handoff-carry-label' }, 'Hand over the conversation'), carrySub);
@@ -624,7 +625,7 @@
       h('p', null, `${W.agentTitle(s)} stops here, its work committed and pushed to `, h('code', null, s.branch), '. A new session of yours carries on from that branch with the agent you pick. Resume still reopens this one.'),
       h('label', { class: 'field-label' }, h('span', null, 'Hand off to'), agent),
       h('label', { class: 'field-label' }, h('span', null, 'Model'), model),
-      carryRow,
+      canCarry && carryRow,
       h('label', { class: 'field-label' }, h('span', null, 'Note to the new agent'), note),
       error,
       h('div', { class: 'dialog-actions' }, cancel, go));
@@ -2335,8 +2336,12 @@
   // rest is under Details, and the app's button shows only when the rail card holding it does not.
   // The tab that shows: a session that is not running shows its start or its end where the terminal goes, and the
   // chat comes back once it runs.
+  function canShowChat(s) {
+    return (W.agentOf(s) !== 'openclaw' || Boolean(shownAgent(s))) && (s.status === 'running' || showsSavedChat(s));
+  }
+
   function viewOf(s) {
-    return tab === 'chat' && s.status !== 'running' && !showsSavedChat(s) ? 'tui' : tab;
+    return tab === 'chat' && !canShowChat(s) ? 'tui' : tab;
   }
 
   function paneBar(s, view) {
@@ -2401,7 +2406,7 @@
         type: 'button', class: 'pkeys', title: 'Show or hide the key bar', 'aria-pressed': String(keyBarShown), onclick: toggleKeyBar,
       }, '⌨'),
       h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'View' },
-        (s.status === 'running' || showsSavedChat(s)) && tabButton('chat', 'Chat'),
+        canShowChat(s) && tabButton('chat', 'Chat'),
         tabButton('tui', 'TUI'),
         tabButton('terminal', 'Terminal'),
         tabButton('review', 'Review')),

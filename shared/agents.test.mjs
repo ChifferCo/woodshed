@@ -5,10 +5,12 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const agents = require('./agents.cjs');
 
-test('every agent is listed, Claude Code first, and only Grok Build and OpenCode need an own sign-in', () => {
-  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
-  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity']);
-  assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode']);
+test('every agent is listed, Claude Code first, with private sign-in, extra pane, and review capabilities', () => {
+  assert.deepEqual(agents.AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity', 'openclaw']);
+  assert.deepEqual(agents.OWN_SIGN_IN_AGENTS, ['grok', 'opencode', 'antigravity', 'openclaw']);
+  assert.deepEqual(agents.OWN_ONLY_AGENTS, ['grok', 'opencode', 'openclaw']);
+  assert.deepEqual(agents.FILE_SIGN_IN_AGENTS, ['grok', 'opencode']);
+  assert.ok(!agents.EXTRA_AGENT_IDS.includes('openclaw'));
   assert.deepEqual(agents.REVIEW_AGENT_IDS, ['claude', 'codex', 'grok', 'opencode', 'antigravity']);
   assert.deepEqual(agents.OWN_SIGN_IN_REVIEWERS, ['grok', 'opencode'], 'Antigravity reviews on the team key alone, never an own login');
   for (const id of agents.AGENT_IDS) {
@@ -17,7 +19,7 @@ test('every agent is listed, Claude Code first, and only Grok Build and OpenCode
     assert.ok(a.processNames.includes(a.command), `${id}: its command is one of its process names`);
     // The agents on no team credential review only on the author's own sign-in, which the console's proxy adds
     // (console/reviewAgentProxy.mjs), never handed to the review. Antigravity reviews on the team's Gemini key.
-    assert.equal(a.reviews, true);
+    assert.equal(a.reviews, id !== 'openclaw');
     // An agent with no team credential has an own sign-in; one with both says so: the sign-in is `optional`.
     assert.equal(Boolean(a.signIn) && !a.signIn.optional, !a.teamCredential);
     assert.ok(a.permissionModes.includes('auto'));
@@ -49,6 +51,8 @@ test('model names: each agent\'s own shape, never a space or a quote', () => {
 
 test('own sign-ins: a key or a login file each agent writes, checked before it is kept', () => {
   assert.equal(agents.checkSignIn('grok', '  xai-abcdefghijklmnop  '), 'xai-abcdefghijklmnop');
+  assert.equal(agents.checkSignIn('openclaw', ' sk-proj-example-made-up-key '), 'sk-proj-example-made-up-key');
+  assert.throws(() => agents.checkSignIn('openclaw', 'sk-ant-example-made-up-key'), /OpenAI API key/);
   const grokLogin = { 'https://auth.x.ai::b1a00492': { key: 'tok', auth_mode: 'oidc', refresh_token: 'r' } };
   assert.equal(agents.checkSignIn('grok', `${JSON.stringify(grokLogin, null, 2)}%`), JSON.stringify(grokLogin));
   assert.throws(() => agents.checkSignIn('grok', '{"x": {"auth_mode": "oidc"}}'), /not a Grok Build auth.json/);
@@ -77,7 +81,7 @@ test('each agent places every mode it offers on one scale, and a started session
     const a = agents.agent(id);
     assert.deepEqual(Object.keys(a.modeRanks).sort(), [...a.permissionModes].sort(), `${id}: a rank for each mode it offers, and none other`);
     assert.ok(Object.values(a.modeRanks).every((r) => Object.values(agents.RANKS).includes(r)));
-    assert.equal(a.modeRanks.plan, agents.RANKS.readOnly, `${id}: a read-only mode, so a started session always has one`);
+    if (id !== 'openclaw') assert.equal(a.modeRanks.plan, agents.RANKS.readOnly);
     assert.equal(a.modeRanks.auto, agents.RANKS.everything);
   }
   // OpenCode's modes mean Claude Code's, held by configureOpencode's permission rules.
@@ -89,8 +93,12 @@ test('each agent places every mode it offers on one scale, and a started session
     for (const mode of [...agents.agent(from).permissionModes, 'bypassPermissions', '']) {
       for (const to of agents.AGENT_IDS) {
         const got = agents.modeForStartedSession(from, mode, to);
-        assert.ok(agents.agent(to).permissionModes.includes(got), `${from} ${mode} -> ${to}: ${got}`);
         const limit = agents.agent(from).modeRanks[mode] ?? agents.RANKS.readOnly;
+        if (to === 'openclaw' && limit < agents.RANKS.everything) {
+          assert.equal(got, undefined);
+          continue;
+        }
+        assert.ok(agents.agent(to).permissionModes.includes(got), `${from} ${mode} -> ${to}: ${got}`);
         assert.ok(agents.agent(to).modeRanks[got] <= limit, `${from} ${mode} -> ${to} ${got} is no looser`);
         // The loosest that is no looser.
         assert.ok(Object.values(agents.agent(to).modeRanks).every((r) => r > limit || r <= agents.agent(to).modeRanks[got]));
