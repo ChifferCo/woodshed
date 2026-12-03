@@ -1472,6 +1472,9 @@ dialog.machine .machine-foot { margin: 0; padding-top: 10px; }
 .risk-mix-counts { display: flex; gap: 8px; font-size: 11.5px; color: var(--meta); white-space: nowrap; }
 .analytics-table tr.is-picked .risk-mix-counts .is-high, .risk-mix-counts .is-high { color: var(--bad); font-weight: 600; }
 .sign-in-list { display: flex; flex-wrap: wrap; gap: 4px; }
+/* People: a member's switch for shared sessions on their own Claude, under their personal tokens. */
+.claude-shared { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: 12.5px; }
+.claude-shared .meta { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .slack-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .slack-edit { margin-top: 6px; }

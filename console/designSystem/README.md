@@ -245,7 +245,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   `stopped`. Members are grouped by role, in the Role select's order, each role a table body of its own under a head row
   (`Owner · 2`, a `rowgroup` heading with the same look as the head cells), and sorted by name within it. Personal tokens names each sign-in the person saved on My
   settings (Claude, Codex, Grok Build, OpenCode, and GitHub once connected) as a green `pill`, or None in `foot`: never
-  a value. Invite someone
+  a value. With a Claude token saved, under the pills sits My settings' switch for shared sessions on their own plan
+  (`switch-ui`, the same toggle as My settings', labelled **Claude for shared sessions** at 12.5px), with who set it last
+  under the label in `meta` (`On by default`, `Set by them · Dec 3`, `Set by @mia · Dec 3`). Turning it on is
+  confirmed first, since it spends their plan; without a token there is no switch. On My settings an admin's change is
+  a `sub` line under that switch: `Turned on by @mia on Dec 3.` Invite someone
   (Add someone) picks the role from a table under the handle: a row per role with a radio, a column per power (Private sessions,
   which every role has, then Settings pages, Sessions from GitHub, Can be assigned) that says Yes or No (No in `meta`), and its sentence; the picked row is on `stopped`. Invite comes after the table. The table
   scrolls sideways on a phone.

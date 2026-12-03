@@ -1041,6 +1041,10 @@ your plan too. A start from the console's API on a console with no sign-in
 takes the starter's name from the request, so it always runs on the team key.
 It runs the questions you ask the bot in Slack on your plan too, once your
 Slack is linked on People ("Questions from Slack").
+An admin may turn it on or off for you from People (below): it is then the
+latest change, and yours on My settings wins over it. The switch then says who
+set it and when (`Turned on by @mia on Dec 3`), and the log has
+`userSettings: own token for shared sessions` with `by`.
 The console decides at each start and resume, from whoever started the session,
 so a resume by someone else or one for review feedback stays on the starter's
 plan, and a switch turned off applies from the next launch. It records the
@@ -2339,6 +2343,14 @@ off, Private only. The switches:
   it, and turning that off turns this off too and gives their sessions back
   to Unassigned. An old `engineer` field in `state.json` is ignored: the
   switch starts off, and sessions already assigned keep their assignee.
+
+**Claude for shared sessions.** Under a member's **Personal tokens**, once they saved a Claude token, sits My settings'
+switch **Also use it for shared sessions I start** ("Your Claude token"), so an admin can set people up without asking
+each (`POST /api/people/claude-plan`). Turning it on asks first, since it spends that person's plan. Under it the row says
+who set it last, and when: *On by default*, *Set by them*, or *Set by @mia*. It is not a role's: their own change on My
+settings, or `woodshed config set claude-token-shared`, is the latest and wins, and My settings says when an admin set it.
+Without a token it would do nothing, so it is not shown, and the console refuses it (409 `@x has no Claude token
+saved`). The answer says whether it is on and who set it (`claudeShared`), never the token.
 
 **Behind a hosting proxy** there is no People list of the console's own, and no People page, unless the program
 embedding the console hands over its list (`members`, "Embedding the console"). With it, People is a tab of Settings, as on any console,
