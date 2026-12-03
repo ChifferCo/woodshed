@@ -61,6 +61,8 @@ const AGY_FOOT = /^\s*↑\/↓ Navigate\b/;
 const AGY_QUESTION = /^\s*Question \d+\/\d+:/;
 // What a row that is the picker's own says: no answer from the page picks these.
 const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Chat about this|Next)$/;
+// The own row while nothing is typed in it.
+const TYPE_ROW = /^Type something\.?$/;
 // A multi-select question's row that ends it, unnumbered: `Next`, or `Submit` when it is the only question.
 const NEXT_ROW = /^(❯)?\s*(Next|Submit)$/;
 const CHECKBOX = /^\[(.)\]\s+/;
@@ -164,8 +166,10 @@ export function readQuestionPicker(pane) {
     const box = CHECKBOX.exec(row.text);
     if (box) multiSelect = true;
     const label = row.text.replace(CHECKBOX, '');
-    // The text typed shows in place of `Type something.`, wrapped onto the lines under it as a long label is.
-    const typed = !OWN_ROW.test(label);
+    // The text typed shows in place of `Type something.`, wrapped onto the lines under it as a long label is. A
+    // multi-select's checkbox turns on with text in it, which tells an answer that reads `Type something` from the
+    // empty row; any other text, `Next` included, is text.
+    const typed = !TYPE_ROW.test(label) || Boolean(box && box[1] !== ' ');
     own = {
       n: row.n, typed, text: typed ? squash([label, ...row.under].join(' ')) : '', highlighted: row.highlighted,
       chosen: box ? box[1] !== ' ' : CHOSEN.test(label),
@@ -635,15 +639,33 @@ async function answerOne(io, screen, want, i) {
       screen = turned.screen;
     }
   }
-  if (want.text && !(screen.own?.typed && screen.own.text === squash(want.text))) {
+  if (want.text) {
     const ownAt = screen.rows.findIndex((r) => r.own);
     if (ownAt === -1) throw new Refusal('other-options', i);
+    // Onto the own row whether or not the text is there already (typed in the TUI tab, or by an answer that stopped):
+    // the Enter below goes to the highlighted row, which must be this one.
     const moved = await moveTo(io, read, screen, ownAt, still, i);
     moves += moved.moves;
-    await io.literal(want.text);
-    const shown = await settle(io, read, (s) => s && still(s) && s.own?.typed && s.highlighted === ownAt);
-    if (!shown.ok) throw new Refusal('not-typed', i);
-    screen = shown.screen;
+    screen = moved.screen;
+    const shows = (s) => s && still(s) && s.own?.typed && s.own.text === squash(want.text) && s.highlighted === ownAt;
+    if (!shows(screen)) {
+      try {
+        await io.literal(want.text);
+      } catch {
+        // The terminal's own error quotes the command, the text with it: never passed on, to a log or the page.
+        throw new Refusal('not-typed', i);
+      }
+      const shown = await settle(io, read, shows);
+      if (!shown.ok) throw new Refusal('not-typed', i);
+      screen = shown.screen;
+    }
+    // A multi-select's own row with its text, turned off in the TUI tab: Enter turns it on again, checked on screen.
+    if (want.multiSelect && !screen.own.chosen) {
+      await io.keys('Enter');
+      const on = await settle(io, read, (s) => shows(s) && s.own.chosen);
+      if (!on.ok) throw new Refusal('not-picked', i);
+      screen = on.screen;
+    }
   }
   if (!want.multiSelect) {
     await io.keys('Enter');

@@ -675,3 +675,39 @@ test('an option that does not turn on stops the answer before Next', async () =>
   await assert.rejects(answerQuestions(io, [{ ...STAND_IN_TOPPINGS, picks: [0] }, { ...STAND_IN_CRUST, pick: 0 }]), { why: 'not-picked' });
   assert.deepEqual(pressed, ['Enter']);
 });
+
+test('text already in the own row, with the highlight moved to an option: Enter still goes to the own row', async () => {
+  // Found in review: typed `Teal` in the TUI tab, arrowed back up to Blue, then sent `Teal` from Chat.
+  const { io, picker, pressed } = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  picker.press('Down');
+  picker.press('Down');
+  picker.press('Down');
+  picker.type('Teal');
+  picker.press('Up');
+  await answerQuestions(io, [{ ...COLOUR, text: 'Teal' }]);
+  assert.deepEqual(picker.state.done, { answers: ['Teal'] });
+  assert.deepEqual(pressed, ['Down', 'Enter'], 'moved back onto it, nothing typed twice');
+
+  // A multi-select's own row holding the text but turned off is turned on again before Next.
+  const multi = paneOf({ questions: [{ ...STAND_IN_TOPPINGS, header: 'Toppings' }] });
+  multi.picker.press('Down');
+  multi.picker.press('Down');
+  multi.picker.press('Down');
+  multi.picker.type('basil');
+  multi.picker.state.ownOff = true;
+  await answerQuestions(multi.io, [{ ...STAND_IN_TOPPINGS, picks: [], text: 'basil' }]);
+  assert.deepEqual(multi.picker.state.done, { answers: ['basil'] });
+  assert.deepEqual(multi.pressed, ['Enter', 'Down', 'Enter', 'Enter']);
+});
+
+test('an answer that reads like the picker\'s own words is text once typed, and a failed send says nothing of it', async () => {
+  const { io, picker } = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  await answerQuestions(io, [{ ...COLOUR, text: 'Next' }]);
+  assert.deepEqual(picker.state.done, { answers: ['Next'] });
+
+  const failing = paneOf({ questions: [{ ...COLOUR, header: 'Colour' }] });
+  failing.io.literal = async (text) => { throw new Error(`Command failed: tmux send-keys -t claude -l ${text}`); };
+  await assert.rejects(answerQuestions(failing.io, [{ ...COLOUR, text: 'secret-marker answer' }]),
+    (err) => err instanceof Refusal && err.why === 'not-typed' && !/secret-marker/.test(err.message));
+  assert.ok(!failing.pressed.includes('Enter'), 'no Enter after text that did not go in');
+});

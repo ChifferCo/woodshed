@@ -907,6 +907,18 @@ test('POST /answer types an answer of the person\'s own and a multi-select\'s op
   assert.deepEqual(await answers(), { answers: ['Cheese, Mushrooms, pineapple', own] }, 'the text as it was sent, quotes, $ and digits included');
 });
 
+test('POST /answer types an answer that starts with a dash, which tmux would read as its flags', async (t) => {
+  // Found in review: `send-keys -l -5 degrees` fails with `unknown flag -5`, and execFile's error quoted the answer.
+  const spec = { questions: [{ question: 'How cold?', header: 'Cold', options: ['Mild', 'Cold'] }] };
+  const { call, answers } = await pickerPane(t, spec);
+  const q = spec.questions[0];
+  const done = await call('POST', '/answer', 'sess', JSON.stringify({ kind: 'question', questions: [
+    { question: q.question, options: q.options, descriptions: q.options.map((o) => `${o} is one of the options`), text: '-5 degrees, or -l -- lower' },
+  ] }));
+  assert.deepEqual(done.body, { ok: true });
+  assert.deepEqual(await answers(), { answers: ['-5 degrees, or -l -- lower'] });
+});
+
 test('POST /answer approves or denies the approval on screen, and refuses one the page did not show', async (t) => {
   const spec = { approval: { title: 'Do you want to proceed?', what: 'Write the date', command: 'date > now.txt' } };
   const { call, answers } = await pickerPane(t, spec);

@@ -36,7 +36,7 @@ export function createPicker(spec) {
   const answerOf = (k) => {
     const q = questions[k];
     if (!q.multiSelect) return state.picks[k] === 'own' ? state.typed[k] : q.options[state.picks[k]];
-    return [...[...state.picks[k]].sort((a, b) => a - b).map((i) => q.options[i]), ...(state.typed[k] ? [state.typed[k]] : [])].join(', ');
+    return [...[...state.picks[k]].sort((a, b) => a - b).map((i) => q.options[i]), ...(state.typed[k] && !state.ownOff ? [state.typed[k]] : [])].join(', ');
   };
 
   function render() {
@@ -75,7 +75,7 @@ export function createPicker(spec) {
       }
       const n = multi() && i > ownAt() ? i : i + 1;
       if (multi() && i <= ownAt()) {
-        const on = i === ownAt() ? Boolean(typed) : state.picks[state.tab].includes(i);
+        const on = i === ownAt() ? Boolean(typed) && !state.ownOff : state.picks[state.tab].includes(i);
         const label = i === ownAt() ? typed || 'Type something' : r;
         out.push(`${cursor} ${n}. [${on ? '✔' : ' '}] ${label}`);
         if (i < q.options.length) out.push(`         ${r} is one of the options`);
@@ -102,6 +102,11 @@ export function createPicker(spec) {
     if (q.multiSelect && i < q.options.length) {
       const on = state.picks[state.tab];
       state.picks[state.tab] = on.includes(i) ? on.filter((k) => k !== i) : [...on, i];
+      return;
+    }
+    if (q.multiSelect && i === q.options.length) {
+      // Enter on the own row turns its text off and on, as claude's does.
+      state.ownOff = !state.ownOff;
       return;
     }
     if (q.multiSelect && i === q.options.length + 1) {
