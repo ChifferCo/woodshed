@@ -1203,8 +1203,9 @@ instead of starting sessions that fail the same way: `woodshed-session image` (`
 - **The route**: `GET /image-builds` on the session API, with the session's own `SESSION_TOKEN` as a bearer, like every
   other session route: any active session, private or shared, a question, a review or a QA run. It answers `200
   {project, repo, builds}`, `builds` being the program's answer, `null` when it has no builds of that repo. The console
-  asks the program about the session's own project (`projectFor`) and no other: nothing in the request names a repo,
-  and an answer whose `repo` is another is refused. `?builtFrom=<commit>`, the commit the session's image says its
+  asks the program about the session's own project (`sessionProjectStrict` in `projects.mjs`) and no other: nothing in
+  the request names a repo, and an answer whose `repo` is another is refused. A session whose project or repo the
+  console no longer has (removed since it started) gets 404, never the default project's builds. `?builtFrom=<commit>`, the commit the session's image says its
   checkout was built from (`/work/build-sha`), is handed on (7 to 40 hex, else none).
 - **The hook**: `imageBuilds({session, project, repo})`, passed to `createInstallation` (below, "Embedding the
   console"). Without it the route answers 404 `this console builds no session images`, as on every console that builds
@@ -2703,7 +2704,9 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   - `newerWanted`: true when a newer image is wanted than `serving` (its inputs changed, such as the core pin, and no
     build of them has been pushed yet), whether or not it is queued.
   - `repo`, when given, must be `repo`, else the answer is refused.
-  `image --wait` ends when `latest.state` is `pushed` and `newerWanted` is not true, or `latest.state` is `failed`. A
+  `image --wait` ends when `latest.state` is `pushed` and `newerWanted` is not true, or `latest.state` is `failed`;
+  an answer with no `latest` (or a state that is none of the four) and no `newerWanted` ends it with exit 1, since it
+  cannot say a build was pushed. A
   hook that throws or does not answer in 10 s answers 502 or 504 and logs the error's class, never its message.
 - `hostApp: {login(), reviewer?}`: the App whose GitHub access the program lends (`githubBroker`), which the console
   cannot ask GitHub about itself. `login()` answers its `<slug>[bot]` (or null while unknown), asked each time, so the

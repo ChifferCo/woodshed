@@ -172,7 +172,9 @@ sessions get, the newest build with its state (`queued`, `building`, `pushed`, `
 image is wanted. It sends the commit the image's checkout was built from, `/work/build-sha` (written by the Dockerfile;
 none in an image built with no repo), as `builtFrom`, so the console's program can tell which build the session runs;
 the image records nothing else of its build. `--wait` asks every 20 s until the newest build is pushed and no newer one is
-wanted (exit 0), or it failed or `--timeout` minutes (default 30, at most 120) passed (exit 1): a session that failed on
+wanted (exit 0), or it failed, the console's answer gives no newest build's state, or `--timeout` minutes (default 30,
+at most 120, the first ask included) passed (exit 1); a console that restarts or a hook that fails once is a missed ask,
+said once, and asked again: a session that failed on
 an image older than its branch's project file waits for the rebuild there, rather than start sessions that fail the same
 way. `--json` prints the console's answer. Only a console whose program builds the session images answers it
 (console/README.md, "A repo's session image builds"); any other says `this console builds no session images`.

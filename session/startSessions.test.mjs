@@ -324,9 +324,43 @@ test('image --wait ends at a failed build with 1, and gives up after --timeout',
   const building = builds({ id: 'b-42', state: 'building' });
   const slow = io({ env: IMAGE_ENV, answers: Array.from({ length: 10 }, () => [200, building]) });
   assert.equal(await run({ ...slow.args, argv: ['image', '--wait', '--timeout', '1'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 1);
-  assert.equal(slow.out.calls.length, 4, 'asked at 0, 20, 40 and 60 s');
+  assert.equal(slow.out.calls.length, 3, 'asked at 0, 20 and 40 s: none once the minute is up');
   assert.match(slow.out.stdout, /Still not done after 1 min/);
   const none = io({ env: IMAGE_ENV, answers: [[200, { project: 'x', repo: 'acme/x', builds: null }]] });
   assert.equal(await run({ ...none.args, argv: ['image', '--wait'] }), 0, 'no builds: nothing to wait for');
   assert.equal(buildsSettled({ latest: { state: 'pushed' }, newerWanted: true }), null, 'pushed, but a newer one is wanted and not queued yet');
+});
+
+test('image --wait takes a console restart or a failing hook as a missed ask, and stops at once on a refusal', async () => {
+  let clock = 0;
+  const building = builds({ id: 'b-42', state: 'building' });
+  const pushed = builds({ id: 'b-42', state: 'pushed' });
+  const { out, args } = io({ env: IMAGE_ENV, answers: [[200, building], [502, { error: 'the console could not read its image builds: try again' }], [504, { error: 'slow' }], [200, pushed]] });
+  assert.equal(await run({ ...args, argv: ['image', '--wait'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 0);
+  assert.equal(out.calls.length, 4);
+  assert.match(out.stdout, /missed an ask: the console could not read its image builds: try again; asking again\n/);
+  assert.match(out.stdout, /newest build b-42: pushed/);
+  clock = 0;
+  const gone = io({ env: IMAGE_ENV, answers: [[200, building], [401, { error: 'unauthorized' }]] });
+  assert.equal(await run({ ...gone.args, argv: ['image', '--wait'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 1);
+  assert.match(gone.out.stderr, /no longer active/);
+  const down = io({ env: IMAGE_ENV });
+  down.args.fetch = async () => { throw Object.assign(new Error('fetch failed'), { cause: { message: 'connect ECONNREFUSED' } }); };
+  assert.equal(await run({ ...down.args, argv: ['image', '--wait'] }), 1, 'a first ask that fails is no wait yet');
+  assert.match(down.out.stderr, /ECONNREFUSED/);
+});
+
+test('image --wait asks nothing past its budget, and an answer with no newest build cannot end it with 0', async () => {
+  let clock = 0;
+  const timeouts = [];
+  const { args } = io({ env: IMAGE_ENV, answers: Array.from({ length: 10 }, () => [200, builds({ id: 'b-42', state: 'building' })]) });
+  const fetchFn = args.fetch;
+  args.fetch = async (url, init) => { timeouts.push(init.signal); return fetchFn(url, init); };
+  assert.equal(await run({ ...args, argv: ['image', '--wait', '--timeout', '1'], now: () => clock, sleep: async (ms) => { clock += ms; } }), 1);
+  assert.equal(timeouts.length, 3, 'asked at 0, 20 and 40 s: none once the minute is up');
+  const partial = io({ env: IMAGE_ENV, answers: [[200, { repo: 'acme/app', builds: { serving: { id: 'b-41' } } }]] });
+  assert.equal(await run({ ...partial.args, argv: ['image', '--wait'] }), 1);
+  assert.match(partial.out.stdout, /does not say the newest build's state/);
+  assert.equal(buildsSettled({ serving: { id: 'b-41' }, newerWanted: true }), null, 'a newer image wanted is waited on');
+  assert.equal(buildsSettled({ latest: { state: 'done' } }), 'unknown');
 });

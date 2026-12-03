@@ -80,7 +80,7 @@ import { createReviewReadiness } from './reviewReadiness.mjs';
 import { createReviewerApp } from './reviewerApp.mjs';
 import { withAppLogins } from './reviewLogins.mjs';
 import { withDefaultReview } from './defaultReview.mjs';
-import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed } from './projects.mjs';
+import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed, sessionProjectStrict } from './projects.mjs';
 
 // A caller that delivers GitHub's webhooks itself (dispatchWebhook) tells the fleet they arrive this often, as the local
 // provider's receiver does, so the GitHub poll slows to its fallback.
@@ -662,7 +662,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     githubWorkflows: (name) => readerOf(name).githubWorkflows(),
     mcpRelay, egress: access.egress, sessionStarts,
     // A session's own project's image builds, where the program builds the session images: asked of that project alone.
-    imageBuilds, projectOf: (session) => projectFor(config, session),
+    imageBuilds, projectOf: (session) => sessionProjectStrict(config, session),
     // Behind a host, and on any console not told WOODSHED_FULL_OWNER_TOKEN=1, an owner's token is always scoped by GitHub:
     // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
     ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,

@@ -189,9 +189,10 @@ export function sessionForToken(given, sessions) {
  *          egress?: {sessionUrl: string|null, caPem: () => Promise<string>}|null,
  *          imageBuilds?: ((args: {session: {id: string, owner: string|null, kind: string, startedAt: string|null,
  *                          builtFrom: string|null}, project: string, repo: string}) => Promise<object|null>)|null,
- *          projectOf?: ((session: object) => {name: string, repo: string})|null}} opts
+ *          projectOf?: ((session: object) => {name: string, repo: string}|null)|null}} opts
  *   `imageBuilds` answers the image builds of a session's project, where a program builds the session images
- *   (`GET /image-builds`); `projectOf` names the project a session runs on, which the hook is asked about and no other
+ *   (`GET /image-builds`); `projectOf` names the project a session runs on, which the hook is asked about and no other, or null when the console
+ *   no longer has the session's repo (sessionProjectStrict in projects.mjs): never the default project in its place
  *   `mcpRelay` relays sessions' calls to the console's MCP servers, and `egress` is the proxy a tainted session leaves through
   *   `githubAccess` reads a project's `githubAccess` (null when its file could not be read)
  *   `githubWorkflows` reads a project's `githubWorkflows`: `write` gives its coding sessions' tokens workflows: write
@@ -474,8 +475,6 @@ async function repoSettingsReply(req, res, session, repoSettings) {
   return reply(res, 200, answer);
 }
 
-// The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
-// the console created it.
 /**
  * `GET /image-builds`: what the program that builds the session images says of the session's own project's builds.
  * The hook is asked about that project and repo alone, whatever the request says, and handed only the session's id,
@@ -485,7 +484,8 @@ async function imageBuildsReply(req, res, session, { imageBuilds, projectOf, tim
   req.resume();
   if (!imageBuilds || !projectOf) return reply(res, 404, { error: 'this console builds no session images: nothing to say about their builds' });
   const project = projectOf(session);
-  if (!project?.repo) return reply(res, 404, { error: 'this session\'s project has no repo' });
+  // A session whose repo the console no longer has (removed since it started) is answered about none: never another's.
+  if (!project?.repo) return reply(res, 404, { error: 'this session\'s repo is no longer one of the console\'s: nothing to say about its builds' });
   const given = new URL(req.url, 'http://console').searchParams.get('builtFrom');
   const builtFrom = given && COMMIT_RE.test(given) ? given : null;
   const kind = isAsk(session) ? 'ask' : isQa(session) ? 'qa' : isReview(session) ? 'review' : session.owner ? 'private' : 'shared';
@@ -530,6 +530,8 @@ function refusedAnswer(res, session, project, why) {
   return reply(res, 502, { error: 'the console could not read its image builds: try again' });
 }
 
+// The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
+// the console created it.
 async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
   // A review session has no databases; it asks /settings only for the plan it runs on.
   if (isReview(session)) {
