@@ -2812,10 +2812,11 @@ Console settings has one **Slack** group for all of it, a row each for the bot, 
 "Embedding the console"), the dialog first asks which way to connect; otherwise it opens on the own app's steps:
 
 1. **Create the app from this manifest**: the console makes a Slack app manifest (`slackManifest`) with the bot's
-   scopes (`app_mentions:read`, `channels:history`, `channels:read`, `chat:write`, `groups:read`,
+   scopes (`app_mentions:read`, `channels:history`, `channels:read`, `chat:write`, `files:read`, `groups:read`,
    `reactions:write`, `users:read`, `users:read.email`; the `channels:history` scope lets a question read the thread it was
    asked in, and an app made before it is reinstalled with it: until then the console logs `slack: call refused`
-   with `missing_scope` and `asks: thread not read`, and answers from the mention alone), the Messages tab the assignee's direct messages need, and this console's events Request URL
+   with `missing_scope` and `asks: thread not read`, and answers from the mention alone; `files:read` lets it pass on the
+   thread's pictures, and without it each logs `asks: picture not fetched` with `Slack sent a page, not the file`), the Messages tab the assignee's direct messages need, and this console's events Request URL
    with the `app_mention` bot event. The URL is the embedding program's (`slackEventsUrl`), else the provider's: the
    webhooks Lambda's function URL at `/slack` on AWS, the local receiver's `WOODSHED_LOCAL_WEBHOOK_URL` at `/slack`.
    With neither the manifest has no events, and the dialog says where the address comes from. Paste it at
@@ -3124,7 +3125,17 @@ anyone Slack will not say anything about.
 4. Another mention in the same thread is typed into that session, or resumes it
    with its conversation once it has stopped. A mention in a new thread is a new
    question.
-5. It stops after 5 minutes without working, so soon after it answers, or 2
+5. **Pictures** (png, jpeg, gif, webp, up to 10 MB each) that full members posted in the thread, the question's own
+   included, reach the session as files. The console downloads them with the bot token (the `files:read` scope),
+   only from `files.slack.com` and following no redirect elsewhere, so the session never holds the token. A new
+   question's go in as its attachments (`console/attachments.mjs`): the entrypoint fetches them into `/tmp/uploads`
+   and lists them under the prompt. A follow-up's go to a running session through statusd's `POST /upload`, named in
+   the message typed in, and are kept by the console too, so a Resume puts each back at the same path. At most 8 from
+   one message, the newest, and 24 in a session; each is handed over once. One that could not be fetched or handed
+   over is logged (`asks: picture not fetched`, `asks: picture not handed to the session`) and counted in the
+   message, so the session says it did not see it. They go when the kept session is cleaned up. Other files (videos,
+   documents) are not passed on.
+6. It stops after 5 minutes without working, so soon after it answers, or 2
    hours in all. Both are under the Slack card's Questions row, behind Limits,
    apart from the shared sessions' limits. One that failed, or stopped
    before posting any answer, says so in the thread. A stopped one is kept 7 days
@@ -3134,7 +3145,7 @@ A follow-up has to mention the bot too: the app reads mentions only
 (`app_mention`), not every message in a channel.
 
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
-the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`,
+the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`, `files:read`,
 `reactions:write`, `users:read` and `users:read.email` for questions) and Event Subscriptions with this console's
 Request URL (on AWS, the `slack_events_url` Terraform output; Slack checks it at once) and the bot event
 `app_mention`; paste its **Signing Secret** in the dialog's third step. An app made by hand needs the same, then

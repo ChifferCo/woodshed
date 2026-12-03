@@ -862,6 +862,12 @@ URL on top of each env file's Repo settings values
   `users:read`. `Slack questions are off`
   there means a console with no Secrets Manager or session API (a dev box): it
   logs `console: Slack questions` with `available: false` at start.
+- **A question's session says it could not see a picture from the thread.** The console logs `asks: thread read`
+  with `pictures` (how many it found), then `asks: picture not fetched` with Slack's `error` for each it could not
+  download: `Slack sent a page, not the file: the app may lack files:read` means the app was made before that scope:
+  the Slack card lists it as missing, and reinstalling the app adds it. `asks: picture not handed to the session` is
+  statusd's `/upload` or the attachments folder failing; `asks: pictures left out` counts those past 8 in a message or
+  24 in a session. Only png, jpeg, gif and webp up to 10 MB are looked for; other files are never passed on.
 - **People, Secrets & webhooks, Webhook events or Console settings say `only an admin can do this`.** The
   person's Admin switch on People is off: the console logs `console: admin call refused` with the path, and
   `members: admin changed` with who turned a switch. Their avatar menu has no Console group. With no admin left,
