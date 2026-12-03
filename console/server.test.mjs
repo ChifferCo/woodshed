@@ -716,6 +716,72 @@ test('People names the personal tokens each member saved on My settings, never a
   });
 });
 
+test('an admin turns a member\'s Claude for shared sessions on and off from People; never for one with no token, never by a non-admin, and the token is never in an answer', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createMembers } = await import('./members.mjs');
+  const store = {
+    state: {
+      members: {
+        'mia-dev': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true },
+        'sam-ops': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+        'tom-qa': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+      },
+      people: { 'sam-ops': { claudeTokenAt: '2026-10-03T00:00:00.000Z', ownTokenForShared: false } },
+    },
+    save() {},
+  };
+  const values = new Map([['users/sam-ops/claude-token', 'sk-ant-oat01-sam-secret']]);
+  const secrets = { read: async (name) => values.get(name) ?? null, save: async (name, value) => { values.set(name, value); }, remove: async (name) => { values.delete(name); } };
+  const members = createMembers({ store });
+  const userSettings = createUserSettings({ store, secrets });
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const loginOf = (cookie) => /woodshed_session=([\w-]+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = {
+    enabled: () => true, available: () => true,
+    sessionFor: async (cookie) => (loginOf(cookie) ? { login: loginOf(cookie) } : null), visitorFor: async () => null,
+  };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const mia = { cookie: 'woodshed_session=mia-dev' };
+  const sam = { cookie: 'woodshed_session=sam-ops' };
+  const path = '/api/people/claude-plan';
+  const row = (body, login) => body.members.find((m) => m.login === login).claudeShared;
+
+  const people = await (await fetch(`http://127.0.0.1:${port}/api/people`, { headers: mia })).json();
+  assert.deepEqual(row(people, 'sam-ops'), { on: false, set: null }, 'a token saved: its switch, off as they left it');
+  assert.equal(row(people, 'tom-qa'), null, 'no token: no switch');
+
+  const on = await post(port, path, { login: 'sam-ops', on: true }, mia);
+  assert.equal(on.status, 200);
+  assert.equal(row(on.body, 'sam-ops').on, true);
+  assert.equal(row(on.body, 'sam-ops').set.by, 'mia-dev', 'People says who set it');
+  assert.equal(userSettings.usesOwnTokenForShared('sam-ops'), true);
+  assert.doesNotMatch(JSON.stringify(on.body), /sk-ant/, 'the token is never in the answer');
+
+  assert.equal((await post(port, path, { login: 'tom-qa', on: true }, mia)).status, 409, 'no token, nothing to turn on');
+  assert.deepEqual((await post(port, path, { login: 'tom-qa', on: false }, mia)).body, { error: '@tom-qa has no Claude token saved' });
+  assert.equal((await post(port, path, { login: 'nobody', on: true }, mia)).status, 404, 'only members');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: 'yes' }, mia)).status, 400, 'on or off, not a word');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: false }, sam)).status, 403, 'a member who is not an admin is refused');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: false }, { ...mia, origin: 'https://evil.example' })).status, 403);
+  assert.equal(userSettings.usesOwnTokenForShared('sam-ops'), true, 'neither refusal changed it');
+
+  const mine = await post(port, '/api/my/claude-token/shared', { on: false }, sam);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.body.ownTokenForShared, false, 'their own later change wins');
+  assert.equal(mine.body.ownTokenForSharedSet.by, 'sam-ops');
+  assert.doesNotMatch(JSON.stringify(mine.body), /sk-ant/);
+  const after = await (await fetch(`http://127.0.0.1:${port}/api/people`, { headers: mia })).json();
+  assert.deepEqual([row(after, 'sam-ops').on, row(after, 'sam-ops').set.by], [false, 'sam-ops'], 'People says they set it themselves');
+
+  assert.equal((await post(port, path, { login: 'sam-ops', on: true }, mia)).status, 200);
+  const my = await (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: sam })).json();
+  assert.deepEqual([my.ownTokenForShared, my.ownTokenForSharedSet.by], [true, 'mia-dev'], 'My settings says an admin set it');
+  assert.doesNotMatch(JSON.stringify(my), /sk-ant/);
+});
+
 test('on a console with no list of people, everyone signed in reaches the Secrets & webhooks and Webhook events pages', async (t) => {
   const reached = [];
   const settings = new Proxy({}, { get: (_, name) => async () => { reached.push(`settings.${String(name)}`); return {}; } });

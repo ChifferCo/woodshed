@@ -150,6 +150,8 @@
 //   POST /api/people/github-sessions  {"login": "<handle>", "on": true|false}   who starts sessions from GitHub and sees shared ones
 //   POST /api/people/assignable  {"login": "<handle>", "on": true|false}   who may be assigned a shared session (needs the above)
 //   POST /api/people/admin      {"login": "<handle>", "admin": true|false}   who is an admin; the last one keeps it
+//   POST /api/people/claude-plan  {"login": "<handle>", "on": true|false}   My settings' Also use it for shared sessions I
+//                                start, set for a member with a Claude token saved; their own next change wins
 //   POST /api/people/access     {"login": "<handle>", "access": "owner"|"member"|"contributor"|"private"}   a role on People,
 //                                which sets the three switches above at once (peopleRoles.mjs); behind a hosting proxy
 //                                Owner is the program's owner role and the rest its member role. Invite and add take
@@ -403,7 +405,7 @@ const TERMINAL_PAGE_SCRIPTS = ['vendor/xterm/xterm.js', 'vendor/xterm/addon-fit.
 const MAX_BODY_BYTES = 16 * 1024;
 // A whole .env file, JSON-escaped, under Secrets Manager's 64 KB.
 const MAX_SECRET_BODY_BYTES = 160 * 1024;
-const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|slack-confirm|assignable|github-sessions|admin|add|role|access)$/;
+const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|slack-confirm|assignable|github-sessions|admin|add|role|access|claude-plan)$/;
 const SESSION_PAGE_RE = /^\/s\/([0-9a-f]{8})$/;
 // A repo's settings page: its project's name, as Console settings' Repos card links it.
 const REPO_SETTINGS_PAGE_RE = /^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -1223,7 +1225,9 @@ export function createHandler({
     const view = members.view();
     const logins = [...view.members, ...view.requests].flatMap((p) => [p.login, p.addedBy]).filter(Boolean);
     // Each member's role, named from their switches, and the roles People offers with what each gives.
-    view.members = view.members.map((m) => ({ ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login) }) }));
+    view.members = view.members.map((m) => ({
+      ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login), claudeShared: claudeSharedOf(m.login) }),
+    }));
     return reply(res, 200, {
       ...view, roles: ROLES.map(({ id, label, explain, privateSessions, admin, githubSessions, assignable }) => ({ id, label, explain, privateSessions, admin, githubSessions, assignable })), hosted: Boolean(members.hosted), names: namesFor(logins), slack: slackPeople ? slackPeople.links(view.members.map((m) => m.login)) : null, ...extra,
     });
@@ -1238,6 +1242,28 @@ export function createHandler({
       ...Object.entries(v.agentAuth ?? {}).filter(([, a]) => a.set).map(([id]) => agentsRegistry.agent(id).product),
       v.github?.connected && 'GitHub',
     ].filter(Boolean);
+  }
+
+  // My settings' switch for shared sessions on the person's own plan, for a member with a Claude token saved: whether it
+  // is on, and who set it last (null while it has its default). null with no token, where it does nothing.
+  function claudeSharedOf(login) {
+    const v = userSettings.view(login);
+    if (!v.claudeToken.set) return null;
+    return { on: Boolean(v.ownTokenForShared), set: v.ownTokenForSharedSet ?? null };
+  }
+
+  // An admin sets a member's switch for shared sessions on their own plan. The person's own next change wins.
+  function peopleClaudePlan(res, { handle, on, by }) {
+    if (!userSettings) return reply(res, 404, { error: 'this console has no My settings' });
+    if (typeof on !== 'boolean') return reply(res, 400, { error: 'on must be true or false' });
+    if (!members.isMember(handle)) return reply(res, 404, { error: `@${handle} is not a member` });
+    try {
+      userSettings.setOwnTokenForShared(handle, on, { by });
+    } catch (err) {
+      if (err.shown) return reply(res, 409, { error: err.message });
+      throw err;
+    }
+    return peopleReply(res);
   }
 
   async function slackSearchReply(res, query) {
@@ -1383,6 +1409,7 @@ export function createHandler({
     if (action === 'access') return peopleAccess(res, { handle, access: body?.access, by: login });
     if (action === 'assignable') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setAssignable });
     if (action === 'github-sessions') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setGithubSessions });
+    if (action === 'claude-plan') return peopleClaudePlan(res, { handle, on: body?.on, by: login });
     if (members.hosted && ['add', 'remove', 'role', 'admin', 'invite', 'accept', 'decline'].includes(action)) {
       return hostedPeopleWrite(res, { action, handle, body, by: login });
     }

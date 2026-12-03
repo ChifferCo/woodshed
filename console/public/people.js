@@ -304,10 +304,48 @@ window.Woodshed.settingsPage('/people', (app, life) => {
   const signInsShown = () => data.members.some((m) => Array.isArray(m.signIns));
   const columns = () => 4 + (signInsShown() ? 1 : 0) + (data.slack !== null ? 1 : 0);
 
-  // The personal tokens a member saved on My settings (Claude, Codex, …, GitHub connected), by name alone.
+  // The personal tokens a member saved on My settings (Claude, Codex, …, GitHub connected), by name alone. With a Claude
+  // token saved, its switch for shared sessions sits under them.
   function signInsCell(m) {
     if (!m.signIns?.length) return h('span', { class: 'foot' }, 'None');
-    return h('span', { class: 'sign-in-list' }, m.signIns.map((name) => h('span', { class: 'pill is-ok' }, name)));
+    return [h('span', { class: 'sign-in-list' }, m.signIns.map((name) => h('span', { class: 'pill is-ok' }, name))), claudeSharedSwitch(m)];
+  }
+
+  // Who set the switch last: the person, an admin, or nobody yet (its default, on).
+  function claudeSharedLine(m) {
+    const set = m.claudeShared.set;
+    if (!set) return 'On by default';
+    const by = W.sameLogin(set.by, m.login) ? 'them' : isMe(set.by) ? 'you' : `@${set.by}`;
+    return `Set by ${by} · ${day(set.at)}`;
+  }
+
+  async function setClaudeShared(m, on, button) {
+    // It spends the person's own plan, so turning it on is asked first; off puts their sessions back on the team key.
+    if (on && !window.confirm(`Run the shared sessions @${m.login} starts, and the questions they ask in Slack, on their own Claude plan? It spends their plan, not the team key. They can turn it off on My settings.`)) return;
+    button.disabled = true;
+    try {
+      data = await W.postJson('/api/people/claude-plan', { login: m.login, on });
+      W.shell?.toast(on ? `@${m.login}'s shared sessions run on their plan` : `@${m.login}'s shared sessions run on the team key`);
+    } catch (err) {
+      window.alert(`Not done: ${err.message}`);
+      button.disabled = false;
+      return;
+    }
+    render();
+  }
+
+  // My settings' Also use it for shared sessions I start, for a member with a Claude token saved (`claudeShared`, null
+  // without one, where it would do nothing).
+  function claudeSharedSwitch(m) {
+    if (!m.claudeShared) return null;
+    const on = Boolean(m.claudeShared.on);
+    const id = `claude-shared-${m.login}`;
+    return h('div', { class: 'claude-shared' },
+      h('button', {
+        type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': id,
+        onclick: (e) => setClaudeShared(m, !on, e.currentTarget),
+      }),
+      h('span', null, h('span', { id }, 'Claude for shared sessions'), h('span', { class: 'meta' }, claudeSharedLine(m))));
   }
 
   // The name the reply gives, read as its own string entry: a handle such as `constructor` falls back to itself.

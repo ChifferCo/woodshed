@@ -320,7 +320,17 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, on
         ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'),
+      setByAdmin());
+  }
+
+  // An admin may set this switch from People: it spends your plan, so the page says who did and when. Your own change
+  // takes the line away.
+  function setByAdmin() {
+    const set = me.ownTokenForSharedSet;
+    if (!set || W.sameLogin(set.by, me.login)) return null;
+    const when = new Date(set.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return h('p', { class: 'sub' }, `Turned ${me.ownTokenForShared ? 'on' : 'off'} by @${set.by} on ${when}.`);
   }
 
   // Connect GitHub: a sign-in that keeps its token, so your sessions push and open pull requests as you.
