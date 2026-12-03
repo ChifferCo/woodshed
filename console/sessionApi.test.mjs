@@ -1129,6 +1129,7 @@ test('a failure that was not a refusal of workflows is tried again after a minut
     { id: 'cccccccc', status: 'running', token: 'mia-on-flaky', owner: 'mia', project: 'flaky', repo: 'acme/flaky' },
     { id: 'dddddddd', status: 'running', token: 'ben-on-flaky', owner: 'ben', project: 'flaky', repo: 'acme/flaky' },
     { id: 'eeeeeeee', status: 'running', token: 'shared-on-limited', project: 'limited', repo: 'acme/limited' },
+    { id: 'ffffffff', status: 'running', token: 'cal-on-flaky', owner: 'cal', project: 'flaky', repo: 'acme/flaky' },
   ];
   const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
   const asks = { flaky: 0, ungranted: 0, limited: 0 };
@@ -1143,10 +1144,19 @@ test('a failure that was not a refusal of workflows is tried again after a minut
   });
   let scopedWithWorkflows = 0;
   let benWithWorkflows = 0;
+  let calWithWorkflows = 0;
   let githubDown = true;
   const githubUser = {
     tokenFor: async () => null,
     scopedTokenFor: async (login, scope, outcome = {}) => {
+      if (login === 'cal') {
+        // A rate limit's 403 for the token with workflows, while the one without comes from the cache.
+        if (!scope.permissions.workflows) return { token: 'ghu_cal', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        calWithWorkflows += 1;
+        if (calWithWorkflows > 1) return { token: 'ghu_cal_workflows', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        Object.assign(outcome, { why: 'refused', status: 403, rateLimited: true });
+        return null;
+      }
       if (login === 'ben') {
         // GitHub answers 502 for the token with workflows, while the one without comes from the cache.
         if (!scope.permissions.workflows) return { token: 'ghu_ben', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
@@ -1179,12 +1189,16 @@ test('a failure that was not a refusal of workflows is tried again after a minut
   assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben', 'a 502 for the token with workflows: the owner\'s without');
   assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben');
   assert.equal(benWithWorkflows, 1, 'not asked again at once');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal');
+  assert.equal(calWithWorkflows, 1);
   t.mock.timers.tick(30_000);
   for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
   assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'none asked again within the minute');
   t.mock.timers.tick(31_000);
   githubDown = false;
   assert.equal(await tokenOf('mia-on-flaky'), 'ghu_mia_workflows', 'GitHub back: the owner\'s token with workflows a minute later');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal_workflows', 'a rate limit\'s 403 is no refusal of the permission: tried again a minute later');
   assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben_workflows', 'a 502 is no refusal of the permission, though the token without was cached: tried again a minute later');
   await tokenOf('shared-on-ungranted');
   assert.equal(asks.ungranted, 1, 'a refusal of the permission is not asked again for ten minutes');

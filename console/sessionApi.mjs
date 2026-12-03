@@ -344,8 +344,8 @@ export function createSessionApi({
         scopedToken ??= await githubUser.scopedTokenFor(session.owner, plain);
         if (refusedWorkflows) {
           // GitHub's own refusal (403 or 422: the owner's authorization or the App lacks workflows) does not change on a
-          // retry. Anything else (GitHub not answering, a 5xx, not connected) may pass in a minute.
-          const permission = outcome.why === 'refused' && (outcome.status === 403 || outcome.status === 422);
+          // retry. Anything else (a rate limit, GitHub not answering, a 5xx, not connected) may pass in a minute.
+          const permission = outcome.why === 'refused' && (outcome.status === 403 || outcome.status === 422) && !outcome.rateLimited;
           holdOff(scopedKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
           if (scopedToken) console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project, why: outcome.why ?? null, status: outcome.status ?? null, permission });
         }

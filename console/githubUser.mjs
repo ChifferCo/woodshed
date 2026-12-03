@@ -173,8 +173,11 @@ export function createGitHubUser({
     }
     const answer = await res.json().catch(() => ({}));
     if (!res.ok || !answer.token) {
-      console.warn('githubUser: GitHub refused a scoped token', { login, repo, status: res.status });
-      return { failed: 'refused', status: res.status };
+      // GitHub's rate limit answers 403 or 429, and says so in its headers or message: it passes, unlike a refusal.
+      const rateLimited = res.status === 429 || res.headers?.get?.('x-ratelimit-remaining') === '0'
+        || /rate limit/i.test(String(answer.message ?? ''));
+      console.warn('githubUser: GitHub refused a scoped token', { login, repo, status: res.status, rateLimited });
+      return { failed: 'refused', status: res.status, rateLimited };
     }
     const expiresAt = Date.parse(answer.expires_at ?? '') || from.expiresAt;
     console.log('githubUser: scoped token made', { login, repo, repos: names.length });
@@ -189,7 +192,7 @@ export function createGitHubUser({
    *   `repos`, more owner/name repos the same token reaches beside it. GitHub scopes a token to one owner's repos, so
    *   any of another owner's are left out
    * @param {{why?: string, status?: number}} [outcome]  when it answers null, says why: `not connected`, `disconnecting`,
-   *   `no client secret`, `unreachable`, or `refused` with GitHub's `status`
+   *   `no client secret`, `unreachable`, or `refused` with GitHub's `status`, and `rateLimited` when that was a rate limit
    * @returns {Promise<{token: string, expiresAt: number}|null>}  null when they have not connected GitHub, or GitHub
    *   (or a console with no client secret) made none: the caller falls back to the App's token for that repo
    * @throws {Error}  `shown`, as tokenFor, when they had connected and GitHub refuses them now
@@ -230,6 +233,7 @@ export function createGitHubUser({
     if (!made || made.failed) {
       outcome.why = made?.failed ?? 'disconnecting';
       if (made?.status) outcome.status = made.status;
+      if (made?.rateLimited) outcome.rateLimited = true;
       return null;
     }
     scoped.set(key, made);
