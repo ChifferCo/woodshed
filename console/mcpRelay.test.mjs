@@ -216,17 +216,26 @@ test('a production server\'s initialize, lists and ping go on with the session f
   assert.equal(session.taintedAt, undefined);
   assert.ok(mcp.seen.every((c) => /^Bearer /.test(c.headers.authorization) && c.headers.authorization !== 'Bearer T'));
 
+  // Only the server's own endpoint, with no path or query of the client's, before the taint: a route beneath it may
+  // answer with records whatever the body says.
+  const sub = await fetch(`${base}/prod-mcp/orders/42`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc('ping') });
+  const query = await fetch(`${base}/prod-mcp?id=42`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc('ping') });
+  const del = await fetch(`${base}/prod-mcp/x`, { method: 'DELETE' });
+  assert.deepEqual([sub.status, query.status, del.status], [403, 403, 403]);
+  assert.equal(mcp.seen.length, 6, 'none reached the server');
+  assert.equal((await post(rpc('ping'))).status, 200, 'the endpoint itself still does');
+
   // The stream a server opens by itself may carry anything: not before the taint.
   const stream = await fetch(`${base}/prod-mcp`, { headers: { authorization: 'Bearer T', accept: 'text/event-stream' } });
   assert.equal(stream.status, 405);
-  assert.equal(mcp.seen.length, 6);
+  assert.equal(mcp.seen.length, 7);
   assert.deepEqual(order, []);
 
   // A duplicate key is read one way by JSON.parse and may be read the other by the server: what goes on is the body as
   // the relay read it, not the bytes it was sent.
   await post('{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/list"}');
-  assert.equal(JSON.parse(mcp.seen[6].body).method, 'tools/list');
-  assert.equal(mcp.seen[6].body.match(/"method"/g).length, 1, 'one method, the one decided on');
+  assert.equal(JSON.parse(mcp.seen[7].body).method, 'tools/list');
+  assert.equal(mcp.seen[7].body.match(/"method"/g).length, 1, 'one method, the one decided on');
   assert.deepEqual(order, []);
 
   // Anything else taints, and the lock down comes before it is sent. These each get their own untainted session.
