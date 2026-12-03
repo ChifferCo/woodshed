@@ -1128,14 +1128,16 @@ test('a failure that was not a refusal of workflows is tried again after a minut
     { id: 'bbbbbbbb', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
     { id: 'cccccccc', status: 'running', token: 'mia-on-flaky', owner: 'mia', project: 'flaky', repo: 'acme/flaky' },
     { id: 'dddddddd', status: 'running', token: 'ben-on-flaky', owner: 'ben', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'eeeeeeee', status: 'running', token: 'shared-on-limited', project: 'limited', repo: 'acme/limited' },
   ];
   const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
-  const asks = { flaky: 0, ungranted: 0 };
+  const asks = { flaky: 0, ungranted: 0, limited: 0 };
   const ownOf = (session) => ({
     project: session.project, default: false, repo: session.repo, permissions: { contents: 'write' }, workflowPermissions: { contents: 'write', workflows: 'write' },
     sessions: source(`ghs_${session.project}`), asks: source('ghs_read'),
     workflowSessions: { token: async () => {
       asks[session.project] += 1;
+      if (session.project === 'limited') throw new Error('GitHub refused an installation token (sessions+workflows): HTTP 403 API rate limit exceeded for installation ID 7.');
       throw new Error(session.project === 'flaky' ? 'githubBroker: host not reached (fetch failed)' : 'GitHub refused an installation token (sessions+workflows): HTTP 422 The permissions requested are not granted to this installation.');
     } },
   });
@@ -1171,6 +1173,9 @@ test('a failure that was not a refusal of workflows is tried again after a minut
 
   for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
   assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'mia\'s call fell through to the App\'s, held off already');
+  await tokenOf('shared-on-limited');
+  await tokenOf('shared-on-limited');
+  assert.equal(asks.limited, 1, 'a rate limit is held off too');
   assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben', 'a 502 for the token with workflows: the owner\'s without');
   assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben');
   assert.equal(benWithWorkflows, 1, 'not asked again at once');
@@ -1185,6 +1190,8 @@ test('a failure that was not a refusal of workflows is tried again after a minut
   assert.equal(asks.ungranted, 1, 'a refusal of the permission is not asked again for ten minutes');
   await tokenOf('shared-on-flaky');
   assert.equal(asks.flaky, 2, 'the broker not answering is tried again after a minute');
+  await tokenOf('shared-on-limited');
+  assert.equal(asks.limited, 2, 'a 403 for a rate limit is no refusal of the permission: tried again after a minute');
   t.mock.timers.tick(9 * 60_000);
   await tokenOf('shared-on-ungranted');
   assert.equal(asks.ungranted, 2);

@@ -220,7 +220,9 @@ export function createSessionApi({
   };
   // GitHub's own refusal of the permission (422: not granted to the installation; 403), or a broker's token wider or
   // narrower than asked: the same answer comes back until someone changes the App.
+  // GitHub's 403 for a rate limit says so, and passes: that one is retried after a minute.
   const PERMISSION_REFUSED = /HTTP (403|422)\b|not granted|than was asked/i;
+  const RATE_LIMITED = /rate limit/i;
 
   // Whether a coding session's token may change the repo's workflows, from its project file's `githubWorkflows`: only
   // `write` says yes, and a file that cannot be read says no. Logged as the access is, when decided and when it changes.
@@ -384,7 +386,7 @@ export function createSessionApi({
     if (workflows && !refusedNow(appKey)) {
       minted = await own.workflowSessions.token().catch((err) => {
         const message = String(err?.message ?? err).split('\n')[0].slice(0, 200);
-        const permission = PERMISSION_REFUSED.test(message);
+        const permission = PERMISSION_REFUSED.test(message) && !RATE_LIMITED.test(message);
         holdOff(appKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
         console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, permission, message });
         return null;
