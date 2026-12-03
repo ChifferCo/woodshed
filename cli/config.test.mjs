@@ -198,8 +198,8 @@ test('an unknown key, a bad value or a secret exits 3 and says what is valid, an
   const reviews = await c.run(['config', 'set', 'reviews', 'everyone']);
   assert.equal(reviews.code, EXIT.refused);
   assert.match(reviews.err, /Valid: none, claude, codex, both, default/);
-  assert.match(reviews.err, /Waiting for your yes on .* to change Who reviews my pull requests: /, 'the console\'s own check, once she confirmed it');
-  assert.ok(!reviews.err.includes('everyone'), 'what was typed is not repeated while it waits');
+  assert.doesNotMatch(reviews.err, /Waiting for your yes/, 'refused before anyone is asked: a kept change is shown on any open page');
+  assert.ok(!reviews.err.includes('everyone'), 'what was typed is not repeated');
   const onOff = await c.run(['config', 'set', 'codex-reviews', 'yes']);
   assert.equal(onOff.code, EXIT.refused);
   assert.match(onOff.err, /not a value codex-reviews takes\. Valid: on, off/);

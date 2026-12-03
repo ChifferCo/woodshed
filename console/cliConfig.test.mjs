@@ -320,12 +320,16 @@ test('a denied change is not made, and a change the route refuses on confirm is 
   assert.equal(c.userSettings.terminal('mia-dev'), 'tmux');
   assert.equal((await c.call(`/api/cli/config/pending/${asked.body.pending.id}`)).body.pending.state, 'denied');
 
-  const bad = await c.call('/api/my/terminal', { method: 'POST', body: { terminal: 'screen' } });
+  // A check only the route can make, when it is confirmed: a switch with no token saved (octocat has none).
+  const octo = { token: null, headers: { cookie: 'woodshed_session=octocat', 'x-woodshed': '1' } };
+  const bad = await c.call('/api/my/claude-token/shared', { method: 'POST', body: { on: true }, token: c.tokens.octocat });
   assert.equal(bad.status, 202, 'the route\'s own check runs when it is confirmed');
-  const answered = await c.call(`/api/my/config-confirm/${bad.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page });
-  assert.deepEqual([answered.body.state, answered.body.status, answered.body.error], ['refused', 400, 'the terminal must be one of tmux, herdr']);
-  const read = await c.call(`/api/cli/config/pending/${bad.body.pending.id}`);
-  assert.deepEqual([read.body.pending.state, read.body.pending.status, read.body.pending.error], ['refused', 400, 'the terminal must be one of tmux, herdr']);
+  const answered = await c.call(`/api/my/config-confirm/${bad.body.pending.id}/confirm`, { method: 'POST', body: {}, ...octo });
+  assert.deepEqual([answered.body.state, answered.body.status, answered.body.error], ['refused', 409, 'save your Claude token first']);
+  const read = await c.call(`/api/cli/config/pending/${bad.body.pending.id}`, { token: c.tokens.octocat });
+  assert.deepEqual([read.body.pending.state, read.body.pending.status, read.body.pending.error], ['refused', 409, 'save your Claude token first']);
+  // A value no form of the setting takes is refused before it is kept: a kept one is shown on any open page.
+  assert.deepEqual(await c.call('/api/my/terminal', { method: 'POST', body: { terminal: 'screen' } }), { status: 400, body: { error: 'the terminal must be one of tmux, herdr' } });
 
   assert.equal((await c.call('/api/my/terminal', { method: 'POST', body: { term: 'herdr' } })).status, 400, 'a body the console cannot show is never kept to confirm');
   assert.equal((await c.call('/api/my/terminal', { method: 'POST', body: [] })).status, 400);
@@ -370,24 +374,44 @@ test('describeConfigWrite reads a write as the dialog shows it, and tells a chan
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: `a\nb${'x'.repeat(300)}` }, before)[0].after.length, 200, 'one line, and not a page long');
 });
 
-test('a refusal on Confirm is logged by its status, never its reason, which may quote what was sent', async (t) => {
+test('a value that holds a credential, or one no form takes, is refused before it is kept: never shown, never logged', async (t) => {
   const c = await consoleFor(t);
+  const page = { token: null, headers: { cookie: 'woodshed_session=mia-dev' } };
+  // A made-up key of a known kind's shape, and a harmless marker where a repo goes.
+  const key = `sk-ant-oat01-${'x'.repeat(40)}`;
   const marker = 'made-up-marker-not-a-repo-0123456789';
-  const asked = await c.call('/api/my/projects/default', { method: 'POST', body: { project: marker } });
-  assert.equal(asked.status, 202);
   const logged = [];
   const log = console.log;
   console.log = (...args) => { logged.push(JSON.stringify(args)); };
-  let answered;
+  let answers;
   try {
-    answered = await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } });
+    answers = [
+      await c.call('/api/my/reviews', { method: 'POST', body: { choice: key } }),
+      await c.call('/api/my/github/identity', { method: 'POST', body: { name: key, email: 'mia@example.com' } }),
+      await c.call('/api/my/reviews', { method: 'POST', body: { models: { claude: key } } }),
+      await c.call('/api/my/projects/default', { method: 'POST', body: { project: marker } }),
+      await c.call('/api/my/github/identity', { method: 'POST', body: { name: 'Mia', email: marker } }),
+    ];
   } finally {
     console.log = log;
   }
-  assert.equal(answered.body.state, 'refused');
-  const line = logged.find((l) => l.includes('configConfirm: refused'));
-  assert.ok(line, 'the refusal is logged');
-  assert.match(line, /"status":403/);
-  assert.ok(!logged.some((l) => l.includes('made-up-marker')), 'nothing of what was sent is in the log');
-  assert.match((await c.call(`/api/cli/config/pending/${asked.body.pending.id}`)).body.pending.error, /made-up-marker/, 'the command line still gets the route\'s reason');
+  assert.deepEqual(answers.map((a) => a.status), [400, 400, 400, 403, 400]);
+  assert.match(answers[0].body.error, /holds an Anthropic API key: it is never sent here, nor shown to confirm/);
+  assert.equal(answers[3].body.error, 'that is not a repo you can start sessions on');
+  assert.equal(answers[4].body.error, 'that is not an email address');
+  for (const a of answers) assert.ok(!JSON.stringify(a.body).includes(key) && !JSON.stringify(a.body).includes(marker), 'the reason never repeats the value');
+  assert.deepEqual((await c.call('/api/my/config-confirm', page)).body, { waiting: [] }, 'nothing kept, so nothing for a page to show');
+  assert.ok(!logged.some((l) => l.includes('sk-ant-oat01') || l.includes('made-up-marker')), 'nor in the log');
+});
+
+test('each confirmed change answers its command line with the config as it left it, though a batch answered more after', async (t) => {
+  const c = await consoleFor(t);
+  const page = { token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } };
+  const first = await c.call('/api/my/reviews', { method: 'POST', body: { choice: 'codex' } });
+  const second = await c.call('/api/my/reviews', { method: 'POST', body: { choice: 'both' } });
+  for (const asked of [first, second]) {
+    assert.equal((await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page })).body.state, 'confirmed');
+  }
+  assert.equal((await c.call(`/api/cli/config/pending/${first.body.pending.id}`)).body.config.reviews, 'codex', 'its own, not the one confirmed after it');
+  assert.equal((await c.call(`/api/cli/config/pending/${second.body.pending.id}`)).body.config.reviews, 'both');
 });

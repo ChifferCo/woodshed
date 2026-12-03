@@ -265,7 +265,7 @@ import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, configView, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
@@ -3357,7 +3357,7 @@ export function createHandler({
     if (pendingRead) {
       const change = configConfirm.get(login, pendingRead[1]);
       if (!change) return reply(res, 404, { error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' });
-      return reply(res, 200, { pending: change, ...(change.state === 'confirmed' ? { config: await configView({ userSettings, projectsView }, login) } : {}) });
+      return reply(res, 200, { pending: change, ...(change.state === 'confirmed' ? { config: configConfirm.configAfter(login, pendingRead[1]) ?? await configView({ userSettings, projectsView }, login) } : {}) });
     }
     if (pathname === '/api/my/pulls') return pullsReply(res, login);
     const shareRead = APP_SHARE_RE.exec(pathname);
@@ -3416,6 +3416,13 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     const view = () => configView({ userSettings, projectsView }, login);
+    // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
+    const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
+    const problem = configWriteProblem(pathname, body, { projects, checkModels: userSettings?.checkReviewModels ?? null });
+    if (problem) {
+      console.log('cliSessions: settings change refused before it was asked', { login, path: pathname });
+      return reply(res, pathname === '/api/my/projects/default' ? 403 : 400, { error: problem });
+    }
     const rows = describeConfigWrite(pathname, body, await view(), { wideDefaultAccepted: userSettings?.acceptedReviewDefault?.(login) === true });
     if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
     if (rows.every((r) => r.same)) return reply(res, 200, await view());
@@ -3450,7 +3457,8 @@ export function createHandler({
       throw err;
     }
     if (held.status >= 200 && held.status < 300) {
-      configConfirm.settle(login, id, 'confirmed');
+      // The config as this change left it: a batch answers several before the command lines read theirs.
+      configConfirm.settle(login, id, 'confirmed', null, null, await configView({ userSettings, projectsView }, login));
       return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
     }
     let error = null;

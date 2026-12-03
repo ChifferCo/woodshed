@@ -19,6 +19,8 @@
 //   GET  /api/cli/config/pending/<id>        a write's answer: waiting, confirmed (with the view), denied, refused, expired
 
 import agents from '../shared/agents.cjs';
+import { secretContent } from '../shared/secretLike.mjs';
+import { TERMINALS } from './userSettings.mjs';
 
 export const CLI_CONFIG_PATH = '/api/cli/config';
 
@@ -56,6 +58,43 @@ const WRITES = {
 
 // A value as the dialog shows it: one line, no control or direction marks, and not a page long.
 const shown = (v) => (v === null || v === undefined ? '(none)' : String(v).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200));
+
+// Every text a body holds, however deep: what is checked for a credential's shape before anything is kept.
+const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(textsOf) : []);
+
+/**
+ * Why a command line write is never kept to confirm, or null: a value that holds a credential, or one no form of the
+ * setting takes. Kept, it would be shown, unasked, in the dialog of any page of the person's that is open, a shared
+ * screen's too. The reason names the kind or the form, never what was sent.
+ * @param {string} pathname  one of CONFIG_ROUTES' writes
+ * @param {object} body
+ * @param {{projects: string[], checkModels?: (models: object) => void}} p  the repos the person may pick (by name), and
+ *   the console's own check of review models (userSettings.mjs, checkReviewModels), which throws the reason
+ * @returns {string|null}
+ */
+export function configWriteProblem(pathname, body, { projects, checkModels = null }) {
+  const kind = textsOf(body).map((t) => secretContent(t)).find(Boolean);
+  if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm. Save a credential on My settings`;
+  if (pathname === '/api/my/terminal' && !TERMINALS.includes(body.terminal)) return `the terminal must be one of ${TERMINALS.join(', ')}`;
+  if (pathname === '/api/my/reviews') {
+    if (Object.hasOwn(body, 'choice') && body.choice !== null && !agents.reviewersOf(body.choice)) {
+      return `reviews must be one of ${Object.keys(agents.REVIEW_PRESETS).join(', ')}, or reviewers joined with + (${agents.REVIEW_AGENT_IDS.join(', ')}), such as claude+grok`;
+    }
+    if (Object.hasOwn(body, 'models') && checkModels) {
+      try {
+        checkModels(body.models);
+      } catch (err) {
+        return err?.shown ? err.message : 'not review models the console takes';
+      }
+    }
+  }
+  if (pathname === '/api/my/projects/default' && !projects.includes(body.project)) return 'that is not a repo you can start sessions on';
+  if (pathname === '/api/my/github/identity') {
+    if (typeof body.email === 'string' && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(body.email)) return 'that is not an email address';
+    if (typeof body.name === 'string' && (/[<>\r\n]/.test(body.name) || body.name.length > 200)) return 'a name is one line, without < or >';
+  }
+  return null;
+}
 
 /**
  * What a command line write would change, read by the console from what was sent, for the person to confirm.

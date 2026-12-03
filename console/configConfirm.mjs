@@ -96,12 +96,13 @@ export function createConfigConfirm({ now = Date.now } = {}) {
   }
 
   /** The answer to a change taken: confirmed (made), refused (the route's own check said no, with its status) or denied. */
-  function settle(login, id, state, error = null, status = null) {
+  function settle(login, id, state, error = null, status = null, config = null) {
     const c = changes.get(id);
     if (!c || c.login !== login || c.state !== 'answering') return;
     c.state = state;
     c.error = error;
     c.status = status;
+    c.config = config;
     c.answeredAt = now();
     // The route's status, never its error: a route's refusal may quote what was sent (default-repo's does), and what a
     // command line sent can be anything, a credential pasted in the wrong place included. The command line gets it back.
@@ -116,5 +117,11 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     };
   }
 
-  return { ask, get, waiting, take, settle };
+  /** @returns {object|null}  the config as a confirmed change of `login`'s left it, for its command line to report */
+  function configAfter(login, id) {
+    const c = changes.get(id);
+    return c && c.login === login ? c.config ?? null : null;
+  }
+
+  return { ask, get, waiting, take, settle, configAfter };
 }
