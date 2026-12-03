@@ -35,10 +35,8 @@ const PROMPT_ROOM_CHARS = 5_000;
 const THREAD_FRAME_CHARS = 400;
 const MESSAGE_MAX_CHARS = 2_000;
 // Pictures posted in the thread (screenshots, mostly) are downloaded by the console, which holds the bot token, and
-// handed to the session as files under its uploads folder. At most this many from one question or follow-up, the
-// newest kept, and this many in a session over its life.
-export const PICTURES_PER_MESSAGE = 8;
-export const PICTURES_PER_SESSION = 24;
+// handed to the session as files under its uploads folder, each once. slack.mjs looks only for pictures of 10 MB or
+// less (MAX_PICTURE_BYTES); there is no cap on how many.
 // Where the session's entrypoint and statusd keep uploads (session/entrypoint.sh, fetchAttachments).
 const UPLOADS_DIR = '/tmp/uploads';
 
@@ -201,8 +199,7 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
   }
 
   /**
-   * The pictures not handed to the session yet, downloaded: the newest, within what one message and a session take.
-   * One Slack will not give is left out, logged, and counted, so the session can say a picture did not reach it.
+   * The pictures not handed to the session yet, downloaded. One Slack will not give is left out, logged, and counted, so the session can say a picture did not reach it.
    * @param {{file: object, from: string}[]} found  threadContext's
    * @param {string[]} given  the Slack file ids the session has already
    * @returns {Promise<{pictures: {id: string, name: string, from: string, bytes: Buffer}[], missed: number}>}
@@ -211,11 +208,9 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
     if (!found.length || !attachments || typeof slack.download !== 'function') return { pictures: [], missed: 0 };
     const seen = new Set(given);
     const fresh = found.filter(({ file }) => !seen.has(file.id) && seen.add(file.id));
-    const room = Math.min(PICTURES_PER_MESSAGE, PICTURES_PER_SESSION - given.length);
-    const wanted = room > 0 ? fresh.slice(-room) : [];
-    let missed = fresh.length - wanted.length;
+    let missed = 0;
     const pictures = [];
-    for (const { file, from } of wanted) {
+    for (const { file, from } of fresh) {
       const got = await slack.download(file).catch((err) => ({ error: String(err?.message ?? err).split('\n')[0] }));
       if (got.error) {
         missed += 1;
@@ -224,7 +219,6 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
       }
       pictures.push({ id: file.id, name: file.name, from, bytes: got.bytes });
     }
-    if (missed) console.log('asks: pictures left out', { missed, kept: pictures.length });
     return { pictures, missed };
   }
 

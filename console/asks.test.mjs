@@ -352,13 +352,14 @@ test('a picture Slack will not give still starts the question, which is told one
   assert.match(fleet.find(sessionId).prompt, /^how do retries work\?\n\n\[1 picture\(s\) posted in the thread could not be passed on to you\.\]$/);
 });
 
-test('at most 8 pictures from one message, the newest', async (t) => {
+test('every picture in a message is handed over, however many', async (t) => {
   const files = Array.from({ length: 10 }, (_, i) => pic(`F${i}`));
   const { asks, fleet, calls, dir } = setup({ thread: async () => ({ messages: [{ user: 'U1', team: 'T1', text: mention.text, ts: mention.ts, files }] }), download: fetchedOk });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { sessionId } = await asks.handleMention(mention);
-  assert.deepEqual(calls.downloads, ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9']);
-  assert.match(fleet.find(sessionId).prompt, /\[2 picture\(s\) posted in the thread could not be passed on to you\.\]/);
+  assert.deepEqual(calls.downloads, files.map((f) => f.id));
+  assert.equal(fleet.find(sessionId).attachments, 10);
+  assert.doesNotMatch(fleet.find(sessionId).prompt, /could not be passed on/);
 });
 
 test('a follow-up\'s new pictures go into the running session through statusd, named in its message, and are kept for a Resume', async (t) => {

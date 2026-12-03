@@ -3130,8 +3130,8 @@ anyone Slack will not say anything about.
    only from `files.slack.com` and following no redirect elsewhere, so the session never holds the token. A new
    question's go in as its attachments (`console/attachments.mjs`): the entrypoint fetches them into `/tmp/uploads`
    and lists them under the prompt. A follow-up's go to a running session through statusd's `POST /upload`, named in
-   the message typed in, and are kept by the console too, so a Resume puts each back at the same path. At most 8 from
-   one message, the newest, and 24 in a session; each is handed over once. One that could not be fetched or handed
+   the message typed in, and are kept by the console too, so a Resume puts each back at the same path. Each is handed
+   over once, however many the thread has. One that could not be fetched or handed
    over is logged (`asks: picture not fetched`, `asks: picture not handed to the session`) and counted in the
    message, so the session says it did not see it. They go when the kept session is cleaned up. Other files (videos,
    documents) are not passed on.
