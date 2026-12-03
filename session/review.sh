@@ -297,7 +297,7 @@ runAntigravity() {
   # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
   node "$SESSION_DIR/antigravitySettings.mjs" auto "$auth" "$REPO_DIR" \
     | jq --arg repo "$REPO_DIR" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
-    > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; return 0; }
+    > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; [ "$auth" = own ] && kill "$AGY_RELAY_PID" 2>/dev/null; return 0; }
   local model flags=()
   model=$(modelFor antigravity)
   [ -n "$model" ] && flags=(--model "$model") && say "Antigravity CLI reviews on the model the author picked"
