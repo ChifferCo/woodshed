@@ -499,12 +499,21 @@ test('with lockdownOutsideMachine an eligible session that is not tainted gets t
   assert.equal(eligible.lockdownOutside, true);
   const run1 = runs.filter((a) => a[0] === 'run' && a.includes('woodshed-a1b2c3d4'))[0];
   assert.ok(run1.some((a) => a.includes('docker.sock')));
-  const tainted = await launcher.start('b1b2c3d4', { SESSION_ID: 'b1b2c3d4', WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://host.docker.internal:7693' }).catch((e) => e);
-  assert.ok(!tainted.docker || tainted.docker === null);
-  assert.ok(!runs.some((a) => a[0] === 'run' && a.includes('woodshed-b1b2c3d4') && a.some((x) => x.includes('docker.sock'))));
   const plain = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', hostDocker: true, run });
   const without = await plain.start('c1b2c3d4', { SESSION_ID: 'c1b2c3d4' });
   assert.equal(without.lockdownOutside, undefined);
+});
+
+test('with lockdownOutsideMachine a session tainted at its start still starts locked down, with no Docker of the machine\'s', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const statusPort = await statusdStandIn(t);
+  const { state, run } = fakeDocker({ statusPort });
+  const launcher = createDockerLauncher({ image: 'woodshed-session', memory: '6g', cpus: '2', network: 'woodshed', hostDocker: true, lockdownOutsideMachine: true, run });
+  const started = await launcher.start('b1b2c3d4', { ...SESSION_ENV, WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://host.docker.internal:7693' });
+  assert.deepEqual(started, { ref: 'woodshed-b1b2c3d4', host: '127.0.0.1', termPort: statusPort, statusPort, shellPort: statusPort, docker: null, locked: true });
+  const session = state.calls.find((c) => c[0] === 'run' && c.includes('woodshed-b1b2c3d4'));
+  assert.ok(session, 'the session container was run');
+  assert.ok(!session.some((a) => a.includes('docker.sock')));
 });
 
 test('stop takes a locked-down session\'s gateway and isolated network with it', async () => {
