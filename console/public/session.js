@@ -3171,7 +3171,7 @@
     }
     if (sharedHome) sharedHome.el.hidden = !onShared;
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
-    if (onShared && !narrow.matches) sharedHome.update({ data, picked });
+    if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });
     const key = bodyKey(s);
     if (slots.bodyKey !== key) {
       slots.bodyKey = key;
