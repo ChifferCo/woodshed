@@ -230,6 +230,8 @@ BASELINE_PIDS=' '
 AGY_NONCE=''
 AGY_INTEGRITY=''
 AGY_HEAD=''
+AGY_ARCHIVE=''
+AGY_ARCHIVE_HASH=''
 # Where the credentialed steps look for a command: root's folders alone. The usual PATH has this session's own bin first and
 # the user's ~/.local/bin, which the other reviewers, running as the same user, can write a `jq` or a `node` into.
 TRUSTED_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -256,6 +258,11 @@ registerAgyNonce() {
   AGY_NONCE=$(head -c 24 /dev/urandom | base64 | tr -d '=+/\n')
   AGY_INTEGRITY=$(agyFilesHash)
   AGY_HEAD=$(git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse HEAD 2>/dev/null)
+  # The commit's files, made now into a tar file whose hash is kept in this shell: git's objects are the user's to write, so what
+  # agy runs in is only ever this file, extracted when its hash still matches.
+  AGY_ARCHIVE=$HOME/.agy-archive.tar
+  (umask 077 && GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null archive --format=tar -o "$AGY_ARCHIVE" "$AGY_HEAD" 2>/dev/null) || AGY_ARCHIVE=''
+  [ -z "$AGY_ARCHIVE" ] || AGY_ARCHIVE_HASH=$(sha256sum "$AGY_ARCHIVE" | cut -d' ' -f1)
   BASELINE_PIDS=" $(ps -u "$(id -u)" -o pid= 2>/dev/null | tr -s ' \n' ' ') "
   code=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
     | curl -q -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -w '%{http_code}' -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null)
@@ -304,11 +311,20 @@ runAntigravityMain() {
     # agy works in a copy of the commit as it was before the other reviewers started, made from git's objects (which are
     # addressed by their content) with no .git, no ignored or untracked file, and not the checkout the other reviewers could
     # have changed in ways no listing of it shows. The prompt reads the diff with gh, and the files it needs from this copy.
-    AGY_WORK=$(mktemp -d "$HOME/.agy-work.XXXXXX") && chmod 700 "$AGY_WORK" \
-      && GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null archive --format=tar "$AGY_HEAD" | tar -x -C "$AGY_WORK" \
+    # The tar file made at registration, if its hash is still the one taken then (a tar file is the one thing read; git's objects are not).
+    if [ -z "$AGY_ARCHIVE" ] || [ "$(sha256sum "$AGY_ARCHIVE" 2>/dev/null | cut -d' ' -f1)" != "$AGY_ARCHIVE_HASH" ]; then
+      say "Antigravity CLI's copy of the pull request changed while the other reviewers ran, so it does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the copy of the pull request Antigravity CLI reviews from changed while the other reviewers ran, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+    AGY_WORK=$(mktemp -d "$HOME/.agy-work.XXXXXX") && chmod 700 "$AGY_WORK" && tar -x -f "$AGY_ARCHIVE" -C "$AGY_WORK" \
       || { say "Could not make Antigravity CLI's copy of the pull request, so it does not review"; return 0; }
     cwd=$AGY_WORK
+    # agy's own folder is made empty here, whatever the commit tracked under that name: a tracked verdict.txt there would be
+    # published as the review's if agy wrote none.
     agydir=$AGY_WORK/.agy-review
+    rm -rf "$agydir" && mkdir -p "$agydir"
   fi
   for path in .agents .agent _agents _agent; do
     if [ -e "$cwd/$path" ] || [ -L "$cwd/$path" ]; then
@@ -402,6 +418,7 @@ runAntigravity() {
   runAntigravityMain "$@"
   rc=$?
   [ -z "$AGY_WORK" ] || rm -rf "$AGY_WORK"
+  [ -z "$AGY_ARCHIVE" ] || rm -f "$AGY_ARCHIVE"
   AGY_WORK=''
   return $rc
 }
