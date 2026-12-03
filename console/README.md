@@ -3163,6 +3163,13 @@ but names nobody's link or settings. The session asks
 says `claude runs on a Claude plan, through the console`. Naming a session
 still runs on the team key.
 
+Either kind of Slack link counts: the one matched by email at the person's own
+sign-in (their verified GitHub emails against Slack's) and the one an admin
+makes on People. An email match trusts Slack's email: a work email Slack has
+given someone else since would map their questions to the old holder's plan
+until an admin fixes the link on People, which is the risk the console takes
+for matching people without asking an admin for each.
+
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
 the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`,
 `reactions:write`, `users:read` and `users:read.email` for questions) and Event Subscriptions with this console's
