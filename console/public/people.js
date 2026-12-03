@@ -311,10 +311,11 @@ window.Woodshed.settingsPage('/people', (app, life) => {
     return [h('span', { class: 'sign-in-list' }, m.signIns.map((name) => h('span', { class: 'pill is-ok' }, name))), claudeSharedSwitch(m)];
   }
 
-  // Who set the switch last: the person, an admin, or nobody yet (its default, on).
+  // Who set the switch last: the person, an admin, or nobody recorded. A person who turned it off before who set it was
+  // kept has no one recorded and reads Off; nobody turned on is its default.
   function claudeSharedLine(m) {
     const set = m.claudeShared.set;
-    if (!set) return 'On by default';
+    if (!set) return m.claudeShared.on ? 'On by default' : 'Off';
     const by = W.sameLogin(set.by, m.login) ? 'them' : isMe(set.by) ? 'you' : `@${set.by}`;
     return `Set by ${by} · ${day(set.at)}`;
   }
