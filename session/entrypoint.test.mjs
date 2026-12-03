@@ -1901,3 +1901,18 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
 });
+
+test('claude opens on the settings with the production ask rule when the session has a production server, and on claudeHooks.json otherwise', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-flags-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mcp = path.join(tmp, 'mcp.json');
+  const settings = path.join(tmp, 'settings.json');
+  fs.writeFileSync(mcp, '{}');
+  const flags = (env) => execFileSync('bash', ['-c', ['set -euo pipefail', 'tainted() { return 1; }', fn('claudeFlags'), 'claudeFlags'].join('\n')],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, MCP_CONFIG: mcp, CLAUDE_SETTINGS: settings, ...env } });
+  assert.match(flags({}), /--settings \S*claudeHooks\.json/, 'no production server, so no settings file');
+  fs.writeFileSync(settings, '{}');
+  assert.ok(flags({}).includes(`--settings ${settings}`));
+  assert.doesNotMatch(flags({}), /claudeHooks\.json/);
+  assert.match(flags({ MCP_CONFIG: '' }), /claudeHooks\.json/, 'agents that get no MCP servers keep the plain settings');
+});

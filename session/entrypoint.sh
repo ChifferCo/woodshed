@@ -411,10 +411,13 @@ configureEgress() {
 }
 
 # The MCP servers the console hands this session (console/mcpServers.mjs), for claude: each at the console's relay,
-# with the session's own token, which no server ever sees (taint.mjs mcp-config). A production server is off in /mcp
-# until the person turns it on, since its first call of any kind locks the session down for good; a tainted session
-# gets its production servers alone, on. Only for claude: Codex, Grok Build, OpenCode and Antigravity CLI get none yet.
+# with the session's own token, which no server ever sees (taint.mjs mcp-config). A production server is on in /mcp, its
+# tools listed: the relay lets initialize and the lists through untainted, and claude asks the person before a tool
+# runs, since that first call locks the session down for good (CLAUDE_SETTINGS, taint.mjs). A tainted session gets its
+# production servers alone, with no ask. Only for claude: Codex, Grok Build, OpenCode and Antigravity CLI get none yet.
 MCP_CONFIG=/tmp/woodshed-mcp.json
+# claudeHooks.json with the ask rule for a production server's tools, when the session has one (taint.mjs).
+CLAUDE_SETTINGS=/tmp/woodshed-claude-settings.json
 # taint.mjs's TAINTED_CLAUDE_FLAGS, which statusd adds when the session is tainted while it runs.
 TAINTED_CLAUDE_FLAGS=' --strict-mcp-config --disallowedTools WebSearch,WebFetch'
 configureMcp() {
@@ -992,7 +995,7 @@ claudeFlags() {
   # working directories (Claude Code 2.1.325), which held every private session at Needs you on its notes.
   # A tainted session's own first: --disallowedTools takes several values, so a flag must come after it, never the prompt.
   if tainted; then printf '%s' "$TAINTED_CLAUDE_FLAGS"; fi
-  printf ' --settings %s' "$SESSION_DIR/claudeHooks.json"
+  if [ -f "${CLAUDE_SETTINGS:-}" ] && [ -f "$MCP_CONFIG" ]; then printf ' --settings %s' "$CLAUDE_SETTINGS"; else printf ' --settings %s' "$SESSION_DIR/claudeHooks.json"; fi
   # Variadic too, so before the next flag.
   [ ! -f "$MCP_CONFIG" ] || printf ' --mcp-config %s' "$MCP_CONFIG"
   printf ' --append-system-prompt-file %s' /tmp/woodshed-rules.md
