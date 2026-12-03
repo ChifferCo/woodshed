@@ -314,7 +314,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
       h('button', {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': 'own-shared-label', disabled: !saved || !me.available || busy.has('token'),
-        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start run on the team key.' : 'On: shared sessions you start run on your plan.'),
+        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start, and questions you ask in Slack, run on the team key.' : 'On: shared sessions you start, and questions you ask in Slack, run on your plan.'),
       }),
       h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
