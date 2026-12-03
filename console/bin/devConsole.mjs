@@ -293,7 +293,7 @@ Verdict: APPROVE
     kind: 'issue', trigger: 'label', startedBy: 'local', plan: 'local', assignee: 'ana-dev', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null,
   }),
   // Finished: its pull request is in Slack. Listed under Finished on Mine and on Everyone.
-  session('ab12cd34', 26690, 'manage_datasets query returns too many rows', { kept: true, slackPostedAt: now, stopReason: null, assignee: 'octocat', conversationSavedAt: savedConversations.ab12cd34 }),
+  session('ab12cd34', 26690, 'manage_datasets query returns too many rows', { kept: true, slackPostedAt: now, stopReason: 'posted to Slack, ready to merge', assignee: 'octocat', conversationSavedAt: savedConversations.ab12cd34 }),
   // Two private sessions with plan readings: the older one's pane shows the newer reading, since the plan is shared.
   session('fedc0000', null, 'Removed timing on Woodshed', {
     kind: 'task', trigger: 'my-woodshed', owner: 'octocat', status: 'running', state: 'needs-you', stoppedAt: null, stopReason: null, prUrl: null,

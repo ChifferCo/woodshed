@@ -1555,3 +1555,42 @@ test('a held post still held when the wait for it runs out gives up, saying what
   assert.deepEqual([slack.posts, dropped], [[], ['not approved and green in time']]);
   assert.match(github.comments.at(-1).body, /Review verdict: APPROVED\. E2e suite: green\. Still pending: 1 review thread unresolved\./);
 });
+
+test('a waiting pull request whose project is on another repo now is let go, with nothing told or commented', async () => {
+  for (const posted of [false, true]) {
+    const { announcer, github, slack, told, dropped, advance, session } = setup({ heard: false, gates: { ...GATES, qa: null } });
+    const pull = github.pull;
+    let repo = 'acme/app';
+    github.pull = async (n) => ({ ...(await pull(n)), base: { repo: { full_name: repo } } });
+    if (posted) threadsAfterPost({ github, slack }, [thread('T1')]);
+    else github.threads = [thread('T1')];
+    await announcer.track(session, { name: 'app', default: true, repo: 'acme/app' });
+    await announcer.check();
+    assert.equal(slack.posts.length, posted ? 1 : 0);
+    const toldBefore = told.length;
+    const commentsBefore = github.comments.length;
+    // The default project now points at another repo, which has a #7 of its own with another thread open.
+    github.threads = [thread('T9')];
+    repo = 'acme/private';
+    advance(26 * HOUR);
+    await announcer.check();
+    assert.deepEqual(dropped, ['its project is on another repo now'], posted ? 'posted' : 'not posted yet');
+    assert.deepEqual([told.length, github.comments.length], [toldBefore, commentsBefore], 'nothing of the other repo\'s pull request reaches the session or GitHub');
+  }
+});
+
+test('a thread resolved and another opened on the same head is told again', async () => {
+  const ctx = setup({ heard: true, gates: { ...GATES, qa: null } });
+  const { announcer, github, told, advance, session } = ctx;
+  threadsAfterPost(ctx, [thread('T1')]);
+  await announcer.track(session);
+  await announcer.check();
+  advance(6 * MINUTE);
+  await announcer.check();
+  const before = told.length;
+  github.threads = [thread('T1', true), thread('T2')];
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(told.length, before + 1);
+  assert.match(told.at(-1), /1 review thread unresolved/);
+});

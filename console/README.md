@@ -2790,6 +2790,12 @@ or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers
   Slack, not ready to merge in time`; `slack: told the pull request why its session stopped waiting for it to merge`).
   A session with another pull request still waiting stops only once that one is done too. The rail shows such a session
   as *in review* while it waits, and Finished once it stopped.
+- **Which repo.** Each waiting item keeps the repo it was tracked (or posted) on, `repo`: one whose project points at
+  another repo since (a default project replaced) is let go before anything of the other repo's pull request of that
+  number is told, commented on or posted (`slack: pull request no longer waiting` with `its project is on another repo
+  now`). Reviews and review threads are read across every page.
+- **On the rail.** A session stopped by the end of this wait is Finished; one paused while its pull request still waits
+  shows as paused, and a new thing to act on resumes it.
 - **Auto-merge.** A pull request whose auto-merge waits on checks still running is decided again as before; once that
   is decided (merged, held, or its wait ran out), it waits as above, and a merged one ends it.
 

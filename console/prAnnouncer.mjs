@@ -213,8 +213,8 @@ export function createPrAnnouncer({
     if (!known) {
       pending().push({
         number, sessionId: session.id, since: new Date(now()).toISOString(), ...(other ? { project: other } : {}),
-        // A watch keeps its repo: a default project replaced since is another repo, whose pull request it is not.
-        ...(watch ? { watch: true, ...(project?.repo ? { repo: project.repo } : {}) } : {}),
+        // Each item keeps its repo: a default project replaced since is another repo, whose pull request it is not.
+        ...(project?.repo ? { repo: project.repo } : {}), ...(watch ? { watch: true } : {}),
       });
       store.save();
       console.log(watch ? 'slack: pull request watched for its session, until its review and suites pass' : 'slack: pull request waiting for its review and suites', { id: session.id, number });
@@ -490,7 +490,12 @@ export function createPrAnnouncer({
     const posted = await slack.postPr({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
-    if (!posted) return drop(item, 'Slack did not take it');
+    if (!posted) {
+      await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+      return drop(item, 'Slack did not take it');
+    }
+    // What is read and done after the post is this repo's pull request alone (sameRepo).
+    item.repo ??= pull.base?.repo?.full_name ?? null;
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
     // In Slack: it keeps waiting, and its session with it, until it can merge.
     item.mergeSince = new Date(now()).toISOString();
@@ -512,12 +517,15 @@ export function createPrAnnouncer({
   async function mergeWatch(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
+    // Its project's repo is another now (a default project replaced): the same number there is someone else's pull
+    // request, so nothing of it is told, commented on, or read further.
+    if (!sameRepo(item, pull)) return drop(item, 'its project is on another repo now');
     if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
     const sha = pull.head.sha;
     const [runs, reviews, threads] = await Promise.all([gh(item).checkRuns(sha), gh(item).reviews(item.number), gh(item).reviewThreads(item.number)]);
     const blockers = mergeBlockers({ pull, runs, reviews, threads, ignore: [gates?.mergeRisk?.check].filter(Boolean) });
     if (!blockers.length) return drop(item, 'ready to merge');
-    const said = `${sha}:${blockers.map((b) => b.text).join('|')}`;
+    const said = `${sha}:${blockers.map((b) => b.key ?? b.text).join('|')}`;
     if (item.mergeSaid !== said) {
       item.mergeSaid = said;
       store.save();
@@ -535,7 +543,8 @@ export function createPrAnnouncer({
   async function tellBlockers(item, pull, blockers, gates, { posted }) {
     const sha = pull.head.sha;
     const actionable = blockers.filter((b) => b.act);
-    const told = `${sha}:${actionable.map((b) => b.text).join('|')}`;
+    // By each blocker's key: threads by their ids, so one resolved and another opened on the same head is told again.
+    const told = `${sha}:${actionable.map((b) => b.key ?? b.text).join('|')}`;
     if (!actionable.length || item.mergeTold === told) return;
     item.mergeTold = told;
     store.save();
@@ -551,6 +560,14 @@ export function createPrAnnouncer({
     const threads = await gh(item).reviewThreads(item.number);
     const ignore = [gates?.mergeRisk?.check, gates?.qa?.check].filter(Boolean);
     return mergeBlockers({ pull, runs, reviews: [], threads, ignore }).filter((b) => b.kind !== 'review' && b.kind !== 'changes');
+  }
+
+  // Whether the pull request read is on the repo the item was tracked or posted on. An item from before items kept
+  // their repo is taken as its project's, as is an answer that names no base repo (GitHub's always does).
+  function sameRepo(item, pull) {
+    const repo = pull.base?.repo?.full_name;
+    if (!item.repo || !repo) return true;
+    return String(repo).toLowerCase() === String(item.repo).toLowerCase();
   }
 
   // The console speaks for the session it is about to stop, and tags whoever started it.
@@ -637,6 +654,7 @@ export function createPrAnnouncer({
   async function decideAgain(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
+    if (!sameRepo(item, pull)) return drop(item, 'its project is on another repo now');
     if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
     if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return autoMergeDone(item, 'checks still running when the wait ran out');
     const runs = await gh(item).checkRuns(pull.head.sha);
@@ -705,6 +723,7 @@ export function createPrAnnouncer({
     if (item.mergeSince) return mergeWatch(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
+    if (!sameRepo(item, pull)) return drop(item, 'its project is on another repo now');
     if (pull.state !== 'open') return drop(item, 'closed');
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await gh(item).checkRuns(pull.head.sha);

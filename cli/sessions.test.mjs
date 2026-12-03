@@ -697,6 +697,9 @@ test('the state words and pause times are the page\'s', () => {
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'opencode' } }), { key: 'idle', word: 'opencode exited' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'nobody' } }), { key: 'idle', word: 'claude exited' }, 'an agent it does not know is claude');
   assert.deepEqual(stateOf({ status: 'queued', owner: 'mia' }), { key: 'queued', word: 'waiting' });
+  assert.deepEqual(stateOf({ status: 'stopped', kept: true, slackPostedAt: 'x', stopReason: 'posted to Slack, ready to merge' }), { key: 'finished', word: 'finished' });
+  assert.deepEqual(stateOf({ status: 'stopped', kept: true, slackPostedAt: 'x', stopReason: 'idle for 1 h' }), { key: 'paused', word: 'paused' },
+    'paused while its posted pull request still waits to merge');
   assert.deepEqual(stateOf({ status: 'stopped', owner: 'mia', stopReason: 'ran for 12 h' }), { key: 'paused', word: 'paused' });
   assert.deepEqual(stateOf({ status: 'stopped', owner: 'mia', stoppedBy: 'mia', stopReason: 'stopped from the console' }), { key: 'stopped', word: 'stopped' });
   assert.equal(pauseText({ at: iso(T0 + 125 * 60_000), why: 'lifetime' }, T0), 'in 2h 5m, lifetime');

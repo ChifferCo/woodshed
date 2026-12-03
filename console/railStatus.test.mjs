@@ -148,3 +148,10 @@ test('a Codex session is named codex where a Claude session says claude', () => 
   assert.equal(opening(codex), 'Opening codex');
   assert.equal(opening({}), 'Opening claude');
 });
+
+test('a shared session stopped by its post is finished; one paused while its posted pull request still waits to merge is paused', () => {
+  const kept = { status: 'stopped', kept: true, slackPostedAt: '2026-12-03T10:00:00Z' };
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'posted to Slack, ready to merge' }).key, 'finished');
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'posted to Slack' }).key, 'finished', 'a console from before the wait stopped it at the post');
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'idle for 1 h' }).key, 'paused');
+});

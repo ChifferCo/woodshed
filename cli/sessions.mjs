@@ -236,7 +236,8 @@ export function stateOf(s) {
   if (!LIVE.has(s.status) && s.kept && !s.owner) {
     if (s.prClosedAt) return { key: 'merged', word: s.prMerged ? 'merged' : 'closed' };
     if (s.status === 'failed') return { key: 'failed', word: 'failed' };
-    if (s.slackPostedAt) return { key: 'finished', word: 'finished' };
+    // Finished by the stop its post ended in; one paused while its pull request still waits to merge is paused.
+    if (s.slackPostedAt && /^posted to Slack/.test(s.stopReason ?? '')) return { key: 'finished', word: 'finished' };
     return { key: 'paused', word: s.stoppedBy ? 'stopped' : 'paused' };
   }
   if (s.status === 'queued' && s.owner) return { key: 'queued', word: 'waiting' };

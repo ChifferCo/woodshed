@@ -19,6 +19,9 @@ const PAGE_SIZE = 100;
 // The events endpoint always answers with the newest page; a busy repo fills one in seconds.
 const MAX_EVENT_PAGES = 10;
 const MAX_CHECK_RUN_PAGES = 5;
+const MAX_REVIEW_PAGES = 10;
+// An answer past these many threads throws rather than calls a pull request ready on part of them.
+const MAX_THREAD_PAGES = 10;
 const MAX_PULL_FILE_PAGES = 3;
 const MAX_COMMENT_PAGES = 5;
 
@@ -69,9 +72,9 @@ export function partialGraphql(err) {
 
 // The pull request's review threads, each with its first comment's id and author: who opened it, and what a reviewer
 // names when it finds the problem fixed.
-const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+const REVIEW_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    reviewThreads(first: 100) { nodes { id isResolved isOutdated comments(first: 1) { nodes { databaseId author { login } } } } }
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated comments(first: 1) { nodes { databaseId author { login } } } } }
   } } }`;
 const RESOLVE_THREAD_MUTATION = 'mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }';
 
@@ -476,8 +479,15 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       }
       return by;
     },
-    reviews(number) {
-      return ghApi([`repos/${currentRepo()}/pulls/${number}/reviews?per_page=${PAGE_SIZE}`]);
+    /** @returns {Promise<object[]>}  every review, oldest first, across pages: the latest is what counts */
+    async reviews(number) {
+      const reviews = [];
+      for (let page = 1; page <= MAX_REVIEW_PAGES; page++) {
+        const batch = (await ghApi([`repos/${currentRepo()}/pulls/${number}/reviews?per_page=${PAGE_SIZE}&page=${page}`])) ?? [];
+        reviews.push(...batch);
+        if (batch.length < PAGE_SIZE) break;
+      }
+      return reviews;
     },
     /** @returns {Promise<object[]>}  the commit's latest run of each check */
     async checkRuns(sha) {
@@ -684,8 +694,18 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
     /** @returns {Promise<{id: string, isResolved: boolean, isOutdated: boolean, commentId: number|null, author: string}[]>} */
     async reviewThreads(number) {
       const [owner, name] = currentRepo().split('/');
-      const answer = await ghApi(['graphql', '-f', `query=${REVIEW_THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${Number(number)}`]);
-      return (answer?.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((t) => ({
+      // Every page: an unresolved thread past the first hundred still keeps a pull request from merging.
+      const nodes = [];
+      let after = null;
+      for (let page = 0; page < MAX_THREAD_PAGES; page++) {
+        const answer = await ghApi(['graphql', '-f', `query=${REVIEW_THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${Number(number)}`, ...(after ? ['-f', `after=${after}`] : [])]);
+        const threads = answer?.data?.repository?.pullRequest?.reviewThreads;
+        nodes.push(...(threads?.nodes ?? []));
+        if (!threads?.pageInfo?.hasNextPage) break;
+        if (page === MAX_THREAD_PAGES - 1) throw new Error(`more than ${MAX_THREAD_PAGES * PAGE_SIZE} review threads`);
+        after = threads.pageInfo.endCursor;
+      }
+      return nodes.map((t) => ({
         id: t.id, isResolved: Boolean(t.isResolved), isOutdated: Boolean(t.isOutdated),
         commentId: t.comments?.nodes?.[0]?.databaseId ?? null, author: t.comments?.nodes?.[0]?.author?.login ?? '',
       }));

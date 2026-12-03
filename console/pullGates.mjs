@@ -69,8 +69,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
  * @param {{pull: object, runs: object[], reviews: object[], threads: {isResolved: boolean}[], ignore?: string[]}} args
  *   `reviews` oldest first; `ignore` check names that are no CI result, such as the review's merge risk check, whose
  *   conclusion is its tier
- * @returns {{kind: 'draft'|'conflict'|'failing'|'running'|'changes'|'review'|'threads', text: string, act: boolean}[]}
- *   none when it can merge; `act` for what the session can act on (a fix, an answer), not only wait for
+ * @returns {{kind: 'draft'|'conflict'|'failing'|'running'|'changes'|'review'|'threads', text: string, act: boolean, key?: string}[]}
+ *   none when it can merge; `act` for what the session can act on (a fix, an answer), not only wait for; `key` what
+ *   tells two of a kind apart when the text does not (the unresolved threads' ids)
  */
 export function mergeBlockers({ pull, runs, reviews, threads, ignore = [] }) {
   const sha = String(pull.head?.sha ?? '');
@@ -96,8 +97,10 @@ export function mergeBlockers({ pull, runs, reviews, threads, ignore = [] }) {
   } else if (latest.commit_id && latest.commit_id !== sha) {
     blockers.push({ kind: 'review', text: `the latest approval is of ${String(latest.commit_id).slice(0, 7)}, not of the head commit ${short}`, act: false });
   }
-  const open = (threads ?? []).filter((t) => !t.isResolved).length;
-  if (open) blockers.push({ kind: 'threads', text: `${plural(open, 'review thread')} unresolved`, act: true });
+  const open = (threads ?? []).filter((t) => !t.isResolved);
+  if (open.length) {
+    blockers.push({ kind: 'threads', text: `${plural(open.length, 'review thread')} unresolved`, act: true, key: `threads:${open.map((t) => t.id).sort().join(',')}` });
+  }
   return blockers;
 }
 
