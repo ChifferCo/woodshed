@@ -221,7 +221,9 @@ test('a production server\'s initialize, lists and ping go on with the session f
   const sub = await fetch(`${base}/prod-mcp/orders/42`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc('ping') });
   const query = await fetch(`${base}/prod-mcp?id=42`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc('ping') });
   const del = await fetch(`${base}/prod-mcp/x`, { method: 'DELETE' });
-  assert.deepEqual([sub.status, query.status, del.status], [403, 403, 403]);
+  // A bare slash too: a server may serve /mcp/ apart from /mcp.
+  const slash = await fetch(`${base}/prod-mcp/`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rpc('ping') });
+  assert.deepEqual([sub.status, query.status, del.status, slash.status], [403, 403, 403, 403]);
   assert.equal(mcp.seen.length, 6, 'none reached the server');
   assert.equal((await post(rpc('ping'))).status, 200, 'the endpoint itself still does');
 

@@ -299,7 +299,7 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     }
     // Before the taint only the server's own MCP endpoint is reached: the body was read as JSON-RPC, but a route beneath
     // it, or a query of the client's, is not something that body decides, and may answer with records.
-    if (server.production && !taints && !session.taintedAt && (path.suffix.replace(/\/+$/, '') || new URL(req.url, 'http://console').search)) {
+    if (server.production && !taints && !session.taintedAt && (path.suffix || new URL(req.url, 'http://console').search)) {
       return refuse(403, 'this session has not seen production data, so only the production server\'s own MCP endpoint is open to it, without a path or query of its own',
         { message: 'mcpRelay: refused, not the server\'s MCP endpoint', fields: { sessionId: session.id, server: server.name, owner: session.owner ?? null } });
     }
