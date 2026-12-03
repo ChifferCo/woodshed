@@ -1862,12 +1862,14 @@ async function postedWithThread() {
 }
 
 test('a session paused while its posted pull request waited reads finished once that pull request can merge', async () => {
-  const { fleet, github, session } = await postedWithThread();
-  await fleet.stop(session, 'idle for 1 h');
-  github.threads = [];
-  fleet.pullsChanged([7]);
-  await fleet.tick();
-  assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge']);
+  for (const pause of ['idle for 1 h', 'ran for 8 h']) {
+    const { fleet, github, session } = await postedWithThread();
+    await fleet.stop(session, pause);
+    github.threads = [];
+    fleet.pullsChanged([7]);
+    await fleet.tick();
+    assert.deepEqual([session.status, session.stopReason], ['stopped', 'posted to Slack, ready to merge'], pause);
+  }
 });
 
 test('a session a person stopped while its posted pull request waited keeps their stop', async () => {
