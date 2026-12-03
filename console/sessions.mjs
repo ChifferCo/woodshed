@@ -23,6 +23,16 @@ export function isAsk(session) {
   return session.kind === 'ask';
 }
 
+/**
+ * Whose Claude plan a shared session may run on: the person who started it, GitHub's login. A question from Slack was
+ * started by a Slack user (`startedBy` is `slack:<id>`), so its plan may be only the GitHub login the fleet mapped the
+ * first asker to at launch (`askerLogin`), which nothing but the fleet sets.
+ * @returns {string|null}
+ */
+export function planStarter(session) {
+  return isAsk(session) ? session.askerLogin ?? null : session.startedBy ?? null;
+}
+
 /** @returns {boolean}  whether the session runs QA on a pull request (qaSessions.mjs), rather than working on it */
 export function isQa(session) {
   return Boolean(session.qa);

@@ -136,6 +136,33 @@ test('the switch for shared sessions is on by default, needs a token, is in effe
   assert.equal(settings.view('joel').ownTokenForShared, true, 'back to the default');
 });
 
+test('an admin may set the switch for shared sessions for someone with a token; who set it last is kept, and their own change wins', async (t) => {
+  const logged = [];
+  t.mock.method(console, 'log', (...args) => logged.push(args));
+  let at = Date.parse('2026-12-03T10:00:00Z');
+  const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets(), now: () => at });
+  assert.throws(() => settings.setOwnTokenForShared('sam', true, { by: 'mia' }), /@sam has no Claude token saved/);
+  assert.throws(() => settings.setOwnTokenForShared('sam', false, { by: 'mia' }), /@sam has no Claude token saved/, 'nor off: it does nothing without one');
+  settings.setOwnTokenForShared('sam', false);
+  assert.deepEqual(settings.view('sam').ownTokenForSharedSet, { by: 'sam', at: '2026-12-03T10:00:00.000Z' }, 'their own off, with no token, is kept for the next');
+
+  await settings.setClaudeToken('sam', 'sk-ant-oat01-sam');
+  assert.equal(settings.usesOwnTokenForShared('sam'), false);
+  at += 60_000;
+  settings.setOwnTokenForShared('sam', true, { by: 'mia' });
+  assert.equal(settings.usesOwnTokenForShared('sam'), true, 'an admin turned it on');
+  assert.deepEqual(settings.view('sam').ownTokenForSharedSet, { by: 'mia', at: '2026-12-03T10:01:00.000Z' });
+  assert.deepEqual(logged.at(-1), ['userSettings: own token for shared sessions', { login: 'sam', on: true, by: 'mia' }]);
+  settings.setOwnTokenForShared('sam', false, { by: 'Sam' });
+  assert.equal(settings.usesOwnTokenForShared('sam'), false, 'their own later change wins');
+  assert.equal(settings.view('sam').ownTokenForSharedSet.by, 'Sam');
+  settings.setOwnTokenForShared('sam', true, { by: 'mia' });
+  settings.setOwnTokenForShared('sam', false, { by: 'mia' });
+  assert.equal(settings.usesOwnTokenForShared('sam'), false, 'and an admin may turn it off');
+  assert.equal(settings.view('joel').ownTokenForSharedSet, null, 'nobody set it: its default');
+  assert.doesNotMatch(JSON.stringify(settings.view('sam')), /sk-ant/, 'the view never holds the token');
+});
+
 test('the switch for reviews on your own Codex sign-in is on by default once one is saved, and in effect only while one is', async () => {
   const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets() });
   assert.equal(settings.usesOwnCodexForReviews('joel'), false, 'nothing saved, nothing used');

@@ -137,14 +137,16 @@ holds it. While the agent works the line over the composer says **Working** with
 or sooner from the record (a turn that ends on the person or a tool, written in the last 90 s and after the console
 last said it settled), and **■** stops the turn: `POST /api/sessions/<id>/interrupt`, which types Esc into the agent's
 pane (`console: agent interrupted from the page`). claude's questions (AskUserQuestion) are answered in their card:
-one option picked for each question, then **Send answers**, `POST /api/sessions/<id>/answer`, which statusd types
+one option picked for each question (any number, for a question that takes several), or an answer of the person's own
+typed in the row under the options, then **Send answers**, `POST /api/sessions/<id>/answer`, which statusd types
 into claude's picker only once its pane shows that same question with those options, from the highlighted row, and
-checks the pane again after each step (`session/panePrompt.mjs`, session/README.md). An approval the pane shows,
+checks the pane again after each step (each option turned on, the text shown in claude's Type something row) (`session/panePrompt.mjs`, session/README.md). An approval the pane shows,
 claude's permission dialog or codex's approval, is read from the screen (`GET /api/sessions/<id>/prompt`) onto the
 **Needs you** line with **Approve** and **Deny**, under the same check. A pane that is not what was answered is a 409
 the page shows as `Not answered: <why>` with a way to the TUI tab; the console logs `console: answer typed in from
-the page` with the picks' numbers or the decision, never their text. A free-text answer, a question that takes
-several options, and anything else the agent asks only in its terminal stay **Answer in the TUI tab**. The agent still runs in its terminal, on
+the page` with the picks' numbers (`own` for an answer of the person's own) or the decision, never their text. A
+session whose agent runs in Herdr, which types no text without an Enter, refuses an answer of one's own (`no-typing`),
+and anything else the agent asks only in its terminal stays **Answer in the TUI tab**. The agent still runs in its terminal, on
 the **TUI** tab (`?tab=tui`; `?tab=agent`, its old name, still opens it): hooks, Remote Control and Resume work as before. A session that is not running has
 no Chat tab and shows its start or its end there, unless it kept its conversation: then its Chat shows it read-only.
 
@@ -1037,6 +1039,12 @@ by default, and only with a token saved) runs the shared sessions you start,
 with the label, a `/woodshed` comment or from the console while signed in, on
 your plan too. A start from the console's API on a console with no sign-in
 takes the starter's name from the request, so it always runs on the team key.
+It runs the questions you ask the bot in Slack on your plan too, once your
+Slack is linked on People ("Questions from Slack").
+An admin may turn it on or off for you from People (below): it is then the
+latest change, and yours on My settings wins over it. The switch then says who
+set it and when (`Turned on by @mia on Dec 3`), and the log has
+`userSettings: own token for shared sessions` with `by`.
 The console decides at each start and resume, from whoever started the session,
 so a resume by someone else or one for review feedback stays on the starter's
 plan, and a switch turned off applies from the next launch. It records the
@@ -1055,15 +1063,19 @@ A shared session, QA run or question from Slack that would run on the team key
 when none is set does not start: claude would only stop at its first call, in a
 terminal nobody may be watching. It fails at once (`fleet: session not started,
 no Claude to run on` with `why`: `no-token`, `switched-off`, `token-unread`,
-`not-vouched` or `slack`). The session's card says why and how to fix it: the
+`not-vouched` or `slack`, and for a question, which runs on its asker's Claude
+("Questions from Slack"), `asker-unlinked`, `asker-unconfirmed`, `asker-refused`, `asker-no-token` or
+`asker-switched-off`). The session's card says why and how to fix it: the
 starter saves their Claude token on My settings, or turns the switch on, or
-starts it again once their token can be read, or an admin sets
+starts it again once their token can be read, an admin links an asker's Slack
+on People, or an admin sets
 `anthropic-api-key` on Secrets & webhooks. Everywhere others read, the reason
 stays on the console, since it names the starter's own settings: the comment on
 its issue or pull request, a QA run's comment and a held approval QA released
 say only that it had no Claude to run on, with a link to the session's page. A
-question's Slack thread gets its reason and fixes, which name no one's settings
-(a question runs on the team key alone), and no "Looking into it" first. A refused start moves no issue to In progress and assigns no one on
+question's Slack thread, which the whole channel reads, gets every fix and the
+session's link, but never whose link or which setting is missing, and no
+"Looking into it" first. A refused start moves no issue to In progress and assigns no one on
 GitHub, and a refused QA run is logged as `fleet: QA not started, no Claude to
 run on`. A team key the secret store would not read counts as set, and the start
 goes on.
@@ -1191,6 +1203,30 @@ for`.
 The console logs `sessionStarts: message` with `from`, `to`, the `chars` and `outcome` (`sent`, `queued`, `in-box`,
 `unknown`, `answered a wait`), `sessionStarts: wait answered at once, the other session waits on this one`, `sessionStarts: session stopped`, `sessionStarts: resume` with the `status`, `sessionStarts: session renamed`, and `sessionStarts: transcript
 not read` when the other's statusd did not answer.
+
+### A repo's session image builds
+
+A session runs the copy of Woodshed and the repo's installs its image was built with, and reads its branch's project
+file with that copy: a branch that uses a field newer than the image (`has githubWorkflows, which is not a field`) fails
+at start until the image is rebuilt. Where a program that embeds the console builds the session images (a hosted console,
+whose builds have Woodshed's commit, the core pin, among their inputs), a session can ask about its own repo's builds
+instead of starting sessions that fail the same way: `woodshed-session image` (`session/startSessions.mjs`, session/README.md).
+
+- **The route**: `GET /image-builds` on the session API, with the session's own `SESSION_TOKEN` as a bearer, like every
+  other session route: any active session, private or shared, a question, a review or a QA run. It answers `200
+  {project, repo, builds}`, `builds` being the program's answer, `null` when it has no builds of that repo. The console
+  asks the program about the session's own project (`sessionProjectStrict` in `projects.mjs`) and no other: nothing in
+  the request names a repo, and an answer whose `repo` is another is refused. A session whose project or repo the
+  console no longer has (removed since it started) gets 404, never the default project's builds. `?builtFrom=<commit>`, the commit the session's image says its
+  checkout was built from (`/work/build-sha`), is handed on (7 to 40 hex, else none).
+- **The hook**: `imageBuilds({session, project, repo})`, passed to `createInstallation` (below, "Embedding the
+  console"). Without it the route answers 404 `this console builds no session images`, as on every console that builds
+  none (a self-hosted one, whose image is built by its deploy workflow or `install.sh`).
+- **Refusals**: 401 for a token of no active session, 502 when the hook throws or answers anything but an object or
+  `null` (an array, another repo's builds, over 64 KB), 504 when it has not answered in 10 s
+  (`IMAGE_BUILDS_TIMEOUT_MS`). The console logs `sessionApi: image builds not read, the program failed` with the
+  error's class (never its message), `the program did not answer in time`, or `image builds refused, the program
+  answered something else` with `why`. A read that answers logs nothing: `image --wait` asks every 20 s.
 
 ### MCP servers
 
@@ -1740,7 +1776,19 @@ you out.
   settings (`public/settingsRows.js`), one row per secret. A closed row says what the secret is for, when it last
   changed and whether it is set; open, it has the value behind Show and the form that sets or replaces it. A link to
   `#secret-<name>` opens that row. Replace saves a new version, so the one before stays restorable as
-  `AWSPREVIOUS`. Show reveals a session secret, since anyone who reaches the
+  `AWSPREVIOUS`. Remove deletes a secret, with its name typed, where the secret store makes a secret again on its
+  next write (`createsOnWrite`), so Set on the row brings it back: local sealed files, the store this page chooses
+  (Local files, or AWS Secrets Manager, where Remove deletes the AWS secret at once with every version it kept; AWS
+  finishes deleting it in the background, so a Set right after waits up to half a minute for it, then says to try again; Remove names the store the page showed, and is
+  refused, deleting nothing, when another tab switched the secrets manager since), or a
+  host's store that says so. The AWS provider's own store, whose secrets Terraform makes, has no Remove. Never
+  removed here: the GitHub App's key, client secret and webhook secret (the console holds them, and nobody signs in
+  without them), the reviewer App's key (GitHub shows it once, and every review that App submits reads it), and
+  Slack's two keys (Disconnect on the Slack card takes them away). Removing a team model key (Anthropic, OpenAI,
+  Gemini) reaches every session on it within 5 minutes, running ones included, as the console's proxies keep the key
+  they read that long; Anthropic's and OpenAI's then go on with the console's own `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY` where its settings set one. The dialog says so, and the page's note promises a restorable previous
+  value (`AWSPREVIOUS`) for Replace alone. The console logs `settings: secret removed` with the name. Show reveals a session secret, since anyone who reaches the
   console can already read it in a session's terminal; the GitHub App's key is
   write-only. Slack's two keys are not listed: they are set on the Slack card
   (below, "Slack"), and a row says so. A new App key is used at once, after a test token minted with it
@@ -2296,6 +2344,14 @@ off, Private only. The switches:
   to Unassigned. An old `engineer` field in `state.json` is ignored: the
   switch starts off, and sessions already assigned keep their assignee.
 
+**Claude for shared sessions.** Under a member's **Personal tokens**, once they saved a Claude token, sits My settings'
+switch **Also use it for shared sessions I start** ("Your Claude token"), so an admin can set people up without asking
+each (`POST /api/people/claude-plan`). Turning it on asks first, since it spends that person's plan. Under it the row says
+who set it last, and when: *On by default*, *Set by them*, or *Set by @mia*. It is not a role's: their own change on My
+settings, or `woodshed config set claude-token-shared`, is the latest and wins, and My settings says when an admin set it.
+Without a token it would do nothing, so it is not shown, and the console refuses it (409 `@x has no Claude token
+saved`). The answer says whether it is on and who set it (`claudeShared`), never the token.
+
 **Behind a hosting proxy** there is no People list of the console's own, and no People page, unless the program
 embedding the console hands over its list (`members`, "Embedding the console"). With it, People is a tab of Settings, as on any console,
 after General and Secrets & webhooks, for owners (the admins there). Who is in and each person's role (Owner or
@@ -2653,6 +2709,25 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   settings and Console settings and at each start (an answer is kept 10 seconds), and shows and refuses with it as
   with its own (above, "Databases"); a link that is neither https nor a path, or a step with no text, is dropped. A
   hook that throws blocks nothing: core logs `console: project readiness not read` and runs its own check.
+- `imageBuilds({session, project, repo})`: the session image builds of a session's own project, for the session API's
+  `GET /image-builds` and `woodshed-session image` (above, "A repo's session image builds"). Async; asked only for the
+  calling session's project, with `session: {id, owner, kind, startedAt, builtFrom}` (`kind` is `private`, `shared`,
+  `ask`, `qa` or `review`; `owner` null for a shared one; `builtFrom` the commit the session's image says its checkout
+  was built from, or null), never the session's token. It answers `null` when it has no builds of `repo`, or an object
+  of its own, at most 64 KB, which the session gets as it is. The command prints these fields of it, all optional:
+  - `current`: the build the calling session runs, `{id, corePin, repoCommit, pushedAt}`, null when the program cannot
+    place it (an image from before its records, or one it did not build).
+  - `serving`: the build new sessions get now, in the same shape.
+  - `latest`: the newest build of the repo, `{id, state, corePin, repoCommit, queuedAt?, startedAt?, pushedAt?,
+    failure?}`, `state` one of `queued`, `building`, `pushed`, `failed`, and `failure` one short line of why it
+    failed.
+  - `newerWanted`: true when a newer image is wanted than `serving` (its inputs changed, such as the core pin, and no
+    build of them has been pushed yet), whether or not it is queued.
+  - `repo`, when given, must be `repo`, else the answer is refused.
+  `image --wait` ends when `latest.state` is `pushed` and `newerWanted` is not true, or `latest.state` is `failed`;
+  an answer with no `latest` (or a state that is none of the four) and no `newerWanted` ends it with exit 1, since it
+  cannot say a build was pushed. A
+  hook that throws or does not answer in 10 s answers 502 or 504 and logs the error's class, never its message.
 - `hostApp: {login(), reviewer?}`: the App whose GitHub access the program lends (`githubBroker`), which the console
   cannot ask GitHub about itself. `login()` answers its `<slug>[bot]` (or null while unknown), asked each time, so the
   console trusts its comments, the QA label it adds (`qa.autoLabel`) and a review session's PR comment as that App's.
@@ -3046,6 +3121,16 @@ settings, so Remove My Woodshed keeps it.
   user with a member ID (a Slack profile's "Copy member ID") or an `@handle`,
   checked with Slack. A link set by hand is never overwritten by the automatic
   match; saving it empty takes it away.
+- **Confirmed.** A link matched by email is a guess from Slack's email, so it is
+  not confirmed until the person says it is them, on My settings' Slack row (Yes,
+  this is me), or an admin presses Confirm beside it on People. A link set by
+  hand is confirmed already. Only a confirmed link runs that person's questions
+  from Slack on their own Claude ("Questions from Slack"). A confirmation lasts
+  while the daily match finds the same Slack user; another one starts
+  unconfirmed. Not me on My settings takes the link away and keeps that Slack
+  user from being matched to the person again. The console logs `slackPeople:
+  link confirmed` with `by` and `self`, `link turned down by its person` and
+  `match turned down before, not linked`.
 - **GitHub's side.** To read the verified emails the GitHub App needs the
   **Email addresses** account permission, read-only (the App's settings,
   Permissions & events, Account permissions). Without it the console can only
@@ -3110,7 +3195,7 @@ anyone Slack will not say anything about.
    shared channel is dropped there.
 2. The console (`console/asks.mjs`) adds 👀, replies in the thread with a link
    to the session, and starts an **ask** session: kind `ask`, shared like
-   GitHub's, on the team key. It takes none of the shared slots: up to 3 run at
+   GitHub's, on the Claude of the person who asked (below). It takes none of the shared slots: up to 3 run at
    once, apart from them ("Questions running at once" on the Console settings
    page).
 3. The session checks out the default branch detached, with no databases, no Redis and no
@@ -3143,6 +3228,44 @@ anyone Slack will not say anything about.
 
 A follow-up has to mention the bot too: the app reads mentions only
 (`app_mention`), not every message in a channel.
+
+**Whose Claude a question runs on.** The person who first mentioned the bot in
+the thread is its asker, and follow-ups from anyone else in it run in the same
+session, so on the asker's Claude too, a resume included. A question whose
+session never started (it failed before claude ran, keeping no conversation)
+is not resumed: the next mention in its thread starts a new session, whose
+asker is whoever made that mention. At each launch (a resume too) the fleet
+maps the asker's Slack user to their GitHub login through People's Slack link
+(`slackPeople.mjs`, `onlyLoginFor`), records it as the session's `askerLogin`,
+checks it as a label's starter is checked (the handle is still that account's,
+and has Sessions from GitHub on People), then runs the question on their plan
+when their switch **Also use it for shared sessions I start** is on and a
+token is saved. The proxy and the session API's `/settings` accept an ask's
+plan only when it is that `askerLogin`, which nothing but the fleet sets. The
+console logs `fleet: whose Claude the session runs on` with `plan` and
+`asker`. Otherwise it runs on the team key, and with no team key it does not
+start. The session's card says why: the asker's Slack is not linked on People
+(or is linked to two GitHub handles, which counts as none), their link matched
+by email is not confirmed yet, they may not start
+sessions from GitHub, they saved no token, or their switch is off. The thread,
+which the whole channel reads, gives every fix and a link to the session's page,
+but names nobody's link or settings. The session asks
+`/settings` for the plan alone (`fetchStarterPlan` in `runAsk`), and its log
+says `claude runs on a Claude plan, through the console`. Naming a session
+still runs on the team key.
+
+A link spends someone's plan only once it is confirmed ("Who is who on Slack"): an
+admin's link by hand is, and one matched by email is after its person says Yes on
+My settings → Slack or an admin presses Confirm on People. Slack can give a work
+email to someone new while the old holder keeps it on GitHub, and the match would
+then point at the wrong person. A question through a link not confirmed runs on
+the team key and is recorded as nobody's (`asker-unconfirmed` on its card when
+there is no team key): the console logs `fleet: the asker's Slack link is not
+confirmed, the team key it is`. The proxy checks the link again at each call: a
+follow-up in a running question whose link an admin removed or changed since is
+refused (`anthropicProxy: refused, the asker's Slack link changed since the
+question started`), and the thread's next new question starts on the link as it
+is then.
 
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
 the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`, `files:read`,

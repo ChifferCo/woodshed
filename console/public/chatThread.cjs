@@ -399,23 +399,46 @@
   /**
    * @param {{kind: 'ask', questions: {question: string, options: string[], multiSelect?: boolean}[], answered: boolean,
    *   declined: boolean}} item
-   * @returns {boolean}  whether the page can answer it: still open, and one option a question (a multi-select one is
-   *   picked in the terminal)
+   * @returns {boolean}  whether the page can answer it: still open, with options to pick (several, for a multi-select
+   *   question), or an answer of the person's own
    */
   function canAnswer(item) {
-    return !!item && item.kind === 'ask' && !item.answered && !item.declined
-      && item.questions.every((q) => !q.multiSelect && q.options.length > 0);
+    return !!item && item.kind === 'ask' && !item.answered && !item.declined && item.questions.every((q) => q.options.length > 0);
+  }
+
+  // The most an answer of the person's own holds (session/statusd.mjs, MAX_ANSWER_TEXT).
+  const OWN_MAX = 1000;
+
+  /**
+   * An answer of the person's own, as it is typed into the agent's picker: one line, since an Enter there answers.
+   * @param {string|undefined} text
+   * @returns {string}  '' when there is nothing to send
+   */
+  function ownText(text) {
+    return String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, OWN_MAX);
   }
 
   /**
-   * POST /answer's body for the person's picks, once each question has one.
-   * @param {{questions: {question: string, options: string[]}[]}} item
-   * @param {(number|null|undefined)[]} picks  the option picked for each question, by index
-   * @returns {object|null}  null while a question has no pick
+   * POST /answer's body for the person's picks, once each question has an answer.
+   * @param {{questions: {question: string, options: string[], multiSelect?: boolean}[]}} item
+   * @param {(number|'own'|number[]|null|undefined)[]} picks  each question's: the index of the option picked, or 'own'
+   *   for the person's own text; a multi-select question's, the indexes turned on
+   * @param {(string|undefined)[]} [owns]  each question's own text, as typed
+   * @returns {object|null}  null while a question has no answer
    */
-  function answerBody(item, picks) {
-    if (!item.questions.every((q, i) => Number.isInteger(picks[i]) && picks[i] >= 0 && picks[i] < q.options.length)) return null;
-    return { kind: 'question', questions: item.questions.map((q, i) => ({ question: q.question, options: q.options, ...(Array.isArray(q.descriptions) && { descriptions: q.descriptions }), pick: picks[i] })) };
+  function answerBody(item, picks, owns = []) {
+    const questions = item.questions.map((q, i) => {
+      const base = { question: q.question, options: q.options, ...(Array.isArray(q.descriptions) && { descriptions: q.descriptions }) };
+      const text = ownText(owns[i]);
+      const index = (n) => Number.isInteger(n) && n >= 0 && n < q.options.length;
+      if (q.multiSelect) {
+        const on = Array.isArray(picks[i]) ? [...new Set(picks[i])].filter(index).sort((a, b) => a - b) : [];
+        return on.length || text ? { ...base, multiSelect: true, picks: on, ...(text && { text }) } : null;
+      }
+      if (picks[i] === 'own') return text ? { ...base, text } : null;
+      return index(picks[i]) ? { ...base, pick: picks[i] } : null;
+    });
+    return questions.every(Boolean) ? { kind: 'question', questions } : null;
   }
 
   /**
@@ -630,5 +653,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, approvalText };
+  return { boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

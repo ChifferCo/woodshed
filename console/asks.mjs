@@ -400,9 +400,10 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
       if (answeredThisRun) continue;
       const why = session.status === 'failed' ? 'it failed to start' : `it stopped (${session.stopReason ?? 'no reason recorded'})`;
       console.log('asks: question left unanswered', { id: session.id, status: session.status, noClaude: session.noClaude?.why ?? null });
-      // No Claude to run on is the console's own sentence, with its fixes (fleet.mjs, noClaudeText).
+      // No Claude to run on is the console's own sentence, with its fixes (fleet.mjs, noClaudeText). Everyone in the
+      // channel reads the thread: it names nobody's GitHub link or settings, which the session's page says.
       const markdown = session.noClaude
-        ? `Sorry, no answer: ${noClaudeText(session.noClaude, publicUrl || null)} Then mention me again in this thread.`
+        ? `Sorry, no answer: ${noClaudeText(session.noClaude, publicUrl || null, { shown: true, sessionUrl: publicUrl ? sessionLink(publicUrl, session.id, linkQuery) : null })} Then mention me again in this thread.`
         : `Sorry, no answer: ${why} before answering. Mention me again in this thread to try again.`;
       await slack.reply({
         channel: session.slack.channel, threadTs: session.slack.threadTs,

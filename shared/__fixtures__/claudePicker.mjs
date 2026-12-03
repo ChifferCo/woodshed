@@ -1,7 +1,9 @@
 // A stand-in for claude's AskUserQuestion picker and permission dialog, for the tests of session/panePrompt.mjs and
 // statusd's POST /answer: it draws what the real one draws (copied from the captures beside it, pane-ask-*.txt and
-// pane-permission-bash.txt, Claude Code 2.1.328) and takes the keys the real one takes: ↑/↓ move the highlight,
-// Enter picks, a digit picks its row, Tab/←/→ move between questions, Esc cancels.
+// pane-permission-bash.txt, Claude Code 2.1.328; a multi-select question and a typed answer as 2.1.335 draws them,
+// pane-ask-multi-*.txt and pane-ask-typed*.txt) and takes the keys the real one takes: ↑/↓ move the highlight, Enter
+// picks (or turns a multi-select's option on or off), a digit picks its row, Tab/←/→ move between questions, Esc
+// cancels, and text typed on the Type something row is the answer of the person's own.
 // In memory (`createPicker`), or in a tmux pane: `node claudePicker.mjs <spec.json> <answers file>`, which writes what
 // was picked to the answers file as JSON once the picker closes.
 
@@ -10,20 +12,32 @@ import fs from 'node:fs';
 const RULE = '─'.repeat(80);
 
 /**
- * @param {{questions?: {question: string, header: string, options: string[]}[], approval?: {title: string, command: string}}} spec
+ * @param {{questions?: {question: string, header: string, options: string[], multiSelect?: boolean}[],
+ *   approval?: {title: string, command: string}}} spec
  */
 export function createPicker(spec) {
+  const questions = spec.questions ?? [];
   const state = {
     tab: 0,
     at: 0,
-    picks: (spec.questions ?? []).map(() => null),
+    // A single-select question's pick, an index, or 'own' for its typed text; a multi-select's, the indexes turned on.
+    picks: questions.map((q) => (q.multiSelect ? [] : null)),
+    typed: questions.map(() => ''),
     done: null,
   };
-  const questions = spec.questions ?? [];
   const several = questions.length > 1;
+  const multi = () => state.tab < questions.length && Boolean(questions[state.tab].multiSelect);
+  // A multi-select question's rows go on past Type something to its Next (Submit when it is the only question).
   const rows = () => (state.done ? [] : spec.approval ? ['Yes', 'Yes, and always allow access to this folder', 'No']
     : state.tab === questions.length ? ['Submit answers', 'Cancel']
-      : [...questions[state.tab].options, 'Type something.', 'Chat about this']);
+      : [...questions[state.tab].options, 'Type something.', ...(multi() ? [several ? 'Next' : 'Submit'] : []), 'Chat about this']);
+  const ownAt = () => questions[state.tab].options.length;
+  const answered = (k) => (questions[k].multiSelect ? state.picks[k].length > 0 || Boolean(state.typed[k]) : state.picks[k] !== null);
+  const answerOf = (k) => {
+    const q = questions[k];
+    if (!q.multiSelect) return state.picks[k] === 'own' ? state.typed[k] : q.options[state.picks[k]];
+    return [...[...state.picks[k]].sort((a, b) => a - b).map((i) => q.options[i]), ...(state.typed[k] && !state.ownOff ? [state.typed[k]] : [])].join(', ');
+  };
 
   function render() {
     const out = ['', '❯ Earlier, the person asked something.', '', RULE];
@@ -38,11 +52,12 @@ export function createPicker(spec) {
       out.push('', ' Esc to cancel · Tab to amend');
       return out.join('\n');
     }
-    const tabs = questions.map((q, i) => `${state.picks[i] === null ? '☐' : '☒'} ${q.header}`).join('  ');
-    out.push(several ? `←  ${tabs}  ✔ Submit  →` : ` ${tabs}`, '');
+    const tabs = questions.map((q, i) => `${answered(i) ? '☒' : '☐'} ${q.header}`).join('  ');
+    // A multi-select question has the Submit tab and the review even when it is the only one.
+    out.push(several || questions.some((q) => q.multiSelect) ? `←  ${tabs}  ✔ Submit  →` : ` ${tabs}`, '');
     if (state.tab === questions.length) {
       out.push('Review your answers', '');
-      questions.forEach((q, i) => out.push(` ● ${q.question}`, `   → ${q.options[state.picks[i]]}`));
+      questions.forEach((q, i) => out.push(` ● ${q.question}`, `   → ${answerOf(i)}`));
       out.push('');
       rows().forEach((r, i) => out.push(`${i === state.at ? '❯' : ' '} ${i + 1}. ${r}`));
       return out.join('\n');
@@ -50,10 +65,24 @@ export function createPicker(spec) {
     const q = questions[state.tab];
     out.push(q.question, '');
     const list = rows();
+    const typed = state.typed[state.tab];
     list.forEach((r, i) => {
+      const cursor = i === state.at ? '❯' : ' ';
       if (i === list.length - 1) out.push(RULE);
+      if (multi() && i === ownAt() + 1) {
+        out.push(`${cursor}    ${r}`);
+        return;
+      }
+      const n = multi() && i > ownAt() ? i : i + 1;
+      if (multi() && i <= ownAt()) {
+        const on = i === ownAt() ? Boolean(typed) && !state.ownOff : state.picks[state.tab].includes(i);
+        const label = i === ownAt() ? typed || 'Type something' : r;
+        out.push(`${cursor} ${n}. [${on ? '✔' : ' '}] ${label}`);
+        if (i < q.options.length) out.push(`         ${r} is one of the options`);
+        return;
+      }
       const mark = state.picks[state.tab] === i ? ' ✔' : '';
-      out.push(`${i === state.at ? '❯' : ' '} ${i + 1}. ${r}${mark}`);
+      out.push(`${cursor} ${n}. ${i === ownAt() && typed ? typed : r}${mark}`);
       if (i < q.options.length) out.push(`     ${r} is one of the options`);
     });
     out.push('', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel');
@@ -66,22 +95,49 @@ export function createPicker(spec) {
       return;
     }
     if (state.tab === questions.length) {
-      state.done = i === 0 ? { answers: state.picks.map((p, k) => questions[k].options[p]) } : { cancelled: true };
+      state.done = i === 0 ? { answers: questions.map((q, k) => answerOf(k)) } : { cancelled: true };
       return;
     }
-    if (i >= questions[state.tab].options.length) return;
-    state.picks[state.tab] = i;
+    const q = questions[state.tab];
+    if (q.multiSelect && i < q.options.length) {
+      const on = state.picks[state.tab];
+      state.picks[state.tab] = on.includes(i) ? on.filter((k) => k !== i) : [...on, i];
+      return;
+    }
+    if (q.multiSelect && i === q.options.length) {
+      // Enter on the own row turns its text off and on, as claude's does.
+      state.ownOff = !state.ownOff;
+      return;
+    }
+    if (q.multiSelect && i === q.options.length + 1) {
+      // Next, or Submit for the only question: on to the review.
+      state.tab++;
+      state.at = 0;
+      return;
+    }
+    if (q.multiSelect || i > q.options.length || (i === q.options.length && !state.typed[state.tab])) return;
+    state.picks[state.tab] = i === q.options.length ? 'own' : i;
     if (!several) {
-      state.done = { answers: [questions[0].options[i]] };
+      state.done = { answers: [answerOf(0)] };
       return;
     }
     state.tab++;
-    state.at = state.tab < questions.length && state.picks[state.tab] !== null ? state.picks[state.tab] : 0;
+    state.at = state.tab < questions.length && Number.isInteger(state.picks[state.tab]) ? state.picks[state.tab] : 0;
   }
 
-  /** @param {string} key  Up, Down, Left, Right, Tab, Enter, Escape or a digit */
+  /** Text typed as it is: it goes into the Type something row while that row is highlighted, and nowhere else. */
+  function type(text) {
+    if (state.done || spec.approval || state.tab === questions.length || state.at !== ownAt()) return;
+    state.typed[state.tab] += text;
+  }
+
+  /** @param {string} key  Up, Down, Left, Right, Tab, Enter, Escape or a digit (typed as text on the own row) */
   function press(key) {
     if (state.done) return;
+    if (/^[1-9]$/.test(key) && !spec.approval && state.tab < questions.length && state.at === ownAt()) {
+      type(key);
+      return;
+    }
     const n = rows().length;
     if (key === 'Up') state.at = Math.max(0, state.at - 1);
     else if (key === 'Down') state.at = Math.min(n - 1, state.at + 1);
@@ -93,11 +149,11 @@ export function createPicker(spec) {
       state.at = 0;
     } else if (key === 'Left' && several && state.tab > 0) {
       state.tab--;
-      state.at = state.picks[state.tab] ?? 0;
+      state.at = Number.isInteger(state.picks[state.tab]) ? state.picks[state.tab] : 0;
     }
   }
 
-  return { render, press, state };
+  return { render, press, type, state };
 }
 
 const KEYS = { '\x1b[A': 'Up', '\x1b[B': 'Down', '\x1b[C': 'Right', '\x1b[D': 'Left', '\x1bOA': 'Up', '\x1bOB': 'Down', '\x1bOC': 'Right', '\x1bOD': 'Left', '\r': 'Enter', '\t': 'Tab', '\x1b': 'Escape' };
@@ -110,7 +166,8 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
     for (const seq of chunk.match(/\x1b\[[A-D]|\x1bO[A-D]|[\s\S]/g) ?? []) {
-      picker.press(KEYS[seq] ?? seq);
+      if (KEYS[seq] || /^[0-9]$/.test(seq)) picker.press(KEYS[seq] ?? seq);
+      else picker.type(seq);
       if (picker.state.done) fs.writeFileSync(answersFile, JSON.stringify(picker.state.done));
     }
     draw();

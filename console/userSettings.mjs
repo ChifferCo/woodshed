@@ -281,6 +281,8 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // Each agent that runs on its owner's own sign-in alone (shared/agents.cjs): whether one is saved.
       agentAuth: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.map((id) => [id, { set: Boolean(record?.agentAuthAt?.[id]), savedAt: record?.agentAuthAt?.[id] ?? null }])),
       ownTokenForShared: record?.ownTokenForShared !== false,
+      // Who set that switch last, and when: null while it has its default. An admin's change is said on My settings.
+      ownTokenForSharedSet: record?.ownTokenForSharedAt ? { by: record.ownTokenForSharedBy ?? login, at: record.ownTokenForSharedAt } : null,
       ownCodexForReviews: record?.ownCodexForReviews !== false,
       // Whether reviews of their pull requests may run Grok Build and OpenCode on their own sign-in (reviewAgents.mjs).
       ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_REVIEWERS
@@ -537,12 +539,19 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /**
    * The switch under the token: whether the shared sessions this person starts from GitHub run on their own plan.
    * On unless they turned it off: a record from before it defaulted on has no field, so it reads as on too.
-   * @throws {Error}  shown on the page, when it is turned on with no token saved
+   * An admin may set it too, from People (`by`): it spends the person's plan, so it is only ever the latest change, and
+   * the person's own next change on My settings wins. Who set it last, and when, is kept for both pages to say.
+   * @param {{by?: string}} [opts]  the admin who set it for them; the person themselves when left out
+   * @throws {Error}  shown on the page, when it is turned on with no token saved, or an admin sets it for someone with none
    */
-  function setOwnTokenForShared(login, on) {
-    if (on && !recordFor(login)?.claudeTokenAt) throw Object.assign(new Error('save your Claude token first'), { shown: true });
-    touch(login, { ownTokenForShared: Boolean(on) });
-    console.log('userSettings: own token for shared sessions', { login, on: Boolean(on) });
+  function setOwnTokenForShared(login, on, { by = login } = {}) {
+    const self = loginKey(by) === loginKey(login);
+    // Off with no token is the person's own tidy choice for their next one; an admin has nothing to change then.
+    if (!recordFor(login)?.claudeTokenAt && (on || !self)) {
+      throw Object.assign(new Error(self ? 'save your Claude token first' : `@${login} has no Claude token saved`), { shown: true });
+    }
+    touch(login, { ownTokenForShared: Boolean(on), ownTokenForSharedBy: by, ownTokenForSharedAt: new Date(now()).toISOString() });
+    console.log('userSettings: own token for shared sessions', { login, on: Boolean(on), by });
   }
 
   /** @returns {boolean}  the switch is on and a token is saved: a token removed later turns it off in effect */

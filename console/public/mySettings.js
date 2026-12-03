@@ -305,7 +305,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       status);
   }
 
-  // Whether the shared sessions you start, from GitHub or the console, run on your token too. Only with a token saved: removing it
+  // Whether the shared sessions you start, from GitHub or the console, and the questions you ask the bot in Slack, run on
+  // your token too. Only with a token saved: removing it
   // turns this off in effect, though the choice is kept for the next token.
   function sharedSwitch() {
     const saved = me.claudeToken.set;
@@ -313,13 +314,23 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
       h('button', {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': 'own-shared-label', disabled: !saved || !me.available || busy.has('token'),
-        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start run on the team key.' : 'On: shared sessions you start run on your plan.'),
+        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start, and questions you ask in Slack, run on the team key.' : 'On: shared sessions you start, and questions you ask in Slack, run on your plan.'),
       }),
       h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
-        ? 'On: shared sessions you start run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
+        ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'),
+      setByAdmin());
+  }
+
+  // An admin may set this switch from People: it spends your plan, so the page says who did and when. Your own change
+  // takes the line away.
+  function setByAdmin() {
+    const set = me.ownTokenForSharedSet;
+    if (!set || W.sameLogin(set.by, me.login)) return null;
+    const when = new Date(set.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return h('p', { class: 'sub' }, `Turned ${me.ownTokenForShared ? 'on' : 'off'} by @${set.by} on ${when}.`);
   }
 
   // Connect GitHub: a sign-in that keeps its token, so your sessions push and open pull requests as you.
@@ -478,6 +489,38 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // The computers the woodshed command line is signed in on as you (console/cliSignIn.mjs), each with Revoke. A sign-in
   // is made by `woodshed login` and approved on the console's /cli page, never here: this row only lists and ends them.
   const cliStatus = h('p', { class: 'form-note', role: 'status' });
+
+  // Your Slack account on People, which questions you ask the bot in Slack find you by. One matched by email runs your
+  // questions on your Claude only once you (or an admin, on People) confirm it is you: Slack can give a work email to
+  // someone new, and their questions would then spend your plan. Not me takes the link away for good.
+  const slackStatus = h('p', { class: 'form-note', role: 'status' });
+  function slackChange(path, body, done) {
+    return act({ card: 'slack', note: slackStatus, done, call: async () => { me = await W.postJson(path, body); } });
+  }
+  function slackCard() {
+    if (!me.slack) return null;
+    const link = me.slack.link;
+    if (!link) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not linked'), value: 'An admin links your Slack account on People' },
+        h('p', { class: 'sub' }, 'The console matches it by your GitHub email when you sign in, if Slack has the same one. Until then, questions you ask the bot in Slack run on the team key.'));
+    }
+    const name = link.name || link.slackId;
+    if (link.confirmed) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill is-ok' }, 'Confirmed'), value: `Linked to ${name}` },
+        h('p', { class: 'sub' }, link.how === 'manual' ? 'An admin linked it on People.' : 'Matched by your email, and confirmed.'),
+        slackStatus);
+    }
+    return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not confirmed'), value: `Matched by your email to ${name}. Is this you?` },
+      h('p', { class: 'sub' }, `Questions you ask the bot in Slack run on your Claude only once you confirm this is your Slack account. If ${name} is not you, say so: the link goes, and the console does not match that account to you again.`),
+      h('div', { class: 'set-actions' },
+        h('button', { type: 'button', class: 'btn btn-open', disabled: busy.has('slack'), onclick: () => slackChange('/api/my/slack/confirm', { slackId: link.slackId }, 'Confirmed.') }, 'Yes, this is me'),
+        h('button', {
+          type: 'button', class: 'btn btn-quiet', disabled: busy.has('slack'), onclick: () => {
+            if (window.confirm(`${name} is not you? The link goes, and it is not matched to you again.`)) slackChange('/api/my/slack/decline', { slackId: link.slackId }, 'Taken away.');
+          },
+        }, 'Not me')),
+      slackStatus);
+  }
 
   function cliCard() {
     if (!me.cli) return null;
@@ -1015,7 +1058,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       // A repo sessions cannot start on is said first: it is what stops the person, whatever else is set.
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
-      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), cliCard()),
+      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
       group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

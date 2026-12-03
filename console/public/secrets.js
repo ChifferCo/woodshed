@@ -1,6 +1,6 @@
 // The Secrets & webhooks page: groups of rows that open in place (settingsRows.js), one row per secret. Values stay
-// hidden until Show; every change opens a dialog that says what it changes and needs the name typed to go ahead. No
-// timed refresh: it would wipe a half-filled form.
+// hidden until Show; Remove deletes one where the store can make it again. Every change opens a dialog that says
+// what it changes and needs the name typed to go ahead. No timed refresh: it would wipe a half-filled form.
 window.Woodshed.settingsPage('/secrets', (app, life) => {
   'use strict';
   const W = window.Woodshed;
@@ -154,6 +154,45 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
     return `Changed ${W.when(s.changedAt)}`;
   }
 
+  const REMOVE_EFFECT = 'New sessions start without it. Running sessions keep the value they started with until they stop.';
+  // The team's model keys never reach a session: the console's proxies add them to each call, and keep the one they
+  // read for 5 minutes (anthropicProxy.mjs, openaiProxy.mjs, geminiProxy.mjs).
+  const MODEL_KEYS = { 'anthropic-api-key': 'Anthropic', 'openai-api-key': 'OpenAI', 'gemini-api-key': 'Gemini' };
+  // Anthropic's and OpenAI's proxies fall back to a key the console's own settings give (ANTHROPIC_API_KEY,
+  // OPENAI_API_KEY in its session environment) once none is stored; Gemini's has none to fall back to.
+  const SETTINGS_KEY = { 'anthropic-api-key': 'ANTHROPIC_API_KEY', 'openai-api-key': 'OPENAI_API_KEY' };
+  function removeEffect(name) {
+    const provider = MODEL_KEYS[name];
+    if (!provider) return REMOVE_EFFECT;
+    const fallback = SETTINGS_KEY[name];
+    return `Every session on the team key, running ones included, stops reaching ${provider} within 5 minutes: the console keeps the key it read for that long. Until then, new sessions can still use it.${fallback ? ` Where this console's own settings set ${fallback}, they go on with that key instead.` : ''} Sessions on their owner's own sign-in are not affected.`;
+  }
+
+  // Only where the server says the store makes it again on its next write (settings.mjs, removable): Set on this row
+  // then brings it back.
+  function removeButton(s) {
+    return h('button', {
+      type: 'button', class: 'btn btn-danger',
+      onclick: () => W.confirmChange({
+        title: `Remove ${s.name}?`,
+        before: `the value from ${W.when(s.changedAt)}`,
+        after: 'no value; it is deleted, and not kept',
+        effect: removeEffect(s.name),
+        word: s.name,
+        goLabel: 'Remove',
+        run: async () => {
+          // The store this page shows: where it is chosen here, the console refuses if another tab switched it since.
+          const store = manager?.canChoose ? { kind: manager.kind ?? null, prefix: manager.prefix ?? null } : null;
+          await W.postJson(`/api/secrets/${s.name}/remove`, { confirm: s.name, ...(store ? { store } : {}) });
+          forms.delete(s.name);
+          revealed.delete(s.name);
+          removed.add(s.name);
+          await reload({ name: s.name, text: 'Removed. Set it here to give it a value again.' });
+        },
+      }),
+    }, 'Remove');
+  }
+
   function statusFor(s) {
     return s.set ? h('span', { class: 'pill is-ok' }, 'Set') : h('span', { class: 'pill is-warn' }, 'Not set');
   }
@@ -188,6 +227,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
             goLabel: 'Replace',
             run: async () => {
               await W.postJson(`/api/secrets/${s.name}`, { value: text.value, confirm: s.name });
+              removed.delete(s.name);
               forms.delete(s.name);
               revealed.delete(s.name);
               await reload({ name: s.name, text: 'Saved as a new version.' });
@@ -200,9 +240,22 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
     return form;
   }
 
+  // Removed here since the page loaded. AWS's listing can still name a secret just deleted (ListSecrets is eventually
+  // consistent), so the row shows the deletion the console confirmed until a listing agrees, or Set gives it a value.
+  const removed = new Set();
+  function shownAs(s) {
+    if (!removed.has(s.name)) return s;
+    if (!s.set) {
+      removed.delete(s.name);
+      return s;
+    }
+    return { ...s, set: false, exists: false, creatable: true, removable: false, changedAt: null };
+  }
+
   // One secret: the closed row says what it is for, whether it is set and when it last changed; open, its value
   // (hidden until Show) or why it has none to show, and the form that sets or replaces it.
-  function secretRow(s) {
+  function secretRow(listed) {
+    const s = shownAs(listed);
     const value = revealed.get(s.name);
     const replaceable = s.exists || s.creatable;
     return row({
@@ -217,6 +270,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
       !replaceable && s.set && h('p', { class: 'sub' }, 'There is nothing to change here.'),
       replaceable && h('h4', { class: 'secret-form-title' }, s.set ? 'Replace it' : 'Set it'),
       replaceable && formFor(s),
+      s.removable && s.set && h('div', { class: 'actions' }, removeButton(s)),
       noteFor(s.name));
   }
 
@@ -375,7 +429,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
       h('div', null,
         h('h1', { class: 'title' }, 'Settings ', W.scopePill('/secrets')),
         W.settingsTabs('/secrets'),
-        h('p', { class: 'sub' }, `Hidden until Show. Every change asks you to confirm${keepsPrevious() ? ', and the previous value stays restorable' : ''}.`,
+        h('p', { class: 'sub' }, `Hidden until Show. Every change asks you to confirm${keepsPrevious() ? '. Replace keeps the previous value restorable; Remove deletes it for good' : ''}.`,
           data && !data.webhook && [' ', eventsLink()])));
     if (!data) {
       const waiting = loadError && manager?.canChoose ? `${manager.configured ? 'The other secrets are listed here once the GitHub App is set up.' : 'Choose where to keep secrets first.'}` : null;

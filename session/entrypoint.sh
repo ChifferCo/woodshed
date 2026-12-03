@@ -706,8 +706,8 @@ SETTINGS_ANSWER=/tmp/woodshed-settings.json
 # PLAN_ONLY_HEADER): an image from before it stops on one, so the console sends those a 404 instead.
 PLAN_ONLY_HEADER='X-Woodshed-Plan-Only: 1'
 # The Claude plan a shared session runs on, asked once from /settings when the console makes it no databases: a review,
-# a session whose environment already names its databases (the docker launcher, a pool machine's own), or an
-# installation that hosts none. A 404 or no answer is the team key, as before.
+# a question from Slack (its first asker's plan), a session whose environment already names its databases (the docker
+# launcher, a pool machine's own), or an installation that hosts none. A 404 or no answer is the team key, as before.
 fetchStarterPlan() {
   [ -n "${WOODSHED_CONSOLE_URL:-}" ] || return 0
   local code
@@ -1490,6 +1490,8 @@ runAsk() {
   progress home
   progress branch
   progress databases
+  # The console makes an ask no databases: it asks /settings only for the Claude plan of the person who asked.
+  fetchStarterPlan
   chooseClaudeAuth
   configureClaude
   if resumable; then log "Resuming claude's conversation" "(id: $RESUME_SESSION)"; fi

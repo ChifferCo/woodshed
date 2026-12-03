@@ -9,11 +9,19 @@ function isNotFound(err) {
   return /ResourceNotFoundException/.test(String(err?.stderr ?? err?.message ?? ''));
 }
 
+// AWS deletes a secret in the background even with no recovery window, and refuses to make one of the same name until
+// it is gone (DeleteSecret, ForceDeleteWithoutRecovery): a Set right after Remove meets this for a few seconds.
+function isBeingDeleted(err) {
+  return /InvalidRequestException/.test(String(err?.stderr ?? err?.message ?? '')) && /scheduled for deletion/i.test(String(err?.stderr ?? err?.message ?? ''));
+}
+// How long a first save waits for a deletion to finish, between tries: about half a minute in all.
+const DELETING_WAITS_MS = [1000, 2000, 4000, 8000, 15000];
+
 /**
  * @param {{prefix: string, aws: (args: string[]) => Promise<any>, specs: object[]}} opts  `prefix` turns a name into its secret id
  *   (Terraform's name_prefix and a slash, such as `woodshed/`); `specs` is secretSpecs()'s
  */
-export function createSecretStore({ prefix, aws, specs }) {
+export function createSecretStore({ prefix, aws, specs, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const idOf = (name) => `${prefix}${name}`;
   // The project tag Terraform's default_tags give everything it makes: its name_prefix, which the prefix is.
   const projectTag = prefix.replace(/\/+$/, '');
@@ -82,10 +90,24 @@ export function createSecretStore({ prefix, aws, specs }) {
     } catch (err) {
       if (!isNotFound(err)) throw err;
     }
-    await withValueFile(value, (file) => aws([
+    const create = () => withValueFile(value, (file) => aws([
       'secretsmanager', 'create-secret', '--name', idOf(name), '--description', description,
       '--secret-string', file, '--tags', `Key=project,Value=${projectTag}`,
     ]));
+    for (let tried = 0; ; tried += 1) {
+      try {
+        await create();
+        break;
+      } catch (err) {
+        if (!isBeingDeleted(err)) throw err;
+        if (tried === DELETING_WAITS_MS.length) {
+          console.warn('secrets: not created, AWS is still deleting the one before', { name, tries: tried + 1 });
+          throw Object.assign(new Error(`AWS is still deleting the ${name} removed a moment ago: set it again in a minute`), { shown: true });
+        }
+        console.log('secrets: AWS is still deleting the one before, waiting', { name, ms: DELETING_WAITS_MS[tried] });
+        await sleep(DELETING_WAITS_MS[tried]);
+      }
+    }
     console.log('secrets: created', { name, bytes: Buffer.byteLength(value) });
   }
 

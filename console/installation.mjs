@@ -80,7 +80,7 @@ import { createReviewReadiness } from './reviewReadiness.mjs';
 import { createReviewerApp } from './reviewerApp.mjs';
 import { withAppLogins } from './reviewLogins.mjs';
 import { withDefaultReview } from './defaultReview.mjs';
-import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed } from './projects.mjs';
+import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed, sessionProjectStrict } from './projects.mjs';
 
 // A caller that delivers GitHub's webhooks itself (dispatchWebhook) tells the fleet they arrive this often, as the local
 // provider's receiver does, so the GitHub poll slows to its fallback.
@@ -269,6 +269,8 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *            forSession: (args: {name: string, repo: string, session: {id: string, owner: string|null}}) => Promise<Record<string, string>|null>}|null,
  *          signOut?: ((req: object) => Promise<{location?: string, setCookie?: string|string[]}>)|null, newId?: () => string, repos?: object|null,
  *          projectReadiness?: ((project: {name: string, repo: string}) => Promise<object|null>)|null,
+ *          imageBuilds?: ((args: {session: {id: string, owner: string|null, kind: string, startedAt: string|null,
+ *            builtFrom: string|null}, project: string, repo: string}) => Promise<object|null>)|null,
  *          stillSignedIn?: ((who: {login: string, headers: object}) => boolean|Promise<boolean>)|null,
  *          hostApp?: object|null, woodshedUpdate?: boolean, slackEventsUrl?: (() => Promise<string|null>)|null,
  *          slackInstall?: {label: string, description?: string, available?: boolean|(() => boolean|Promise<boolean>),
@@ -298,6 +300,9 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *   console"): `{list?(), add({repo, name?, by}), remove({name, repo, by}), names?}`. `projectReadiness` says why
  *   sessions cannot start on a project, where the program knows (its image not built, a secret missing): null, or
  *   `{reason, fix: [{text, href?, label?}], ask?: {who, text?}}` (databaseGate.mjs, README.md "Embedding the console").
+ *   `imageBuilds({session, project, repo})` answers a session's own project's session image builds, for its `GET
+ *   /image-builds` (sessionApi.mjs, `woodshed-session image`): null for none, or the program's object (README.md
+ *   "Embedding the console" gives the shape core prints).
  *   `stillSignedIn({login, headers})`, behind `trusted` only, says whether the person who opened the page's live session
  *   list (liveSessions.mjs) is still signed in with the program, asked before each change sent on it, with the headers
  *   of the request that opened it. Without it a hosted console pushes no live list, and its pages poll (README.md
@@ -320,10 +325,11 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  * @returns {Promise<object>}  the installation: `handle` and `upgrade` for the console's server, `sessionApi` for the
  *   session API's, `start` and `stop` for its loops
  */
-export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined }) {
+export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, imageBuilds = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined }) {
   checkMembersHook(memberList, trusted);
   if (mcpServersHook && ['list', 'save', 'remove'].some((f) => typeof mcpServersHook[f] !== 'function')) throw new Error('mcpServers needs list, save and remove');
   if (projectReadiness != null && typeof projectReadiness !== 'function') throw new Error('projectReadiness must be a function');
+  if (imageBuilds != null && typeof imageBuilds !== 'function') throw new Error('imageBuilds must be a function');
   if (repoPage != null && typeof repoPage !== 'function') throw new Error('repoPage must be a function');
   checkEnvSources(envSources);
   if (stillSignedIn != null && typeof stillSignedIn !== 'function') throw new Error('stillSignedIn must be a function');
@@ -428,7 +434,14 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
   const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
   const grokModels = createGrokModels({ userSettings, grokLogin });
-  const anthropic = createAnthropicProxy({ userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null });
+  const anthropic = createAnthropicProxy({
+    userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null,
+    // A running question keeps its asker's plan only while their Slack link still says it is them (slackPeople.mjs).
+    askerLinked: (session) => {
+      const asker = session.slack?.user ? slackPeople.askerFor(session.slack.user) : null;
+      return Boolean(asker?.confirmed && asker.login === session.askerLogin);
+    },
+  });
   const attachments = createAttachments({ dir: path.join(loaded.stateDir, 'attachments') });
   const access = mcpAccess({ loaded, secrets, launcher: provider.launcher });
   const mcpServers = createMcpServers({ store, settings: access.settings, secrets, host: mcpServersHook, lockdown: access.lockdown });
@@ -489,6 +502,10 @@ export async function createInstallation({ config: loaded, store, provider, trus
     egress: access.egress,
     // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
     teamKey: anthropic.teamCredential,
+    // Who a question's asker is on GitHub (People's Slack link), whose own Claude the question runs on: only a link that
+    // is the Slack user's alone, so a Slack ID left under two handles spends neither's plan, and only once it is
+    // confirmed (by its person or an admin) when it was matched by email.
+    slackLogin: (slackId) => slackPeople.askerFor(slackId),
   });
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
   const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });
@@ -656,6 +673,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     githubAccess: (name) => readerOf(name).githubAccess(),
     githubWorkflows: (name) => readerOf(name).githubWorkflows(),
     mcpRelay, egress: access.egress, sessionStarts,
+    // A session's own project's image builds, where the program builds the session images: asked of that project alone.
+    imageBuilds, projectOf: (session) => sessionProjectStrict(config, session),
     // Behind a host, and on any console not told WOODSHED_FULL_OWNER_TOKEN=1, an owner's token is always scoped by GitHub:
     // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
     ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,

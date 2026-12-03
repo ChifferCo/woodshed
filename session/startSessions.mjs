@@ -15,6 +15,11 @@
 //   woodshed-session rename [<id>] "<name>"
 //   woodshed-session agent new [--agent claude|codex] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
 //   woodshed-session agent list | send <agent-N> "<message>" [--wait] | read <agent-N> [--last N] | stop <agent-N>
+//   woodshed-session image [--wait [--timeout M]] [--json]
+//
+// `image` is any session's, not only a My Woodshed one's: it asks the session API's GET /image-builds with the session's
+// own SESSION_TOKEN (console/sessionApi.mjs) about the image builds of its own repo, where the console's program
+// builds the session images.
 
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -30,6 +35,13 @@ const WAIT_REQUEST_MS = 5 * 60_000;
 const AGENT_POLL_MS = 3000;
 const AGENT_NO_REPLY_MS = 90_000;
 const ID_RE = /^[0-9a-f]{8}$/;
+// The commit the image's checkout was built from (session/Dockerfile), handed to the console to tell which build this is.
+export const BUILD_SHA_FILE = '/work/build-sha';
+// `image --wait` asks again this often, and gives up after --timeout minutes (this by default, at most IMAGE_WAIT_MAX_MIN).
+const IMAGE_POLL_MS = 20_000;
+const IMAGE_WAIT_DEFAULT_MIN = 30;
+const IMAGE_WAIT_MAX_MIN = 120;
+const BUILD_STATES = new Set(['queued', 'building', 'pushed', 'failed']);
 
 export const USAGE = `Usage: woodshed-session <command>
 
@@ -66,6 +78,12 @@ Commands:
                          this same work (look into something, review, write the tests). --wait prints what it said
   agent list             the agents beside this one, with their state
   agent send <agent-N> "<message>" [--wait], agent read <agent-N> [--last <n>], agent stop <agent-N>
+  image                  this repo's session image builds: the image this session runs, the newest build and its state
+                         (queued, building, pushed, failed), and whether a newer image is wanted. Any session can ask,
+                         where the console builds its session images
+      --wait             wait until the newest build is pushed or failed, and no newer one is still wanted, rather
+                         than start sessions that fail on an old image (exit 0 pushed, 1 failed or still not done)
+      --timeout <min>    how long --wait waits (default ${IMAGE_WAIT_DEFAULT_MIN}, at most ${IMAGE_WAIT_MAX_MIN})
   --json                 print the console's answer as JSON`;
 
 class Refused extends Error {}
@@ -75,7 +93,7 @@ export function parseArgs(argv) {
   const [command = null, ...words] = argv;
   const flags = { json: false };
   const args = [];
-  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since']);
+  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout']);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === '--') {
@@ -115,7 +133,7 @@ export function describe(s) {
  *          stdout: {write: (t: string) => void}, stderr: {write: (t: string) => void}, tokenFile?: string}} io
  * @returns {Promise<number>}  the exit code: 0 done, 1 failed or refused, 2 usage
  */
-export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) => fs.readFileSync(p, 'utf8'), stdin = readStdin, stdout, stderr, tokenFile = env.WOODSHED_START_TOKEN_FILE || START_TOKEN_FILE, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) => fs.readFileSync(p, 'utf8'), stdin = readStdin, stdout, stderr, tokenFile = env.WOODSHED_START_TOKEN_FILE || START_TOKEN_FILE, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, buildShaFile = BUILD_SHA_FILE }) {
   const say = (text) => stdout.write(`${text}\n`);
   let parsed;
   try {
@@ -129,9 +147,18 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     say(USAGE);
     return command || flags.help ? 0 : 2;
   }
-  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'agent'].includes(command)) {
+  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'agent', 'image'].includes(command)) {
     stderr.write(`woodshed-session: unknown command ${command}\n\n${USAGE}\n`);
     return 2;
+  }
+  if (command === 'image') {
+    try {
+      return await imageCommand({ args, flags, env, fetchFn, readFile, say, sleep, now, buildShaFile });
+    } catch (err) {
+      if (!(err instanceof Refused)) throw err;
+      stderr.write(`woodshed-session: ${err.message}\n`);
+      return 1;
+    }
   }
   let token;
   try {
@@ -401,6 +428,141 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     stderr.write(`woodshed-session: ${err.message}\n`);
     return 1;
   }
+}
+
+/**
+ * `woodshed-session image`: the session API's GET /image-builds, on the session's own token, printed. With --wait it
+ * asks again every IMAGE_POLL_MS until the newest build is pushed and no newer image is wanted, or it failed.
+ * @returns {Promise<number>}
+ */
+async function imageCommand({ args, flags, env, fetchFn, readFile, say, sleep, now, buildShaFile }) {
+  if (args.length) throw new Refused('image takes no words: woodshed-session image [--wait] [--json]');
+  if (flags.timeout !== undefined && !flags.wait) throw new Refused('--timeout is for --wait');
+  const minutes = flags.timeout === undefined ? IMAGE_WAIT_DEFAULT_MIN : Number(flags.timeout);
+  if (!(minutes > 0 && minutes <= IMAGE_WAIT_MAX_MIN)) throw new Refused(`--timeout is a number of minutes, at most ${IMAGE_WAIT_MAX_MIN}`);
+  const origin = String(env.WOODSHED_CONSOLE_URL ?? '').replace(/\/+$/, '');
+  const token = String(env.SESSION_TOKEN ?? '');
+  if (!origin || !token) throw new Refused('this session has no session API to ask (WOODSHED_CONSOLE_URL and SESSION_TOKEN): a console that runs none builds no images here');
+  let builtFrom = null;
+  try {
+    builtFrom = readFile(buildShaFile).trim() || null;
+  } catch {
+    // An image with no checkout (or from before the record) says nothing: the console goes by the session alone.
+  }
+  const url = `${origin}/image-builds${builtFrom && /^[0-9a-f]{7,40}$/.test(builtFrom) ? `?builtFrom=${builtFrom}` : ''}`;
+
+  // A failure that passes (the console restarting, the program's hook failing once or slow) is `missed`: --wait asks
+  // again rather than give up on a wait that may run two hours. A refusal (401, 404, any other 4xx) ends it.
+  async function ask(timeoutMs = REQUEST_MS) {
+    let res;
+    try {
+      res = await fetchFn(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(Math.max(1, timeoutMs)) });
+    } catch (err) {
+      throw Object.assign(new Refused(`could not reach the console: ${err.cause?.message ?? err.message}`), { missed: true });
+    }
+    let answer = null;
+    try {
+      answer = await res.json();
+    } catch {
+      // Said by the status below.
+    }
+    if (res.status === 404 && (!answer?.error || answer.error === 'not found')) throw new Refused('the console answered 404: a console from before GET /image-builds');
+    if (res.status === 401) throw new Refused('the console refused this session\'s token (401): the session is no longer active');
+    if (res.status >= 400) {
+      throw Object.assign(new Refused(answer?.error ? String(answer.error) : `the console answered ${res.status}`), { missed: res.status >= 500 });
+    }
+    return answer ?? {};
+  }
+
+  // The wait's budget starts before its first ask, and no ask runs past it.
+  const until = now() + minutes * 60_000;
+  let answer = await ask(flags.wait ? Math.min(REQUEST_MS, until - now()) : REQUEST_MS);
+  if (!flags.wait) {
+    say(flags.json ? JSON.stringify(answer) : imageLines(answer).join('\n'));
+    return 0;
+  }
+  let said = null;
+  for (;;) {
+    const settled = buildsSettled(answer.builds);
+    // Each change of the newest build's state is said once, so a long wait shows how it goes.
+    const latest = answer.builds?.latest;
+    const progress = latest ? `newest build ${buildName(latest)}: ${latest.state ?? 'unknown'}${answer.builds.newerWanted ? ', a newer image is wanted' : ''}` : null;
+    if (!flags.json && progress && progress !== said) say(`${new Date(now()).toISOString().slice(11, 16)} UTC  ${progress}`);
+    said = progress ?? said;
+    if (settled || now() >= until) {
+      if (flags.json) say(JSON.stringify({ ...answer, waited: settled ?? 'timed out' }));
+      else {
+        say(imageLines(answer).join('\n'));
+        if (!settled) say(`Still not done after ${minutes} min: woodshed-session image --wait again, or start nothing on this repo yet.`);
+      }
+      if (settled === 'unknown' && !flags.json) say('The console does not say the newest build\'s state: nothing to wait for here.');
+      return settled === 'pushed' ? 0 : 1;
+    }
+    await sleep(Math.min(IMAGE_POLL_MS, Math.max(0, until - now())));
+    if (now() >= until) continue;
+    try {
+      answer = await ask(Math.min(REQUEST_MS, until - now()));
+    } catch (err) {
+      if (!err.missed) throw err;
+      // The last answer stands; said once per kind of failure, so a restart does not fill the output.
+      const missed = `missed an ask: ${err.message}; asking again`;
+      if (!flags.json && missed !== said) say(`${new Date(now()).toISOString().slice(11, 16)} UTC  ${missed}`);
+      said = missed;
+    }
+  }
+}
+
+/**
+ * @returns {'pushed'|'failed'|'unknown'|null}  how a wait on these builds ends, or null while it goes on: no builds at
+ *   all is nothing to wait for (`pushed`), and an answer with no newest build's state cannot say a build was pushed
+ *   (`unknown`, exit 1) unless a newer image is wanted, which is waited on
+ */
+export function buildsSettled(builds) {
+  if (!builds) return 'pushed';
+  const state = builds.latest?.state;
+  if (state === 'failed') return 'failed';
+  if (!builds.latest || !BUILD_STATES.has(state)) return builds.newerWanted ? null : 'unknown';
+  return state === 'pushed' && !builds.newerWanted ? 'pushed' : null;
+}
+
+function buildName(build) {
+  return build?.id != null ? String(build.id) : 'with no id';
+}
+
+function short(commit) {
+  return typeof commit === 'string' && /^[0-9a-f]{12,40}$/.test(commit) ? commit.slice(0, 12) : commit;
+}
+
+/** @returns {string}  one build's facts, those the program gave */
+function buildFacts(build) {
+  const at = (t) => (typeof t === 'string' ? t.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, ' UTC') : t);
+  return [
+    build.corePin ? `core ${short(build.corePin)}` : null,
+    build.repoCommit ? `repo ${short(build.repoCommit)}` : null,
+    build.pushedAt ? `pushed ${at(build.pushedAt)}` : build.startedAt ? `started ${at(build.startedAt)}` : build.queuedAt ? `queued ${at(build.queuedAt)}` : null,
+  ].filter(Boolean).join(', ');
+}
+
+/** @returns {string[]}  the lines `image` prints for the console's answer */
+export function imageLines(answer) {
+  const { repo, builds } = answer ?? {};
+  if (!builds) return [`No session image builds for ${repo ?? 'this repo'}: the console has none on record.`];
+  const lines = [`Session image builds of ${repo ?? builds.repo ?? 'this repo'}`];
+  const row = (label, build, extra = '') => {
+    const facts = buildFacts(build);
+    lines.push(`  ${label} ${buildName(build)}${extra}${facts ? ` (${facts})` : ''}`);
+  };
+  if (builds.current) row('This session runs: build', builds.current);
+  else lines.push('  This session runs: an image the console cannot place (from before its build records, or built elsewhere)');
+  if (builds.serving) row('New sessions get: build', builds.serving);
+  if (builds.latest) {
+    const state = BUILD_STATES.has(builds.latest.state) ? builds.latest.state : String(builds.latest.state ?? 'unknown');
+    row('Newest build:     ', builds.latest, `, ${state}`);
+    if (state === 'failed' && builds.latest.failure) lines.push(`    failed: ${String(builds.latest.failure).split('\n')[0].slice(0, 300)}`);
+  } else lines.push('  Newest build: none');
+  if (builds.newerWanted) lines.push('  A newer image is wanted than the one new sessions get: sessions started now get the old one. Wait with woodshed-session image --wait.');
+  else if (builds.latest?.state === 'pushed') lines.push('  New sessions get the newest image.');
+  return lines;
 }
 
 /** @returns {string[]}  what a wait's end says beyond the session's own lines */
