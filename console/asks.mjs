@@ -7,6 +7,7 @@
 // Only full members of the workspace may ask: never a guest, a bot, or someone from another organization in a shared
 // channel. Someone Slack will not tell us about is refused too.
 
+import { noClaudeText } from './fleet.mjs';
 import { isAsk, ACTIVE_STATUSES, sessionLink } from './sessions.mjs';
 
 const TITLE_CHARS = 80;
@@ -105,6 +106,8 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
       kind: 'ask', number: null, title: titleFrom(text), startedBy: `slack:${user}`, trigger: 'slack', prompt: context ? `${text}\n\n${context}` : text,
       slack: { channel, threadTs, user, name },
     });
+    // Refused at its start (no Claude to run on): the thread hears that, and how to fix it, from tick alone.
+    if (session.noClaude) return { outcome: 'started', sessionId: session.id };
     await slack.reply({ channel, threadTs, markdown: `Looking into it. [Watch it read the code](${sessionLink(publicUrl, session.id, linkQuery)}).` })
       .catch((err) => console.warn('asks: start reply not posted', { id: session.id, message: String(err?.message ?? err) }));
     return { outcome: 'started', sessionId: session.id };
@@ -301,10 +304,14 @@ export function createAsks({ store, fleet, slack, publicUrl, linkQuery = null, i
       update(session, { noticedAt: new Date(now()).toISOString() });
       if (answeredThisRun) continue;
       const why = session.status === 'failed' ? 'it failed to start' : `it stopped (${session.stopReason ?? 'no reason recorded'})`;
-      console.log('asks: question left unanswered', { id: session.id, status: session.status });
+      console.log('asks: question left unanswered', { id: session.id, status: session.status, noClaude: session.noClaude?.why ?? null });
+      // No Claude to run on is the console's own sentence, with its fixes (fleet.mjs, noClaudeText).
+      const markdown = session.noClaude
+        ? `Sorry, no answer: ${noClaudeText(session.noClaude, publicUrl || null)} Then mention me again in this thread.`
+        : `Sorry, no answer: ${why} before answering. Mention me again in this thread to try again.`;
       await slack.reply({
         channel: session.slack.channel, threadTs: session.slack.threadTs,
-        markdown: `Sorry, no answer: ${why} before answering. Mention me again in this thread to try again.`,
+        markdown,
       }).catch((err) => console.warn('asks: unanswered notice not posted', { id: session.id, message: String(err?.message ?? err) }));
     }
   }

@@ -487,6 +487,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     mcpServers,
     appShares,
     egress: access.egress,
+    // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
+    teamKey: anthropic.teamCredential,
   });
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
   const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });

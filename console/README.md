@@ -1032,9 +1032,11 @@ marked, kept to the registry's. Unlike Codex's, a Grok login the console finds e
 Model is the box to type in again, and a line under the menus says why. A start is checked against the registry's shape
 alone, never the list, so a model typed while the list cannot be read still starts.
 
-Under the token, the switch **Also use it for shared sessions I start from
-GitHub** (on by default, and only with a token saved) runs the shared
-sessions you start, with the label or a `/woodshed` comment, on your plan too.
+Under the token, the switch **Also use it for shared sessions I start** (on
+by default, and only with a token saved) runs the shared sessions you start,
+with the label, a `/woodshed` comment or from the console while signed in, on
+your plan too. A start from the console's API on a console with no sign-in
+takes the starter's name from the request, so it always runs on the team key.
 The console decides at each start and resume, from whoever started the session,
 so a resume by someone else or one for review feedback stays on the starter's
 plan, and a switch turned off applies from the next launch. It records the
@@ -1048,6 +1050,25 @@ with no Postgres or Mongo, answers `{plan}` alone, and a 404 on the team key). T
 shared session: anyone signed in who opens it can type into it, and spends
 that person's plan while it runs, but cannot take the token away. So the
 Artifact tool does not work there, nor on the team key.
+
+A shared session, QA run or question from Slack that would run on the team key
+when none is set does not start: claude would only stop at its first call, in a
+terminal nobody may be watching. It fails at once (`fleet: session not started,
+no Claude to run on` with `why`: `no-token`, `switched-off`, `token-unread`,
+`not-vouched` or `slack`). The session's card says why and how to fix it: the
+starter saves their Claude token on My settings, or turns the switch on, or
+starts it again once their token can be read, or an admin sets
+`anthropic-api-key` on Secrets & webhooks. Everywhere others read, the reason
+stays on the console, since it names the starter's own settings: the comment on
+its issue or pull request, a QA run's comment and a held approval QA released
+say only that it had no Claude to run on, with a link to the session's page. A
+question's Slack thread gets its reason and fixes, which name no one's settings
+(a question runs on the team key alone), and no "Looking into it" first. A refused start moves no issue to In progress and assigns no one on
+GitHub, and a refused QA run is logged as `fleet: QA not started, no Claude to
+run on`. A team key the secret store would not read counts as set, and the start
+goes on.
+Reviews are not refused: Claude Code is left out of a review when nothing can
+run it (reviewAgents.mjs), and the others review.
 
 **The Anthropic proxy** (`console/anthropicProxy.mjs`, at `/anthropic/` on the
 session API's port) is how claude in every shared session reaches Anthropic,
