@@ -520,7 +520,7 @@
     if (oneList()) return (lastRailMine = true);
     if (onMy) lastRailMine = true;
     else if (onShared || !id) lastRailMine = false;
-    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
+    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || myQuestion(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
     return lastRailMine;
   }
 
@@ -1256,8 +1256,15 @@
     return [...list.filter(isPinned), ...list.filter((s) => !isPinned(s))];
   }
 
-  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet.
+  // A question you asked in Slack is on Mine, not Everyone: only you open it (W.inMine).
+  function myQuestion(s) {
+    return W.isQuestion(s) && W.inMine(s, data?.login);
+  }
+
+  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet. A question
+  // always says Slack: it is neither a private session of yours nor shared work.
   function showOwnerTag(s) {
+    if (W.isQuestion(s)) return true;
     // Production data is said on every card that has seen it, whatever else the rail lists.
     if (s.taintedAt) return true;
     if (!W.isPrivate(s)) return Boolean(s.assignee);
@@ -1314,7 +1321,7 @@
   // The name on a card's line two, only where the card does not already say it: on Mine a shared session someone else
   // started, on Everyone one nobody has. Everyone names whoever has a session in its Assigned tag instead.
   function cardPerson(s) {
-    if (W.isPrivate(s)) return null;
+    if (W.isPrivate(s) || myQuestion(s)) return null;
     if (railMine()) return W.sameLogin(s.startedBy, data.login) ? null : ['from ', W.person(s.startedBy)];
     return s.assignee ? null : ['from ', W.person(s.startedBy)];
   }
@@ -1661,7 +1668,7 @@
     // The people filter belongs to Everyone: each person's shared sessions, as the old Shared page's dropdown showed them.
     railFrame.picker.el.hidden = railMine();
     if (!railMine()) {
-      const shared = data.sessions.filter((s) => !W.isPrivate(s));
+      const shared = data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s));
       const counts = { '': shared.length };
       for (const s of shared) if (s.assignee) counts[s.assignee] = (counts[s.assignee] || 0) + 1;
       railFrame.picker.update({ logins, picked, counts });
@@ -1809,7 +1816,7 @@
   function railListing() {
     if (data.onePerson === true) return data.sessions;
     if (railMine()) return data.sessions.filter((s) => W.inMine(s, data.login));
-    return data.sessions.filter((s) => !W.isPrivate(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    return data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
@@ -2140,7 +2147,10 @@
       row('Runs on', claude),
       s.kind !== 'ask' && s.runsOn && row('Pauses', limitsLine(s)),
       !W.isPrivate(s) && s.kind !== 'ask' && row('Assigned to', assignedLine(s)),
-      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      // A question opens to its asker alone here (sessions.mjs, canSee); its Slack thread is anyone's there.
+      row('Visible to', W.isPrivate(s) ? 'Only you'
+        : W.isQuestion(s) ? `${myQuestion(s) ? 'Only you' : 'Only the person who asked'} on the console; anyone in its Slack thread follows up there`
+          : 'Everyone on the console'),
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),

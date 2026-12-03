@@ -23,6 +23,14 @@ test('a kept session is held with its database, its saved conversation and when 
   assert.deepEqual(totals, { databases: 1, homes: 1, homeBytes: 84_000_000 });
 });
 
+test('a kept question from Slack is listed with what it holds, but not its title, the question itself', () => {
+  const ask = session({ id: 'a5c0ffee', kind: 'ask', number: null, title: 'Why is billing slow?', kept: true, openTo: 'joel', deletesAt: '2026-11-02T12:00:00.000Z' });
+  const { held } = heldReport({ sessions: [ask], records: {}, homes: [{ id: 'a5c0ffee', bytes: 1000 }], now: NOW, dropRetryMs: 10 * MINUTE });
+  assert.deepEqual([held[0].id, held[0].title, held[0].question, held[0].home], ['a5c0ffee', null, true, true]);
+  const gone = heldReport({ sessions: [{ ...ask, kept: false, cleanedAt: '2026-10-26T11:00:00.000Z' }], records: {}, homes: [{ id: 'a5c0ffee', bytes: 1000 }], now: NOW, dropRetryMs: 10 * MINUTE });
+  assert.deepEqual([gone.stalled[0].kind, gone.stalled[0].title, gone.stalled[0].question], ['home', null, true], 'nor when its delete stalls');
+});
+
 test('stalled: stuck stopping, a drop that failed, databases and a home with no session, never a private session', () => {
   const { held, stalled } = heldReport({
     sessions: [

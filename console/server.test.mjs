@@ -1116,6 +1116,148 @@ test('a teammate gets the unknown-id answer on every route of someone\'s private
   assert.deepEqual(reached, ['stop 3f9a1c20', 'review 3f9a1c20', 'appCode', 'extend 3f9a1c20', 'setLimits 3f9a1c20']);
 });
 
+// A question from Slack runs on its asker's own Claude, and its card can say which of their settings is missing: in the
+// console it is its asker's alone, admins included, on every route that lists or opens a session, a command line token's too.
+// octocat asked (People links their Slack account), mia-dev is an admin, sam-ops a member with sessions from GitHub,
+// and lee-new asked one too, with no sessions from GitHub: a question's container is a shared session's to open.
+test('a question from Slack is listed and opened by its asker alone, an admin included in no exception, on every route', async (t) => {
+  const { createMembers } = await import('./members.mjs');
+  const member = (extra) => ({ addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'invited', ...extra });
+  const store = { state: { members: { 'mia-dev': member({ admin: true, githubSessions: true }), 'sam-ops': member({ githubSessions: true }), octocat: member({ githubSessions: true }), 'lee-new': member({}) } }, save() {} };
+  const members = createMembers({ store });
+  const reached = [];
+  const ttyd = net.createServer((conn) => {
+    conn.once('data', (d) => reached.push(`ttyd ${d.toString().split(' ')[1]}`));
+    conn.on('error', () => {});
+    conn.end();
+  });
+  const termPort = await listen(ttyd);
+  t.after(() => ttyd.close());
+  const endpoint = { host: '127.0.0.1', termPort, statusPort: 1, shellPort: 1 };
+  const ask = { id: 'a5c0ffee', kind: 'ask', status: 'running', title: 'Why?', owner: null, startedBy: 'slack:U1', openTo: 'OctoCat', askerLogin: 'octocat', slack: { channel: 'C1', threadTs: '1.0', user: 'U1' }, token: 'tok', terminalToken: 'tt', endpoint };
+  // Not linked on People: nobody's. Waiting in its line, mapped as it was made (fleet.createSession).
+  const unlinked = { ...ask, id: 'a5c0ff01', openTo: null, askerLogin: null, slack: { ...ask.slack, user: 'U9' } };
+  const lees = { ...ask, id: 'a5c0ff03', openTo: 'lee-new', askerLogin: 'lee-new', slack: { ...ask.slack, user: 'U7' } };
+  const queued = { ...ask, id: 'a5c0ff02', status: 'queued', endpoint: null };
+  const shared = { id: '7c21e0d4', status: 'running', title: 'shared', owner: null, startedBy: 'sam-ops' };
+  const all = [ask, unlinked, queued, lees, shared];
+  const fleet = {
+    sessions: () => all,
+    find: (id) => all.find((s) => s.id === id) ?? null,
+    stop: async (s) => { reached.push(`stop ${s.id}`); },
+  };
+  const loginOf = (cookie) => /woodshed_session=([\w-]+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = {
+    enabled: () => true,
+    available: () => true,
+    sessionFor: async (cookie) => (loginOf(cookie) ? { login: loginOf(cookie) } : null),
+    appSessionFor: async ({ cookieHeader }) => (loginOf(cookieHeader) ? { login: loginOf(cookieHeader) } : null),
+    appCode: async () => { reached.push('appCode'); return 'code'; },
+    canWrite: async () => true,
+  };
+  const cli = createCliSignIn({ store: { state: {}, save() {} }, now: () => Date.parse('2026-12-01T10:00:00Z'), allowed: (login) => members.isMember(login), canWrite: async () => true });
+  const config = {
+    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
+    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, appDomain: 'console.example',
+  };
+  const handle = createHandler({ config, fleet, auth, members, cli });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  server.on('upgrade', createConsoleUpgrade({ config, fleet, auth, members }));
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  function websocket(login, id) {
+    return new Promise((resolve) => {
+      const client = net.connect(port, '127.0.0.1', () => {
+        client.write([`GET /term/${id}/ws HTTP/1.1`, 'Host: console.example', 'Origin: https://console.example', `Cookie: woodshed_session=${login}`,
+          'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Protocol: tty', '', ''].join('\r\n'));
+      });
+      let got = '';
+      client.on('data', (d) => { got += d; });
+      client.on('error', () => {});
+      client.on('close', () => resolve(got.split('\r\n')[0]));
+    });
+  }
+  async function answer(login, id, { method = 'GET', path, host = 'console.example', token = null }) {
+    const headers = token ? { host, authorization: `Bearer ${token}` }
+      : { host, cookie: `woodshed_session=${login}`, accept: 'text/html', 'x-woodshed': '1', origin: 'https://console.example' };
+    return new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method, path: path.replaceAll('ID', id), headers }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location ?? null, body }));
+      });
+      req.on('error', reject);
+      req.end(method === 'POST' ? '{}' : undefined);
+    });
+  }
+  const tokenOf = (login) => {
+    const { deviceCode, userCode } = cli.start({ name: `${login}-laptop` });
+    cli.decide({ code: userCode, login, approve: true });
+    return cli.poll(deviceCode).token;
+  };
+  const listOf = async (login, opts = {}) => JSON.parse((await answer(login, '', { path: '/api/sessions', ...opts })).body).sessions.map((s) => s.id).sort();
+
+  // The list, for the page and for the command line.
+  assert.deepEqual(await listOf('octocat'), ['7c21e0d4', 'a5c0ff02', 'a5c0ffee'], 'the asker: their questions, queued one included, and the shared work');
+  assert.deepEqual(await listOf('mia-dev'), ['7c21e0d4'], 'an admin: no question of anyone\'s, the unlinked one included');
+  assert.deepEqual(await listOf('lee-new'), [], 'an asker with no sessions from GitHub: not even their own, whose container is a shared session\'s');
+  assert.deepEqual(await listOf('sam-ops'), ['7c21e0d4'], 'another member: the shared session, no question');
+  assert.deepEqual(await listOf(null, { token: tokenOf('sam-ops') }), ['7c21e0d4'], 'nor on the command line');
+  assert.deepEqual(await listOf(null, { token: tokenOf('octocat') }), ['7c21e0d4', 'a5c0ff02', 'a5c0ffee'], 'whose asker lists theirs there');
+
+  // Every route that opens one: another member gets the unknown-id answer, and nothing reaches the session.
+  const routes = [
+    { path: '/api/sessions/ID/applog', opens: true }, { path: '/term/ID/' }, { path: '/term/ID/token' }, { path: '/api/sessions/ID/transcript', opens: true },
+    { method: 'POST', path: '/api/sessions/ID/stop', opens: true }, { path: '/auth/app?id=ID&next=/', opens: true },
+    { path: '/workflows', host: 'ID.console.example' }, { path: '/__woodshed/code/', host: 'ID.console.example' },
+  ];
+  for (const route of routes) {
+    const host = route.host?.replace('ID', ask.id);
+    const nobodyHost = route.host?.replace('ID', 'ffffffff');
+    for (const [who, id] of [['sam-ops', ask.id], ['sam-ops', unlinked.id], ['mia-dev', ask.id], ['mia-dev', unlinked.id]]) {
+      assert.deepEqual(await answer(who, id, { ...route, host: route.host?.replace('ID', id) }), await answer(who, 'ffffffff', { ...route, host: nobodyHost }), `${who}: ${route.method ?? 'GET'} ${route.host ?? ''}${route.path} of ${id}`);
+    }
+    assert.deepEqual(await answer('octocat', unlinked.id, { ...route, host: route.host?.replace('ID', unlinked.id) }), await answer('octocat', 'ffffffff', { ...route, host: nobodyHost }), `octocat: someone else's question, ${route.path}`);
+    if (route.opens) assert.notDeepEqual(await answer('octocat', ask.id, { ...route, host }), await answer('octocat', 'ffffffff', { ...route, host: nobodyHost }), `octocat opens their own: ${route.path}`);
+  }
+  assert.equal(await websocket('sam-ops', ask.id), await websocket('sam-ops', 'ffffffff'), 'the terminal websocket');
+  assert.equal(await websocket('lee-new', lees.id), await websocket('lee-new', 'ffffffff'), 'nor its asker\'s, with no sessions from GitHub');
+  assert.deepEqual(reached.filter((r) => !r.startsWith('stop') && r !== 'appCode'), [], 'nothing of the question reached for another member');
+  const samToken = tokenOf('sam-ops');
+  assert.equal((await answer(null, ask.id, { path: '/api/sessions/ID/transcript', token: samToken })).status, (await answer(null, 'ffffffff', { path: '/api/sessions/ID/transcript', token: samToken })).status, 'nor a command line token of theirs');
+
+  reached.length = 0;
+  assert.equal(await websocket('mia-dev', ask.id), await websocket('mia-dev', 'ffffffff'), 'nor an admin\'s');
+  for (const [login, id] of [['octocat', ask.id]]) {
+    assert.notEqual((await answer(login, id, { path: '/api/sessions/ID/applog' })).status, 404, `${login} opens ${id}`);
+    assert.equal((await answer(login, id, { path: '/auth/app?id=ID&next=/' })).status, 302, `${login}: the app's sign-in`);
+    await websocket(login, id);
+  }
+  assert.deepEqual(reached, ['appCode', `ttyd /term/${ask.id}/ws`], 'the asker alone reaches its terminal');
+});
+
+// Behind a hosting proxy, with no People roster, a question is still its asker's alone: the proxy's owners included.
+test('a hosted console shows a question to its asker alone, an owner included in no exception', async (t) => {
+  const ask = { id: 'a5c0ffee', kind: 'ask', status: 'running', title: 'Why?', owner: null, startedBy: 'slack:U1', openTo: 'octo', slack: { channel: 'C1', threadTs: '1.0', user: 'U1' } };
+  const shared = { id: '7c21e0d4', status: 'running', title: 'shared', owner: null, startedBy: 'sam' };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const clock = Date.now();
+  const secret = 'test-secret-for-the-hosting-proxy';
+  const trusted = createTrustedIdentity({ secret, now: () => clock });
+  const fleet = { sessions: () => [ask, shared], find: (id) => [ask, shared].find((s) => s.id === id) ?? null };
+  const handle = createHandler({ config, fleet, trusted });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const as = (login, role) => ({ [IDENTITY_HEADER]: signIdentity({ secret, login, role, exp: clock + 60_000 }) });
+  const listed = async (login, role) => (await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: as(login, role) })).json()).sessions.map((s) => s.id).sort();
+  assert.deepEqual(await listed('sam', 'member'), ['7c21e0d4'], 'a member who did not ask');
+  assert.deepEqual(await listed('octo', 'member'), ['7c21e0d4', 'a5c0ffee'], 'the asker');
+  assert.deepEqual(await listed('boss', 'owner'), ['7c21e0d4'], 'an owner, the proxy\'s admin, is no exception');
+});
+
 test('pins are the signed-in person\'s, a rename is the session\'s, and the app\'s icons need no sign-in', async (t) => {
   const session = { id: '0a1b2c3d', status: 'running', title: 'Old name', owner: null, startedBy: 'octocat' };
   // Two of mia-dev's own, for the rail's groups.

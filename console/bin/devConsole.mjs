@@ -380,16 +380,17 @@ Verdict: APPROVE
   // Console setting's days, so the first tick takes it off the list.
   session('de1e7e01', 26689, 'manage_datasets convert_file keeps headers', { cleanedAt: now, stopReason: 'its pull request merged 3 days ago', prClosedAt: now, prMerged: true }),
   session('de1e7e02', 26601, 'A session deleted a month ago', { cleanedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(), prClosedAt: now, prMerged: true }),
-  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended.
+  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended. Both questions are
+  // @local's (`openTo`, which People's Slack link gives): a console with sign-in shows them to their asker alone.
   session('ffff6666', null, 'What happens when someone adds the woodshed label?', {
     kind: 'ask', stopReason: 'idle for 5 min', kept: true, branch: null, prUrl: null, startedBy: 'slack:U0DEV', trigger: 'slack',
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // A question from Slack that has answered, for its own idle countdown.
   session('eeee5555', null, 'How does the console pick a session to start?', {
     kind: 'ask', status: 'running', state: 'idle', stoppedAt: null, stopReason: null, branch: null, prUrl: null,
     startedBy: 'slack:U0DEV', trigger: 'slack', lastActiveAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // Running, with its Review tab answered by the stand-in statusd above. Its terminal, Diff and app go nowhere.
   session(REVIEW_ID, 26701, 'Retry webhook deliveries with backoff', {

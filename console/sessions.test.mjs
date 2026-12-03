@@ -377,6 +377,17 @@ test('a private session is its owner\'s alone, and GitHub triggers never route t
   assert.equal(canSee(mine, 'mia'), false);
   assert.equal(canSee(mine, null), false, 'a console with no sign-in shows nobody\'s private sessions');
   assert.equal(canSee({ id: 's', owner: null }, 'mia'), true);
+  // A question from Slack: its asker's alone (any case GitHub gives the login in), as a private session is.
+  const question = { id: 'q', kind: 'ask', owner: null, openTo: 'Joel' };
+  assert.equal(canSee(question, 'joel'), true);
+  assert.equal(canSee(question, 'mia'), false);
+  assert.equal(canSee(question, null), true, 'a console with no sign-in tells nobody apart');
+  assert.equal(canSee({ ...question, openTo: null }, 'joel'), false, 'an asker not linked on People: nobody\'s');
+  // Made before `openTo` was kept: the asker its plan recorded (askerLogin), not nobody.
+  const older = { id: 'o', kind: 'ask', owner: null, askerLogin: 'joel' };
+  assert.equal(canSee(older, 'joel'), true);
+  assert.equal(canSee(older, 'mia'), false);
+  assert.equal(canSee({ ...older, openTo: null }, 'joel'), false, 'an openTo of null is a decision, not a gap');
   assert.deepEqual(routeTrigger({ sessions: [mine], number: 42, trigger: 'comment', text: 'hi' }), { action: 'start', resumeBranch: null },
     'a /woodshed comment starts a shared session rather than typing into a private one, or resuming its branch');
   assert.equal(activePrivateCount([mine, { ...mine, status: 'stopping' }, { ...mine, status: 'queued' }, { ...mine, status: 'stopped' }, { ...mine, owner: 'mia' }], 'joel'), 2,

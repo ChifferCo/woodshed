@@ -8,7 +8,7 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A status is always a word. "Paused", "Needs you", "Working", "Done". A dot or color never stands alone.
 - A session absent from the previous page's list shows "Loading…" until its page's lookup answers. Only a successful lookup can say there is no session; a failed lookup shows its error.
 - No emoji. Use the glyphs the console already uses: `▾ ▸ ✓ ✗ ⋯ ☆ ↗`.
-- Say "Mine" and "Everyone" for the rail's two views, "People" for the filter on Everyone, "Assigned" and "Private" for the tags.
+- Say "Mine" and "Everyone" for the rail's two views, "People" for the filter on Everyone, "Assigned", "Private" and "Slack" for the tags.
 
 ## Visual foundations
 
@@ -42,7 +42,7 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A session that has seen production data carries the Production tag (`prod`, `components/Tag`) on its card in place
   of Private, on every rail, and **Production data** on its pane bar after the status word. Its pane has no Share, Editor ↗ or Sign in for Remote Control, and its Details say since when. Never a status color: it is still
   Working, Needs you or Paused like any other.
-- A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you. **People** on Everyone filters by assignee. A resume keeps the assignee.
+- A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you, and the questions you asked the bot in Slack, each with its Slack tag. **People** on Everyone filters by assignee. A resume keeps the assignee.
 
 ## Settings pages
 
@@ -322,6 +322,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 
 - **Assigned**: outlined, `slate` text and border. A shared session someone has. On Everyone it shows the person's name, in sentence case, instead of the word.
 - **Private**: filled `private` with `private-ink` and a small lock. A session only its owner sees.
+- **Slack**: filled `private` with `private-ink`, no lock. A question asked of the bot in Slack, on its asker's Mine:
+  only they open it in the console, but anyone in its Slack thread types into it, so it has no lock. It shows on every
+  question's card, whatever else the rail lists.
 - **Unassigned**: `stopped` fill, `sub` text. A shared session nobody has taken.
 - Filled means private, outlined means assigned. Never use a purple or red for ownership.
 

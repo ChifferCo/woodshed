@@ -3638,7 +3638,8 @@ function accessList(auth, members) {
 
 /**
  * Someone else's private session is nobody's to open. A shared one is for members with sessions from GitHub (People);
- * a console with no sign-in or no list has nobody to tell apart.
+ * a console with no sign-in or no list has nobody to tell apart. A question from Slack is its asker's alone (canSee),
+ * and as its container is a shared session's, with a checkout and a terminal, its asker needs sessions from GitHub too.
  * @returns {boolean}
  */
 export function canOpen(session, login, members) {

@@ -15,8 +15,9 @@ the URL). Your avatar menu (My settings, the console's pages, Sign out) is at th
 A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
-turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions and the shared ones you
-started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (stopped sessions waiting on you; **Move to Stopped** in a card's ⋯ menu marks one stopped by you, which moves it to Stopped and leaves Resume as it was), then **Active** (those waiting on you first), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top. Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
+turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions, the questions you asked the bot in Slack (each with a **Slack** tag; a
+stopped one under Stopped), and the shared ones you
+started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (stopped sessions waiting on you; **Move to Stopped** in a card's ⋯ menu marks one stopped by you, which moves it to Stopped and leaves Resume as it was), then **Active** (those waiting on you first), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top, and no question from Slack: a question you asked is on Mine, with its own **Slack** tag ("Questions from Slack"). Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
 every session, with no switch, and its head reads **My sessions** (`/all` opens it): one nobody signs in to (it listens on
 loopback alone), one whose People list has a single member, or one whose `WOODSHED_ONE_PERSON` is `1`. The setting
 decides when set, `0` keeping the two views (the dev console sets it, `DEV_CONSOLE_ONE_PERSON=1` for the one list);
@@ -388,7 +389,7 @@ page has a tab for each:
 | **Stopped** (folded) | stopped | it is resumed. Someone pressed Stop on the console; otherwise the same as *paused*. A question from Slack goes to Ended instead |
 | **Finished** | stopped | its pull request merges or closes, or it is resumed. Deleted 14 days after it stopped if its pull request stays open |
 | **Merged** (or closed) | stopped | 3 days pass, or someone presses **Delete now** |
-| **Ended** (folded) | stopped | it leaves the list 14 days after it was deleted, or when someone presses **Remove** in its ⋯ menu: a failed first start, a session deleted, or one that stopped before sessions were kept. A paused question from Slack is here too, with Resume, until it is deleted 7 days after it stopped: a follow-up in its thread picks it up |
+| **Ended** (folded) | stopped | it leaves the list 14 days after it was deleted, or when someone presses **Remove** in its ⋯ menu: a failed first start, a session deleted, or one that stopped before sessions were kept. A question from Slack you asked is on your Mine instead, under Stopped, with Resume until it is deleted 7 days after it stopped: a follow-up in its thread picks it up ("Questions from Slack") |
 
 *In review* is a session done with its turn whose pull request waits for the
 review and the agent suite (see Slack below). The page shows when a waiting
@@ -3194,8 +3195,9 @@ anyone Slack will not say anything about.
    mention. A bot's message, an edit, or someone from another workspace in a
    shared channel is dropped there.
 2. The console (`console/asks.mjs`) adds 👀, replies in the thread with a link
-   to the session, and starts an **ask** session: kind `ask`, shared like
-   GitHub's, on the Claude of the person who asked (below). It takes none of the shared slots: up to 3 run at
+   to the session that says only the person who asked can open it, and starts an **ask** session: kind `ask`, with
+   no owner, on the Claude of the person who asked (below), and seen in the console by them alone (below, "Who sees a
+   question"). It takes none of the shared slots: up to 3 run at
    once, apart from them ("Questions running at once" on the Console settings
    page).
 3. The session checks out the default branch detached, with no databases, no Redis and no
@@ -3252,11 +3254,32 @@ start. The session's card says why: the asker's Slack is not linked on People
 (or is linked to two GitHub handles, which counts as none), their link matched
 by email is not confirmed yet, they may not start
 sessions from GitHub, they saved no token, or their switch is off. The thread,
-which the whole channel reads, gives every fix and a link to the session's page,
-but names nobody's link or settings. The session asks
+which the whole channel reads, gives every fix and a link to the session's page, for the person who asked, but names
+nobody's link or settings. The session asks
 `/settings` for the plan alone (`fetchStarterPlan` in `runAsk`), and its log
 says `claude runs on a Claude plan, through the console`. Naming a session
 still runs on the team key.
+
+**Who sees a question.** In the console a question is its asker's alone, as a private session is its owner's, admins
+included: the rail (on Mine, with its own **Slack** tag), its page, its terminal, Chat and app, and the command line's `woodshed session`
+routes list and open it for whoever its `openTo` names (`canSee` in `sessions.mjs`, through `canOpen` in
+`server.mjs`), and answer anyone else as for an id that does not exist. Its card can say which of the asker's Claude
+settings is missing, which is theirs to read. It stays a session with no `owner`: it is not a My Woodshed session, and
+never gets the asker's token, Claude home or databases. Its container is a shared session's, with the checkout and a
+terminal, so opening it also needs Sessions from GitHub on People, as any shared session does. `openTo` is set as the
+question is made (`fleet: session created` with `asker`), so one waiting in its line or starting is theirs already,
+and only once: the first time People links the asker's Slack account to a GitHub login through a confirmed link. A
+link not confirmed, which runs the question on nobody's plan, opens it to nobody either: it may point at someone else. It is kept apart from
+`askerLogin`, which each launch maps again for the plan, so a Slack link an admin moves to another account later never
+hands that account the earlier conversation (`fleet: the asker's link names another account now, the question stays
+with the first`). Such a question that cannot start keeps the new account's login and the missing setting off its
+card, which says only the sentence the Slack thread gets; `fleet: session not started, no Claude to run on` logs them,
+with `asker` and `openTo`. An asker not linked (or not confirmed) when it was made gets it at the launch that first
+links them; until then, and when the mapping failed, nobody opens it in the console, and the console's log and the Slack thread say what
+it did. Everyone in the thread still asks and follows up there, exactly as before; the thread's messages say whose the
+page is, so nobody else is sent to a page that refuses them. A console with no sign-in tells nobody apart, and shows
+every question to everyone. A question made before `openTo` was kept opens to the `askerLogin` it ran on, until its
+next launch sets `openTo`.
 
 A link spends someone's plan only once it is confirmed ("Who is who on Slack"): an
 admin's link by hand is, and one matched by email is after its person says Yes on

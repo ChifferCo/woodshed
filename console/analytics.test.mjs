@@ -92,6 +92,14 @@ test('a tainted session is counted, but its branch, pull requests and title are 
   assert.deepEqual(old.usageKept, [], 'a record already past 180 days is not kept');
 });
 
+test('a question from Slack is counted, but its title, the question\'s first line, is not kept', () => {
+  const r = usageRecord({ id: 'a5c00001', createdAt: ago(1), kind: 'ask', owner: null, startedBy: 'slack:U1', title: 'Why is billing slow?' }, { name: 'app', repo: REPO });
+  assert.deepEqual([r.kind, r.title], ['ask', null]);
+  const report = analyticsReport({ records: [r], pulls: [{ project: 'app', repo: REPO, pulls: [] }], days: 30, now: NOW });
+  assert.equal(report.sessions.ask, 1);
+  assert.deepEqual(report.sessions.recent, [], 'the page lists work sessions alone, never a question');
+});
+
 test('merge risk is the check\'s tier, else the newest review session\'s on that pull request', () => {
   const records = [
     record({ id: 'aaaa0001', prUrls: [url(1), url(2)] }),

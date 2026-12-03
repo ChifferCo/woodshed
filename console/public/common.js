@@ -253,7 +253,20 @@
    */
   function inMine(s, login) {
     if (s.owner) return sameLogin(s.owner, login);
+    // A question you asked the bot in Slack: yours alone to open (sessions.mjs, canSee), so it sits with your own.
+    if (isQuestion(s)) return Boolean(login) && sameLogin(askerOf(s), login);
     return Boolean(login) && (sameLogin(s.assignee, login) || sameLogin(s.startedBy, login));
+  }
+
+  /** @returns {boolean}  a question asked of the bot in Slack (asks.mjs) */
+  function isQuestion(s) {
+    return s.kind === 'ask';
+  }
+
+  /** @returns {string|null}  who asked a question, as the console opens it to them: `openTo`, or for one made before
+   *  it was kept, the asker its plan recorded (sessions.mjs, canSee) */
+  function askerOf(s) {
+    return s.openTo === undefined ? s.askerLogin ?? null : s.openTo;
   }
 
   /** @returns {boolean}  a session waiting on its person, live or stopped; on Mine the Needs you zone lists only the stopped ones and Active sorts the live ones first */
@@ -309,6 +322,8 @@
     // A session that has seen production data is its owner's alone too, and says so first.
     if (s.owner && s.taintedAt) return productionTag(s);
     if (s.owner) return h('span', { class: 'otag is-private', title: 'Only you see this session' }, 'Private');
+    // A question is its asker's alone to open here, as Private is, but anyone in its Slack thread types into it: no lock.
+    if (isQuestion(s)) return h('span', { class: 'otag is-question', title: 'A question asked of the bot in Slack. Only the person who asked sees it here; anyone in its Slack thread can follow up there.' }, 'Slack');
     if (s.assignee && named) return h('span', { class: 'otag is-assigned is-named', title: `Assigned to @${s.assignee}` }, personText(s.assignee));
     if (s.assignee) return h('span', { class: 'otag is-assigned', title: `Assigned to ${personText(s.assignee)}` }, 'Assigned');
     return null;
@@ -2210,7 +2225,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();
