@@ -1037,6 +1037,8 @@ by default, and only with a token saved) runs the shared sessions you start,
 with the label, a `/woodshed` comment or from the console while signed in, on
 your plan too. A start from the console's API on a console with no sign-in
 takes the starter's name from the request, so it always runs on the team key.
+It runs the questions you ask the bot in Slack on your plan too, once your
+Slack is linked on People ("Questions from Slack").
 The console decides at each start and resume, from whoever started the session,
 so a resume by someone else or one for review feedback stays on the starter's
 plan, and a switch turned off applies from the next launch. It records the
@@ -1055,15 +1057,19 @@ A shared session, QA run or question from Slack that would run on the team key
 when none is set does not start: claude would only stop at its first call, in a
 terminal nobody may be watching. It fails at once (`fleet: session not started,
 no Claude to run on` with `why`: `no-token`, `switched-off`, `token-unread`,
-`not-vouched` or `slack`). The session's card says why and how to fix it: the
+`not-vouched` or `slack`, and for a question, which runs on its asker's Claude
+("Questions from Slack"), `asker-unlinked`, `asker-unconfirmed`, `asker-refused`, `asker-no-token` or
+`asker-switched-off`). The session's card says why and how to fix it: the
 starter saves their Claude token on My settings, or turns the switch on, or
-starts it again once their token can be read, or an admin sets
+starts it again once their token can be read, an admin links an asker's Slack
+on People, or an admin sets
 `anthropic-api-key` on Secrets & webhooks. Everywhere others read, the reason
 stays on the console, since it names the starter's own settings: the comment on
 its issue or pull request, a QA run's comment and a held approval QA released
 say only that it had no Claude to run on, with a link to the session's page. A
-question's Slack thread gets its reason and fixes, which name no one's settings
-(a question runs on the team key alone), and no "Looking into it" first. A refused start moves no issue to In progress and assigns no one on
+question's Slack thread, which the whole channel reads, gets every fix and the
+session's link, but never whose link or which setting is missing, and no
+"Looking into it" first. A refused start moves no issue to In progress and assigns no one on
 GitHub, and a refused QA run is logged as `fleet: QA not started, no Claude to
 run on`. A team key the secret store would not read counts as set, and the start
 goes on.
@@ -3057,6 +3063,16 @@ settings, so Remove My Woodshed keeps it.
   user with a member ID (a Slack profile's "Copy member ID") or an `@handle`,
   checked with Slack. A link set by hand is never overwritten by the automatic
   match; saving it empty takes it away.
+- **Confirmed.** A link matched by email is a guess from Slack's email, so it is
+  not confirmed until the person says it is them, on My settings' Slack row (Yes,
+  this is me), or an admin presses Confirm beside it on People. A link set by
+  hand is confirmed already. Only a confirmed link runs that person's questions
+  from Slack on their own Claude ("Questions from Slack"). A confirmation lasts
+  while the daily match finds the same Slack user; another one starts
+  unconfirmed. Not me on My settings takes the link away and keeps that Slack
+  user from being matched to the person again. The console logs `slackPeople:
+  link confirmed` with `by` and `self`, `link turned down by its person` and
+  `match turned down before, not linked`.
 - **GitHub's side.** To read the verified emails the GitHub App needs the
   **Email addresses** account permission, read-only (the App's settings,
   Permissions & events, Account permissions). Without it the console can only
@@ -3121,7 +3137,7 @@ anyone Slack will not say anything about.
    shared channel is dropped there.
 2. The console (`console/asks.mjs`) adds 👀, replies in the thread with a link
    to the session, and starts an **ask** session: kind `ask`, shared like
-   GitHub's, on the team key. It takes none of the shared slots: up to 3 run at
+   GitHub's, on the Claude of the person who asked (below). It takes none of the shared slots: up to 3 run at
    once, apart from them ("Questions running at once" on the Console settings
    page).
 3. The session checks out the default branch detached, with no databases, no Redis and no
@@ -3144,6 +3160,44 @@ anyone Slack will not say anything about.
 
 A follow-up has to mention the bot too: the app reads mentions only
 (`app_mention`), not every message in a channel.
+
+**Whose Claude a question runs on.** The person who first mentioned the bot in
+the thread is its asker, and follow-ups from anyone else in it run in the same
+session, so on the asker's Claude too, a resume included. A question whose
+session never started (it failed before claude ran, keeping no conversation)
+is not resumed: the next mention in its thread starts a new session, whose
+asker is whoever made that mention. At each launch (a resume too) the fleet
+maps the asker's Slack user to their GitHub login through People's Slack link
+(`slackPeople.mjs`, `onlyLoginFor`), records it as the session's `askerLogin`,
+checks it as a label's starter is checked (the handle is still that account's,
+and has Sessions from GitHub on People), then runs the question on their plan
+when their switch **Also use it for shared sessions I start** is on and a
+token is saved. The proxy and the session API's `/settings` accept an ask's
+plan only when it is that `askerLogin`, which nothing but the fleet sets. The
+console logs `fleet: whose Claude the session runs on` with `plan` and
+`asker`. Otherwise it runs on the team key, and with no team key it does not
+start. The session's card says why: the asker's Slack is not linked on People
+(or is linked to two GitHub handles, which counts as none), their link matched
+by email is not confirmed yet, they may not start
+sessions from GitHub, they saved no token, or their switch is off. The thread,
+which the whole channel reads, gives every fix and a link to the session's page,
+but names nobody's link or settings. The session asks
+`/settings` for the plan alone (`fetchStarterPlan` in `runAsk`), and its log
+says `claude runs on a Claude plan, through the console`. Naming a session
+still runs on the team key.
+
+A link spends someone's plan only once it is confirmed ("Who is who on Slack"): an
+admin's link by hand is, and one matched by email is after its person says Yes on
+My settings → Slack or an admin presses Confirm on People. Slack can give a work
+email to someone new while the old holder keeps it on GitHub, and the match would
+then point at the wrong person. A question through a link not confirmed runs on
+the team key and is recorded as nobody's (`asker-unconfirmed` on its card when
+there is no team key): the console logs `fleet: the asker's Slack link is not
+confirmed, the team key it is`. The proxy checks the link again at each call: a
+follow-up in a running question whose link an admin removed or changed since is
+refused (`anthropicProxy: refused, the asker's Slack link changed since the
+question started`), and the thread's next new question starts on the link as it
+is then.
 
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
 the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`,

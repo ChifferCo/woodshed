@@ -303,29 +303,64 @@ export function noClaudeHint(publicUrl, id, linkQuery = null) {
 /**
  * Why a session that would run on the console's Anthropic key cannot, and the two ways to fix it: the person's own
  * Claude token, or the console's key. Links where the console has an address.
- * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'}} noClaude  whose plan it would
- *   have run on, and why it does not
+ * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'|'asker-unlinked'|'asker-unconfirmed'|
+ *   'asker-refused'|'asker-no-token'|'asker-switched-off', reason?: string}} noClaude  whose plan it would have run on,
+ *   and why it does not; `asker-*` are a question from Slack's, whose login is its first asker's on GitHub (fleet.mjs,
+ *   askPlan), and `reason` the check an asker failed (teamKeyReason)
  * @param {string|null} publicUrl
- * @param {{markdown?: boolean}} [opts]  markdown for a comment or a Slack thread; plain for the session's card
+ * @param {{markdown?: boolean, shown?: boolean, sessionUrl?: string|null}} [opts]  markdown for a Slack thread; plain for
+ *   the session's card. `shown`: said in a question's Slack thread, which the whole channel reads, so an asker's reason
+ *   names no one's link to GitHub and none of their settings, only every fix and the session's page (`sessionUrl`),
+ *   which says which. A comment on GitHub says none of it (noClaudeHint)
  * @returns {string}
  */
-export function noClaudeText({ login, why }, publicUrl = null, { markdown = true } = {}) {
+export function noClaudeText({ login, why, reason = null }, publicUrl = null, { markdown = true, shown = false, sessionUrl = null } = {}) {
   const at = (path, words) => (markdown && publicUrl ? `[${words}](${publicUrl.replace(/\/+$/, '')}${path})` : words);
   const key = markdown ? '`anthropic-api-key`' : 'anthropic-api-key';
   const mySettings = at('/settings#claude', 'My settings → Claude');
   const secrets = at('/secrets#secret-anthropic-api-key', 'Settings → Secrets & webhooks');
+  const peoplePage = at('/people', 'People');
+  const noKey = 'and this console has no Anthropic key for it to run on instead.';
+  const keyFix = `an admin can set ${key} on ${secrets}`;
+  const switchName = '"Also use it for shared sessions I start"';
+  const asker = why?.startsWith('asker-');
+  // A Slack thread: one sentence whatever the asker's reason, naming no one, with the session's page for which. A token
+  // not read just now is said there too: that one would tell the channel they saved one.
+  if (shown && (asker || why === 'token-unread')) {
+    const which = sessionUrl ? ` The session's page says which: ${sessionUrl}` : '';
+    return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
+      + `their Claude token and keep ${switchName} on, on ${mySettings}, and confirm their Slack account on `
+      + `${at('/settings#my-slack', 'My settings → Slack')}, an admin can check their Slack link and Sessions from GitHub on `
+      + `${peoplePage}, or ${keyFix}.${which}`;
+  }
+  // A handle GitHub gave another account since is fixed by linking the person's current account, not by a switch.
+  const otherAccount = /another account/.test(reason ?? '');
   const person = {
-    'no-token': `@${login} has no Claude token saved, and this console has no Anthropic key for it to run on instead.`,
-    'switched-off': `@${login} has their own Claude switched off for shared sessions, and this console has no Anthropic key for it to run on instead.`,
-    'token-unread': `@${login}'s Claude token could not be read just now, and this console has no Anthropic key for it to run on instead.`,
+    'no-token': `@${login} has no Claude token saved, ${noKey}`,
+    'switched-off': `@${login} has their own Claude switched off for shared sessions, ${noKey}`,
+    'token-unread': `@${login}'s Claude token could not be read just now, ${noKey}`,
     'not-vouched': 'it runs on this console\'s Anthropic key, and none is set.',
     slack: 'questions from Slack run on this console\'s Anthropic key, and none is set.',
+    // A question runs on its first asker's own Claude, found through their Slack link on People.
+    'asker-unlinked': `the person who asked is not linked to a GitHub account on People, so the question cannot run on their own Claude, ${noKey}`,
+    'asker-unconfirmed': `the person who asked has a Slack link on People that was matched by email and not confirmed yet, so the question cannot run on their own Claude, ${noKey}`,
+    'asker-refused': `@${login}, who asked, may not run it on their own Claude (${reason ?? 'refused'}), ${noKey}`,
+    'asker-no-token': `@${login}, who asked, has no Claude token saved, ${noKey}`,
+    'asker-switched-off': `@${login}, who asked, has their own Claude switched off for shared sessions and questions, ${noKey}`,
   }[why];
-  if (why === 'token-unread') return `${person} Start it again in a minute, or an admin can set ${key} on ${secrets}.`;
-  const own = why === 'switched-off'
-    ? `@${login} can turn on "Also use it for shared sessions I start" on ${mySettings}`
-    : why === 'no-token' ? `@${login} can save their Claude token on ${mySettings}` : null;
-  return `${person} To fix it, ${own ? `${own}, or ` : ''}an admin can set ${key} on ${secrets}.`;
+  if (why === 'token-unread') return `${person} Start it again in a minute, or ${keyFix}.`;
+  const own = {
+    'switched-off': `@${login} can turn on ${switchName} on ${mySettings}`,
+    'asker-switched-off': `@${login} can turn on ${switchName} on ${mySettings}`,
+    'no-token': `@${login} can save their Claude token on ${mySettings}`,
+    'asker-no-token': `@${login} can save their Claude token on ${mySettings}`,
+    'asker-unlinked': `an admin can link their Slack account to their GitHub account on ${peoplePage}`,
+    'asker-unconfirmed': `they can confirm their Slack account on ${at('/settings#my-slack', 'My settings → Slack')}, or an admin can confirm it on ${peoplePage}`,
+    'asker-refused': otherAccount
+      ? `an admin can link their Slack account to their current GitHub account on ${peoplePage}`
+      : `an admin can turn on Sessions from GitHub for @${login} on ${peoplePage}`,
+  }[why] ?? null;
+  return `${person} To fix it, ${own ? `${own}, or ` : ''}${keyFix}.`;
 }
 
 // What Details lists of the messages between a person's sessions (noteMessage): the newest, each cut to a line.
@@ -358,7 +393,7 @@ export function createFleet({
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null, teamKey = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -745,20 +780,55 @@ export function createFleet({
   // `why` says, when it is the team key, why not the starter's plan: what the page and the issue say when the console
   // has no team key either (noClaudeText).
   async function planFor(session) {
-    if (isAsk(session)) return { plan: null, why: 'slack' };
+    if (isAsk(session)) return askPlan(session);
     const vouched = GITHUB_TRIGGERS.has(session.trigger) || (session.trigger === 'console' && session.signedIn === true);
-    if (!vouched || session.review?.teamKey || session.qa?.teamKey) return { plan: null, why: 'not-vouched' };
-    await userSettings?.refresh?.(session.startedBy, { force: true });
-    // Off, or no token saved: which of the two is asked only when the reason is shown (offReason), not at every start.
-    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) return { plan: null, why: 'off' };
+    if (!vouched || session.review?.teamKey || session.qa?.teamKey) return { plan: null, why: 'not-vouched', login: null };
+    return ownPlan(session, session.startedBy);
+  }
+
+  // A question from Slack runs on the Claude of whoever first mentioned the bot in its thread (`slack.user`, which a
+  // follow-up never changes): follow-ups from others run in the same session, so on the same plan. Slack says who they
+  // are, People's Slack link says who that is on GitHub (slackPeople.mjs), and they then pass the checks a GitHub starter
+  // does (teamKeyReason) before their switch and token are read. `login` is what the fleet records as `askerLogin`,
+  // the only name the proxy and the session API accept for an ask's plan (sessions.mjs, planStarter).
+  async function askPlan(session) {
+    if (!slackLogin) return { plan: null, why: 'slack', login: null };
+    let found = null;
     try {
-      if (await userSettings.claudeToken(session.startedBy)) return { plan: session.startedBy, why: null };
-      console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: session.startedBy });
+      found = session.slack?.user ? slackLogin(session.slack.user) : null;
     } catch (err) {
-      console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: session.startedBy, message: firstLine(err) });
-      return { plan: null, why: 'token-unread' };
+      console.warn('fleet: the asker\'s GitHub login not read, the team key it is', { id: session.id, message: firstLine(err) });
     }
-    return { plan: null, why: 'no-token' };
+    // A bare login is a link that needs no confirming (a caller with no confirmations, such as askInImage.mjs).
+    const { login = null, confirmed = true } = typeof found === 'string' ? { login: found } : found ?? {};
+    if (!login) return { plan: null, why: 'asker-unlinked', login: null };
+    // A link matched by email that neither its person nor an admin confirmed may point at someone else (a work email
+    // Slack gave to a new person): it spends nobody's plan, and the question is recorded as nobody's.
+    if (!confirmed) {
+      console.log('fleet: the asker\'s Slack link is not confirmed, the team key it is', { id: session.id });
+      return { plan: null, why: 'asker-unconfirmed', login: null };
+    }
+    const refused = await teamKeyReason(login);
+    if (refused) {
+      console.log('fleet: the asker may not run it on their own Claude', { id: session.id, login, why: refused });
+      return { plan: null, why: 'asker-refused', login, refused };
+    }
+    return ownPlan(session, login);
+  }
+
+  // The person's own plan when their switch for shared sessions is on and a token is saved; otherwise why not.
+  async function ownPlan(session, login) {
+    await userSettings?.refresh?.(login, { force: true });
+    // Off, or no token saved: which of the two is asked only when the reason is shown (offReason), not at every start.
+    if (!userSettings?.usesOwnTokenForShared(login)) return { plan: null, why: 'off', login };
+    try {
+      if (await userSettings.claudeToken(login)) return { plan: login, why: null, login };
+      console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: login });
+    } catch (err) {
+      console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: login, message: firstLine(err) });
+      return { plan: null, why: 'token-unread', login };
+    }
+    return { plan: null, why: 'no-token', login };
   }
 
   // The starter's switch off, or no token saved: a token saved means they turned it off.
@@ -799,15 +869,18 @@ export function createFleet({
     update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null });
     console.log('fleet: starting session', { id: session.id, number: session.number, launcher: launcher.kind });
     if (!session.owner) {
-      const { plan, why } = await planFor(session);
-      update(session, { plan, noClaude: null });
-      console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key' });
+      const { plan, why, login, refused } = await planFor(session);
+      // An ask's asker is mapped again at each launch (a Resume too), so a link changed on People since is followed.
+      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login } : {}) });
+      console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key', ...(isAsk(session) ? { asker: login } : {}) });
       // A claude on the team key with no team key would stop at its first call, in a terminal nobody may be watching:
       // it fails here instead, saying why and how to fix it, on the card, the issue and the Slack thread. A review
       // leaves Claude Code out by itself when nothing can run it (reviewAgents.mjs), and Codex runs on OpenAI's.
       if (!plan && !isReview(session) && runsClaude(session) && !(await hasTeamKey())) {
-        const reason = why === 'off' ? await offReason(session.startedBy) : why;
-        const noClaude = { login: reason === 'slack' || reason === 'not-vouched' ? null : session.startedBy, why: reason };
+        const reason = why === 'off' ? await offReason(login) : why;
+        // A question's reasons say it was its asker's (noClaudeText), all but a token not read just now.
+        const shownWhy = isAsk(session) && (reason === 'no-token' || reason === 'switched-off') ? `asker-${reason}` : reason;
+        const noClaude = { login: login ?? null, why: shownWhy ?? (isAsk(session) ? 'slack' : 'not-vouched'), ...(refused ? { reason: refused } : {}) };
         console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why });
         update(session, { status: 'failed', stoppedAt: nowIso(), error: noClaudeText(noClaude, null, { markdown: false }), noClaude });
         // A QA run says so in its own comment, which it keeps writing over (postQaComment); the rest as any failure.
