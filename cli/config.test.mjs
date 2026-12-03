@@ -23,7 +23,7 @@ function listen(server) {
 // signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
 // while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
 // none. `answered` is each change she was shown, and her answer.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false } = {}) {
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0 } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
@@ -62,14 +62,18 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
       await fetch(`${origin}/api/my/config-confirm/${change.id}/${answer}`, { method: 'POST', headers: page, body: '{}' });
     }
   };
+  // The command line's clock: its pauses move it on, and so does each read of a change's answer by `readMs`, a slow
+  // console's.
+  let clock = Date.parse('2026-12-03T12:00:00Z');
   const run = async (args, { signedIn = true } = {}) => {
     let out = '';
     let err = '';
     const code = await main(args, {
       env: { XDG_CONFIG_HOME: signedIn ? dir : path.join(dir, 'nobody') }, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
-      sleep: herPage, hostname: 'mia-laptop', platform: 'test', credentials,
+      sleep: async (ms) => { clock += ms; await herPage(); }, now: () => clock, hostname: 'mia-laptop', platform: 'test', credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+        if (new URL(url).pathname.startsWith('/api/cli/config/pending/')) clock += readMs;
         // A console restarted since the change was asked: it has none of that id (`pendingGone`).
         if (pendingGone && new URL(url).pathname.startsWith('/api/cli/config/pending/')) {
           return Promise.resolve(new Response(JSON.stringify({ error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' }), { status: 404, headers: { 'content-type': 'application/json' } }));
@@ -297,7 +301,7 @@ test('config set waits for the person\'s yes: denied exits 3, --no-wait and a wa
   assert.equal(waited.code, EXIT.waiting);
   assert.match(waited.err, /Not changed yet: confirm it at .*\/settings\?confirm=/);
   assert.equal(waited.err.match(/confirm=([0-9a-f]{32})/)[1], pending.url.match(/confirm=([0-9a-f]{32})/)[1], 'asked again, the same change: one yes for both');
-  assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 60, '2 minutes, a read every 2 s');
+  assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 59, '2 minutes, a read every 2 s: the last pause ends at the deadline, with no time left to read');
   assert.equal(c.userSettings.terminal('mia-dev'), 'tmux');
 
   assert.equal((await c.run(['config', 'list', '--no-wait'])).code, EXIT.failed, '--no-wait goes with set');
@@ -347,4 +351,13 @@ test('a change the console no longer has (it restarted) says so, and how to see 
   assert.equal(last.status, 'confirm');
   assert.match(last.error, /no longer has this change/);
   assert.doesNotMatch(last.error, /from before woodshed config/, 'not taken for an old console');
+});
+
+test('the 2 minute wait is a deadline by the clock: a slow console gets fewer reads, never a longer wait', async (t) => {
+  const c = await consoleFor(t, { answer: null, readMs: 1500 });
+  const out = await c.run(['config', 'set', 'terminal', 'herdr', '--json']);
+  assert.equal(out.code, EXIT.waiting);
+  assert.equal(out.lines.at(-1).event, 'waiting', 'it ends still waiting, with the link');
+  // Each round is a 2 s pause and a 1.5 s read: a read starts while time is left, at 2 s, 5.5 s, … 117.5 s (34 of them).
+  assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 34);
 });

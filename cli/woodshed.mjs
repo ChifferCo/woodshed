@@ -640,7 +640,7 @@ export async function main(argv, deps = {}) {
       // A value may follow `--`, so one that starts with - is never read as an option.
       const noWait = args.args.includes('--no-wait');
       return await configCommand({ origin, rest: [...args.args.filter((a) => a !== '--no-wait'), ...(args.rest ?? [])] }, {
-        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, noWait, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
+        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
       });
     }
     if (args.command === 'settings') {

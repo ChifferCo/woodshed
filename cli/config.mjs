@@ -155,6 +155,7 @@ export async function configCommand({ origin, rest }, ctx) {
   const { call, say, emit, json, fail, EXIT } = ctx;
   const sleep = ctx.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const tell = ctx.tell ?? say;
+  const now = ctx.now ?? Date.now;
   // set's --no-wait, read by woodshed.mjs from the words before any `--` (a value after it that reads the same is a value).
   const noWait = ctx.noWait === true;
   const [sub, ...words] = rest;
@@ -192,8 +193,8 @@ export async function configCommand({ origin, rest }, ctx) {
     return EXIT.waiting;
   }
 
-  async function ask(pathname, { method = 'GET', body } = {}) {
-    const out = await call(origin, pathname, { method, body, token: ctx.token });
+  async function ask(pathname, { method = 'GET', body, timeoutMs } = {}) {
+    const out = await call(origin, pathname, { method, body, token: ctx.token, ...(timeoutMs ? { timeoutMs } : {}) });
     const why = printable(out.body?.error);
     if (out.status === 401) {
       throw fail(`The sign-in to ${origin} ended: ${why ?? 'it was revoked, or it expired'}. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });
@@ -277,9 +278,22 @@ export async function configCommand({ origin, rest }, ctx) {
       return EXIT.waiting;
     };
     if (noWait) return stillWaiting();
-    for (let waited = 0; waited < CONFIRM_WAIT_MS; waited += CONFIRM_POLL_MS) {
-      await sleep(CONFIRM_POLL_MS);
-      const read = await ask(`/api/cli/config/pending/${id}`);
+    // By the clock, each pause and read held to what is left: the 2 minutes are a deadline a caller can count on (an
+    // agent's tool call may have one of its own), however slow the console answers.
+    const deadline = now() + CONFIRM_WAIT_MS;
+    for (;;) {
+      if (deadline - now() <= 0) break;
+      await sleep(Math.min(CONFIRM_POLL_MS, deadline - now()));
+      const left = deadline - now();
+      if (left <= 0) break;
+      let read;
+      try {
+        read = await ask(`/api/cli/config/pending/${id}`, { timeoutMs: left });
+      } catch (err) {
+        // A read cut by the deadline is the wait running out, not a failure: the change still waits on the console.
+        if (deadline - now() <= 0) break;
+        throw err;
+      }
       // Kept in the console's memory alone: a restart forgets it, and it may or may not have been confirmed before.
       if (read.refusal?.status === 404) {
         throw fail(`${origin} no longer has this change (it restarted, or it was answered over 10 minutes ago). woodshed config get ${key} shows what is saved; set it again to ask again.`, { code: EXIT.waiting, status: 'confirm' });
