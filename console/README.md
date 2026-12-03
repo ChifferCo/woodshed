@@ -137,14 +137,16 @@ holds it. While the agent works the line over the composer says **Working** with
 or sooner from the record (a turn that ends on the person or a tool, written in the last 90 s and after the console
 last said it settled), and **■** stops the turn: `POST /api/sessions/<id>/interrupt`, which types Esc into the agent's
 pane (`console: agent interrupted from the page`). claude's questions (AskUserQuestion) are answered in their card:
-one option picked for each question, then **Send answers**, `POST /api/sessions/<id>/answer`, which statusd types
+one option picked for each question (any number, for a question that takes several), or an answer of the person's own
+typed in the row under the options, then **Send answers**, `POST /api/sessions/<id>/answer`, which statusd types
 into claude's picker only once its pane shows that same question with those options, from the highlighted row, and
-checks the pane again after each step (`session/panePrompt.mjs`, session/README.md). An approval the pane shows,
+checks the pane again after each step (each option turned on, the text shown in claude's Type something row) (`session/panePrompt.mjs`, session/README.md). An approval the pane shows,
 claude's permission dialog or codex's approval, is read from the screen (`GET /api/sessions/<id>/prompt`) onto the
 **Needs you** line with **Approve** and **Deny**, under the same check. A pane that is not what was answered is a 409
 the page shows as `Not answered: <why>` with a way to the TUI tab; the console logs `console: answer typed in from
-the page` with the picks' numbers or the decision, never their text. A free-text answer, a question that takes
-several options, and anything else the agent asks only in its terminal stay **Answer in the TUI tab**. The agent still runs in its terminal, on
+the page` with the picks' numbers (`own` for an answer of the person's own) or the decision, never their text. A
+session whose agent runs in Herdr, which types no text without an Enter, refuses an answer of one's own (`no-typing`),
+and anything else the agent asks only in its terminal stays **Answer in the TUI tab**. The agent still runs in its terminal, on
 the **TUI** tab (`?tab=tui`; `?tab=agent`, its old name, still opens it): hooks, Remote Control and Resume work as before. A session that is not running has
 no Chat tab and shows its start or its end there, unless it kept its conversation: then its Chat shows it read-only.
 

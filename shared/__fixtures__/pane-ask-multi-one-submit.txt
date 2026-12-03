@@ -1,0 +1,19 @@
+❯ Use AskUserQuestion once with one question, multiSelect true, "Which days work?" (header Days) options Monday,
+  Tuesday, Wednesday.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Days  ✔ Submit  →
+
+Which days work?
+
+  1. [ ] Monday
+         Monday works.
+  2. [✔] Tuesday
+         Tuesday works.
+  3. [ ] Wednesday
+         Wednesday works.
+  4. [ ] Type something
+❯    Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

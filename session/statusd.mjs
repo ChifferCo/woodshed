@@ -299,11 +299,16 @@ const MAX_ANSWER_TEXT = 1000;
 
 const filled = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 
+// An answer of the person's own is typed into the picker's row as it is: one line, since an Enter in it would answer.
+const ownText = (value) => filled(value, MAX_ANSWER_TEXT) && !/[\u0000-\u001f\u007f]/.test(value);
+
 /**
- * POST /answer's body, checked to its shape: what the page answers and the prompt it saw.
+ * POST /answer's body, checked to its shape: what the page answers and the prompt it saw. Each question has one
+ * option (`pick`) or an answer of the person's own (`text`); a multi-select one (`multiSelect: true`) has the options
+ * turned on (`picks`), its own text, or both.
  * @param {string} raw
- * @returns {{kind: 'question', questions: {question: string, options: string[], pick: number}[]}
- *   |{kind: 'approval', decision: 'approve'|'deny', title: string, detail: string[]}}
+ * @returns {{kind: 'question', questions: import('./panePrompt.mjs').Want[]}
+ *   |{kind: 'approval', decision: 'approve'|'deny', key: string}}
  */
 export function parseAnswerBody(raw) {
   let body;
@@ -318,12 +323,28 @@ export function parseAnswerBody(raw) {
     const questions = list.map((q) => {
       const options = q?.options;
       if (!filled(q?.question, MAX_ANSWER_TEXT) || !Array.isArray(options) || !options.length || options.length > MAX_OPTIONS
-        || !options.every((o) => filled(o, MAX_ANSWER_TEXT)) || !Number.isInteger(q.pick) || q.pick < 0 || q.pick >= options.length) {
+        || !options.every((o) => filled(o, MAX_ANSWER_TEXT))) {
         throw new Error('each question needs its text, its options and the index of the one picked');
+      }
+      const index = (n) => Number.isInteger(n) && n >= 0 && n < options.length;
+      if (q.text !== undefined && !ownText(q.text)) throw new Error(`an answer of your own is one line of at most ${MAX_ANSWER_TEXT} characters`);
+      const text = q.text === undefined ? {} : { text: q.text };
+      let picked;
+      if (q.multiSelect === true) {
+        if (q.pick !== undefined || !Array.isArray(q.picks) || !q.picks.every(index) || new Set(q.picks).size !== q.picks.length
+          || (!q.picks.length && !text.text)) {
+          throw new Error('a question with several options needs the indexes of the ones picked, or an answer of your own');
+        }
+        picked = { multiSelect: true, picks: [...q.picks] };
+      } else {
+        if (q.picks !== undefined || (index(q.pick) === Boolean(text.text))) {
+          throw new Error('each question needs its text, its options and the index of the one picked, or an answer of your own');
+        }
+        picked = text.text ? {} : { pick: q.pick };
       }
       const descriptions = Array.isArray(q.descriptions) && q.descriptions.length === options.length
         && q.descriptions.every((d) => typeof d === 'string' && d.length <= MAX_ANSWER_TEXT) ? { descriptions: [...q.descriptions] } : {};
-      return { question: q.question, options: [...options], ...descriptions, pick: q.pick };
+      return { question: q.question, options: [...options], ...descriptions, ...picked, ...text };
     });
     return { kind: 'question', questions };
   }
@@ -334,6 +355,19 @@ export function parseAnswerBody(raw) {
     return { kind: 'approval', decision: body.decision, key: body.key };
   }
   throw new Error('kind must be question or approval');
+}
+
+/**
+ * Which picks an answer made, for a log line: each question's option numbers, and `own` for text of the person's own,
+ * never the text itself, which can say anything.
+ * @param {import('./panePrompt.mjs').Want[]} questions
+ */
+export function answerPicks(questions) {
+  return questions.map((q) => {
+    const numbers = (q.multiSelect ? q.picks : q.pick === undefined ? [] : [q.pick]).map((n) => n + 1);
+    const all = q.text ? [...numbers, 'own'] : numbers;
+    return q.multiSelect ? all : all[0];
+  });
 }
 
 /**
@@ -1437,7 +1471,7 @@ async function answer(body) {
   try {
     if (body.kind === 'question') {
       const { moves } = await answerQuestions(io, body.questions);
-      console.log('statusd: answer typed', { kind: 'question', questions: body.questions.length, picks: body.questions.map((q) => q.pick + 1), moves });
+      console.log('statusd: answer typed', { kind: 'question', questions: body.questions.length, picks: answerPicks(body.questions), moves });
     } else {
       const { moves, agent } = await answerApproval(io, body);
       console.log('statusd: answer typed', { kind: 'approval', decision: body.decision, agent, moves });

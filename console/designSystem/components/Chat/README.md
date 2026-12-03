@@ -32,18 +32,21 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
   `line` border (`radius 8`). Its head is `claude asks` in `ink` 600 and, at the right, where it stands in `meta` mono
   (`Waiting for your answer`, `Sending your answers…`, `Sent, waiting for claude`, `Answered`, `Not answered`); then
   each question in `ink` 600.
-  - **Open** (the newest entry, not answered, one option a question): each option is a full-width button, a `line`
+  - **Open** (the newest entry, not answered): each option is a full-width button, a `line`
     border (`radius 6`) on `ground`, its number in `meta` mono, the label in `ink`; `slate` border on hover. The one
-    picked has a `slate` border on `slate-tint` and a `slate` ✓ at the right (`aria-pressed`). Under them, one quiet
-    `btn-plain` **Send answers** (**Send answer** for one question), off until every question has a pick, and a `meta`
-    line: what to do next, and a `slate` text link to the TUI tab for typing an answer of one's own. Never orange:
-    Send in the composer stays the view's one primary action.
+    picked has a `slate` border on `slate-tint` and a `slate` ✓ at the right (`aria-pressed`). A question that takes
+    several options says ` · pick any` after it in `meta` 400, and each of its buttons turns on and off. Under the
+    options, one more row of the same look with the next number: a borderless field, `Type your own answer` in `meta`,
+    for an answer of the person's own (claude's Type something). Its row's border turns `slate` while the caret is in
+    it, and it is picked (✓, `slate-tint`) once it holds text; Enter in it sends. Under them, one quiet
+    `btn-plain` **Send answers** (**Send answer** for one question), off until every question has an answer, and a
+    `meta` line: what to do next, and a `slate` text link to the TUI tab. Never orange: Send in the composer stays the
+    view's one primary action.
   - **Refused**: when the session would not type it (its pane showed another question, or none), a `bad` line over the
     button, `Not answered: <the session's reason>.`, with a `slate` link **Answer in the TUI tab**. The picks stay, to
     send again.
-  - **Closed** (answered, declined, or a question that takes several options): the options as a numbered list in
-    `sub`, the pick sent from here in `ink` 600. A multi-select question says `This takes several options: pick them in
-    the TUI tab`.
+  - **Closed** (answered or declined): the options as a numbered list in `sub`, the picks sent from here in `ink` 600,
+    and an answer of the person's own sent from here after them, in `ink` 600.
 - **A note**, such as `Interrupted` or older messages being left out: centred `meta` mono, 11.5px. A turn Esc or ■ Stop
   cut short says `Interrupted` (claude's and codex's alike); codex's turn ended by No at its approval says `Denied: <the
   command>`.

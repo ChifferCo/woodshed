@@ -1,0 +1,19 @@
+❯ Use AskUserQuestion once with two questions: first multiSelect true "Which toppings?" (header Toppings) options
+  Cheese, Olives, Mushrooms; second single select "Which crust?" (header Crust) options Thin, Thick.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Toppings  ☐ Crust  ✔ Submit  →
+
+Which toppings?
+
+  1. [✔] Cheese
+         Add cheese.
+  2. [ ] Olives
+         Add olives.
+❯ 3. [✔] Mushrooms
+         Add mushrooms.
+  4. [ ] Type something
+     Next
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

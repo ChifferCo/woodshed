@@ -1,0 +1,17 @@
+❯ Use AskUserQuestion once with two questions: first multiSelect true "Which toppings?" (header Toppings) options
+  Cheese, Olives, Mushrooms; second single select "Which crust?" (header Crust) options Thin, Thick.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Toppings  ☐ Crust  ✔ Submit  →
+
+Which crust?
+
+  1. Thin
+     Thin crust.
+  2. Thick
+     Thick crust.
+❯ 3. Neither: a stuffed crust with mozzarella in the rim, baked a little longer than usual so the bottom is crisp and
+     the edges brown nicely
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

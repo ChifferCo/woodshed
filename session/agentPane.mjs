@@ -59,7 +59,8 @@ export function isAgentForeground(foreground) {
  * @param {(cmd: string, args: string[]) => Promise<{stdout: string}>} run  execFile, promisified
  */
 export function tmuxPane(run, target = 'claude') {
-  const literal = (text) => run('tmux', ['send-keys', '-t', target, '-l', text]);
+  // `--` first: text that starts with a dash (`-5 degrees`) is otherwise read as send-keys' flags, and refused.
+  const literal = (text) => run('tmux', ['send-keys', '-t', target, '-l', '--', text]);
   return {
     terminal: 'tmux',
     colours: true,
