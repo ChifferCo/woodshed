@@ -24,6 +24,10 @@
 // computer (modelStandIn.mjs), never Anthropic, which records whether each call came with the asker's token (never
 // its value): give a made-up token then. The stand-in answers no real question, so that run passes on its start alone:
 // the plan in the log, every call on the asker's token, and no secret left in claude's environment.
+//
+// IN_IMAGE_PICTURE=<file> adds a picture to the question, as a screenshot posted in its Slack thread is (asks.mjs): the
+// console's session API serves it (POST /attachments), and the run passes only when the session fetched it into its
+// uploads folder, byte for byte, and its prompt names that path.
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -33,6 +37,7 @@ import { execFileSync } from 'node:child_process';
 
 import { createAnthropicProxy } from '../../../console/anthropicProxy.mjs';
 import { sessionOverrides } from '../ecsLauncher.mjs';
+import { createAttachments } from '../../../console/attachments.mjs';
 import { createFleet } from '../../../console/fleet.mjs';
 import { createSessionApi } from '../../../console/sessionApi.mjs';
 import { installSecrets } from '../../../console/config.mjs';
@@ -55,6 +60,9 @@ const STAND_IN = ASKER_TOKEN_FILE && process.env.IN_IMAGE_ANTHROPIC === 'stand-i
   : null;
 const CONTAINER = process.env.IN_IMAGE_CONTAINER || 'woodshed-ask-in-image';
 const ANSWER_WAIT_MS = 10 * 60_000;
+const PICTURE = process.env.IN_IMAGE_PICTURE || null;
+const ATTACHMENTS_DIR = PICTURE ? fs.mkdtempSync(path.join(os.tmpdir(), 'ask-in-image-attachments-')) : null;
+const attachments = PICTURE ? createAttachments({ dir: ATTACHMENTS_DIR }) : null;
 
 // As in AWS: the task definition's own variables, its secrets the installation's install secrets.
 const INSTALL_SECRETS = installSecrets(process.env);
@@ -110,6 +118,7 @@ async function askEnv() {
   const session = await fleet.createSession({
     kind: 'ask', number: null, title: QUESTION, startedBy: 'slack:U1', trigger: 'slack', prompt: QUESTION,
     slack: { channel: 'C1', threadTs: '1.1', user: 'U1', name: 'askInImage' },
+    ...(PICTURE ? { attach: (sessionId) => attachments.put({ sessionId, files: [{ name: path.basename(PICTURE), data: fs.readFileSync(PICTURE) }] }) } : {}),
   });
   if (!started[0]) throw new Error(`the fleet did not start the question: ${session.error}`);
   console.log('askInImage: the question runs on', session.plan ? `@${session.plan}'s Claude plan` : 'the team key');
@@ -124,6 +133,7 @@ function serve(fleet, onAnswer) {
     askTokens: { token: async () => ({ token: ghToken, expiresAt: Date.now() + 3_600_000 }) },
     asks: { async answer(_session, text) { onAnswer(text); return true; } },
     userSettings,
+    attachments,
     anthropic: createAnthropicProxy({ teamKey: teamKey(), userSettings, ...(STAND_IN ? { upstream: STAND_IN.url } : {}) }),
   });
   const server = http.createServer((req, res) => { handle(req, res); });
@@ -168,18 +178,35 @@ try {
     : STAND_IN ? '--- no answer, as expected: the stand-in Anthropic answers no real question'
     : running ? `--- NO ANSWER: open the terminal with \`docker exec -it ${CONTAINER} tmux attach -t claude\``
       : `--- NO ANSWER: the container exited (${docker('inspect', '-f', '{{.State.ExitCode}}', CONTAINER).trim()}); its log is above`);
+  // The picture: where the session put it, whether it is the same bytes, and whether the prompt names it.
+  let pictureOk = true;
+  if (PICTURE && running) {
+    const { createHash } = await import('node:crypto');
+    const listed = docker('exec', CONTAINER, 'bash', '-c', 'ls /tmp/uploads; echo ---; cat /tmp/woodshed-prompt.md 2>/dev/null || true');
+    const [files, prompt] = listed.split('---\n');
+    const name = files.split('\n').find((f) => f.endsWith(path.basename(PICTURE).replace(/[^A-Za-z0-9._-]+/g, '-')));
+    const inside = name ? docker('exec', CONTAINER, 'sha256sum', `/tmp/uploads/${name}`).split(' ')[0] : null;
+    const outside = createHash('sha256').update(fs.readFileSync(PICTURE)).digest('hex');
+    const named = Boolean(name) && prompt.includes(`/tmp/uploads/${name}`);
+    pictureOk = inside === outside && named;
+    console.log(`--- picture: ${name ? `/tmp/uploads/${name}` : 'NOT IN /tmp/uploads'}, ${inside === outside ? 'the same bytes' : 'NOT the same bytes'}, ${named ? 'named in the prompt' : 'NOT named in the prompt'}`);
+    console.log(`--- prompt\n${prompt}`);
+  } else if (PICTURE) {
+    pictureOk = false;
+  }
   const onPlan = !ASKER_TOKEN_FILE || /claude runs on a Claude plan, through the console \(plan: asker\)/.test(docker('logs', CONTAINER));
   if (!onPlan) console.log('--- NOT ON THE ASKER\'S PLAN: the log does not say `claude runs on a Claude plan, through the console`');
   if (STAND_IN) {
     const calls = STAND_IN.calls.filter((c) => c.url.includes('/messages'));
     const onAskers = calls.length > 0 && calls.every((c) => c.askersToken && !c.apiKey);
     console.log(`--- stand-in Anthropic: ${calls.length} model calls, ${calls.filter((c) => c.askersToken).length} on the asker's token, ${calls.filter((c) => c.apiKey).length} with an API key`);
-    process.exitCode = leaked === '0' && onPlan && onAskers ? 0 : 1;
+    process.exitCode = leaked === '0' && onPlan && onAskers && pictureOk ? 0 : 1;
   } else {
-    process.exitCode = answer && leaked === '0' && onPlan ? 0 : 1;
+    process.exitCode = answer && leaked === '0' && onPlan && pictureOk ? 0 : 1;
   }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
+  if (ATTACHMENTS_DIR) fs.rmSync(ATTACHMENTS_DIR, { recursive: true, force: true });
   if (answer || STAND_IN) docker('rm', '-f', CONTAINER);
   server.close();
   STAND_IN?.server.close();

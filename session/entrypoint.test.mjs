@@ -525,6 +525,36 @@ test('an ask asks the console for its asker\'s plan before it chooses how claude
   assert.match(team.stdout, /auth=key$/m);
 });
 
+test('an ask fetches the pictures from its Slack thread and lists them under the question', (t) => {
+  const body = fn('runAsk');
+  assert.ok(body.indexOf('fetchAttachments') > body.indexOf('configureClaude') && body.indexOf('fetchAttachments') < body.indexOf('writeAskPrompt'), 'fetched before the prompt is written');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-pictures-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  // The console's POST /attachments: a tar of the session's files (console/attachments.mjs).
+  const files = path.join(work, 'files');
+  fs.mkdirSync(files);
+  fs.writeFileSync(path.join(files, '1-screen.png'), 'png bytes');
+  spawnSync('tar', ['cf', path.join(work, 'attachments.tar'), '-C', files, '1-screen.png']);
+  const repoDir = path.join(work, 'repo');
+  spawnSync('git', ['init', '-q', repoDir]);
+  spawnSync('git', ['-C', repoDir, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
+  const uploads = path.join(work, 'uploads');
+  const run = spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'resumable() { return 1; }',
+    `consoleCall() { cp ${path.join(work, 'attachments.tar')} "$2"; printf 200; }`,
+    // Its own files in the test's folder: /tmp's are a running session's own.
+    ...[fn('fetchAttachments'), fn('writeAskPrompt')].map((f) => f.replaceAll('/tmp/woodshed-', `${work}/woodshed-`)),
+    'fetchAttachments', 'writeAskPrompt', `cat ${work}/woodshed-prompt.md`,
+  ].join('\n')], {
+    encoding: 'utf8',
+    env: isolatedEnv({ PATH: process.env.PATH, SESSION_DIR, SESSION_MODE: 'ask', ATTACHMENTS: '1', WOODSHED_CONSOLE_URL: 'http://console:7691', UPLOADS_DIR: uploads, REPO_DIR: repoDir, DEFAULT_BRANCH: 'main', PROMPT: 'why is the button grey?', ASKED_BY: 'Ana' }),
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(fs.readFileSync(path.join(uploads, '1-screen.png'), 'utf8'), 'png bytes');
+  assert.match(run.stdout, /Attachments fetched \(files: 1\)/);
+  assert.match(run.stdout, new RegExp(`Question from Ana in Slack:\\nwhy is the button grey\\?\\n\\n\\[Attached file 1: ${uploads}/1-screen\\.png\\]\\nThese are the pictures posted in the Slack thread\\.`));
+});
+
 // A repo with one install, whose command stands in for a package manager and counts its runs, and the image's record
 // of the files it was built from.
 function depsRepo(t, { command = 'echo run >> ran' } = {}) {

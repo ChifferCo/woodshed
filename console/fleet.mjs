@@ -40,6 +40,8 @@ const HANDOFF_READ_TIMEOUT_MS = 20_000;
 // How long the repos a session's owner may start on are kept, for the pull requests it reports (reportableRepos).
 const STARTABLE_KEEP_MS = 60_000;
 const STATUS_TIMEOUT_MS = 5_000;
+// A picture handed to a running session: up to 10 MB over the session's network.
+const UPLOAD_TIMEOUT_MS = 60_000;
 // The tick reads this many sessions' statusd at once: one that does not answer holds up only its own read.
 const STATUS_READS_AT_ONCE = 8;
 // A session the console just sent something to is read often this long, so its card says Working within a second or
@@ -184,12 +186,13 @@ const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'E
  * @param {string} path
  * @param {{body?: object, timeoutMs?: number}} [opts]
  */
-export async function callStatusd(session, method, path, { body, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
+export async function callStatusd(session, method, path, { body, raw = null, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
   const { host, statusPort } = session.endpoint;
+  // `raw` is a file's bytes, as statusd's /upload takes them.
   const res = await fetch(`http://${host}:${statusPort}${path}`, {
     method,
-    headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { authorization: `Bearer ${session.token}`, 'content-type': raw ? 'application/octet-stream' : 'application/json' },
+    body: raw ?? (body ? JSON.stringify(body) : undefined),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
@@ -1162,6 +1165,18 @@ export function createFleet({
     return outcome;
   }
 
+  /**
+   * A file saved in a running session's uploads folder (statusd's /upload), typed nowhere: the message that names it
+   * follows. A question's pictures from Slack go this way (asks.mjs).
+   * @returns {Promise<string>}  its path in the session
+   * @throws {Error}  when statusd refused it or could not be reached
+   */
+  async function upload(session, name, bytes) {
+    const saved = await statusd(session, 'POST', `/upload?${new URLSearchParams({ name })}`, { raw: bytes, timeoutMs: UPLOAD_TIMEOUT_MS });
+    if (typeof saved?.path !== 'string') throw new Error('statusd /upload named no path');
+    return saved.path;
+  }
+
   async function sendNow(session, raw, { id = null } = {}) {
     // As statusd will take it (session/statusd.mjs, typeableText), so what is held is what can be typed, and the same
     // length the page is told of.
@@ -1791,6 +1806,8 @@ export function createFleet({
     queueForget(session, why);
     prCheckedAt.delete(session.id);
     console.log('fleet: kept session cleaned up', { id: session.id, why });
+    // A question's pictures from Slack (asks.mjs) were kept for its Resume.
+    await dropAttachments(session);
     await deleteHome(session);
     await attemptForget(session.id);
   }
@@ -2645,10 +2662,10 @@ export function createFleet({
     await attemptForget(session.id);
   }
 
-  // The files attached at its start were kept for each Resume.
+  // The files attached at its start (or a question's pictures) were kept for each Resume.
   async function dropAttachments(session) {
     await attachments?.drop(session.id).catch((err) => {
-      console.warn('fleet: private session\'s attachments not deleted', { id: session.id, message: firstLine(err) });
+      console.warn('fleet: session\'s attachments not deleted', { id: session.id, message: firstLine(err) });
     });
   }
 
@@ -3850,7 +3867,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
