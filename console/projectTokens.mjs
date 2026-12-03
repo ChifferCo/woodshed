@@ -27,7 +27,8 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
     return {
       console: broker.tokenSource({ repo: project.repo, label: `console${suffix}` }),
       sessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_PERMISSIONS, label: `sessions${suffix}` }),
-      workflowSessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}` }),
+      // A broker may answer with less than asked; a token without workflows here is the ordinary one under another name.
+      workflowSessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}`, required: ['workflows'] }),
       asks: broker.tokenSource({ repo: project.repo, permissions: ASK_PERMISSIONS, label: `asks${suffix}` }),
     };
   }

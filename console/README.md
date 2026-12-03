@@ -2410,7 +2410,7 @@ it on: the console asks with none for itself, with `SESSION_PERMISSIONS` (`proje
 coding session, `SESSION_WORKFLOW_PERMISSIONS` (the same with `workflows: write`) for one on a repo whose project file
 says `githubWorkflows: write` (docs/reference.md, "The project file"), and read-only for a question from Slack. When it asked for some, the answer must give the token's
 `permissions` as GitHub answered them, and a token that says nothing, or may do more than was asked, is not used
-(`githubBroker: token wider than asked, not used`): a session gets no token rather than a wider one. Each repo's token
+(`githubBroker: token wider than asked, not used`): a session gets no token rather than a wider one. A token asked for with `workflows` that comes back without it is not used either (`githubBroker: token narrower than asked, not used`): the session gets its ordinary token, and the workflows one is not asked for again for 10 minutes. Each repo's token
 with the same permissions is kept until 5 minutes before `expiresAt`. The file is read at each ask, so the host can
 rotate it, and its contents are never logged. The console logs `githubBroker: token borrowed` with the repo, the
 expiry and how long the ask took, or `githubBroker: token refused` with the status and the host's `error`, or `not
