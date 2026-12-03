@@ -181,7 +181,8 @@ export function sessionForToken(given, sessions) {
  *   `githubWorkflows` reads a project's `githubWorkflows`: `write` gives its coding sessions' tokens workflows: write
  *   (the scoped owner's token and the App's), and anything else, or a file that cannot be read, leaves it out
  *   `ownerTokenRepos`, for a console whose GitHub App is installed beyond its own repos (a host's, installation.mjs's
- *   `githubConnect`), gives the console's repos (owner/name): the person's own token would reach all the App's, so a
+ *   `githubConnect`), or any console not told WOODSHED_FULL_OWNER_TOKEN=1, gives the console's repos (owner/name): the
+ *   person's own token would reach all the App's with every permission it was granted, workflows included, so a
  *   private session's is always scoped by GitHub. To these repos, those of its project repo's owner, when its project
  *   file says `full`; to its project's repo alone when it says `repo` or cannot be read
  *   `askTokens` mints an ask session's read-only token; `asks` posts its answers
@@ -243,9 +244,10 @@ export function createSessionApi({
     return allowed;
   }
 
-  // `full` or `repo`, from the session's project file; behind a host, `repos` for its `full`. One that cannot be read
-  // errs toward less: `full` on the default project, as before the setting, and `repo` on any other, whose repo may be
-  // public; behind a host `repo` on every project, as there was no time before the setting there.
+  // `full` or `repo`, from the session's project file; where owner tokens are always scoped (behind a host, or no
+  // WOODSHED_FULL_OWNER_TOKEN=1), `repos` for its `full`. One that cannot be read errs toward less: `full` on the default
+  // project, as before the setting, and `repo` on any other, whose repo may be public; where tokens are always scoped
+  // `repo` on every project.
   async function accessFor(session, own) {
     const fallback = !ownerTokenRepos && (!own || own.default) ? 'full' : 'repo';
     let access = fallback;

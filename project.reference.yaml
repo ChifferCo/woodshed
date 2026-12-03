@@ -196,7 +196,9 @@ workflowLinks:
     workflow: .github/workflows/deploy.yml
 
 # Default: full. How far a private session's GitHub token reaches; a private session acts as its owner either way.
-# full is the owner's token as GitHub issued it, reaching every repo they can write to that the GitHub App is on. repo
+# full is the owner's token scoped by GitHub to the console's repos of this repo's owner and the permissions sessions
+# get; on an installation with WOODSHED_FULL_OWNER_TOKEN=1, the token as GitHub issued it, reaching every repo they can
+# write to that the GitHub App is on. repo
 # has GitHub scope it to this repo and the permissions sessions get, for a repo whose content outsiders write, such as
 # public issues and comments. Shared sessions and questions use the App's token, whatever this says.
 githubAccess: repo
@@ -205,8 +207,8 @@ githubAccess: repo
 # workflows: write to it, so a session can push a change under .github/workflows/, which GitHub otherwise refuses. A
 # workflow can read the repo's secrets, so leave it none where sessions start from content outsiders write. Read from
 # the default branch; the GitHub App must have Workflows: Read and write. Questions, reviews and QA stay read-only. It
-# narrows the scoped owner token and the App's, not githubAccess: full's, which carries whatever the App was granted:
-# where private sessions must not change workflows either, say githubAccess: repo.
+# gates every token a session gets, unless the installation sets WOODSHED_FULL_OWNER_TOKEN=1: then githubAccess: full
+# hands the owner's token as GitHub issued it, which carries whatever the App was granted, workflows included.
 githubWorkflows: write
 
 # Default: null. Files in the repo: its rules for sessions, added after Woodshed's own, and its environment notes.

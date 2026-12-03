@@ -111,8 +111,9 @@ function boolean(value, field) {
   return value;
 }
 
-// How far a private session's GitHub token reaches: `full` is its owner's token as GitHub issued it, `repo` that token
-// scoped by GitHub to this repo and the session permissions.
+// How far a private session's GitHub token reaches: `full` is its owner's token scoped by GitHub to the console's repos
+// of this repo's owner (as GitHub issued it where WOODSHED_FULL_OWNER_TOKEN=1), `repo` that token scoped to this repo
+// alone; both with the session permissions.
 export const GITHUB_ACCESS = Object.freeze(['full', 'repo']);
 
 function githubAccess(value) {

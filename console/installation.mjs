@@ -653,7 +653,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
     githubAccess: (name) => readerOf(name).githubAccess(),
     githubWorkflows: (name) => readerOf(name).githubWorkflows(),
     mcpRelay, egress: access.egress, sessionStarts,
-    ownerTokenRepos: hostConnect ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
+    // Behind a host, and on any console not told WOODSHED_FULL_OWNER_TOKEN=1, an owner's token is always scoped by GitHub:
+    // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
+    ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
   }) : null;
   const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
   const loops = createLoops();
