@@ -35,7 +35,7 @@ CODEX_REVIEW_HOME=${REVIEW_CODEX_HOME:-$HOME/.codex-review}
 # The HTTPS front codex reaches the console's /chatgpt through (chatgptRelay.mjs).
 RELAY=${REVIEW_CHATGPT_RELAY:-/opt/woodshed/session/chatgptRelay.mjs}
 # The proxy Antigravity CLI reaches Google through on its author's own login (agyRelay.mjs).
-AGY_RELAY=${REVIEW_AGY_RELAY:-/opt/woodshed/session/agyRelay.mjs}
+AGY_RELAY=$SESSION_DIR/agyRelay.mjs
 # How long Codex may take: Claude is held to its turns, and the verdict waits for both.
 CODEX_MINUTES=${REVIEW_CODEX_MINUTES:-20}
 GROK_DIR=$DIR/grok

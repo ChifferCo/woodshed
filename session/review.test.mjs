@@ -176,6 +176,7 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   fs.copyFileSync(path.join(HERE, 'bin', 'agy'), path.join(sessionDir, 'bin', 'agy'));
   fs.chmodSync(path.join(sessionDir, 'bin', 'agy'), 0o755);
   fs.copyFileSync(path.join(HERE, 'antigravitySettings.mjs'), path.join(sessionDir, 'antigravitySettings.mjs'));
+  fs.copyFileSync(path.join(HERE, 'agyRelay.mjs'), path.join(sessionDir, 'agyRelay.mjs'));
   fs.mkdirSync(path.join(dir, 'shared'));
   fs.copyFileSync(path.join(HERE, '..', 'shared', 'isMain.mjs'), path.join(dir, 'shared', 'isMain.mjs'));
   fs.writeFileSync(path.join(dir, 'real-agy'), agy, { mode: 0o755 });
@@ -219,7 +220,6 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   env.REVIEW_GROK_HOME = path.join(dir, 'grok-review-home');
   env.REVIEW_OPENCODE_HOME = path.join(dir, 'opencode-review-home');
   env.WOODSHED_REAL_AGY = path.join(dir, 'real-agy');
-  env.REVIEW_AGY_RELAY = path.join(HERE, 'agyRelay.mjs');
   if (agyAuth) env.REVIEW_ANTIGRAVITY_AUTH = agyAuth;
   env.HOME = path.join(dir, 'home');
   fs.mkdirSync(env.HOME);
