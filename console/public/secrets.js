@@ -158,10 +158,14 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
   // The team's model keys never reach a session: the console's proxies add them to each call, and keep the one they
   // read for 5 minutes (anthropicProxy.mjs, openaiProxy.mjs, geminiProxy.mjs).
   const MODEL_KEYS = { 'anthropic-api-key': 'Anthropic', 'openai-api-key': 'OpenAI', 'gemini-api-key': 'Gemini' };
+  // Anthropic's and OpenAI's proxies fall back to a key the console's own settings give (ANTHROPIC_API_KEY,
+  // OPENAI_API_KEY in its session environment) once none is stored; Gemini's has none to fall back to.
+  const SETTINGS_KEY = { 'anthropic-api-key': 'ANTHROPIC_API_KEY', 'openai-api-key': 'OPENAI_API_KEY' };
   function removeEffect(name) {
     const provider = MODEL_KEYS[name];
     if (!provider) return REMOVE_EFFECT;
-    return `Every session on the team key, running ones included, stops reaching ${provider} within 5 minutes: the console keeps the key it read for that long. Until then, new sessions can still use it. Sessions on their owner's own sign-in are not affected.`;
+    const fallback = SETTINGS_KEY[name];
+    return `Every session on the team key, running ones included, stops reaching ${provider} within 5 minutes: the console keeps the key it read for that long. Until then, new sessions can still use it.${fallback ? ` Where this console's own settings set ${fallback}, they go on with that key instead.` : ''} Sessions on their owner's own sign-in are not affected.`;
   }
 
   // Only where the server says the store makes it again on its next write (settings.mjs, removable): Set on this row
@@ -408,7 +412,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
       h('div', null,
         h('h1', { class: 'title' }, 'Settings ', W.scopePill('/secrets')),
         W.settingsTabs('/secrets'),
-        h('p', { class: 'sub' }, `Hidden until Show. Every change asks you to confirm${keepsPrevious() ? ', and the previous value stays restorable' : ''}.`,
+        h('p', { class: 'sub' }, `Hidden until Show. Every change asks you to confirm${keepsPrevious() ? '. Replace keeps the previous value restorable; Remove deletes it for good' : ''}.`,
           data && !data.webhook && [' ', eventsLink()])));
     if (!data) {
       const waiting = loadError && manager?.canChoose ? `${manager.configured ? 'The other secrets are listed here once the GitHub App is set up.' : 'Choose where to keep secrets first.'}` : null;

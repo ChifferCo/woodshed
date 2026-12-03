@@ -121,7 +121,16 @@ test('Remove\'s dialog says a team model key leaves running sessions within 5 mi
   assert.deepEqual(asked.map((o) => [o.title, o.word, o.goLabel]), [['Remove anthropic-api-key?', 'anthropic-api-key', 'Remove'], ['Remove registry-token?', 'registry-token', 'Remove']]);
   assert.match(asked[0].effect, /running ones included, stops reaching Anthropic within 5 minutes/);
   assert.match(asked[0].effect, /own sign-in are not affected/);
+  assert.match(asked[0].effect, /Where this console's own settings set ANTHROPIC_API_KEY, they go on with that key instead\./, 'the proxy falls back to it');
   assert.equal(asked[1].effect, 'New sessions start without it. Running sessions keep the value they started with until they stop.');
+});
+
+test('the page\'s note promises a restorable previous value for Replace alone, and only where the store keeps one', async () => {
+  const onAws = await loadPage([row('registry-token', { removable: true })]);
+  assert.match(textOf(onAws), /Hidden until Show\. Every change asks you to confirm\. Replace keeps the previous value restorable; Remove deletes it for good\./);
+  const local = await loadPage([row('registry-token', { removable: true })], null, { manager: { canChoose: false, configured: true, kind: 'local' } });
+  assert.match(textOf(local), /Hidden until Show\. Every change asks you to confirm\./);
+  assert.doesNotMatch(textOf(local), /restorable/);
 });
 
 test('a link that names a secret opens its row', async () => {

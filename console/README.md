@@ -1719,7 +1719,9 @@ you out.
   without them), the reviewer App's key (GitHub shows it once, and every review that App submits reads it), and
   Slack's two keys (Disconnect on the Slack card takes them away). Removing a team model key (Anthropic, OpenAI,
   Gemini) reaches every session on it within 5 minutes, running ones included, as the console's proxies keep the key
-  they read that long; the dialog says so. The console logs `settings: secret removed` with the name. Show reveals a session secret, since anyone who reaches the
+  they read that long; Anthropic's and OpenAI's then go on with the console's own `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY` where its settings set one. The dialog says so, and the page's note promises a restorable previous
+  value (`AWSPREVIOUS`) for Replace alone. The console logs `settings: secret removed` with the name. Show reveals a session secret, since anyone who reaches the
   console can already read it in a session's terminal; the GitHub App's key is
   write-only. Slack's two keys are not listed: they are set on the Slack card
   (below, "Slack"), and a row says so. A new App key is used at once, after a test token minted with it
