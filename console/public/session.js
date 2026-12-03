@@ -1870,7 +1870,7 @@
   }
 
   function waitingMine() {
-    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForRetry(s)).length;
+    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForProvider(s)).length;
   }
 
   // ⌘. hides the rail, as the shed's; this browser remembers it.
@@ -2667,13 +2667,13 @@
   function terminalBody(s) {
     if (s.status === 'starting' && s.startedAt) return startingBody(s);
     if (W.linePlace(s, data.sessions)) return lineBody(s);
-    if (W.waitsForRetry(s) && s.waitProgress?.steps?.length) return waitingBody(s);
+    if (W.waitsForProvider(s) && s.waitProgress?.steps?.length) return waitingBody(s);
     const waiting = {
-      queued: W.waitsForRetry(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '']
+      queued: W.waitsForProvider(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '', s.error]
         : ['Waiting for a free slot', `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
       stopping: ['Stopping', 'Committing and pushing work in progress, then removing the container.'],
     }[s.status];
-    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]));
+    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]), waiting[2] && h('p', { class: 'hint' }, `Why: ${waiting[2]}`));
     if (W.isResumable(s)) return keptBody(s);
     const paused = W.isPaused(s);
     const facts = [
@@ -2750,6 +2750,7 @@
     return h('div', { class: 'ended starting' },
       h('div', { class: 'start-head' }, h('h2', null, words.title ?? 'Waiting for room'), since && h('span', { class: 'start-clock' }, W.clock(since))),
       words.detail && h('p', null, words.detail),
+      s.error && h('p', { class: 'hint' }, `Why: ${s.error}`),
       startSteps(steps));
   }
 
@@ -3098,8 +3099,8 @@
     if (!s) return `missing:${id}:${routePending}:${loadError}`;
     if (s.status === 'starting') return `${s.id}:starting:${Date.now()}`;
     // A wait with steps counts its seconds, as a start does.
-    if (W.waitsForRetry(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
-    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}`;
+    if (W.waitsForProvider(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
+    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}:${s.status === 'queued' ? s.error : ''}`;
   }
 
   function setReviewHidden(hidden) {

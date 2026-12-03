@@ -488,7 +488,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
-    config, store, launcher: provider.launcher, github, databases, slack, homes, userSettings, people, members, pings,
+    config, store, launcher: provider.launcher, provider, github, databases, slack, homes, userSettings, people, members, pings,
     autoName: createAutoNamer({ teamKey: anthropic.teamCredential }), attachments, qaRecordings, pullWebhooksFlowing: pullWebhooks.flowing,
     pullRequests: gatesOf, reviewGates: reviewGatesOf,
     projectBlocker: databaseGate.blocker, githubFor,

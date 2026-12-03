@@ -2,13 +2,16 @@
 // reaches only the console, which this cannot change. What this does is make the session work within it: every tool
 // goes through the console's egress proxy (git, gh, curl, Node), trusting the proxy's own authority for GitHub, claude
 // reopens on the console's Anthropic proxy with web search and fetch off, and the woodshed-prod MCP server is on.
+// Before the taint a production server is on too, its tools listed (the relay lets initialize and the lists through
+// untainted), and claude asks the person before any of its tools runs, since that first call locks the session down.
 //
 //   node taint.mjs apply <egress.json>   a tainted session's start (session/entrypoint.sh): writes the marker, the
 //                                        egress variables and the CA bundle from the session API's /egress answer
 //   node taint.mjs proxy <proxy URL>     a guarded session's start (AWS): its egress variables, no CA, no marker
 //   node taint.mjs mcp-config            claude's --mcp-config from WOODSHED_MCP_SERVERS (console/mcpServers.mjs): each
-//                                        server at the console's relay, the production ones off in /mcp until the
-//                                        person turns one on, and only those in a tainted session
+//                                        server at the console's relay, the production ones on, and only those in a
+//                                        tainted session; and claude's --settings (claudeHooks.json with, until the
+//                                        taint, an ask rule for every tool of a production server)
 //
 // statusd calls applyTaint when the console tells it the session was tainted (POST /taint).
 
@@ -26,6 +29,11 @@ export const TAINT_SET_UP = '/tmp/woodshed-taint-set-up';
 export const EGRESS_ENV_FILE = '/tmp/woodshed-egress.env';
 export const EGRESS_CA_BUNDLE = '/tmp/woodshed-egress-ca.pem';
 export const MCP_CONFIG_FILE = '/tmp/woodshed-mcp.json';
+// claude's --settings when the session has a production server: claudeHooks.json, and until the taint the ask rule
+// and hook for the production server's tools (productionSettings). Written before claude opens and again at the
+// taint, before claude reopens, which then asks no more.
+export const CLAUDE_SETTINGS_FILE = '/tmp/woodshed-claude-settings.json';
+const BASE_SETTINGS = path.join(import.meta.dirname, 'claudeHooks.json');
 // claude's own flags in a tainted session: only the --mcp-config servers (woodshed-prod), and no tool that has
 // Anthropic reach the internet for it (the console's proxy refuses those calls anyway).
 export const TAINTED_CLAUDE_FLAGS = ' --strict-mcp-config --disallowedTools WebSearch,WebFetch';
@@ -181,15 +189,41 @@ export function withProdServers(text, repoDir, names, on) {
   return JSON.stringify(config, null, 2);
 }
 
-/** Writes claude's --mcp-config and turns the production servers on or off: off until the person turns one on. */
-export async function writeMcpConfig({ env, repoDir, tainted, file = MCP_CONFIG_FILE, claudeJson = path.join(os.homedir(), '.claude.json') }) {
+/** What the person is told when claude asks before a production tool runs (session/prodAsk.mjs). */
+export const PRODUCTION_ASK_REASON = 'Production data: the first call to a production server locks this session down for good. After it the session has no internet and no other MCP servers, only the console, its repo on GitHub and its own databases, and nothing undoes it. Deny to keep the session as it is.';
+
+/**
+ * claude's settings with the session's own (claudeHooks.json) and, before the taint, for each production server: an
+ * ask rule for all its tools, which every permission mode honours (auto mode too), and a hook that gives the prompt
+ * its reason. A tainted session has neither: it is locked down already, and asking again protects nothing.
+ * @param {object} base  claudeHooks.json, parsed
+ * @param {string[]} names  the production servers
+ * @param {boolean} tainted
+ * @param {string} [hookCommand]
+ */
+export function productionSettings(base, names, tainted, hookCommand = `node ${path.join(import.meta.dirname, 'prodAsk.mjs')}`) {
+  const settings = JSON.parse(JSON.stringify(base));
+  if (tainted || !names.length) return settings;
+  settings.permissions ??= {};
+  settings.permissions.ask = [...(settings.permissions.ask ?? []), ...names.map((n) => `mcp__${n}`)];
+  settings.hooks ??= {};
+  settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), { matcher: names.map((n) => `mcp__${n}__.*`).join('|'), hooks: [{ type: 'command', command: hookCommand }] }];
+  return settings;
+}
+
+/** Writes claude's --mcp-config and settings, and turns the production servers on. */
+export async function writeMcpConfig({ env, repoDir, tainted, file = MCP_CONFIG_FILE, claudeJson = path.join(os.homedir(), '.claude.json'), settingsFile = CLAUDE_SETTINGS_FILE, baseSettings = BASE_SETTINGS }) {
   const servers = serversOf(env);
   if (!servers.length || !env.WOODSHED_CONSOLE_URL) return { servers: [], production: [] };
   await fs.writeFile(file, `${JSON.stringify(mcpConfig({ servers, consoleUrl: env.WOODSHED_CONSOLE_URL, token: env.SESSION_TOKEN ?? '', tainted }), null, 2)}\n`, { mode: 0o600 });
   const production = servers.filter((s) => s.production).map((s) => s.name);
   if (production.length) {
     const before = await fs.readFile(claudeJson, 'utf8').catch(() => null);
-    await fs.writeFile(claudeJson, withProdServers(before, repoDir, production, tainted));
+    // On, even where an earlier session of the person's left one off in the Claude home: its tools are listed, and
+    // asked about before they run.
+    await fs.writeFile(claudeJson, withProdServers(before, repoDir, production, true));
+    const base = JSON.parse(await fs.readFile(baseSettings, 'utf8'));
+    await fs.writeFile(settingsFile, `${JSON.stringify(productionSettings(base, production, tainted), null, 2)}\n`);
   }
   return { servers: servers.filter((s) => !tainted || s.production).map((s) => s.name), production };
 }
@@ -197,7 +231,7 @@ export async function writeMcpConfig({ env, repoDir, tainted, file = MCP_CONFIG_
 /**
  * The session's side of the taint: the marker, the egress variables, the CA bundle, and its production servers on.
  * @param {{proxy: string|null, ca: string|null, token: string, env: Record<string, string|undefined>, repoDir: string,
- *          files?: {marker?: string, envFile?: string, bundle?: string, claudeJson?: string, mcpConfig?: string, profiles?: string[]}}} args
+ *          files?: {marker?: string, envFile?: string, bundle?: string, claudeJson?: string, mcpConfig?: string, settings?: string, profiles?: string[]}}} args
  * @returns {Promise<{egress: boolean, variables: Record<string, string>}>}  whether the egress variables were written
  *   (there was a proxy and a CA), and them, for the caller's own process
  */
@@ -216,7 +250,7 @@ export async function applyTaint({ proxy, ca, token, env, repoDir, files = {} })
     await addProfileLine(profiles);
   }
   // Its production servers on, and the others out of claude's config: the relay refuses them now anyway.
-  await writeMcpConfig({ env, repoDir, tainted: true, file: files.mcpConfig ?? MCP_CONFIG_FILE, claudeJson });
+  await writeMcpConfig({ env, repoDir, tainted: true, file: files.mcpConfig ?? MCP_CONFIG_FILE, claudeJson, settingsFile: files.settings ?? CLAUDE_SETTINGS_FILE });
   return { egress: Boolean(proxy && ca), variables };
 }
 
@@ -233,11 +267,15 @@ if (isMain(import.meta.url)) {
   } else if (what === 'proxy') {
     await fs.writeFile(EGRESS_ENV_FILE, egressEnvText({ proxy: arg, token, env: process.env }), { mode: 0o600 });
     console.log('egress: through the console');
+  } else if (what === 'production-servers') {
+    // The names for the rules (prodMcp.md), as `a`, `a and b` or `a, b and c`, in code quotes; nothing when there is none.
+    const names = serversOf(process.env).filter((s) => s.production).map((s) => `\`${s.name}\``);
+    console.log(names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''));
   } else if (what === 'mcp-config') {
     const { servers, production } = await writeMcpConfig({ env: process.env, repoDir, tainted: isTainted() || process.env.WOODSHED_TAINTED === '1' });
     console.log(JSON.stringify({ servers, production }));
   } else {
-    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config');
+    console.error('usage: taint.mjs apply <egress.json> | proxy <url> | mcp-config | production-servers');
     process.exit(2);
   }
 }

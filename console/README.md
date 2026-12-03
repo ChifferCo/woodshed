@@ -1241,8 +1241,8 @@ server (`mcpServers.mjs`, `checkServer`):
 
 - `name` (what claude calls it), `url` (its Streamable HTTP endpoint, which the console calls), `people` and `repos`
   (GitHub logins and `owner/name`, or `*`).
-- `production`: one that reads production data. Only My Woodshed sessions running claude get it, turned off until
-  their person turns it on in `/mcp`, and its first call taints the session (below). It can be added only where the
+- `production`: one that reads production data. Only My Woodshed sessions running claude get it, on in `/mcp` with its
+  tools listed and asked about before each runs, and its first call that can return production data taints the session (below). It can be added only where the
   console can lock a session down: the docker launcher, or AWS with `prod_mcp`'s guarded network, and a session API and
   egress proxy address. Otherwise the page and the API say why.
 - `shared` (ordinary ones only): shared sessions and questions from Slack get it too. A QA run or a review never gets
@@ -1299,13 +1299,14 @@ with `WOODSHED_PROD_MCP_PEOPLE` and `_REPOS`).
 - **The relay** (`mcpRelay.mjs`): `/mcp/<name>` (and `/prod-mcp` for the environment's `woodshed-prod`) on the session
   API. Each call goes on with the server's auth, for woodshed-prod-mcp a signed token with `aud` `woodshed-prod-mcp`.
 - **The session.** An eligible session's claude gets the production server from `--mcp-config` (`/tmp/woodshed-mcp.json`),
-  in its `disabledMcpServers` for the checkout: claude makes no call to it until its person turns it on in `/mcp`. It is
+  on in `/mcp`: claude connects and lists its tools, which the relay lets through untainted (`NON_TAINTING`; the lists of resources and prompts it answers empty itself, docs/reference.md
+  "Production access"), and asks its person before a tool runs (`permissions.ask`, session/README.md). It is
   never started without the machine's Docker socket, which would let it undo a lockdown (its own, under Sysbox, stays).
 - **Who can be tainted**: only a session that could use a production server when it started, first or on a Resume (`mayUseProduction` on
   its record, `fleet: a session that may use production`), which started as the lockdown needs: no machine's Docker,
   its own databases, and on AWS the guarded network. One started before a server listed it is refused (503, `started
   before it could use production`): a new session is ready for it. Its pass-through on AWS is likewise for those alone.
-- **The taint** (`fleet.taint`): the first relayed call of any kind to a production server locks the session down through the launcher
+- **The taint** (`fleet.taint`): the first relayed call to a production server that can return production data (not `initialize`, `ping` or a list) locks the session down through the launcher
   (`lockDown`), and only then sets `taintedAt` and forwards the call; the egress proxy holds the session to the
   lockdown's rules from the moment it starts. A lockdown that fails answers the call 503 and leaves the session as it
   was. The fleet ends the app's shares, then tells the session's statusd (`POST /taint`), which points every tool at

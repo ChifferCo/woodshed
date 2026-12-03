@@ -5,7 +5,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment } from './fleet.mjs';
+import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -1976,6 +1976,27 @@ test('a start AWS has no room for waits in the queue, says why, and is tried aga
   await ctx.fleet.tick();
   assert.equal(session.status, 'starting');
   assert.equal(session.retryAt, null);
+});
+
+test('startError puts AWS\'s words on AWS\'s errors alone, and shows a launcher\'s own reason plainly', () => {
+  const ecs = new Error('aws ecs run-task failed: You\'ve reached the limit on the number of vCPUs you can run concurrently');
+  assert.match(startError(ecs, { name: 'aws' }), /^AWS has no room for another session: the account's Fargate vCPU quota/);
+  assert.match(startError(ecs), /^AWS has no room/, 'no provider named: as it always read');
+  const pool = { name: 'pool', words: { noRoom: { detail: 'The pool has no host free right now.' } } };
+  assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), pool), 'getting the session image and its databases onto a host');
+  assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), { name: 'aws' }), 'getting the session image and its databases onto a host');
+  assert.equal(startError(new Error('RESOURCE:MEMORY'), pool), 'RESOURCE:MEMORY', 'not AWS\'s words; the page adds the provider\'s');
+  assert.equal(startError(new Error('docker exploded'), pool), 'docker exploded');
+});
+
+test('a non-AWS provider\'s no-room start waits in the queue with its own reason, never AWS\'s Fargate words', async () => {
+  const ctx = setup();
+  ctx.fail.start = 'Capacity is unavailable: getting the session image onto a host';
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = ctx.fleet.sessions();
+  assert.equal(session.status, 'queued');
+  assert.equal(session.error, 'getting the session image onto a host');
+  assert.ok(session.retryAt);
 });
 
 test('a start waiting for room shows the steps its launcher reports, saved only when they change, and drops them when it starts', async () => {

@@ -215,8 +215,9 @@ requests and issues, and no workflows unless the repo's project file says `githu
   servers"), each reached through the console's relay, which adds what the server takes: a token the console signs, or
   a header it keeps. The session never holds either.
 - **Production, through the console alone:** where an admin adds a production server (or the installation names one,
-  WOODSHED_PROD_MCP_URL), a My Woodshed session of a person and repo it lists has it, turned off until its person turns
-  it on in `/mcp`. Its first call taints the session, for good: "Production access", below.
+  WOODSHED_PROD_MCP_URL), a My Woodshed session of a person and repo it lists has it, on in `/mcp` with its tools
+  listed, and claude asks its person before any of them runs. That first call taints the session, for good:
+  "Production access", below.
 
 ## Production access
 
@@ -237,9 +238,29 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   woodshed-prod-mcp's `auth.oidc` takes the console's address as `issuer`, `woodshed-prod-mcp` as `audience`, and
   `<console>/.well-known/jwks.json` as `jwks_url`; its `profile_claim` can be `sub` or `login`. Only the console reaches
   the server, so on AWS the customer can allow the base box's Elastic IP alone.
-- **The taint.** The first relayed call of any kind to a production server, `initialize` included, taints the session before it is
-  forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and sends the
-  call on. A lockdown that fails refuses the call (503) and leaves the session untainted. Nothing untaints a session:
+- **The taint.** The first relayed call to a production server that can return production data taints the session
+  before it is forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and
+  sends the call on. Which calls those are is an allowlist of the ones that cannot (`NON_TAINTING` in
+  `console/mcpRelay.mjs`): `initialize`, `server/discover` (what Claude Code sends first), `notifications/initialized`, `notifications/cancelled`,
+  `ping` and `tools/list`. They answer with the server's name, capabilities and instructions, and its tools' names,
+  descriptions and schemas, which it writes once for every caller, so claude connects and lists the tools with the
+  session still free. The lists of what a server holds (`resources/list`, `resources/templates/list`, `prompts/list`)
+  could name records, so the relay never forwards them before the taint: it answers them empty itself, and the reopened
+  claude lists them again through the lockdown. Anything else taints: `tools/call`, `resources/read`, `prompts/get`,
+  `completion/complete`, any other method, a response to the server's own request, a batch with one of those in it,
+  a body over 256 KB or that is not JSON-RPC. The relay forwards a non-tainting call as it read it (re-serialized), so
+  a duplicate key cannot be read one way here and another by the server. Before the taint only the server's own endpoint is reached: a path beneath it (a trailing slash too) or a query of the client's is refused (403), since a route there may answer with records whatever the body says. A GET (the stream a server opens to send what
+  it was not asked for) is answered 405 until the taint. A session that started before it could be locked down
+  (`mayUseProduction`) gets none of it: 503, as for a tainting call. This relies on a production server putting no
+  records in its tools' names and descriptions, and sending no messages of its own on the answer to an allowed call
+  (a streamed answer can carry some), as woodshed-prod-mcp does: one that does is not one to add.
+- **The ask.** Before the taint, claude's settings (`/tmp/woodshed-claude-settings.json`: `claudeHooks.json` and,
+  for each production server, a `permissions.ask` rule `mcp__<name>` and a PreToolUse hook, `session/prodAsk.mjs`)
+  make claude ask the person before any tool of a production server runs, and the prompt says that approving locks
+  the session down for good: no internet, no other MCP servers. An explicit ask rule prompts in every permission
+  mode, auto mode included (Claude Code's permission modes page: "Tools matched by an explicit ask rule" are never
+  auto-approved); the hook only supplies the words. Denying taints nothing. At the taint the file is written again
+  without them, so the reopened claude asks no more. A lockdown that fails refuses the call (503) and leaves the session untainted. Nothing untaints a session:
   Resume starts it locked down. Its other MCP servers are gone from claude's config, and the relay refuses them. Its card says **Production**, its pane bar **Production data**.
 - **The lockdown.** Enforced outside the session's container, by its network. A tainted session reaches only the
   console (its session API, the Anthropic proxy, the MCP relay and the egress proxy), its own databases and the shared
@@ -247,7 +268,7 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   read its own project's repo even when that is public (so a resumed session gets its branch), and nothing else: no
   other public repo, no push to a public one, no gist, other organization, new or forked repo, or change of a repo's
   settings. A session on a public repo can push its work nowhere once tainted. No package
-  registry, no other website, no DNS for the internet, no Docker of the machine's, no other MCP server, no web search
+  registry, no other website, no DNS for the internet, no Docker of the machine's (unless the launcher's `lockdownOutsideMachine` says a firewall outside the machine enforces the lockdown: a session already tainted at its start still has none, one that taints while running keeps the socket it had), no other MCP server, no web search
   or fetch (the Anthropic proxy refuses calls that would have Anthropic reach the internet), no Remote Control, no
   editor and no shared app. claude reopens on the console's Anthropic proxy, and is told what changed.
   - Local: the session moves to a docker network of its own with no route out and no address of the machine's

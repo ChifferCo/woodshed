@@ -148,6 +148,18 @@ test('a session holding the machine\'s Docker is never locked down: its root cou
   assert.equal(session.taintedAt, undefined);
 });
 
+test('a session holding a Docker whose lockdown is enforced outside the machine is locked down, and keeps saying so', async (t) => {
+  quietly(t);
+  const { fleet, calls } = setup({ docker: 'host' });
+  const session = await runningPrivate(fleet);
+  session.endpoint = { ...session.endpoint, docker: 'host', lockdownOutside: true };
+  await fleet.taint(session);
+  assert.equal(calls.lockDowns.length, 1);
+  assert.ok(session.taintedAt);
+  assert.equal(session.endpoint.lockdownOutside, true);
+  assert.equal(session.endpoint.docker, 'host');
+});
+
 test('a resumed tainted session starts locked down, on its own home, and is not told again', async (t) => {
   quietly(t);
   const { fleet, store, calls } = setup();

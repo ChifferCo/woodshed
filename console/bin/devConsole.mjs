@@ -463,6 +463,12 @@ Verdict: APPROVE
     startSteps: Object.fromEntries([['container', 122], ['settings', 121], ['home', 121], ['branch', 121], ['databases', 121], ['env', 120], ['claude', 120]]
       .map(([step, secondsAgo]) => [step, new Date(Date.now() - secondsAgo * 1000).toISOString()])),
   }),
+  // @local's own session the provider had no room for, with a non-AWS reason, whose retry came due a moment ago and
+  // has not been tried again: it waits for the provider, not for one of @local's slots, so no line and no `N of M`.
+  session('7e7e7e70', 26702, 'A private session waiting for the provider', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'queued', startedAt: null, stoppedAt: null, stopReason: null, prUrl: null,
+    retryAt: new Date(Date.now() - 1_000).toISOString(), error: 'getting the session image and its databases onto a host',
+  }),
   // Waiting for room, with the steps its launcher says the wait is at (a launcher's `progress`, providers/README.md).
   // Its next try is an hour away, so the docker launcher never takes it, and nothing here changes the steps.
   session('6b6b6b6b', 26701, 'A session waiting for its machine', {
