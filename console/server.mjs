@@ -3445,7 +3445,16 @@ export function createHandler({
     // A half the command line sent only as it was is sent as it is now: the other half's change, confirmed meanwhile, stays.
     const body = { ...taken.body };
     if (taken.keep?.length) {
-      const now = await configView({ userSettings, projectsView }, login);
+      let now;
+      try {
+        now = await configView({ userSettings, projectsView }, login);
+      } catch (err) {
+        // Never left being answered: it is answered, refused, and can be asked again.
+        const why = 'the console could not read your settings to make the change';
+        console.warn('configConfirm: settings not read for a confirm', { login, id, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+        configConfirm.settle(login, id, 'refused', why, 500);
+        return reply(res, 500, { error: why });
+      }
       for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
     }
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
@@ -3458,7 +3467,9 @@ export function createHandler({
     }
     if (held.status >= 200 && held.status < 300) {
       // The config as this change left it: a batch answers several before the command lines read theirs.
-      configConfirm.settle(login, id, 'confirmed', null, null, await configView({ userSettings, projectsView }, login));
+      // Made: answered as such even when the config cannot be read now, which the command line's read then reads itself.
+      const after = await configView({ userSettings, projectsView }, login).catch(() => null);
+      configConfirm.settle(login, id, 'confirmed', null, null, after);
       return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
     }
     let error = null;

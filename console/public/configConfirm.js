@@ -83,8 +83,11 @@
     }, ARM_MS);
 
     async function answer(ids, choice) {
-      // While the answer is on its way, the poll leaves this dialog as it is.
+      // While the answer is on its way, the poll leaves this dialog as it is, and the ticks are as they were at the click:
+      // a box ticked meanwhile would be neither confirmed nor denied.
       if (open?.dialog === dialog) open.busy = true;
+      const chosen = new Set(ids);
+      for (const box of dialog.querySelectorAll('input[type="checkbox"]')) box.disabled = true;
       go.disabled = true;
       deny.disabled = true;
       error.hidden = true;
@@ -99,12 +102,13 @@
         error.hidden = false;
         deny.disabled = false;
         go.disabled = picked.size === 0;
+        for (const box of dialog.querySelectorAll('input[type="checkbox"]')) box.disabled = false;
         if (open?.dialog === dialog) open.busy = false;
         return;
       }
       // Those not picked are denied with the rest: the dialog asked about each.
       if (choice === 'confirm') {
-        for (const c of waiting) if (!picked.has(c.id)) await W.postJson(`${PATH}/${c.id}/deny`, {}).catch(() => {});
+        for (const c of waiting) if (!chosen.has(c.id)) await W.postJson(`${PATH}/${c.id}/deny`, {}).catch(() => {});
       }
       dialog.close();
       // What changed and what did not, both: in a batch some may be made while the route refuses another.

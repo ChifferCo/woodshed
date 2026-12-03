@@ -459,3 +459,17 @@ test('a change being answered is kept: a read while Confirm runs the route does 
   store.settle('mia-dev', change.id, 'confirmed', null, null, { terminal: 'herdr' });
   assert.equal(store.get('mia-dev', change.id)?.state, 'confirmed', 'and its answer kept for the command line');
 });
+
+test('a change whose Confirm cannot read the settings is answered as refused, never left being answered', async (t) => {
+  const c = await consoleFor(t);
+  const asked = await c.call('/api/my/github/identity', { method: 'POST', body: { name: 'Mia D.', email: 'mia@example.com' } });
+  assert.equal(asked.status, 202);
+  // The read Confirm makes of the other half fails, as a secret store that does not answer would.
+  const view = c.userSettings.view;
+  c.userSettings.view = () => { throw new Error('the store did not answer'); };
+  const answered = await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } });
+  c.userSettings.view = view;
+  assert.equal(answered.status, 500);
+  const read = await c.call(`/api/cli/config/pending/${asked.body.pending.id}`);
+  assert.deepEqual([read.body.pending.state, read.body.pending.status], ['refused', 500], 'answered, so the command line is told, and the same set asks again');
+});
