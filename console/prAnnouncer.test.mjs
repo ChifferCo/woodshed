@@ -1278,25 +1278,26 @@ test('auto-merge: a pull request that weakens its tests waits for a person', asy
   assert.deepEqual([calls.merged, calls.enqueued], [[], []]);
 });
 
-test('auto-merge: a check still running is waited for, and the pull request is posted once', async () => {
+test('auto-merge: a check still running holds the post, and once it passes the pull request is posted once and merged', async () => {
   const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
   const { announcer, github, slack, store, session, calls, advance, dropped } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
   await announcer.track(session);
   await announcer.check();
-  assert.deepEqual(calls.merged, [], 'not while lint runs');
-  assert.equal(slack.posts.length, 1);
-  assert.equal(store.state.slackPending.length, 1, 'it keeps waiting');
-  assert.deepEqual(dropped, [], 'its session is not let go');
-  assert.deepEqual([...announcer.waitingSessions()], ['s1'], 'and is kept running until it can merge');
+  assert.deepEqual([calls.merged, slack.posts], [[], []], 'neither posted nor merged while lint runs');
+  assert.deepEqual(dropped, []);
+  assert.deepEqual([...announcer.waitingSessions()], ['s1']);
   github.checkRuns = async () => [...allShards('success'), LOW_RISK, QA_PASS, lint('completed', 'success')];
-  advance(5 * 60 * 1000);
+  advance(MINUTE);
   await announcer.check();
-  assert.equal(calls.merged.length, 1, 'merged once lint passed');
+  assert.equal(slack.posts.length, 1, 'posted once lint passed');
+  assert.equal(calls.merged.length, 1, 'and merged');
+  advance(5 * MINUTE);
+  await announcer.check();
   assert.equal(slack.posts.length, 1, 'not posted again');
   assert.deepEqual(store.state.slackPending, []);
 });
 
-test('auto-merge: a check that fails while it is waited for lets the pull request go unmerged', async () => {
+test('auto-merge: a check that fails holds the post, and the pull request goes unmerged', async () => {
   const lint = (status, conclusion) => ({ name: 'lint', app: { slug: 'github-actions' }, head_sha: 'abc', status, conclusion });
   const { announcer, github, store, session, calls, advance, told } = autoSetup(AUTO(), { runs: [...allShards('success'), LOW_RISK, QA_PASS, lint('in_progress', null)] });
   await announcer.track(session);
@@ -1305,7 +1306,7 @@ test('auto-merge: a check that fails while it is waited for lets the pull reques
   advance(5 * 60 * 1000);
   await announcer.check();
   assert.deepEqual(calls.merged, []);
-  assert.equal(store.state.slackPending.length, 1, 'no longer decided, but still waiting until it can merge');
+  assert.equal(store.state.slackPending.length, 1, 'still waiting, for its post');
   assert.equal(store.state.slackPending[0].autoMergeSince, undefined);
   assert.match(told.at(-1), /1 check failed on abc: lint/, 'its session hears the failed check');
 });
@@ -1409,6 +1410,11 @@ test('auto-merge: a :merge: reaction refused for another reason is not swapped f
 
 const HOUR = 60 * MINUTE;
 const thread = (id, isResolved = false) => ({ id, isResolved, isOutdated: false, commentId: null, author: 'mia-dev' });
+// Threads a person opens once the pull request is in Slack: before the post there are none, or it would be held.
+function threadsAfterPost({ github, slack }, list) {
+  github.threads = list;
+  github.reviewThreads = async () => (slack.posts.length ? github.threads : []);
+}
 
 test('what keeps a pull request from merging: CI, the latest review at the head, review threads, a draft or a conflict', () => {
   const pull = { head: { sha: 'abc1234567' } };
@@ -1431,8 +1437,9 @@ test('what keeps a pull request from merging: CI, the latest review at the head,
 
 test('a posted pull request with an unresolved thread keeps its session, which hears it once, until it can merge', async (t) => {
   const log = t.mock.method(console, 'log', () => {});
-  const { announcer, github, dropped, posted, told, store, advance, session } = setup({ heard: true, gates: { ...GATES, qa: null } });
-  github.threads = [thread('T1')];
+  const ctx = setup({ heard: true, gates: { ...GATES, qa: null } });
+  const { announcer, github, dropped, posted, told, store, advance, session } = ctx;
+  threadsAfterPost(ctx, [thread('T1')]);
   await announcer.track(session);
   await announcer.check();
   advance(6 * MINUTE);
@@ -1478,10 +1485,11 @@ test('a commit pushed after the post waits for CI and a new approval of the head
 
 test('a posted pull request still unable to merge after the merge wait gives up with a note saying what is pending', async (t) => {
   t.mock.method(console, 'log', () => {});
-  const { announcer, github, dropped, store, advance, session } = setup({
+  const ctx = setup({
     heard: false, gates: { ...GATES, qa: null }, mergeWaitMs: 24 * HOUR, pull: { body: 'Started by @mia-dev via Woodshed.' },
   });
-  github.threads = [thread('T1'), thread('T2')];
+  const { announcer, github, dropped, store, advance, session } = ctx;
+  threadsAfterPost(ctx, [thread('T1'), thread('T2')]);
   await announcer.track(session);
   await announcer.check();
   // Green when it was posted; a check started after.
@@ -1500,8 +1508,9 @@ test('a posted pull request still unable to merge after the merge wait gives up 
 
 test('a posted pull request that merges or closes stops waiting', async () => {
   for (const [over, why] of [[{ state: 'closed', merged_at: '2026-10-26T13:00:00Z' }, 'merged'], [{ state: 'closed', merged_at: null }, 'closed']]) {
-    const { announcer, github, dropped, advance, session } = setup({ heard: false, gates: { ...GATES, qa: null } });
-    github.threads = [thread('T1')];
+    const ctx = setup({ heard: false, gates: { ...GATES, qa: null } });
+    const { announcer, github, dropped, advance, session } = ctx;
+    threadsAfterPost(ctx, [thread('T1')]);
     await announcer.track(session);
     await announcer.check();
     assert.deepEqual(dropped, []);
@@ -1511,4 +1520,38 @@ test('a posted pull request that merges or closes stops waiting', async () => {
     await announcer.check();
     assert.deepEqual(dropped, [why]);
   }
+});
+
+test('an approved, green pull request with a thread open or another check failing is not posted until they are seen to', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const { announcer, github, slack, told, dropped, advance, session } = setup({ heard: false, gates: { ...GATES, qa: null } });
+  github.threads = [thread('T1')];
+  github.checkRuns = async () => [...allShards('success'), { name: 'lint', status: 'completed', conclusion: 'failure' }];
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(slack.posts, [], 'held');
+  assert.match(told.at(-1), /^PR #7 passed its review and suites at abc, but is not posted to Slack yet: 1 check failed on abc: lint; 1 review thread unresolved\. It is posted once none is left/);
+  assert.ok(log.mock.calls.some((c) => c.arguments[0] === 'slack: approved and green, the post waits for the rest of CI and the review threads'));
+  const toldBefore = told.length;
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(told.length, toldBefore, 'not told again while nothing changed');
+  github.checkRuns = async () => [...allShards('success'), { name: 'lint', status: 'completed', conclusion: 'success' }];
+  github.threads = [thread('T1', true)];
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1, 'posted once nothing is left');
+  assert.deepEqual(dropped, ['ready to merge'], 'and, approved at its head, it can merge at once');
+});
+
+test('a held post still held when the wait for it runs out gives up, saying what held it', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { announcer, github, slack, dropped, advance, session } = setup({ heard: false, gates: { ...GATES, qa: null } });
+  github.threads = [thread('T1')];
+  await announcer.track(session);
+  await announcer.check();
+  advance(8 * 24 * HOUR);
+  await announcer.check();
+  assert.deepEqual([slack.posts, dropped], [[], ['not approved and green in time']]);
+  assert.match(github.comments.at(-1).body, /Review verdict: APPROVED\. E2e suite: green\. Still pending: 1 review thread unresolved\./);
 });

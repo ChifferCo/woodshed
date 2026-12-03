@@ -374,9 +374,9 @@ export function createPrAnnouncer({
   }
 
   // The session may be gone by now, so the console speaks for it, and tags whoever started it.
-  async function escalate(item, pull, review, suites, gates) {
+  async function escalate(item, pull, review, suites, gates, blockers = []) {
     const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
-    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates });
+    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, blockers });
     // The ticket is read from the PR body's `Closes #N` / `Part of #N` line, so a stuck PR is not lost in the ticket either.
     const ticket = Number(/\b(?:closes|fixes|resolves|part of)\s+#(\d+)/i.exec(pull.body ?? '')?.[1]) || null;
     const targets = ticket && ticket !== item.number ? [item.number, ticket] : [item.number];
@@ -527,14 +527,30 @@ export function createPrAnnouncer({
       await noteMergeWaitEnded(item, pull, blockers);
       return drop(item, 'not ready to merge in time');
     }
+    await tellBlockers(item, pull, blockers, gates, { posted: true });
+  }
+
+  // The session hears what it can act on (a failed check, changes asked for, threads left open, a conflict), once for
+  // each head commit and what is left to act on: a session told already is not told again on every read.
+  async function tellBlockers(item, pull, blockers, gates, { posted }) {
+    const sha = pull.head.sha;
     const actionable = blockers.filter((b) => b.act);
-    // Once for each head commit and what is left to act on: a session told already is not told again on every read.
     const told = `${sha}:${actionable.map((b) => b.text).join('|')}`;
     if (!actionable.length || item.mergeTold === told) return;
     item.mergeTold = told;
     store.save();
-    console.log('slack: posted pull request\'s session told what keeps it from merging', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: actionable.map((b) => b.kind) });
-    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates }), { sha });
+    console.log(posted ? 'slack: posted pull request\'s session told what keeps it from merging' : 'slack: session told what holds its approved pull request\'s post',
+      { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: actionable.map((b) => b.kind) });
+    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
+  }
+
+  // What holds the post of a pull request whose review and suites passed: any other check not green, a draft, a
+  // conflict, or a review thread left unresolved. A person's review is what the post asks for, so it comes after; the
+  // QA check is waited for apart (qaFor), and the merge risk check is the review's tier.
+  async function postBlockers(item, pull, runs, gates) {
+    const threads = await gh(item).reviewThreads(item.number);
+    const ignore = [gates?.mergeRisk?.check, gates?.qa?.check].filter(Boolean);
+    return mergeBlockers({ pull, runs, reviews: [], threads, ignore }).filter((b) => b.kind !== 'review' && b.kind !== 'changes');
   }
 
   // The console speaks for the session it is about to stop, and tags whoever started it.
@@ -693,8 +709,10 @@ export function createPrAnnouncer({
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
-    if (gaveUp && !passed) {
-      await escalate(item, pull, review, suites, gates);
+    // Approved and green by the project file's gates: the rest of CI and the review threads are seen to before the post.
+    const blockers = passed ? await postBlockers(item, pull, runs, gates) : [];
+    if (gaveUp && (!passed || blockers.length)) {
+      await escalate(item, pull, review, suites, gates, blockers);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
       await events.gaveUp?.(item, { number: item.number, url: pull.html_url, review: reviewState, suites: suites.map(({ name, outcome }) => ({ name, outcome })) });
       return drop(item, 'not approved and green in time');
@@ -705,6 +723,15 @@ export function createPrAnnouncer({
         if (gaveUp) return drop(item, 'no Slack channel');
         console.log('slack: ready, but its project has no channel now', { number: item.number, project: projectOf(item) });
         return;
+      }
+      if (blockers.length) {
+        const said = `${pull.head.sha}:${blockers.map((b) => b.text).join('|')}`;
+        if (item.postSaid !== said) {
+          item.postSaid = said;
+          store.save();
+          console.log('slack: approved and green, the post waits for the rest of CI and the review threads', { number: item.number, sessionId: item.sessionId, sha: pull.head.sha.slice(0, 7), pending: blockers.map((b) => b.kind) });
+        }
+        return tellBlockers(item, pull, blockers, gates, { posted: false });
       }
       const holding = gates?.review ? await holdForNotes(item, pull, review, gates) : false;
       const qa = qaFor(item, pull, runs, gates?.qa ?? null);

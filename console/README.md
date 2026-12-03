@@ -2746,7 +2746,12 @@ brief (below) as a reply in that post's thread, once, and only after it has earn
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
 the default branch every 10 minutes): the `review`'s latest verdict is APPROVE, and every
 job of each of the `suites` (each check run whose name starts with its `jobs`) passed on
-its head commit. A suite whose workflow's `on.pull_request` path filters leave out every
+its head commit, and then nothing else holds it: every other check is green (the QA check is waited for apart, below,
+and the merge risk check is the review's tier), it is no draft, it has no conflict, and no review thread is unresolved
+(`slack: approved and green, the post waits for the rest of CI and the review threads` with what is `pending`; the
+session hears what it can act on, once for each head commit and set of blockers, as after the post). A person's review
+is what the post asks for, so it is not waited for before it; still held when the week runs out, the `Needs a human:`
+comment says what held it. A suite whose workflow's `on.pull_request` path filters leave out every
 file the pull request touched never runs, so it is not waited for; the console reads the
 filters from the workflow file on the default branch, and waits for the suite when it
 cannot. With no `pullRequests` (or no project file, or neither a review nor a suite), it

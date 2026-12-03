@@ -1785,7 +1785,9 @@ test('a posted pull request that cannot merge yet keeps its session running, tol
   const { fleet, github, slack, statuses, session, calls, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
   github.reviews = async () => approvedReview();
   github.checkRuns = async () => e2eRuns();
+  // A person opens a thread once it is in Slack: one open before would hold the post.
   github.threads = [{ id: 'T1', isResolved: false, isOutdated: false, commentId: 5, author: 'mia-dev' }];
+  github.reviewThreads = async () => (slack.posts.length ? github.threads : []);
   statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
   await fleet.tick();
   advance(APPROVAL_GRACE_MS);

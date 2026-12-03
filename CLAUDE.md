@@ -828,7 +828,9 @@ URL on top of each env file's Repo settings values
   be read (tried again each minute). At start the console
   logs `console: Slack posts` with `available: false` when it has no channel,
   and `slack: channel changed` with who set it.
-  Then `slack: pull request waiting for its review and suites`, `slack: pull request older than the session, not posted`, and in the
+  Then `slack: pull request waiting for its review and suites`, `slack: pull request older than the session, not posted`,
+  `slack: approved and green, the post waits for the rest of CI and the review threads` with what is `pending` (another
+  check not green, a draft, a conflict, an unresolved thread), and in the
   end `slack: pull request no longer waiting` with why: `closed`,
   `not approved and green in time` (7 days, on the Console settings page), or
   `Slack did not take it` after the refusal above. A post logs `slack: pull request posted, waiting until it can merge`
