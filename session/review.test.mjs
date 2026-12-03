@@ -127,12 +127,39 @@ printf 'LOW\\nDocs.\\n' > "$dir/merge-risk.md"
 echo '{"type":"result"}'
 `;
 
+// A fake agy for a review on its author's own Google login: no Gemini key and no address of the team's, a home of its own with
+// the stand-in login (never a real token) as a personal Google account's, settings without the Gemini provider, and Google
+// reached only through the proxy on 127.0.0.1 with the CA made for the run, which sends the call on to the console.
+const FAKE_AGY_OWN = `#!/bin/bash
+[ -z "\${GEMINI_API_KEY:-}" ] || exit 2
+[ -z "\${GOOGLE_GEMINI_BASE_URL:-}" ] || exit 2
+case "$HOME" in */.antigravity-review-own) ;; *) exit 2 ;; esac
+login=$HOME/.gemini/antigravity-cli/antigravity-oauth-token
+[ "$(jq -r .auth_method "$login")" = consumer ] || exit 2
+[ "$(jq -r .token.access_token "$login")" = woodshed-stand-in ] || exit 2
+[ "$(jq -r .token.expiry "$login")" \> 2090 ] || exit 2
+[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = true ] || exit 2
+[ "$1" = --settings ] || exit 3
+[ "$(jq -r '.modelProvider // "none"' "$2")" = none ] || exit 2
+[[ "$HTTPS_PROXY" == http://127.0.0.1:* ]] || exit 2
+grep -q 'BEGIN CERTIFICATE' "$SSL_CERT_FILE" || exit 2
+curl -sS --fail -o /dev/null --proxy "$HTTPS_PROXY" --cacert "$SSL_CERT_FILE" -H 'authorization: Bearer woodshed-stand-in' \
+  https://www.googleapis.com/oauth2/v2/userinfo || exit 6
+prompt=$(printf '%s\\n' "$@" | grep -A99999 '^You are Antigravity CLI' | head -200)
+dir=$(printf '%s' "$prompt" | grep -o '[^ \`]*/context\\.md' | head -1 | sed 's#/context\\.md$##')
+[ -s "$dir/context.md" ] || exit 4
+echo COMMENT > "$dir/verdict.txt"
+echo 'A note from agy on a login.' > "$dir/summary.md"
+printf 'LOW\\nDocs.\\n' > "$dir/merge-risk.md"
+echo '{"type":"result"}'
+`;
+
 function listen(handler) {
   const server = http.createServer(handler);
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/widgets.git', agents = null, claude = FAKE_CLAUDE, codex = FAKE_CODEX, grok = FAKE_GROK, opencode = FAKE_OPENCODE, agy = FAKE_AGY, provider = null, via = null, account = null, codexMinutes = null, relay = null, models = null } = {}) {
+async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/widgets.git', agents = null, claude = FAKE_CLAUDE, codex = FAKE_CODEX, grok = FAKE_GROK, opencode = FAKE_OPENCODE, agy = FAKE_AGY, provider = null, via = null, account = null, codexMinutes = null, relay = null, models = null, agyAuth = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-sh-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sessionDir = path.join(dir, 'session');
@@ -192,6 +219,8 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   env.REVIEW_GROK_HOME = path.join(dir, 'grok-review-home');
   env.REVIEW_OPENCODE_HOME = path.join(dir, 'opencode-review-home');
   env.WOODSHED_REAL_AGY = path.join(dir, 'real-agy');
+  env.REVIEW_AGY_RELAY = path.join(HERE, 'agyRelay.mjs');
+  if (agyAuth) env.REVIEW_ANTIGRAVITY_AUTH = agyAuth;
   env.HOME = path.join(dir, 'home');
   fs.mkdirSync(env.HOME);
   if (provider) env.REVIEW_OPENCODE_PROVIDER = provider;
@@ -363,6 +392,17 @@ test('with Antigravity CLI beside Claude Code, agy reaches the console\'s /gemin
   const { body } = reports.find((r) => r.path === '/review-report');
   assert.deepEqual(body.agents, ['claude', 'antigravity']);
   assert.match(body.summary, /### Antigravity CLI: COMMENT/);
+});
+
+test('on its author\'s own login, agy holds a stand-in and reaches Google through the relay, which sends its calls to the console on the session\'s token', async (t) => {
+  const { reports, output } = await runReview(t, { agents: 'claude antigravity', agyAuth: 'own', agy: FAKE_AGY_OWN });
+  assert.match(output, /Antigravity CLI reviews on its author's own Google login, which the console adds to its calls/);
+  assert.match(output, /Antigravity CLI ended \(exit=0\)/);
+  const call = reports.find((r) => r.path === '/antigravity/www.googleapis.com/oauth2/v2/userinfo');
+  assert.ok(call, 'the call reached the console through the relay');
+  assert.equal(call.auth, 'Bearer tok', 'the stand-in is replaced by the session\'s own token');
+  assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'not the team key');
+  assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude', 'antigravity']);
 });
 
 test('a pull request that ships an .agents folder is not reviewed by agy, which would run its hooks, and the note says why', async (t) => {

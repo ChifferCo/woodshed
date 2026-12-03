@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { antigravityRoute, createAntigravityLoginProxy, readLogin, CLIENT_SECRET_NAME } from './antigravityLoginProxy.mjs';
+import { antigravityRoute, createAntigravityLoginProxy, readLogin, CLIENT_SECRET_NAME, PROFILE } from './antigravityLoginProxy.mjs';
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const FAR = '2100-01-01T00:00:00Z';
@@ -74,6 +74,14 @@ test('a review\'s call goes to Google with the author\'s access token, never the
   assert.equal(seen[0].headers['x-goog-user-project'], undefined);
   assert.equal(seen[0].headers.cookie, undefined);
   assert.equal(seen[0].body, '{"a":1}');
+});
+
+test('agy\'s read of the profile is answered with a made-up one and never reaches Google', async (t) => {
+  const { call, seen } = await setup(t);
+  const res = await call('/antigravity/www.googleapis.com/oauth2/v2/userinfo', { method: 'GET' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.text), PROFILE);
+  assert.equal(seen.length, 0);
 });
 
 test('a login that ends soon is renewed with the console\'s OAuth client, once for calls at the same time', async (t) => {

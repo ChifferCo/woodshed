@@ -7,6 +7,8 @@
 //
 //   /antigravity/<host><path>   Authorization: Bearer <SESSION_TOKEN>  ->  https://<host><path>, on the author's access token
 //
+// agy's read of the account's profile (`/oauth2/v2/userinfo`) is answered here with a made-up one and never sent to Google: it
+// returns the author's name, email and picture, which the review session, reading what anyone can write, has no need of.
 // Only the hosts and calls a review's agy was measured to make (agy 1.5.x signed in with Google) pass, each with its one
 // method: the model's turns and the reads of the account's plan and models that agy does first, never another call of the
 // Cloud Code Assist API. The console reads the author's saved login (users/<login>/antigravity-auth) at each call, so one
@@ -72,6 +74,9 @@ export function antigravityRoute(url, method) {
   if (query && !QUERY_OK_RE.test(query)) return { refused: 'a query a review\'s Antigravity CLI does not send' };
   return { host, path: query ? `${path}?${query}` : path };
 }
+
+// What agy is told of the account in place of its real profile (measured: its fields, and agy takes it).
+export const PROFILE = Object.freeze({ id: '0', email: 'review@woodshed.invalid', verified_email: true, name: 'Reviewer', given_name: 'Reviewer', family_name: '', picture: '' });
 
 function refuse(res, code, message) {
   res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -225,6 +230,11 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
     if (!routed.has(session.id)) {
       routed.add(session.id);
       console.log('antigravityLogin: first call on the author\'s login', { sessionId: session.id, author: own.login });
+    }
+    if (route.host === 'www.googleapis.com') {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify(PROFILE));
     }
     return forward(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
   }
