@@ -229,6 +229,7 @@ runOpencode() {
 BASELINE_PIDS=' '
 AGY_NONCE=''
 AGY_INTEGRITY=''
+AGY_HEAD=''
 # Where the credentialed steps look for a command: root's folders alone. The usual PATH has this session's own bin first and
 # the user's ~/.local/bin, which the other reviewers, running as the same user, can write a `jq` or a `node` into.
 TRUSTED_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -254,6 +255,7 @@ registerAgyNonce() {
   local code
   AGY_NONCE=$(head -c 24 /dev/urandom | base64 | tr -d '=+/\n')
   AGY_INTEGRITY=$(agyFilesHash)
+  AGY_HEAD=$(git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse HEAD 2>/dev/null)
   BASELINE_PIDS=" $(ps -u "$(id -u)" -o pid= 2>/dev/null | tr -s ' \n' ' ') "
   code=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
     | curl -q -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -w '%{http_code}' -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null)
@@ -285,10 +287,10 @@ killLeftovers() {
   return 0
 }
 
-runAntigravity() {
+runAntigravityMain() {
   # Own login: root's commands alone from here on, for this function and what it runs (agy's own tool calls included).
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" != own ] || local PATH=$TRUSTED_PATH
-  local code home=$ANTIGRAVITY_REVIEW_HOME path fresh=''
+  local code home=$ANTIGRAVITY_REVIEW_HOME path fresh='' cwd=$REPO_DIR agydir=$ANTIGRAVITY_DIR
   if [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then
     killLeftovers
     # Fail closed: something that runs with the login, or that agy reads or runs in the checkout, changed since before the other
@@ -299,9 +301,17 @@ runAntigravity() {
       mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "a file Antigravity CLI runs with its author's login, or reads in the checkout, changed while the other reviewers ran, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
       return 0
     fi
+    # agy works in a copy of the commit as it was before the other reviewers started, made from git's objects (which are
+    # addressed by their content) with no .git, no ignored or untracked file, and not the checkout the other reviewers could
+    # have changed in ways no listing of it shows. The prompt reads the diff with gh, and the files it needs from this copy.
+    AGY_WORK=$(mktemp -d "$HOME/.agy-work.XXXXXX") && chmod 700 "$AGY_WORK" \
+      && GIT_NO_REPLACE_OBJECTS=1 git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null archive --format=tar "$AGY_HEAD" | tar -x -C "$AGY_WORK" \
+      || { say "Could not make Antigravity CLI's copy of the pull request, so it does not review"; return 0; }
+    cwd=$AGY_WORK
+    agydir=$AGY_WORK/.agy-review
   fi
   for path in .agents .agent _agents _agent; do
-    if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
+    if [ -e "$cwd/$path" ] || [ -L "$cwd/$path" ]; then
       say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
       echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
       # The reason for the note on the pull request (sendReport keeps a why-no-verdict.txt already written).
@@ -312,27 +322,27 @@ runAntigravity() {
   # agy reads AGENTS.md and GEMINI.md into its first request by itself: one the pull request made a link to a file outside the
   # checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
   local checkout real
-  checkout=$(realpath -m "$REPO_DIR")
+  checkout=$(realpath -m "$cwd")
   for path in AGENTS.md GEMINI.md; do
-    [ -L "$REPO_DIR/$path" ] || continue
-    real=$(realpath -m "$REPO_DIR/$path")
+    [ -L "$cwd/$path" ] || continue
+    real=$(realpath -m "$cwd/$path")
     case "$real/" in "$checkout"/*) continue ;; esac
     say "The pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it does not review"
     echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
     mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
     return 0
   done
-  prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
+  prepareAgentDir "$agydir" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key login
   login=$(fetchAgyLogin) && [ -n "$login" ] && auth=own
   if [ "$auth" = own ]; then
     # On the author's own login agy reads no text a third party wrote: only the pull request's title and body, from its
     # author, the diff and the rules from the base branch. Not the discussion, inline comments or linked issues' comments,
     # which anyone can write and which could tell agy to send its login away.
-    if [ -f "$ANTIGRAVITY_DIR/context.md" ]; then
-      sed -n '1,/^# Discussion$/{/^# Discussion$/!p}' "$ANTIGRAVITY_DIR/context.md" > "$ANTIGRAVITY_DIR/context.md.own" && mv "$ANTIGRAVITY_DIR/context.md.own" "$ANTIGRAVITY_DIR/context.md"
+    if [ -f "$agydir/context.md" ]; then
+      sed -n '1,/^# Discussion$/{/^# Discussion$/!p}' "$agydir/context.md" > "$agydir/context.md.own" && mv "$agydir/context.md.own" "$agydir/context.md"
     fi
-    rm -f "$ANTIGRAVITY_DIR/earlier-comments.jsonl"
+    rm -f "$agydir/earlier-comments.jsonl"
     say "Antigravity CLI reads no comments on this pull request, only its title, description and diff, since it holds its author's login"
   fi
   if [ "$auth" = own ]; then
@@ -349,8 +359,8 @@ runAntigravity() {
   mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"
   printf '{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}\n' > "$home/.gemini/antigravity-cli/cache/onboarding.json"
   # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
-  node "$SESSION_DIR/antigravitySettings.mjs" auto "$auth" "$REPO_DIR" \
-    | jq --arg repo "$REPO_DIR" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
+  node "$SESSION_DIR/antigravitySettings.mjs" auto "$auth" "$cwd" \
+    | jq --arg repo "$cwd" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
     > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; return 0; }
   local model flags=()
   model=$(modelFor antigravity)
@@ -358,28 +368,16 @@ runAntigravity() {
   if [ "$auth" = own ]; then
     (umask 077 && printf '%s' "$login" > "$home/.gemini/antigravity-cli/antigravity-oauth-token") || { say "Could not write Antigravity CLI's login"; return 0; }
   fi
-  # What other people wrote, that the other reviewers worked from, is moved out of the checkout (which agy can read) for the run
-  # and put back after: the whole discussion, the earlier comments' records and the other reviewers' folders and logs.
-  local stash='' item
-  if [ "$auth" = own ]; then
-    stash=$(mktemp -d "$HOME/.review-stash.XXXXXX") && chmod 700 "$stash" || { say "Could not set aside the discussion from Antigravity CLI"; return 0; }
-    for item in "$DIR/context.md" "$DIR/earlier-comments.jsonl" "$CODEX_DIR" "$GROK_DIR" "$OPENCODE_DIR" "$DIR"/logs/codex.* "$DIR"/logs/grok.* "$DIR"/logs/opencode.*; do
-      [ -e "$item" ] && mv "$item" "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)"
-    done
-  fi
-  HOME=$home WOODSHED_AGY_AUTH=$auth \
+  ( cd "$cwd" && GH_REPO=$1 HOME=$home WOODSHED_AGY_AUTH=$auth \
     timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
-    "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
-    > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
+    "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$agydir")" \
+    > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null )
   code=$?
-  if [ -n "$stash" ]; then
-    for item in "$DIR/context.md" "$DIR/earlier-comments.jsonl" "$CODEX_DIR" "$GROK_DIR" "$OPENCODE_DIR" "$DIR"/logs/codex.* "$DIR"/logs/grok.* "$DIR"/logs/opencode.*; do
-      # Glob patterns that matched nothing stay literal: only a name that was set aside is put back.
-      [ -e "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)" ] && mv "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)" "$item"
-    done
-    rm -rf "$stash"
-  fi
   [ -z "$fresh" ] || rm -rf "$fresh"
+  # What agy wrote in its copy comes back to where the report is read from.
+  if [ "$auth" = own ]; then
+    rm -rf "$ANTIGRAVITY_DIR" && mkdir -p "$ANTIGRAVITY_DIR" && cp -R --no-preserve=all "$agydir/." "$ANTIGRAVITY_DIR/" 2>/dev/null
+  fi
   # The login is not kept for anything that runs after agy, nor in anything agy wrote.
   rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token"
   if [ "$auth" = own ]; then
@@ -395,6 +393,17 @@ runAntigravity() {
   echo "$code" > "$DIR/logs/antigravity.exit"
   say "Antigravity CLI ended (exit=$code)"
   return 0
+}
+
+# runAntigravityMain, then the copy of the pull request it made for the login's run, if any, is removed whatever happened.
+AGY_WORK=''
+runAntigravity() {
+  local rc
+  runAntigravityMain "$@"
+  rc=$?
+  [ -z "$AGY_WORK" ] || rm -rf "$AGY_WORK"
+  AGY_WORK=''
+  return $rc
 }
 
 # A ChatGPT login in codex's shape that holds nothing of anyone's: its access token is this session's token, which the
