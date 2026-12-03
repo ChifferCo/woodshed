@@ -135,7 +135,8 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
   async function clientSecret() {
     if (secret && now() - secret.at < SECRET_TTL_MS) return secret.value;
     const value = (await secrets?.read(CLIENT_SECRET_NAME))?.trim() || null;
-    secret = { value, at: now() };
+    // Only a secret that is set is kept: one saved just now is used at the next call, not five minutes later.
+    secret = value ? { value, at: now() } : null;
     return value;
   }
 
