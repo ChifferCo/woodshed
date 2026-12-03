@@ -867,7 +867,12 @@ async function reviewLogReply(req, res, session, fleet, userSettings) {
     clean: async (text) => {
       const login = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
       if (!login) return text;
-      return redactLogin(text, await userSettings?.agentAuth?.(login, 'antigravity').catch(() => null));
+      const loginText = await userSettings?.agentAuth?.(login, 'antigravity').catch(() => null);
+      const redacted = redactLogin(text, loginText);
+      // A token written with JSON escapes (\u0031//…) passes the match above. Looked at decoded, a log that carries one is not
+      // kept at all: its escapes cannot be mapped back onto the text.
+      const decoded = text.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\\//g, '/');
+      return redactLogin(decoded, loginText) !== decoded ? '[this run log carried its author\'s login in an encoded form and was not kept]' : redacted;
     },
   });
 }

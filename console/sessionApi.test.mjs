@@ -1853,3 +1853,41 @@ test('a review\'s kept log holds no token of its author\'s login', async () => {
   assert.equal(out, 'a [removed: a login] b [removed: a login] c');
   assert.equal(redactLogin('nothing here', null), 'nothing here');
 });
+
+// Through the real routes: a review holding its author's login, a fleet that records what it is given.
+async function reviewRoutes(t) {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const login = JSON.stringify({ token: { access_token: 'ya29.made-up-access-token-0123456789', refresh_token: '1//made-up-refresh-token-0123456789' } });
+  const session = { id: 'f9f9f9f9', status: 'running', token: 'review-routes', kind: 'pr', number: 11, review: { base: 'main', ownSignIns: { antigravity: { login: 'joel' } } }, startedBy: 'joel' };
+  const finished = [];
+  const logs = [];
+  const fleet = { sessions: () => [session], reviewFinished: async (s, r) => { finished.push(r); }, reviewLog: (s, text) => { logs.push(text); } };
+  const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, agentAuth: async () => login };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { port: server.address().port, finished, logs };
+}
+
+test('/review-report refuses a report that carries the login, in any encoding, and publishes nothing', async (t) => {
+  const { port, finished } = await reviewRoutes(t);
+  const report = (summary) => JSON.stringify({ conclusion: 'APPROVE', agents: ['antigravity'], summary, mergeRisk: 'LOW' });
+  for (const summary of ['plain 1//made-up-refresh-token-0123456789 here', 'escaped 1//\u006dade-up-refresh-token-0123456789 here', 'shape ya29.aRefreshedTokenAgyWroteSomewhere12345 here']) {
+    const r = await request(port, { path: '/review-report', authorization: 'Bearer review-routes', body: report(summary) });
+    assert.equal(r.status, 422, summary);
+  }
+  assert.deepEqual(finished, [], 'the publisher was never called');
+});
+
+test('/review-log keeps no token of the login, plain or encoded', async (t) => {
+  const { port, logs } = await reviewRoutes(t);
+  const send = (text) => request(port, { path: '/review-log', authorization: 'Bearer review-routes', body: text, headers: { 'content-type': 'text/plain' } });
+  await send('ok line\nplain 1//made-up-refresh-token-0123456789 end');
+  await send('{"msg":"1//\\u006dade-up-refresh-token-0123456789"}');
+  await send('a clean log');
+  assert.equal(logs.length, 3);
+  for (const kept of logs) assert.doesNotMatch(kept, /made-up-refresh-token|\\u006dade-up/, 'nothing recoverable is kept');
+  assert.equal(logs[2], 'a clean log');
+});

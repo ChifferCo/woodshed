@@ -237,7 +237,16 @@ TRUSTED_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 agyFilesHash() {
   local PATH=$TRUSTED_PATH
   # Whole trees, not three files: antigravitySettings.mjs imports from shared/, and the session's folder holds the wrapper.
-  find "$SESSION_DIR" "${SESSION_DIR%/*}/shared" -type f -not -path '*/node_modules/*' -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null | sha256sum
+  {
+    find "$SESSION_DIR" "${SESSION_DIR%/*}/shared" -type f -not -path '*/node_modules/*' -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null
+    # The checkout agy runs in: git's own config and hooks, which would run as agy runs `git status`, and what git says of it, asked
+    # with those settings overridden. The inputs its folder is built from, which another reviewer could edit.
+    sha256sum "$REPO_DIR/.git/config" "$REPO_DIR/.git/HEAD" 2>/dev/null
+    find "$REPO_DIR/.git/hooks" "$REPO_DIR/.git/info" "$DIR/base-rules" -type f -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null
+    sha256sum "$DIR/instructions.md" "$DIR/risk-areas.md" "$DIR/context.md" "$DIR/earlier-comments.jsonl" 2>/dev/null
+    git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat -c diff.external= rev-parse HEAD 2>/dev/null
+    git -C "$REPO_DIR" -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain -uall -- . ':!.review' 2>/dev/null
+  } | sha256sum
 }
 registerAgyNonce() {
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] || return 0
@@ -280,6 +289,17 @@ runAntigravity() {
   # Own login: root's commands alone from here on, for this function and what it runs (agy's own tool calls included).
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" != own ] || local PATH=$TRUSTED_PATH
   local code home=$ANTIGRAVITY_REVIEW_HOME path fresh=''
+  if [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then
+    killLeftovers
+    # Fail closed: something that runs with the login, or that agy reads or runs in the checkout, changed since before the other
+    # reviewers started. Before the checks below, which read the checkout.
+    if [ -z "$AGY_INTEGRITY" ] || [ "$(agyFilesHash)" != "$AGY_INTEGRITY" ]; then
+      say "A file Antigravity CLI runs, or reads in the checkout, changed while the other reviewers ran, so it does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "a file Antigravity CLI runs with its author's login, or reads in the checkout, changed while the other reviewers ran, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+  fi
   for path in .agents .agent _agents _agent; do
     if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
       say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
@@ -304,16 +324,6 @@ runAntigravity() {
   done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key login
-  if [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then
-    killLeftovers
-    # Fail closed: a file that runs with the login changed since before the other reviewers started.
-    if [ -z "$AGY_INTEGRITY" ] || [ "$(agyFilesHash)" != "$AGY_INTEGRITY" ]; then
-      say "A file Antigravity CLI runs with its author's login changed while the other reviewers ran, so it does not review"
-      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
-      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "a file Antigravity CLI runs with its author's login changed while the other reviewers ran, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
-      return 0
-    fi
-  fi
   login=$(fetchAgyLogin) && [ -n "$login" ] && auth=own
   if [ "$auth" = own ]; then
     # On the author's own login agy reads no text a third party wrote: only the pull request's title and body, from its
