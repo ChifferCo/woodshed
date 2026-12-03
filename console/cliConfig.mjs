@@ -67,6 +67,9 @@ const shown = (v) => {
   return keyLike(text) ? '(hidden: it looks like a key or token)' : text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200);
 };
 
+// The review models configView says (`claude=sonnet codex=gpt-5.5`, or `default`), as reviewer to model.
+const modelsOf = (text) => Object.fromEntries(String(text ?? '').split(/\s+/).map((w) => w.split('=')).filter(([id, m]) => id && m));
+
 // Every text a body holds, however deep: what is checked for a credential's shape before anything is kept.
 const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(textsOf) : []);
 
@@ -134,7 +137,21 @@ export function describeConfigWrite(pathname, body, before, { wideDefaultAccepte
   // person cannot open now), and saving the installation's clears it.
   const accepts = pathname === '/api/my/reviews' && body.choice === null && !wideDefaultAccepted;
   const unknown = (key) => SWITCHES.has(key) || key === 'default-repo' || (accepts && key === 'reviews');
-  return rows.map(([key, what, after]) => ({ key, what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
+  // `same` is told by the values themselves, never by what is shown: a mark the dialog leaves out is still a change.
+  const read = rows.map(([key, what, after]) => ({ key, what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
+  // Review models, a row for each reviewer saved or picked: several long model names would be cut in one row, and every
+  // model confirmed is shown. Whether it is a change at all is the whole value's, above.
+  const models = read.findIndex((r) => r.key === 'review-models');
+  if (models === -1) return read;
+  const was = modelsOf(before['review-models']);
+  // As sent, which is what Confirm sends (checked before it was kept): an empty pick is the reviewer's default.
+  const picks = Object.fromEntries(Object.entries(body.models ?? {}).filter(([, m]) => typeof m === 'string' && m));
+  const ids = agents.REVIEW_AGENT_IDS.filter((id) => Object.hasOwn(was, id) || Object.hasOwn(picks, id));
+  const each = (ids.length ? ids : [null]).map((id) => ({
+    key: 'review-models', what: id ? `Review model: ${agents.agent(id).product}` : 'Review models',
+    now: shown(id ? was[id] ?? 'default' : 'default'), after: shown(id ? picks[id] ?? 'default' : 'default'), same: read[models].same,
+  }));
+  return [...read.slice(0, models), ...each, ...read.slice(models + 1)];
 }
 
 /**

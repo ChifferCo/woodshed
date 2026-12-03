@@ -367,7 +367,12 @@ test('describeConfigWrite reads a write as the dialog shows it, and tells a chan
   assert.equal(describeConfigWrite('/api/my/claude-token/shared', { on: false }, { 'claude-token-shared': 'off' })[0].same, false, 'a switch reads off with no token saved, while what is stored may be on: never nothing');
   assert.equal(describeConfigWrite('/api/my/reviews', { choice: null }, before, { wideDefaultAccepted: true })[0].same, true, 'default again, once the wider default is accepted, is nothing: setup sends it every run');
   assert.equal(describeConfigWrite('/api/my/projects/default', { project: 'app' }, { 'default-repo': 'app' })[0].same, false, 'a personal repo may be stored behind the one in effect: never nothing');
-  assert.deepEqual(describeConfigWrite('/api/my/reviews', { models: { claude: 'sonnet' } }, before).map((r) => r.after), ['claude=sonnet']);
+  assert.deepEqual(describeConfigWrite('/api/my/reviews', { models: { claude: 'sonnet' } }, before).map((r) => [r.what, r.now, r.after]), [['Review model: Claude Code', 'default', 'sonnet']]);
+  // Several long names: a row each, every model shown whole.
+  const long = { claude: 'sonnet', codex: `gpt-${'5'.repeat(120)}`, opencode: `anthropic/claude-${'haiku'.repeat(24)}` };
+  const each = describeConfigWrite('/api/my/reviews', { models: long }, { ...before, 'review-models': 'claude=opus grok=grok-4' });
+  assert.deepEqual(each.map((r) => [r.what, r.now]), [['Review model: Claude Code', 'opus'], ['Review model: Codex', 'default'], ['Review model: Grok Build', 'grok-4'], ['Review model: OpenCode', 'default']]);
+  assert.deepEqual(each.map((r) => r.after), ['sonnet', long.codex, 'default', long.opencode], 'each whole: none cut');
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: 3 }, before), null);
   assert.equal(describeConfigWrite('/api/my/reviews', {}, before), null, 'nothing it reads as a change');
   assert.equal(describeConfigWrite('/api/my/elsewhere', { terminal: 'herdr' }, before), null);
