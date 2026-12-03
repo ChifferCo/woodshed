@@ -1781,6 +1781,21 @@ test('a stopped shared session is kept; posting its pull request to Slack stops 
   assert.deepEqual(store.state.slackPending, []);
 });
 
+test('a waiting pull request saved before items kept their repo is tracked again, bound to its project\'s repo', async () => {
+  const { fleet, statuses, session, store, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  statuses[session.id] = { state: 'working', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  assert.equal(store.state.slackPending[0].repo, 'o/r', 'bound when tracked');
+  // As a console before this kept it.
+  delete store.state.slackPending[0].repo;
+  advance(60_000);
+  await fleet.tick();
+  assert.equal(session.announcedPrUrl, null, 'let go, to be tracked again');
+  await fleet.tick();
+  assert.deepEqual(store.state.slackPending.map((p) => [p.number, p.repo]), [[7, 'o/r']]);
+  assert.equal(session.status, 'running');
+});
+
 test('a posted pull request that cannot merge yet keeps its session running, told what to fix, until it can', async () => {
   const { fleet, github, slack, statuses, session, calls, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
   github.reviews = async () => approvedReview();

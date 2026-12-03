@@ -126,13 +126,13 @@ export function gaveUpComment({ starter, pull, review, suites, gates, blockers =
  */
 export function mergeBlockedNotesFor({ number, sha, repo, blockers, gates, posted = true }) {
   const [owner, name] = String(repo ?? '').split('/');
-  const threadsQuery = `query { repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${number}) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 10) { nodes { path line body author { login } } } } } } } }`;
+  const threadsQuery = `query { repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${number}) { reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { id isResolved comments(first: 10) { nodes { path line body author { login } } } } } } } }`;
   const kinds = new Set(blockers.map((b) => b.kind));
   const todo = [
     kinds.has('failing') ? `find out why each failed check failed (\`gh pr checks ${number}\`), and fix it if the change caused it` : null,
     kinds.has('conflict') ? 'merge the base branch in and resolve the conflicts' : null,
     kinds.has('changes') ? `read the reviews asking for changes (\`gh pr view ${number} --comments\`) and fix the blocking findings` : null,
-    kinds.has('threads') ? `read each unresolved review thread (\`gh api graphql -f query='${threadsQuery}'\`): fix what is real, reply in the thread with what you did or why you decline it, and resolve the ones that are settled with \`gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }' -f id=<thread id>\`` : null,
+    kinds.has('threads') ? `read each unresolved review thread (\`gh api graphql -f query='${threadsQuery}'\`; while \`hasNextPage\` is true, read on with \`after: "<endCursor>"\` next to \`first: 100\`): fix what is real, reply in the thread with what you did or why you decline it, and resolve the ones that are settled with \`gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }' -f id=<thread id>\`` : null,
   ].filter(Boolean);
   const tags = gates ? rerunTags(gates) : '';
   const where = posted

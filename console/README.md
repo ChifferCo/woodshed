@@ -2793,7 +2793,10 @@ or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers
 - **Which repo.** Each waiting item keeps the repo it was tracked (or posted) on, `repo`: one whose project points at
   another repo since (a default project replaced) is let go before anything of the other repo's pull request of that
   number is told, commented on or posted (`slack: pull request no longer waiting` with `its project is on another repo
-  now`). Reviews and review threads are read across every page.
+  now`). An item saved by a console from before items kept their repo is let go unread (`tracked before items kept
+  their repo`), since its number may be another repo's pull request by now; one not posted yet is tracked again on its
+  session's next status read, bound to its project's repo (`fleet: pull request tracked again, bound to its project's
+  repo`). Reviews and review threads are read across every page.
 - **On the rail.** A session stopped by the end of this wait is Finished; one paused while its pull request still waits
   shows as paused, and a new thing to act on resumes it.
 - **Auto-merge.** A pull request whose auto-merge waits on checks still running is decided again as before; once that

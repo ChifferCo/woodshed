@@ -28,6 +28,9 @@ import { approvalNotesFor, feedbackFor, gaveUpComment, mergeBlockedNotesFor, mer
 import { checksPass, mergeBlockers, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
+/** Why an item saved before items kept their repo is let go: which repo its number is on cannot be told any more. */
+export const UNBOUND_PULL = 'tracked before items kept their repo';
+
 const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
 // A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
@@ -214,7 +217,8 @@ export function createPrAnnouncer({
       pending().push({
         number, sessionId: session.id, since: new Date(now()).toISOString(), ...(other ? { project: other } : {}),
         // Each item keeps its repo: a default project replaced since is another repo, whose pull request it is not.
-        ...(project?.repo ? { repo: project.repo } : {}), ...(watch ? { watch: true } : {}),
+        // From its project, else from the pull request read just now on its project's repo.
+        ...((project?.repo ?? pull.base?.repo?.full_name) ? { repo: project?.repo ?? pull.base.repo.full_name } : {}), ...(watch ? { watch: true } : {}),
       });
       store.save();
       console.log(watch ? 'slack: pull request watched for its session, until its review and suites pass' : 'slack: pull request waiting for its review and suites', { id: session.id, number });
@@ -546,11 +550,12 @@ export function createPrAnnouncer({
     // By each blocker's key: threads by their ids, so one resolved and another opened on the same head is told again.
     const told = `${sha}:${actionable.map((b) => b.key ?? b.text).join('|')}`;
     if (!actionable.length || item.mergeTold === told) return;
+    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
+    // Kept once it was handed over: a delivery that threw is tried again at the next check.
     item.mergeTold = told;
     store.save();
     console.log(posted ? 'slack: posted pull request\'s session told what keeps it from merging' : 'slack: session told what holds its approved pull request\'s post',
       { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: actionable.map((b) => b.kind) });
-    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
   }
 
   // What holds the post of a pull request whose review and suites passed: any other check not green, a draft, a
@@ -562,11 +567,11 @@ export function createPrAnnouncer({
     return mergeBlockers({ pull, runs, reviews: [], threads, ignore }).filter((b) => b.kind !== 'review' && b.kind !== 'changes');
   }
 
-  // Whether the pull request read is on the repo the item was tracked or posted on. An item from before items kept
-  // their repo is taken as its project's, as is an answer that names no base repo (GitHub's always does).
+  // Whether the pull request read is on the repo the item was tracked or posted on (an item with none never gets this
+  // far, checkOne). An answer that names no base repo is taken as its own: GitHub's always names one.
   function sameRepo(item, pull) {
     const repo = pull.base?.repo?.full_name;
-    if (!item.repo || !repo) return true;
+    if (!item.repo || !repo) return Boolean(item.repo);
     return String(repo).toLowerCase() === String(item.repo).toLowerCase();
   }
 
@@ -711,6 +716,9 @@ export function createPrAnnouncer({
   }
 
   async function checkOne(item) {
+    // Saved by a console from before items kept their repo: its number may be another repo's pull request now (a default
+    // project replaced), so nothing of it is read or acted on. The fleet tracks an unposted one again, bound this time.
+    if (!watched(item) && !item.repo) return drop(item, UNBOUND_PULL);
     if (watched(item)) {
       pinned.set(item, gh(item));
       try {

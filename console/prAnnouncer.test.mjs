@@ -60,7 +60,7 @@ function setup({
     pull: async (number) => ({
       reads: ++github.reads,
       number, title: 'Add GTM', html_url: `https://github.com/acme/app/pull/${number}`, state: 'open', draft: false, head: { sha: 'abc' },
-      created_at: '2026-10-26T12:00:00Z', user: { login: 'joel' }, ...pull,
+      created_at: '2026-10-26T12:00:00Z', user: { login: 'joel' }, base: { repo: { full_name: 'acme/app' } }, ...pull,
     }),
   };
   const slack = {
@@ -1593,4 +1593,16 @@ test('a thread resolved and another opened on the same head is told again', asyn
   await announcer.check();
   assert.equal(told.length, before + 1);
   assert.match(told.at(-1), /1 review thread unresolved/);
+});
+
+test('an item saved before items kept their repo is let go unread, even one whose auto-merge was waiting', async () => {
+  for (const saved of [{ autoMergeSince: '2026-10-26T11:00:00.000Z' }, { mergeSince: '2026-10-26T11:00:00.000Z' }, {}]) {
+    const { announcer, github, store, told, dropped } = setup({ heard: false, gates: { ...GATES, qa: null } });
+    // The default project now points at a private repo with its own #7, whose check failed.
+    github.pull = async (n) => { throw new Error(`read #${n}`); };
+    github.checkRuns = async () => [{ name: 'secret-deploy', status: 'completed', conclusion: 'failure' }];
+    store.state.slackPending = [{ number: 7, sessionId: 's1', since: '2026-10-26T10:00:00.000Z', ...saved }];
+    await announcer.check();
+    assert.deepEqual([dropped, told, store.state.slackPending], [['tracked before items kept their repo'], [], []], JSON.stringify(saved));
+  }
 });

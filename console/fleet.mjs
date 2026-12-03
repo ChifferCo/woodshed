@@ -12,7 +12,7 @@ import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
 import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
-import { createPrAnnouncer } from './prAnnouncer.mjs';
+import { createPrAnnouncer, UNBOUND_PULL } from './prAnnouncer.mjs';
 import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
@@ -81,9 +81,6 @@ const FORGET_TIMEOUT_MS = 30_000;
 const NO_ROOM_RE = /limit on the number of vCPUs|LimitExceeded|Capacity is unavailable|RESOURCE:(CPU|MEMORY)/i;
 // A start AWS had no room for waits in the queue this long before it is tried again.
 const NO_ROOM_RETRY_MS = 60_000;
-// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
-// console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
-// with no sign-in takes the name from the request's body, which could name anyone.
 // Why a shared session stopped once its pull request, posted to Slack, stopped waiting (prAnnouncer.mjs, mergeWatch).
 export const MERGE_STOP_REASONS = {
   'ready to merge': 'posted to Slack, ready to merge',
@@ -91,6 +88,9 @@ export const MERGE_STOP_REASONS = {
   closed: 'posted to Slack, closed',
   'not ready to merge in time': 'posted to Slack, not ready to merge in time',
 };
+// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
+// console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
+// with no sign-in takes the name from the request's body, which could name anyone.
 const GITHUB_TRIGGERS = new Set(['label', 'comment', 'qa', 'review']);
 // The merge risk labels' colours, the Actions review's.
 const MERGE_RISK_COLORS = { Low: '0e8a16', Medium: 'fbca04', High: 'd93f0b' };
@@ -1917,7 +1917,15 @@ export function createFleet({
   // replaced by one statusd has not reported yet.
   async function prDropped(item, why) {
     const session = find(item.sessionId);
-    if (!session || !item.mergeSince) return;
+    if (!session) return;
+    // Saved before items kept their repo, and never posted: its session's pull request is tracked again on the next
+    // status read, bound to its project's repo then. One posted already had its session stopped at the post.
+    if (why === UNBOUND_PULL && !item.mergeSince && !item.autoMergeSince) {
+      update(session, { announcedPrUrl: null });
+      console.log('fleet: pull request tracked again, bound to its project\'s repo', { id: session.id, number: item.number });
+      return;
+    }
+    if (!item.mergeSince) return;
     if (announcer.waitingSessions().has(session.id)) {
       console.log('fleet: session kept, another pull request is still waiting', { id: session.id, number: item.number });
       return;
