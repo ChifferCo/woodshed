@@ -162,6 +162,11 @@ sign-in in front, hands both to the console with two settings, each off unless s
 - **Ask a question:** mention the bot in any Slack channel it is in, e.g.
   `@woodshed how does a task decide to retry?`. A session reads the default branch and answers
   in the thread. See "Questions from Slack" in `console/README.md`.
+- **Know its image:** a session runs the copy of Woodshed and the repo's installs its image was built with, so a
+  branch that uses a project file field newer than that image fails at start. Where the console's program builds the
+  session images (a hosted console), `woodshed-session image` in any session says which build it runs, the newest build
+  and its state, and whether a newer image is wanted; `image --wait` waits for that build to be pushed. See "A repo's
+  session image builds" in `console/README.md`.
 - **Stop:** the Stop session button. Work in progress is pushed first.
 - **Who can:** anyone with write access to the repo. Everyone else is ignored.
 - **The console:** `https://woodshed.example.com`, with a Let's Encrypt
