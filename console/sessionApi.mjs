@@ -427,6 +427,8 @@ export function createSessionApi({
 export const PLAN_ONLY_HEADER = 'x-woodshed-plan-only';
 /** The header review.sh sends, just before Antigravity CLI runs, to be handed its author's own Google login (settingsReply). */
 const REVIEW_LOGIN_HEADER = 'x-woodshed-review-login';
+/** The reviews whose login has been claimed by an ask, so overlapping asks cannot both be handed it. */
+const reviewLoginClaimed = new Set();
 async function sharedSettingsReply(res, session, databases, userSettings, { planOnly = false } = {}) {
   if (!databases?.available) {
     const onPlan = planOnly && Boolean(await starterToken(session, userSettings));
@@ -547,13 +549,16 @@ async function settingsReply(req, res, session, userSettings, databases, repoSet
     // Never in a question's answer, nor in the start's own plan-only read.
     let agentAuth = null;
     const ownLogin = isReview(session) && req.headers[REVIEW_LOGIN_HEADER] === '1' ? session.review?.ownSignIns?.antigravity?.login : null;
-    if (ownLogin && !session.credentialsGiven?.agent && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
+    // Claimed before anything is awaited, so two overlapping asks cannot both pass: the first takes the login, the rest get none.
+    if (ownLogin && !session.credentialsGiven?.agent && !reviewLoginClaimed.has(session.id) && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
+      reviewLoginClaimed.add(session.id);
       try {
         agentAuth = await userSettings.agentAuth(ownLogin, 'antigravity');
       } catch (err) {
         console.warn('sessionApi: a review\'s Antigravity login not read', { sessionId: session.id, message: err?.message });
       }
       if (agentAuth) fleet?.rememberCredentials?.(session, { claude: false, codex: false, agent: true });
+      else reviewLoginClaimed.delete(session.id);
       console.log('sessionApi: Antigravity login handed to a review', { sessionId: session.id, login: ownLogin, handed: Boolean(agentAuth) });
     }
     console.log(`sessionApi: ${isAsk(session) ? 'ask' : 'review'} settings handed out`, { sessionId: session.id, plan: onPlan ? session.plan : null });

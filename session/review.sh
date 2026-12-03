@@ -226,8 +226,22 @@ runOpencode() {
 fetchAgyLogin() {
   local out
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$SESSION_TOKEN" \
-    | curl -sS --max-time 15 -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
+    | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
   jq -r '.agentAuth // empty' <<< "$out" 2>/dev/null
+}
+
+# Kills what the other reviewers left running (a command one of them started and detached), before the login is asked for:
+# those processes read the pull request's discussion, and could ask the console for it, or read it, as the same user.
+# Children of this script only: a process that detached itself and was reparented is out of reach of this, which the pull
+# request says (console/README.md, Reviews).
+killLeftovers() {
+  local pid
+  for pid in $(pgrep -P $$ 2>/dev/null); do
+    [ "$pid" = "$BASHPID" ] && continue
+    pkill -KILL -P "$pid" 2>/dev/null
+    kill -KILL "$pid" 2>/dev/null
+  done
+  return 0
 }
 
 runAntigravity() {
@@ -256,7 +270,18 @@ runAntigravity() {
   done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key login
+  [ "${REVIEW_ANTIGRAVITY_AUTH:-}" != own ] || killLeftovers
   login=$(fetchAgyLogin) && [ -n "$login" ] && auth=own
+  if [ "$auth" = own ]; then
+    # On the author's own login agy reads no text a third party wrote: only the pull request's title and body, from its
+    # author, the diff and the rules from the base branch. Not the discussion, inline comments or linked issues' comments,
+    # which anyone can write and which could tell agy to send its login away.
+    if [ -f "$ANTIGRAVITY_DIR/context.md" ]; then
+      sed -n '1,/^# Discussion$/{/^# Discussion$/!p}' "$ANTIGRAVITY_DIR/context.md" > "$ANTIGRAVITY_DIR/context.md.own" && mv "$ANTIGRAVITY_DIR/context.md.own" "$ANTIGRAVITY_DIR/context.md"
+    fi
+    rm -f "$ANTIGRAVITY_DIR/earlier-comments.jsonl"
+    say "Antigravity CLI reads no comments on this pull request, only its title, description and diff, since it holds its author's login"
+  fi
   if [ "$auth" = own ]; then
     say "Antigravity CLI reviews on its author's own Google login"
   else
@@ -281,7 +306,15 @@ runAntigravity() {
   code=$?
   # The login is not kept for anything that runs after agy, nor in anything agy wrote.
   rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token"
-  [ "$auth" != own ] || { printf '%s' "$login" | node "$SESSION_DIR/scrubLogin.mjs" "$DIR" || say "Could not check what Antigravity CLI wrote for its login"; }
+  if [ "$auth" = own ]; then
+    # Fail closed: when what agy wrote cannot be checked for the login, or a token of Google's is left in it, nothing it wrote
+    # is published.
+    if ! printf '%s' "$login" | node "$SESSION_DIR/scrubLogin.mjs" "$DIR"; then
+      say "Could not check what Antigravity CLI wrote for its login, so none of it is used"
+      find "$ANTIGRAVITY_DIR" -mindepth 1 -delete 2>/dev/null
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "what Antigravity CLI wrote could not be checked for its author's login, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+    fi
+  fi
   [ "$code" = 124 ] && say "Antigravity CLI took longer than $AGENT_MINUTES minutes and was stopped"
   echo "$code" > "$DIR/logs/antigravity.exit"
   say "Antigravity CLI ended (exit=$code)"

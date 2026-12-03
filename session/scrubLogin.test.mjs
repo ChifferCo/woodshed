@@ -16,4 +16,8 @@ test('a login a reviewer was prompted to quote is removed from what the review w
   assert.equal(scrubDir(dir, loginSecrets(login)), 1);
   assert.equal(readFileSync(join(dir, 'review-comment.md'), 'utf8'), 'looks fine. token: [removed: a login]');
   assert.equal(readFileSync(join(dir, 'antigravity', 'notes.md'), 'utf8'), 'nothing here');
+  // A refreshed access token, which is not the one the console gave, goes too.
+  writeFileSync(join(dir, 'review-comment.md'), 'new one: ya29.aRefreshedTokenAgyWroteSomewhere12345 end');
+  assert.equal(scrubDir(dir, loginSecrets(login)), 1);
+  assert.equal(readFileSync(join(dir, 'review-comment.md'), 'utf8'), 'new one: [removed: a login] end');
 });

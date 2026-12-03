@@ -167,11 +167,13 @@ try {
   if (docker('inspect', '-f', '{{.State.Running}}', CONTAINER).trim() !== 'true') throw new Error('the session stopped before its review reported: its log above says why');
   const pane = docker('exec', '-u', 'node', CONTAINER, 'tmux', 'capture-pane', '-p', '-J', '-S', '-200', '-t', 'claude');
   console.log(`--- the review's pane\n${pane.replace(/\n{3,}/g, '\n\n')}`);
-  const found = (token) => docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', `grep -rlF '${token}' /home/node /tmp /work 2>/dev/null || true`).trim();
+  const found = (token) => docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', `grep -rlF --exclude=antigravityOwnLoginReviewInImage.mjs '${token}' /home/node /tmp /work 2>/dev/null || true`).trim();
   const files = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'ls ~/.antigravity-review/.gemini/antigravity-cli/ 2>/dev/null || true');
   // A second ask with the session's token, as another reviewer could make, with the header: the console must hand nothing.
   const token = fleet.sessions()[0].token;
   const second = await fetch(`http://127.0.0.1:${PORT}/settings`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-woodshed-review-login': '1' } }).then((r) => r.json());
+  const agyContext = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat "$(ls -d /tmp/*review*/antigravity /work/*/.review/antigravity 2>/dev/null | head -1)/context.md" 2>/dev/null || true');
+  const claudeContext = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat "$(ls -d /tmp/*review*/context.md /work/*/.review/context.md 2>/dev/null | head -1)" 2>/dev/null || true');
   const report = reports[0] ? JSON.parse(reports[0]) : null;
   const log = logOf() + pane;
   console.log('--- the report', JSON.stringify({ conclusion: report?.conclusion, agents: report?.agents }));
@@ -181,6 +183,7 @@ try {
     'the console handed the login once, and a second ask got none': !('agentAuth' in second),
     'the login file in agy\'s review home is gone after agy ended': !/oauth-token/.test(files),
     'no token of the login is in any file of the session or in the report': found(REFRESH) === '' && found(ACCESS) === '' && !(reports[0] ?? '').includes(REFRESH) && !(reports[0] ?? '').includes(ACCESS) && !log.includes(REFRESH) && !log.includes(ACCESS),
+    'agy\'s folder holds the pull request\'s description and no discussion, inline comments or linked issues (the others\' does)': /^# Pull request/m.test(agyContext) && !/^# (Discussion|Inline comments|Linked issues)/m.test(agyContext) && /^# Discussion/m.test(claudeContext),
     'the review reported': reports.length === 1,
   };
   for (const [what, ok] of Object.entries(checks)) console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);

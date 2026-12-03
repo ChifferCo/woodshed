@@ -1327,6 +1327,21 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
   assert.deepEqual(await ask('review-agy'), { status: 200, body: {} }, 'switched off since the launch');
 });
 
+test('two overlapping asks for a review\'s Antigravity login: only one is handed it', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const sessions = [{ id: 'd9d9d9d9', status: 'running', token: 'review-race', kind: 'pr', number: 9, review: { base: 'main', ownSignIns: { antigravity: { login: 'joel' } } }, startedBy: 'joel' }];
+  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; } };
+  const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: () => true, agentAuth: async () => { await new Promise((r) => setTimeout(r, 30)); return '{"token":{"refresh_token":"made-up"}}'; } };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const ask = () => request(port, { path: '/settings', authorization: 'Bearer review-race', headers: { 'x-woodshed-review-login': '1' } });
+  const answers = await Promise.all([ask(), ask(), ask()]);
+  assert.equal(answers.filter((a) => a.body.agentAuth).length, 1, 'one of three got the login');
+});
+
 test('a question from Slack gets its asker\'s plan from /settings, no database, and nothing for any other plan', async (t) => {
   const sessions = [
     { id: 'a1a1a1a1', status: 'running', token: 'ask-plan', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'joel', plan: 'joel' },
