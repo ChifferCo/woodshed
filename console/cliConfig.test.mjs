@@ -372,6 +372,10 @@ test('describeConfigWrite reads a write as the dialog shows it, and tells a chan
   assert.equal(describeConfigWrite('/api/my/reviews', {}, before), null, 'nothing it reads as a change');
   assert.equal(describeConfigWrite('/api/my/elsewhere', { terminal: 'herdr' }, before), null);
   assert.equal(describeConfigWrite('/api/my/terminal', { terminal: `a\nb${'x'.repeat(300)}` }, before)[0].after.length, 200, 'one line, and not a page long');
+  // A key saved before as a commit name is never shown, while a clean name replaces it.
+  const saved = describeConfigWrite('/api/my/github/identity', { name: 'Mia Dev', email: 'mia@example.com' }, { ...before, 'github-name': `xai-${'Ab1'.repeat(16)}` });
+  assert.deepEqual([saved[0].now, saved[0].after, saved[0].same], ['(hidden: it looks like a key or token)', 'Mia Dev', false]);
+  assert.ok(!JSON.stringify(saved).includes('xai-'), 'in neither column');
 });
 
 test('a value that holds a credential, or one no form takes, is refused before it is kept: never shown, never logged', async (t) => {
@@ -425,4 +429,19 @@ test('each confirmed change answers its command line with the config as it left 
   }
   assert.equal((await c.call(`/api/cli/config/pending/${first.body.pending.id}`)).body.config.reviews, 'codex', 'its own, not the one confirmed after it');
   assert.equal((await c.call(`/api/cli/config/pending/${second.body.pending.id}`)).body.config.reviews, 'both');
+});
+
+test('a key saved before as the commit name never reaches a page when a clean name is asked for in its place', async (t) => {
+  const c = await consoleFor(t);
+  const xai = `xai-${'Ab1'.repeat(16)}`;
+  await c.userSettings.setGitIdentity('mia-dev', { name: xai, email: 'mia@example.com' });
+  const asked = await c.call('/api/my/github/identity', { method: 'POST', body: { name: 'Mia Dev', email: 'mia@example.com' } });
+  assert.equal(asked.status, 202, 'the clean replacement is asked for');
+  assert.ok(!JSON.stringify(asked.body).includes(xai), 'nor in what the command line is told');
+  const queue = await c.call('/api/my/config-confirm', { token: null, headers: { cookie: 'woodshed_session=mia-dev' } });
+  assert.ok(!JSON.stringify(queue.body).includes(xai), 'the page\'s queue never holds it');
+  assert.equal(queue.body.waiting[0].rows[0].now, '(hidden: it looks like a key or token)');
+  const yes = await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } });
+  assert.equal(yes.body.state, 'confirmed');
+  assert.equal(c.userSettings.gitIdentity('mia-dev').name, 'Mia Dev', 'and replaced once confirmed');
 });

@@ -56,8 +56,16 @@ const WRITES = {
   '/api/my/github/identity': (b) => [['github-name', 'Name on my commits', text(b.name)], ['github-email', 'Email on my commits', text(b.email)]],
 };
 
-// A value as the dialog shows it: one line, no control or direction marks, and not a page long.
-const shown = (v) => (v === null || v === undefined ? '(none)' : String(v).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200));
+// Whether a text holds a key or token: a known kind (secretLike.mjs), or a word that looks like one (agents.cjs).
+const keyLike = (text) => Boolean(secretContent(text)) || text.split(/[\s,;:=]+/).some((word) => agents.looksLikeSecret(word));
+
+// A value as the dialog shows it: one line, no control or direction marks, and not a page long; and never a key, which
+// a value saved before may be (a commit name, say): the dialog is drawn unasked on any open page, a shared screen's too.
+const shown = (v) => {
+  if (v === null || v === undefined) return '(none)';
+  const text = String(v);
+  return keyLike(text) ? '(hidden: it looks like a key or token)' : text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200);
+};
 
 // Every text a body holds, however deep: what is checked for a credential's shape before anything is kept.
 const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(textsOf) : []);
@@ -78,7 +86,7 @@ export function configWriteProblem(pathname, body, { projects, checkModels = nul
   const kind = texts.map((t) => secretContent(t)).find(Boolean);
   if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm. Save a credential on My settings`;
   // A kind no list names yet looks like one all the same: a known key's start, or a long mixed run no setting's value is.
-  if (texts.some((t) => t.split(/[\s,;:=]+/).some((word) => agents.looksLikeSecret(word)))) {
+  if (texts.some(keyLike)) {
     return 'that looks like a key or token: it is never sent here, nor shown to confirm. Save a credential on My settings';
   }
   if (pathname === '/api/my/terminal' && !TERMINALS.includes(body.terminal)) return `the terminal must be one of ${TERMINALS.join(', ')}`;
