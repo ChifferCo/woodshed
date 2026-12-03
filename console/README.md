@@ -1625,14 +1625,17 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   credential a review session holds. `review.sh` asks `/settings` for it (header `X-Woodshed-Review-Login`) just before
   agy runs, and the console answers once per run (`sessionApi: Antigravity login handed to a review`; only when
   `review.ownSignIns.antigravity` was recorded at the start and the switch is still on), so another reviewer asking with the
-  session's token gets none. On the login agy runs alone, after every other reviewer ended (`REVIEW_ANTIGRAVITY_AUTH=own`) and what they left running
-  as children of the review was killed, and it reads no text a third party wrote (no discussion, inline comments or
+  session's token gets none. On the login agy runs alone, after every other reviewer ended (`REVIEW_ANTIGRAVITY_AUTH=own`) and every process they started
+  was killed (all the user's processes that did not exist when the review began), and it reads no text a third party wrote (no discussion, inline comments or
   linked issues, only the title, description, diff and base rules), from a home of its own whose login file is deleted when
   it ends. `scrubLogin.mjs` removes the login's token values, and any token of Google's shape, from anything the review
   wrote, and if it cannot, nothing agy wrote is used. Overlapping asks for the login are claimed atomically, so only one
-  gets it. **Not closed:** every process in the container holds the session's token, so a reviewer that a comment
-  prompt-injected could ask for the login before agy does (and agy then runs on the team key, if there is one), and a
-  process that detached itself is not killed. That is why it is opt-in. While the
+  gets it. The session's token alone does not get the login: `review.sh` registers a secret of its own with
+  the console before any reviewer starts (held in a shell variable, never exported), and asks with it, so a prompt-injected
+  reviewer holding only the token gets nothing. The console also refuses a report, from whoever sends it, that carries the
+  author's token or a token of Google's shape (`sessionApi: a report refused, it carries its author's login`). **Not
+  closed:** a process of the same user could read that shell variable's memory where the kernel allows it, or read the login
+  file while agy runs. That is why it is opt-in. While the
   review runs it is its author's alone in the console (`canSee`): its terminal and every other way in are closed to other
   members. The pull request's own code still runs beside agy, which is why it is opt-in. `session/review.sh` runs `agy --print` in a home of its own, with the session's token as
   `GEMINI_API_KEY` on the team key, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,

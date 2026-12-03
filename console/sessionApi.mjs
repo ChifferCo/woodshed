@@ -93,7 +93,7 @@
 // type into, reaches its plan through /anthropic and never holds the token.
 // Only a session the console still counts as active gets either.
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 import { isAnthropicPath, proxyCredential } from './anthropicProxy.mjs';
 import { isMcpPath } from './mcpRelay.mjs';
@@ -324,7 +324,7 @@ export function createSessionApi({
     if (pathname === '/review-log') return reviewLogReply(req, res, session, fleet);
     if (pathname === '/qa-video') return qaRecordingReply(req, res, session, fleet, VIDEO);
     if (pathname === '/qa-poster') return qaRecordingReply(req, res, session, fleet, POSTER);
-    if (pathname === '/review-report') return reviewReportReply(req, res, session, fleet);
+    if (pathname === '/review-report') return reviewReportReply(req, res, session, fleet, userSettings);
     if (pathname === '/egress') return egressReply(req, res, session, egress);
     if (pathname === '/attachments') {
       if (!attachments || !(await attachments.has(session.id))) {
@@ -429,6 +429,10 @@ export const PLAN_ONLY_HEADER = 'x-woodshed-plan-only';
 const REVIEW_LOGIN_HEADER = 'x-woodshed-review-login';
 /** The reviews whose login has been claimed by an ask, so overlapping asks cannot both be handed it. */
 const reviewLoginClaimed = new Set();
+/** The hash of the secret review.sh registered for each review that may be handed its author's login. */
+const reviewNonces = new Map();
+/** The header that carries that secret. */
+const REVIEW_NONCE_HEADER = 'x-woodshed-review-nonce';
 async function sharedSettingsReply(res, session, databases, userSettings, { planOnly = false } = {}) {
   if (!databases?.available) {
     const onPlan = planOnly && Boolean(await starterToken(session, userSettings));
@@ -548,7 +552,18 @@ async function settingsReply(req, res, session, userSettings, databases, repoSet
     // (fleet.mjs recorded `ownSignIns.antigravity`), the author still has the switch on and the login is still saved.
     // Never in a question's answer, nor in the start's own plan-only read.
     let agentAuth = null;
-    const ownLogin = isReview(session) && req.headers[REVIEW_LOGIN_HEADER] === '1' ? session.review?.ownSignIns?.antigravity?.login : null;
+    const nonceHash = (value) => createHash('sha256').update(String(value ?? '')).digest();
+    const ownLoginOf = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
+    // review.sh registers a secret of its own first, before any reviewer starts, and shows it again to ask for the login: the
+    // session's token alone, which every process in the container holds, is not enough. The first registration stands.
+    const nonce = req.headers[REVIEW_NONCE_HEADER];
+    if (ownLoginOf && req.headers[REVIEW_LOGIN_HEADER] === 'register' && nonce && !reviewNonces.has(session.id)) {
+      reviewNonces.set(session.id, nonceHash(nonce));
+      return reply(res, 200, {});
+    }
+    const registered = reviewNonces.get(session.id);
+    const nonceOk = Boolean(registered && nonce && timingSafeEqual(registered, nonceHash(nonce)));
+    const ownLogin = req.headers[REVIEW_LOGIN_HEADER] === '1' && nonceOk ? ownLoginOf : null;
     // Claimed before anything is awaited, so two overlapping asks cannot both pass: the first takes the login, the rest get none.
     if (ownLogin && !session.credentialsGiven?.agent && !reviewLoginClaimed.has(session.id) && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
       reviewLoginClaimed.add(session.id);
@@ -915,14 +930,28 @@ async function qaRecordingReply(req, res, session, fleet, kind) {
   }
 }
 
-function reviewReportReply(req, res, session, fleet) {
+function reviewReportReply(req, res, session, fleet, userSettings) {
   return reportReply(req, res, session, {
     kind: 'review', mine: isReview(session), sent: Boolean(session.review?.reported), parse: parseReviewReport, finish: fleet.reviewFinished,
+    // A review that holds its author's Google login publishes nothing that carries it, whoever in the container sends it.
+    leaks: async (text) => {
+      const login = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
+      if (!login || !userSettings?.agentAuth) return false;
+      return reportCarriesLogin(text, await userSettings.agentAuth(login, 'antigravity').catch(() => null));
+    },
   });
 }
 
+/** Whether a report holds a token of `loginText` (an Antigravity login file), or one of Google's shape. Values never logged. */
+export function reportCarriesLogin(text, loginText) {
+  if (/ya29\.[A-Za-z0-9._-]{20,}|1\/\/[A-Za-z0-9._-]{20,}/.test(text)) return true;
+  let login;
+  try { login = JSON.parse(loginText ?? ''); } catch { return false; }
+  return [login?.token?.refresh_token, login?.token?.access_token].some((t) => typeof t === 'string' && t.length >= 8 && text.includes(t));
+}
+
 // A QA or review session's one report: read whole, parsed, then handed to the fleet, which posts it and stops the session.
-async function reportReply(req, res, session, { kind, mine, sent, parse, finish }) {
+async function reportReply(req, res, session, { kind, mine, sent, parse, finish, leaks = null }) {
   if (!mine || !finish) {
     req.resume();
     return reply(res, 404, { error: `only a ${kind} session has a report to send` });
@@ -937,6 +966,10 @@ async function reportReply(req, res, session, { kind, mine, sent, parse, finish 
   for await (const chunk of req) {
     text += chunk;
     if (text.length > MAX_QA_REPORT_BYTES) return reply(res, 413, { error: 'too large' });
+  }
+  if (leaks && await leaks(text)) {
+    console.warn('sessionApi: a report refused, it carries its author\'s login', { sessionId: session.id, kind });
+    return reply(res, 422, { error: 'the report carries a login: it is not published' });
   }
   let result;
   try {

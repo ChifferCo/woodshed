@@ -1316,8 +1316,13 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const { port } = server.address();
-  const ask = (token) => request(port, { path: '/settings', authorization: `Bearer ${token}`, headers: { 'x-woodshed-review-login': '1' } });
+  const ask = (token, nonce = 'review-sh-secret') => request(port, { path: '/settings', authorization: `Bearer ${token}`, headers: { 'x-woodshed-review-login': '1', 'x-woodshed-review-nonce': nonce } });
+  const register = (token, nonce) => request(port, { path: '/settings', authorization: `Bearer ${token}`, headers: { 'x-woodshed-review-login': 'register', 'x-woodshed-review-nonce': nonce } });
   assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: {} }, 'the start\'s own read never gets it');
+  assert.deepEqual(await ask('review-agy', 'guess'), { status: 200, body: {} }, 'no secret registered yet: the session\'s token alone gets nothing');
+  assert.equal((await register('review-agy', 'review-sh-secret')).status, 200);
+  assert.equal((await register('review-agy', 'an-injected-reviewers')).status, 200, 'the first registration stands');
+  assert.deepEqual(await ask('review-agy', 'an-injected-reviewers'), { status: 200, body: {} }, 'a process with the token but not the secret gets nothing');
   assert.deepEqual(await ask('review-agy'), { status: 200, body: { agentAuth: '{"token":{"refresh_token":"made-up"}}' } });
   assert.deepEqual(await ask('review-agy'), { status: 200, body: {} }, 'handed once: another reviewer asking with the session\'s token gets none');
   assert.deepEqual(await ask('review-team-agy'), { status: 200, body: {} }, 'a review on the team key gets none');
@@ -1337,7 +1342,8 @@ test('two overlapping asks for a review\'s Antigravity login: only one is handed
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const { port } = server.address();
-  const ask = () => request(port, { path: '/settings', authorization: 'Bearer review-race', headers: { 'x-woodshed-review-login': '1' } });
+  await request(port, { path: '/settings', authorization: 'Bearer review-race', headers: { 'x-woodshed-review-login': 'register', 'x-woodshed-review-nonce': 'n' } });
+  const ask = () => request(port, { path: '/settings', authorization: 'Bearer review-race', headers: { 'x-woodshed-review-login': '1', 'x-woodshed-review-nonce': 'n' } });
   const answers = await Promise.all([ask(), ask(), ask()]);
   assert.equal(answers.filter((a) => a.body.agentAuth).length, 1, 'one of three got the login');
 });
@@ -1803,4 +1809,13 @@ test('GET /image-builds is 404 where the console builds no images, and 502 or 50
   assert.equal((await serve({ imageBuilds: async () => ({ repo: 'ACME/api', latest: null }) })).status, 200, 'its own repo, in any case');
   const slow = await serve({ imageBuilds: () => new Promise(() => {}), imageBuildsTimeoutMs: 50 });
   assert.equal(slow.status, 504);
+});
+
+test('a report that carries its author\'s Google login is refused, whoever sends it', async () => {
+  const { reportCarriesLogin } = await import('./sessionApi.mjs');
+  const login = JSON.stringify({ token: { access_token: 'ya29.made-up-access-token-0123456789', refresh_token: '1//made-up-refresh-token-0123456789' } });
+  assert.equal(reportCarriesLogin('fine: nothing here', login), false);
+  assert.equal(reportCarriesLogin('quoting 1//made-up-refresh-token-0123456789 now', login), true);
+  assert.equal(reportCarriesLogin('a refreshed one ya29.someOtherAccessTokenAgyGot123456 here', login), true, 'a token of Google\'s shape, not the one given');
+  assert.equal(reportCarriesLogin('fine', null), false);
 });

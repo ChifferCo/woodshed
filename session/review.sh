@@ -223,22 +223,36 @@ runOpencode() {
 # container): it may write only the files its prompt names.
 # The author's own Google login for this review, from the console, which hands it out once and only to a review started on
 # it: empty (and no error) for a review on the team key. Printed, never kept in a file here.
+# Asked with a secret of this script's own (AGY_NONCE, a shell variable that is never exported, so no process it starts has it in
+# its environment), registered with the console before any reviewer starts: the session's token, which every process in the
+# container holds, does not get the login.
+BASELINE_PIDS=' '
+AGY_NONCE=''
+registerAgyNonce() {
+  [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] || return 0
+  AGY_NONCE=$(head -c 24 /dev/urandom | base64 | tr -d '=+/\n')
+  BASELINE_PIDS=" $(ps -u "$(id -u)" -o pid= 2>/dev/null | tr -s ' \n' ' ') "
+  printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
+    | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null \
+    || say "Could not register for Antigravity CLI's login with the console, so it reviews on the team key"
+}
+
 fetchAgyLogin() {
   local out
-  out=$(printf 'header = "Authorization: Bearer %s"\n' "$SESSION_TOKEN" \
+  [ -n "$AGY_NONCE" ] || return 0
+  out=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
     | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
   jq -r '.agentAuth // empty' <<< "$out" 2>/dev/null
 }
 
-# Kills what the other reviewers left running (a command one of them started and detached), before the login is asked for:
-# those processes read the pull request's discussion, and could ask the console for it, or read it, as the same user.
-# Children of this script only: a process that detached itself and was reparented is out of reach of this, which the pull
-# request says (console/README.md, Reviews).
+# Kills everything the user's processes started since registerAgyNonce took its snapshot, before the login is asked for: what
+# the other reviewers left running, detached or not, read the pull request's discussion, and could read the login as the same
+# user. What was there at the snapshot (statusd, tmux, ttyd) stays.
 killLeftovers() {
   local pid
-  for pid in $(pgrep -P $$ 2>/dev/null); do
-    [ "$pid" = "$BASHPID" ] && continue
-    pkill -KILL -P "$pid" 2>/dev/null
+  for pid in $(ps -u "$(id -u)" -o pid= 2>/dev/null); do
+    case "$BASELINE_PIDS" in *" $pid "*) continue ;; esac
+    [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
     kill -KILL "$pid" 2>/dev/null
   done
   return 0
@@ -565,6 +579,8 @@ main() {
       say "Reviewing the diff of $repo with $(reviewerNames)"
       checkpoint
       local running=() others
+      # Before any reviewer starts: the login's secret is registered, and the snapshot of what runs is taken, first.
+      registerAgyNonce
       withCodex && { runCodex "$repo" & running+=($!); }
       withAgent grok && { runGrok "$repo" & running+=($!); }
       withAgent opencode && { runOpencode "$repo" & running+=($!); }
