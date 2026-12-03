@@ -147,10 +147,15 @@
   const REVIEW_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => AGENTS[id].reviews));
   /**
    * The agents whose review runs on their owner's own sign-in alone, with a switch for it on My settings: those that review
-   * and have no team credential (Grok Build, OpenCode). Antigravity CLI reviews on the team's Gemini key alone: a review
-   * never holds, or has the console add, an author's Google login.
+   * and have no team credential (Grok Build, OpenCode).
    */
   const OWN_SIGN_IN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && !AGENTS[id].teamCredential));
+  /**
+   * The reviewers that have a team credential and may also review on their author's own login, which the console cannot add
+   * to the agent's calls, so the review session holds it (Antigravity CLI's Google login). A switch on My settings, off
+   * until the author turns it on: nothing saved for sessions ever reaches a review by itself.
+   */
+  const OWN_LOGIN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && AGENTS[id].teamCredential));
   /**
    * The OpenCode providers a review may run on, in the order one is picked from the author's auth.json: an API key
    * (`{type: 'api'}`) for a provider whose API the console's proxy forwards as it is, with the key in a known header.
@@ -344,5 +349,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

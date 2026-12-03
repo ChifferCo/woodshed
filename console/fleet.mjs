@@ -3364,6 +3364,7 @@ export function createFleet({
       codex: agents.includes('codex') ? (codexLogin ? `own ${codexVia === 'chatgpt' ? 'ChatGPT login' : 'key'}` : 'team key') : null,
       ...(ownSignIns?.grok ? { grok: `own ${ownSignIns.grok.via === 'login' ? 'login' : 'key'}` } : {}),
       ...(ownSignIns?.opencode ? { opencode: `own ${ownSignIns.opencode.provider} key` } : {}),
+      ...(ownSignIns?.antigravity ? { antigravity: 'own login' } : {}),
       ...projectField(project),
     });
     update(session, { review: { ...session.review, runningPosted: true } });

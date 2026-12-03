@@ -212,7 +212,9 @@ runOpencode() {
 
 # Antigravity CLI, on the team's Gemini key (REVIEW_AGENTS names it only when the console has one): its home is this
 # review's own, with the session's token as GEMINI_API_KEY and the console's /gemini as its address (session/bin/agy), so the
-# key itself never enters the session. Never the author's Google login: a review holds no one's sign-in. agy has no setting
+# key itself never enters the session. Or, when its author turned that on for reviews, on their own Google login, which the
+# console handed this session (entrypoint.sh, REVIEW_AGY_LOGIN_FILE): the one personal credential a review holds. It goes
+# into agy's review home alone and is deleted when agy ends. agy has no setting
 # that turns off a repo's own hooks, MCP servers or plugins, which load in a trusted folder, and a pull request's author
 # wrote this checkout: a checkout that ships any is not reviewed by it, rather than run what the pull request brings.
 # Headless (--print), it approves its own tool calls (--dangerously-skip-permissions, as a Grok review does in its
@@ -242,21 +244,32 @@ runAntigravity() {
     return 0
   done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
-  say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
+  local auth=key
+  [ -s "${REVIEW_AGY_LOGIN_FILE:-}" ] && auth=own
+  if [ "$auth" = own ]; then
+    say "Antigravity CLI reviews on its author's own Google login"
+  else
+    say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
+  fi
   mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"
   printf '{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}\n' > "$home/.gemini/antigravity-cli/cache/onboarding.json"
   # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
-  node "$SESSION_DIR/antigravitySettings.mjs" auto key "$REPO_DIR" \
+  node "$SESSION_DIR/antigravitySettings.mjs" auto "$auth" "$REPO_DIR" \
     | jq --arg repo "$REPO_DIR" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
     > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; return 0; }
   local model flags=()
   model=$(modelFor antigravity)
   [ -n "$model" ] && flags=(--model "$model") && say "Antigravity CLI reviews on the model the author picked"
-  HOME=$home WOODSHED_AGY_AUTH=key \
+  if [ "$auth" = own ]; then
+    (umask 077 && cp "$REVIEW_AGY_LOGIN_FILE" "$home/.gemini/antigravity-cli/antigravity-oauth-token") || { say "Could not write Antigravity CLI's login"; return 0; }
+  fi
+  HOME=$home WOODSHED_AGY_AUTH=$auth \
     timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
     "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
     > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
   code=$?
+  # The login is not kept for anything that runs after agy.
+  rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token" "${REVIEW_AGY_LOGIN_FILE:-/nonexistent}"
   [ "$code" = 124 ] && say "Antigravity CLI took longer than $AGENT_MINUTES minutes and was stopped"
   echo "$code" > "$DIR/logs/antigravity.exit"
   say "Antigravity CLI ended (exit=$code)"
@@ -517,6 +530,7 @@ main() {
       [ "${#running[@]}" -eq 0 ] || wait "${running[@]}"
     fi
   fi
+  rm -f "${REVIEW_AGY_LOGIN_FILE:-/nonexistent}"
   sendReport
   rm -f "$RUNNING"
   exit 0

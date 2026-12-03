@@ -1300,6 +1300,27 @@ test('a review session gets the plan from /settings, no database, and the team k
   assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team' }), { status: 200, body: {} }, 'no plan recorded, so the team key');
 });
 
+test('a review started on its author\'s Antigravity login is handed it by /settings, only while the switch is on', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const sessions = [
+    { id: 'a9a9a9a9', status: 'running', token: 'review-agy', kind: 'pr', number: 7, review: { base: 'main', ownSignIns: { antigravity: { login: 'joel' } } }, startedBy: 'joel' },
+    { id: 'b9b9b9b9', status: 'running', token: 'review-team-agy', kind: 'pr', number: 8, review: { base: 'main' }, startedBy: 'joel' },
+    { id: 'c9c9c9c9', status: 'running', token: 'ask-agy', kind: 'ask', startedBy: 'slack:U1', plan: null },
+  ];
+  let on = true;
+  const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: (login, id) => on && login === 'joel' && id === 'antigravity', agentAuth: async () => '{"token":{"refresh_token":"made-up"}}' };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: { agentAuth: '{"token":{"refresh_token":"made-up"}}' } });
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team-agy' }), { status: 200, body: {} }, 'a review on the team key gets none');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-agy' }), { status: 200, body: {} }, 'a question never does');
+  on = false;
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: {} }, 'switched off since the launch');
+});
+
 test('a question from Slack gets its asker\'s plan from /settings, no database, and nothing for any other plan', async (t) => {
   const sessions = [
     { id: 'a1a1a1a1', status: 'running', token: 'ask-plan', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'joel', plan: 'joel' },

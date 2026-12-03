@@ -183,12 +183,27 @@ test('the switches for reviews on your own Grok Build and OpenCode sign-ins work
   assert.throws(() => settings.setOwnAgentForReviews('joel', 'grok', true), /save your Grok Build sign-in first/);
   assert.throws(() => settings.setOwnAgentForReviews('joel', 'codex', true), /no own sign-in for codex/);
   await settings.setAgentAuth('joel', 'grok', 'xai-made-up-joel-0123456789');
-  assert.deepEqual(settings.view('joel').ownAgentForReviews, { grok: true, opencode: false }, 'on by default once saved');
+  assert.deepEqual(settings.view('joel').ownAgentForReviews, { grok: true, opencode: false, antigravity: false }, 'on by default once saved (Antigravity CLI never is)');
   settings.setOwnAgentForReviews('joel', 'grok', false);
   assert.deepEqual([settings.view('joel').ownAgentForReviews.grok, settings.usesOwnAgentForReviews('Joel', 'grok')], [false, false], 'turned off');
   settings.setOwnAgentForReviews('joel', 'grok', true);
   await settings.removeAgentAuth('joel', 'grok');
   assert.equal(settings.usesOwnAgentForReviews('joel', 'grok'), false, 'no sign-in, no effect');
+});
+
+test('the switch for reviews on your own Antigravity CLI login is off until turned on, and a removed login turns it off', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets() });
+  const login = JSON.stringify({ token: { access_token: 'made-up', refresh_token: 'made-up-refresh', expiry: '2030-01-01T00:00:00Z' }, auth_method: 'oauth' });
+  assert.throws(() => settings.setOwnAgentForReviews('joel', 'antigravity', true), /save your Antigravity CLI sign-in first/);
+  await settings.setAgentAuth('joel', 'antigravity', login);
+  assert.equal(settings.usesOwnAgentForReviews('joel', 'antigravity'), false, 'a login saved for sessions never reaches a review by itself');
+  assert.equal(settings.view('joel').ownAgentForReviews.antigravity, false);
+  settings.setOwnAgentForReviews('joel', 'antigravity', true);
+  assert.equal(settings.usesOwnAgentForReviews('joel', 'antigravity'), true);
+  await settings.removeAgentAuth('joel', 'antigravity');
+  await settings.setAgentAuth('joel', 'antigravity', login);
+  assert.equal(settings.usesOwnAgentForReviews('joel', 'antigravity'), false, 'a login saved again is off again');
 });
 
 test('a Grok Build or OpenCode sign-in already saved keeps the previous review default until reviews is set back to it', (t) => {

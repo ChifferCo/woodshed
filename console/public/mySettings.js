@@ -187,7 +187,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // agent's calls (console/reviewAgentProxy.mjs), never into the review session.
   function agentReviewsSwitch(id) {
     const a = A.agent(id);
-    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id)) return null;
+    const loginReviewer = A.OWN_LOGIN_REVIEWERS.includes(id);
+    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id) && !loginReviewer) return null;
     const saved = Boolean(me.agentAuth?.[id]?.set);
     const on = Boolean(saved && me.ownAgentForReviews?.[id]);
     // The reviews answer is newer than `me` after Include every reviewer: that save returns `expanded` before the
@@ -203,7 +204,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         onclick: () => agentChange(id, `/api/my/agent-auth/${id}/reviews`, { on: !on }, on ? `Off: ${a.name} does not review your pull requests.` : widened ? `On: ${a.name} reviews your pull requests, unless your own reviewer choice leaves it out. If none of that choice can run, the default includes it.` : `On: ${a.name} reviews your pull requests when your choice names it. Include every reviewer to put it in the default.`),
       }),
       h('span', { class: 'toggle-label', id: `${id}-reviews-label` }, 'Also use it for reviews of my pull requests'),
-      h('p', { class: 'sub' }, on
+      loginReviewer ? h('p', { class: 'sub' }, on
+        ? `On: reviews of your pull requests run ${a.name} on your own Google login, in place of the team\u2019s key. Unlike your other sign-ins, this one is copied into the review session, which checks out the pull request\u2019s code, and is deleted when ${a.name} ends. A pull request that ships its own agent hooks is not reviewed by ${a.name}.`
+        : `Off: ${a.name} reviews your pull requests on the team\u2019s key, when the console has one, and never holds your login.`)
+      : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
       !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
@@ -225,7 +229,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
-        : set ? `Your own sign-in, for ${a.name} sessions${A.OWN_SIGN_IN_REVIEWERS.includes(id) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
+        : set ? `Your own sign-in, for ${a.name} sessions${(A.OWN_SIGN_IN_REVIEWERS.includes(id) || A.OWN_LOGIN_REVIEWERS.includes(id)) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
           : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },

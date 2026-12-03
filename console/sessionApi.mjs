@@ -538,8 +538,22 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   // (the console never makes it any), which runs on its asker's plan or the team key.
   if (isReview(session) || isAsk(session)) {
     const onPlan = Boolean(await starterToken(session, userSettings));
+    // The one personal credential a review session is handed: its author's Google login, for Antigravity CLI, which no proxy
+    // can add to agy's calls. Only when the review was started on it (fleet.mjs recorded `ownSignIns.antigravity`), the author
+    // still has the switch on, and the login still saved. Never in a question's answer. It reaches the container's checkout of
+    // the pull request's code, which is why the author must turn it on (agents.cjs, OWN_LOGIN_REVIEWERS).
+    let agentAuth = null;
+    const ownLogin = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
+    if (ownLogin && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
+      try {
+        agentAuth = await userSettings.agentAuth(ownLogin, 'antigravity');
+      } catch (err) {
+        console.warn('sessionApi: a review\'s Antigravity login not read', { sessionId: session.id, message: err?.message });
+      }
+      console.log('sessionApi: Antigravity login handed to a review', { sessionId: session.id, login: ownLogin, handed: Boolean(agentAuth) });
+    }
     console.log(`sessionApi: ${isAsk(session) ? 'ask' : 'review'} settings handed out`, { sessionId: session.id, plan: onPlan ? session.plan : null });
-    return reply(res, 200, onPlan ? { plan: session.plan } : {});
+    return reply(res, 200, { ...(onPlan ? { plan: session.plan } : {}), ...(agentAuth ? { agentAuth } : {}) });
   }
   if (!session.owner) return sharedSettingsReply(res, session, databases, userSettings, { planOnly });
   const codex = session.options?.agent === 'codex';

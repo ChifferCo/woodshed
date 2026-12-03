@@ -1616,11 +1616,18 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   the refreshed one. xAI refusing a refresh (a 4xx but 408 and 429) is not tried again until a new login is saved,
   since sending a rotated token again can end its whole family; xAI not reached before the call was sent is tried again after a minute, but a call that may have been sent and got no answer (a timeout) is treated as refused, since xAI may have rotated the token; each call waits at most 5 s, so a session's read of its login waits at most about 10 s. The
   refresh keeps every other field of `auth.json`, and nothing of it, no token, is logged.
-- **Antigravity CLI** reviews on the team's `gemini-api-key` alone, through the console's `/gemini` (`geminiProxy.mjs`,
-  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session). It is offered
-  while the console has that key, and is in the default then. It never uses the author's own Google login: a review
-  holds no one's sign-in. `session/review.sh` runs `agy --print` in a home of its own with the session's token as
-  `GEMINI_API_KEY`, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
+- **Antigravity CLI** reviews on the team's `gemini-api-key`, through the console's `/gemini` (`geminiProxy.mjs`,
+  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session), or on the author's
+  own Google login when they turned on **Also use it for reviews of my pull requests** under their Antigravity sign-in
+  on My settings (off until they do: a login saved for sessions never reaches a review by itself, and removing it turns
+  the switch off). It is offered while the console has the key or the author has that switch on, and is in the default
+  then; their own login wins over the team key. agy cannot be given a login by a proxy, so this is the one personal
+  credential a review session holds: `/settings` hands it to that review's session alone (`sessionApi:
+  Antigravity login handed to a review`, only when `review.ownSignIns.antigravity` was recorded at the start and the switch
+  is still on), the entrypoint keeps it for `review.sh`, which copies it into agy's own review home and deletes it when agy
+  ends. The other reviewers in that container and the pull request's code can read it while agy runs, which is why it is
+  opt-in. `session/review.sh` runs `agy --print` in a home of its own, with the session's token as
+  `GEMINI_API_KEY` on the team key, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
   whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
