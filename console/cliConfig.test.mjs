@@ -356,7 +356,7 @@ test('one person has at most 20 changes waiting', () => {
 
 test('describeConfigWrite reads a write as the dialog shows it, and tells a change by its value, not by what is shown', () => {
   const before = { terminal: 'tmux', reviews: 'default', 'review-models': 'default', 'github-name': 'Mia‏Dev', 'github-email': 'mia@example.com' };
-  assert.deepEqual(describeConfigWrite('/api/my/terminal', { terminal: 'herdr' }, before), [{ what: 'Agent terminal for new private sessions', now: 'tmux', after: 'herdr', same: false }]);
+  assert.deepEqual(describeConfigWrite('/api/my/terminal', { terminal: 'herdr' }, before), [{ key: 'terminal', what: 'Agent terminal for new private sessions', now: 'tmux', after: 'herdr', same: false }]);
   const identity = describeConfigWrite('/api/my/github/identity', { name: 'Mia Dev', email: 'mia@example.com' }, before);
   assert.deepEqual(identity.map((r) => [r.now, r.after, r.same]), [['Mia Dev', 'Mia Dev', false], ['mia@example.com', 'mia@example.com', true]], 'a mark left out of what is shown is still a change');
   assert.equal(describeConfigWrite('/api/my/reviews', { choice: null }, before)[0].same, false, 'saving default accepts the wider default: never nothing');

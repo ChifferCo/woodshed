@@ -64,7 +64,7 @@ const shown = (v) => (v === null || v === undefined ? '(none)' : String(v).repla
  * @param {Record<string, string|null>} before  configView's answer now
  * @param {{wideDefaultAccepted?: boolean}} [opts]  whether the person saved the wider review default already (not just
  *   uses it: one who never chose has it recorded only by that save, which a sign-in found later depends on)
- * @returns {{what: string, now: string, after: string, same: boolean}[]|null}  every row, the unchanged ones too, or null for a body
+ * @returns {{key: string, what: string, now: string, after: string, same: boolean}[]|null}  every row, the unchanged ones too, or null for a body
  *   the console cannot read as a change (the page's route would refuse it as well)
  */
 export function describeConfigWrite(pathname, body, before, { wideDefaultAccepted = false } = {}) {
@@ -81,7 +81,7 @@ export function describeConfigWrite(pathname, body, before, { wideDefaultAccepte
   // person cannot open now), and saving the installation's clears it.
   const accepts = pathname === '/api/my/reviews' && body.choice === null && !wideDefaultAccepted;
   const unknown = (key) => SWITCHES.has(key) || key === 'default-repo' || (accepts && key === 'reviews');
-  return rows.map(([key, what, after]) => ({ what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
+  return rows.map(([key, what, after]) => ({ key, what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
 }
 
 /**

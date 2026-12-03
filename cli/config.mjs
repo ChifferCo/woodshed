@@ -198,6 +198,8 @@ export async function configCommand({ origin, rest }, ctx) {
     if (out.status === 401) {
       throw fail(`The sign-in to ${origin} ended: ${why ?? 'it was revoked, or it expired'}. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });
     }
+    // A change the console no longer has is no old console: the caller says what it means (confirmed below).
+    if (out.status === 404 && pathname.startsWith('/api/cli/config/pending/')) return { refusal: { status: 404, error: why ?? 'no such change' } };
     if (out.status === 404 && (method === 'GET' || !why)) throw fail(`${origin} answered 404: a console from before woodshed config`, { status: CONFIG_UNAVAILABLE });
     if (out.status === 403 && /does not reach this/.test(why ?? '')) throw fail(`${origin} does not let the command line change ${key ?? 'settings'}: a console from before woodshed config`);
     if (out.status >= 400) return { refusal: { status: out.status, error: why ?? `${origin} answered ${out.status}` } };
@@ -278,6 +280,10 @@ export async function configCommand({ origin, rest }, ctx) {
     for (let waited = 0; waited < CONFIRM_WAIT_MS; waited += CONFIRM_POLL_MS) {
       await sleep(CONFIRM_POLL_MS);
       const read = await ask(`/api/cli/config/pending/${id}`);
+      // Kept in the console's memory alone: a restart forgets it, and it may or may not have been confirmed before.
+      if (read.refusal?.status === 404) {
+        throw fail(`${origin} no longer has this change (it restarted, or it was answered over 10 minutes ago). woodshed config get ${key} shows what is saved; set it again to ask again.`, { code: EXIT.waiting, status: 'confirm' });
+      }
       if (read.refusal) throw fail(read.refusal.error);
       const state = read.body.pending?.state;
       if (state === 'waiting') continue;

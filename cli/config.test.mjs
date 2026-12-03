@@ -23,7 +23,7 @@ function listen(server) {
 // signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
 // while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
 // none. `answered` is each change she was shown, and her answer.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false } = {}) {
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
@@ -70,6 +70,10 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
       sleep: herPage, hostname: 'mia-laptop', platform: 'test', credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+        // A console restarted since the change was asked: it has none of that id (`pendingGone`).
+        if (pendingGone && new URL(url).pathname.startsWith('/api/cli/config/pending/')) {
+          return Promise.resolve(new Response(JSON.stringify({ error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' }), { status: 404, headers: { 'content-type': 'application/json' } }));
+        }
         return fetch(url, init);
       },
       openBrowser: (url) => { cli.decide({ code: new URL(url).searchParams.get('code'), login: 'mia-dev', approve: true }); },
@@ -319,4 +323,28 @@ test('reviews default is asked for once: after it is confirmed, the same set aga
   const again = await c.run(['config', 'set', 'reviews', 'default']);
   assert.equal(again.code, EXIT.done, again.err);
   assert.equal(c.answered.length, 1, 'not asked again: it is accepted already');
+});
+
+test('the git name and email asked for apart, then both confirmed, are both kept: neither undoes the other', async (t) => {
+  const c = await consoleFor(t, { answer: null });
+  assert.equal((await c.run(['config', 'set', 'github-name', 'Mia D.', '--no-wait'])).code, EXIT.waiting);
+  assert.equal((await c.run(['config', 'set', 'github-email', 'mia@example.org', '--no-wait'])).code, EXIT.waiting);
+  const page = { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1', 'content-type': 'application/json' };
+  const { waiting } = await (await fetch(`${c.origin}/api/my/config-confirm`, { headers: page })).json();
+  assert.equal(waiting.length, 2);
+  for (const change of waiting) {
+    const answered = await (await fetch(`${c.origin}/api/my/config-confirm/${change.id}/confirm`, { method: 'POST', headers: page, body: '{}' })).json();
+    assert.equal(answered.state, 'confirmed');
+  }
+  assert.deepEqual(c.userSettings.gitIdentity('mia-dev'), { name: 'Mia D.', email: 'mia@example.org' }, 'the email\'s Confirm sent the name as it was then, not as it was asked');
+});
+
+test('a change the console no longer has (it restarted) says so, and how to see what is saved or ask again', async (t) => {
+  const c = await consoleFor(t, { answer: null, pendingGone: true });
+  const out = await c.run(['config', 'set', 'terminal', 'herdr', '--json']);
+  assert.equal(out.code, EXIT.waiting);
+  const last = out.lines.at(-1);
+  assert.equal(last.status, 'confirm');
+  assert.match(last.error, /no longer has this change/);
+  assert.doesNotMatch(last.error, /from before woodshed config/, 'not taken for an old console');
 });

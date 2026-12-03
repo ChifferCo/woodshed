@@ -19,6 +19,8 @@
   let open = null;
   // Changes closed with Escape: left alone until this tab is looked at again.
   const later = new Set();
+  // Changes the person unticked: still unticked when a new one comes and the dialog is drawn again.
+  const unticked = new Set();
   // The change the link names: shown even when closed before.
   let asked = new URLSearchParams(window.location.search).get('confirm');
   if (asked) {
@@ -38,7 +40,8 @@
   function show(waiting) {
     const asking = [...new Set(waiting.map((c) => c.by))];
     const several = waiting.length > 1;
-    const picked = new Set(waiting.map((c) => c.id));
+    // A change alone has no box to untick: it is the one asked about.
+    const picked = new Set(waiting.map((c) => c.id).filter((id) => !several || !unticked.has(id)));
     const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true });
     const deny = h('button', { type: 'button', class: 'btn btn-quiet' }, several ? 'Deny all' : 'Deny');
     const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
@@ -47,10 +50,15 @@
     };
     label();
     const changes = waiting.map((c) => {
-      const box = several ? h('input', { type: 'checkbox', checked: true, 'aria-label': `Confirm the change asked ${W.when(c.askedAt)}` }) : null;
+      const box = several ? h('input', { type: 'checkbox', checked: picked.has(c.id), 'aria-label': `Confirm the change asked ${W.when(c.askedAt)}` }) : null;
       box?.addEventListener('change', () => {
-        if (box.checked) picked.add(c.id);
-        else picked.delete(c.id);
+        if (box.checked) {
+          picked.add(c.id);
+          unticked.delete(c.id);
+        } else {
+          picked.delete(c.id);
+          unticked.add(c.id);
+        }
         label();
         if (armed) go.disabled = picked.size === 0;
       });

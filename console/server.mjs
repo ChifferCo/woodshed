@@ -3406,6 +3406,8 @@ export function createHandler({
   // A settings change from the command line's token is never made by it: it waits for its person's Confirm on a page
   // (configConfirm.mjs, public/configConfirm.js), which runs the page's own route with what was sent. One that would
   // change nothing is answered as made, as the route would.
+  // The body field of each config key a write may carry unchanged beside the one it changes (configConfirm.mjs, keep).
+  const KEPT_FIELDS = { 'github-name': 'name', 'github-email': 'email' };
   async function askConfigChange(req, res, pathname, login, signedIn) {
     let body;
     try {
@@ -3417,7 +3419,9 @@ export function createHandler({
     const rows = describeConfigWrite(pathname, body, await view(), { wideDefaultAccepted: userSettings?.acceptedReviewDefault?.(login) === true });
     if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
     if (rows.every((r) => r.same)) return reply(res, 200, await view());
-    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })) });
+    // The keys the body carries only as they were (the git identity's other half): Confirm sends them as they are then.
+    const keep = rows.filter((r) => r.same && KEPT_FIELDS[r.key]).map((r) => r.key);
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep });
     if (!change) return reply(res, 429, { error });
     return reply(res, 202, { pending: { ...change, path: `/settings?confirm=${change.id}` } });
   }
@@ -3431,7 +3435,13 @@ export function createHandler({
       configConfirm.settle(login, id, 'denied');
       return reply(res, 200, { state: 'denied', waiting: configConfirm.waiting(login) });
     }
-    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(taken.body))]), { headers: { 'content-type': 'application/json' } });
+    // A half the command line sent only as it was is sent as it is now: the other half's change, confirmed meanwhile, stays.
+    const body = { ...taken.body };
+    if (taken.keep?.length) {
+      const now = await configView({ userSettings, projectsView }, login);
+      for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
+    }
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
     const held = { status: 0, body: '', writeHead(status) { this.status = status; return this; }, setHeader() {}, end(b) { this.body = b === undefined ? '' : String(b); } };
     try {
       await writeRoute(req, held, taken.path, login);

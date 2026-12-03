@@ -51,11 +51,13 @@ export function createConfigConfirm({ now = Date.now } = {}) {
 
   /**
    * A change the token asked for, waiting for its person, or the one already waiting for the same.
-   * @param {{login: string, by: string, path: string, body: object, rows: {what: string, now: string, after: string}[]}} ask
-   *   `by` is the sign-in that asked (its name on My settings); `rows` what the console reads the change as
+   * @param {{login: string, by: string, path: string, body: object, rows: {what: string, now: string, after: string}[], keep?: string[]}} ask
+   *   `by` is the sign-in that asked (its name on My settings); `rows` what the console reads the change as; `keep` the
+   *   config keys the body sends as they were, not to change, which Confirm sends as they are then (the git identity's
+   *   other half: two halves asked apart must not undo each other)
    * @returns {{change: object|null, error: string|null}}
    */
-  function ask({ login, by, path, body, rows }) {
+  function ask({ login, by, path, body, rows, keep = [] }) {
     sweep();
     const same = [...changes.values()].find((c) => sameAsk(c, login, path, body));
     if (same) return { change: view(same), error: null };
@@ -63,7 +65,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     if (waiting >= MAX_WAITING) return { change: null, error: `you have ${MAX_WAITING} changes waiting for your yes already: answer them on the console first` };
     const id = crypto.randomBytes(16).toString('hex');
     const at = now();
-    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null });
+    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null, keep });
     console.log('configConfirm: asked', { login, id, by, path });
     return { change: view(changes.get(id)), error: null };
   }
@@ -90,7 +92,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     const c = changes.get(id);
     if (!c || c.login !== login || c.state !== 'waiting') return null;
     c.state = 'answering';
-    return { path: c.path, body: JSON.parse(c.bodyText) };
+    return { path: c.path, body: JSON.parse(c.bodyText), keep: c.keep };
   }
 
   /** The answer to a change taken: confirmed (made), refused (the route's own check said no, with its status) or denied. */
