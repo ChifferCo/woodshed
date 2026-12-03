@@ -185,7 +185,8 @@ async function main() {
     await check(session, 'discover', `curl -sS --max-time 20 -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/prod-mcp" -d '${rpc}'`);
   }
   console.log({ taintedAt: session.taintedAt ?? null, prodCalls: mcpCalls.filter((c) => c.claims?.aud !== 'docs').map((c) => c.method), settings: 'see below' });
-  await check(session, 'settings', `jq -c '.permissions.ask' /tmp/woodshed-claude-settings.json; for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^[^ ]*claude( |$).*--settings' | grep -m1 -o -- '--settings [^ ]*' | grep woodshed-claude-settings.json`);
+  const askSettings = await check(session, 'settings', `jq -c '.permissions.ask' /tmp/woodshed-claude-settings.json; for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^[^ ]*claude( |$).*--settings' | grep -m1 -o -- '--settings [^ ]*' | grep woodshed-claude-settings.json`);
+  if (!askSettings.includes('mcp__woodshed-prod') || !askSettings.includes('--settings /tmp/woodshed-claude-settings.json')) throw new Error('claude did not open on the generated settings with the production ask rule');
   if (session.taintedAt) throw new Error('discovery tainted the session');
 
   const callsBeforeTaint = mcpCalls.length;
