@@ -217,6 +217,9 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
       const chunks = [];
       let bytes = 0;
       answer.on('data', (c) => { bytes += c.length; if (bytes <= 1024 * 1024) chunks.push(c); });
+      // Google dropping the answer partway ends the call rather than leaving it open.
+      answer.on('error', () => { if (!res.headersSent) refuse(res, 502, 'the console could not read Google\'s answer'); else res.destroy(); });
+      answer.on('aborted', () => { if (!res.headersSent) refuse(res, 502, 'the console could not read Google\'s answer'); });
       answer.on('end', () => {
         let json = null;
         try {
