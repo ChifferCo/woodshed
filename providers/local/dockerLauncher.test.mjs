@@ -485,6 +485,28 @@ test('a session that may use production never gets the machine\'s Docker, and sa
   assert.ok(!run.some((a) => a.includes('docker.sock')));
 });
 
+test('with lockdownOutsideMachine an eligible session that is not tainted gets the machine\'s Docker, a tainted one never', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const runs = [];
+  const run = async (args) => {
+    runs.push(args);
+    if (args[0] === 'run' && args.includes('stat')) return '999';
+    return args[0] === 'port' ? '127.0.0.1:49153' : '';
+  };
+  const launcher = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', hostDocker: true, lockdownOutsideMachine: true, run });
+  const eligible = await launcher.start('a1b2c3d4', { SESSION_ID: 'a1b2c3d4', WOODSHED_PROD_MCP: '1' });
+  assert.equal(eligible.docker, 'host');
+  assert.equal(eligible.lockdownOutside, true);
+  const run1 = runs.filter((a) => a[0] === 'run' && a.includes('woodshed-a1b2c3d4'))[0];
+  assert.ok(run1.some((a) => a.includes('docker.sock')));
+  const tainted = await launcher.start('b1b2c3d4', { SESSION_ID: 'b1b2c3d4', WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://host.docker.internal:7693' }).catch((e) => e);
+  assert.ok(!tainted.docker || tainted.docker === null);
+  assert.ok(!runs.some((a) => a[0] === 'run' && a.includes('woodshed-b1b2c3d4') && a.some((x) => x.includes('docker.sock'))));
+  const plain = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', hostDocker: true, run });
+  const without = await plain.start('c1b2c3d4', { SESSION_ID: 'c1b2c3d4' });
+  assert.equal(without.lockdownOutside, undefined);
+});
+
 test('stop takes a locked-down session\'s gateway and isolated network with it', async () => {
   const { state, run } = fakeDocker({ statusPort: 1 });
   const launcher = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', run });

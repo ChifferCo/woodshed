@@ -273,7 +273,12 @@ What to know:
 ### Production access and the lockdown
 
 A session that may use production (`../../docs/reference.md`, "Production access") never gets the machine's Docker:
-its root could join the session to any network again. Its own, under Sysbox, stays, since what it starts shares the
+its root could join the session to any network again. Unless the launcher says
+`lockdownOutsideMachine: true` (`createDockerLauncher`): root on the machine it hands the socket of cannot undo the
+lockdown, since a firewall outside that machine enforces it (a VM of the session's own, behind its host's firewall).
+Then an eligible session that is not tainted gets the socket as any other does, and its endpoint says `lockdownOutside`
+so the console may lock it down while it holds it. A session already tainted at its start (a resume) still gets none:
+what it holds must not sit in containers on a Docker. Its own, under Sysbox, stays, since what it starts shares the
 session's network. When the session is tainted, `dockerLauncher.mjs`'s `lockDown` moves it, outside its container:
 
 1. a network of its own, `woodshed-locked-<id>`, `--internal` and with no address of the machine's on it
