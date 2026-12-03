@@ -433,6 +433,13 @@ URL on top of each env file's Repo settings values
   own line (`userSettings: terminal changed`, `reviews of my pull requests`, `own token for shared sessions`, `own
   Codex sign-in for reviews`, `git identity changed`). `answered 404` or `does not let the command line change` is a
   console from before `GET /api/cli/config` (cli/README.md, "Your choices on My settings").
+- **`woodshed config set` exits 2 saying `Not changed yet`, or no dialog asks.** Every set waits for its person's yes on
+  the console (cli/README.md, "Every change waits for your yes on the console"): the console logs `configConfirm: asked`
+  with the sign-in (`by`) and the path, then `configConfirm: confirmed`, `denied`, `refused` (the page route's own check,
+  with its `error`) or `expired` after 10 minutes. `you have 20 changes waiting` is a 429 for someone with that many
+  unanswered. The dialog asks on a page of the console that is open and signed in as that person: it reads
+  `GET /api/my/config-confirm` every 4 s while the tab is shown, and a dialog closed with Escape opens again when the tab
+  is focused. Changes are kept in memory: a restart drops them, and the same set asks again.
 - **Hand off refused, or the new session does not know what the old one did.** The console logs `fleet: session handed
   off` with both ids, the agents, `conversation` and how many `entries` went (console/README.md, "My Woodshed"). `hand-off
   refused, the conversation not read` is statusd not answering `/transcript`: nothing was stopped. `it was stopped meanwhile: nothing

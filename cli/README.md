@@ -738,7 +738,8 @@ no others (`console/cliSessions.mjs`), each as its person:
 - `POST /api/my/sessions`, `POST /api/my/sessions/<id>/resume`, `POST /api/my/sessions/<id>/remove`
 - `POST /api/sessions/<id>/stop`, `POST /api/sessions/<id>/extend`, `POST /api/sessions/<id>/limits`
 - `GET /api/cli/config`, and `woodshed config`'s writes: `POST /api/my/terminal`, `/api/my/reviews`,
-  `/api/my/codex-auth/reviews`, `/api/my/claude-token/shared`, `/api/my/projects/default`, `/api/my/github/identity`
+  `/api/my/codex-auth/reviews`, `/api/my/claude-token/shared`, `/api/my/projects/default`, `/api/my/github/identity`,
+  each kept waiting for its person's yes, and `GET /api/cli/config/pending/<id>`, that yes's answer (below)
 
 ## Your choices on My settings
 
@@ -751,7 +752,7 @@ or value `config` refused, so a token pasted in the wrong place stays out of cap
 | --- | --- | --- |
 | `config list` | Every key below and its value. | 0 |
 | `config get <key>` | One value, bare, for a script (an empty line for none). | 0, 3 unknown key or a secret |
-| `config set <key> <value>` | Changes it, and prints the new value. A change that reaches only sessions started after it says so. | 0, 3 unknown key, a value that is not valid (it lists the valid ones), a secret, or a step My settings needs first |
+| `config set <key> <value> [--no-wait]` | Asks to change it: it changes once you confirm it on the console (below), and then prints the new value. A change that reaches only sessions started after it says so. | 0, 2 still waiting for your yes, 3 unknown key, a value that is not valid (it lists the valid ones), a secret, a step My settings needs first, or a change you denied |
 
 | Key | Values | Route |
 | --- | --- | --- |
@@ -768,7 +769,29 @@ A switch reads `on` only where it has effect, as the page draws it: `claude-toke
 Setting `default-repo` to the installation's default clears your personal repo override.
 
 With `--json`, `list` prints `{"console","config":{…}}`, `get` `{"key","value"}`, and `set`
-`{"event":"set","key","value","changed","note"?,"config":{…}}`.
+`{"event":"pending","key","url","expiresAt","settings":[…]}` while it waits, then
+`{"event":"set","key","value","changed","note"?,"config":{…}}`, or `{"event":"waiting","status":"confirm","key","url",…}`
+with exit 2 when it stops waiting first.
+
+### Every change waits for your yes on the console
+
+`config set` never changes a setting by itself. The command line's sign-in may be an agent's (an MCP client acting as
+you, or an agent running `woodshed` on your computer), and a client may approve its own tool calls, so a yes the agent
+could give is no yes. The console keeps each change waiting (`console/configConfirm.mjs`), and a dialog opens on any page
+of it you have open, at once: what the console read of each change (the setting, its value now and after, never the
+agent's words), the sign-in that asked, and **Deny** and **Confirm**. Confirm runs the page's own route under your
+browser's sign-in, which the command line's token cannot reach. It is held back for its first second, and the dialog
+opens on Deny, so a key pressed in a terminal as it opens is never the yes. Several changes waiting are one dialog, with
+a box to untick each. Escape closes it until the tab is looked at again; the link `set` prints
+(`/settings?confirm=<id>`) opens it at once.
+
+`set` waits for the answer for up to 2 minutes (`--no-wait`: not at all), then exits 2 with the link, its value never
+repeated: a change waits 10 minutes, and the same `set` again waits on the same yes. A change that would change nothing
+is made at once, with nothing to confirm (except `reviews default`, which accepts the wider default). A value of a fixed
+list (`terminal`, the switches) and a git identity with its other half empty are refused before anyone is asked; the
+rest is the page route's own check, run when you confirm, whose refusal `set` gives as before. `woodshed setup` saves
+its reviewer and terminal choices the same way: on a terminal it shows the link and waits; otherwise it stops at that
+step with the link, and goes on from there when run again.
 
 The console reads them for the token at `GET /api/cli/config`, which answers these keys and nothing else, and each
 `set` answers with that same view, never the page's whole My settings answer.

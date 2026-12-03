@@ -12,8 +12,11 @@
 //   POST /api/my/projects/default            default-repo
 //   POST /api/my/github/identity             github-name and github-email
 //
-// Each write runs as the page's does, by the same code; what the command line gets back is this view alone, never the
-// page's whole answer (myView, which says more of the person than the command line asks for).
+// The token never makes a write itself: each waits for its person's yes on a page (configConfirm.mjs), and Confirm runs
+// it as the page's does, by the same code. What the command line gets back is this view alone, never the page's whole
+// answer (myView, which says more of the person than the command line asks for).
+//
+//   GET  /api/cli/config/pending/<id>        a write's answer: waiting, confirmed (with the view), denied, refused, expired
 
 import agents from '../shared/agents.cjs';
 
@@ -22,11 +25,54 @@ export const CLI_CONFIG_PATH = '/api/cli/config';
 export const CONFIG_ROUTES = Object.freeze([
   ['GET', /^\/api\/cli\/config$/],
   ['POST', /^\/api\/my\/(terminal|reviews|codex-auth\/reviews|agent-auth\/(?:grok|opencode)\/reviews|claude-token\/shared|projects\/default|github\/identity)$/],
+  // A write's answer, once its person has said yes or no on the console (configConfirm.mjs).
+  ['GET', /^\/api\/cli\/config\/pending\/[0-9a-f]{32}$/],
 ]);
 
 /** @returns {boolean}  one of the writes above */
 export function isConfigWrite(pathname) {
   return CONFIG_ROUTES[1][1].test(pathname);
+}
+
+// What each write changes, as My settings names it: [the view's key, its label, the value the body sets, as the view
+// would say it]. Read from the body the command line sent, which is what Confirm runs.
+const onOff = (on) => (on === true ? 'on' : on === false ? 'off' : undefined);
+const text = (v) => (typeof v === 'string' || v === null ? v : undefined);
+const WRITES = {
+  '/api/my/terminal': (b) => [['terminal', 'Agent terminal for new private sessions', text(b.terminal)]],
+  '/api/my/reviews': (b) => [
+    ...(Object.hasOwn(b, 'choice') ? [['reviews', 'Who reviews my pull requests', b.choice === null ? 'default' : text(b.choice)]] : []),
+    ...(Object.hasOwn(b, 'models') ? [['review-models', 'Review models', b.models === null || typeof b.models !== 'object' || Array.isArray(b.models) ? undefined : (agents.reviewModelsText(b.models) || 'default')]] : []),
+  ],
+  '/api/my/codex-auth/reviews': (b) => [['codex-reviews', 'Reviews run Codex on my own sign-in', onOff(b.on)]],
+  '/api/my/agent-auth/grok/reviews': (b) => [['grok-reviews', 'Reviews may run Grok Build on my own sign-in', onOff(b.on)]],
+  '/api/my/agent-auth/opencode/reviews': (b) => [['opencode-reviews', 'Reviews may run OpenCode on my own API key', onOff(b.on)]],
+  '/api/my/claude-token/shared': (b) => [['claude-token-shared', 'Shared sessions I start run on my own Claude token', onOff(b.on)]],
+  '/api/my/projects/default': (b) => [['default-repo', 'Default repo for new sessions', text(b.project)]],
+  '/api/my/github/identity': (b) => [['github-name', 'Name on my commits', text(b.name)], ['github-email', 'Email on my commits', text(b.email)]],
+};
+
+// A value as the dialog shows it: one line, no control or direction marks, and not a page long.
+const shown = (v) => (v === null || v === undefined ? '(none)' : String(v).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200));
+
+/**
+ * What a command line write would change, read by the console from what was sent, for the person to confirm.
+ * @param {string} pathname  one of CONFIG_ROUTES' writes
+ * @param {unknown} body  what the command line sent
+ * @param {Record<string, string|null>} before  configView's answer now
+ * @returns {{what: string, now: string, after: string, same: boolean}[]|null}  every row, the unchanged ones too, or null for a body
+ *   the console cannot read as a change (the page's route would refuse it as well)
+ */
+export function describeConfigWrite(pathname, body, before) {
+  const rowsOf = WRITES[pathname];
+  if (!rowsOf || !body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const rows = rowsOf(body);
+  if (!rows.length || rows.some(([, , after]) => after === undefined)) return null;
+  // `same` is told by the values themselves, never by what is shown: a mark the dialog leaves out is still a change.
+  // Saving `default` for who reviews is never nothing, though it reads the same: it accepts the wider default for someone
+  // still on the previous one (cli/README.md, setup's reviews).
+  const accepts = pathname === '/api/my/reviews' && body.choice === null;
+  return rows.map(([key, what, after]) => ({ what, now: shown(before[key]), after: shown(after), same: !(accepts && key === 'reviews') && (before[key] ?? null) === after }));
 }
 
 /**

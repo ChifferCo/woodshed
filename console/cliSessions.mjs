@@ -117,5 +117,6 @@ export async function handleCliCall({ req, res, url, cli, reply, read, write }) 
   if (req.method === 'GET') return read(req, res, url, login);
   // Writes only: the start's wait reads the list every few seconds.
   console.log('cliSessions: call', { login, token: id, path: pathname });
-  return write(req, res, pathname, login);
+  // The sign-in itself too: a settings change waits on its person's yes, which names the sign-in that asked.
+  return write(req, res, pathname, login, signedIn);
 }
