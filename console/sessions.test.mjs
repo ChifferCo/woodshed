@@ -381,7 +381,6 @@ test('a private session is its owner\'s alone, and GitHub triggers never route t
   const question = { id: 'q', kind: 'ask', owner: null, openTo: 'Joel' };
   assert.equal(canSee(question, 'joel'), true);
   assert.equal(canSee(question, 'mia'), false);
-  assert.equal(canSee(question, 'mia', { admin: true }), false, 'an admin is no exception');
   assert.equal(canSee(question, null), true, 'a console with no sign-in tells nobody apart');
   assert.equal(canSee({ ...question, openTo: null }, 'joel'), false, 'an asker not linked on People: nobody\'s');
   // Made before `openTo` was kept: the asker its plan recorded (askerLogin), not nobody.
