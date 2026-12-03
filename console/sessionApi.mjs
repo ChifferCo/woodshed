@@ -556,8 +556,10 @@ async function settingsReply(req, res, session, userSettings, databases, repoSet
     // review.sh registers a secret of its own first, before any reviewer starts, and shows it again to ask for the login: the
     // session's token alone, which every process in the container holds, is not enough. The first registration stands.
     const nonce = req.headers[REVIEW_NONCE_HEADER];
-    if (ownLoginOf && req.headers[REVIEW_LOGIN_HEADER] === 'register' && nonce && fleet?.registerReviewLogin?.(session, nonceHash(nonce).toString('hex'))) {
-      return reply(res, 200, {});
+    if (ownLoginOf && req.headers[REVIEW_LOGIN_HEADER] === 'register') {
+      // A registration that was not taken says so, so a process that lost cannot think it holds the secret.
+      if (nonce && fleet?.registerReviewLogin?.(session, nonceHash(nonce).toString('hex'))) return reply(res, 200, {});
+      return reply(res, 409, { error: 'this review already has its secret registered' });
     }
     const registered = session.review?.loginNonce ? Buffer.from(session.review.loginNonce, 'hex') : null;
     const nonceOk = Boolean(registered && nonce && timingSafeEqual(registered, nonceHash(nonce)));

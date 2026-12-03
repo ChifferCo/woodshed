@@ -1321,7 +1321,7 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
   assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: {} }, 'the start\'s own read never gets it');
   assert.deepEqual(await ask('review-agy', 'guess'), { status: 200, body: {} }, 'no secret registered yet: the session\'s token alone gets nothing');
   assert.equal((await register('review-agy', 'review-sh-secret')).status, 200);
-  assert.equal((await register('review-agy', 'an-injected-reviewers')).status, 200, 'the first registration stands');
+  assert.equal((await register('review-agy', 'an-injected-reviewers')).status, 409, 'the first registration stands, and a loser is told so');
   assert.deepEqual(await ask('review-agy', 'an-injected-reviewers'), { status: 200, body: {} }, 'a process with the token but not the secret gets nothing');
   assert.deepEqual(await ask('review-agy'), { status: 200, body: { agentAuth: '{"token":{"refresh_token":"made-up"}}' } });
   assert.deepEqual(await ask('review-agy'), { status: 200, body: {} }, 'handed once: another reviewer asking with the session\'s token gets none');

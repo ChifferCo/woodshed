@@ -228,9 +228,16 @@ runOpencode() {
 # container holds, does not get the login.
 BASELINE_PIDS=' '
 AGY_NONCE=''
+AGY_INTEGRITY=''
+# The files that run with the login present, which the other reviewers, running as the same user, could rewrite: hashed before any
+# reviewer starts, and checked again before the login is asked for. (The agy binary and the system's tools are root's.)
+agyFilesHash() {
+  sha256sum "$SESSION_DIR/bin/agy" "$SESSION_DIR/antigravitySettings.mjs" "$SESSION_DIR/scrubLogin.mjs" 2>/dev/null | sha256sum
+}
 registerAgyNonce() {
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] || return 0
   AGY_NONCE=$(head -c 24 /dev/urandom | base64 | tr -d '=+/\n')
+  AGY_INTEGRITY=$(agyFilesHash)
   BASELINE_PIDS=" $(ps -u "$(id -u)" -o pid= 2>/dev/null | tr -s ' \n' ' ') "
   printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
     | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null \
@@ -284,7 +291,16 @@ runAntigravity() {
   done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key login
-  [ "${REVIEW_ANTIGRAVITY_AUTH:-}" != own ] || killLeftovers
+  if [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then
+    killLeftovers
+    # Fail closed: a file that runs with the login changed since before the other reviewers started.
+    if [ -z "$AGY_INTEGRITY" ] || [ "$(agyFilesHash)" != "$AGY_INTEGRITY" ]; then
+      say "A file Antigravity CLI runs with its author's login changed while the other reviewers ran, so it does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "a file Antigravity CLI runs with its author's login changed while the other reviewers ran, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+  fi
   login=$(fetchAgyLogin) && [ -n "$login" ] && auth=own
   if [ "$auth" = own ]; then
     # On the author's own login agy reads no text a third party wrote: only the pull request's title and body, from its
@@ -319,11 +335,27 @@ runAntigravity() {
   if [ "$auth" = own ]; then
     (umask 077 && printf '%s' "$login" > "$home/.gemini/antigravity-cli/antigravity-oauth-token") || { say "Could not write Antigravity CLI's login"; return 0; }
   fi
+  # What other people wrote, that the other reviewers worked from, is moved out of the checkout (which agy can read) for the run
+  # and put back after: the whole discussion, the earlier comments' records and the other reviewers' folders and logs.
+  local stash='' item
+  if [ "$auth" = own ]; then
+    stash=$(mktemp -d "$HOME/.review-stash.XXXXXX") && chmod 700 "$stash" || { say "Could not set aside the discussion from Antigravity CLI"; return 0; }
+    for item in "$DIR/context.md" "$DIR/earlier-comments.jsonl" "$CODEX_DIR" "$GROK_DIR" "$OPENCODE_DIR" "$DIR"/logs/codex.* "$DIR"/logs/grok.* "$DIR"/logs/opencode.*; do
+      [ -e "$item" ] && mv "$item" "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)"
+    done
+  fi
   HOME=$home WOODSHED_AGY_AUTH=$auth \
     timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
     "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
     > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
   code=$?
+  if [ -n "$stash" ]; then
+    for item in "$DIR/context.md" "$DIR/earlier-comments.jsonl" "$CODEX_DIR" "$GROK_DIR" "$OPENCODE_DIR" "$DIR"/logs/codex.* "$DIR"/logs/grok.* "$DIR"/logs/opencode.*; do
+      # Glob patterns that matched nothing stay literal: only a name that was set aside is put back.
+      [ -e "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)" ] && mv "$stash/$(printf '%s' "${item#"$DIR"/}" | tr / _)" "$item"
+    done
+    rm -rf "$stash"
+  fi
   [ -z "$fresh" ] || rm -rf "$fresh"
   # The login is not kept for anything that runs after agy, nor in anything agy wrote.
   rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token"
