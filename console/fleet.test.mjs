@@ -3966,7 +3966,7 @@ test('a QA run with no Claude to run on releases the held approval without the s
     await t.fleet.tick();
     assert.deepEqual(t.calls.reviews.map((r) => r.event), ['APPROVE']);
     const qaLink = `https://console.test/s/${qa.id}`;
-    assert.match(t.calls.reviews[0].body, new RegExp(`QA did not finish: it had no Claude to run on\\. The console says why and how to fix it: ${qaLink.replace(/\./g, '\\.')}\\.$`));
+    assert.ok(t.calls.reviews[0].body.endsWith(`QA did not finish: it had no Claude to run on. The console says why and how to fix it: ${qaLink}.`), t.calls.reviews[0].body);
     const published = [...t.calls.reviews.map((r) => r.body), ...t.calls.comments.map((c) => c.body)].join('\n');
     assert.doesNotMatch(published, /token|switched|My settings|anthropic-api-key/, 'nothing of the starter\'s settings on the pull request');
   }
