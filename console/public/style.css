@@ -751,6 +751,8 @@ dialog.confirm .share-link { display: flex; align-items: center; justify-content
 .launch-body[hidden] { display: none; }
 .home { padding: 24px; display: flex; flex-direction: column; gap: 18px; max-width: 1040px; overflow-y: auto; min-width: 0; }
 .home[hidden] { display: none; }
+/* Its tabs keep their height: a strip with overflow hidden would otherwise shrink to its border once the cards overflow. */
+.home > .seg { flex-shrink: 0; }
 .launch-title { margin: 0 0 4px; font: 700 22px/1.25 "Red Hat Display", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
 .launch-form { display: flex; flex-direction: column; gap: 12px; }
 .launch-form[hidden], .launch-card[hidden] { display: none; }
