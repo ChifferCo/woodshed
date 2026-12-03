@@ -193,8 +193,7 @@
   }
 
   // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
-  // has not tried it again (a start clears `error` when it begins, so one queued with an error is waiting on the
-  // provider, never on its owner's limit). It shows the provider's words and its reason, not the line's.
+  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
   function waitsForProvider(s) {
     return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
   }

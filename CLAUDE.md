@@ -681,11 +681,12 @@ URL on top of each env file's Repo settings values
   read on the next tick, about 10 seconds later. With nothing saved a setting is
   its environment value (`WOODSHED_MAX_SESSIONS`, `_IDLE_HOURS`,
   `_LIFETIME_HOURS`) or the page's default.
-- **A session waits in the queue with `AWS has no room for another session`.**
-  The account's Fargate vCPU quota is used up: `aws service-quotas
+- **A session waits in the queue with `AWS has no room for another session`, or "Waiting for room".**
+  On AWS the account's Fargate vCPU quota is used up: `aws service-quotas
   get-service-quota --service-code fargate --quota-code L-3032A538` shows it.
-  The console logs `fleet: AWS has no room, session back in the queue` and
-  tries again every minute. Stop a session, or ask AWS for more.
+  The console logs `fleet: provider has no room, session back in the queue` and
+  tries again every minute (any provider: a launcher's `Capacity is unavailable: <why>` shows its `<why>` on the
+  session's page). Stop a session, or ask the provider for more.
 - **A My Woodshed session stays Waiting.** Its owner has as many sessions
   with a Fargate task as the Console settings limit allows: the console logs
   `fleet: private session waits in line, at the limit` with `running`,

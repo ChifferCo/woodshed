@@ -465,7 +465,7 @@ Verdict: APPROVE
   }),
   // @local's own session the provider had no room for, with a non-AWS reason, whose retry came due a moment ago and
   // has not been tried again: it waits for the provider, not for one of @local's slots, so no line and no `N of M`.
-  session('7e7e7e7e', 26702, 'A private session waiting for the provider', {
+  session('7e7e7e70', 26702, 'A private session waiting for the provider', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'queued', startedAt: null, stoppedAt: null, stopReason: null, prUrl: null,
     retryAt: new Date(Date.now() - 1_000).toISOString(), error: 'getting the session image and its databases onto a host',
   }),

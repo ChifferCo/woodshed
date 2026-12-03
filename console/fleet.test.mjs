@@ -1985,7 +1985,7 @@ test('startError puts AWS\'s words on AWS\'s errors alone, and shows a launcher\
   const pool = { name: 'pool', words: { noRoom: { detail: 'The pool has no host free right now.' } } };
   assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), pool), 'getting the session image and its databases onto a host');
   assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), { name: 'aws' }), 'getting the session image and its databases onto a host');
-  assert.equal(startError(new Error('RESOURCE:MEMORY'), pool), 'The pool has no host free right now. (RESOURCE:MEMORY)', 'the provider\'s words, not AWS\'s');
+  assert.equal(startError(new Error('RESOURCE:MEMORY'), pool), 'RESOURCE:MEMORY', 'not AWS\'s words; the page adds the provider\'s');
   assert.equal(startError(new Error('docker exploded'), pool), 'docker exploded');
 });
 

@@ -30,7 +30,6 @@ import {
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
-import { providerWords } from './providerWords.mjs';
 import logins from './public/logins.cjs';
 import agents from '../shared/agents.cjs';
 const { findLogin, sameLogin } = logins;
@@ -160,16 +159,16 @@ const PROVIDER_REASON_RE = /Capacity is unavailable: (.+)/i;
 
 /**
  * @param {unknown} err
- * @param {{name?: string|null, words?: {noRoom?: {detail?: string}}|null}|null} [provider]  where sessions run
+ * @param {{name?: string|null}|null} [provider]  where sessions run
  * @returns {string}  why a start failed. When there was no room: a launcher's own `Capacity is unavailable: <why>` is
- *   its `<why>`; ECS's words are put in AWS's (Fargate's quota) and, on any other provider, in that provider's.
+ *   its `<why>`; ECS's words are put in AWS's (Fargate's quota); on any other provider the raw line stays, the page supplying the provider's words.
  */
 export function startError(err, provider = null) {
   const line = firstLine(err);
   if (!NO_ROOM_RE.test(line)) return line;
   const own = PROVIDER_REASON_RE.exec(line);
   if (own) return own[1].trim();
-  if (provider?.name && provider.name !== 'aws') return `${providerWords(provider).words.noRoom.detail} (${line})`;
+  if (provider?.name && provider.name !== 'aws') return line;
   return `AWS has no room for another session: the account's Fargate vCPU quota or the region's capacity is used up. Stop a session and try again, or raise the quota (${line})`;
 }
 
@@ -898,7 +897,7 @@ export function createFleet({
   async function launchNow(session) {
     // Two callers can list the same queued session before either has launched it.
     if (session.status !== 'queued') return;
-    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null });
+    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null, error: null });
     console.log('fleet: starting session', { id: session.id, number: session.number, launcher: launcher.kind });
     if (!session.owner) {
       const { plan, why, login, refused } = await planFor(session);
