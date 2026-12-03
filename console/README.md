@@ -1630,7 +1630,7 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   linked issues, only the title, description, diff and base rules), from a home of its own whose login file is deleted when
   it ends. `scrubLogin.mjs` removes the login's token values, and any token of Google's shape, from anything the review
   wrote, and if it cannot, nothing agy wrote is used. Overlapping asks for the login are claimed atomically, so only one
-  gets it. The session's token alone does not get the login: `review.sh` registers a secret of its own with
+  gets it. agy runs in a home made fresh once the other reviewers ended, so a startup hook one of them left in the usual one is not run with the login present. The registered secret is kept as a hash on the session record (a console restart does not open registration again), and the report check also looks at every string the report decodes to, so a JSON-escaped token is caught. The session's token alone does not get the login: `review.sh` registers a secret of its own with
   the console before any reviewer starts (held in a shell variable, never exported), and asks with it, so a prompt-injected
   reviewer holding only the token gets nothing. The console also refuses a report, from whoever sends it, that carries the
   author's token or a token of Google's shape (`sessionApi: a report refused, it carries its author's login`). **Not

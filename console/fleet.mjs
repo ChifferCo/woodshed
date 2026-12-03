@@ -2442,6 +2442,17 @@ export function createFleet({
    * @param {{claude: boolean, codex: boolean, agent: boolean}} given
    * @returns {{claude: boolean, codex: boolean, agent: boolean}}  the one in force
    */
+  /**
+   * A review's registered secret for its author's Google login (sessionApi.mjs), kept as a hash on the session record: the first
+   * registration of a run stands and a restart of the console does not open it again.
+   * @returns {boolean}  whether this registration was taken
+   */
+  function registerReviewLogin(session, hash) {
+    if (!session?.review || session.review.loginNonce) return false;
+    update(session, { review: { ...session.review, loginNonce: hash } });
+    return true;
+  }
+
   function rememberCredentials(session, given) {
     if (session.credentialsGiven) return session.credentialsGiven;
     update(session, { credentialsGiven: given });
@@ -3909,7 +3920,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, registerReviewLogin, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

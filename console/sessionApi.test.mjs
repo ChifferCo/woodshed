@@ -1309,7 +1309,7 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
   ];
   let on = true;
   const given = [];
-  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; given.push(session.id); } };
+  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; given.push(session.id); }, registerReviewLogin: (s, hash) => { if (s.review.loginNonce) return false; s.review.loginNonce = hash; return true; } };
   const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: (login, id) => on && login === 'joel' && id === 'antigravity', agentAuth: async () => '{"token":{"refresh_token":"made-up"}}' };
   const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
@@ -1335,7 +1335,7 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
 test('two overlapping asks for a review\'s Antigravity login: only one is handed it', async (t) => {
   t.mock.method(console, 'log', () => {});
   const sessions = [{ id: 'd9d9d9d9', status: 'running', token: 'review-race', kind: 'pr', number: 9, review: { base: 'main', ownSignIns: { antigravity: { login: 'joel' } } }, startedBy: 'joel' }];
-  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; } };
+  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; }, registerReviewLogin: (s, hash) => { if (s.review.loginNonce) return false; s.review.loginNonce = hash; return true; } };
   const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: () => true, agentAuth: async () => { await new Promise((r) => setTimeout(r, 30)); return '{"token":{"refresh_token":"made-up"}}'; } };
   const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
@@ -1818,4 +1818,30 @@ test('a report that carries its author\'s Google login is refused, whoever sends
   assert.equal(reportCarriesLogin('quoting 1//made-up-refresh-token-0123456789 now', login), true);
   assert.equal(reportCarriesLogin('a refreshed one ya29.someOtherAccessTokenAgyGot123456 here', login), true, 'a token of Google\'s shape, not the one given');
   assert.equal(reportCarriesLogin('fine', null), false);
+  const { decodedStrings } = await import('./sessionApi.mjs');
+  const escaped = '{"summary":"x 1//\\u006dade-up-refresh-token-0123456789"}';
+  assert.equal(reportCarriesLogin(escaped, login), false, 'the wire text hides it');
+  assert.equal(reportCarriesLogin(decodedStrings(escaped), login), true, 'the decoded strings do not');
+});
+
+test('a console restart during a review does not let another holder of the session token register for the login', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const sessions = [{ id: 'e9e9e9e9', status: 'running', token: 'review-restart', kind: 'pr', number: 9, review: { base: 'main', ownSignIns: { antigravity: { login: 'joel' } } }, startedBy: 'joel' }];
+  // The fleet keeps the registration on the session record, as fleet.registerReviewLogin does, so a new api over it sees it.
+  const fleet = { sessions: () => sessions, rememberCredentials: (s, g) => { s.credentialsGiven = s.credentialsGiven ?? g; }, registerReviewLogin: (s, hash) => { if (s.review.loginNonce) return false; s.review.loginNonce = hash; return true; } };
+  const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: () => true, agentAuth: async () => '{"token":{"refresh_token":"made-up"}}' };
+  const serve = async () => {
+    const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+    const server = http.createServer((req, res) => { handle(req, res); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    return server.address().port;
+  };
+  const h = (login, nonce) => ({ 'x-woodshed-review-login': login, 'x-woodshed-review-nonce': nonce });
+  const first = await serve();
+  await request(first, { path: '/settings', authorization: 'Bearer review-restart', headers: h('register', 'review-sh') });
+  const second = await serve(); // the console restarted: new process, same session record
+  await request(second, { path: '/settings', authorization: 'Bearer review-restart', headers: h('register', 'injected') });
+  assert.deepEqual(await request(second, { path: '/settings', authorization: 'Bearer review-restart', headers: h('1', 'injected') }), { status: 200, body: {} }, 'a later registration is refused');
+  assert.equal((await request(second, { path: '/settings', authorization: 'Bearer review-restart', headers: h('1', 'review-sh') })).body.agentAuth !== undefined, true, 'review.sh\'s own secret still works');
 });

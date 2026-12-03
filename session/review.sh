@@ -259,7 +259,7 @@ killLeftovers() {
 }
 
 runAntigravity() {
-  local code home=$ANTIGRAVITY_REVIEW_HOME path
+  local code home=$ANTIGRAVITY_REVIEW_HOME path fresh=''
   for path in .agents .agent _agents _agent; do
     if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
       say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
@@ -301,6 +301,12 @@ runAntigravity() {
   else
     say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
   fi
+  if [ "$auth" = own ]; then
+    # A home made now, once the other reviewers ended: one of them could have left a startup hook in the usual one, which agy
+    # would run with the login present.
+    rm -rf "$home"
+    home=$(mktemp -d "$HOME/.antigravity-review-own.XXXXXX") && fresh=$home || { say "Could not make Antigravity CLI's home"; return 0; }
+  fi
   mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"
   printf '{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}\n' > "$home/.gemini/antigravity-cli/cache/onboarding.json"
   # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
@@ -318,6 +324,7 @@ runAntigravity() {
     "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
     > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
   code=$?
+  [ -z "$fresh" ] || rm -rf "$fresh"
   # The login is not kept for anything that runs after agy, nor in anything agy wrote.
   rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token"
   if [ "$auth" = own ]; then

@@ -429,8 +429,6 @@ export const PLAN_ONLY_HEADER = 'x-woodshed-plan-only';
 const REVIEW_LOGIN_HEADER = 'x-woodshed-review-login';
 /** The reviews whose login has been claimed by an ask, so overlapping asks cannot both be handed it. */
 const reviewLoginClaimed = new Set();
-/** The hash of the secret review.sh registered for each review that may be handed its author's login. */
-const reviewNonces = new Map();
 /** The header that carries that secret. */
 const REVIEW_NONCE_HEADER = 'x-woodshed-review-nonce';
 async function sharedSettingsReply(res, session, databases, userSettings, { planOnly = false } = {}) {
@@ -553,15 +551,15 @@ async function settingsReply(req, res, session, userSettings, databases, repoSet
     // Never in a question's answer, nor in the start's own plan-only read.
     let agentAuth = null;
     const nonceHash = (value) => createHash('sha256').update(String(value ?? '')).digest();
+    // Kept on the session record, so a console restart during the review does not let a process that holds only the session's token register its own.
     const ownLoginOf = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
     // review.sh registers a secret of its own first, before any reviewer starts, and shows it again to ask for the login: the
     // session's token alone, which every process in the container holds, is not enough. The first registration stands.
     const nonce = req.headers[REVIEW_NONCE_HEADER];
-    if (ownLoginOf && req.headers[REVIEW_LOGIN_HEADER] === 'register' && nonce && !reviewNonces.has(session.id)) {
-      reviewNonces.set(session.id, nonceHash(nonce));
+    if (ownLoginOf && req.headers[REVIEW_LOGIN_HEADER] === 'register' && nonce && fleet?.registerReviewLogin?.(session, nonceHash(nonce).toString('hex'))) {
       return reply(res, 200, {});
     }
-    const registered = reviewNonces.get(session.id);
+    const registered = session.review?.loginNonce ? Buffer.from(session.review.loginNonce, 'hex') : null;
     const nonceOk = Boolean(registered && nonce && timingSafeEqual(registered, nonceHash(nonce)));
     const ownLogin = req.headers[REVIEW_LOGIN_HEADER] === '1' && nonceOk ? ownLoginOf : null;
     // Claimed before anything is awaited, so two overlapping asks cannot both pass: the first takes the login, the rest get none.
@@ -937,9 +935,21 @@ function reviewReportReply(req, res, session, fleet, userSettings) {
     leaks: async (text) => {
       const login = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
       if (!login || !userSettings?.agentAuth) return false;
-      return reportCarriesLogin(text, await userSettings.agentAuth(login, 'antigravity').catch(() => null));
+      const loginText = await userSettings.agentAuth(login, 'antigravity').catch(() => null);
+      // The wire text and every string it decodes to: a token written with JSON escapes passes the first, never the second.
+      return reportCarriesLogin(text, loginText) || reportCarriesLogin(decodedStrings(text), loginText);
     },
   });
+}
+
+/** Every string in a JSON text, decoded and joined, or '' for text that is not JSON. */
+export function decodedStrings(text) {
+  let json;
+  try { json = JSON.parse(text); } catch { return ''; }
+  const out = [];
+  const walk = (v) => { if (typeof v === 'string') out.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  walk(json);
+  return out.join('\n');
 }
 
 /** Whether a report holds a token of `loginText` (an Antigravity login file), or one of Google's shape. Values never logged. */
