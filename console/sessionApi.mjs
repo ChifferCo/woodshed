@@ -321,7 +321,7 @@ export function createSessionApi({
     if (pathname === '/issues') return issueReply(req, res, session, asks);
     if (pathname === '/qa-report') return qaReportReply(req, res, session, fleet);
     if (pathname === '/qa-log') return qaLogReply(req, res, session, fleet);
-    if (pathname === '/review-log') return reviewLogReply(req, res, session, fleet);
+    if (pathname === '/review-log') return reviewLogReply(req, res, session, fleet, userSettings);
     if (pathname === '/qa-video') return qaRecordingReply(req, res, session, fleet, VIDEO);
     if (pathname === '/qa-poster') return qaRecordingReply(req, res, session, fleet, POSTER);
     if (pathname === '/review-report') return reviewReportReply(req, res, session, fleet, userSettings);
@@ -859,13 +859,30 @@ async function qaLogReply(req, res, session, fleet) {
 }
 
 // A review session's run log, the same (session/review.sh).
-async function reviewLogReply(req, res, session, fleet) {
+async function reviewLogReply(req, res, session, fleet, userSettings) {
   return runLogReply(req, res, session, {
     kind: 'review', mine: isReview(session), save: fleet.reviewLog?.bind(fleet),
+    // The log is kept after the review and read by administrators, not only its author: a review that holds its author's
+    // login keeps no token of it, whoever sent the text.
+    clean: async (text) => {
+      const login = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
+      if (!login) return text;
+      return redactLogin(text, await userSettings?.agentAuth?.(login, 'antigravity').catch(() => null));
+    },
   });
 }
 
-async function runLogReply(req, res, session, { kind, mine, save }) {
+/** `text` with the tokens of `loginText` (an Antigravity login file), and any token of Google's shape, taken out. */
+export function redactLogin(text, loginText) {
+  let out = text.replace(/ya29\.[A-Za-z0-9._-]{20,}|1\/\/[A-Za-z0-9._-]{20,}/g, '[removed: a login]');
+  try {
+    const login = JSON.parse(loginText ?? '');
+    for (const t of [login?.token?.refresh_token, login?.token?.access_token]) if (typeof t === 'string' && t.length >= 8) out = out.split(t).join('[removed: a login]');
+  } catch { /* no login to match against: the shapes alone */ }
+  return out;
+}
+
+async function runLogReply(req, res, session, { kind, mine, save, clean = null }) {
   if (!mine || !save) {
     req.resume();
     return reply(res, 404, { error: `only a ${kind} session has a run log to send` });
@@ -881,7 +898,8 @@ async function runLogReply(req, res, session, { kind, mine, save }) {
     if (bytes > MAX_QA_LOG_BYTES) return reply(res, 413, { error: 'too large' });
     chunks.push(chunk);
   }
-  const text = Buffer.concat(chunks).toString('utf8');
+  let text = Buffer.concat(chunks).toString('utf8');
+  if (clean) text = await clean(text);
   save(session, text);
   return reply(res, 200, { saved: true });
 }

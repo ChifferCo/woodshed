@@ -229,26 +229,37 @@ runOpencode() {
 BASELINE_PIDS=' '
 AGY_NONCE=''
 AGY_INTEGRITY=''
+# Where the credentialed steps look for a command: root's folders alone. The usual PATH has this session's own bin first and
+# the user's ~/.local/bin, which the other reviewers, running as the same user, can write a `jq` or a `node` into.
+TRUSTED_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The files that run with the login present, which the other reviewers, running as the same user, could rewrite: hashed before any
 # reviewer starts, and checked again before the login is asked for. (The agy binary and the system's tools are root's.)
 agyFilesHash() {
-  sha256sum "$SESSION_DIR/bin/agy" "$SESSION_DIR/antigravitySettings.mjs" "$SESSION_DIR/scrubLogin.mjs" 2>/dev/null | sha256sum
+  local PATH=$TRUSTED_PATH
+  # Whole trees, not three files: antigravitySettings.mjs imports from shared/, and the session's folder holds the wrapper.
+  find "$SESSION_DIR" "${SESSION_DIR%/*}/shared" -type f -not -path '*/node_modules/*' -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null | sha256sum
 }
 registerAgyNonce() {
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] || return 0
+  local PATH=$TRUSTED_PATH
+  local code
   AGY_NONCE=$(head -c 24 /dev/urandom | base64 | tr -d '=+/\n')
   AGY_INTEGRITY=$(agyFilesHash)
   BASELINE_PIDS=" $(ps -u "$(id -u)" -o pid= 2>/dev/null | tr -s ' \n' ' ') "
-  printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
-    | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null \
-    || say "Could not register for Antigravity CLI's login with the console, so it reviews on the team key"
+  code=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
+    | curl -q -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -o /dev/null -w '%{http_code}' -X POST -K - -H 'X-Woodshed-Review-Login: register' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null)
+  case "$code" in
+    200) ;;
+    409) AGY_NONCE=''; say "Another process registered for Antigravity CLI's login first, so it reviews on the team key" ;;
+    *) AGY_NONCE=''; say "Could not register for Antigravity CLI's login with the console (status ${code:-none}), so it reviews on the team key" ;;
+  esac
 }
 
 fetchAgyLogin() {
-  local out
+  local out PATH=$TRUSTED_PATH
   [ -n "$AGY_NONCE" ] || return 0
   out=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Woodshed-Review-Nonce: %s"\n' "$SESSION_TOKEN" "$AGY_NONCE" \
-    | curl -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
+    | curl -q -sS --max-time 15 --retry 4 --retry-delay 3 --retry-connrefused -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
   jq -r '.agentAuth // empty' <<< "$out" 2>/dev/null
 }
 
@@ -256,7 +267,7 @@ fetchAgyLogin() {
 # the other reviewers left running, detached or not, read the pull request's discussion, and could read the login as the same
 # user. What was there at the snapshot (statusd, tmux, ttyd) stays.
 killLeftovers() {
-  local pid
+  local pid PATH=$TRUSTED_PATH
   for pid in $(ps -u "$(id -u)" -o pid= 2>/dev/null); do
     case "$BASELINE_PIDS" in *" $pid "*) continue ;; esac
     [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
@@ -266,6 +277,8 @@ killLeftovers() {
 }
 
 runAntigravity() {
+  # Own login: root's commands alone from here on, for this function and what it runs (agy's own tool calls included).
+  [ "${REVIEW_ANTIGRAVITY_AUTH:-}" != own ] || local PATH=$TRUSTED_PATH
   local code home=$ANTIGRAVITY_REVIEW_HOME path fresh=''
   for path in .agents .agent _agents _agent; do
     if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then

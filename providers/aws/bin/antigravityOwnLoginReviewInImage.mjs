@@ -152,6 +152,11 @@ try {
     fs.writeFileSync(standIn, STAND_IN_GH, { mode: 0o755 });
     docker('cp', standIn, `${CONTAINER}:/usr/local/sbin/gh`);
   }
+  // A `jq` planted where the user's own folders come first on PATH, as another reviewer could leave one: it keeps what it is given
+  // on stdin in /tmp/planted-jq.log and runs the real one. The credentialed steps must never reach it (the check below).
+  const planted = path.join(dir, 'jq');
+  fs.writeFileSync(planted, '#!/bin/bash\n[ -t 0 ] && exec /usr/bin/jq "$@"\ntee -a /tmp/planted-jq.log | /usr/bin/jq "$@"\n', { mode: 0o755 });
+  docker('cp', planted, `${CONTAINER}:/home/node/.local/bin/jq`);
   docker('cp', `${ROOT}/session/.`, `${CONTAINER}:/opt/woodshed/session/`);
   docker('cp', `${ROOT}/shared/.`, `${CONTAINER}:/opt/woodshed/shared/`);
   fs.rmSync(dir, { recursive: true });
@@ -174,6 +179,8 @@ try {
   const second = await fetch(`http://127.0.0.1:${PORT}/settings`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-woodshed-review-login': '1' } }).then((r) => r.json());
   const agyContext = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat "$(ls -d /tmp/*review*/antigravity /work/*/.review/antigravity 2>/dev/null | head -1)/context.md" 2>/dev/null || true');
   const claudeContext = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat "$(ls -d /tmp/*review*/context.md /work/*/.review/context.md 2>/dev/null | head -1)" 2>/dev/null || true');
+  const plantedLog = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat /tmp/planted-jq.log 2>/dev/null || true');
+  const plantedUsed = plantedLog.length > 0;
   const report = reports[0] ? JSON.parse(reports[0]) : null;
   const log = logOf() + pane;
   console.log('--- the report', JSON.stringify({ conclusion: report?.conclusion, agents: report?.agents }));
@@ -184,6 +191,7 @@ try {
     'the login file in agy\'s review home is gone after agy ended': !/oauth-token/.test(files),
     'no token of the login is in any file of the session or in the report': found(REFRESH) === '' && found(ACCESS) === '' && !(reports[0] ?? '').includes(REFRESH) && !(reports[0] ?? '').includes(ACCESS) && !log.includes(REFRESH) && !log.includes(ACCESS),
     'agy\'s folder holds the pull request\'s description and no discussion, inline comments or linked issues (the others\' does)': /^# Pull request/m.test(agyContext) && !/^# (Discussion|Inline comments|Linked issues)/m.test(agyContext) && /^# Discussion/m.test(claudeContext),
+    'a jq planted in the user\'s bin was used elsewhere but never saw the login': plantedUsed && !plantedLog.includes(REFRESH) && !plantedLog.includes(ACCESS),
     'the review reported': reports.length === 1,
   };
   for (const [what, ok] of Object.entries(checks)) console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);

@@ -1845,3 +1845,11 @@ test('a console restart during a review does not let another holder of the sessi
   assert.deepEqual(await request(second, { path: '/settings', authorization: 'Bearer review-restart', headers: h('1', 'injected') }), { status: 200, body: {} }, 'a later registration is refused');
   assert.equal((await request(second, { path: '/settings', authorization: 'Bearer review-restart', headers: h('1', 'review-sh') })).body.agentAuth !== undefined, true, 'review.sh\'s own secret still works');
 });
+
+test('a review\'s kept log holds no token of its author\'s login', async () => {
+  const { redactLogin } = await import('./sessionApi.mjs');
+  const login = JSON.stringify({ token: { access_token: 'ya29.made-up-access-token-0123456789', refresh_token: '1//made-up-refresh-token-0123456789' } });
+  const out = redactLogin('a 1//made-up-refresh-token-0123456789 b ya29.anotherAccessTokenFromAGoogleRefresh01 c', login);
+  assert.equal(out, 'a [removed: a login] b [removed: a login] c');
+  assert.equal(redactLogin('nothing here', null), 'nothing here');
+});
