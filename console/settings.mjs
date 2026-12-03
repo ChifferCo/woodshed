@@ -161,8 +161,20 @@ export function createSettings({ config, secrets, appKey, appApi, webhookUrl, ch
     onReplace(name, text);
   }
 
-  async function remove(name) {
+  /**
+   * @param {string} name
+   * @param {{kind: string|null, prefix: string|null}|null} [store]  the store the page showed when it asked: where
+   *   the page chooses it (secretSlot.mjs), another tab may have switched it since, and Remove deletes for good
+   */
+  async function remove(name, store = null) {
     specOrThrow(name);
+    if (typeof secrets.describe === 'function') {
+      const now = secrets.describe();
+      if (!store || store.kind !== (now.kind ?? null) || (store.prefix ?? null) !== (now.prefix ?? null)) {
+        console.warn('settings: remove refused, the secrets manager changed since the page loaded', { name, asked: store, now: { kind: now.kind ?? null, prefix: now.prefix ?? null } });
+        throw refusal('the secrets manager was changed since this page loaded, so nothing was removed: reload the page and look again');
+      }
+    }
     const kept = keptBecause(name);
     if (kept) throw refusal(kept);
     if (!canRemove()) throw refusal('this console\'s secret store cannot make a secret again once it is deleted: replace it instead');

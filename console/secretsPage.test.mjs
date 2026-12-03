@@ -30,6 +30,9 @@ const row = (name, fields) => ({ name, group: 'session', kind: 'line', readable:
 
 async function loadPage(secrets, webhook = null, { hash = '', manager = { canChoose: false, configured: true, kind: 'aws' }, checks = { active: true, secret: true, url: true, missingEvents: [] }, confirmChange = () => {} } = {}) {
   const app = element('div');
+  // What the page posted, for a test to read.
+  const posted = [];
+  app.posted = posted;
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -47,7 +50,7 @@ async function loadPage(secrets, webhook = null, { hash = '', manager = { canCho
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), interval: (fn, ms) => context.setInterval?.(fn, ms), timeout: (fn, ms) => context.setTimeout(fn, ms), on: (target, type, fn) => target.addEventListener?.(type, fn) }),
     getJson: async (path) => answers[path],
     webhookChecks: () => checks, eventName: (e) => e, confirmChange,
-    postJson: async () => ({ ok: true }),
+    postJson: async (path, body) => { posted.push([path, body]); return { ok: true }; },
   };
   const context = vm.createContext({ window: { Woodshed: W, location: { hash } }, document: { getElementById: () => app, activeElement: null }, setTimeout });
   vm.runInContext(rowsSource, context);
@@ -147,6 +150,21 @@ test('a secret just removed shows as Not set, with Set, while the listing still 
   assert.match(textOf(shown), /No value yet/);
   assert.deepEqual(buttonsIn(shown), ['Review change', 'Cancel'], 'Set, and no Remove or Show');
   assert.match(textOf(shown), /Removed\. Set it here to give it a value again\./);
+});
+
+test('Remove names the store the page shows where the page chooses it, and none where the installation fixes it', async () => {
+  for (const [manager, store] of [
+    [{ canChoose: true, configured: true, kind: 'aws', prefix: 'team-a/' }, { kind: 'aws', prefix: 'team-a/' }],
+    [{ canChoose: false, configured: true, kind: 'aws' }, undefined],
+  ]) {
+    const asked = [];
+    const app = await loadPage([row('registry-token', { removable: true })], null, { manager, confirmChange: (opts) => asked.push(opts) });
+    await openRow(app, 'secret-registry-token');
+    walk(rowOf(app, 'secret-registry-token')).find((e) => e.tag === 'button' && textOf(e) === 'Remove').listeners.click();
+    await asked[0].run();
+    // Made in the page's own realm: compared as JSON.
+    assert.equal(JSON.stringify(app.posted.at(-1)), JSON.stringify(['/api/secrets/registry-token/remove', { confirm: 'registry-token', ...(store ? { store } : {}) }]));
+  }
 });
 
 test('a link that names a secret opens its row', async () => {

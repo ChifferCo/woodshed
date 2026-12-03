@@ -140,7 +140,7 @@
 //                                local provider has no WOODSHED_LOCAL_SECRETS_DIR (providers/local/secretSlot.mjs)
 //   POST /api/secrets/<name>/reveal
 //   POST /api/secrets/<name>     {"value": "...", "confirm": "<name>"}
-//   POST /api/secrets/<name>/remove  {"confirm": "<name>"}   the secret deleted, where the store makes it again on its
+//   POST /api/secrets/<name>/remove  {"confirm": "<name>", "store": {"kind", "prefix"}}   the secret deleted, where the store makes it again on its
 //                                next write (`removable` in GET's list); never one of the GitHub App's
 //   GET  /api/console-settings   the limits and retention numbers, the Slack channel, and the sessions holding data
 //   GET  /api/people             who may sign in, and who asks to (members.mjs)
@@ -1657,7 +1657,7 @@ export function createHandler({
     if (!confirmed) return reply(res, 400, { error: `type ${expected} to confirm` });
     try {
       if (secretAction === 'reveal') return reply(res, 200, { value: await settings.reveal(name) });
-      if (secretAction === 'remove') await settings.remove(name);
+      if (secretAction === 'remove') await settings.remove(name, body.store ?? null);
       else if (secretMatch) await settings.replace(name, body.value);
       else if (action === 'rotate') await settings.rotateWebhookSecret();
       else if (action === 'apply') await settings.applyWebhook();

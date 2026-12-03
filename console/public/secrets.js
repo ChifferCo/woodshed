@@ -181,7 +181,9 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
         word: s.name,
         goLabel: 'Remove',
         run: async () => {
-          await W.postJson(`/api/secrets/${s.name}/remove`, { confirm: s.name });
+          // The store this page shows: where it is chosen here, the console refuses if another tab switched it since.
+          const store = manager?.canChoose ? { kind: manager.kind ?? null, prefix: manager.prefix ?? null } : null;
+          await W.postJson(`/api/secrets/${s.name}/remove`, { confirm: s.name, ...(store ? { store } : {}) });
           forms.delete(s.name);
           revealed.delete(s.name);
           removed.add(s.name);

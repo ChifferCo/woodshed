@@ -97,7 +97,7 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
   const settings = {
     async replace(name, value) { done.push(['replace', name, value]); },
     async reveal(name) { done.push(['reveal', name]); return 'the-value'; },
-    async remove(name) { done.push(['remove', name]); },
+    async remove(name, store) { done.push(['remove', name, ...(store ? [store] : [])]); },
     async rotateWebhookSecret() { done.push(['rotate']); },
     async applyWebhook() { done.push(['apply']); },
     async setWebhookUrl(url) {
@@ -126,10 +126,11 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
   assert.equal((await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'registry-token' })).status, 200);
   assert.deepEqual(await post(port, '/api/secrets/registry-token/reveal', {}), { status: 200, body: { value: 'the-value' } });
   assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token' })).status, 200);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token', store: { kind: 'aws', prefix: 'a/' } })).status, 200);
   assert.equal((await post(port, '/api/webhook/rotate', { confirm: 'github-webhook-secret' })).status, 200);
   assert.equal((await post(port, '/api/webhook/apply', { confirm: 'webhook' })).status, 200);
   assert.deepEqual(await post(port, '/api/webhook/url', { url: 'http://x', confirm: 'webhook' }), { status: 409, body: { error: 'GitHub must post over https' } });
-  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['remove', 'registry-token'], ['rotate'], ['apply'], ['url', 'http://x']]);
+  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['remove', 'registry-token'], ['remove', 'registry-token', { kind: 'aws', prefix: 'a/' }], ['rotate'], ['apply'], ['url', 'http://x']]);
 });
 
 function getWith(port, path, headers = {}) {

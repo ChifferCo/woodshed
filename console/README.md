@@ -1714,7 +1714,8 @@ you out.
   `AWSPREVIOUS`. Remove deletes a secret, with its name typed, where the secret store makes a secret again on its
   next write (`createsOnWrite`), so Set on the row brings it back: local sealed files, the store this page chooses
   (Local files, or AWS Secrets Manager, where Remove deletes the AWS secret at once with every version it kept; AWS
-  finishes deleting it in the background, so a Set right after waits up to half a minute for it, then says to try again), or a
+  finishes deleting it in the background, so a Set right after waits up to half a minute for it, then says to try again; Remove names the store the page showed, and is
+  refused, deleting nothing, when another tab switched the secrets manager since), or a
   host's store that says so. The AWS provider's own store, whose secrets Terraform makes, has no Remove. Never
   removed here: the GitHub App's key, client secret and webhook secret (the console holds them, and nobody signs in
   without them), the reviewer App's key (GitHub shows it once, and every review that App submits reads it), and
