@@ -480,6 +480,38 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // is made by `woodshed login` and approved on the console's /cli page, never here: this row only lists and ends them.
   const cliStatus = h('p', { class: 'form-note', role: 'status' });
 
+  // Your Slack account on People, which questions you ask the bot in Slack find you by. One matched by email runs your
+  // questions on your Claude only once you (or an admin, on People) confirm it is you: Slack can give a work email to
+  // someone new, and their questions would then spend your plan. Not me takes the link away for good.
+  const slackStatus = h('p', { class: 'form-note', role: 'status' });
+  function slackChange(path, body, done) {
+    return act({ card: 'slack', note: slackStatus, done, call: async () => { me = await W.postJson(path, body); } });
+  }
+  function slackCard() {
+    if (!me.slack) return null;
+    const link = me.slack.link;
+    if (!link) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not linked'), value: 'An admin links your Slack account on People' },
+        h('p', { class: 'sub' }, 'The console matches it by your GitHub email when you sign in, if Slack has the same one. Until then, questions you ask the bot in Slack run on the team key.'));
+    }
+    const name = link.name || link.slackId;
+    if (link.confirmed) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill is-ok' }, 'Confirmed'), value: `Linked to ${name}` },
+        h('p', { class: 'sub' }, link.how === 'manual' ? 'An admin linked it on People.' : 'Matched by your email, and confirmed.'),
+        slackStatus);
+    }
+    return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not confirmed'), value: `Matched by your email to ${name}. Is this you?` },
+      h('p', { class: 'sub' }, `Questions you ask the bot in Slack run on your Claude only once you confirm this is your Slack account. If ${name} is not you, say so: the link goes, and the console does not match that account to you again.`),
+      h('div', { class: 'set-actions' },
+        h('button', { type: 'button', class: 'btn btn-open', disabled: busy.has('slack'), onclick: () => slackChange('/api/my/slack/confirm', { slackId: link.slackId }, 'Confirmed.') }, 'Yes, this is me'),
+        h('button', {
+          type: 'button', class: 'btn btn-quiet', disabled: busy.has('slack'), onclick: () => {
+            if (window.confirm(`${name} is not you? The link goes, and it is not matched to you again.`)) slackChange('/api/my/slack/decline', { slackId: link.slackId }, 'Taken away.');
+          },
+        }, 'Not me')),
+      slackStatus);
+  }
+
   function cliCard() {
     if (!me.cli) return null;
     const tokens = me.cli.tokens ?? [];
@@ -1016,7 +1048,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       // A repo sessions cannot start on is said first: it is what stops the person, whatever else is set.
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
-      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), cliCard()),
+      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
       group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

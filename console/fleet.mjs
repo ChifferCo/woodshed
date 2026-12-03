@@ -303,7 +303,7 @@ export function noClaudeHint(publicUrl, id, linkQuery = null) {
 /**
  * Why a session that would run on the console's Anthropic key cannot, and the two ways to fix it: the person's own
  * Claude token, or the console's key. Links where the console has an address.
- * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'|'asker-unlinked'|
+ * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'|'asker-unlinked'|'asker-unconfirmed'|
  *   'asker-refused'|'asker-no-token'|'asker-switched-off', reason?: string}} noClaude  whose plan it would have run on,
  *   and why it does not; `asker-*` are a question from Slack's, whose login is its first asker's on GitHub (fleet.mjs,
  *   askPlan), and `reason` the check an asker failed (teamKeyReason)
@@ -329,8 +329,8 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
   if (shown && (asker || why === 'token-unread')) {
     const which = sessionUrl ? ` The session's page says which: ${sessionUrl}` : '';
     return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
-      + `their Claude token and keep ${switchName} on, on ${mySettings}, an admin can check their Slack link and Sessions from `
-      + `GitHub on ${peoplePage}, or ${keyFix}.${which}`;
+      + `their Claude token, keep ${switchName} on and confirm their Slack account, on ${mySettings}, an admin can check `
+      + `their Slack link and Sessions from GitHub on ${peoplePage}, or ${keyFix}.${which}`;
   }
   // A handle GitHub gave another account since is fixed by linking the person's current account, not by a switch.
   const otherAccount = /another account/.test(reason ?? '');
@@ -342,6 +342,7 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
     slack: 'questions from Slack run on this console\'s Anthropic key, and none is set.',
     // A question runs on its first asker's own Claude, found through their Slack link on People.
     'asker-unlinked': `the person who asked is not linked to a GitHub account on People, so the question cannot run on their own Claude, ${noKey}`,
+    'asker-unconfirmed': `the person who asked has a Slack link on People that was matched by email and not confirmed yet, so the question cannot run on their own Claude, ${noKey}`,
     'asker-refused': `@${login}, who asked, may not run it on their own Claude (${reason ?? 'refused'}), ${noKey}`,
     'asker-no-token': `@${login}, who asked, has no Claude token saved, ${noKey}`,
     'asker-switched-off': `@${login}, who asked, has their own Claude switched off for shared sessions and questions, ${noKey}`,
@@ -353,6 +354,7 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
     'no-token': `@${login} can save their Claude token on ${mySettings}`,
     'asker-no-token': `@${login} can save their Claude token on ${mySettings}`,
     'asker-unlinked': `an admin can link their Slack account to their GitHub account on ${peoplePage}`,
+    'asker-unconfirmed': `they can confirm their Slack account on ${at('/settings#my-slack', 'My settings → Slack')}, or an admin can confirm it on ${peoplePage}`,
     'asker-refused': otherAccount
       ? `an admin can link their Slack account to their current GitHub account on ${peoplePage}`
       : `an admin can turn on Sessions from GitHub for @${login} on ${peoplePage}`,
@@ -790,13 +792,21 @@ export function createFleet({
   // the only name the proxy and the session API accept for an ask's plan (sessions.mjs, planStarter).
   async function askPlan(session) {
     if (!slackLogin) return { plan: null, why: 'slack', login: null };
-    let login = null;
+    let found = null;
     try {
-      login = session.slack?.user ? slackLogin(session.slack.user) : null;
+      found = session.slack?.user ? slackLogin(session.slack.user) : null;
     } catch (err) {
       console.warn('fleet: the asker\'s GitHub login not read, the team key it is', { id: session.id, message: firstLine(err) });
     }
+    // A bare login is a link that needs no confirming (a caller with no confirmations, such as askInImage.mjs).
+    const { login = null, confirmed = true } = typeof found === 'string' ? { login: found } : found ?? {};
     if (!login) return { plan: null, why: 'asker-unlinked', login: null };
+    // A link matched by email that neither its person nor an admin confirmed may point at someone else (a work email
+    // Slack gave to a new person): it spends nobody's plan, and the question is recorded as nobody's.
+    if (!confirmed) {
+      console.log('fleet: the asker\'s Slack link is not confirmed, the team key it is', { id: session.id });
+      return { plan: null, why: 'asker-unconfirmed', login: null };
+    }
     const refused = await teamKeyReason(login);
     if (refused) {
       console.log('fleet: the asker may not run it on their own Claude', { id: session.id, login, why: refused });

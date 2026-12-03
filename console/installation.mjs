@@ -490,8 +490,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
     teamKey: anthropic.teamCredential,
     // Who a question's asker is on GitHub (People's Slack link), whose own Claude the question runs on: only a link that
-    // is the Slack user's alone, so a Slack ID left under two handles spends neither's plan.
-    slackLogin: (slackId) => slackPeople.onlyLoginFor(slackId),
+    // is the Slack user's alone, so a Slack ID left under two handles spends neither's plan, and only once it is
+    // confirmed (by its person or an admin) when it was matched by email.
+    slackLogin: (slackId) => slackPeople.askerFor(slackId),
   });
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
   const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });

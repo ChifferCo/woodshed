@@ -2247,6 +2247,15 @@ test('a question from Slack runs on its first asker\'s own Claude, found through
   assert.equal(JSON.stringify(ctx.calls.started[0].env).includes('sk-ant'), false, 'nor in the task\'s environment');
 });
 
+test('a question runs on its asker\'s plan through a confirmed link, and on nobody\'s through one not confirmed', async () => {
+  const confirmed = setup({ userSettings: ownTokens(), slackLogin: () => ({ login: 'joel', confirmed: true }) });
+  const ran = await ask(confirmed);
+  assert.deepEqual([ran.plan, ran.askerLogin], ['joel', 'joel']);
+  const unconfirmed = setup({ userSettings: ownTokens(), slackLogin: () => ({ login: 'joel', confirmed: false }), teamKey: async () => 'sk-ant-api' });
+  const onKey = await ask(unconfirmed);
+  assert.deepEqual([onKey.status, onKey.plan, onKey.askerLogin], ['starting', null, null], 'the team key, recorded as nobody\'s question');
+});
+
 test('a follow-up from someone else, resumed, still runs on the first asker\'s Claude', async () => {
   const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: slackLinks() });
   const session = await ask(ctx);
@@ -2273,6 +2282,8 @@ test('a question with no usable Claude of its asker runs on the team key, and wi
       /may not run it on their own Claude \(the GitHub name was another account's/, /an admin can link their Slack account to their current GitHub account on People/],
     ['token not read', slackLinks(), ownTokens({ unreadable: ['joel'] }), {}, { login: 'joel', why: 'token-unread' },
       /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
+    ['matched by email, not confirmed', () => ({ login: 'joel', confirmed: false }), ownTokens(), {}, { login: null, why: 'asker-unconfirmed' },
+      /matched by email and not confirmed yet/, /they can confirm their Slack account on My settings → Slack, or an admin can confirm it on People/],
     ['no Slack mapping at all', null, ownTokens(), {}, { login: null, why: 'slack' },
       /questions from Slack run on this console's Anthropic key, and none is set/, /an admin can set anthropic-api-key/],
   ];
@@ -2302,11 +2313,11 @@ test('the thread\'s words for a question with no Claude are Markdown, with links
   assert.match(noClaudeText({ login: 'joel', why: 'asker-switched-off' }, at), /on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\), or an admin/);
   assert.match(noClaudeText({ login: 'joel', why: 'asker-refused', reason: 'cannot start sessions from GitHub' }, at), /Sessions from GitHub for @joel on \[People\]\(https:\/\/console\.test\/people\)/);
   // Where people without the console read it, the same fixes for every case, and nobody's link or settings.
-  const shown = ['asker-unlinked', 'asker-refused', 'asker-no-token', 'asker-switched-off']
+  const shown = ['asker-unlinked', 'asker-unconfirmed', 'asker-refused', 'asker-no-token', 'asker-switched-off']
     .map((why) => noClaudeText({ login: 'joel', why, reason: 'cannot start sessions from GitHub' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }));
   assert.equal(new Set(shown).size, 1, 'one sentence whatever the reason');
   assert.equal(shown[0], 'this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
-    + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), '
+    + 'To fix it, the person who asked can save their Claude token, keep "Also use it for shared sessions I start" on and confirm their Slack account, on [My settings → Claude](https://console.test/settings#claude), '
     + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
     + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session\'s page says which: https://console.test/s/abcd1234');
   assert.doesNotMatch(shown[0], /joel/);

@@ -1,6 +1,10 @@
 // Which Slack user each GitHub handle is, so the console can DM people later. Kept in state.json under
 // `slackAccounts`, by lowercase handle, apart from `people` (userSettings.mjs) which Remove My Woodshed deletes:
-//   { slackId, name, how: 'email' | 'manual', checkedAt }
+//   { slackId, name, how: 'email' | 'manual', checkedAt, confirmed?: {by, at}, declined?: [slackId] }
+// A link matched by email decides whose Claude a question from Slack spends only once it is confirmed, by the person
+// on My settings or by an admin on People: Slack can give a work email to someone new while the old holder keeps it on
+// GitHub, and the match would then point at the wrong person. A link set by hand is an admin's, so confirmed already.
+// The person saying it is not them drops the link and keeps that Slack user in `declined`, which no match links again.
 // A link is made when someone signs in, from the email on their GitHub account (`users.lookupByEmail`, which needs
 // the bot's `users:read.email` scope), or set by hand on the People page. A link set by hand is never touched by the
 // automatic match. Nothing here fails a sign-in, and nothing here sends a message.
@@ -53,14 +57,64 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
     return found.length === 1 ? found[0] : null;
   }
 
-  /** @returns {Record<string, {slackId: string, name: string|null, how: string}>}  the links of these handles */
+  const isConfirmed = (link) => link?.how === 'manual' || Boolean(link?.confirmed);
+
+  /**
+   * Whose Claude a question asked by this Slack user may run on (fleet.mjs, askPlan): the handle linked to it alone, and
+   * whether that link is confirmed. Null for none, or for two handles under one Slack ID.
+   * @returns {{login: string, confirmed: boolean}|null}
+   */
+  function askerFor(slackId) {
+    const login = onlyLoginFor(slackId);
+    return login ? { login, confirmed: isConfirmed(accounts()[login]) } : null;
+  }
+
+  /** @returns {Record<string, {slackId: string, name: string|null, how: string, confirmed: boolean}>}  the links of these handles */
   function links(logins) {
     const out = {};
     for (const login of logins) {
       const known = accounts()[keyOf(login)];
-      if (known?.slackId) out[login] = { slackId: known.slackId, name: known.name ?? null, how: known.how };
+      if (known?.slackId) out[login] = { slackId: known.slackId, name: known.name ?? null, how: known.how, confirmed: isConfirmed(known) };
     }
     return out;
+  }
+
+  /** @returns {{slackId: string, name: string|null, how: string, confirmed: boolean}|null}  one person's own link, for My settings */
+  function linkOf(login) {
+    return links([login])[login] ?? null;
+  }
+
+  /**
+   * Confirms a link matched by email: the person on My settings, or an admin on People. A link by hand needs none.
+   * @param {{login: string, by: string, slackId?: string}} args  `slackId`: the link the page showed, so a match made
+   *   again meanwhile (another Slack user) is not confirmed unseen
+   * @throws {Error}  `shown` when there is no such link
+   */
+  function confirm({ login, by, slackId = null }) {
+    const key = keyOf(login);
+    const known = accounts()[key];
+    if (!known?.slackId) throw shown(`@${login} has no Slack link to confirm`);
+    if (slackId && known.slackId !== slackId) throw shown('the Slack link changed since the page was drawn: reload it');
+    if (isConfirmed(known)) return linkOf(login);
+    accounts()[key] = { ...known, confirmed: { by, at: now() } };
+    store.save();
+    console.log('slackPeople: link confirmed', { login, by, self: keyOf(by) === key });
+    return linkOf(login);
+  }
+
+  /**
+   * The person says a link matched by email is not them: it goes, and that Slack user is never matched to them again.
+   * @param {{login: string, slackId?: string}} args
+   * @throws {Error}  `shown` when there is no link matched by email
+   */
+  function decline({ login, slackId = null }) {
+    const key = keyOf(login);
+    const known = accounts()[key];
+    if (!known?.slackId || known.how !== 'email') throw shown('there is no Slack link matched by email to turn down');
+    if (slackId && known.slackId !== slackId) throw shown('the Slack link changed since the page was drawn: reload it');
+    accounts()[key] = { checkedAt: now(), declined: [...new Set([...(known.declined ?? []), known.slackId])] };
+    store.save();
+    console.log('slackPeople: link turned down by its person', { login });
   }
 
   /**
@@ -78,14 +132,24 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
       const { found, inactive } = await lookUpByEmails(await emails());
       // A link saved by hand while Slack was being asked wins.
       if (accounts()[key]?.how === 'manual') return 'manual';
+      const declined = accounts()[key]?.declined ?? known?.declined;
+      if (found && declined?.includes(found.id)) {
+        // The person said this Slack user is not them: no link, whatever the email says.
+        accounts()[key] = { checkedAt: now(), declined };
+        store.save();
+        console.log('slackPeople: match turned down before, not linked', { login });
+        return 'unmatched';
+      }
       if (found) {
-        accounts()[key] = { slackId: found.id, name: found.name, how: 'email', checkedAt: now() };
+        // The same Slack user keeps its confirmation; another one starts unconfirmed.
+        const kept = known?.slackId === found.id && known.confirmed ? { confirmed: known.confirmed } : {};
+        accounts()[key] = { slackId: found.id, name: found.name, how: 'email', checkedAt: now(), ...kept, ...(declined ? { declined } : {}) };
         store.save();
         console.log('slackPeople: linked by email', { login });
         return 'linked';
       }
       // No answer keeps an earlier link, as a missing scope looks like no match; a bot or deactivated account drops it.
-      accounts()[key] = known?.slackId && !inactive ? { ...known, checkedAt: now() } : { checkedAt: now() };
+      accounts()[key] = known?.slackId && !inactive ? { ...known, checkedAt: now() } : { checkedAt: now(), ...(known?.declined ? { declined: known.declined } : {}) };
       store.save();
       console.log('slackPeople: no Slack user for the email', { login, inactive });
       return 'unmatched';
@@ -149,5 +213,5 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
     return result;
   }
 
-  return { slackUserFor, loginFor, onlyLoginFor, links, matchOnSignIn, setManual, search };
+  return { slackUserFor, loginFor, onlyLoginFor, askerFor, links, linkOf, confirm, decline, matchOnSignIn, setManual, search };
 }

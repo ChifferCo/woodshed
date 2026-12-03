@@ -1058,7 +1058,7 @@ when none is set does not start: claude would only stop at its first call, in a
 terminal nobody may be watching. It fails at once (`fleet: session not started,
 no Claude to run on` with `why`: `no-token`, `switched-off`, `token-unread`,
 `not-vouched` or `slack`, and for a question, which runs on its asker's Claude
-("Questions from Slack"), `asker-unlinked`, `asker-refused`, `asker-no-token` or
+("Questions from Slack"), `asker-unlinked`, `asker-unconfirmed`, `asker-refused`, `asker-no-token` or
 `asker-switched-off`). The session's card says why and how to fix it: the
 starter saves their Claude token on My settings, or turns the switch on, or
 starts it again once their token can be read, an admin links an asker's Slack
@@ -3051,6 +3051,16 @@ settings, so Remove My Woodshed keeps it.
   user with a member ID (a Slack profile's "Copy member ID") or an `@handle`,
   checked with Slack. A link set by hand is never overwritten by the automatic
   match; saving it empty takes it away.
+- **Confirmed.** A link matched by email is a guess from Slack's email, so it is
+  not confirmed until the person says it is them, on My settings' Slack row (Yes,
+  this is me), or an admin presses Confirm beside it on People. A link set by
+  hand is confirmed already. Only a confirmed link runs that person's questions
+  from Slack on their own Claude ("Questions from Slack"). A confirmation lasts
+  while the daily match finds the same Slack user; another one starts
+  unconfirmed. Not me on My settings takes the link away and keeps that Slack
+  user from being matched to the person again. The console logs `slackPeople:
+  link confirmed` with `by` and `self`, `link turned down by its person` and
+  `match turned down before, not linked`.
 - **GitHub's side.** To read the verified emails the GitHub App needs the
   **Email addresses** account permission, read-only (the App's settings,
   Permissions & events, Account permissions). Without it the console can only
@@ -3155,7 +3165,8 @@ plan only when it is that `askerLogin`, which nothing but the fleet sets. The
 console logs `fleet: whose Claude the session runs on` with `plan` and
 `asker`. Otherwise it runs on the team key, and with no team key it does not
 start. The session's card says why: the asker's Slack is not linked on People
-(or is linked to two GitHub handles, which counts as none), they may not start
+(or is linked to two GitHub handles, which counts as none), their link matched
+by email is not confirmed yet, they may not start
 sessions from GitHub, they saved no token, or their switch is off. The thread,
 which the whole channel reads, gives every fix and a link to the session's page,
 but names nobody's link or settings. The session asks
@@ -3163,12 +3174,14 @@ but names nobody's link or settings. The session asks
 says `claude runs on a Claude plan, through the console`. Naming a session
 still runs on the team key.
 
-Either kind of Slack link counts: the one matched by email at the person's own
-sign-in (their verified GitHub emails against Slack's) and the one an admin
-makes on People. An email match trusts Slack's email: a work email Slack has
-given someone else since would map their questions to the old holder's plan
-until an admin fixes the link on People, which is the risk the console takes
-for matching people without asking an admin for each.
+A link spends someone's plan only once it is confirmed ("Who is who on Slack"): an
+admin's link by hand is, and one matched by email is after its person says Yes on
+My settings → Slack or an admin presses Confirm on People. Slack can give a work
+email to someone new while the old holder keeps it on GitHub, and the match would
+then point at the wrong person. A question through a link not confirmed runs on
+the team key and is recorded as nobody's (`asker-unconfirmed` on its card when
+there is no team key): the console logs `fleet: the asker's Slack link is not
+confirmed, the team key it is`.
 
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
 the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`,

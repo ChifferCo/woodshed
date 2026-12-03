@@ -2518,13 +2518,68 @@ test('a member links a member to a Slack user on the People page, and the page l
   assert.equal((await post(port, '/api/people/slack', { login: 'nobody', slack: 'U01ANA00001' }, mia)).status, 404, 'only members are linked');
   const ok = await post(port, '/api/people/slack', { login: 'mia-dev', slack: 'U01ANA00001' }, mia);
   assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body.slack, { 'mia-dev': { slackId: 'U01ANA00001', name: 'Ana K', how: 'manual' } });
+  assert.deepEqual(ok.body.slack, { 'mia-dev': { slackId: 'U01ANA00001', name: 'Ana K', how: 'manual', confirmed: true } });
   assert.equal(slackPeople.slackUserFor('mia-dev'), 'U01ANA00001');
   const searched = await (await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=ana`, { headers: mia })).json();
   assert.deepEqual(searched.found, [{ id: 'U01ANA00001', name: 'Ana K', handle: 'ana' }]);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=zzz`, { headers: mia })).status, 400, 'Slack refusing is said, not shown as no matches');
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=ana`)).status, 401, 'a visitor cannot list the workspace');
   assert.equal((await post(port, '/api/people/slack', { login: 'mia-dev', slack: 'U01ANA00001' }, {})).status, 401);
+});
+
+test('a Slack link matched by email is confirmed by its person on My settings or by an admin on People, and only they', async (t) => {
+  const { createMembers } = await import('./members.mjs');
+  const { createSlackPeople } = await import('./slackPeople.mjs');
+  const store = {
+    state: {
+      members: {
+        'mia-dev': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true },
+        'sam-ops': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+        'ana-k': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+      },
+      slackAccounts: {
+        'sam-ops': { slackId: 'U02SAM00001', name: 'Sam O', how: 'email', checkedAt: 1 },
+        'ana-k': { slackId: 'U03ANA00001', name: 'Ana K', how: 'email', checkedAt: 1 },
+      },
+    },
+    save() {},
+  };
+  const members = createMembers({ store });
+  const slackPeople = createSlackPeople({ store, slack: null });
+  const config = {
+    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
+    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, maxPrivatePerPerson: 3,
+  };
+  const auth = {
+    enabled: () => true,
+    available: () => true,
+    sessionFor: async (cookie) => (/session=([\w-]+)/.exec(String(cookie)) ? { login: /session=([\w-]+)/.exec(String(cookie))[1] } : null),
+    visitorFor: async () => null,
+  };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, slackPeople });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const as = (login) => ({ cookie: `woodshed_session=${login}` });
+
+  const mine = await (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: as('sam-ops') })).json();
+  assert.deepEqual(mine.slack, { link: { slackId: 'U02SAM00001', name: 'Sam O', how: 'email', confirmed: false } });
+  assert.equal((await post(port, '/api/my/slack/confirm', { slackId: 'U09OTHER001' }, as('sam-ops'))).status, 409, 'not the link the page showed');
+  const confirmed = await post(port, '/api/my/slack/confirm', { slackId: 'U02SAM00001' }, as('sam-ops'));
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.slack.link.confirmed, true);
+  assert.deepEqual(slackPeople.askerFor('U02SAM00001'), { login: 'sam-ops', confirmed: true });
+
+  assert.equal((await post(port, '/api/people/slack-confirm', { login: 'ana-k', slackId: 'U03ANA00001' }, as('sam-ops'))).status, 403, 'only an admin confirms someone else\'s');
+  assert.equal(slackPeople.askerFor('U03ANA00001').confirmed, false);
+  const byAdmin = await post(port, '/api/people/slack-confirm', { login: 'ana-k', slackId: 'U03ANA00001' }, as('mia-dev'));
+  assert.equal(byAdmin.status, 200);
+  assert.equal(byAdmin.body.slack['ana-k'].confirmed, true);
+
+  const declined = await post(port, '/api/my/slack/decline', { slackId: 'U02SAM00001' }, as('sam-ops'));
+  assert.equal(declined.status, 200);
+  assert.equal(declined.body.slack.link, null, 'Not me takes the link away');
+  assert.equal(slackPeople.askerFor('U02SAM00001'), null);
 });
 
 test('an admin turns on sessions from GitHub, then Can be assigned, and only then is a shared session seen and assigned', async (t) => {

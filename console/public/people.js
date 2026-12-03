@@ -218,13 +218,27 @@ window.Woodshed.settingsPage('/people', (app, life) => {
       h('p', { class: 'foot' }, link?.how === 'manual' ? 'Leave it empty to take the link away; the next sign-in matches by email again.' : 'Pick a person from the list, or paste a Slack member ID (profile, Copy member ID) or an @handle.'));
   }
 
+  async function confirmSlack(login, link) {
+    if (!window.confirm(`Confirm that ${link.name || link.slackId} on Slack is @${login}? Their questions in Slack then run on their own Claude.`)) return;
+    try {
+      data = await W.postJson('/api/people/slack-confirm', { login, slackId: link.slackId });
+      W.shell?.toast(`@${login}'s Slack link is confirmed`);
+    } catch (err) {
+      W.shell?.toast(`Not confirmed: ${err.message}`);
+    }
+    render();
+  }
+
   function slackLine(login) {
     const link = data.slack?.[login];
     if (data.slack === null) return null;
+    // A link matched by email spends the person's Claude on their Slack questions only once confirmed, by them on My
+    // settings or by an admin here; one set by hand is an admin's already.
     const state = link
-      ? h('span', null, link.name || link.slackId, link.how === 'manual' ? ' (set by hand)' : '')
+      ? h('span', null, link.name || link.slackId, link.how === 'manual' ? ' (set by hand)' : link.confirmed ? ' (confirmed)' : ' (matched by email, not confirmed)')
       : h('span', { class: 'foot' }, 'Not linked');
     return h('div', { class: 'slack-line' }, state,
+      link && !link.confirmed && h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => confirmSlack(login, link) }, 'Confirm'),
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { editing = login; render(); } }, link ? 'Change' : 'Link'));
   }
 
