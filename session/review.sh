@@ -213,12 +213,23 @@ runOpencode() {
 # Antigravity CLI, on the team's Gemini key (REVIEW_AGENTS names it only when the console has one): its home is this
 # review's own, with the session's token as GEMINI_API_KEY and the console's /gemini as its address (session/bin/agy), so the
 # key itself never enters the session. Or, when its author turned that on for reviews, on their own Google login, which the
-# console handed this session (entrypoint.sh, REVIEW_AGY_LOGIN_FILE): the one personal credential a review holds. It goes
-# into agy's review home alone and is deleted when agy ends. agy has no setting
+# console hands this session once, here, just before agy starts (/settings with X-Woodshed-Review-Login): the one personal
+# credential a review holds. On that login agy runs alone, after every other reviewer ended, since they read text anyone can
+# write; the login goes into agy's review home alone, and is deleted when agy ends, and any copy in what the review writes is
+# removed (scrubLogin). agy has no setting
 # that turns off a repo's own hooks, MCP servers or plugins, which load in a trusted folder, and a pull request's author
 # wrote this checkout: a checkout that ships any is not reviewed by it, rather than run what the pull request brings.
 # Headless (--print), it approves its own tool calls (--dangerously-skip-permissions, as a Grok review does in its
 # container): it may write only the files its prompt names.
+# The author's own Google login for this review, from the console, which hands it out once and only to a review started on
+# it: empty (and no error) for a review on the team key. Printed, never kept in a file here.
+fetchAgyLogin() {
+  local out
+  out=$(printf 'header = "Authorization: Bearer %s"\n' "$SESSION_TOKEN" \
+    | curl -sS --max-time 15 -X POST -K - -H 'X-Woodshed-Review-Login: 1' "$WOODSHED_CONSOLE_URL/settings" 2>/dev/null) || return 0
+  jq -r '.agentAuth // empty' <<< "$out" 2>/dev/null
+}
+
 runAntigravity() {
   local code home=$ANTIGRAVITY_REVIEW_HOME path
   for path in .agents .agent _agents _agent; do
@@ -244,8 +255,8 @@ runAntigravity() {
     return 0
   done
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
-  local auth=key
-  [ -s "${REVIEW_AGY_LOGIN_FILE:-}" ] && auth=own
+  local auth=key login
+  login=$(fetchAgyLogin) && [ -n "$login" ] && auth=own
   if [ "$auth" = own ]; then
     say "Antigravity CLI reviews on its author's own Google login"
   else
@@ -261,15 +272,16 @@ runAntigravity() {
   model=$(modelFor antigravity)
   [ -n "$model" ] && flags=(--model "$model") && say "Antigravity CLI reviews on the model the author picked"
   if [ "$auth" = own ]; then
-    (umask 077 && cp "$REVIEW_AGY_LOGIN_FILE" "$home/.gemini/antigravity-cli/antigravity-oauth-token") || { say "Could not write Antigravity CLI's login"; return 0; }
+    (umask 077 && printf '%s' "$login" > "$home/.gemini/antigravity-cli/antigravity-oauth-token") || { say "Could not write Antigravity CLI's login"; return 0; }
   fi
   HOME=$home WOODSHED_AGY_AUTH=$auth \
     timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
     "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
     > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
   code=$?
-  # The login is not kept for anything that runs after agy.
-  rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token" "${REVIEW_AGY_LOGIN_FILE:-/nonexistent}"
+  # The login is not kept for anything that runs after agy, nor in anything agy wrote.
+  rm -f "$home/.gemini/antigravity-cli/antigravity-oauth-token"
+  [ "$auth" != own ] || { printf '%s' "$login" | node "$SESSION_DIR/scrubLogin.mjs" "$DIR" || say "Could not check what Antigravity CLI wrote for its login"; }
   [ "$code" = 124 ] && say "Antigravity CLI took longer than $AGENT_MINUTES minutes and was stopped"
   echo "$code" > "$DIR/logs/antigravity.exit"
   say "Antigravity CLI ended (exit=$code)"
@@ -523,14 +535,18 @@ main() {
       withCodex && { runCodex "$repo" & running+=($!); }
       withAgent grok && { runGrok "$repo" & running+=($!); }
       withAgent opencode && { runOpencode "$repo" & running+=($!); }
-      withAgent antigravity && { runAntigravity "$repo" & running+=($!); }
+      # On the team key it runs beside the others. On its author's own login it runs alone, once they ended (below).
+      local agyAlone=0
+      if withAgent antigravity; then
+        if [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ]; then agyAlone=1; else { runAntigravity "$repo" & running+=($!); }; fi
+      fi
       withClaude && runClaude
       others=$(reviewerNames | sed 's/^Claude Code, //; s/^Claude Code and //')
       if withClaude; then say "Waiting for $others to finish"; fi
       [ "${#running[@]}" -eq 0 ] || wait "${running[@]}"
+      [ "$agyAlone" = 0 ] || runAntigravity "$repo"
     fi
   fi
-  rm -f "${REVIEW_AGY_LOGIN_FILE:-/nonexistent}"
   sendReport
   rm -f "$RUNNING"
   exit 0

@@ -1308,17 +1308,23 @@ test('a review started on its author\'s Antigravity login is handed it by /setti
     { id: 'c9c9c9c9', status: 'running', token: 'ask-agy', kind: 'ask', startedBy: 'slack:U1', plan: null },
   ];
   let on = true;
+  const given = [];
+  const fleet = { sessions: () => sessions, rememberCredentials: (session, g) => { session.credentialsGiven = session.credentialsGiven ?? g; given.push(session.id); } };
   const userSettings = { usesOwnTokenForShared: () => false, claudeToken: async () => null, usesOwnAgentForReviews: (login, id) => on && login === 'joel' && id === 'antigravity', agentAuth: async () => '{"token":{"refresh_token":"made-up"}}' };
-  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({}) }, databases: { available: true }, userSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const { port } = server.address();
-  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: { agentAuth: '{"token":{"refresh_token":"made-up"}}' } });
-  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team-agy' }), { status: 200, body: {} }, 'a review on the team key gets none');
-  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-agy' }), { status: 200, body: {} }, 'a question never does');
+  const ask = (token) => request(port, { path: '/settings', authorization: `Bearer ${token}`, headers: { 'x-woodshed-review-login': '1' } });
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: {} }, 'the start\'s own read never gets it');
+  assert.deepEqual(await ask('review-agy'), { status: 200, body: { agentAuth: '{"token":{"refresh_token":"made-up"}}' } });
+  assert.deepEqual(await ask('review-agy'), { status: 200, body: {} }, 'handed once: another reviewer asking with the session\'s token gets none');
+  assert.deepEqual(await ask('review-team-agy'), { status: 200, body: {} }, 'a review on the team key gets none');
+  assert.deepEqual(await ask('ask-agy'), { status: 200, body: {} }, 'a question never does');
+  sessions[0].credentialsGiven = null;
   on = false;
-  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-agy' }), { status: 200, body: {} }, 'switched off since the launch');
+  assert.deepEqual(await ask('review-agy'), { status: 200, body: {} }, 'switched off since the launch');
 });
 
 test('a question from Slack gets its asker\'s plan from /settings, no database, and nothing for any other plan', async (t) => {

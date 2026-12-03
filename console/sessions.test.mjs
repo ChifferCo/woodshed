@@ -375,6 +375,12 @@ test('a private session is its owner\'s alone, and GitHub triggers never route t
   const mine = { id: 'p', number: 42, status: 'running', owner: 'joel', branch: 'woodshed/42-p', kind: 'issue', createdAt: '2026-10-21T09:00:00Z' };
   assert.equal(canSee(mine, 'joel'), true);
   assert.equal(canSee(mine, 'mia'), false);
+  // A review running on its author's own Google login is its author's alone while it runs.
+  const held = { kind: 'pr', status: 'running', review: { base: 'main', ownSignIns: { antigravity: { login: 'Joel' } } } };
+  assert.equal(canSee(held, 'joel'), true);
+  assert.equal(canSee(held, 'mia'), false, 'another member cannot reach its terminal or files');
+  assert.equal(canSee({ ...held, status: 'stopped' }, 'mia'), true, 'once it ended nothing is held');
+  assert.equal(canSee({ ...held, review: { base: 'main' } }, 'mia'), true, 'a review on the team key is open as before');
   assert.equal(canSee(mine, null), false, 'a console with no sign-in shows nobody\'s private sessions');
   assert.equal(canSee({ id: 's', owner: null }, 'mia'), true);
   // A question from Slack: its asker's alone (any case GitHub gives the login in), as a private session is.

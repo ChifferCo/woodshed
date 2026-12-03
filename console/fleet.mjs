@@ -572,6 +572,8 @@ export function createFleet({
       // The author's model picks, `claude=sonnet codex=gpt-5`; a reviewer with none runs on its default (session/review.sh).
       const reviewModels = agents.reviewModelsText(session.review.models);
       if (reviewModels) env.REVIEW_MODELS = reviewModels;
+      // Antigravity CLI on its author's own Google login: review.sh asks the console for it once, just before agy runs alone.
+      if (session.review.agents?.includes('antigravity') && session.review.ownSignIns?.antigravity) env.REVIEW_ANTIGRAVITY_AUTH = 'own';
       if (session.review.agents?.includes('opencode') && session.review.ownSignIns?.opencode?.provider) env.REVIEW_OPENCODE_PROVIDER = session.review.ownSignIns.opencode.provider;
     } else if (session.kind === 'pr') env.PR = String(session.number);
     else {

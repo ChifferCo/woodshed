@@ -305,7 +305,7 @@ export function createSessionApi({
       return reply(res, 401, { error: 'unauthorized' });
     }
     if (read) return imageBuildsReply(req, res, session, { imageBuilds, projectOf, timeoutMs: imageBuildsTimeoutMs });
-    if (pathname === '/settings') return settingsReply(res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet });
+    if (pathname === '/settings') return settingsReply(req, res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet });
     if (pathname === '/repo-settings') return repoSettingsReply(req, res, session, repoSettings);
     if (pathname === '/codex-auth') return codexAuthReply(req, res, session, userSettings, fleet);
     if (pathname === '/agent-auth') return agentAuthReply(req, res, session, userSettings, fleet);
@@ -425,6 +425,8 @@ export function createSessionApi({
 // answer with no database (PLAN_ONLY_HEADER). Anyone else gets the 404 an image from before read as "the environment's
 // databases stay": given a 200 with no database, it stops with `the console sent no database user`.
 export const PLAN_ONLY_HEADER = 'x-woodshed-plan-only';
+/** The header review.sh sends, just before Antigravity CLI runs, to be handed its author's own Google login (settingsReply). */
+const REVIEW_LOGIN_HEADER = 'x-woodshed-review-login';
 async function sharedSettingsReply(res, session, databases, userSettings, { planOnly = false } = {}) {
   if (!databases?.available) {
     const onPlan = planOnly && Boolean(await starterToken(session, userSettings));
@@ -533,23 +535,25 @@ function refusedAnswer(res, session, project, why) {
 
 // The owner's settings and no one else's: the session is found by its own token, and its owner was fixed when
 // the console created it.
-async function settingsReply(res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
+async function settingsReply(req, res, session, userSettings, databases, repoSettings, { planOnly = false, fleet = null } = {}) {
   // A review session has no databases; it asks /settings only for the plan it runs on. Nor does a question from Slack
   // (the console never makes it any), which runs on its asker's plan or the team key.
   if (isReview(session) || isAsk(session)) {
     const onPlan = Boolean(await starterToken(session, userSettings));
     // The one personal credential a review session is handed: its author's Google login, for Antigravity CLI, which no proxy
-    // can add to agy's calls. Only when the review was started on it (fleet.mjs recorded `ownSignIns.antigravity`), the author
-    // still has the switch on, and the login still saved. Never in a question's answer. It reaches the container's checkout of
-    // the pull request's code, which is why the author must turn it on (agents.cjs, OWN_LOGIN_REVIEWERS).
+    // can add to agy's calls. Only to the request review.sh makes just before agy runs (REVIEW_LOGIN_HEADER), once for the
+    // run (a second ask, such as another reviewer's with the session's token, gets none), when the review was started on it
+    // (fleet.mjs recorded `ownSignIns.antigravity`), the author still has the switch on and the login is still saved.
+    // Never in a question's answer, nor in the start's own plan-only read.
     let agentAuth = null;
-    const ownLogin = isReview(session) ? session.review?.ownSignIns?.antigravity?.login : null;
-    if (ownLogin && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
+    const ownLogin = isReview(session) && req.headers[REVIEW_LOGIN_HEADER] === '1' ? session.review?.ownSignIns?.antigravity?.login : null;
+    if (ownLogin && !session.credentialsGiven?.agent && userSettings?.usesOwnAgentForReviews?.(ownLogin, 'antigravity')) {
       try {
         agentAuth = await userSettings.agentAuth(ownLogin, 'antigravity');
       } catch (err) {
         console.warn('sessionApi: a review\'s Antigravity login not read', { sessionId: session.id, message: err?.message });
       }
+      if (agentAuth) fleet?.rememberCredentials?.(session, { claude: false, codex: false, agent: true });
       console.log('sessionApi: Antigravity login handed to a review', { sessionId: session.id, login: ownLogin, handed: Boolean(agentAuth) });
     }
     console.log(`sessionApi: ${isAsk(session) ? 'ask' : 'review'} settings handed out`, { sessionId: session.id, plan: onPlan ? session.plan : null });

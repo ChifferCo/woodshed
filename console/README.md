@@ -1622,11 +1622,13 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   on My settings (off until they do: a login saved for sessions never reaches a review by itself, and removing it turns
   the switch off). It is offered while the console has the key or the author has that switch on, and is in the default
   then; their own login wins over the team key. agy cannot be given a login by a proxy, so this is the one personal
-  credential a review session holds: `/settings` hands it to that review's session alone (`sessionApi:
-  Antigravity login handed to a review`, only when `review.ownSignIns.antigravity` was recorded at the start and the switch
-  is still on), the entrypoint keeps it for `review.sh`, which copies it into agy's own review home and deletes it when agy
-  ends. The other reviewers in that container and the pull request's code can read it while agy runs, which is why it is
-  opt-in. `session/review.sh` runs `agy --print` in a home of its own, with the session's token as
+  credential a review session holds. `review.sh` asks `/settings` for it (header `X-Woodshed-Review-Login`) just before
+  agy runs, and the console answers once per run (`sessionApi: Antigravity login handed to a review`; only when
+  `review.ownSignIns.antigravity` was recorded at the start and the switch is still on), so another reviewer asking with the
+  session's token gets none. On the login agy runs alone, after every other reviewer ended (`REVIEW_ANTIGRAVITY_AUTH=own`), from a home of its own whose
+  login file is deleted when it ends, and `scrubLogin.mjs` removes its token values from anything the review wrote. While the
+  review runs it is its author's alone in the console (`canSee`): its terminal and every other way in are closed to other
+  members. The pull request's own code still runs beside agy, which is why it is opt-in. `session/review.sh` runs `agy --print` in a home of its own, with the session's token as
   `GEMINI_API_KEY` on the team key, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
   whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's

@@ -710,9 +710,6 @@ SETTINGS_ANSWER=/tmp/woodshed-settings.json
 # Tells the console this entrypoint reads a /settings answer that has a plan and no database (sessionApi.mjs's
 # PLAN_ONLY_HEADER): an image from before it stops on one, so the console sends those a 404 instead.
 PLAN_ONLY_HEADER='X-Woodshed-Plan-Only: 1'
-# Where a review keeps its author's Google login until review.sh gives it to Antigravity CLI.
-REVIEW_AGY_LOGIN_FILE=${REVIEW_AGY_LOGIN_FILE:-$HOME/.config/woodshed/review-agy-login}
-export REVIEW_AGY_LOGIN_FILE
 # The Claude plan a shared session runs on, asked once from /settings when the console makes it no databases: a review,
 # a question from Slack (its first asker's plan), a session whose environment already names its databases (the docker
 # launcher, a pool machine's own), or an installation that hosts none. A 404 or no answer is the team key, as before.
@@ -721,17 +718,6 @@ fetchStarterPlan() {
   local code
   code=$(consoleCall /settings "$SETTINGS_ANSWER" --max-time 15 -H "$PLAN_ONLY_HEADER")
   [ "$code" = 200 ] && STARTER_PLAN=$(jq -r '.plan // empty' <<< "$(cat "$SETTINGS_ANSWER" 2>/dev/null)")
-  # A review whose author turned on their own Google login for Antigravity CLI is handed it here (sessionApi.mjs): kept for
-  # review.sh, which gives it to agy alone and deletes it. Nothing else of the author's is in a review.
-  if [ "$code" = 200 ] && [ "${SESSION_MODE:-}" = review ]; then
-    local login
-    login=$(jq -r '.agentAuth // empty' < "$SETTINGS_ANSWER" 2>/dev/null)
-    if [ -n "$login" ]; then
-      mkdir -p "$(dirname "$REVIEW_AGY_LOGIN_FILE")"
-      (umask 077 && printf '%s' "$login" > "$REVIEW_AGY_LOGIN_FILE")
-      log "Antigravity CLI's review runs on the author's own Google login"
-    fi
-  fi
   rm -f "$SETTINGS_ANSWER"
   [ -n "${STARTER_PLAN:-}" ] && log "Runs on the starter's Claude plan" "(plan: $STARTER_PLAN)"
   return 0
