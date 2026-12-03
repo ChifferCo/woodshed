@@ -221,16 +221,22 @@ test('a scoped token GitHub refuses, cannot be reached for, or a console with no
   const { user, github } = setup();
   await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
   github.scopeStatus = 422;
-  assert.equal(await user.scopedTokenFor('octocat', TOOLS), null);
+  const refused = {};
+  assert.equal(await user.scopedTokenFor('octocat', TOOLS, refused), null);
+  assert.deepEqual(refused, { why: 'refused', status: 422 }, 'the caller is told why');
   github.scopeStatus = 200;
   github.scopeDown = true;
-  assert.equal(await user.scopedTokenFor('octocat', TOOLS), null);
+  const unreachable = {};
+  assert.equal(await user.scopedTokenFor('octocat', TOOLS, unreachable), null);
+  assert.deepEqual(unreachable, { why: 'unreachable' });
   github.scopeDown = false;
   assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_2', 'a refusal is not kept: the next ask tries again');
 
   const noSecret = setup({ secret: null });
   await noSecret.user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
-  assert.equal(await noSecret.user.scopedTokenFor('octocat', TOOLS), null);
+  const noSecretWhy = {};
+  assert.equal(await noSecret.user.scopedTokenFor('octocat', TOOLS, noSecretWhy), null);
+  assert.deepEqual(noSecretWhy, { why: 'no client secret' });
   assert.deepEqual(noSecret.github.scoped, [], 'GitHub is not asked without the secret');
 });
 

@@ -332,17 +332,18 @@ export function createSessionApi({
       const plain = { repo: own.repo, permissions: own.permissions, ...(access === 'repos' ? { repos: ownerTokenRepos() } : {}) };
       const scopedKey = `scoped\n${String(session.owner).toLowerCase()}\n${own.project}`;
       try {
+        const outcome = {};
         if (workflows && !refusedNow(scopedKey)) {
-          scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.workflowPermissions });
+          scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.workflowPermissions }, outcome);
         }
         const refusedWorkflows = workflows && !scopedToken && !refusedNow(scopedKey);
         scopedToken ??= await githubUser.scopedTokenFor(session.owner, plain);
         if (refusedWorkflows) {
-          // GitHub made the one without and not the one with: the owner's authorization lacks workflows, which a retry
-          // does not change. Neither made: GitHub not answering, or not connected, which may pass in a minute.
-          const permission = Boolean(scopedToken);
+          // GitHub's own refusal (403 or 422: the owner's authorization or the App lacks workflows) does not change on a
+          // retry. Anything else (GitHub not answering, a 5xx, not connected) may pass in a minute.
+          const permission = outcome.why === 'refused' && (outcome.status === 403 || outcome.status === 422);
           holdOff(scopedKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
-          if (permission) console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project });
+          if (scopedToken) console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project, why: outcome.why ?? null, status: outcome.status ?? null, permission });
         }
       } catch (err) {
         if (!err.shown) throw err;

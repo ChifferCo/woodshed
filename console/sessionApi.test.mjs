@@ -1079,10 +1079,13 @@ test('a token with workflows reaches the opted-in repo alone, keeps its owner wh
   const scopedAsks = [];
   const githubUser = {
     tokenFor: async () => { throw new Error('the full token is never asked for behind a host'); },
-    scopedTokenFor: async (login, scope) => {
+    scopedTokenFor: async (login, scope, outcome = {}) => {
       scopedAsks.push([login, scope]);
-      // ana's authorization was not granted workflows: GitHub makes no token with them.
-      if (login === 'ana' && scope.permissions.workflows) return null;
+      // ana's authorization was not granted workflows: GitHub refuses the token with them.
+      if (login === 'ana' && scope.permissions.workflows) {
+        Object.assign(outcome, { why: 'refused', status: 422 });
+        return null;
+      }
       return { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
     },
   };
@@ -1124,6 +1127,7 @@ test('a failure that was not a refusal of workflows is tried again after a minut
     { id: 'aaaaaaaa', status: 'running', token: 'shared-on-flaky', project: 'flaky', repo: 'acme/flaky' },
     { id: 'bbbbbbbb', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
     { id: 'cccccccc', status: 'running', token: 'mia-on-flaky', owner: 'mia', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'dddddddd', status: 'running', token: 'ben-on-flaky', owner: 'ben', project: 'flaky', repo: 'acme/flaky' },
   ];
   const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
   const asks = { flaky: 0, ungranted: 0 };
@@ -1136,10 +1140,19 @@ test('a failure that was not a refusal of workflows is tried again after a minut
     } },
   });
   let scopedWithWorkflows = 0;
+  let benWithWorkflows = 0;
   let githubDown = true;
   const githubUser = {
     tokenFor: async () => null,
-    scopedTokenFor: async (login, scope) => {
+    scopedTokenFor: async (login, scope, outcome = {}) => {
+      if (login === 'ben') {
+        // GitHub answers 502 for the token with workflows, while the one without comes from the cache.
+        if (!scope.permissions.workflows) return { token: 'ghu_ben', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        benWithWorkflows += 1;
+        if (benWithWorkflows > 1) return { token: 'ghu_ben_workflows', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        Object.assign(outcome, { why: 'refused', status: 502 });
+        return null;
+      }
       if (scope.permissions.workflows) scopedWithWorkflows += 1;
       return githubDown ? null : { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
     },
@@ -1158,12 +1171,16 @@ test('a failure that was not a refusal of workflows is tried again after a minut
 
   for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
   assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'mia\'s call fell through to the App\'s, held off already');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben', 'a 502 for the token with workflows: the owner\'s without');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben');
+  assert.equal(benWithWorkflows, 1, 'not asked again at once');
   t.mock.timers.tick(30_000);
   for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
   assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'none asked again within the minute');
   t.mock.timers.tick(31_000);
   githubDown = false;
   assert.equal(await tokenOf('mia-on-flaky'), 'ghu_mia_workflows', 'GitHub back: the owner\'s token with workflows a minute later');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben_workflows', 'a 502 is no refusal of the permission, though the token without was cached: tried again a minute later');
   await tokenOf('shared-on-ungranted');
   assert.equal(asks.ungranted, 1, 'a refusal of the permission is not asked again for ten minutes');
   await tokenOf('shared-on-flaky');
