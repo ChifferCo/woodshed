@@ -450,3 +450,12 @@ test('a key saved before as the commit name never reaches a page when a clean na
   assert.equal(yes.body.state, 'confirmed');
   assert.equal(c.userSettings.gitIdentity('mia-dev').name, 'Mia Dev', 'and replaced once confirmed');
 });
+
+test('a change being answered is kept: a read while Confirm runs the route does not lose it', () => {
+  const store = createConfigConfirm();
+  const { change } = store.ask({ login: 'mia-dev', by: 'laptop', path: '/api/my/terminal', body: { terminal: 'herdr' }, rows: [] });
+  assert.ok(store.take('mia-dev', change.id), 'taken for its answer');
+  assert.equal(store.get('mia-dev', change.id)?.state, 'waiting', 'read while the route runs: still there, still waiting');
+  store.settle('mia-dev', change.id, 'confirmed', null, null, { terminal: 'herdr' });
+  assert.equal(store.get('mia-dev', change.id)?.state, 'confirmed', 'and its answer kept for the command line');
+});

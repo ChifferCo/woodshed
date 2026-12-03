@@ -43,7 +43,8 @@ export function createConfigConfirm({ now = Date.now } = {}) {
         c.answeredAt = c.expiresAt;
         console.log('configConfirm: expired', { login: c.login, id, path: c.path });
       }
-      if (c.state !== 'waiting' && at - c.answeredAt >= ANSWER_KEPT_MS) changes.delete(id);
+      // Only an answer ages out: one being answered (Confirm running the route) has none yet, and is kept.
+      if (c.answeredAt !== null && at - c.answeredAt >= ANSWER_KEPT_MS) changes.delete(id);
     }
   }
 
