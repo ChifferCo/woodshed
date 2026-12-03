@@ -184,6 +184,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
           await W.postJson(`/api/secrets/${s.name}/remove`, { confirm: s.name });
           forms.delete(s.name);
           revealed.delete(s.name);
+          removed.add(s.name);
           await reload({ name: s.name, text: 'Removed. Set it here to give it a value again.' });
         },
       }),
@@ -224,6 +225,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
             goLabel: 'Replace',
             run: async () => {
               await W.postJson(`/api/secrets/${s.name}`, { value: text.value, confirm: s.name });
+              removed.delete(s.name);
               forms.delete(s.name);
               revealed.delete(s.name);
               await reload({ name: s.name, text: 'Saved as a new version.' });
@@ -236,9 +238,22 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
     return form;
   }
 
+  // Removed here since the page loaded. AWS's listing can still name a secret just deleted (ListSecrets is eventually
+  // consistent), so the row shows the deletion the console confirmed until a listing agrees, or Set gives it a value.
+  const removed = new Set();
+  function shownAs(s) {
+    if (!removed.has(s.name)) return s;
+    if (!s.set) {
+      removed.delete(s.name);
+      return s;
+    }
+    return { ...s, set: false, exists: false, creatable: true, removable: false, changedAt: null };
+  }
+
   // One secret: the closed row says what it is for, whether it is set and when it last changed; open, its value
   // (hidden until Show) or why it has none to show, and the form that sets or replaces it.
-  function secretRow(s) {
+  function secretRow(listed) {
+    const s = shownAs(listed);
     const value = revealed.get(s.name);
     const replaceable = s.exists || s.creatable;
     return row({

@@ -47,6 +47,7 @@ async function loadPage(secrets, webhook = null, { hash = '', manager = { canCho
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), interval: (fn, ms) => context.setInterval?.(fn, ms), timeout: (fn, ms) => context.setTimeout(fn, ms), on: (target, type, fn) => target.addEventListener?.(type, fn) }),
     getJson: async (path) => answers[path],
     webhookChecks: () => checks, eventName: (e) => e, confirmChange,
+    postJson: async () => ({ ok: true }),
   };
   const context = vm.createContext({ window: { Woodshed: W, location: { hash } }, document: { getElementById: () => app, activeElement: null }, setTimeout });
   vm.runInContext(rowsSource, context);
@@ -131,6 +132,21 @@ test('the page\'s note promises a restorable previous value for Replace alone, a
   const local = await loadPage([row('registry-token', { removable: true })], null, { manager: { canChoose: false, configured: true, kind: 'local' } });
   assert.match(textOf(local), /Hidden until Show\. Every change asks you to confirm\./);
   assert.doesNotMatch(textOf(local), /restorable/);
+});
+
+test('a secret just removed shows as Not set, with Set, while the listing still names it', async () => {
+  const asked = [];
+  const app = await loadPage([row('registry-token', { removable: true })], null, { confirmChange: (opts) => asked.push(opts) });
+  await openRow(app, 'secret-registry-token');
+  walk(rowOf(app, 'secret-registry-token')).find((e) => e.tag === 'button' && textOf(e) === 'Remove').listeners.click();
+  // The listing after the removal still has it, as AWS's can for a moment.
+  await asked[0].run();
+  await new Promise((r) => setImmediate(r));
+  const shown = rowOf(app, 'secret-registry-token');
+  assert.equal(pillOf(shown), 'Not set');
+  assert.match(textOf(shown), /No value yet/);
+  assert.deepEqual(buttonsIn(shown), ['Review change', 'Cancel'], 'Set, and no Remove or Show');
+  assert.match(textOf(shown), /Removed\. Set it here to give it a value again\./);
 });
 
 test('a link that names a secret opens its row', async () => {
