@@ -1118,6 +1118,61 @@ test('a token with workflows reaches the opted-in repo alone, keeps its owner wh
   assert.equal(appWorkflowAsks, 1, 'an installation that refused is not asked again on the next call');
 });
 
+test('a failure that was not a refusal of workflows is tried again after a minute, a refusal after ten', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-10T12:00:00Z') });
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'shared-on-flaky', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'bbbbbbbb', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
+    { id: 'cccccccc', status: 'running', token: 'mia-on-flaky', owner: 'mia', project: 'flaky', repo: 'acme/flaky' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  const asks = { flaky: 0, ungranted: 0 };
+  const ownOf = (session) => ({
+    project: session.project, default: false, repo: session.repo, permissions: { contents: 'write' }, workflowPermissions: { contents: 'write', workflows: 'write' },
+    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'),
+    workflowSessions: { token: async () => {
+      asks[session.project] += 1;
+      throw new Error(session.project === 'flaky' ? 'githubBroker: host not reached (fetch failed)' : 'GitHub refused an installation token (sessions+workflows): HTTP 422 The permissions requested are not granted to this installation.');
+    } },
+  });
+  let scopedWithWorkflows = 0;
+  let githubDown = true;
+  const githubUser = {
+    tokenFor: async () => null,
+    scopedTokenFor: async (login, scope) => {
+      if (scope.permissions.workflows) scopedWithWorkflows += 1;
+      return githubDown ? null : { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async () => 'repo', githubWorkflows: async () => 'write',
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
+  assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'mia\'s call fell through to the App\'s, held off already');
+  t.mock.timers.tick(30_000);
+  for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
+  assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'none asked again within the minute');
+  t.mock.timers.tick(31_000);
+  githubDown = false;
+  assert.equal(await tokenOf('mia-on-flaky'), 'ghu_mia_workflows', 'GitHub back: the owner\'s token with workflows a minute later');
+  await tokenOf('shared-on-ungranted');
+  assert.equal(asks.ungranted, 1, 'a refusal of the permission is not asked again for ten minutes');
+  await tokenOf('shared-on-flaky');
+  assert.equal(asks.flaky, 2, 'the broker not answering is tried again after a minute');
+  t.mock.timers.tick(9 * 60_000);
+  await tokenOf('shared-on-ungranted');
+  assert.equal(asks.ungranted, 2);
+});
+
 test('behind a host every private session\'s owner token is scoped, to the console\'s repos or its own, never the full one', async (t) => {
   // A host's App is installed on other consoles' repos too: the person's own token would reach them all.
   const sessions = [

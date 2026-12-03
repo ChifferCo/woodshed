@@ -207,14 +207,20 @@ export function createSessionApi({
   }
 
   // A wider token GitHub refused (an installation, or an owner, not granted workflows) is not asked for again for a while:
-  // every git and gh call asks for a token, and each would otherwise ask GitHub twice and log it.
+  // every git and gh call asks for a token, and each would otherwise ask GitHub twice and log it. A refusal of the
+  // permission waits 10 minutes; anything else (GitHub or the broker not answering, a hiccup) a minute, so a session on
+  // an opted-in repo is not left without workflows for long by a failure that was not about them.
   const WORKFLOWS_REFUSED_MS = 10 * 60_000;
+  const WORKFLOWS_RETRY_MS = 60_000;
   const workflowsRefused = new Map();
   const refusedNow = (key) => (workflowsRefused.get(key) ?? 0) > Date.now();
-  const refuse = (key) => {
+  const holdOff = (key, ms) => {
     if (workflowsRefused.size >= 500) for (const [k, until] of workflowsRefused) if (until <= Date.now()) workflowsRefused.delete(k);
-    workflowsRefused.set(key, Date.now() + WORKFLOWS_REFUSED_MS);
+    workflowsRefused.set(key, Date.now() + ms);
   };
+  // GitHub's own refusal of the permission (422: not granted to the installation; 403), or a broker's token wider or
+  // narrower than asked: the same answer comes back until someone changes the App.
+  const PERMISSION_REFUSED = /HTTP (403|422)\b|not granted|than was asked/i;
 
   // Whether a coding session's token may change the repo's workflows, from its project file's `githubWorkflows`: only
   // `write` says yes, and a file that cannot be read says no. Logged as the access is, when decided and when it changes.
@@ -328,12 +334,16 @@ export function createSessionApi({
       try {
         if (workflows && !refusedNow(scopedKey)) {
           scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.workflowPermissions });
-          if (!scopedToken) {
-            refuse(scopedKey);
-            console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project });
-          }
         }
+        const refusedWorkflows = workflows && !scopedToken && !refusedNow(scopedKey);
         scopedToken ??= await githubUser.scopedTokenFor(session.owner, plain);
+        if (refusedWorkflows) {
+          // GitHub made the one without and not the one with: the owner's authorization lacks workflows, which a retry
+          // does not change. Neither made: GitHub not answering, or not connected, which may pass in a minute.
+          const permission = Boolean(scopedToken);
+          holdOff(scopedKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
+          if (permission) console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project });
+        }
       } catch (err) {
         if (!err.shown) throw err;
         return reply(res, 409, { error: err.message });
@@ -372,8 +382,10 @@ export function createSessionApi({
     const appKey = `app\n${own?.project}`;
     if (workflows && !refusedNow(appKey)) {
       minted = await own.workflowSessions.token().catch((err) => {
-        refuse(appKey);
-        console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+        const message = String(err?.message ?? err).split('\n')[0].slice(0, 200);
+        const permission = PERMISSION_REFUSED.test(message);
+        holdOff(appKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
+        console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, permission, message });
         return null;
       });
     }
