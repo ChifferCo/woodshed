@@ -21,7 +21,7 @@
 import http from 'node:http';
 import https from 'node:https';
 
-import { planStarter } from './sessions.mjs';
+import { isAsk, planStarter } from './sessions.mjs';
 
 const PREFIX = '/anthropic';
 const TEAM_KEY_SECRET = 'anthropic-api-key';
@@ -90,12 +90,15 @@ function planOf(session) {
  * @param {{userSettings?: {claudeToken: (login: string) => Promise<string|null>, view: (login: string) => {claudeToken: {savedAt: string|null}}}|null,
  *          secrets?: {read: (name: string) => Promise<string|null>}|null,
  *          teamKey?: string|null,  the key itself, where there is no Secrets Manager (the docker launcher's env file)
- *          upstream?: string, now?: () => number}} opts
+ *          upstream?: string, now?: () => number,
+ *          askerLinked?: (session: object) => boolean}} opts  `askerLinked`: whether a question's Slack user still maps,
+ *   through a confirmed link of theirs alone, to the login it runs on (installation.mjs, slackPeople.mjs); checked at
+ *   each call, so a link an admin removes or changes stops a running question spending that person's plan
  * @returns {{isProxyPath: (pathname: string) => boolean,
  *            handle: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, session: object|null, via: string|null) => Promise<void>,
  *            teamCredential: () => Promise<string|null>}}  the team key, for the console's own calls too
  */
-export function createAnthropicProxy({ userSettings = null, secrets = null, teamKey = null, upstream = 'https://api.anthropic.com', now = Date.now }) {
+export function createAnthropicProxy({ userSettings = null, secrets = null, teamKey = null, upstream = 'https://api.anthropic.com', askerLinked = null, now = Date.now }) {
   const target = new URL(upstream);
   const transport = target.protocol === 'http:' ? http : https;
   const planTokens = new Map();
@@ -246,6 +249,13 @@ export function createAnthropicProxy({ userSettings = null, secrets = null, team
       req.resume();
       console.warn('anthropicProxy: refused, the session runs on no Claude plan', { sessionId: session.id });
       return refuse(res, 403, 'this session runs on the team key, not a Claude plan');
+    }
+    // The plan was decided at the question's launch, from its asker's Slack link; follow-ups go into the same running
+    // session, so the link is checked again here, where the person's token would be added.
+    if (isAsk(session) && askerLinked && !askerLinked(session)) {
+      req.resume();
+      console.warn('anthropicProxy: refused, the asker\'s Slack link changed since the question started', { sessionId: session.id, plan: login });
+      return refuse(res, 403, `the Slack link this question runs on @${login}'s Claude by has changed: mention the bot in a new thread`);
     }
     const token = await planCredential(login);
     if (!token) {

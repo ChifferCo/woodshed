@@ -55,9 +55,9 @@ function fakeUserSettings({ tokens, savedAt = '2026-10-28T10:00:00.000Z' }) {
   };
 }
 
-async function setup(t, { userSettings, secrets = null, teamKey = null }) {
+async function setup(t, { userSettings, secrets = null, teamKey = null, askerLinked = null }) {
   const anthropic = await fakeAnthropic(t);
-  const proxy = createAnthropicProxy({ userSettings, secrets, teamKey, upstream: anthropic.url });
+  const proxy = createAnthropicProxy({ userSettings, secrets, teamKey, upstream: anthropic.url, askerLinked });
   const handle = createSessionApi({ fleet: { sessions: () => SESSIONS }, tokens: { token: async () => ({}) }, anthropic: proxy });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
@@ -176,4 +176,21 @@ test('calls during a team key read share it, and a failed read is tried again on
   release.resolve('k');
   assert.equal(await second, 'k');
   assert.equal(reads, 3);
+});
+
+test('a running question stops spending its asker\'s plan once their Slack link no longer says it is them', async (t) => {
+  // An admin removes or changes the link while the question runs: a follow-up typed into it after that is refused.
+  let linked = true;
+  const asked = [];
+  const askerLinked = (session) => { asked.push(session.id); return linked; };
+  const { seen, call } = await setup(t, { userSettings: fakeUserSettings({ tokens: { joel: 'sk-ant-oat01-joel' } }), teamKey: 'sk-ant-api03-team', askerLinked });
+  assert.equal((await call({ authorization: 'Bearer ask-joel' })).status, 200);
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer sk-ant-oat01-joel');
+  linked = false;
+  const refused = await call({ authorization: 'Bearer ask-joel' });
+  assert.equal(refused.status, 403);
+  assert.match((await refused.json()).error.message, /Slack link .* has changed/);
+  assert.equal(seen.length, 1, 'the call after the change never reached Anthropic');
+  assert.equal((await call({ authorization: 'Bearer joel-shared' })).status, 200, 'a session from GitHub is not asked about Slack');
+  assert.deepEqual(asked, ['a1a1a1a1', 'a1a1a1a1']);
 });

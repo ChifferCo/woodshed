@@ -218,3 +218,16 @@ test('Not me takes the link away, and that Slack user is never matched to the pe
   await byHand.people.setManual({ login: 'ana-k', value: 'U01ANA00001', by: 'boss' });
   assert.throws(() => byHand.people.decline({ login: 'ana-k' }), (err) => err.shown);
 });
+
+test('a Slack user turned down stays turned down through an admin\'s link set and taken away', async () => {
+  const ctx = setup({ byEmail: { 'ana@example.com': BOB }, byId: { U01ANA00001: ANA } });
+  await ctx.match('ana-k');
+  ctx.people.decline({ login: 'ana-k' });
+  await ctx.people.setManual({ login: 'ana-k', value: 'U01ANA00001', by: 'boss' });
+  assert.equal(ctx.people.askerFor('U01ANA00001').confirmed, true);
+  await ctx.people.setManual({ login: 'ana-k', value: '', by: 'boss' });
+  assert.equal(ctx.people.linkOf('ana-k'), null);
+  ctx.clock.now += 25 * 3_600_000;
+  assert.equal(await ctx.match('ana-k'), 'unmatched', 'the next sign-in matches again, and Bob is still not linked');
+  assert.equal(ctx.people.linkOf('ana-k'), null);
+});

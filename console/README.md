@@ -3181,7 +3181,11 @@ email to someone new while the old holder keeps it on GitHub, and the match woul
 then point at the wrong person. A question through a link not confirmed runs on
 the team key and is recorded as nobody's (`asker-unconfirmed` on its card when
 there is no team key): the console logs `fleet: the asker's Slack link is not
-confirmed, the team key it is`.
+confirmed, the team key it is`. The proxy checks the link again at each call: a
+follow-up in a running question whose link an admin removed or changed since is
+refused (`anthropicProxy: refused, the asker's Slack link changed since the
+question started`), and the thread's next new question starts on the link as it
+is then.
 
 To turn it on, on the same Slack app as the pull request posts: Set up Slack on the Slack card (above, "Setting it up:
 the Slack card"). An app made from its manifest already has the scopes (`app_mentions:read`, `channels:history`, `chat:write`,

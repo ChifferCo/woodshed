@@ -179,8 +179,12 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
   async function setManual({ login, value, by }) {
     const key = keyOf(login);
     const text = String(value ?? '').trim();
+    // A Slack user the person turned down stays so through an admin's links, set or taken away: My settings said it
+    // would never be matched to them again.
+    const declined = accounts()[key]?.declined;
     if (!text) {
-      delete accounts()[key];
+      if (declined) accounts()[key] = { checkedAt: 0, declined };
+      else delete accounts()[key];
       store.save();
       console.log('slackPeople: link removed', { login, by });
       return null;
@@ -188,7 +192,7 @@ export function createSlackPeople({ store, slack, now = Date.now }) {
     if (!slack) throw shown('this console has no Slack');
     const user = await resolve(text);
     if (!user?.reachable) throw shown(`Slack has no active user ${text}: give a member ID such as U01ABC2DEF3 (profile, "Copy member ID") or an @handle`);
-    accounts()[key] = { slackId: user.id, name: user.name, how: 'manual', checkedAt: now() };
+    accounts()[key] = { slackId: user.id, name: user.name, how: 'manual', checkedAt: now(), ...(declined ? { declined } : {}) };
     store.save();
     console.log('slackPeople: linked by hand', { login, by });
     return { slackId: user.id, name: user.name };

@@ -93,7 +93,7 @@ test('a question runs on its asker\'s own Claude, and with none and no key its t
     await ctx.asks.tick();
     const notice = ctx.calls.replies.find((r) => /no answer/.test(r.markdown));
     assert.equal(notice.markdown, 'Sorry, no answer: this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
-      + 'To fix it, the person who asked can save their Claude token, keep "Also use it for shared sessions I start" on and confirm their Slack account, on [My settings → Claude](https://console.test/settings#claude), '
+      + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), and confirm their Slack account on [My settings → Slack](https://console.test/settings#my-slack), '
       + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
       + `[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session's page says which: https://console.test/s/${session.id} Then mention me again in this thread.`);
     assert.doesNotMatch(notice.markdown, /mia|ana|no Claude token saved|not linked|could not be read/);

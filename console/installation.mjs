@@ -428,7 +428,14 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
   const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
   const grokModels = createGrokModels({ userSettings, grokLogin });
-  const anthropic = createAnthropicProxy({ userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null });
+  const anthropic = createAnthropicProxy({
+    userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null,
+    // A running question keeps its asker's plan only while their Slack link still says it is them (slackPeople.mjs).
+    askerLinked: (session) => {
+      const asker = session.slack?.user ? slackPeople.askerFor(session.slack.user) : null;
+      return Boolean(asker?.confirmed && asker.login === session.askerLogin);
+    },
+  });
   const attachments = createAttachments({ dir: path.join(loaded.stateDir, 'attachments') });
   const access = mcpAccess({ loaded, secrets, launcher: provider.launcher });
   const mcpServers = createMcpServers({ store, settings: access.settings, secrets, host: mcpServersHook, lockdown: access.lockdown });

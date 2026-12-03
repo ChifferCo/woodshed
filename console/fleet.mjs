@@ -329,8 +329,9 @@ export function noClaudeText({ login, why, reason = null }, publicUrl = null, { 
   if (shown && (asker || why === 'token-unread')) {
     const which = sessionUrl ? ` The session's page says which: ${sessionUrl}` : '';
     return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
-      + `their Claude token, keep ${switchName} on and confirm their Slack account, on ${mySettings}, an admin can check `
-      + `their Slack link and Sessions from GitHub on ${peoplePage}, or ${keyFix}.${which}`;
+      + `their Claude token and keep ${switchName} on, on ${mySettings}, and confirm their Slack account on `
+      + `${at('/settings#my-slack', 'My settings → Slack')}, an admin can check their Slack link and Sessions from GitHub on `
+      + `${peoplePage}, or ${keyFix}.${which}`;
   }
   // A handle GitHub gave another account since is fixed by linking the person's current account, not by a switch.
   const otherAccount = /another account/.test(reason ?? '');

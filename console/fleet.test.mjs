@@ -2317,7 +2317,7 @@ test('the thread\'s words for a question with no Claude are Markdown, with links
     .map((why) => noClaudeText({ login: 'joel', why, reason: 'cannot start sessions from GitHub' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }));
   assert.equal(new Set(shown).size, 1, 'one sentence whatever the reason');
   assert.equal(shown[0], 'this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
-    + 'To fix it, the person who asked can save their Claude token, keep "Also use it for shared sessions I start" on and confirm their Slack account, on [My settings → Claude](https://console.test/settings#claude), '
+    + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), and confirm their Slack account on [My settings → Slack](https://console.test/settings#my-slack), '
     + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
     + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The session\'s page says which: https://console.test/s/abcd1234');
   assert.doesNotMatch(shown[0], /joel/);
