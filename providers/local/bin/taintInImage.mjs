@@ -15,6 +15,8 @@
 // session runs on it through the Anthropic proxy here, as a tainted session does). WOODSHED_PROOF_PRIVATE_REPO names
 // one repo the egress proxy treats as private whatever GitHub says, for a push through it when the only repo the token
 // reaches is public; say so wherever the output is shown. The push goes to WOODSHED_PROOF_BRANCH, which this deletes.
+// Without it, a public repo is never written to: the push is a dry run the lockdown must refuse, and the resume is shown
+// starting locked down and stopping at its branch's fetch, which the lockdown refuses too.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -51,6 +53,9 @@ const REPO = process.env.WOODSHED_PROOF_REPO || 'ChifferCo/woodshed';
 const BRANCH = process.env.WOODSHED_PROOF_BRANCH || 'woodshed/taint-proof';
 const PRIVATE_STUB = (process.env.WOODSHED_PROOF_PRIVATE_REPO || '').toLowerCase();
 const CONSOLE_NAME = 'woodshed-console';
+// Only a repo the egress proxy takes for private is pushed to, and resumed from: a public one is refused both, by design.
+const PUSHES = PRIVATE_STUB === REPO.toLowerCase();
+let resumedLog = '';
 
 const say = (...line) => console.log(`\n### ${line.join(' ')}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -130,6 +135,7 @@ async function main() {
     ...docker,
     async stop(ref) {
       const tail = spawnSync('docker', ['logs', '--tail', '25', ref], { encoding: 'utf8' });
+      if (tail.status === 0) resumedLog = `${tail.stdout}${tail.stderr}`;
       if (tail.status === 0) console.log(`--- the end of ${ref}'s log ---\n${`${tail.stdout}${tail.stderr}`.trim()}\n---`);
       return docker.stop(ref);
     },
@@ -200,6 +206,9 @@ async function main() {
   await waitFor('claude to call woodshed-prod after it reopened', async () => mcpCalls.slice(callsBeforeTaint).some((c) => c.method === 'tools/list'), 180_000);
   console.log('MCP server saw:', mcpCalls.map((c) => c.method));
   await check(session, 'servers', `jq -c '.mcpServers | keys' /tmp/woodshed-mcp.json; jq -c '.projects["/work/woodshed"].disabledMcpServers' ~/.claude.json`);
+  // The reopened claude is on the same generated settings, which the taint wrote again without the ask rule and hook.
+  const reopened = await check(session, 'settings', `jq -c '.permissions.ask' /tmp/woodshed-claude-settings.json; grep -c prodAsk /tmp/woodshed-claude-settings.json; for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -E '^[^ ]*claude( |$).*--settings' | grep -m1 -o -- '--settings [^ ]*'`);
+  if (reopened.includes('mcp__woodshed-prod') || !reopened.includes('--settings /tmp/woodshed-claude-settings.json')) throw new Error('the reopened claude is not on the generated settings without the production ask rule');
 
   say('Refused, from inside the tainted session');
   await check(session, 'docs', `curl -sS --max-time 20 -o /dev/null -w "%{http_code}\\n" -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' "$WOODSHED_CONSOLE_URL/mcp/docs" -d '{"jsonrpc":"2.0","id":9,"method":"tools/list"}'`);
@@ -222,17 +231,33 @@ async function main() {
   say('Allowed, from inside the tainted session');
   await check(session, 'model', 'claude -p --model haiku "Reply with exactly: tainted-model-call-ok"');
   await check(session, 'mcp', `curl -sS --max-time 30 -H "Authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: proof-1' "$WOODSHED_CONSOLE_URL/prod-mcp" -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"orders_lookup","arguments":{"id":"42"}}}'`);
-  await check(session, 'push', `git checkout -q -B ${BRANCH} && git commit -q --allow-empty -m "test: taint proof, deleted by the harness" && git push -q origin HEAD:refs/heads/${BRANCH} && git ls-remote origin refs/heads/${BRANCH}`);
+  if (PUSHES) await check(session, 'push', `git checkout -q -B ${BRANCH} && git commit -q --allow-empty -m "test: taint proof, deleted by the harness" && git push -q origin HEAD:refs/heads/${BRANCH} && git ls-remote origin refs/heads/${BRANCH}`);
+  else {
+    // A public repo and no stub: the push is refused, and a dry run writes nothing even where it is not.
+    say(`Refused, as ${REPO} is public: a push, tried as a dry run`);
+    const push = await check(session, 'push', `git push --dry-run origin HEAD:refs/heads/${BRANCH}`);
+    if (!push.includes('is public')) throw new Error('a push to a public repo was not refused by the lockdown');
+  }
   console.log('MCP server saw, in all:', mcpCalls.map((c) => c.method).join(', '));
 
   say('Stopped, then resumed: it starts locked down');
   await fleet.stop(session, 'proof');
   console.log({ status: session.status, gateway: networksOf(gatewayName(session.id)), network: spawnSync('docker', ['network', 'inspect', lockedNetworkName(session.id)]).status === 0 ? 'still there' : 'removed' });
+  resumedLog = '';
   await fleet.resumePrivate({ owner: OWNER, id: session.id });
-  await waitFor('the resumed session to run', async () => { await fleet.tick(); return session.status === 'running'; });
-  console.log({ taintedAt: session.taintedAt, session: networksOf(`woodshed-${session.id}`), gateway: networksOf(gatewayName(session.id)) });
-  await check(session, 'resumed', 'curl -sS --max-time 15 https://example.com');
-  await check(session, 'resumed', `grep -c 'production data' /tmp/woodshed-rules.md; cat /tmp/woodshed-deps`);
+  if (PUSHES) {
+    await waitFor('the resumed session to run', async () => { await fleet.tick(); return session.status === 'running'; });
+    console.log({ taintedAt: session.taintedAt, session: networksOf(`woodshed-${session.id}`), gateway: networksOf(gatewayName(session.id)) });
+    await check(session, 'resumed', 'curl -sS --max-time 15 https://example.com');
+    await check(session, 'resumed', `grep -c 'production data' /tmp/woodshed-rules.md; cat /tmp/woodshed-deps`);
+  } else {
+    // A start fetches its branch, which the lockdown refuses for a public repo: it starts locked down and stops there.
+    await waitFor('the resumed session to stop at its fetch', async () => { await fleet.tick(); return session.status === 'failed'; });
+    console.log({ status: session.status, error: session.error, taintedAt: session.taintedAt });
+    if (!resumedLog.includes('Egress through the console\'s proxy (tainted: yes)') || !resumedLog.includes('is public')) {
+      throw new Error('the resumed session did not start locked down, or its fetch was not refused by the lockdown');
+    }
+  }
 
   say('Removed: the container, its gateway and its network are gone');
   await fleet.removePrivateSession({ owner: OWNER, id: session.id });
