@@ -284,13 +284,15 @@ export function createAntigravityLoginProxy({ userSettings = null, secrets = nul
       routed.add(session.id);
       console.log('antigravityLogin: first call on the author\'s login', { sessionId: session.id, author: own.login });
     }
-    const stub = Object.hasOwn(STUBS, route.path) ? STUBS[route.path] : null;
+    // Matched on the path alone: a query (`?alt=json`) must not carry a call past its stub or its filter.
+    const bare = route.path.split('?')[0];
+    const stub = Object.hasOwn(STUBS, bare) ? STUBS[bare] : null;
     if (stub) {
       req.resume();
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       return res.end(JSON.stringify(stub));
     }
-    if (route.path === '/v1internal:loadCodeAssist') return forwardFiltered(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
+    if (bare === '/v1internal:loadCodeAssist') return forwardFiltered(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
     return forward(req, res, { host: route.host, path: route.path, access: cred.access, sessionId: session.id });
   }
 

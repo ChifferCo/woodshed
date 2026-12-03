@@ -926,7 +926,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codex: 'Needs a Codex sign-in (Sign-ins), or the team\u2019s OpenAI key.',
       grok: 'Needs your Grok Build sign-in (Sign-ins), on for reviews. There is no team key for it.',
       opencode: 'Needs an Anthropic or OpenAI API key in your OpenCode sign-ins (Sign-ins), on for reviews. There is no team key for it.',
-      antigravity: 'Needs the team\u2019s Gemini key. A review never uses your own Google login.',
+      antigravity: 'Runs on the team\u2019s Gemini key, or on your own Google login when you turn that on under your Antigravity sign-in.',
     };
     const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}.` : needs[id]]);
     const pick = (agent, value) => {

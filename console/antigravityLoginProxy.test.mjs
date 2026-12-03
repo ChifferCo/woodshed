@@ -93,6 +93,14 @@ test('what Google says of the account stays here: stubs for the profile, setting
     assert.deepEqual(JSON.parse(res.text), stub, path);
   }
   assert.equal(seen.length, 0, 'none of them reached Google');
+  for (const [path, stub] of Object.entries(STUBS)) {
+    const host = path.startsWith('/oauth2') ? 'www.googleapis.com' : 'daily-cloudcode-pa.googleapis.com';
+    const res = await call(`/antigravity/${host}${path}?alt=json`, { method: path.startsWith('/oauth2') ? 'GET' : 'POST' });
+    assert.deepEqual(JSON.parse(res.text), stub, `${path} with a query`);
+  }
+  assert.equal(seen.length, 0, 'a query does not carry a call past its stub');
+  const loadQ = await call('/antigravity/daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist?alt=json');
+  assert.deepEqual(JSON.parse(loadQ.text), {}, 'nor past loadCodeAssist\'s filter');
   const load = await call('/antigravity/daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist');
   assert.equal(load.status, 200);
   assert.deepEqual(JSON.parse(load.text), {}, 'the upstream answer {"ok":true} is cut to the fields agy uses');
