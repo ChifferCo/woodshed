@@ -95,6 +95,18 @@ test('githubAccess is the file\'s, full with no file or none written, and null w
   assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubAccess(), null);
 });
 
+test('githubWorkflows is the file\'s, none with no file or none written, and null when the file could not be read', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const reader = (projectFile) => createProjectReader({ github: { projectFile } });
+  assert.equal(await reader(async () => `${PROJECT}githubWorkflows: write\n`).githubWorkflows(), 'write');
+  assert.equal(await reader(async () => PROJECT).githubWorkflows(), 'none', 'left out');
+  assert.equal(await reader(async () => null).githubWorkflows(), 'none', 'no project file');
+  assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubWorkflows(), null);
+  const withInstallation = (projectFile) => createProjectReader({ github: { projectFile }, installationFile: () => ({ text: `${PROJECT}githubWorkflows: write\n` }) });
+  assert.equal(await withInstallation(async () => 'version: 99\n').githubWorkflows(), null, 'the repo\'s own file unparsed: not the installation\'s write');
+  assert.equal(await withInstallation(async () => null).githubWorkflows(), 'write', 'a repo with no file: the installation\'s file speaks for it');
+});
+
 test('files asked for at once share one read, and none of them sees an empty answer', async () => {
   let reads = 0;
   const github = { projectFile: async () => { reads += 1; await new Promise((r) => setTimeout(r, 20)); return PROJECT; } };

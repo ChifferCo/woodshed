@@ -1000,6 +1000,217 @@ test('the project file\'s githubAccess decides how far a private session\'s toke
   assert.equal(await tokenOf('ask-on-locked'), 'ghs_locked_read', 'a question: the read-only App token');
 });
 
+test('a project file saying githubWorkflows: write gives its coding sessions\' tokens workflows, and no one else\'s', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'mia-on-ci', owner: 'mia', project: 'ci', repo: 'acme/ci' },
+    { id: 'bbbbbbbb', status: 'running', token: 'shared-on-ci', project: 'ci', repo: 'acme/ci' },
+    { id: 'cccccccc', status: 'running', token: 'ask-on-ci', project: 'ci', repo: 'acme/ci', kind: 'ask' },
+    { id: 'dddddddd', status: 'running', token: 'mia-on-plain', owner: 'mia', project: 'plain', repo: 'acme/plain' },
+    { id: 'eeeeeeee', status: 'running', token: 'shared-on-plain', project: 'plain', repo: 'acme/plain' },
+    { id: 'ffffffff', status: 'running', token: 'shared-on-unread', project: 'unread', repo: 'acme/unread' },
+    { id: 'abababab', status: 'running', token: 'ana-on-ci', owner: 'ana', project: 'ci', repo: 'acme/ci' },
+    { id: 'cdcdcdcd', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  const permissions = { contents: 'write' };
+  const workflowPermissions = { contents: 'write', workflows: 'write' };
+  const ownOf = (session) => ({
+    project: session.project, default: false, repo: session.repo, permissions, workflowPermissions,
+    sessions: source(`ghs_${session.project}`), asks: source(`ghs_${session.project}_read`),
+    // An installation not granted workflows: GitHub refuses the wider token.
+    workflowSessions: session.project === 'ungranted'
+      ? { token: async () => { throw new Error('GitHub refused an installation token (sessions+workflows): HTTP 422 The permissions requested are not granted to this installation.'); } }
+      : source(`ghs_${session.project}_workflows`),
+  });
+  const files = { ci: 'write', plain: 'none', unread: null, ungranted: 'write' };
+  const scopedAsks = [];
+  const githubUser = {
+    tokenFor: async (login) => ({ token: `ghu_${login}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') }),
+    scopedTokenFor: async (login, scope) => {
+      scopedAsks.push([login, scope.permissions]);
+      return login === 'ana' ? null : { token: `ghu_${login}_scoped${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  const logged = [];
+  const warned = [];
+  t.mock.method(console, 'log', (message, fields) => { if (message.startsWith('sessionApi: github')) logged.push([message, fields]); });
+  t.mock.method(console, 'warn', (message, fields) => { warned.push([message, fields]); });
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async () => 'repo', githubWorkflows: async (name) => files[name],
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  assert.equal(await tokenOf('mia-on-ci'), 'ghu_mia_scoped_workflows', 'the owner\'s scoped token');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', workflowPermissions], 'GitHub is asked to scope it with workflows: write');
+  assert.equal(await tokenOf('ana-on-ci'), 'ghs_ci_workflows', 'no scoped token: the App\'s, with workflows');
+  assert.equal(await tokenOf('shared-on-ci'), 'ghs_ci_workflows', 'a shared coding session: the App\'s, with workflows');
+  assert.equal(await tokenOf('ask-on-ci'), 'ghs_ci_read', 'a question stays read-only');
+  assert.equal(await tokenOf('mia-on-plain'), 'ghu_mia_scoped');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', permissions], 'githubWorkflows: none leaves workflows out');
+  assert.equal(await tokenOf('shared-on-plain'), 'ghs_plain');
+  assert.equal(await tokenOf('shared-on-unread'), 'ghs_unread', 'a file that cannot be read gives no workflows');
+  assert.equal(await tokenOf('shared-on-ungranted'), 'ghs_ungranted', 'an App not granted workflows: the token without, not none');
+  assert.ok(warned.some(([m]) => m === 'sessionApi: no token with workflows, the session gets one without'));
+  assert.ok(warned.some(([m, f]) => m === 'sessionApi: project file not read, no workflows for the session' && f.project === 'unread'));
+  const decided = logged.filter(([m]) => m === 'sessionApi: github workflows for a session').map(([, f]) => [f.sessionId, f.workflows]);
+  assert.deepEqual(decided, [['aaaaaaaa', 'write'], ['abababab', 'write'], ['bbbbbbbb', 'write'], ['dddddddd', 'none'], ['eeeeeeee', 'none'], ['ffffffff', 'none'], ['cdcdcdcd', 'write']]);
+  const handedOut = logged.filter(([m]) => m === 'sessionApi: github token handed out').map(([, f]) => [f.sessionId, f.workflows]);
+  assert.deepEqual(handedOut, [['abababab', 'write'], ['bbbbbbbb', 'write'], ['cccccccc', undefined], ['eeeeeeee', undefined], ['ffffffff', undefined], ['cdcdcdcd', 'refused']]);
+});
+
+test('a token with workflows reaches the opted-in repo alone, keeps its owner when GitHub refuses it, and a refusal is not asked again at once', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'mia-on-a', owner: 'mia', project: 'a', repo: 'acme/a' },
+    { id: 'bbbbbbbb', status: 'running', token: 'ana-on-a', owner: 'ana', project: 'a', repo: 'acme/a' },
+    { id: 'cccccccc', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  let appWorkflowAsks = 0;
+  const ownOf = (session) => ({
+    project: session.project, default: false, repo: session.repo, permissions: { contents: 'write' }, workflowPermissions: { contents: 'write', workflows: 'write' },
+    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'),
+    workflowSessions: { token: async () => { appWorkflowAsks += 1; throw new Error('HTTP 422 not granted'); } },
+  });
+  const scopedAsks = [];
+  const githubUser = {
+    tokenFor: async () => { throw new Error('the full token is never asked for behind a host'); },
+    scopedTokenFor: async (login, scope, outcome = {}) => {
+      scopedAsks.push([login, scope]);
+      // ana's authorization was not granted workflows: GitHub refuses the token with them.
+      if (login === 'ana' && scope.permissions.workflows) {
+        Object.assign(outcome, { why: 'refused', status: 422 });
+        return null;
+      }
+      return { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  t.mock.method(console, 'log', () => {});
+  const warned = [];
+  t.mock.method(console, 'warn', (message) => { warned.push(message); });
+  const consoleRepos = ['acme/a', 'acme/b'];
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async () => 'full', githubWorkflows: async () => 'write', ownerTokenRepos: () => consoleRepos,
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  assert.equal(await tokenOf('mia-on-a'), 'ghu_mia_workflows');
+  assert.deepEqual(scopedAsks.at(-1), ['mia', { repo: 'acme/a', permissions: { contents: 'write', workflows: 'write' } }], 'its own repo alone, not acme/b, which did not opt in');
+
+  scopedAsks.length = 0;
+  assert.equal(await tokenOf('ana-on-a'), 'ghu_ana', 'refused with workflows: the owner\'s scoped token without, never the App\'s');
+  assert.deepEqual(scopedAsks.map(([, scope]) => scope), [
+    { repo: 'acme/a', permissions: { contents: 'write', workflows: 'write' } },
+    { repo: 'acme/a', permissions: { contents: 'write' }, repos: consoleRepos },
+  ], 'the one without reaches what it did before');
+  assert.equal(await tokenOf('ana-on-a'), 'ghu_ana');
+  assert.equal(scopedAsks.filter(([, scope]) => scope.permissions.workflows).length, 1, 'the refusal is not asked again on the next call');
+  assert.equal(warned.filter((m) => m === 'sessionApi: no scoped owner token with workflows, one without instead').length, 1);
+
+  assert.equal(await tokenOf('shared-on-ungranted'), 'ghs_ungranted');
+  assert.equal(await tokenOf('shared-on-ungranted'), 'ghs_ungranted');
+  assert.equal(appWorkflowAsks, 1, 'an installation that refused is not asked again on the next call');
+});
+
+test('a failure that was not a refusal of workflows is tried again after a minute, a refusal after ten', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-10T12:00:00Z') });
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'shared-on-flaky', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'bbbbbbbb', status: 'running', token: 'shared-on-ungranted', project: 'ungranted', repo: 'acme/ungranted' },
+    { id: 'cccccccc', status: 'running', token: 'mia-on-flaky', owner: 'mia', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'dddddddd', status: 'running', token: 'ben-on-flaky', owner: 'ben', project: 'flaky', repo: 'acme/flaky' },
+    { id: 'eeeeeeee', status: 'running', token: 'shared-on-limited', project: 'limited', repo: 'acme/limited' },
+    { id: 'ffffffff', status: 'running', token: 'cal-on-flaky', owner: 'cal', project: 'flaky', repo: 'acme/flaky' },
+  ];
+  const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
+  const asks = { flaky: 0, ungranted: 0, limited: 0 };
+  const ownOf = (session) => ({
+    project: session.project, default: false, repo: session.repo, permissions: { contents: 'write' }, workflowPermissions: { contents: 'write', workflows: 'write' },
+    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'),
+    workflowSessions: { token: async () => {
+      asks[session.project] += 1;
+      if (session.project === 'limited') throw new Error('GitHub refused an installation token (sessions+workflows): HTTP 403 API rate limit exceeded for installation ID 7.');
+      throw new Error(session.project === 'flaky' ? 'githubBroker: host not reached (fetch failed)' : 'GitHub refused an installation token (sessions+workflows): HTTP 422 The permissions requested are not granted to this installation.');
+    } },
+  });
+  let scopedWithWorkflows = 0;
+  let benWithWorkflows = 0;
+  let calWithWorkflows = 0;
+  let githubDown = true;
+  const githubUser = {
+    tokenFor: async () => null,
+    scopedTokenFor: async (login, scope, outcome = {}) => {
+      if (login === 'cal') {
+        // A rate limit's 403 for the token with workflows, while the one without comes from the cache.
+        if (!scope.permissions.workflows) return { token: 'ghu_cal', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        calWithWorkflows += 1;
+        if (calWithWorkflows > 1) return { token: 'ghu_cal_workflows', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        Object.assign(outcome, { why: 'refused', status: 403, rateLimited: true });
+        return null;
+      }
+      if (login === 'ben') {
+        // GitHub answers 502 for the token with workflows, while the one without comes from the cache.
+        if (!scope.permissions.workflows) return { token: 'ghu_ben', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        benWithWorkflows += 1;
+        if (benWithWorkflows > 1) return { token: 'ghu_ben_workflows', expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+        Object.assign(outcome, { why: 'refused', status: 502 });
+        return null;
+      }
+      if (scope.permissions.workflows) scopedWithWorkflows += 1;
+      return githubDown ? null : { token: `ghu_${login}${scope.permissions.workflows ? '_workflows' : ''}`, expiresAt: Date.parse('2026-11-10T13:00:00Z') };
+    },
+  };
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: source('unused'), githubUser, tokensFor: ownOf,
+    githubAccess: async () => 'repo', githubWorkflows: async () => 'write',
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const tokenOf = async (bearer) => (await request(port, { authorization: `Bearer ${bearer}` })).body.token;
+
+  for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
+  assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'mia\'s call fell through to the App\'s, held off already');
+  await tokenOf('shared-on-limited');
+  await tokenOf('shared-on-limited');
+  assert.equal(asks.limited, 1, 'a rate limit is held off too');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben', 'a 502 for the token with workflows: the owner\'s without');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben');
+  assert.equal(benWithWorkflows, 1, 'not asked again at once');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal');
+  assert.equal(calWithWorkflows, 1);
+  t.mock.timers.tick(30_000);
+  for (const bearer of ['shared-on-flaky', 'shared-on-ungranted', 'mia-on-flaky']) await tokenOf(bearer);
+  assert.deepEqual([asks.flaky, asks.ungranted, scopedWithWorkflows], [1, 1, 1], 'none asked again within the minute');
+  t.mock.timers.tick(31_000);
+  githubDown = false;
+  assert.equal(await tokenOf('mia-on-flaky'), 'ghu_mia_workflows', 'GitHub back: the owner\'s token with workflows a minute later');
+  assert.equal(await tokenOf('cal-on-flaky'), 'ghu_cal_workflows', 'a rate limit\'s 403 is no refusal of the permission: tried again a minute later');
+  assert.equal(await tokenOf('ben-on-flaky'), 'ghu_ben_workflows', 'a 502 is no refusal of the permission, though the token without was cached: tried again a minute later');
+  await tokenOf('shared-on-ungranted');
+  assert.equal(asks.ungranted, 1, 'a refusal of the permission is not asked again for ten minutes');
+  await tokenOf('shared-on-flaky');
+  assert.equal(asks.flaky, 2, 'the broker not answering is tried again after a minute');
+  await tokenOf('shared-on-limited');
+  assert.equal(asks.limited, 2, 'a 403 for a rate limit is no refusal of the permission: tried again after a minute');
+  t.mock.timers.tick(9 * 60_000);
+  await tokenOf('shared-on-ungranted');
+  assert.equal(asks.ungranted, 2);
+});
+
 test('behind a host every private session\'s owner token is scoped, to the console\'s repos or its own, never the full one', async (t) => {
   // A host's App is installed on other consoles' repos too: the person's own token would reach them all.
   const sessions = [

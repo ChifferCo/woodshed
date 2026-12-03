@@ -278,6 +278,16 @@ export function requireRepo(config) {
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('WOODSHED_REPO (or WOODSHED_PROJECTS) must name a repo as owner/name, or be left unset for a console that starts with none');
 }
 
+// WOODSHED_FULL_OWNER_TOKEN=1 hands a private session whose project file says `githubAccess: full` its owner's GitHub
+// token as GitHub issued it, which carries every permission the App was granted (Workflows included) on every repo the
+// owner and the App reach. Unset, the console has GitHub scope it to its own repos of the session's repo's owner and to
+// the session permissions, as behind a host: no project gets workflows it did not ask for (`githubWorkflows`).
+function fullOwnerToken(env) {
+  const value = String(env.WOODSHED_FULL_OWNER_TOKEN ?? '').trim();
+  if (!['', '0', '1'].includes(value)) throw new Error(`WOODSHED_FULL_OWNER_TOKEN is 1 (githubAccess: full hands the owner's token as GitHub issued it) or 0, or not set (it is ${value})`);
+  return value === '1';
+}
+
 /** @returns {boolean|null}  WOODSHED_ONE_PERSON: 1 or 0, or null when it is not set */
 function onePerson(env) {
   const value = env.WOODSHED_ONE_PERSON;
@@ -356,6 +366,8 @@ export function loadConfig(env = process.env, { readGhToken = true } = {}) {
     // On a console the internet reaches, sign-in never goes optional: not before the client secret is set,
     // nor while a new one is unproven.
     // A trusted proxy's identity header is sign-in, and always required (trustedIdentity.mjs).
+    // Whether `githubAccess: full` hands a private session its owner's token as GitHub issued it (fullOwnerToken above).
+    fullOwnerToken: fullOwnerToken(env),
     requireSignIn: envValue(env, 'REQUIRE_SIGN_IN') === '1' || Boolean(identitySecret),
     trustedIdentitySecret: identitySecret,
     // Where a console's state has always been by default: moving it would open an empty store on upgrade.
