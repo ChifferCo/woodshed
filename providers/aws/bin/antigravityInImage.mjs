@@ -170,8 +170,8 @@ try {
   const pane = docker('exec', '-u', 'node', CONTAINER, 'tmux', 'capture-pane', '-p', '-J', '-S', '-300', '-t', 'claude');
   console.log(`--- the review's pane\n${pane.replace(/\n{3,}/g, '\n\n')}`);
   if (docker('inspect', '-f', '{{.State.Running}}', CONTAINER).trim() !== 'true') throw new Error('the session stopped before its review reported: its log above says why');
-  // Where the login could be: the session's environment, and every file the review's user can read under its home and /tmp.
-  const where = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat /proc/1/environ | tr "\\0" "\\n"; tmux show-environment -t claude 2>/dev/null; cat ~/.antigravity-review-own/.gemini/antigravity-cli/antigravity-oauth-token 2>/dev/null; grep -rIl . /tmp /home/node/.antigravity-review-own 2>/dev/null | head -0');
+  // Where the login could be: the session's environment, and the review's own login file (which holds only the stand-in).
+  const where = docker('exec', '-u', 'node', CONTAINER, 'bash', '-c', 'cat /proc/1/environ | tr "\\0" "\\n"; tmux show-environment -t claude 2>/dev/null; cat ~/.antigravity-review-own/.gemini/antigravity-cli/antigravity-oauth-token 2>/dev/null');
   const leaked = PARTS.some((v) => where.includes(v) || log.includes(v) || pane.includes(v));
   const verdict = reports[0] ? JSON.parse(reports[0]) : null;
   console.log('--- calls the console\'s proxy got', JSON.stringify(proxyCalls));

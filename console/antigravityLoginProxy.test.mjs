@@ -160,3 +160,22 @@ test('refused: no OAuth client secret, Google\'s refusal, a switch turned off, n
   other.sessions.current = null;
   assert.equal((await other.call(MODEL)).status, 401);
 });
+
+test('a stream Google cuts partway ends agy\'s call', async (t) => {
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"part":1}\n\n');
+    setTimeout(() => res.socket.destroy(), 50);
+  });
+  const upPort = await listen(upstream);
+  const proxy = createAntigravityLoginProxy({
+    userSettings: { usesOwnAgentForReviews: () => true, agentAuth: async () => loginFile() },
+    upstreams: { 'daily-cloudcode-pa.googleapis.com': `http://127.0.0.1:${upPort}` },
+  });
+  const front = http.createServer((req, res) => proxy.handle(req, res, REVIEW));
+  const port = await listen(front);
+  t.after(() => { front.close(); upstream.close(); });
+  const res = await fetch(`http://127.0.0.1:${port}${MODEL}`, { method: 'POST', body: '{}' });
+  await assert.rejects(res.text(), 'the body ends in an error, not after waiting for more');
+});
