@@ -630,7 +630,14 @@ writeRules() {
     own) docker=$(cat "$SESSION_DIR/ownDocker.md") ;;
   esac
   [ -z "$docker" ] || rules+=$'\n'"$docker"
-  if tainted; then rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"; fi
+  if tainted; then
+    rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"
+  elif [ "${AGENT:-claude}" = claude ] && [ -n "${WOODSHED_MCP_SERVERS:-}" ] && [ -n "${WOODSHED_CONSOLE_URL:-}" ]; then
+    # A production MCP server is off in /mcp until the person turns it on, so claude is told it exists (prodMcp.md).
+    local prod
+    prod=$(node "$SESSION_DIR/taint.mjs" production-servers) || prod=
+    [ -z "$prod" ] || rules+=$'\n'"$(sed "s/{{SERVERS}}/$prod/" "$SESSION_DIR/prodMcp.md")"
+  fi
   printf '%s\n' "$rules" > /tmp/woodshed-rules.md
   # The installation's instructions for the repo and the owner's own go after all of it, with which of them win.
   if [ -f "${REPO_SETTINGS_JSON:-}" ]; then

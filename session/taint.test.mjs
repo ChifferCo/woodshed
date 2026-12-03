@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -94,4 +95,22 @@ test('statusd takes a notice as done only once the whole setup was, never from t
   assert.match(body, /if \(isTaintSetUp\(TAINT_FILES\.setUp\)\) return \{ already: true \}/);
   assert.ok(body.indexOf('await markTaintSetUp(TAINT_FILES.setUp)') > body.indexOf('await applyTaint('), 'marked after the setup');
   assert.ok(!/isTainted\(|tainted\(\)/.test(body));
+});
+
+test('taint.mjs production-servers names the production servers alone, for the rules', () => {
+  const run = (list) => execFileSync('node', [path.join(import.meta.dirname, 'taint.mjs'), 'production-servers'], { encoding: 'utf8', env: { PATH: process.env.PATH, WOODSHED_MCP_SERVERS: JSON.stringify(list) } }).trim();
+  assert.equal(run([{ name: 'a-prod', production: true }, { name: 'docs', production: false }]), '`a-prod`');
+  assert.equal(run([{ name: 'a', production: true }, { name: 'b', production: true }, { name: 'c', production: true }]), '`a`, `b` and `c`');
+  assert.equal(run([{ name: 'docs', production: false }]), '');
+});
+
+test('writeMcpConfig turns production servers off until the person turns them on, and reports which they are', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taint-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...ENV, SESSION_TOKEN: 'tok', WOODSHED_MCP_SERVERS: JSON.stringify([{ name: 'woodshed-prod', production: true }, { name: 'docs', production: false }]) };
+  const result = await writeMcpConfig({ env, repoDir: '/work/r', tainted: false, file: path.join(dir, 'mcp.json'), claudeJson: path.join(dir, 'c.json') });
+  assert.deepEqual(result, { servers: ['woodshed-prod', 'docs'], production: ['woodshed-prod'] });
+  const none = await writeMcpConfig({ env: { ...env, WOODSHED_MCP_SERVERS: JSON.stringify([{ name: 'docs' }]) }, repoDir: '/work/r', tainted: false, file: path.join(dir, 'm2.json'), claudeJson: path.join(dir, 'c2.json') });
+  assert.deepEqual(none.production, []);
+  assert.ok(!fs.existsSync(path.join(dir, 'c2.json')), 'no production server, claude\'s config untouched');
 });
