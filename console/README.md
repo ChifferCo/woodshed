@@ -3205,7 +3205,8 @@ with `asker` and `openTo`. An asker not linked (or not confirmed) when it was ma
 links them; until then, and when the mapping failed, nobody opens it in the console, and the console's log and the Slack thread say what
 it did. Everyone in the thread still asks and follows up there, exactly as before; the thread's messages say whose the
 page is, so nobody else is sent to a page that refuses them. A console with no sign-in tells nobody apart, and shows
-every question to everyone.
+every question to everyone. A question made before `openTo` was kept opens to the `askerLogin` it ran on, until its
+next launch sets `openTo`.
 
 A link spends someone's plan only once it is confirmed ("Who is who on Slack"): an
 admin's link by hand is, and one matched by email is after its person says Yes on

@@ -175,7 +175,8 @@ export function routeQa({ sessions, number }) {
  */
 export function canSee(session, login) {
   if (session.owner) return session.owner === login;
-  if (isAsk(session)) return !login || sameLogin(session.openTo, login);
+  // A question made before `openTo` was kept has none at all (not null): its asker is the one its plan recorded.
+  if (isAsk(session)) return !login || sameLogin(session.openTo === undefined ? session.askerLogin : session.openTo, login);
   return true;
 }
 

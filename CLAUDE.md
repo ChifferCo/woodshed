@@ -914,8 +914,8 @@ URL on top of each env file's Repo settings values
   (`POST /issues`, `console/asks.mjs` `openIssue`), and the console posts the issue's link in the thread (`asks: issue link not posted` when Slack refused). Never for a tainted session, and asks are never tainted.
 - **A question ignores the thread it was asked in.** The console logs `asks: thread read` with the `messages` and `chars` given, or `asks: thread not read` with Slack's error: `missing_scope` means the app lacks `channels:history` (reinstall it); a private channel gets `missing_scope` on purpose, since the app has no `groups:history`. Guests and other organizations' messages are left out on purpose.
 - **A question got 👀 and no answer.** Open the session from the link in the
-  thread: it opens for the person who asked alone (with Sessions from GitHub on People), admins included, and answers
-  anyone else as an id that does not exist. `fleet: session created` gives its `asker`, and with none (their Slack not
+  thread: it opens for the person who asked alone (with Sessions from GitHub on People), and for nobody else, not even
+  an admin, who gets the answer for an id that does not exist. `fleet: session created` gives its `asker`, and with none (their Slack not
   linked on People) nobody opens it in the console: read the console's log (console/README.md, "Who sees a question"). The session's log says `mode: ask`; the console logs `asks: answer
   posted` with `posted: false` when Slack refused the reply (`slack: call
   refused` says why), and `asks: question left unanswered` when it stopped or
