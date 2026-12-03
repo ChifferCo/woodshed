@@ -309,6 +309,8 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
   const branches = new Map();
   return {
     get repo() { return currentRepo(); },
+    /** @returns {object}  a client of the same token for this repo alone, which no change of the default repo moves */
+    forRepo(repo) { return createGitHub({ repo, token, run }); },
     async defaultBranch() {
       const repo = currentRepo();
       if (!branches.has(repo)) {
@@ -482,10 +484,13 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
     /** @returns {Promise<object[]>}  every review, oldest first, across pages: the latest is what counts */
     async reviews(number) {
       const reviews = [];
+      const repo = currentRepo();
       for (let page = 1; page <= MAX_REVIEW_PAGES; page++) {
-        const batch = (await ghApi([`repos/${currentRepo()}/pulls/${number}/reviews?per_page=${PAGE_SIZE}&page=${page}`])) ?? [];
+        const batch = (await ghApi([`repos/${repo}/pulls/${number}/reviews?per_page=${PAGE_SIZE}&page=${page}`])) ?? [];
         reviews.push(...batch);
         if (batch.length < PAGE_SIZE) break;
+        // Past the last page read, a later request for changes may be missed: fail rather than answer with part of them.
+        if (page === MAX_REVIEW_PAGES) throw new Error(`more than ${MAX_REVIEW_PAGES * PAGE_SIZE} reviews`);
       }
       return reviews;
     },

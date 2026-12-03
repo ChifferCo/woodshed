@@ -1606,3 +1606,33 @@ test('an item saved before items kept their repo is let go unread, even one whos
     assert.deepEqual([dropped, told, store.state.slackPending], [['tracked before items kept their repo'], [], []], JSON.stringify(saved));
   }
 });
+
+test('every read and the timeout comment of a check stay on the item\'s repo when the default repo changes midway', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createGitHub } = await import('./github.mjs');
+  let current = 'acme/app';
+  const asked = [];
+  const run = async (cmd, args) => {
+    const rest = args.slice(1);
+    asked.push(rest[0] === 'graphql' ? rest.filter((a) => /^(owner|name)=/.test(a)).join(' ') : rest.filter((a) => a.startsWith('repos/')).join(' '));
+    // The default project is pointed at a private repo just after the pull request is read.
+    current = 'acme/private';
+    const path = rest.find((a) => a.startsWith('repos/')) ?? '';
+    if (rest[0] === 'graphql') return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ id: 'T1', isResolved: false }] } } } } }) };
+    if (/\/pulls\/7$/.test(path)) return { stdout: JSON.stringify({ number: 7, state: 'open', draft: false, head: { sha: 'abc' }, base: { repo: { full_name: path.split('/').slice(1, 3).join('/') } }, body: '' }) };
+    if (/check-runs/.test(path)) return { stdout: JSON.stringify({ check_runs: [] }) };
+    if (/reviews/.test(path)) return { stdout: '[]' };
+    if (/comments$/.test(path)) return { stdout: JSON.stringify({ id: 1 }) };
+    return { stdout: '{}' };
+  };
+  const github = createGitHub({ repo: () => current, run });
+  const store = { state: { slackPending: [{ number: 7, sessionId: 's1', since: '2026-10-20T00:00:00.000Z', mergeSince: '2026-10-20T00:00:00.000Z', repo: 'acme/app' }] }, save() {} };
+  const dropped = [];
+  const announcer = createPrAnnouncer({ store, github, slack: { available: true }, gates: async () => null, now: () => Date.parse('2026-10-26T12:00:00Z'),
+    events: { dropped: (item, why) => { dropped.push(why); }, feedback: () => true } });
+  await announcer.check();
+  assert.deepEqual(dropped, ['not ready to merge in time']);
+  assert.ok(asked.length >= 5, 'pull, checks, reviews, threads and the comment');
+  for (const a of asked) assert.match(a, /repos\/acme\/app\/|owner=acme name=app/, a);
+  assert.ok(asked.some((a) => /repos\/acme\/app\/issues\/7\/comments/.test(a)), 'the note went to its own pull request');
+});

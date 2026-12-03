@@ -550,8 +550,9 @@ export function createPrAnnouncer({
     // By each blocker's key: threads by their ids, so one resolved and another opened on the same head is told again.
     const told = `${sha}:${actionable.map((b) => b.key ?? b.text).join('|')}`;
     if (!actionable.length || item.mergeTold === told) return;
-    await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
-    // Kept once it was handed over: a delivery that threw is tried again at the next check.
+    const heard = await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
+    // Kept once it was handed over: a delivery that threw, or a session not typed into just now, is told at the next check.
+    if (heard === 'later') return;
     item.mergeTold = told;
     store.save();
     console.log(posted ? 'slack: posted pull request\'s session told what keeps it from merging' : 'slack: session told what holds its approved pull request\'s post',
@@ -719,14 +720,20 @@ export function createPrAnnouncer({
     // Saved by a console from before items kept their repo: its number may be another repo's pull request now (a default
     // project replaced), so nothing of it is read or acted on. The fleet tracks an unposted one again, bound this time.
     if (!watched(item) && !item.repo) return drop(item, UNBOUND_PULL);
-    if (watched(item)) {
-      pinned.set(item, gh(item));
-      try {
-        return await watchOne(item);
-      } finally {
-        pinned.delete(item);
-      }
+    // Every read and write of this check goes to the item's own repo, on a client no change of the project's repo moves
+    // midway (`forRepo`); a project on another repo by now lets the item go before anything is read.
+    const client = gh(item);
+    if (item.repo && client.repo && String(client.repo).toLowerCase() !== String(item.repo).toLowerCase()) return drop(item, 'its project is on another repo now');
+    pinned.set(item, item.repo && client.repo && client.forRepo ? client.forRepo(client.repo) : client);
+    try {
+      return await checkPinned(item);
+    } finally {
+      pinned.delete(item);
     }
+  }
+
+  async function checkPinned(item) {
+    if (watched(item)) return watchOne(item);
     if (item.autoMergeSince) return decideAgain(item);
     if (item.mergeSince) return mergeWatch(item);
     const gates = await gatesOf(item.project ?? null, item.number);

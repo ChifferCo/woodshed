@@ -2796,7 +2796,12 @@ or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers
   now`). An item saved by a console from before items kept their repo is let go unread (`tracked before items kept
   their repo`), since its number may be another repo's pull request by now; one not posted yet is tracked again on its
   session's next status read, bound to its project's repo (`fleet: pull request tracked again, bound to its project's
-  repo`). Reviews and review threads are read across every page.
+  repo`). Every read and write of one check (the timeout comment and auto-merge's too) goes through a client fixed to
+  the item's repo (`forRepo` in `github.mjs`), so a default repo replaced midway moves none of them. A session's pull
+  request is tracked only when the URL it reports is on its project's repo and that is the repo the session was started
+  on (`fleet: pull request on another repo than the session's project, not tracked`). Reviews and review threads are
+  read across every page, and a pull request with more than a thousand of either fails its check rather than being
+  decided on part of them.
 - **On the rail.** A session stopped by the end of this wait is Finished; one paused while its pull request still waits
   shows as paused, and a new thing to act on resumes it.
 - **Auto-merge.** A pull request whose auto-merge waits on checks still running is decided again as before; once that

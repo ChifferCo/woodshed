@@ -1431,9 +1431,13 @@ export function createFleet({
       }
       return;
     }
-    // Its pull request is read on its project's repo by number: one on another repo is not that one.
-    if (watch && !onProjectRepo(session.prUrl, project)) {
-      console.log('fleet: pull request on another repo than the session\'s project, not watched', { id: session.id, project: project.name });
+    // Its pull request is read on its project's repo by number: one on another repo is not that one. Nor is one whose
+    // project is another repo now than the session was started on (a default project replaced): the same number there
+    // is someone else's pull request.
+    const startedOn = String(session.repo ?? project.repo ?? '').toLowerCase();
+    if (!onProjectRepo(session.prUrl, project) || startedOn !== String(project.repo ?? '').toLowerCase()) {
+      console.log(watch ? 'fleet: pull request on another repo than the session\'s project, not watched' : 'fleet: pull request on another repo than the session\'s project, not tracked',
+        { id: session.id, project: project.name });
       update(session, { announcedPrUrl: session.prUrl });
       return;
     }

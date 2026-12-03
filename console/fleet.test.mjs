@@ -1796,6 +1796,20 @@ test('a waiting pull request saved before items kept their repo is tracked again
   assert.equal(session.status, 'running');
 });
 
+test('a session started on a repo its project no longer is has no pull request tracked, so another repo\'s of that number is never read', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const { fleet, statuses, session, store } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  // Started on o/old, a repo the console no longer has: the default project, o/r, now has its own #7.
+  session.repo = 'o/old';
+  statuses[session.id] = { state: 'working', prUrl: 'https://github.com/o/old/pull/7' };
+  await fleet.tick();
+  assert.deepEqual(store.state.slackPending ?? [], []);
+  statuses[session.id] = { state: 'working', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  assert.deepEqual(store.state.slackPending ?? [], [], 'nor when it reports the same number on the new repo');
+  assert.ok(log.mock.calls.some((c) => c.arguments[0] === 'fleet: pull request on another repo than the session\'s project, not tracked'));
+});
+
 test('a posted pull request that cannot merge yet keeps its session running, told what to fix, until it can', async () => {
   const { fleet, github, slack, statuses, session, calls, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
   github.reviews = async () => approvedReview();
