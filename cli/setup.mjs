@@ -280,7 +280,9 @@ export async function setupCommand(args, ctx) {
       report(step, 'waiting', `Confirm the change to ${key} on the console: a dialog asks on any page of it you have open, or open the link. Setup waits here for up to 2 minutes.`, { url });
       set = await call(`config set ${key}`, 'config', 'set', key, value);
       if (set.code === EXIT.waiting && set.events.some((event) => event.event === 'waiting')) {
-        return stop(step, EXIT.waiting, `The change to ${key} was not confirmed yet. Confirm it on the console, then run setup again.`, { url });
+        // The link of what is waiting now: the same change, or a new one if the first was answered between the calls.
+        const now = linkTo(set.events.find((event) => event.event === 'pending')?.url, origin) ?? url;
+        return stop(step, EXIT.waiting, `The change to ${key} was not confirmed yet. Confirm it on the console, then run setup again.`, { url: now });
       }
     }
     return set.code === EXIT.done ? null : childError(step, set, failed);

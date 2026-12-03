@@ -1121,3 +1121,17 @@ test('a choice setup saves waits for the person\'s yes on the console: on a term
   const told = waited.events.find((e) => e.step === 'terminal' && e.status === 'waiting');
   assert.equal(told.url, url);
 });
+
+test('setup stops with the link of what waits now: a change asked anew between its two calls gives its own', async () => {
+  const first = `${origin}/settings?confirm=${'a'.repeat(32)}`;
+  const second = `${origin}/settings?confirm=${'b'.repeat(32)}`;
+  const pending = (url) => ({ event: 'pending', key: 'terminal', url, expiresAt: '2026-12-03T12:10:00.000Z', settings: ['Agent terminal for new private sessions'] });
+  const waiting = (url) => ({ event: 'waiting', status: 'confirm', key: 'terminal', url, error: 'Not changed yet' });
+  let sets = 0;
+  const person = fake({ tty: true, input: ['Herdr'], commands: ['config'], answers: {
+    'config set': () => (sets++ === 0 ? result(EXIT.waiting, pending(first), waiting(first)) : result(EXIT.waiting, pending(second), waiting(second))),
+  } });
+  const out = await person.invoke('--skip-reviews', '--repo', repo, '--no-session');
+  assert.equal(out.code, EXIT.waiting);
+  assert.equal(lastEntry(out.events).url, second);
+});
