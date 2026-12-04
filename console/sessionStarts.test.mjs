@@ -421,8 +421,8 @@ test('a session starts, messages, reads and stops the agents beside its own, thr
   const { token, session } = holder();
   const asked = [];
   // The page's + Another agent route (server.mjs agentAction): what it was given, and statusd's kind of answer.
-  const agentAction = async (req, res, route, login, { body } = {}) => {
-    asked.push({ method: req.method, url: req.url, route: route.slice(1), login, body });
+  const agentAction = async (req, res, route, login, { body, bySession } = {}) => {
+    asked.push({ method: req.method, url: req.url, route: route.slice(1), login, body, bySession });
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(route[2] ? { ok: true } : { agents: [], agent: { id: 'agent-2', agent: body?.agent ?? null } }));
   };
@@ -449,6 +449,7 @@ test('a session starts, messages, reads and stops the agents beside its own, thr
     const before = asked.length;
     assert.equal((await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan', agent } })).status, 200, agent);
     assert.equal(asked[before].body.agent, agent);
+    assert.equal(asked[before].bySession, true, 'asked for by the session\'s own agent: no personal login goes with it');
   }
   const unnamed = asked.length;
   await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan' } });

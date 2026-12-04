@@ -300,7 +300,7 @@ export function createSessionStarts({
       const agent = body.agent ?? 'claude';
       const permissionMode = agents.modeForStartedSession(agents.agentOfSession(session), session.options?.permissionMode || 'auto', agent);
       console.log('sessionStarts: agent asked for', { from: session.id, agent, permissionMode });
-      return agentAction(req, res, route, login, { body: {
+      return agentAction(req, res, route, login, { bySession: true, body: {
         agent, model: typeof body.model === 'string' ? body.model : '', effort: typeof body.effort === 'string' ? body.effort : '',
         permissionMode, prompt: `[From this session's own agent]\n\n${prompt}`,
       } });
