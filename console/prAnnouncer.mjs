@@ -13,11 +13,17 @@
 // it hands the session the same feedback, and once the gates pass on a head commit, the approval's notes, once for each
 // commit. It keeps watching while the session runs, so a fix pushed after an approval is watched to its own verdict, and
 // stops when the pull request closes, the session ends, or the wait runs out, with nothing written on GitHub.
+//
+// A pull request that conflicts with its base branch (GitHub's `mergeable_state` is `dirty`, as after another pull
+// request merged) runs no checks and cannot merge, so its session is told to merge the base branch in, once for each
+// head commit. A posted one is still followed for that (`slackPosted`) while its session can be resumed: a conflict
+// puts it back to wait, resumes its session with the conflict, and once it is approved and green again it goes back in
+// the thread of its post rather than in a new one.
 
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
 import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
-import { approvalNotesFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
+import { approvalNotesFor, conflictFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
 import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
@@ -30,6 +36,9 @@ const AUTO_MERGE_WAIT_MS = 3 * 60 * 60_000;
 // With no gates, how long a pull request with no checks at all waits for some to show before it is posted: GitHub
 // Actions shows a run within seconds, so this is mostly how long a repo with no CI waits.
 const NO_CHECKS_WAIT_MS = 2 * 60_000;
+// A posted pull request is read this often for a conflict with its base branch: a push to the base branch gives no
+// webhook of the pull request's own, so only a read finds it.
+const POSTED_EVERY_MS = 5 * 60_000;
 
 function firstLine(err) {
   return String(err?.stderr?.trim() || err?.message || err).split('\n')[0].slice(0, 300);
@@ -64,6 +73,9 @@ async function safely(what, fn) {
   }
 }
 
+// GitHub cannot merge it as it stands. `unknown` (or null) is GitHub not having worked it out yet: read again later.
+const conflicts = (pull) => pull?.mergeable_state === 'dirty';
+
 // No review and no suite: nothing to wait for but the pull request itself.
 const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
 
@@ -74,7 +86,8 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
-                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
+ *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
+ *                    resumable?: (item: object) => boolean,
  *                    mention?: (item: object) => Promise<string|null>|string|null}}} deps
  *   `gates` is the project file's `pullRequests` from the default branch (projectFile.mjs) of the pull request's project
  *   (null for the default project's), null for a repo with none; `githubOf` is another project's GitHub client, for a
@@ -85,7 +98,8 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *   waiting (`why` is `posted` once it is in Slack), hands it what the session should hear, and asks it
  *   whose Slack member ID to mention in the post's thread; `listening` says whether a watched pull request's session
  *   can still be told about it (`yes`), is on another pull request or none for now (`elsewhere`), or ended (`ended`), and `feedback` answers true when it was, and `later` when a watched one's session
- *   could not be typed into just now. While pull request webhooks arrive (`webhooksFlowing`), a
+ *   could not be typed into just now; `resumable` whether a posted pull request's session can still be told of a
+ *   conflict (it runs, or is kept to resume). While pull request webhooks arrive (`webhooksFlowing`), a
  *   webhook marks its pull request due (`stale`) and the rest are read only every `fallbackMs`, except one waiting out
  *   a deadline of its own, which is still read every minute
  */
@@ -100,6 +114,9 @@ export function createPrAnnouncer({
   // When each session's app pull request was last found waiting for the App's login, by session id.
   const appWaits = new Map();
   const pending = () => (state.slackPending ??= []);
+  // Posted pull requests, followed for a conflict with their base branch while their session can be resumed.
+  const followed = () => (state.slackPosted ??= []);
+  const postedCheckedAt = new Map();
   // Watches that ran out, by session id, each the item keys of its own: one is not started again for the same session
   // until it is resumed (renew), so a session back on an old pull request does not start its wait over. A session's
   // entries go when it leaves the list (`sessionKnown`), never because of another's.
@@ -151,7 +168,7 @@ export function createPrAnnouncer({
     const items = pending().filter((p) => watched(p) && p.sessionId === sessionId);
     for (const item of items) {
       Object.assign(item, { since: new Date(now()).toISOString(), run: (item.run ?? 0) + 1 });
-      for (const key of ['fedReview', 'fedSuite', 'passedSha', 'untoldSaid']) delete item[key];
+      for (const key of ['fedReview', 'fedSuite', 'passedSha', 'conflictSha', 'untoldSaid']) delete item[key];
       checkedAt.delete(itemKey(item));
     }
     if (items.length || ran) store.save();
@@ -286,6 +303,26 @@ export function createPrAnnouncer({
     return heard;
   }
 
+  // The pull request conflicts with its base branch: the session hears it once for each head commit, so a merge that
+  // still conflicts after the base moved again is told again, and one it could not push is not told over and over.
+  async function tellConflict(item, pull, gates) {
+    const sha = pull.head.sha;
+    if (item.conflictSha === sha) return undefined;
+    const before = { conflictSha: item.conflictSha, run: item.run ?? 0 };
+    item.conflictSha = sha;
+    store.save();
+    console.log('slack: pull request conflicts with its base branch, its session told', {
+      number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), base: pull.base?.ref ?? null, watch: watched(item),
+    });
+    const text = conflictFor({ number: item.number, sha, base: pull.base?.ref ?? null, gates: hasNoGates(gates) ? null : gates, watch: watched(item) });
+    const heard = await events.feedback?.(item, text, {
+      why: 'merge conflict', stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now(),
+    });
+    if (heard === 'later') untold(item, before);
+    else if (heard === true) told(item);
+    return heard;
+  }
+
   // A My Woodshed session's pull request: its session hears each verdict and broken suite, and the pass, and nothing
   // is posted or written on GitHub.
   // Whether a watch is over: its session no longer listens for this pull request, or its wait ran out. Asked before
@@ -345,7 +382,9 @@ export function createPrAnnouncer({
     if (latest.state !== 'open') return drop(item, 'closed');
     if (listening(item) === 'elsewhere') return;
     if (latest.head?.sha !== pull.head.sha) return;
-    const heard = passed ? await tellPassed(item, pull, review, suites, gates) : await feedBack(item, pull, review, suites, runs, gates);
+    // A conflict comes first: its checks will not run, and a pass read before it is no longer one.
+    const heard = conflicts(latest) ? await tellConflict(item, latest, gates)
+      : passed ? await tellPassed(item, pull, review, suites, gates) : await feedBack(item, pull, review, suites, runs, gates);
     if (heard === false) return drop(item, 'its session ended');
   }
 
@@ -366,7 +405,7 @@ export function createPrAnnouncer({
   // The session may be gone by now, so the console speaks for it, and tags whoever started it.
   async function escalate(item, pull, review, suites, gates) {
     const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
-    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates });
+    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: conflicts(pull) });
     // The ticket is read from the PR body's `Closes #N` / `Part of #N` line, so a stuck PR is not lost in the ticket either.
     const ticket = Number(/\b(?:closes|fixes|resolves|part of)\s+#(\d+)/i.exec(pull.body ?? '')?.[1]) || null;
     const targets = ticket && ticket !== item.number ? [item.number, ticket] : [item.number];
@@ -477,10 +516,11 @@ export function createPrAnnouncer({
     console.log('slack: decision brief written on the pull request', { number: item.number, commentId: written.id, updated: written.updated, ...brief.facts });
     // No `mergeRisk`, no risk tag on the post: undefined leaves it out, where null says the check was not posted.
     const tier = gates?.mergeRisk ? brief.tier : undefined;
-    const posted = await slack.postPr({
+    const posted = item.post?.channel && item.post.ts && slack.reply ? await postAgain(item, pull, brief) : await slack.postPr({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
+    if (posted) follow(item);
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
     // Only checks still running held the merge: the pull request waits for them, and is decided again, not posted again.
     if (decision?.retry && posted) {
@@ -491,6 +531,64 @@ export function createPrAnnouncer({
       return;
     }
     return drop(item, posted ? 'posted' : 'Slack did not take it');
+  }
+
+  // A pull request posted before, that went back to wait after a conflict: it is approved and green again, and says so
+  // in its post's thread rather than in a new post. Slack refusing the reply leaves it posted, as a brief refused is.
+  async function postAgain(item, pull, brief) {
+    const { channel, ts } = item.post;
+    const head = `🔁 The conflicts with \`${pull.base?.ref ?? 'its base branch'}\` are resolved, and it is approved and green again at \`${pull.head.sha.slice(0, 7)}\`.`;
+    let replied = false;
+    try {
+      replied = await slack.reply({ channel, threadTs: ts, markdown: `${head}\n\n${brief.slack}` });
+    } catch (err) {
+      console.warn('slack: decision brief not replied', { url: pull.html_url, message: firstLine(err) });
+    }
+    console.log('slack: pull request back in its thread, its conflicts resolved', { number: item.number, sha: pull.head.sha.slice(0, 7), replied: Boolean(replied) });
+    return item.post;
+  }
+
+  // A posted pull request is followed for a conflict, once: one already followed keeps its entry.
+  function follow(item) {
+    if (item.watch) return;
+    const same = (e) => e.number === item.number && (e.project ?? null) === (item.project ?? null);
+    if (followed().some(same)) return;
+    followed().push({
+      number: item.number, sessionId: item.sessionId, postedAt: new Date(now()).toISOString(), ...(item.project ? { project: item.project } : {}),
+      ...(item.post ? { post: item.post } : {}), ...(item.briefCommentId ? { briefCommentId: item.briefCommentId } : {}),
+    });
+    // The post's own reads stand for its first: it is read again five minutes on.
+    postedCheckedAt.set(keyOf(item.number, item.project), now());
+    store.save();
+  }
+
+  function unfollow(entry, why) {
+    state.slackPosted = followed().filter((e) => e !== entry);
+    postedCheckedAt.delete(keyOf(entry.number, entry.project));
+    store.save();
+    console.log('slack: posted pull request no longer followed for conflicts', { number: entry.number, why });
+  }
+
+  // A posted pull request whose base branch moved on under it: back to wait, with its session resumed to merge the base
+  // branch in. One still waiting for its merge (or put back already) is left to that.
+  async function checkPosted(entry) {
+    if (events.resumable && !events.resumable(entry)) return unfollow(entry, 'its session can no longer be resumed');
+    if (pending().some((p) => !p.watch && p.number === entry.number && (p.project ?? null) === (entry.project ?? null))) return;
+    const pull = await gh(entry).pull(entry.number);
+    if (pull.state !== 'open') return unfollow(entry, 'closed');
+    if (!conflicts(pull)) return;
+    const gates = await gatesOf(entry.project ?? null, entry.number);
+    state.slackPosted = followed().filter((e) => e !== entry);
+    postedCheckedAt.delete(keyOf(entry.number, entry.project));
+    const item = {
+      number: entry.number, sessionId: entry.sessionId, since: new Date(now()).toISOString(), ...(entry.project ? { project: entry.project } : {}),
+      ...(entry.post ? { post: entry.post } : {}), ...(entry.briefCommentId ? { briefCommentId: entry.briefCommentId } : {}),
+    };
+    pending().push(item);
+    store.save();
+    console.log('slack: posted pull request conflicts with its base branch, waiting again', { number: entry.number, sessionId: entry.sessionId, base: pull.base?.ref ?? null });
+    const heard = await tellConflict(item, pull, gates);
+    if (heard === false) return drop(item, 'its session ended');
   }
 
   // Merge the pull request when the auto-merge rules pass. Reached only with the review approving the head and every
@@ -626,11 +724,18 @@ export function createPrAnnouncer({
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
-    if (gaveUp && !passed) {
+    const blocked = conflicts(pull);
+    if (gaveUp && (!passed || blocked)) {
       await escalate(item, pull, review, suites, gates);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
       await events.gaveUp?.(item, { number: item.number, url: pull.html_url, review: reviewState, suites: suites.map(({ name, outcome }) => ({ name, outcome })) });
       return drop(item, 'not approved and green in time');
+    }
+    // A conflict holds the post, whatever an older run said: the session merges the base branch in, and the commit it
+    // pushes goes through the gates again.
+    if (blocked) {
+      await tellConflict(item, pull, gates);
+      return;
     }
     if (passed) {
       // Its channel was cleared after it was tracked: it waits for one, and gives up in time like any other.
@@ -672,6 +777,7 @@ export function createPrAnnouncer({
   function stale(numbers, project = null) {
     const items = pending().filter((p) => numbers.includes(p.number) && (p.project ?? null) === project);
     for (const item of items) checkedAt.delete(itemKey(item));
+    for (const entry of followed().filter((e) => numbers.includes(e.number) && (e.project ?? null) === project)) postedCheckedAt.delete(keyOf(entry.number, project));
     return numbers.filter((n) => items.some((p) => p.number === n));
   }
 
@@ -685,6 +791,18 @@ export function createPrAnnouncer({
         await checkOne(item);
       } catch (err) {
         console.warn('slack: pull request check failed', { number: item.number, message: firstLine(err) });
+      }
+    }
+    if (!slack?.available) return;
+    for (const entry of [...followed()]) {
+      const key = keyOf(entry.number, entry.project);
+      const last = postedCheckedAt.get(key);
+      if (last !== undefined && now() - last < POSTED_EVERY_MS) continue;
+      postedCheckedAt.set(key, now());
+      try {
+        await checkPosted(entry);
+      } catch (err) {
+        console.warn('slack: posted pull request check failed', { number: entry.number, message: firstLine(err) });
       }
     }
   }

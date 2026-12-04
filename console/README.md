@@ -2865,6 +2865,19 @@ into the session, once each, with the `rerun` tags to put on the next commit, an
 A pull request older than the session is never posted: a resumed
 branch's, or the one a PR's own session works on.
 
+**A conflict with the base branch.** A pull request GitHub says it cannot merge (`mergeable_state` `dirty`, as once
+another pull request merged under it) runs no checks, so it is never posted while it conflicts: its session hears it
+should merge the base branch in, resolve the conflicts, run the tests and push a merge commit with the `rerun` tags,
+once for each head commit (`slack: pull request conflicts with its base branch, its session told`). A posted pull
+request is still followed for this (`slackPosted` in `state.json`), read every 5 minutes, since a push to the base
+branch gives it no webhook of its own, for as long as its session can be resumed (`kept`) and it is open (`slack:
+posted pull request no longer followed for conflicts` with why). A conflict puts it back to wait (`slack: posted pull
+request conflicts with its base branch, waiting again`) and resumes its stopped session with the conflict (`fleet:
+resuming a shared session` with `why: 'merge conflict'`). Once approved and green again it goes back in the thread of
+its post, never in a new one (`slack: pull request back in its thread, its conflicts resolved`), and its session stops
+again. A My Woodshed session's watched pull request hears the conflict in place of the pass while it runs; a stopped one
+is not resumed.
+
 **A My Woodshed session's pull request is watched**, with or without Slack (`watch` on its `slackPending` item), so
 the session keeps going until its review and suites pass:
 

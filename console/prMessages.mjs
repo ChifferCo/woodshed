@@ -106,10 +106,25 @@ export function feedbackFor({ number, sha, review, broken, runs, gates, watch = 
  * @param {{starter: string|null, pull: object, review: object|null, suites: {name: string, outcome: string}[], gates: object|null}} args
  * @returns {string}  the `Needs a human:` comment for a pull request that gave up
  */
-export function gaveUpComment({ starter, pull, review, suites, gates }) {
+export function gaveUpComment({ starter, pull, review, suites, gates, conflict = false }) {
+  const conflicts = conflict ? ` It conflicts with ${pull.base?.ref ? `\`${pull.base.ref}\`` : 'its base branch'}.` : '';
   const state = gates
     ? [`Review verdict: ${gates.review ? review?.state ?? 'none' : 'not configured'}.`, ...suites.map((s) => `${capital(s.name)}: ${s.outcome}.`)].join(' ')
     : `It is ${pull.draft ? 'still a draft' : 'out of draft, and its checks have not all passed'}.`;
-  return `Needs a human: ${starter ? `@${starter} ` : ''}${GAVE_UP_TEXT}, so it was not posted to Slack. ${state} `
+  return `Needs a human: ${starter ? `@${starter} ` : ''}${GAVE_UP_TEXT}, so it was not posted to Slack. ${state}${conflicts} `
     + `Look at the runs on ${pull.head.sha.slice(0, 7)} (a cancelled job can be re-run from the Actions page), then push a fix or ask for another run.`;
+}
+
+/**
+ * @param {{number: number, sha: string, base: string|null, gates: object|null, watch?: boolean}} args  `base` is the
+ *   branch the pull request goes into; `watch` for a My Woodshed session, which asks its owner rather than GitHub
+ * @returns {string}  what a session hears when its pull request conflicts with its base branch, after that moved on
+ */
+export function conflictFor({ number, sha, base, gates, watch = false }) {
+  const branch = base || 'main';
+  const tags = rerunTags(gates);
+  return `PR #${number} at ${sha.slice(0, 7)} now conflicts with ${branch}: GitHub cannot merge it, and its checks do not run until the conflicts are resolved. `
+    + `Run \`git fetch origin ${branch}\` and \`git merge origin/${branch}\` (no rebase, no force-push), resolve each conflict keeping what both sides meant, `
+    + `run the tests the change touches, commit the merge${tags ? ` with a subject that has ${tags}` : ''} and push. `
+    + `If a conflict needs a decision you cannot make, ${stuck(watch)}`;
 }

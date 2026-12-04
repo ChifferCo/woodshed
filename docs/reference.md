@@ -126,7 +126,8 @@ sign-in in front, hands both to the console with two settings, each off unless s
    under Repos on Console settings, else the Slack card's channel), or when someone presses
    Stop. It commits and pushes work in progress first and keeps its
    conversation and databases, so a later label or comment resumes it where it
-   was. See "Session states" in `console/README.md`.
+   was. A posted pull request that later conflicts with its base branch (another one merged first) resumes its
+   session to merge the base branch in. See "Session states" in `console/README.md`.
 
 ## Using it
 
