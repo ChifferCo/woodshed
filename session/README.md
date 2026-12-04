@@ -103,7 +103,7 @@ change to the stage by the workflow's run, about the time the build takes.
    `shared/prompts.mjs` (for `review.sh` and `qa.sh`) read it before the built-in file. The log says `Prompts fetched`
    with the ids and whose each is, or `Prompts not offered by the console` (a 404: every prompt is the built-in); any
    other refusal stops the start, so a session never runs on text its team replaced.
-3. Starts its own Redis on 127.0.0.1, with redis-commander for Open ▾, when the on 127.0.0.1, with redis-commander for Open ▾, when the
+3. Starts its own Redis on 127.0.0.1, with redis-commander for Open ▾, when the
    project file's `env` or `envFiles` mention `REDIS_URL` (`startRedisIfUsed`), and
    logs `Redis started`; otherwise it logs `Redis not started (the project uses none…)`,
    and statusd reports `redis: false`, so Open ▾ has no Redis. A shared Redis
