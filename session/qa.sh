@@ -19,6 +19,7 @@ NOTES=${QA_NOTES:-.woodshed/qa.md}
 APP_WAIT_SECONDS=${QA_APP_WAIT_SECONDS:-900}
 PLAYWRIGHT_MCP=${QA_PLAYWRIGHT_MCP:-playwright-mcp}
 QA_BROWSER=${QA_BROWSER:-$SESSION_DIR/qaBrowser.mjs}
+QA_VIDEO_START=${QA_VIDEO_START:-$(dirname "${BASH_SOURCE[0]}")/qaVideoStart.mjs}
 # What the console takes (console/qaSessions.mjs): a bigger video is kept in the session and not sent.
 MAX_VIDEO_BYTES=$((25 * 1024 * 1024))
 # How long the browser may take to close after claude ends: qaBrowser.mjs gives it 30 s.
@@ -120,11 +121,21 @@ sendVideos() {
 # unknown and it has no Duration or Cues, so a player cannot seek it (its duration reads as Infinity) and ffmpeg cannot
 # seek to its end. Copying the streams into a new file, with no re-encoding, writes both. If that fails the original is
 # what is sent.
-# @returns the path to send: the remuxed copy, or $1 when none could be made
+# Each page's video also starts blank, until the app first paints (often ten seconds on a dev server's first compile):
+# qaVideoStart.mjs finds that paint, and the copy starts just before it instead. Playwright writes a key frame only
+# every 5 s, so a copy could not start there: that copy is encoded again, as Playwright encoded it. If that fails the
+# whole video is copied as above.
+# @returns the path to send: the trimmed or remuxed copy, or $1 when none could be made
 finalizeVideo() {
-  local out="$DIR/remuxed/$(basename "$1")"
-  if [ -n "$QA_FFMPEG" ] && mkdir -p "$DIR/remuxed" \
-    && "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -i "$1" -c copy "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
+  local out="$DIR/remuxed/$(basename "$1")" start
+  [ -n "$QA_FFMPEG" ] && mkdir -p "$DIR/remuxed" || { say "Video not remuxed, sending it as it is: $1" >&2; echo "$1"; return; }
+  start=$(node "$QA_VIDEO_START" "$QA_FFMPEG" "$1")
+  if [[ "$start" =~ ^[0-9]+(\.[0-9]+)?$ ]] \
+    && "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -ss "$start" -i "$1" -an -c:v libvpx -qmin 0 -qmax 50 -crf 8 \
+      -deadline realtime -speed 8 -b:v 1M -threads 1 "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
+    say "Video starts at ${start}s, just before the page first drew, past the blank before it: $1" >&2
+    echo "$out"
+  elif "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -i "$1" -c copy "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
     echo "$out"
   else
     say "Video not remuxed, sending it as it is: $1" >&2

@@ -927,6 +927,12 @@ URL on top of each env file's Repo settings values
   project file said `public`. Recordings are kept 14 days (`qaRecordings: old recordings deleted`):
   after that the link says so and the still shows as broken. On AWS they are in the homes bucket under `_qa/`
   (`aws s3 ls s3://<prefix>-homes-<account id>/_qa/`), on a local install in the state folder's `qa-recordings/`.
+- **A QA video opens on seconds of blank page.** A page's video starts when its browser page opens, blank until the app
+  first paints; `session/qa.sh` sends it from just before that paint, which `session/qaVideoStart.mjs` finds, and says
+  `Video starts at <s>s, just before the page first drew` in the run's output. A video with no such line was copied
+  whole: under a second of blank, a page that drew nothing in its first minute, or the trim's encode failed
+  (`qaVideoStart: frames not read` says why when it was the frames). The original stays in `.qa/video`, the copy sent in
+  `.qa/remuxed`.
 - **A QA session finished but its pull request has no QA check.** `fleet: QA finished` says `checkPosted: false`, and
   `fleet: QA check failed` gives GitHub's reply: a 403 means the installation has not accepted the App's Checks: write.
   `fleet: QA check skipped, not the pull request's commit` means the report named a commit that was neither the one the

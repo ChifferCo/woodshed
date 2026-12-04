@@ -45,7 +45,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
+async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false, blankLead = null, trimFail = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-'));
   const sessionDir = path.join(dir, 'session');
   const bin = path.join(dir, 'fakebin');
@@ -64,11 +64,16 @@ case "$*" in
 esac
 `, { mode: 0o755 });
   // A stand-in for Playwright's ffmpeg: it logs each call, remuxes (-c copy) by writing the input behind a "remuxed:" mark
-  // (or fails when FAKE_REMUX_FAIL is set), and writes a PNG where a still's last argument says.
+  // (or fails when FAKE_REMUX_FAIL is set), encodes a trimmed copy behind a "trimmed:" mark (or fails when
+  // FAKE_TRIM_FAIL is set), and writes a PNG where a still's last argument says.
   const ffmpeg = path.join(bin, 'ffmpeg-linux');
   fs.writeFileSync(ffmpeg, `#!/bin/bash
 echo "$*" >> "${path.join(dir, 'ffmpeg-args')}"
-if [[ " $* " == *" -c copy "* ]]; then
+if [[ " $* " == *" -c:v libvpx "* ]]; then
+  [ -n "$FAKE_TRIM_FAIL" ] && exit 1
+  for a in "$@"; do [ "\${prev:-}" = -i ] && in=$a; prev=$a; done
+  { printf 'trimmed:'; cat "$in"; } > "\${@: -1}"
+elif [[ " $* " == *" -c copy "* ]]; then
   [ -n "$FAKE_REMUX_FAIL" ] && exit 1
   [[ " $* " == *" -nostdin "* ]] || head -c 1 > /dev/null
   { printf 'remuxed:'; cat "\${@: -4:1}"; } > "\${@: -1}"
@@ -76,6 +81,13 @@ else
   printf '\\x89PNG\\r\\n\\x1a\\nstill' > "\${@: -1}"
 fi
 `, { mode: 0o755 });
+  // A stand-in for qaVideoStart.mjs: prints FAKE_BLANK_LEAD, the second the page first drew at, or nothing for a video
+  // that draws at once. It exits 3 unless handed the ffmpeg and the recorded video.
+  const videoStart = path.join(bin, 'qaVideoStart.mjs');
+  fs.writeFileSync(videoStart, `const [ffmpeg, video] = process.argv.slice(2);
+if (!ffmpeg.endsWith('ffmpeg-linux') || !video.endsWith('/.qa/video/page@1.webm') && !video.endsWith('/.qa/video/page@2.webm')) process.exit(3);
+if (process.env.FAKE_BLANK_LEAD) console.log(process.env.FAKE_BLANK_LEAD);
+`);
   // The base is a branch the clone has never fetched, as for a stacked pull request.
   execFileSync('bash', ['-c', `git init -q -b main "${repo}" && cd "${repo}" && mkdir .woodshed docs && echo 'Sign in as demo.' > .woodshed/qa.md && echo 'Custom notes.' > docs/qa-notes.md &&
     git add -A && git -c user.email=t@t -c user.name=t commit -qm base && git init -q --bare "${dir}/origin.git" &&
@@ -120,7 +132,7 @@ fi
   const env = {
     ...isolatedEnv(), PATH: `${bin}:${process.env.PATH}`, SESSION_DIR: sessionDir, REPO_DIR: repo, PR: '7', QA_BASE: 'stacked-base',
     SESSION_ID: '0a1b2c3d', SESSION_TOKEN: 'tok', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${consoleServer.address().port}`,
-    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
+    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_VIDEO_START: videoStart, QA_APP_WAIT_SECONDS: '6',QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(blankLead ? { FAKE_BLANK_LEAD: blankLead } : {}), ...(trimFail ? { FAKE_TRIM_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
   };
   const output = await new Promise((resolve, reject) => {
     const child = spawn('bash', [QA_SH], { env });
@@ -194,6 +206,28 @@ test('a video that cannot be remuxed is sent as it was recorded, and its still c
   assert.match(output, /Video not remuxed, sending it as it is: \S+page@1\.webm/);
   assert.match(ffmpegArgs().at(-1), /-sseof -1 -i \S+\/\.qa\/video\/page@1\.webm -frames:v 1/);
   assert.deepEqual(videos.map((v) => v.path), ['/qa-video', '/qa-poster']);
+});
+
+test('a video that starts blank is sent from just before the page first drew, encoded again as Playwright does', async (t) => {
+  const { videos, output, ffmpegArgs } = await runQa(t, { blankLead: '6.25' });
+  const [trim, still] = ffmpegArgs();
+  assert.match(trim, /-ss 6\.25 -i \S+\/\.qa\/video\/page@1\.webm -an -c:v libvpx .*-deadline realtime .*\S+\/\.qa\/remuxed\/page@1\.webm$/,
+    'key frames are 5 s apart, so a copy could not start there');
+  assert.equal(videos[0].body.toString('latin1'), 'trimmed:\x1a\x45\xdf\xa3webm', 'the trimmed copy is what the console gets');
+  assert.match(still, /-sseof -1 -i \S+\/\.qa\/remuxed\/page@1\.webm/);
+  assert.match(output, /Video starts at 6\.25s, just before the page first drew/);
+});
+
+test('a video whose trim fails is copied whole, as one that drew at once is', async (t) => {
+  const { videos, ffmpegArgs } = await runQa(t, { blankLead: '6.25', trimFail: true });
+  assert.match(ffmpegArgs()[1], / -c copy /);
+  assert.equal(videos[0].body.toString('latin1'), 'remuxed:\x1a\x45\xdf\xa3webm');
+});
+
+test('a start that is not a number is never handed to ffmpeg', async (t) => {
+  const { videos, ffmpegArgs } = await runQa(t, { blankLead: 'soon' });
+  assert.ok(ffmpegArgs().every((a) => !a.includes('libvpx')));
+  assert.equal(videos[0].body.toString('latin1'), 'remuxed:\x1a\x45\xdf\xa3webm');
 });
 
 test('a plan with nothing to test sends a neutral verdict and never starts the app', async (t) => {
