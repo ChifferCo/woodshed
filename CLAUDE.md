@@ -14,7 +14,9 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   run Claude unattended in auto mode, which refuses risky actions but is no
   guarantee: anything in their environment can leak into a log, a commit or a
   PR. Never add the app's integration keys (payments, CRM, accounting, email,
-  a hosted database, a bot's Slack token) or real AWS keys. The one exception is a person's own MCP sign-in in their private
+  a hosted database, a bot's Slack token) or real AWS keys. The one AWS exception is a repo's invoke-only Bedrock API
+  key for its app's own LLM calls, on an IAM user that can do nothing else, which replaces a direct LLM provider key.
+  The one other exception is a person's own MCP sign-in in their private
   sessions: the default plugins (`session/defaultPlugins.mjs`, Slack's MCP)
   sign in as that person, by their own hand, and the login stays in their saved
   Claude home. A shared session never gets the default plugins or anyone's
