@@ -1617,12 +1617,29 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   the refreshed one. xAI refusing a refresh (a 4xx but 408 and 429) is not tried again until a new login is saved,
   since sending a rotated token again can end its whole family; xAI not reached before the call was sent is tried again after a minute, but a call that may have been sent and got no answer (a timeout) is treated as refused, since xAI may have rotated the token; each call waits at most 5 s, so a session's read of its login waits at most about 10 s. The
   refresh keeps every other field of `auth.json`, and nothing of it, no token, is logged.
-- **Antigravity CLI** reviews on the team's `gemini-api-key` alone, through the console's `/gemini` (`geminiProxy.mjs`,
-  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session). It is offered
-  while the console has that key, and is in the default then. It never uses the author's own Google login: a review
-  holds no one's sign-in. `session/review.sh` runs `agy --print` in a home of its own with the session's token as
-  `GEMINI_API_KEY`, and does not run it at all on a pull request that ships `.agents`, `.agent`, `_agents` or `_agent`,
-  whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
+- **Antigravity CLI** reviews on the team's `gemini-api-key`, through the console's `/gemini` (`geminiProxy.mjs`,
+  which lets a review whose `review.agents` names it use the key, as it does an Antigravity session), or on the author's
+  own Google login, which spends their Antigravity plan's daily, weekly and monthly limits and no API meter. The login
+  is used when they turned on **Also use it for reviews of my pull requests** under their Antigravity sign-in on My
+  settings (off until they do: a login saved for sessions never reaches a review by itself, and removing it turns the
+  switch off), and wins over the team key. It is offered while the console has the key or the author has that switch on.
+  The review session never holds the login, as it holds no Claude or Codex login: `review.sh` gives agy a stand-in login
+  that is worth nothing, and agy, which honours `HTTPS_PROXY`, goes through a relay on the session's own 127.0.0.1
+  (`session/agyRelay.mjs`) that trusts only a certificate made for the run. The relay sends each call for one of three
+  Google hosts to the console's `/antigravity/<host>/<path>` with the session's token, and the console
+  (`antigravityLoginProxy.mjs`) adds the author's access token, read at each call, so a switch turned off or a login
+  removed mid-review stops it at once (`antigravityLogin: refused, the author's login not usable`). Only the calls agy was
+  measured to make pass, each with its one method (the model's turns and the reads of the account's plan and models). The
+  access token lasts about an hour: the console renews it with the refresh token at Google's token endpoint, with agy's
+  OAuth client, whose id is public and whose secret is the console's `antigravity-oauth-client-secret` (Secrets page, set
+  once for the installation: it is the secret agy itself sends in the same call). Google's refresh token does not rotate,
+  so nothing is saved back. Only a personal Google account's login (`auth_method: consumer`) is used. `session/review.sh`
+  runs `agy --print` in a home of its own, and does not run it at all on a pull request that ships `.agents`, `.agent`,
+  `_agents` or `_agent`, whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
+  What Google says of the account stays at the console: agy's reads of the profile, settings and quota are answered with
+  made-up ones, its write of trajectory ACLs is acknowledged and not sent, and `loadCodeAssist`'s answer is cut to the tiers'
+  ids and names and the project calls are made on, so the author's name, email, region and quota do not reach the review. Not closed: no request body is checked (the model calls are agy's own, built in the container),
+  and the plan's tier and Cloud project id reach agy, which needs them.
 - **OpenCode** reviews only on an API key (`{type: 'api'}`) of Anthropic or OpenAI, the first of those the author's
   `auth.json` has (`OPENCODE_REVIEW_PROVIDERS` in shared/agents.cjs), and the session gets `REVIEW_OPENCODE_PROVIDER`.
   Its own config points that provider alone at the console's `/opencode/<provider>/v1` (its `baseURL`), with the

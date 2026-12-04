@@ -45,6 +45,14 @@ resource "aws_secretsmanager_secret" "github_app_client_secret" {
   recovery_window_in_days = 0
 }
 
+# Console only: the secret of Antigravity CLI's own OAuth client, which the console sends to Google with a person's refresh
+# token to renew their Google login for a review (console/antigravityLoginProxy.mjs).
+resource "aws_secretsmanager_secret" "antigravity_oauth_client_secret" {
+  name                    = "${local.p}/antigravity-oauth-client-secret"
+  description             = "Antigravity CLI's OAuth client secret (GOCSPX-...). The console renews a person's Google login with it for a review that runs Antigravity on their plan"
+  recovery_window_in_days = 0
+}
+
 # Console only: the bot that posts each pull request a session opens (console/slack.mjs).
 resource "aws_secretsmanager_secret" "slack_bot_token" {
   name                    = "${local.p}/slack-bot-token"

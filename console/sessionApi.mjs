@@ -100,6 +100,7 @@ import { isMcpPath } from './mcpRelay.mjs';
 import { bearerOf, isOpenAiPath } from './openaiProxy.mjs';
 import { isGeminiPath, keyOf as geminiKeyOf } from './geminiProxy.mjs';
 import { isReviewAgentPath, reviewAgentTokenOf } from './reviewAgentProxy.mjs';
+import { isAntigravityLoginPath } from './antigravityLoginProxy.mjs';
 import { MAX_ANSWER_CHARS, MAX_ISSUE_BODY_CHARS } from './asks.mjs';
 import { MAX_SETTINGS_BYTES, parseSyncBody } from './claudeSettings.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
@@ -154,6 +155,7 @@ export function sessionTokenOf(req) {
   if (isOpenAiPath(pathname)) return bearerOf(req.headers);
   if (isGeminiPath(pathname)) return geminiKeyOf(req.headers);
   if (isReviewAgentPath(pathname)) return reviewAgentTokenOf(req.headers);
+  if (isAntigravityLoginPath(pathname)) return bearerOf(req.headers);
   return /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? null;
 }
 
@@ -208,7 +210,7 @@ export function sessionForToken(given, sessions) {
  */
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
-  reviewAgentProxy = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
+  reviewAgentProxy = null, antigravityLogin = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
   ownerTokenRepos = null, mcpRelay = null, egress = null, imageBuilds = null, projectOf = null, imageBuildsTimeoutMs = IMAGE_BUILDS_TIMEOUT_MS,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
@@ -287,6 +289,7 @@ export function createSessionApi({
     if (openai?.isProxyPath(pathname)) return openai.handle(req, res, sessionForToken(bearerOf(req.headers), fleet.sessions()));
     if (gemini?.isProxyPath(pathname)) return gemini.handle(req, res, sessionForToken(geminiKeyOf(req.headers), fleet.sessions()), (session) => fleet.isLocked?.(session));
     if (reviewAgentProxy?.isProxyPath(pathname)) return reviewAgentProxy.handle(req, res, sessionForToken(reviewAgentTokenOf(req.headers), fleet.sessions()), (session) => fleet.isLocked?.(session));
+    if (antigravityLogin?.isProxyPath(pathname)) return antigravityLogin.handle(req, res, sessionForToken(bearerOf(req.headers), fleet.sessions()), (session) => fleet.isLocked?.(session));
     if (isMcpPath(pathname)) {
       if (!mcpRelay) {
         req.resume();

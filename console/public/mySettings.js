@@ -187,7 +187,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // agent's calls (console/reviewAgentProxy.mjs), never into the review session.
   function agentReviewsSwitch(id) {
     const a = A.agent(id);
-    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id)) return null;
+    const loginReviewer = A.OWN_LOGIN_REVIEWERS.includes(id);
+    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id) && !loginReviewer) return null;
     const saved = Boolean(me.agentAuth?.[id]?.set);
     const on = Boolean(saved && me.ownAgentForReviews?.[id]);
     // The reviews answer is newer than `me` after Include every reviewer: that save returns `expanded` before the
@@ -200,10 +201,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
       h('button', {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': `${id}-reviews-label`, disabled: !saved || !me.available || busy.has(id),
-        onclick: () => agentChange(id, `/api/my/agent-auth/${id}/reviews`, { on: !on }, on ? `Off: ${a.name} does not review your pull requests.` : widened ? `On: ${a.name} reviews your pull requests, unless your own reviewer choice leaves it out. If none of that choice can run, the default includes it.` : `On: ${a.name} reviews your pull requests when your choice names it. Include every reviewer to put it in the default.`),
+        onclick: () => agentChange(id, `/api/my/agent-auth/${id}/reviews`, { on: !on }, on ? (loginReviewer ? `Off: reviews of your pull requests no longer use your Google login.` : `Off: ${a.name} does not review your pull requests.`) : loginReviewer ? `On: reviews of your pull requests run ${a.name} on your own Google login.` : widened ? `On: ${a.name} reviews your pull requests, unless your own reviewer choice leaves it out. If none of that choice can run, the default includes it.` : `On: ${a.name} reviews your pull requests when your choice names it. Include every reviewer to put it in the default.`),
       }),
       h('span', { class: 'toggle-label', id: `${id}-reviews-label` }, 'Also use it for reviews of my pull requests'),
-      h('p', { class: 'sub' }, on
+      loginReviewer ? h('p', { class: 'sub' }, on
+        ? `On: reviews of your pull requests run ${a.name} on your own Google login, in place of the team\u2019s key. The review session never holds the login: the console adds it to ${a.name}\u2019s calls, as it does for Claude Code, and the review spends your Antigravity plan\u2019s limits, not an API meter. A pull request that ships its own agent hooks is not reviewed by ${a.name}.`
+        : `Off: ${a.name} reviews your pull requests on the team\u2019s key, when the console has one, and your login stays unused.`)
+      : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
       !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
@@ -225,7 +229,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
-        : set ? `Your own sign-in, for ${a.name} sessions${A.OWN_SIGN_IN_REVIEWERS.includes(id) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
+        : set ? `Your own sign-in, for ${a.name} sessions${(A.OWN_SIGN_IN_REVIEWERS.includes(id) || A.OWN_LOGIN_REVIEWERS.includes(id)) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
           : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
@@ -922,7 +926,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codex: 'Needs a Codex sign-in (Sign-ins), or the team\u2019s OpenAI key.',
       grok: 'Needs your Grok Build sign-in (Sign-ins), on for reviews. There is no team key for it.',
       opencode: 'Needs an Anthropic or OpenAI API key in your OpenCode sign-ins (Sign-ins), on for reviews. There is no team key for it.',
-      antigravity: 'Needs the team\u2019s Gemini key. A review never uses your own Google login.',
+      antigravity: 'Runs on the team\u2019s Gemini key, or on your own Google login when you turn that on under your Antigravity sign-in.',
     };
     const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}.` : needs[id]]);
     const pick = (agent, value) => {

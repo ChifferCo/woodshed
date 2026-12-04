@@ -583,6 +583,8 @@ export function createFleet({
       // The author's model picks, `claude=sonnet codex=gpt-5`; a reviewer with none runs on its default (session/review.sh).
       const reviewModels = agents.reviewModelsText(session.review.models);
       if (reviewModels) env.REVIEW_MODELS = reviewModels;
+      // Antigravity CLI on its author's own Google login: the console adds it to agy's calls (antigravityLoginProxy.mjs).
+      if (session.review.agents?.includes('antigravity') && session.review.ownSignIns?.antigravity) env.REVIEW_ANTIGRAVITY_AUTH = 'own';
       if (session.review.agents?.includes('opencode') && session.review.ownSignIns?.opencode?.provider) env.REVIEW_OPENCODE_PROVIDER = session.review.ownSignIns.opencode.provider;
     } else if (session.kind === 'pr') env.PR = String(session.number);
     else {
@@ -3375,6 +3377,7 @@ export function createFleet({
       codex: agents.includes('codex') ? (codexLogin ? `own ${codexVia === 'chatgpt' ? 'ChatGPT login' : 'key'}` : 'team key') : null,
       ...(ownSignIns?.grok ? { grok: `own ${ownSignIns.grok.via === 'login' ? 'login' : 'key'}` } : {}),
       ...(ownSignIns?.opencode ? { opencode: `own ${ownSignIns.opencode.provider} key` } : {}),
+      ...(ownSignIns?.antigravity ? { antigravity: 'own login' } : {}),
       ...projectField(project),
     });
     update(session, { review: { ...session.review, runningPosted: true } });

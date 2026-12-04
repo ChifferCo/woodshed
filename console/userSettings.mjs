@@ -285,7 +285,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       ownTokenForSharedSet: record?.ownTokenForSharedAt ? { by: record.ownTokenForSharedBy ?? login, at: record.ownTokenForSharedAt } : null,
       ownCodexForReviews: record?.ownCodexForReviews !== false,
       // Whether reviews of their pull requests may run Grok Build and OpenCode on their own sign-in (reviewAgents.mjs).
-      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_REVIEWERS
+      ownAgentForReviews: Object.fromEntries([...agents.OWN_SIGN_IN_REVIEWERS, ...agents.OWN_LOGIN_REVIEWERS]
         .map((id) => [id, usesOwnAgentForReviews(login, id)])),
       reviewAgents: reviewChoice(record?.reviewAgents),
       reviewModels: agents.reviewModelsOf(record?.reviewModels),
@@ -524,7 +524,8 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     await secrets.remove(userSecretName(login, agent.signIn.secret));
     const at = { ...recordFor(login)?.agentAuthAt };
     delete at[id];
-    touch(login, { agentAuthAt: at });
+    // A login that went takes its switch for reviews with it, so a login saved later is not on for them by itself.
+    touch(login, { agentAuthAt: at, ...(agents.OWN_LOGIN_REVIEWERS.includes(id) ? { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: false } } : {}) });
     console.log(`userSettings: ${agent.product} sign-in removed`, { login, agent: id });
   }
 
@@ -593,7 +594,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    */
   function setOwnAgentForReviews(login, id, on) {
     const agent = ownSignInAgent(id);
-    if (!agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review on its own sign-in`), { shown: true });
+    if (!agents.OWN_SIGN_IN_REVIEWERS.includes(id) && !agents.OWN_LOGIN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review on its own sign-in`), { shown: true });
     if (on && !recordFor(login)?.agentAuthAt?.[id]) throw Object.assign(new Error(`save your ${agent.product} sign-in first`), { shown: true });
     touch(login, { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: Boolean(on) } });
     console.log(`userSettings: own ${agent.product} sign-in for reviews`, { login, agent: id, on: Boolean(on) });
@@ -602,7 +603,9 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /** @returns {boolean}  the switch is on and a sign-in is saved */
   function usesOwnAgentForReviews(login, id) {
     const record = recordFor(login);
-    return Boolean(agents.OWN_SIGN_IN_AGENTS.includes(id) && record?.ownAgentForReviews?.[id] !== false && record?.agentAuthAt?.[id]);
+    // An agent with a team key too (Antigravity CLI) would swap the team's key for their plan's limits, so it is on only when they said so.
+    const on = agents.OWN_LOGIN_REVIEWERS.includes(id) ? record?.ownAgentForReviews?.[id] === true : record?.ownAgentForReviews?.[id] !== false;
+    return Boolean(agents.OWN_SIGN_IN_AGENTS.includes(id) && on && record?.agentAuthAt?.[id]);
   }
 
   /**
