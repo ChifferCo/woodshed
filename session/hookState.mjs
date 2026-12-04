@@ -114,8 +114,10 @@ const WAITING_JOB_RE = new RegExp([
   String.raw`\b(npm|yarn|pnpm)\s+(run\s+)?(test|build)\b`,
   String.raw`\bnpx\s+(jest|vitest|playwright)\b`,
   // A session waiting on another it started, or on a helper agent: `woodshed-session wait <id>`, or a send or an agent
-  // run with --wait, which print what the other said once it is done.
-  String.raw`\bwoodshed-session\b.*(\swait\b|\s--wait\b)`,
+  // run with --wait, which print what the other said once it is done. Matched on the subcommand, not on the words of
+  // a message (`send <id> "wait for CI"` answers at once), and across lines, since a message may have several.
+  String.raw`\bwoodshed-session\s+wait\b`,
+  String.raw`\bwoodshed-session\s+(send|agent)\b[\s\S]*\s--wait\b`,
 ].join('|'));
 
 /** @returns {number}  the background shells still waiting on a job when claude's turn ends */
