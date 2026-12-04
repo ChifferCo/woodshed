@@ -3356,7 +3356,7 @@ export function createHandler({
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
     if (pathname === CLI_CONSOLE_CONFIG_PATH) {
       if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
-      if (!cliIsAdmin(login)) return reply(res, 403, { error: 'only an admin can do this' });
+      if (!(await cliAdminOr(res, login))) return undefined;
       return reply(res, 200, consoleConfigView(consoleSettings));
     }
     const pendingRead = CONFIG_PENDING_RE.exec(pathname);
@@ -3416,7 +3416,22 @@ export function createHandler({
   const KEPT_FIELDS = { 'github-name': 'name', 'github-email': 'email' };
   // An admin, as the command line's token's person: the page's own check (isAdmin) needs the browser's sign-in, or the
   // hosting program's role, which the token's call has neither of; this is what `woodshed repo` asks too.
-  const cliIsAdmin = (login) => cliRepoRole(login) === 'owner';
+  // Behind a hosting program the role is asked of it (hostedMembers.mjs, currentRole), so this is awaited, and a lookup
+  // that fails throws here, for the caller to answer: never unanswered, never left to stop the console.
+  const cliIsAdmin = async (login) => (await cliRepoRole(login)) === 'owner';
+  // Whether the token's person is an admin, or the reply already given when that could not be told.
+  async function cliAdminOr(res, login) {
+    try {
+      if (await cliIsAdmin(login)) return true;
+    } catch (err) {
+      console.warn('cliSessions: admin not checked, the member list was not read', { login, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      reply(res, 503, { error: 'the console could not check who is an admin: try again' });
+      return false;
+    }
+    console.log('cliSessions: console settings refused, not an admin', { login });
+    reply(res, 403, { error: 'only an admin can do this' });
+    return false;
+  }
   // What a confirmed change answers its command line with: the view of what it changed.
   const viewAfter = (pathname, login) => (pathname === CONSOLE_SETTINGS_PATH
     ? Promise.resolve(consoleSettings ? consoleConfigView(consoleSettings) : null)
@@ -3450,10 +3465,7 @@ export function createHandler({
   // again when it is confirmed (answerConfigChange). Nothing but `values`: never the page's Slack channel.
   async function askConsoleSettingsChange(req, res, body, login, signedIn) {
     if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
-    if (!cliIsAdmin(login)) {
-      console.log('cliSessions: console settings change refused, not an admin', { login });
-      return reply(res, 403, { error: 'only an admin can do this' });
-    }
+    if (!(await cliAdminOr(res, login))) return undefined;
     const problem = configWriteProblem(CONSOLE_SETTINGS_PATH, body, { checkConsole: consoleSettings.check });
     if (problem) {
       console.log('cliSessions: settings change refused before it was asked', { login, path: CONSOLE_SETTINGS_PATH });
@@ -3511,6 +3523,8 @@ export function createHandler({
       }
       for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
     }
+    // What it is before, to tell whether this Confirm changed anything: another may have saved the same meanwhile.
+    const before = await viewAfter(taken.path, login).catch(() => null);
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
     const held = { status: 0, body: '', writeHead(status) { this.status = status; return this; }, setHeader() {}, end(b) { this.body = b === undefined ? '' : String(b); } };
     try {
@@ -3523,7 +3537,8 @@ export function createHandler({
       // The config as this change left it: a batch answers several before the command lines read theirs.
       // Made: answered as such even when the config cannot be read now, which the command line's read then reads itself.
       const after = await viewAfter(taken.path, login).catch(() => null);
-      configConfirm.settle(login, id, 'confirmed', null, null, after);
+      const changed = before && after ? JSON.stringify(before) !== JSON.stringify(after) : null;
+      configConfirm.settle(login, id, 'confirmed', null, null, after, changed);
       return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
     }
     let error = null;

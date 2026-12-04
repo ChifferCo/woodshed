@@ -188,6 +188,8 @@ export async function configCommand({ origin, rest }, ctx) {
   if (!consoleScope && key !== undefined && !Object.hasOwn(CONFIG_KEYS, key)) throw refused(`not a config key. Keys: ${Object.keys(CONFIG_KEYS).join(', ')}`);
   const spec = key && !consoleScope ? CONFIG_KEYS[key] : null;
   const getCommand = `woodshed config get ${key}${consoleScope ? ' --scope console' : ''}`;
+  // Set by a confirmed change's answer: whether its Confirm changed anything.
+  let confirmedChanged = null;
   if (sub === 'set' && !consoleScope && key === 'review-models' && reviewModelsBody(value) === null) {
     throw refused(`review-models takes default, or reviewer=model words such as claude=sonnet,codex=gpt-5.5`);
   }
@@ -255,7 +257,7 @@ export async function configCommand({ origin, rest }, ctx) {
     if (typeof made === 'number') return made;
     const after = (Array.isArray(made.settings) ? made.settings : []).find((s) => s.key === key);
     const now = after ? Number(after.value) : null;
-    if (json) emit({ event: 'set', scope: 'console', key, value: now, unit: setting.unit, changed: now !== setting.value });
+    if (json) emit({ event: 'set', scope: 'console', key, value: now, unit: setting.unit, changed: confirmedChanged ?? now !== setting.value });
     else say(`${key} is ${now ?? '(unknown)'} ${setting.unit}, for everyone on ${origin}.`);
     return EXIT.done;
   }
@@ -301,7 +303,7 @@ export async function configCommand({ origin, rest }, ctx) {
   const made = out.status === 202 ? await confirmed(out.body.pending) : out.body;
   if (typeof made === 'number') return made;
   const after = view(made);
-  const changed = (made[key] ?? null) !== stored[key];
+  const changed = confirmedChanged ?? (made[key] ?? null) !== stored[key];
   const note = changed ? spec.after : null;
   if (json) emit({ event: 'set', key, value: after[key], changed, ...(note ? { note } : {}), config: after });
   else say(`${key} is ${after[key] ?? '(none)'}.${note ? ` ${note}` : ''}`);
@@ -350,7 +352,11 @@ export async function configCommand({ origin, rest }, ctx) {
       if (read.refusal) throw fail(read.refusal.error);
       const state = read.body.pending?.state;
       if (state === 'waiting') continue;
-      if (state === 'confirmed' && read.body.config && typeof read.body.config === 'object') return read.body.config;
+      if (state === 'confirmed' && read.body.config && typeof read.body.config === 'object') {
+        // The console's word on whether this yes changed anything: another may have saved the same before it.
+        if (typeof read.body.pending.changed === 'boolean') confirmedChanged = read.body.pending.changed;
+        return read.body.config;
+      }
       if (state === 'denied') throw refused('You said no on the console: nothing changed.');
       if (state === 'refused') throw await refusalOf({ status: Number(read.body.pending.status) || 400, error: printable(read.body.pending.error) ?? 'the console refused it' });
       if (state === 'expired') throw fail(`Not confirmed in time: nothing changed. Run the same set again to ask again.`, { code: EXIT.waiting, status: 'confirm' });

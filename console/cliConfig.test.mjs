@@ -5,6 +5,7 @@ import http from 'node:http';
 import { answerWithView, describeConfigWrite } from './cliConfig.mjs';
 import { createCliSignIn } from './cliSignIn.mjs';
 import { createConfigConfirm } from './configConfirm.mjs';
+import { createConsoleSettings } from './consoleSettings.mjs';
 import { createReviewAgents } from './reviewAgents.mjs';
 import { createHandler } from './server.mjs';
 import { createUserSettings } from './userSettings.mjs';
@@ -17,7 +18,7 @@ const KEYS = ['terminal', 'reviews', 'review-models', 'codex-reviews', 'grok-rev
 
 // A console with the real My settings (userSettings.mjs) over a secret store that keeps nothing: mia-dev has a Claude
 // token saved and GitHub connected, octocat has neither. A command line token for each.
-async function consoleFor(t, { writers = null, rememberSecrets = false, saves = null, secretSaves = null, configConfirm = undefined } = {}) {
+async function consoleFor(t, { writers = null, rememberSecrets = false, saves = null, secretSaves = null, configConfirm = undefined, trusted = null, members = null, consoleSettings = null } = {}) {
   const values = new Map();
   const store = {
     state: {
@@ -58,7 +59,7 @@ async function consoleFor(t, { writers = null, rememberSecrets = false, saves = 
   const fleet = { sessions: () => [], find: () => null };
   const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (cookie ? { login: /woodshed_session=([\w-]+)/.exec(cookie)[1] } : null), canWrite: async () => true };
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, viewPrefs: { view: () => null }, configConfirm });
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, viewPrefs: { view: () => null }, configConfirm, trusted, members, consoleSettings: consoleSettings?.(store, config) ?? null });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -487,4 +488,46 @@ test('a woodshed from before confirmation is answered 409 with the link, never a
   const { waiting } = (await c.call('/api/my/config-confirm', { token: null, headers: { cookie: 'woodshed_session=mia-dev' } })).body;
   assert.equal(waiting.length, 1, 'kept for the person all the same: the link opens its dialog');
   assert.equal((await c.call('/api/my/terminal', { method: 'POST', body: { terminal: 'tmux' }, old: true })).status, 200, 'a write that changes nothing is answered as before');
+});
+
+test('behind a hosting program, the admin is its owner, asked of it and awaited; a lookup that fails is answered 503', async (t) => {
+  // The hosting program's member list (hostedMembers.mjs): currentRole is asked of it, and may fail.
+  const roles = { 'mia-dev': 'owner', octocat: 'member' };
+  let failing = false;
+  const members = {
+    hosted: true, isMember: () => true, hasAdmin: () => true, isAdmin: () => false, hasGithubSessions: () => true,
+    currentRole: async (login) => {
+      if (failing) throw new Error('the host returned an unexpectedly empty member list');
+      return roles[login] ?? null;
+    },
+  };
+  const trusted = { userFor: async () => null };
+  const c = await consoleFor(t, { trusted, members, consoleSettings: (store, config) => createConsoleSettings({ store, config: { ...config, limits: { idleMs: 3_600_000, lifetimeMs: 8 * 3_600_000 } } }) });
+  const owner = await c.call('/api/cli/config/console');
+  assert.equal(owner.status, 200, 'the host\'s owner is an admin');
+  assert.ok(owner.body.settings.some((s) => s.key === 'idle-hours'));
+  assert.equal((await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 4 } } })).status, 202, 'and may ask');
+  const member = await c.call('/api/cli/config/console', { token: c.tokens.octocat });
+  assert.deepEqual([member.status, member.body.error], [403, 'only an admin can do this'], 'a member is not');
+  assert.equal((await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 5 } }, token: c.tokens.octocat })).status, 403);
+  failing = true;
+  const unread = await c.call('/api/cli/config/console');
+  assert.deepEqual([unread.status, unread.body.error], [503, 'the console could not check who is an admin: try again'], 'answered, never left to stop the console');
+  assert.equal((await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 6 } } })).status, 503);
+});
+
+test('a confirmed change says whether its own Confirm changed anything: another admin may have saved the same first', async (t) => {
+  let settings;
+  const c = await consoleFor(t, { consoleSettings: (store, config) => (settings = createConsoleSettings({ store, config: { ...config, limits: { idleMs: 3_600_000, lifetimeMs: 8 * 3_600_000 } } })) });
+  const page = { token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } };
+  const asked = await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 4 } } });
+  assert.equal(asked.status, 202);
+  settings.setMany({ values: { idleHours: 4 }, by: 'another-admin' });
+  await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page });
+  const read = await c.call(`/api/cli/config/pending/${asked.body.pending.id}`);
+  assert.deepEqual([read.body.pending.state, read.body.pending.changed], ['confirmed', false], 'nothing left for it to change');
+
+  const next = await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 6 } } });
+  await c.call(`/api/my/config-confirm/${next.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page });
+  assert.equal((await c.call(`/api/cli/config/pending/${next.body.pending.id}`)).body.pending.changed, true);
 });
