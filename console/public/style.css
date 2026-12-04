@@ -1795,7 +1795,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-status .chat-answer:disabled, .chat-status .btn-plain:disabled { opacity: 0.6; cursor: wait; }
 .chat-status.is-approval { flex-wrap: wrap; }
 .chat-needs-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.chat-approval { flex: 1 1 100%; order: 3; max-height: 8.5em; margin: 0; padding: 6px 10px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--stopped); color: var(--ink); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-approval { flex: 1 1 100%; order: 3; max-height: min(24em, 45vh); margin: 0; padding: 6px 10px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--stopped); color: var(--ink); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-needs-error { flex: 1 1 100%; order: 4; margin: 0; color: var(--bad); }
 .chat-needs-actions { flex: none; display: flex; gap: 6px; margin-left: auto; }
 .chat-needs-actions .chat-answer { margin-left: 0; }
