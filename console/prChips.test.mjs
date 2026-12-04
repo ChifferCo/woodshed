@@ -203,3 +203,18 @@ test('a pull request that merged is merged, with no mark from the review it had 
   await chips.refresh([{ prUrl: url, cleanedAt: 1 }]);
   assert.equal(asked, 0);
 });
+
+test('a closed pull request of a cleaned-up session is read again when a webhook marks it', async () => {
+  let clock = 0;
+  const answers = { 22: pr(22, { state: 'CLOSED' }) };
+  const github = { pullStatuses: async (numbers) => numbers.map((n) => answers[n]).filter(Boolean) };
+  const chips = createPrChips({ github, repo: 'o/r', now: () => clock });
+  const url = 'https://github.com/o/r/pull/22';
+  const session = { prUrl: url, cleanedAt: 1 };
+  await chips.refresh([session]);
+  assert.equal(chips.view(url).state, 'closed');
+  answers[22] = pr(22);
+  chips.stale([22]);
+  await chips.refresh([session]);
+  assert.equal(chips.view(url).state, 'open', 'reopened');
+});

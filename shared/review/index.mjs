@@ -1031,7 +1031,8 @@ export async function handleReviewRequest(req, res, ctx) {
   }
 
   if (req.method === 'GET' && !section) {
-    json(res, 200, statusPayload(session));
+    const hint = Number(url.searchParams.get('pr'));
+    json(res, 200, statusPayload(session, Number.isSafeInteger(hint) && hint > 0 ? hint : null));
     return true;
   }
   // Review this session's own worktree against the default branch, or re-take a review
@@ -1761,12 +1762,13 @@ async function takeRefreshReview(res, ctx, session) {
  * approve, and offering it would be the page inviting a request that GitHub
  * will refuse.
  */
-function livePrFor(review) {
+function livePrFor(review, hintedPr = null) {
   // A pull request review knows its number but stores only what was true at
   // launch. A branch review knows no number at all. Both look the same way
   // first, so a title edited or a check that turned red since is current.
   const branch = review?.branch || review?.meta?.headRefName || null;
-  const want = review?.kind === 'pr' ? review.pr : null;
+  // `hintedPr`: the number an open page holds, so a worktree review's pull request that merged is still answered.
+  const want = review?.kind === 'pr' ? review.pr : hintedPr;
   if (branch) {
     schedulePrRefresh([branch]);
     const found = pullRequestsFor([branch]);
@@ -1787,7 +1789,7 @@ function livePrFor(review) {
   // The launch-time record, so a pull request review draws its state on the
   // first paint rather than after the cache fills. Nothing here can be stale
   // in a way that matters: it is replaced by the block above on the next load.
-  if (want) {
+  if (want && review?.kind === 'pr') {
     return {
       number: want,
       url: review.meta?.url || null,
@@ -1820,7 +1822,7 @@ if (!DISABLED) {
   void ghAccount().then(function keep(login) { ghAccountName = login; });
 }
 
-function statusPayload(session) {
+function statusPayload(session, hintedPr = null) {
   const review = readSessionReview(session);
   if (!review) return { ok: false, status: 'missing', error: 'no review for this session' };
 
@@ -1844,7 +1846,7 @@ function statusPayload(session) {
     // request has both: it read the working tree, and there is a pull request
     // to say so on.
     pr: review.pr,
-    livePr: livePrFor(review),
+    livePr: livePrFor(review, hintedPr),
     branch: review.branch,
     baseRef: review.baseRef,
     headSha: review.headSha,

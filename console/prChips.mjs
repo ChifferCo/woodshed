@@ -100,8 +100,9 @@ export function createPrChips({ github, repo, now = Date.now, webhooksFlowing = 
       for (const url of prUrlsOf(s)) {
         const number = prNumberOf(url, repo);
         if (!number) continue;
-        const state = known.get(number)?.pr.state;
-        if (s.cleanedAt && (state === 'merged' || state === 'closed')) continue;
+        const entry = known.get(number);
+        // A webhook marked it (reopened, say): it is read again.
+        if (s.cleanedAt && !entry?.stale && (entry?.pr.state === 'merged' || entry?.pr.state === 'closed')) continue;
         wanted.add(number);
       }
     }
