@@ -503,6 +503,12 @@ test('the program\'s check may refuse someone before any dialog, in its own word
   assert.equal(set.err, 'woodshed: Only an owner of Acme changes this.\n', 'its words as they are, not as a value refused');
   assert.equal(c.answered.length, 0, 'no dialog');
   assert.equal(o.org.name, 'Acme');
+  // A status the command line would misread is a 400: a 401 says its own sign-in ended, a 2xx that it was done.
+  for (const status of [401, 200, 500, 'x']) {
+    o.hook.check = async () => { throw Object.assign(new Error('No.'), { shown: true, status }); };
+    const odd = await c.run(['config', 'set', 'org-name', 'Taken Over', '--scope', 'org']);
+    assert.deepEqual([odd.code, odd.err], [EXIT.refused, 'woodshed: not a value org-name takes: No.\n'], String(status));
+  }
 });
 
 test('the program\'s apply has the last word on Confirm: its refusal is the command line\'s, and nothing is made', async (t) => {

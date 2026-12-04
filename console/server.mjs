@@ -3584,7 +3584,7 @@ export function createHandler({
     } catch (err) {
       // A refusal the program words for the person, with its status (a 403 for someone who may not change it), as its
       // apply's: answered before anything is kept, so nobody is shown a dialog that could only fail on Confirm.
-      if (err?.shown) return reply(res, Number(err.status) || 400, { error: String(err.message).slice(0, 200) });
+      if (err?.shown) return reply(res, refusalStatus(err.status), { error: String(err.message).slice(0, 200) });
       console.warn('cliSessions: the program\'s settings check failed', { login, key: setting.key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
       return reply(res, 502, { error: `${hostScope.label} could not check it: try again` });
     }
@@ -3678,13 +3678,20 @@ export function createHandler({
     return reply(res, 200, { state: 'refused', error: why, status: held.status, waiting: configConfirm.waiting(login) });
   }
 
+  // A program's refusal's status as the command line reads it: a 4xx, never 401 (which says its own sign-in ended) nor
+  // a success; anything else is a 400.
+  const refusalStatus = (status) => {
+    const n = Number(status);
+    return Number.isInteger(n) && n >= 400 && n < 500 && n !== 401 ? n : 400;
+  };
+
   async function answerHostChange(res, id, login, { key, value }) {
     try {
       await hostSettings.apply({ login, key, value });
     } catch (err) {
       // A refusal the program words for the person (`shown`), or its failure, said as such and logged.
       const why = err?.shown ? String(err.message).slice(0, 200) : `${hostScope?.label ?? 'The program'} could not make the change`;
-      const status = err?.shown ? (Number(err.status) || 400) : 502;
+      const status = err?.shown ? refusalStatus(err.status) : 502;
       if (!err?.shown) console.warn('configConfirm: the program\'s settings not changed', { login, id, key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
       configConfirm.settle(login, id, 'refused', why, status);
       return reply(res, 200, { state: 'refused', error: why, status, waiting: configConfirm.waiting(login) });
