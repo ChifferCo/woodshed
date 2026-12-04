@@ -1,7 +1,8 @@
 // A stand-in for claude's AskUserQuestion picker and permission dialog, for the tests of session/panePrompt.mjs and
 // statusd's POST /answer: it draws what the real one draws (copied from the captures beside it, pane-ask-*.txt and
 // pane-permission-bash.txt, Claude Code 2.1.328; a multi-select question and a typed answer as 2.1.335 draws them,
-// pane-ask-multi-*.txt and pane-ask-typed*.txt) and takes the keys the real one takes: ↑/↓ move the highlight, Enter
+// pane-ask-multi-*.txt and pane-ask-typed*.txt; with `spec.gutter`, a long question behind the `│` gutter 2.1.337 draws,
+// wrapped at that many columns, pane-ask-gutter-*.txt) and takes the keys the real one takes: ↑/↓ move the highlight, Enter
 // picks (or turns a multi-select's option on or off), a digit picks its row, Tab/←/→ move between questions, Esc
 // cancels, and text typed on the Type something row is the answer of the person's own.
 // In memory (`createPicker`), or in a tmux pane: `node claudePicker.mjs <spec.json> <answers file>`, which writes what
@@ -26,6 +27,16 @@ export function createPicker(spec) {
     done: null,
   };
   const several = questions.length > 1;
+  // A question as 2.1.337 draws one longer than the pane: wrapped at a word, each line behind `│ `.
+  const drawn = (text, first, rest) => {
+    if (!spec.gutter || text.length <= spec.gutter) return [`${first}${text}`];
+    const lines = [''];
+    for (const word of text.split(' ')) {
+      if (lines[lines.length - 1] && lines[lines.length - 1].length + 1 + word.length > spec.gutter) lines.push('');
+      lines[lines.length - 1] += `${lines[lines.length - 1] ? ' ' : ''}${word}`;
+    }
+    return lines.map((l, i) => `${i ? rest : first}${l}`);
+  };
   const multi = () => state.tab < questions.length && Boolean(questions[state.tab].multiSelect);
   // A multi-select question's rows go on past Type something to its Next (Submit when it is the only question).
   const rows = () => (state.done ? [] : spec.approval ? ['Yes', 'Yes, and always allow access to this folder', 'No']
@@ -57,13 +68,13 @@ export function createPicker(spec) {
     out.push(several || questions.some((q) => q.multiSelect) ? `←  ${tabs}  ✔ Submit  →` : ` ${tabs}`, '');
     if (state.tab === questions.length) {
       out.push('Review your answers', '');
-      questions.forEach((q, i) => out.push(` ● ${q.question}`, `   → ${answerOf(i)}`));
+      questions.forEach((q, i) => out.push(...drawn(q.question, spec.gutter ? ' │ ● ' : ' ● ', ' │   '), `   → ${answerOf(i)}`));
       out.push('');
       rows().forEach((r, i) => out.push(`${i === state.at ? '❯' : ' '} ${i + 1}. ${r}`));
       return out.join('\n');
     }
     const q = questions[state.tab];
-    out.push(q.question, '');
+    out.push(...drawn(q.question, spec.gutter ? '│ ' : '', '│ '), '');
     const list = rows();
     const typed = state.typed[state.tab];
     list.forEach((r, i) => {

@@ -44,6 +44,29 @@ test('a picker the person moved in: the highlight on the second row, its pick ma
   assert.deepEqual(planMoves({ ...screen, highlighted: null }, 0), null, 'with no highlight on an option, no count is safe');
 });
 
+// Claude Code 2.1.337, captured: two questions longer than the pane, each drawn behind a `│` gutter, in the picker and
+// on the review.
+const SCOPE = {
+  question: 'Scope: the issue asks for a garden shed painted in one colour that lasts through every season of the year. Should this change also paint the *fence* around the garden (the old wooden one, not the new metal gate) in the same colour?',
+  options: ['Shed only (Recommended)', 'Shed and fence'],
+  descriptions: ['Paint the shed alone and leave the fence as it is.', 'Paint the wooden fence in the same colour as the shed.'],
+};
+const PREP = {
+  question: 'The paint will peel until the old varnish is sanded off and each plank is primed again (the primer does not stick to varnish that is still glossy). That\'s work outside this change. How should I handle it?',
+  options: ['Note it, you sand (Recommended)', 'Already sanded'],
+  descriptions: ['Write the sanding steps down and leave them to you.', 'The planks are sanded and primed already.'],
+};
+
+test('a long question behind the gutter is read whole, in the picker and on the review', () => {
+  const first = readQuestionPicker(pane('pane-ask-gutter-first.txt'));
+  assert.equal(first.question, SCOPE.question);
+  assert.ok(matchQuestion(first, SCOPE).ok);
+  const review = readQuestionPicker(pane('pane-ask-gutter-review.txt'));
+  assert.equal(review.step, 'review');
+  assert.deepEqual(review.answers, [{ question: SCOPE.question, answer: 'Shed and fence' }, { question: PREP.question, answer: 'Note it, you sand (Recommended)' }]);
+  assert.ok(matchReview(review, [{ ...SCOPE, pick: 1 }, { ...PREP, pick: 0 }]).ok);
+});
+
 test('the review of several answers, a multi-select question and a wrapped label', () => {
   const review = readQuestionPicker(pane('pane-ask-two-review.txt'));
   assert.equal(review.step, 'review');
@@ -211,6 +234,16 @@ test('answering two questions: each pick, then Submit answers on the review, che
   assert.deepEqual(picker.state.done, { answers: ['Green', 'Large'] });
   assert.deepEqual(pressed, ['Down', 'Enter', 'Down', 'Down', 'Enter', 'Enter']);
   assert.equal(done.moves, 3);
+});
+
+test('two long questions behind the gutter are answered and submitted', async () => {
+  // The stand-in draws its own description under each label.
+  const own = (q) => ({ ...q, descriptions: q.options.map((o) => `${o} is one of the options`) });
+  const scope = own(SCOPE);
+  const prep = own(PREP);
+  const { io, picker } = paneOf({ gutter: 100, questions: [{ ...scope, header: 'Scope' }, { ...prep, header: 'Prep' }] });
+  await answerQuestions(io, [{ ...scope, pick: 1 }, { ...prep, pick: 0 }]);
+  assert.deepEqual(picker.state.done, { answers: ['Shed and fence', 'Note it, you sand (Recommended)'] });
 });
 
 test('a highlight left on another row is counted from, not from the first', async () => {
