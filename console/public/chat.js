@@ -41,7 +41,10 @@
     stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     mic: W.dictation?.MIC_ICON ?? '',
   };
-  const narrow = window.matchMedia('(max-width: 720px)');
+  // A tile's page (W.embeddedPane) is never a phone's, however narrow the tile.
+  const narrow = W.embeddedPane ? { matches: false } : window.matchMedia('(max-width: 720px)');
+  // A tile without the focus reads its conversation this many times less often: the person is in another one.
+  const UNFOCUSED_TILE_SLOWER = 3;
 
   function readDraft(id) {
     try {
@@ -802,9 +805,12 @@
       // again only when asked (the page coming back into view).
       if (!session || (ended() && ms === undefined)) return;
       const busy = working() || pendingOf(session.id).length > 0;
-      timer = setTimeout(() => (document.hidden ? schedule() : read()), ms ?? (busy ? FAST_MS : SLOW_MS));
+      const slower = W.tileUnfocused?.() ? UNFOCUSED_TILE_SLOWER : 1;
+      timer = setTimeout(() => (document.hidden ? schedule() : read()), ms ?? (busy ? FAST_MS : SLOW_MS) * slower);
     }
     document.addEventListener('visibilitychange', () => { if (!document.hidden && session) schedule(0); });
+    // A tile given the focus reads at once, and at the focused pace from there (session.js).
+    window.addEventListener?.('woodshed:tile-focus', () => { if (session) schedule(0); });
 
     /**
      * @param {object|null} s  the session whose Chat tab shows, or null when it is not shown: a running one, or one that

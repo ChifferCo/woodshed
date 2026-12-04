@@ -376,7 +376,9 @@
     const pageHook = K.byId[id]?.page;
     const nothing = !id || K.byId[id]?.where || (pageHook && !page[pageHook]) || (id === 'rail' && !page.toggleRail) || (id === 'notifications' && !notifications().available)
       // 3 on a session with no third tab is no key of the mode's either.
-      || (id === 'tab' && !page.showTab(K.tabOf(e), true));
+      || (id === 'tab' && !page.showTab(K.tabOf(e), true))
+      // Ctrl+Alt with an arrow on a page showing no tiles is the terminal's, as it was.
+      || ((id === 'tileMove' || id === 'tileClose') && !page.tileKey(id, e, true));
     if (nothing) {
       if (movingKey) {
         stopMoving();
@@ -408,7 +410,16 @@
     if (id === 'tab') {
       stopMoving();
       page.showTab(K.tabOf(e));
-    } else (ACTS[id] ?? go(K.byId[id].href))();
+    } else if (id === 'tileMove' || id === 'tileClose') page.tileKey(id, e);
+    // A tile's page (session.js, tiles): the palette, the sheets and the rail are the page around it.
+    else if (W.embeddedPane && TO_PAGE_AROUND.has(id)) window.parent.postMessage({ type: 'woodshed:tile', what: 'key', id }, window.location.origin);
+    else act(id);
+  }
+  // What the page around a tile does for a key pressed in it.
+  const TO_PAGE_AROUND = new Set(['keys', 'palette', 'notifications', 'rail']);
+  function act(id) {
+    if (!ACTS[id] && !K.byId[id]?.href) return;
+    (ACTS[id] ?? go(K.byId[id].href))();
   }
   document.addEventListener('keydown', (e) => onKey(e, false), true);
   document.addEventListener('keyup', onTapKeyUp, true);
@@ -424,6 +435,8 @@
       doc.addEventListener('keyup', onTapKeyUp, true);
       for (const type of ['pointerdown', 'wheel']) doc.addEventListener(type, notATap, { capture: true, passive: true });
       doc.addEventListener('pointerdown', stopMovingOnClick, true);
+      // In a tile (session.js), a click or the focus in one of its frames focuses the tile.
+      for (const type of ['pointerdown', 'focusin']) doc.addEventListener(type, () => W.tileActivity?.(), true);
     } catch {
       // Not same-origin after all: the page's own keys still work.
     }
@@ -483,7 +496,7 @@
   }
 
   W.shell = {
-    register, toast, bindFrame, openPalette, openKeys: () => openSheet(keys), closeAll,
+    register, toast, bindFrame, openPalette, openKeys: () => openSheet(keys), closeAll, act,
     keyText,
   };
 })();
