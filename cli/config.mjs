@@ -30,6 +30,8 @@ function reviewModelsBody(value) {
 }
 
 export const CONFIG_UNAVAILABLE = 'config-unavailable';
+// A number with its unit: 1 hour, 4 hours (the console's units are plurals).
+const withUnit = (value, unit) => `${value} ${Number(value) === 1 ? String(unit).replace(/s$/, '') : unit}`;
 const CLI_CONSOLE_CONFIG_PATH = '/api/cli/config/console';
 const CONSOLE_SETTINGS_PATH = '/api/console-settings';
 // What a config write sends to say it waits for the person's yes (console/configConfirm.mjs, CONFIRMS_HEADER).
@@ -238,7 +240,7 @@ export async function configCommand({ origin, rest }, ctx) {
     }));
     if (sub === 'list') {
       if (json) emit({ console: origin, scope: 'console', config: Object.fromEntries(list.map((s) => [s.key, s.value])), settings: list.map(({ id, ...s }) => s) });
-      else for (const s of list) say(`${s.key.padEnd(26)}${s.value} ${s.unit}${s.set ? '' : ' (default)'}`);
+      else for (const s of list) say(`${s.key.padEnd(26)}${withUnit(s.value, s.unit)}${s.set ? '' : ' (default)'}`);
       return EXIT.done;
     }
     const setting = list.find((s) => s.key === key);
@@ -258,7 +260,7 @@ export async function configCommand({ origin, rest }, ctx) {
     const after = (Array.isArray(made.settings) ? made.settings : []).find((s) => s.key === key);
     const now = after ? Number(after.value) : null;
     if (json) emit({ event: 'set', scope: 'console', key, value: now, unit: setting.unit, changed: confirmedChanged ?? now !== setting.value });
-    else say(`${key} is ${now ?? '(unknown)'} ${setting.unit}, for everyone on ${origin}.`);
+    else say(`${key} is ${now === null ? '(unknown)' : withUnit(now, setting.unit)}, for everyone on ${origin}.`);
     return EXIT.done;
   }
 

@@ -375,7 +375,7 @@ test('config --scope console reads and sets Console settings\' limits, for every
   const listed = await c.run(['config', 'list', '--scope', 'console']);
   assert.equal(listed.code, EXIT.done, listed.err);
   assert.match(listed.out, /^max-running {15}5 sessions \(default\)\n/m);
-  assert.match(listed.out, /^idle-hours {16}1 hours \(default\)\n/m);
+  assert.match(listed.out, /^idle-hours {16}1 hour \(default\)\n/m);
   const json = await c.run(['config', 'list', '--scope', 'console', '--json']);
   assert.equal(json.lines[0].scope, 'console');
   assert.equal(json.lines[0].config['idle-hours'], 1);
@@ -386,7 +386,7 @@ test('config --scope console reads and sets Console settings\' limits, for every
   assert.equal(set.code, EXIT.done, set.err);
   assert.equal(set.out, `idle-hours is 4 hours, for everyone on ${c.origin}.\n`);
   assert.match(set.err, /Waiting for your yes on .* to change Console settings › Pause a session waiting for input after/);
-  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Console settings › Pause a session waiting for input after', now: '1 hours', after: '4 hours' }]], 'the page\'s words, saying it is the console\'s');
+  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Console settings › Pause a session waiting for input after', now: '1 hour', after: '4 hours' }]], 'the page\'s words, saying it is the console\'s');
   assert.equal(c.consoleSettings.view().find((s) => s.key === 'idleHours').value, 4, 'made by the page\'s own save');
   assert.equal(c.store.state.settings.idleHours, 4);
   assert.deepEqual(c.asked.filter((a) => a.startsWith('POST')), ['POST /api/console-settings']);

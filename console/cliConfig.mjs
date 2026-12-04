@@ -52,6 +52,9 @@ export function isConfigWrite(pathname) {
   return MY_WRITE_RE.test(pathname) || CONSOLE_WRITE_RE.test(pathname);
 }
 
+// A number with its unit as the page says it: 1 hour, 4 hours (the units are plurals: hours, days, sessions).
+export const withUnit = (value, unit) => `${value} ${Number(value) === 1 ? String(unit).replace(/s$/, '') : unit}`;
+
 // A Console setting's name on the command line: maxRunning is max-running, idleHours idle-hours.
 const kebab = (key) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 const BY_NAME = new Map(SETTINGS.map((s) => [kebab(s.key), s]));
@@ -85,7 +88,7 @@ export function describeConsoleSettingsWrite(body, view) {
     const now = view.find((s) => s.key === id);
     if (!now) return null;
     const after = Number(raw);
-    rows.push({ key: kebab(id), what: `Console settings › ${now.label}`, now: `${now.value} ${now.unit}`, after: `${after} ${now.unit}`, same: after === now.value });
+    rows.push({ key: kebab(id), what: `Console settings › ${now.label}`, now: withUnit(now.value, now.unit), after: withUnit(after, now.unit), same: after === now.value });
   }
   return rows;
 }
