@@ -196,3 +196,12 @@ test('more check runs than the pages read fails rather than answers with part of
   const github = createGitHub({ repo: 'o/r', run });
   await assert.rejects(github.checkRuns('abc'), /more than 500 check runs/);
 });
+
+test('exactly as many check runs or reviews as the pages hold is read whole, and one more fails', async () => {
+  const runsRun = (total) => async () => ({ stdout: JSON.stringify({ total_count: total, check_runs: Array.from({ length: 100 }, (_, i) => ({ id: i })) }) });
+  assert.equal((await createGitHub({ repo: 'o/r', run: runsRun(500) }).checkRuns('abc')).length, 500);
+  await assert.rejects(createGitHub({ repo: 'o/r', run: runsRun(501) }).checkRuns('abc'), /more than 500 check runs/);
+  const reviewsRun = (extra) => async (cmd, args) => ({ stdout: JSON.stringify(/per_page=1&/.test(args[1]) ? Array.from({ length: extra }, () => ({ id: 'x' })) : Array.from({ length: 100 }, (_, i) => ({ id: i }))) });
+  assert.equal((await createGitHub({ repo: 'o/r', run: reviewsRun(0) }).reviews(7)).length, 1000);
+  await assert.rejects(createGitHub({ repo: 'o/r', run: reviewsRun(1) }).reviews(7), /more than 1000 reviews/);
+});

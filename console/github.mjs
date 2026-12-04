@@ -489,8 +489,12 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
         const batch = (await ghApi([`repos/${repo}/pulls/${number}/reviews?per_page=${PAGE_SIZE}&page=${page}`])) ?? [];
         reviews.push(...batch);
         if (batch.length < PAGE_SIZE) break;
-        // Past the last page read, a later request for changes may be missed: fail rather than answer with part of them.
-        if (page === MAX_REVIEW_PAGES) throw new Error(`more than ${MAX_REVIEW_PAGES * PAGE_SIZE} reviews`);
+        // Past the last page read, a later request for changes may be missed: fail rather than answer with part of them,
+        // when there is a page after it.
+        if (page === MAX_REVIEW_PAGES) {
+          const more = (await ghApi([`repos/${repo}/pulls/${number}/reviews?per_page=1&page=${MAX_REVIEW_PAGES * PAGE_SIZE + 1}`])) ?? [];
+          if (more.length) throw new Error(`more than ${MAX_REVIEW_PAGES * PAGE_SIZE} reviews`);
+        }
       }
       return reviews;
     },
@@ -499,12 +503,13 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       const runs = [];
       const repo = currentRepo();
       for (let page = 1; page <= MAX_CHECK_RUN_PAGES; page++) {
-        const batch = (await ghApi([`repos/${repo}/commits/${sha}/check-runs?filter=latest&per_page=${PAGE_SIZE}&page=${page}`]))?.check_runs ?? [];
+        const answer = await ghApi([`repos/${repo}/commits/${sha}/check-runs?filter=latest&per_page=${PAGE_SIZE}&page=${page}`]);
+        const batch = answer?.check_runs ?? [];
         runs.push(...batch);
         if (batch.length < PAGE_SIZE) break;
         // A failing or running check past the last page read must not read as all passed: fail rather than answer
-        // with part of them.
-        if (page === MAX_CHECK_RUN_PAGES) throw new Error(`more than ${MAX_CHECK_RUN_PAGES * PAGE_SIZE} check runs`);
+        // with part of them, when GitHub says there are more (`total_count`; without it, as more).
+        if (page === MAX_CHECK_RUN_PAGES && !(Number(answer?.total_count) <= runs.length)) throw new Error(`more than ${MAX_CHECK_RUN_PAGES * PAGE_SIZE} check runs`);
       }
       return runs;
     },
