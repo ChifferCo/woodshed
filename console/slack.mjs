@@ -19,6 +19,57 @@ const READ_METHODS = new Set(['users.info', 'users.lookupByEmail', 'users.list',
 const LIST_LIMIT = 1000;
 const LIST_PAGES = 2;
 const THREAD_PAGES = 5;
+// A question's pictures (screenshots, mostly), downloaded by the console for its session (asks.mjs).
+const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+
+/** @typedef {{id: string, name: string, type: string, size: number, url: string}} SlackFile */
+
+// The bot token goes only to Slack's file host, over https.
+function filesHost(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.hostname === 'files.slack.com';
+  } catch {
+    return false;
+  }
+}
+
+// The body, read no further than `maxBytes`: null past it. The size Slack lists is not trusted to bound the memory.
+async function readCapped(res, maxBytes) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const whole = Buffer.from(await res.arrayBuffer());
+    return whole.length > maxBytes ? null : whole;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * The pictures of a message's `files`, as `download` takes them: no deleted file, none the workspace's plan hides, none
+ * past the size the console fetches.
+ * @returns {SlackFile[]}
+ */
+export function picturesOf(files) {
+  if (!Array.isArray(files)) return [];
+  return files
+    .filter((f) => f && typeof f.id === 'string' && PICTURE_TYPES.has(String(f.mimetype ?? '').toLowerCase()) && !f.mode?.match?.(/tombstone|hidden_by_limit/)
+      && filesHost(f.url_private_download ?? f.url_private) && Number(f.size ?? 0) <= MAX_PICTURE_BYTES)
+    .map((f) => ({ id: f.id, name: String(f.name || 'picture'), type: String(f.mimetype).toLowerCase(), size: Number(f.size ?? 0), url: f.url_private_download ?? f.url_private }));
+}
 const THREAD_PAGE_SIZE = 200;
 // The channel picker asks on each keystroke (after a pause); Slack allows conversations.list about 20 times a minute,
 // so the list is kept this long and searched here, as the member search does with users.list.
@@ -329,26 +380,38 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     return true;
   }
 
-  /** Best effort: a reaction that fails changes nothing else. */
+  /**
+   * Best effort: a reaction that fails changes nothing else.
+   * @returns {Promise<{ok: boolean, error: string|null}>}  `error` is Slack's (`invalid_name` for an emoji the workspace
+   *   does not have, `already_reacted`), or why nothing was sent
+   */
   async function react({ channel: to, ts, name }) {
     try {
-      await call('reactions.add', { channel: to, timestamp: ts, name });
+      const token = await savedToken();
+      if (!token) return { ok: false, error: 'no bot token yet' };
+      const { status, answer } = await send(token, 'reactions.add', { channel: to, timestamp: ts, name });
+      if (answer?.ok) return { ok: true, error: null };
+      console.warn('slack: reaction not added', { channel: to, name, status, error: answer?.error ?? null });
+      return { ok: false, error: answer?.error ?? 'refused' };
     } catch (err) {
       console.warn('slack: reaction not added', { channel: to, name, message: String(err?.message ?? err).split('\n')[0] });
+      return { ok: false, error: 'unreachable' };
     }
   }
 
   /**
    * The messages of a thread, oldest first, as `conversations.replies` gives them (needs `channels:history`; the app has no
-   * `groups:history`, so private channels are refused). Messages by bots and other subtypes (joins, edits' notices) are left out, so the bot's own
+   * `groups:history`, so private channels are refused). Messages by bots and other subtypes (joins, edits' notices), but a
+   * person's `file_share`, are left out, so the bot's own
    * answers are not among them. At most `THREAD_PAGES` calls, from the oldest message: a longer thread gives its first pages.
-   * @param {{channel: string, threadTs: string, before?: string, after?: string}} args  `before` is a message `ts` the
-   *   read stops short of; `after` one it starts after (both exclusive)
-   * @returns {Promise<{messages: {user: string, team: string|null, text: string, ts: string}[]}|{error: string}>}
+   * @param {{channel: string, threadTs: string, before?: string, after?: string, inclusive?: boolean}} args  `before` is a
+   *   message `ts` the read stops short of; `after` one it starts after (both exclusive, unless `inclusive`)
+   * @returns {Promise<{messages: {user: string, team: string|null, text: string, ts: string, files: SlackFile[]}[], truncated: boolean}|{error: string}>}
+   *   `files`: the pictures attached to each message that the bot may download (`download`); others are left out
    *   `error` is Slack's (`missing_scope`, `thread_not_found`), or `no bot token yet`
    * @throws {Error}  when Slack could not be reached
    */
-  async function thread({ channel: to, threadTs, before = null, after = null }) {
+  async function thread({ channel: to, threadTs, before = null, after = null, inclusive = false }) {
     const token = await savedToken();
     if (!token) return { error: 'no bot token yet' };
     const all = [];
@@ -357,6 +420,7 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
       const query = { channel: to, ts: threadTs, limit: String(THREAD_PAGE_SIZE) };
       if (before) query.latest = before;
       if (after) { query.oldest = after; }
+      if (inclusive) query.inclusive = 'true';
       if (cursor) query.cursor = cursor;
       const { status, answer } = await send(token, 'conversations.replies', query);
       if (!answer?.ok) {
@@ -364,13 +428,47 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
         return { error: answer?.error ?? `status ${status}` };
       }
       for (const m of answer.messages ?? []) {
-        if (m.bot_id || m.subtype || !m.user || typeof m.text !== 'string') continue;
-        all.push({ user: m.user, team: m.team ?? m.user_team ?? null, text: m.text, ts: m.ts });
+        // A picture someone shared comes as a plain message with `files`, or as a `file_share` one: both are a person's.
+        if (m.bot_id || (m.subtype && m.subtype !== 'file_share') || !m.user || typeof m.text !== 'string') continue;
+        all.push({ user: m.user, team: m.team ?? m.user_team ?? null, text: m.text, ts: m.ts, files: picturesOf(m.files) });
       }
       cursor = answer.response_metadata?.next_cursor || null;
       if (!cursor) break;
     }
-    return { messages: all };
+    // `truncated`: Slack had more past the pages read, the newest of them, the question's own message among them.
+    return { messages: all, truncated: Boolean(cursor) };
+  }
+
+  /**
+   * A picture attached to a message, read as the bot: the console downloads it and hands it to the session, which never
+   * holds the token. Only from Slack's own file host, never following a redirect anywhere else with the token. Needs
+   * `files:read`: without it Slack answers with its sign-in page, which is refused here as not a picture.
+   * @param {SlackFile} file  one of `thread`'s
+   * @returns {Promise<{bytes: Buffer, type: string}|{error: string}>}
+   * @throws {Error}  when Slack could not be reached
+   */
+  async function download(file, { maxBytes = MAX_PICTURE_BYTES } = {}) {
+    const token = await savedToken();
+    if (!token) return { error: 'no bot token yet' };
+    if (!filesHost(file?.url)) return { error: 'not on Slack\'s file host' };
+    if (file.size > maxBytes) return { error: 'too big' };
+    let url = file.url;
+    let res;
+    for (let hops = 0; ; hops++) {
+      res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+      if (res.status < 300 || res.status >= 400) break;
+      const next = res.headers?.get?.('location') ? new URL(res.headers.get('location'), url).href : null;
+      if (hops >= 2 || !filesHost(next)) return { error: `redirected away from Slack's file host (status ${res.status})` };
+      url = next;
+    }
+    const type = String(res.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!res.ok) return { error: `status ${res.status}` };
+    if (!PICTURE_TYPES.has(type)) return { error: type === 'text/html' ? 'Slack sent a page, not the file: the app may lack files:read' : `not a picture (${type || 'no type'})` };
+    if (Number(res.headers?.get?.('content-length') ?? 0) > maxBytes) return { error: 'too big' };
+    const bytes = await readCapped(res, maxBytes);
+    if (!bytes) return { error: 'too big' };
+    if (!bytes.length) return { error: 'empty' };
+    return { bytes, type };
   }
 
   function personOf(u) {
@@ -472,6 +570,7 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     dm,
     react,
     thread,
+    download,
     person,
     personByEmail,
     personByHandle,

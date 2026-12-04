@@ -5,7 +5,7 @@ import { createDatabases, databaseName } from './databases.mjs';
 // The real ECS runner over a fake AWS CLI.
 import { createDbAdminRunner } from '../providers/aws/dbAdminRunner.mjs';
 
-const ECS = { cluster: 'woodshed-cloud', dbAdminTaskDefinition: 'woodshed-cloud-db-admin', subnets: ['subnet-1'], securityGroup: 'sg-1' };
+const ECS = { cluster: 'woodshed', dbAdminTaskDefinition: 'woodshed-db-admin', subnets: ['subnet-1'], securityGroup: 'sg-1' };
 
 function fakes() {
   const store = { state: {}, saves: 0, save() { this.saves++; } };

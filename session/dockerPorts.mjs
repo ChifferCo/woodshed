@@ -23,9 +23,8 @@ export const POLL_MS = 5_000;
 // publishing one of these is not forwarded, even before the session listens on it.
 export const SESSION_PORTS = Object.freeze([6379, 7681, 7682, 7683, 7684, 7685, 7686, 7687, 7688]);
 const SESSION_LABEL = 'woodshed.session';
-const OLD_SESSION_LABEL = 'woodshed-cloud.session';
-// One line a container: its id, either session label, then its ports as `docker ps` writes them.
-export const PS_FORMAT = `{{.ID}}\t{{.Label "${SESSION_LABEL}"}}{{.Label "${OLD_SESSION_LABEL}"}}\t{{.Ports}}`;
+// One line a container: its id, its session label, then its ports as `docker ps` writes them.
+export const PS_FORMAT = `{{.ID}}\t{{.Label "${SESSION_LABEL}"}}\t{{.Ports}}`;
 
 /**
  * @param {string} ports  `docker ps`'s Ports column, as `0.0.0.0:54322->5432/tcp, [::]:54322->5432/tcp, 9000/tcp`

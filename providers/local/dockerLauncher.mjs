@@ -9,7 +9,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { bothNames } from '../../shared/envNames.mjs';
+import { currentName } from '../../shared/envNames.mjs';
 import { INBOUND_PORTS, hostsPointedAt, lockedTargets } from './lockdown.mjs';
 import { PROJECT_FILES_MOUNT, projectFileMounts } from './projectFileMounts.mjs';
 
@@ -25,10 +25,8 @@ export function parseDockerPort(output) {
 }
 
 // The docker CLI's own settings: a session's environment never chooses which daemon the console's calls go to.
-// What finds a session's containers (providers/local/README.md, "Removing it"). Containers started before this one was
-// named carry OLD_SESSION_LABEL instead, so what lists them reads both for one release; the old one goes after it.
+// What finds a session's containers (providers/local/README.md, "Removing it").
 export const SESSION_LABEL = 'woodshed.session';
-export const OLD_SESSION_LABEL = 'woodshed-cloud.session';
 const DOCKER_SETTINGS = new Set(['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH']);
 
 // The daemon's socket, where `docker run -v` finds it on the machine (Docker Desktop and OrbStack give this path to every
@@ -63,13 +61,16 @@ const idOfRef = (ref) => /^woodshed-([0-9a-f]{8})$/.exec(String(ref ?? ''))?.[1]
  *   on it alone, and on 127.0.0.1 without it. `ownDocker` (`auto`, or `required` for ownDockerInImage.mjs's proof)
  *   gives every session but a question from Slack a Docker daemon of its own, inside its container, where the machine
  *   has Sysbox; `hostDocker` gives them the machine's daemon's socket instead where they get no own one, which is root on that machine (config.mjs,
- *   sessionDocker). `addHosts` are `name:address` entries every session and gateway gets (`--add-host`), for a console
+ *   sessionDocker). `lockdownOutsideMachine` says root on that machine cannot undo a session's lockdown, since a firewall
+ *   outside it enforces it (a VM of the session's own behind its host's firewall): then a session that may use production,
+ *   and is not tainted, gets the machine's socket too, and the endpoint says `lockdownOutside` so the console lets it be
+ *   locked down. A tainted one (a resume) never does. `addHosts` are `name:address` entries every session and gateway gets (`--add-host`), for a console
  *   that sessions reach by a name of its own, as in a container (bin/taintInImage.mjs). `run(args, env, {dockerHost})`
  *   stands in for the docker CLI in tests
  */
 export function createDockerLauncher({
   image, memory, cpus, network = null, projectFilesDir = null, projectFilesHostDir = null, repo = null, dockerHost = null, reachHost = null,
-  ownDocker = false, hostDocker = false, addHosts = [], run = null,
+  ownDocker = false, hostDocker = false, lockdownOutsideMachine = false, addHosts = [], run = null,
 }) {
   const bind = reachHost || '127.0.0.1';
   const cliEnv = (env) => ({ ...process.env, ...env, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) });
@@ -167,13 +168,16 @@ export function createDockerLauncher({
       if (ownDocker === 'required') throw new Error(`this session was to have its own Docker, and cannot: ${why}`);
     }
     if (!hostDocker) return none;
-    if (production) {
+    // Where the lockdown is enforced outside the machine, only a session already tainted (a resume) goes without: what
+    // it holds must not sit in containers on a machine's Docker.
+    const mayHave = lockdownOutsideMachine ? env.WOODSHED_TAINTED !== '1' : !production;
+    if (!mayHave) {
       console.log('launcher: no machine\'s Docker for a session with production access', { sessionId });
       return none;
     }
     const group = await hostSocketGroup();
     console.log('launcher: session given this machine\'s Docker', { sessionId });
-    return { before: ['-v', `${DOCKER_SOCKET}:${DOCKER_SOCKET}`, '--group-add', group, '-e', `DOCKER_HOST=unix://${DOCKER_SOCKET}`, '-e', `${SESSION_DOCKER}=1`], after: [], kind: 'host' };
+    return { before: ['-v', `${DOCKER_SOCKET}:${DOCKER_SOCKET}`, '--group-add', group, '-e', `DOCKER_HOST=unix://${DOCKER_SOCKET}`, '-e', `${SESSION_DOCKER}=1`], after: [], kind: 'host', ...(lockdownOutsideMachine ? { lockdownOutside: true } : {}) };
   }
 
   // The session's isolated network: internal (no route out) and with no address of the machine's on it
@@ -269,9 +273,7 @@ export function createDockerLauncher({
       const named = Object.fromEntries(Object.entries(given).filter(([key]) => !DOCKER_SETTINGS.has(key) && key !== SESSION_DOCKER));
       if (Object.keys(named).length !== Object.keys(given).length) console.warn('launcher: docker\'s own settings left out of the session\'s environment', { sessionId });
       const withDocker = await dockerArgs(sessionId, given);
-      // Both names while a session image older than shared/envNames.mjs, which reads only the old one, may be running;
-      // the old name goes in a later release.
-      const env = mounts.repos.length ? { ...named, ...bothNames('PROJECT_FILES_DIR', PROJECT_FILES_MOUNT) } : named;
+      const env = mounts.repos.length ? { ...named, [currentName('PROJECT_FILES_DIR')]: PROJECT_FILES_MOUNT } : named;
       // A tainted session starts locked down: on its isolated network alone, its destinations its gateway's, and its
       // ports published by the gateway (lockDown says how a running one gets there).
       const locked = given.WOODSHED_TAINTED === '1';
@@ -296,13 +298,13 @@ export function createDockerLauncher({
         for (const key of Object.keys(env)) args.push('-e', key);
         args.push(image, ...withDocker.after);
         await docker(args, env);
-        if (lockedStart) return { ref, ...lockedStart.gateway.endpoint, docker: withDocker.kind, locked: true };
+        if (lockedStart) return { ref, ...lockedStart.gateway.endpoint, docker: withDocker.kind, ...(withDocker.lockdownOutside ? { lockdownOutside: true } : {}), locked: true };
         const termPort = parseDockerPort(await docker(['port', ref, '7681']));
         const statusPort = parseDockerPort(await docker(['port', ref, '7682']));
         const shellPort = parseDockerPort(await docker(['port', ref, '7684']));
         if (!termPort || !statusPort || !shellPort) throw new Error(`no published ports for ${ref}`);
         if (dockerHost) console.log('launcher: session on another docker host', { sessionId, reachHost: bind });
-        return { ref, host: bind, termPort, statusPort, shellPort, docker: withDocker.kind };
+        return { ref, host: bind, termPort, statusPort, shellPort, docker: withDocker.kind, ...(withDocker.lockdownOutside ? { lockdownOutside: true } : {}) };
       } catch (err) {
         // `docker run` can create the container and still fail; nothing else would remove it.
         await this.stop(ref);

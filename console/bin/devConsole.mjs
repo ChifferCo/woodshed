@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { currentName, envValue, isSettingName } from '../../shared/envNames.mjs';
+import { currentName, envValue, isSettingName, retiredNames } from '../../shared/envNames.mjs';
 import { startDevAppsSession } from './devAppsSession.mjs';
 import { startDevChatSession } from './devChatSession.mjs';
 import { devAnalytics } from './devAnalytics.mjs';
@@ -108,7 +108,11 @@ const liveTerminal = await startDevTerminal({ id: TERMINAL_ID, terminalToken: `x
 const CODEX_CHAT_ID = 'c0de5e55';
 const CLAUDE_CHAT_ID = 'c1a0de00';
 const codexChat = await startDevChatSession({ id: CODEX_CHAT_ID, ...tokensOf(CODEX_CHAT_ID), agent: 'codex', nextPath: [twoApps.binDir, basePath].join(path.delimiter) });
-const claudeChat = await startDevChatSession({ id: CLAUDE_CHAT_ID, ...tokensOf(CLAUDE_CHAT_ID), agent: 'claude', nextPath: [codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+// With DEV_CONSOLE_SESSION_API_PORT, the stand-in claude's statusd reaches the console's session API there, as a
+// session's does: it tells the console of each state change (session/stateAnnounce.mjs), and saves its home and
+// conversation there too. Without it, it reaches no console, and is read at the console's own looks alone.
+const chatConsoleUrl = process.env.DEV_CONSOLE_SESSION_API_PORT ? `http://127.0.0.1:${process.env.DEV_CONSOLE_SESSION_API_PORT}` : '';
+const claudeChat = await startDevChatSession({ id: CLAUDE_CHAT_ID, ...tokensOf(CLAUDE_CHAT_ID), agent: 'claude', consoleUrl: chatConsoleUrl, nextPath: [codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 // Grok Build and OpenCode, private sessions of @local's: their records in their own shapes (devChatAgent.mjs).
 const GROK_CHAT_ID = '62000c0d';
 const OPENCODE_CHAT_ID = '0c0de0c0';
@@ -270,7 +274,7 @@ Verdict: APPROVE
   // one. Mine needs a signed-in octocat, which a stub of the page's data call gives.
   session('abcd7777', 26627, 'Merge Shared and My Woodshed tabs', { status: 'running', state: 'done', stoppedAt: null, stopReason: null, assignee: 'octocat' }),
   session('bcde8888', 26590, 'Fix CSV upload for large files', { kind: 'issue', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, startedBy: 'ana-dev', assignee: 'octocat' }),
-  // On a second and a third project: the rail marks each in its colour, with a filter chip per project, when the
+  // On a second and a third project: the rail marks each in its colour, with a project dropdown to filter by, when the
   // console has more than one, as with WOODSHED_PROJECTS='[{"name":"example-repo","repo":"example-org/example-repo","default":true},
   // {"name":"example-api","repo":"example-org/example-api"},{"name":"example-web","repo":"example-org/example-web"}]'.
   session('beef4242', 26631, 'Rate limit the public API', { project: 'example-api', repo: 'example-org/example-api', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat' }),
@@ -368,24 +372,27 @@ Verdict: APPROVE
     taintedAt: new Date(Date.now() - 12 * 60_000).toISOString(), taintNoticedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
     app: 'running', appServers: { frontend: true, backend: true, frontendPort: 5173, backendPort: 8080 },
   }),
-  // Paused when idle, so it waits in Mine's Needs you, with Move to Stopped in its ⋯ menu.
-  // Both kept their conversation at their last save (devSavedConversations.mjs), which their Chat shows while stopped.
+  // Paused when idle after its turn, so it waits in Mine's Idle, with Move to Stopped in its ⋯ menu.
+  // It and the Codex one below kept their conversation at their last save (devSavedConversations.mjs), which their Chat shows while stopped.
   session('ba5ed001', null, 'A private session paused when idle', { kind: 'task', trigger: 'my-woodshed', owner: 'local', stopReason: 'idle for 1 h', prUrl: null, conversationSavedAt: savedConversations.ba5ed001 }),
+  // Paused at the idle limit while it asked a question: Needs you on the rail, where the one above is Idle.
+  session('ba5ed002', null, 'A private session paused on a question', { kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'needs-you', stopReason: 'idle for 1 h', prUrl: null }),
   session('c0dec0d1', null, 'Stopped Codex session', { kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'codex' }, prUrl: null, conversationSavedAt: savedConversations.c0dec0d1 }),
   // Deleted, so listed under Ended with Remove in its ⋯ menu. The older one has been deleted for longer than the
   // Console setting's days, so the first tick takes it off the list.
   session('de1e7e01', 26689, 'manage_datasets convert_file keeps headers', { cleanedAt: now, stopReason: 'its pull request merged 3 days ago', prClosedAt: now, prMerged: true }),
   session('de1e7e02', 26601, 'A session deleted a month ago', { cleanedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(), prClosedAt: now, prMerged: true }),
-  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended.
+  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended. Both questions are
+  // @local's (`openTo`, which People's Slack link gives): a console with sign-in shows them to their asker alone.
   session('ffff6666', null, 'What happens when someone adds the woodshed label?', {
     kind: 'ask', stopReason: 'idle for 5 min', kept: true, branch: null, prUrl: null, startedBy: 'slack:U0DEV', trigger: 'slack',
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // A question from Slack that has answered, for its own idle countdown.
   session('eeee5555', null, 'How does the console pick a session to start?', {
     kind: 'ask', status: 'running', state: 'idle', stoppedAt: null, stopReason: null, branch: null, prUrl: null,
     startedBy: 'slack:U0DEV', trigger: 'slack', lastActiveAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // Running, with its Review tab answered by the stand-in statusd above. Its terminal, Diff and app go nowhere.
   session(REVIEW_ID, 26701, 'Retry webhook deliveries with backoff', {
@@ -458,6 +465,12 @@ Verdict: APPROVE
     startSteps: Object.fromEntries([['container', 122], ['settings', 121], ['home', 121], ['branch', 121], ['databases', 121], ['env', 120], ['claude', 120]]
       .map(([step, secondsAgo]) => [step, new Date(Date.now() - secondsAgo * 1000).toISOString()])),
   }),
+  // @local's own session the provider had no room for, with a non-AWS reason, whose retry came due a moment ago and
+  // has not been tried again: it waits for the provider, not for one of @local's slots, so no line and no `N of M`.
+  session('7e7e7e70', 26702, 'A private session waiting for the provider', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'queued', startedAt: null, stoppedAt: null, stopReason: null, prUrl: null,
+    retryAt: new Date(Date.now() - 1_000).toISOString(), error: 'getting the session image and its databases onto a host',
+  }),
   // Waiting for room, with the steps its launcher says the wait is at (a launcher's `progress`, providers/README.md).
   // Its next try is an hour away, so the docker launcher never takes it, and nothing here changes the steps.
   session('6b6b6b6b', 26701, 'A session waiting for its machine', {
@@ -518,7 +531,9 @@ fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, g
 const HOSTED = ['GITHUB_BROKER_URL', 'GITHUB_BROKER_TOKEN_FILE', 'TRUSTED_IDENTITY_SECRET', 'CONSOLE_NAME'];
 const hosted = Object.fromEntries(HOSTED.map((name) => [currentName(name), envValue(process.env, name)]).filter(([, value]) => value !== undefined));
 const projects = envValue(process.env, 'PROJECTS');
-const inherited = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !isSettingName(key))), ...hosted };
+// A setting under its retired name too, which a real console refuses to start with.
+const retired = new Set(retiredNames(process.env));
+const inherited = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !isSettingName(key) && !retired.has(key))), ...hosted };
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -572,6 +587,9 @@ function serveSessionApp(consolePort) {
       res.end('the dev console is not up yet\n');
     });
     req.pipe(upstream);
+    // A browser that went away ends its request to the console too: a live stream left open behind it would be counted
+    // as an open page (console/pageLayout.mjs), and held until its five minutes are up.
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
   });
   front.on('upgrade', (req, socket, head) => {
     if (!isSessionAppHost(req.headers.host)) return socket.end('HTTP/1.1 421 Misdirected Request\r\n\r\n');

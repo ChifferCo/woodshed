@@ -34,6 +34,9 @@
 //   POST /api/sessions/<id>/agents          woodshed session agent: another started in it, as the page's + Another agent
 //   POST /api/sessions/<id>/agents/<agent-N>/stop   woodshed session agent <id> stop: one of them ended. The owner's
 //                                           alone, as on the page (server.mjs, agentAction)
+//   POST /api/cli/show                      woodshed session show: a session they can open, as a tile on their open page,
+//                                           beside its focused tile (pageLayout.mjs). The person's token alone: a page's
+//                                           cookie never reaches it, since /api/cli/ is the command line's
 //   GET  /api/review-readiness?repo=        woodshed review enable and status: whether a repo of theirs can be
 //                                           reviewed in a session, and what is missing (reviewReadiness.mjs)
 //   GET  /api/cli/config, and a few My settings writes   woodshed config: their choices, never a secret (cliConfig.mjs)
@@ -62,7 +65,11 @@ import { CONFIG_ROUTES } from './cliConfig.mjs';
 /** The save of an own sign-in a laptop keeps in a file (shared/agents.cjs, OWN_ONLY_AGENTS: Antigravity's is in the OS keyring), never its removal. */
 export const CLI_AGENT_AUTH_RE = new RegExp(`^/api/my/agent-auth/(${agents.OWN_ONLY_AGENTS.join('|')})$`);
 
+/** woodshed session show (pageLayout.mjs): the command line's token alone. */
+export const CLI_SHOW_PATH = '/api/cli/show';
+
 const ROUTES = [
+  ['POST', /^\/api\/cli\/show$/],
   ['GET', /^\/api\/sessions$/],
   ['GET', /^\/api\/my\/projects$/],
   ['GET', /^\/api\/my\/pulls$/],
@@ -117,5 +124,6 @@ export async function handleCliCall({ req, res, url, cli, reply, read, write }) 
   if (req.method === 'GET') return read(req, res, url, login);
   // Writes only: the start's wait reads the list every few seconds.
   console.log('cliSessions: call', { login, token: id, path: pathname });
-  return write(req, res, pathname, login);
+  // The sign-in itself too: a settings change waits on its person's yes, which names the sign-in that asked.
+  return write(req, res, pathname, login, signedIn);
 }

@@ -265,12 +265,13 @@ const PULL_REQUESTS = {
   suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: null }],
   qa: { check: 'QA', label: 'qa', heading: '## QA', author: 'ci[bot]', runner: 'actions', autoLabel: false, recordings: 'signed-in' },
   mergeRisk: { check: 'Merge risk' },
+  autoMerge: { enabled: true, tiers: ['Low'], paths: ['docs/'] },
 };
 
 test('pullRequests names the repo\'s own review, suites, QA and Merge risk checks', () => {
   assert.deepEqual(parseProject({ ...EMPTY_PROJECT, pullRequests: PULL_REQUESTS }).pullRequests, PULL_REQUESTS);
   assert.equal(parseProject({ ...EMPTY_PROJECT, pullRequests: null }).pullRequests, null, 'null: no gates of the repo\'s');
-  const none = { review: null, suites: [], qa: null, mergeRisk: null };
+  const none = { review: null, suites: [], qa: null, mergeRisk: null, autoMerge: null };
   assert.deepEqual(parseProject({ ...EMPTY_PROJECT, pullRequests: none }).pullRequests, none);
 });
 
@@ -294,6 +295,25 @@ test('review.runner: defaults to actions and needs a workflow, woodshed may leav
   const wood = full({ ...PULL_REQUESTS, review: { ...noWorkflow, runner: 'woodshed' } }).pullRequests.review;
   assert.deepEqual([wood.runner, wood.workflow], ['woodshed', null], 'a review session needs no workflow');
   assert.throws(() => full({ ...PULL_REQUESTS, review: { ...REVIEW, runner: 'jenkins' } }), /pullRequests\.review\.runner must be one of actions, woodshed/);
+});
+
+test('autoMerge: tiers and paths default, enabled is required, and it needs review and mergeRisk', () => {
+  const full = (pullRequests) => parseProject({ ...EMPTY_PROJECT, pullRequests });
+  const { autoMerge, ...noAuto } = PULL_REQUESTS;
+  assert.equal(full(noAuto).pullRequests.autoMerge, null, 'left out is none');
+  assert.deepEqual(full({ ...PULL_REQUESTS, autoMerge: { enabled: false } }).pullRequests.autoMerge, { enabled: false, tiers: ['Low'], paths: [] }, 'tiers and paths default');
+  assert.throws(() => full({ ...PULL_REQUESTS, autoMerge: { tiers: ['Low'] } }), /pullRequests\.autoMerge is missing enabled/);
+  assert.throws(() => full({ ...PULL_REQUESTS, autoMerge: { enabled: true, tiers: ['Lowish'] } }), /tiers\[0\] must be one of Low, Medium, High/);
+  assert.throws(() => full({ ...PULL_REQUESTS, review: null, mergeRisk: null, autoMerge: { enabled: true } }), /pullRequests\.autoMerge needs pullRequests\.review/);
+  assert.throws(() => full({ ...PULL_REQUESTS, mergeRisk: null, autoMerge: { enabled: true } }), /pullRequests\.autoMerge needs pullRequests\.mergeRisk/);
+});
+
+test('review.rerunAliases: other tags that start the review, left out when empty, and only beside a rerun', () => {
+  const review = (r) => parseProject({ ...EMPTY_PROJECT, pullRequests: { ...PULL_REQUESTS, review: r } }).pullRequests.review;
+  assert.deepEqual(review({ ...REVIEW, rerunAliases: ['[ai]'] }).rerunAliases, ['[ai]']);
+  assert.equal(Object.hasOwn(review({ ...REVIEW, rerunAliases: [] }), 'rerunAliases'), false);
+  assert.throws(() => review({ ...REVIEW, rerunAliases: '[ai]' }), /pullRequests\.review\.rerunAliases must be a list/);
+  assert.throws(() => review({ ...REVIEW, rerun: null, rerunAliases: ['[ai]'] }), /rerunAliases needs rerun/);
 });
 
 test('a wrong pullRequests section names the field', () => {
@@ -338,6 +358,15 @@ test('editor is true or false, and off when left out, so a branch from before it
   assert.equal(EMPTY_PROJECT.editor, false, 'a repo with no project file');
   assert.throws(() => parseProject({ ...EMPTY_PROJECT, editor: 'yes' }), /editor must be true or false/);
   assert.throws(() => parseProject({ ...EMPTY_PROJECT, editr: true }), /has editr, which is not a field/);
+});
+
+test('githubWorkflows is none or write, and none when left out', () => {
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'write' }).githubWorkflows, 'write');
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'none' }).githubWorkflows, 'none');
+  const { githubWorkflows, ...without } = EMPTY_PROJECT;
+  assert.equal(parseProject(without).githubWorkflows, 'none');
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'read' }), /githubWorkflows must be one of none, write \(it is "read"\)/);
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubWorkflows: true }), /githubWorkflows must be one of none, write/);
 });
 
 test('githubAccess is full or repo, and full when left out', () => {
@@ -600,11 +629,6 @@ test('the CLI reads the installation\'s file from WOODSHED_PROJECT_FILES_DIR, an
   assert.equal(cli(['installs'], { WOODSHED_PROJECT_FILES_DIR: dir }), 'install\tapi\tdeps.lock\tvendor ~/.cache/tool\tmake deps\n');
   assert.equal(cli(['get', 'from']), 'none\n');
   assert.equal(cli(['get', 'from'], { WOODSHED_PROJECT_FILES_DIR: '' }), 'none\n');
-  // A session the console gives both names, while older images read only the old one, and an older console's.
-  const both = { WOODSHED_PROJECT_FILES_DIR: dir, WOODSHED_CLOUD_PROJECT_FILES_DIR: dir };
-  assert.equal(cli(['get', 'from'], both), 'installation\n', 'both names, as the docker launcher passes them');
-  assert.equal(cli(['get', 'from'], { WOODSHED_CLOUD_PROJECT_FILES_DIR: dir }), 'installation\n', 'the old name alone');
-  assert.equal(cli(['get', 'from'], { WOODSHED_PROJECT_FILES_DIR: '', WOODSHED_CLOUD_PROJECT_FILES_DIR: dir }), 'none\n', 'the new name wins, empty too');
 });
 
 // The image runs as uid 1000, which need not own the installation's files.

@@ -12,10 +12,10 @@ function ghMissing() {
 
 test('a pull request row carries its branch, age, draft and checks, counted as the chips count them', () => {
   const contexts = [{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }, { state: 'SUCCESS' }];
-  const node = { number: 26308, title: 'fix', headRefName: 'woodshed-cloud/fix', updatedAt: '2026-10-28T22:20:00Z', isDraft: false,
+  const node = { number: 26308, title: 'fix', headRefName: 'woodshed/fix', updatedAt: '2026-10-28T22:20:00Z', isDraft: false,
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: contexts } } } }] } };
   assert.deepEqual(pullRow(node, 'yours'), {
-    number: 26308, title: 'fix', branch: 'woodshed-cloud/fix', why: 'yours', updatedAt: '2026-10-28T22:20:00Z', draft: false,
+    number: 26308, title: 'fix', branch: 'woodshed/fix', why: 'yours', updatedAt: '2026-10-28T22:20:00Z', draft: false,
     checks: { pass: 2, fail: 0, pending: 1, total: 3 },
   });
   assert.equal(pullRow({ number: 1, title: 't', headRefName: 'b', isDraft: true }, 'review').checks, null, 'no checks yet');

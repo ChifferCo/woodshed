@@ -18,7 +18,7 @@ back at its scroll position. `common.js` `peekView` says what goes in it.
   their color (`bad` failing, `slate` running, `green` passing) and its review, in words, then `Woodshed review running` (or `QA`, or `review and QA`) in `slate` while the console's own run is at work on it. One the console has not read
   yet is its number alone.
 - Then rows over a `line-soft` rule, `meta` terms and `ink` values: Project, Works on (an issue, or a pull request it did
-  not open), Branch (mono), Agent (with its model and effort when picked), Last activity (`Working now`, or how long
+  not open), Branch (mono), Agent (with its model and effort when picked), Runs on (`@ana's own Claude plan`, on a shared session that runs on its starter's plan, the card's `◆ own plan`), Last activity (`Working now`, or how long
   since), Started (by whom on a shared session, and when), Assigned to (`Nobody` on an unassigned shared one; none on a
   private session or a review or QA run), Production data.
 - Never on a phone, which has no hover. The chips, the star, ⋯ and the buttons on a card keep their own tooltips: the

@@ -71,7 +71,7 @@ test('each choice runs what it says: none, Claude Code, Codex or both', async ()
 
 test('what is offered follows the tokens: the team keys, or the person\'s own sign-ins', async () => {
   const none = setup({ team: { claude: false, codex: false } });
-  const nothing = { claude: false, codex: false, grok: false, opencode: false };
+  const nothing = { claude: false, codex: false, grok: false, opencode: false, antigravity: false };
   assert.deepEqual(await none.options('bo'), { available: nothing, own: nothing, ownWhy: { grok: null, opencode: null }, best: 'none', expanded: true });
   const own = setup({ team: { claude: false, codex: false }, claudeOwn: ['ana'], codexOwn: ['ana'] });
   assert.deepEqual(await own.options('ana'), { available: { ...nothing, claude: true, codex: true }, own: { ...nothing, claude: true, codex: true }, ownWhy: { grok: null, opencode: null }, best: 'both', expanded: true });
@@ -79,7 +79,7 @@ test('what is offered follows the tokens: the team keys, or the person\'s own si
   const claudeTeam = setup({ team: { claude: true, codex: false } });
   assert.equal((await claudeTeam.options('bo')).best, 'claude');
   const expired = setup({ team: { claude: false, codex: false }, codexOwn: ['old'] });
-  assert.deepEqual((await expired.options('old')).available, { claude: false, codex: false, grok: false, opencode: false }, 'an expired login runs nothing');
+  assert.deepEqual((await expired.options('old')).available, { claude: false, codex: false, grok: false, opencode: false, antigravity: false }, 'an expired login runs nothing');
 });
 
 test('with nothing to run a review on, the default is no review', async () => {
@@ -254,4 +254,37 @@ test('an expired Grok login is refreshed before Grok Build is left out of a revi
   const held = await make({ saved: AGENT_SIGN_INS.grok.old, state: 'expired', why: 'the author\'s saved Grok Build login has expired, and a Grok session of the author\'s is running: it refreshes the login when it stops' }).forReview({ login: 'old' });
   assert.deepEqual(held.agents, ['claude']);
   assert.match(held.why, /Grok Build left out: the author's saved Grok Build login has expired, and a Grok session of the author's is running/);
+});
+
+test('Antigravity CLI reviews on the team Gemini key alone, and joins the default only while the console has one', async () => {
+  const without = setup({ team: { claude: true, codex: true } });
+  assert.equal((await without.options('bo')).available.antigravity, false);
+  assert.deepEqual((await without.forReview({ login: 'bo' })).agents, ['claude', 'codex']);
+  const withKey = setup({ team: { claude: true, codex: true, antigravity: true } });
+  assert.equal((await withKey.options('bo')).available.antigravity, true);
+  assert.equal((await withKey.options('bo')).own.antigravity, false, 'no own login unless the author turned it on');
+  const run = await withKey.forReview({ login: 'bo' });
+  assert.deepEqual(run.agents, ['claude', 'codex', 'antigravity']);
+  assert.equal(run.ownSignIns, undefined, 'no sign-in of the author\'s is used');
+  // A choice that names it with no key left falls back, and says so.
+  const chosen = setup({ team: { claude: true, codex: false }, choices: { a: 'claude+antigravity' } });
+  const left = await chosen.forReview({ login: 'a' });
+  assert.deepEqual(left.agents, ['claude']);
+  assert.deepEqual(left.leftOut, [{ agent: 'antigravity' }]);
+});
+
+test('Antigravity CLI reviews on the author\'s own Google login only when they turned it on, and then without a team key too', async () => {
+  const on = setup({ team: { claude: true, codex: true }, agentOwn: { antigravity: ['bo'] } });
+  assert.equal((await on.options('bo')).own.antigravity, true);
+  assert.equal((await on.options('bo')).available.antigravity, true, 'their login is enough, with no team Gemini key');
+  const run = await on.forReview({ login: 'bo' });
+  assert.deepEqual(run.agents, ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(run.ownSignIns, { antigravity: { login: 'bo' } }, 'only whose login: the session is handed it by the console');
+  // Someone else's pull request, or a choice that leaves it out, does not use it.
+  assert.equal((await on.forReview({ login: 'cy' })).ownSignIns, undefined);
+  const left = setup({ team: { claude: true, codex: true }, agentOwn: { antigravity: ['bo'] }, choices: { bo: 'claude' } });
+  assert.equal((await left.forReview({ login: 'bo' })).ownSignIns, undefined);
+  // On the team key as well, their own login still wins.
+  const both = setup({ team: { claude: true, codex: true, antigravity: true }, agentOwn: { antigravity: ['bo'] } });
+  assert.deepEqual((await both.forReview({ login: 'bo' })).ownSignIns, { antigravity: { login: 'bo' } });
 });

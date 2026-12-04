@@ -6,7 +6,7 @@
 //       [--agent Codex]
 //       writes <dir>/review-prompt.md, pointing at <dir>/context.md, <dir>/base-rules/, <dir>/instructions.md and
 //       <dir>/risk-areas.md, which session/review.sh fills from the base branch
-//   node codeReview.mjs verdict <dir> [codex|grok|opencode]
+//   node codeReview.mjs verdict <dir> [codex|grok|opencode|antigravity]
 //       prints {conclusion, summary, comment, mergeRisk: {tier, reason, summary}, inlineComments, resolved, agents} as
 //       JSON, or exits 3 when the session wrote no verdict
 //   node codeReview.mjs merge <dir> <codexDir>
@@ -207,6 +207,8 @@ function main([command, dir, other, ...more]) {
     // reason <agent-dir> <log> [exit]: writes <agent-dir>/why-no-verdict.txt when the reviewer wrote no verdict.
     const [log, exit] = [other, more[0]];
     if (verdictIn(dir).conclusion) return;
+    // A reason the run already wrote (a reviewer that was skipped, not one that failed) is kept.
+    if (fs.existsSync(path.join(dir, 'why-no-verdict.txt'))) return;
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* no log: said so in the reason */ }
     const why = failureReason({ log: text, exit: exit === undefined || exit === '' ? null : Number(exit) });

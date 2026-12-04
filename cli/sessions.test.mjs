@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createAppShares } from '../console/appShares.mjs';
 import { createCliSignIn } from '../console/cliSignIn.mjs';
 import { createHandler } from '../console/server.mjs';
+import { createViewPrefs } from '../console/viewPrefs.mjs';
 import { createCredentials } from './credentials.mjs';
 import { viaCommand } from './hc.mjs';
 import { appText, appUrlOf, parseSessionArgs, pauseText, startCommand, stateOf, summary } from './sessions.mjs';
@@ -131,7 +132,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // A console's real handler and command line sign-in over a made-up fleet: mia-dev's sessions, octocat's, and shared
 // ones. A session the fleet starts or resumes takes the next of `script`'s steps each time the list is read, as a start
 // moves while the command line waits. The command line is signed in as mia-dev before each test.
-async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {} } = {}) {
+async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {}, viewPrefs = null } = {}) {
   const locking = new Set();
   const lockingListeners = [];
   let clock = T0;
@@ -272,7 +273,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const members = githubSessions ? { hasGithubSessions: (login) => githubSessions.has(login), isMember: () => true, isAssignable: () => false, assignables: () => [], view: () => ({ members: [{ login: 'mia-dev' }, { login: 'octocat' }] }) } : undefined;
   // Real app shares, as the page's Share the app keeps them, on a console that serves session apps.
   const appShares = appDomain ? createAppShares({ store, now }) : null;
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, ...(members ? { members } : {}), ...(appShares && { appShares }) });
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, ...(members ? { members } : {}), ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }) });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -1146,7 +1147,8 @@ const PULL_RUNS = [
   { id: '7e7e0010', owner: null, kind: 'pr', number: 145, trigger: 'review', startedBy: 'mia-dev', title: 'Review: Fix the login bug', status: 'running', state: 'working', review: { base: 'main', sha: 'f00d145' } },
   { id: '7f7f0011', owner: null, kind: 'pr', number: 144, trigger: 'review', startedBy: 'octocat', title: 'Review: Pin a session', status: 'stopped', stopReason: 'Review finished: APPROVE', review: { base: 'main', sha: 'f00d144', conclusion: 'APPROVE', reported: true } },
   { id: '9a9a0012', owner: null, kind: 'pr', number: 146, trigger: 'qa', startedBy: 'octocat', title: 'QA: Make the App optional', status: 'running', state: 'working', qa: { base: 'main', sha: 'beef146' } },
-  { id: 'a5a50013', owner: null, kind: 'ask', number: null, trigger: 'slack', startedBy: 'octocat', title: 'How do labels work?', status: 'running', state: 'done' },
+  // A question from Slack asked by mia-dev, whose own it is to see (openTo).
+  { id: 'a5a50013', owner: null, kind: 'ask', number: null, trigger: 'slack', startedBy: 'octocat', openTo: 'mia-dev', title: 'How do labels work?', status: 'running', state: 'done' },
 ];
 
 test('session list, get and --json name review and QA runs, and the pull request each is for', async (t) => {
@@ -1155,7 +1157,7 @@ test('session list, get and --json name review and QA runs, and the pull request
   assert.equal(text.code, EXIT.done, text.err);
   assert.match(text.out, /7e7e0010 +working +review #145 +you +in 42m, idle +app +Review: Fix the login bug/, 'a review of your pull request is yours');
   assert.match(text.out, /9a9a0012 +working +qa #146 +@octocat +in 42m, idle +app +QA: Make the App optional/);
-  assert.match(text.out, /a5a50013 +done +ask +shared /, 'a question from Slack is not a plain shared session');
+  assert.match(text.out, /a5a50013 +done +ask +you /, 'a question you asked in Slack is yours, not a plain shared session');
   assert.doesNotMatch(text.out, /7f7f0011/, 'a finished review is not kept, so it has ended: --all lists it');
   assert.match((await c.run(['session', 'list', '--all'])).out, /7f7f0011 +stopped +review #144 +@octocat /);
 
@@ -2042,4 +2044,29 @@ test('session rename names one of your sessions as the page\'s title does, and a
 test('session rename needs a name', () => {
   const fail = (message) => Object.assign(new Error(message), { usage: true });
   assert.throws(() => parseSessionArgs('rename', ['0a1b2c3d'], fail), /needs the name/);
+});
+
+test('session show asks the console to open one of your sessions on your open page, and says when none did or it is off', async (t) => {
+  const viewPrefs = createViewPrefs({ state: {}, save() {} });
+  const c = await consoleFor(t, { viewPrefs, extra: [{ id: 'c0c0aa05', owner: 'mia-dev', title: 'Review it', status: 'running', state: 'done' }] });
+  const none = await c.run(['session', 'show', 'c0c0aa05', '--tab', 'review']);
+  assert.equal(none.code, EXIT.failed, none.err);
+  assert.equal(none.out, 'not shown: you have no console page open in front (a page in a background tab does not count)\n');
+  const json = await c.run(['session', 'show', 'c0c0aa05', '--below', '--json']);
+  assert.deepEqual(JSON.parse(json.out), { event: 'shown', session: 'c0c0aa05', where: 'below', tab: null, shown: 0, pages: 0 });
+
+  viewPrefs.setArrangePage('mia-dev', false);
+  const off = await c.run(['session', 'show', 'c0c0aa05']);
+  assert.equal(off.code, EXIT.refused);
+  assert.match(off.err, /Not shown: @mia-dev turned off Let my sessions arrange my page on My settings/);
+  assert.notEqual((await c.run(['session', 'show', 'ffff9999'])).code, EXIT.done, 'a session you cannot see');
+});
+
+test('session show takes one place and a tab the page has', () => {
+  const fail = (message) => Object.assign(new Error(message), { usage: true });
+  assert.deepEqual(parseSessionArgs('show', ['0a1b2c3d'], fail), { id: '0a1b2c3d', where: 'beside' });
+  assert.deepEqual(parseSessionArgs('show', ['0a1b2c3d', '--replace', '--tab', 'tui'], fail), { id: '0a1b2c3d', replace: true, where: 'replace', tab: 'tui' });
+  assert.throws(() => parseSessionArgs('show', ['0a1b2c3d', '--below', '--beside'], fail), /one of --beside, --below and --replace/);
+  assert.throws(() => parseSessionArgs('show', ['0a1b2c3d', '--tab', 'app'], fail), /chat, tui, terminal, review/);
+  assert.throws(() => parseSessionArgs('show', [], fail), /one session id/);
 });

@@ -9,6 +9,8 @@
 # the higher merge risk. Codex reaches OpenAI through the console either way (console/openaiProxy.mjs), so the session
 # holds no one's sign-in: on a key (REVIEW_CODEX_AUTH=key, the author's or the team's), or on the author's ChatGPT login
 # (=chatgpt), for which codex holds a stand-in whose access token is the SESSION_TOKEN.
+# With REVIEW_AGENTS naming antigravity, Antigravity CLI reviews in .review/antigravity/ on the team's Gemini key through the
+# console's /gemini (console/geminiProxy.mjs), the session holding its token alone.
 # With REVIEW_AGENTS naming grok or opencode (My settings' reviews: the default, or the author's own choice), Grok Build or OpenCode review the
 # same way, in .review/grok/ and .review/opencode/, on the author's own sign-in, which the console adds to their calls
 # (console/reviewAgentProxy.mjs): each holds the SESSION_TOKEN as its API key, with its model API pointed at the console.
@@ -34,10 +36,14 @@ CODEX_DIR=$DIR/codex
 CODEX_REVIEW_HOME=${REVIEW_CODEX_HOME:-$HOME/.codex-review}
 # The HTTPS front codex reaches the console's /chatgpt through (chatgptRelay.mjs).
 RELAY=${REVIEW_CHATGPT_RELAY:-/opt/woodshed/session/chatgptRelay.mjs}
+# The proxy Antigravity CLI reaches Google through on its author's own login (agyRelay.mjs).
+AGY_RELAY=$SESSION_DIR/agyRelay.mjs
 # How long Codex may take: Claude is held to its turns, and the verdict waits for both.
 CODEX_MINUTES=${REVIEW_CODEX_MINUTES:-20}
 GROK_DIR=$DIR/grok
 OPENCODE_DIR=$DIR/opencode
+ANTIGRAVITY_DIR=$DIR/antigravity
+ANTIGRAVITY_REVIEW_HOME=$HOME/.antigravity-review
 # Grok Build's and OpenCode's homes for a review: a config pointing at the console and the session's token, nothing else.
 GROK_REVIEW_HOME=${REVIEW_GROK_HOME:-$HOME/.grok-review}
 OPENCODE_REVIEW_HOME=${REVIEW_OPENCODE_HOME:-$HOME/.opencode-review}
@@ -88,8 +94,8 @@ withCodex() { withAgent codex; }
 withClaude() { withAgent claude; }
 
 # The reviewers that run here, in the order a comment names them (shared/agents.cjs), and their names as a sentence.
-reviewers() { local a; for a in claude codex grok opencode; do withAgent "$a" && printf '%s\n' "$a"; done; }
-productOf() { case "$1" in claude) echo 'Claude Code' ;; codex) echo Codex ;; grok) echo 'Grok Build' ;; opencode) echo OpenCode ;; esac; }
+reviewers() { local a; for a in claude codex grok opencode antigravity; do withAgent "$a" && printf '%s\n' "$a"; done; }
+productOf() { case "$1" in claude) echo 'Claude Code' ;; codex) echo Codex ;; grok) echo 'Grok Build' ;; opencode) echo OpenCode ;; antigravity) echo 'Antigravity CLI' ;; esac; }
 reviewerNames() {
   local names=() a
   while read -r a; do names+=("$(productOf "$a")"); done < <(reviewers)
@@ -208,6 +214,109 @@ runOpencode() {
   return 0
 }
 
+# Antigravity CLI: on the team's Gemini key (REVIEW_AGENTS names it with the console's key), its home this review's own, with the
+# session's token as GEMINI_API_KEY and the console's /gemini as its address (session/bin/agy); or, with REVIEW_ANTIGRAVITY_AUTH=own,
+# on the pull request author's own Google login, which only the console holds. Then agy holds a stand-in login that is worth
+# nothing and reaches Google through a proxy on 127.0.0.1 (agyRelay.mjs), trusting only a certificate made for this run: each call
+# goes to the console, which adds the author's access token (console/antigravityLoginProxy.mjs). Either way the credential never
+# enters the session, which reads what anyone who can push to the pull request wrote.
+# agy has no setting that turns off a repo's own hooks, MCP servers or plugins, which load in a trusted folder, and a pull request's
+# author wrote this checkout: a checkout that ships any is not reviewed by it, rather than run what the pull request brings.
+# Headless (--print), it approves its own tool calls (--dangerously-skip-permissions, as a Grok review does in its
+# container): it may write only the files its prompt names.
+# Starts agy's proxy: a CA made and thrown away here, and a certificate from it for the hosts the console serves. Sets AGY_RELAY_PORT
+# and AGY_RELAY_PID, and AGY_CA_BUNDLE, the system's roots with this CA (agy's other traffic goes direct, to hosts the system trusts).
+startAgyRelay() {
+  local tls=$1 host sans=''
+  mkdir -p "$tls" && chmod 700 "$tls"
+  for host in daily-cloudcode-pa.googleapis.com aicode.googleapis.com www.googleapis.com; do sans="$sans,DNS:$host"; done
+  {
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj '/CN=Woodshed review relay CA' \
+      -keyout "$tls/ca-key.pem" -out "$tls/ca.pem" &&
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj '/CN=Woodshed review relay' \
+      -keyout "$tls/key.pem" -out "$tls/relay.csr" &&
+    printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' "${sans#,}" > "$tls/ext.cnf" &&
+    openssl x509 -req -in "$tls/relay.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca-key.pem" -CAcreateserial -days 2 \
+      -extfile "$tls/ext.cnf" -out "$tls/cert.pem"
+  } > /dev/null 2>&1 || return 1
+  rm -f "$tls/ca-key.pem"
+  cat /etc/ssl/certs/ca-certificates.crt "$tls/ca.pem" > "$tls/bundle.pem" 2>/dev/null || return 1
+  AGY_CA_BUNDLE=$tls/bundle.pem
+  coproc AGY_PROC { exec node "$AGY_RELAY" "$tls/cert.pem" "$tls/key.pem" "$WOODSHED_CONSOLE_URL" 2>&1; }
+  AGY_RELAY_PID=$AGY_PROC_PID
+  if read -r -t 10 AGY_RELAY_PORT <&"${AGY_PROC[0]}" && [[ "$AGY_RELAY_PORT" =~ ^[0-9]+$ ]]; then return 0; fi
+  kill "$AGY_RELAY_PID" 2>/dev/null
+  return 1
+}
+
+runAntigravity() {
+  local code home=$ANTIGRAVITY_REVIEW_HOME path
+  for path in .agents .agent _agents _agent; do
+    if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
+      say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      # The reason for the note on the pull request (sendReport keeps a why-no-verdict.txt already written).
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request ships a $path folder, which Antigravity CLI would run as it opens, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+  done
+  # agy reads AGENTS.md and GEMINI.md into its first request by itself: one the pull request made a link to a file outside the
+  # checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
+  local checkout real
+  checkout=$(realpath -m "$REPO_DIR")
+  for path in AGENTS.md GEMINI.md; do
+    [ -L "$REPO_DIR/$path" ] || continue
+    real=$(realpath -m "$REPO_DIR/$path")
+    case "$real/" in "$checkout"/*) continue ;; esac
+    say "The pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it does not review"
+    echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+    mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+    return 0
+  done
+  prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
+  local auth=key
+  [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] && auth=own
+  # The home is this run's own: made fresh, so nothing an earlier step left in a usual one runs.
+  [ "$auth" = own ] && home=$ANTIGRAVITY_REVIEW_HOME-own
+  rm -rf "$home"
+  mkdir -p "$home/.gemini/antigravity-cli/cache" && chmod 700 "$home"
+  if [ "$auth" = own ]; then
+    say "Antigravity CLI reviews on its author's own Google login, which the console adds to its calls"
+    if ! startAgyRelay "$home/relay"; then
+      say "Could not start the proxy to the console, so Antigravity CLI does not review"
+      echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the proxy to the console for the author's Google login could not start, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      return 0
+    fi
+    # A login that is worth nothing, for agy to start on: it ends in 2100 so agy never renews it, and the console adds the real
+    # access token to each call.
+    printf '{"token":{"access_token":"woodshed-stand-in","refresh_token":"woodshed-stand-in","token_type":"Bearer","expiry":"2100-01-01T00:00:00Z"},"auth_method":"consumer"}\n' \
+      > "$home/.gemini/antigravity-cli/antigravity-oauth-token"
+  else
+    say "Antigravity CLI reviews on the team's Gemini key, which the console adds to its calls"
+  fi
+  printf '{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}\n' > "$home/.gemini/antigravity-cli/cache/onboarding.json"
+  # The checkout is trusted, since agy asks and has no other answer; the credential and permissions are the run's own.
+  node "$SESSION_DIR/antigravitySettings.mjs" auto "$auth" "$REPO_DIR" \
+    | jq --arg repo "$REPO_DIR" '. + {altScreenMode: "never", showTips: false, showFeedbackSurvey: false, notifications: false, enableTerminalSandbox: false, trustedWorkspaces: [$repo]}' \
+    > "$home/settings.json" || { say "Could not write Antigravity CLI's settings"; [ "$auth" = own ] && kill "$AGY_RELAY_PID" 2>/dev/null; return 0; }
+  local model flags=()
+  model=$(modelFor antigravity)
+  [ -n "$model" ] && flags=(--model "$model") && say "Antigravity CLI reviews on the model the author picked"
+  local proxyEnv=()
+  [ "$auth" = own ] && proxyEnv=(HTTPS_PROXY="http://127.0.0.1:$AGY_RELAY_PORT" SSL_CERT_FILE="$AGY_CA_BUNDLE")
+  env HOME=$home WOODSHED_AGY_AUTH=$auth "${proxyEnv[@]}" \
+    timeout --kill-after=30 "$AGENT_MINUTES"m "$SESSION_DIR/bin/agy" --settings "$home/settings.json" --dangerously-skip-permissions \
+    "${flags[@]}" --output-format stream-json -p "$(agentPrompt "Antigravity CLI" "$ANTIGRAVITY_DIR")" \
+    > "$DIR/logs/antigravity.jsonl" 2>&1 < /dev/null
+  code=$?
+  [ "$auth" = own ] && kill "$AGY_RELAY_PID" 2>/dev/null
+  [ "$code" = 124 ] && say "Antigravity CLI took longer than $AGENT_MINUTES minutes and was stopped"
+  echo "$code" > "$DIR/logs/antigravity.exit"
+  say "Antigravity CLI ended (exit=$code)"
+  return 0
+}
+
 # A ChatGPT login in codex's shape that holds nothing of anyone's: its access token is this session's token, which the
 # console's proxy swaps for the author's at each call. last_refresh is now, so codex never tries to refresh it. The
 # account is the author's (REVIEW_CODEX_ACCOUNT, an id and no credential), since codex looks for it in ChatGPT's list.
@@ -316,7 +425,7 @@ gatherContext() {
   git show "origin/$REVIEW_BASE:$RISK_AREAS" > "$DIR/risk-areas.md" 2>/dev/null || rm -f "$DIR/risk-areas.md"
 }
 
-dirOf() { case "$1" in claude) echo "$DIR" ;; codex) echo "$CODEX_DIR" ;; grok) echo "$GROK_DIR" ;; opencode) echo "$OPENCODE_DIR" ;; esac; }
+dirOf() { case "$1" in claude) echo "$DIR" ;; codex) echo "$CODEX_DIR" ;; grok) echo "$GROK_DIR" ;; opencode) echo "$OPENCODE_DIR" ;; antigravity) echo "$ANTIGRAVITY_DIR" ;; esac; }
 
 # A second look at a log, by a model, after the pattern scrub: it names the numbered lines that hold a secret, which are
 # blanked (the same as session/qa.sh's screenLog). The log is the run's own output, so the model is told it is data.
@@ -455,6 +564,7 @@ main() {
       withCodex && { runCodex "$repo" & running+=($!); }
       withAgent grok && { runGrok "$repo" & running+=($!); }
       withAgent opencode && { runOpencode "$repo" & running+=($!); }
+      withAgent antigravity && { runAntigravity "$repo" & running+=($!); }
       withClaude && runClaude
       others=$(reviewerNames | sed 's/^Claude Code, //; s/^Claude Code and //')
       if withClaude; then say "Waiting for $others to finish"; fi

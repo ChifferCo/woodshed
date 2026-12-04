@@ -19,7 +19,7 @@ test('signRequest signs a task role\'s session token and the JSON API\'s headers
   const headers = signRequest({
     method: 'POST', host: 'secretsmanager.us-east-1.amazonaws.com', path: '/', region: 'us-east-1', service: 'secretsmanager',
     headers: { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': 'secretsmanager.GetSecretValue' },
-    body: '{"SecretId":"woodshed-cloud/shared-database"}', credentials: { ...EXAMPLE, sessionToken: 'TOKEN' }, date: new Date('2015-08-30T12:36:00Z'),
+    body: '{"SecretId":"woodshed/shared-database"}', credentials: { ...EXAMPLE, sessionToken: 'TOKEN' }, date: new Date('2015-08-30T12:36:00Z'),
   });
   assert.equal(headers['x-amz-security-token'], 'TOKEN');
   assert.equal(headers.host, undefined, 'https sets host itself');

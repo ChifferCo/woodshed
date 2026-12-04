@@ -41,6 +41,9 @@
   const MIN_COLS = 20;
   const MIN_ROWS = 5;
 
+  // As the session page tells a Mac (terminal.js): ⌘ is the Mac's editing key, and a terminal never gets it.
+  const MAC = /Mac|iPhone|iPad/.test(window.navigator?.platform || window.navigator?.userAgent || '');
+
   const route = ROUTE_RE.exec(window.location.hash);
   const container = document.getElementById('terminal-container');
   const overlay = document.getElementById('overlay');
@@ -84,6 +87,7 @@
     if (title) document.title = `${title} | ${ttydTitle}`;
   });
   term.onData((data) => send('0', data));
+  term.attachCustomKeyEventHandler(editorKeys);
   term.onBinary((data) => send('0', Uint8Array.from(data, (c) => c.charCodeAt(0))));
   term.onResize(({ cols, rows }) => send('1', JSON.stringify({ columns: cols, rows })));
   // As ttyd's page does: a selection is copied as it is made.
@@ -109,6 +113,33 @@
   window.addEventListener('focus', claim);
 
   connect();
+
+  // A text editor's keys that xterm leaves out. On a Mac, ⌘← and ⌘→ go to the start and end of the line, as a Mac's own
+  // terminals have them: xterm sends nothing for ⌘ with an arrow, so they are sent as Home and End, which every line
+  // editor reads (claude's, codex's, readline). On the agent's terminal, Shift+Enter starts a new line of the message
+  // instead of sending it: xterm sends it as Enter, and LF (Ctrl+J) is a new line to claude and codex. Not on the plain
+  // shell's, where LF runs the command as Enter does.
+  function editorKey(e) {
+    if (e.isComposing || e.altKey || e.ctrlKey) return null;
+    if (MAC && e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      // As xterm sends Home and End: SS3 while the program asked for application cursor keys, else CSI.
+      const lead = term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[';
+      return lead + (e.key === 'ArrowLeft' ? 'H' : 'F');
+    }
+    if (kind === 'term' && e.key === 'Enter' && e.shiftKey && !e.metaKey) return '\n';
+    return null;
+  }
+  // xterm's custom key handler: false keeps the key from xterm. It sees the key's keydown, keypress and keyup; the
+  // keydown sends it, and the browser does nothing more with it.
+  function editorKeys(e) {
+    const data = editorKey(e);
+    if (data === null) return true;
+    if (e.type === 'keydown') {
+      e.preventDefault();
+      term.input(data);
+    }
+    return false;
+  }
 
   function isOpen() {
     return socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING;

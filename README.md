@@ -55,7 +55,8 @@ Claude token, and on a server or AWS the GitHub App and any account, DNS or fire
 - **Start from GitHub, the console or Slack.** Add the `woodshed` label to an issue, comment `/woodshed <what to do>`,
   or press **New session**.
 - **Pause and resume.** An idle session pushes its work and stops. The next comment picks it up where it left off.
-- **No credentials in sessions.** Sessions never hold cloud keys or production data.
+- **No credentials in sessions.** Sessions never hold cloud keys or production data, but for the narrow
+  exceptions `CLAUDE.md`'s rules name.
 
 ## How it works
 

@@ -176,7 +176,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     for (const record of Object.values(store.state.people ?? {})) {
       if (!record || typeof record !== 'object' || record.reviewDefault) continue;
       const saved = record.agentAuthAt;
-      const had = saved && agents.OWN_SIGN_IN_AGENTS.some((id) => agents.agent(id).reviews && saved[id]);
+      const had = saved && agents.OWN_SIGN_IN_REVIEWERS.some((id) => saved[id]);
       if (!had) continue;
       record.reviewDefault = 'legacy';
       kept += 1;
@@ -249,7 +249,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     // command-line save stores the reviews switch off before the secret, so a stop after the secret lands still
     // discovers it with the switch off. One they accepted (`all`) or who is already kept (`legacy`) stays there.
     // A Claude token or a Codex sign-in never marks it.
-    const reviewsSignIn = (id) => agents.agent(id).reviews;
+    const reviewsSignIn = (id) => agents.OWN_SIGN_IN_REVIEWERS.includes(id);
     const discoveredReviewSignIn = agents.OWN_SIGN_IN_AGENTS.some((id) => reviewsSignIn(id) && ownAt[id] && !record?.agentAuthAt?.[id]);
     if (discoveredReviewSignIn && record?.reviewDefault !== 'all' && record?.reviewDefault !== 'legacy') changes.reviewDefault = 'legacy';
     if (!Object.keys(changes).length) return;
@@ -281,9 +281,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // Each agent that runs on its owner's own sign-in alone (shared/agents.cjs): whether one is saved.
       agentAuth: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.map((id) => [id, { set: Boolean(record?.agentAuthAt?.[id]), savedAt: record?.agentAuthAt?.[id] ?? null }])),
       ownTokenForShared: record?.ownTokenForShared !== false,
+      // Who set that switch last, and when: null while it has its default. An admin's change is said on My settings.
+      ownTokenForSharedSet: record?.ownTokenForSharedAt ? { by: record.ownTokenForSharedBy ?? login, at: record.ownTokenForSharedAt } : null,
       ownCodexForReviews: record?.ownCodexForReviews !== false,
       // Whether reviews of their pull requests may run Grok Build and OpenCode on their own sign-in (reviewAgents.mjs).
-      ownAgentForReviews: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.filter((id) => agents.agent(id).reviews)
+      ownAgentForReviews: Object.fromEntries([...agents.OWN_SIGN_IN_REVIEWERS, ...agents.OWN_LOGIN_REVIEWERS]
         .map((id) => [id, usesOwnAgentForReviews(login, id)])),
       reviewAgents: reviewChoice(record?.reviewAgents),
       reviewModels: agents.reviewModelsOf(record?.reviewModels),
@@ -478,7 +480,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     requireSecrets();
     const agent = ownSignInAgent(id);
     const auth = agents.checkSignIn(id, value);
-    if (opts?.reviews === false && !agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (opts?.reviews === false && !agents.OWN_SIGN_IN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
     const denyFirst = opts?.reviews === false;
     const priorFlags = denyFirst ? recordFor(login)?.ownAgentForReviews : undefined;
     if (denyFirst) {
@@ -522,7 +524,8 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     await secrets.remove(userSecretName(login, agent.signIn.secret));
     const at = { ...recordFor(login)?.agentAuthAt };
     delete at[id];
-    touch(login, { agentAuthAt: at });
+    // A login that went takes its switch for reviews with it, so a login saved later is not on for them by itself.
+    touch(login, { agentAuthAt: at, ...(agents.OWN_LOGIN_REVIEWERS.includes(id) ? { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: false } } : {}) });
     console.log(`userSettings: ${agent.product} sign-in removed`, { login, agent: id });
   }
 
@@ -537,12 +540,19 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /**
    * The switch under the token: whether the shared sessions this person starts from GitHub run on their own plan.
    * On unless they turned it off: a record from before it defaulted on has no field, so it reads as on too.
-   * @throws {Error}  shown on the page, when it is turned on with no token saved
+   * An admin may set it too, from People (`by`): it spends the person's plan, so it is only ever the latest change, and
+   * the person's own next change on My settings wins. Who set it last, and when, is kept for both pages to say.
+   * @param {{by?: string}} [opts]  the admin who set it for them; the person themselves when left out
+   * @throws {Error}  shown on the page, when it is turned on with no token saved, or an admin sets it for someone with none
    */
-  function setOwnTokenForShared(login, on) {
-    if (on && !recordFor(login)?.claudeTokenAt) throw Object.assign(new Error('save your Claude token first'), { shown: true });
-    touch(login, { ownTokenForShared: Boolean(on) });
-    console.log('userSettings: own token for shared sessions', { login, on: Boolean(on) });
+  function setOwnTokenForShared(login, on, { by = login } = {}) {
+    const self = loginKey(by) === loginKey(login);
+    // Off with no token is the person's own tidy choice for their next one; an admin has nothing to change then.
+    if (!recordFor(login)?.claudeTokenAt && (on || !self)) {
+      throw Object.assign(new Error(self ? 'save your Claude token first' : `@${login} has no Claude token saved`), { shown: true });
+    }
+    touch(login, { ownTokenForShared: Boolean(on), ownTokenForSharedBy: by, ownTokenForSharedAt: new Date(now()).toISOString() });
+    console.log('userSettings: own token for shared sessions', { login, on: Boolean(on), by });
   }
 
   /** @returns {boolean}  the switch is on and a token is saved: a token removed later turns it off in effect */
@@ -584,7 +594,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    */
   function setOwnAgentForReviews(login, id, on) {
     const agent = ownSignInAgent(id);
-    if (!agent.reviews) throw Object.assign(new Error(`${agent.product} does not review`), { shown: true });
+    if (!agents.OWN_SIGN_IN_REVIEWERS.includes(id) && !agents.OWN_LOGIN_REVIEWERS.includes(id)) throw Object.assign(new Error(`${agent.product} does not review on its own sign-in`), { shown: true });
     if (on && !recordFor(login)?.agentAuthAt?.[id]) throw Object.assign(new Error(`save your ${agent.product} sign-in first`), { shown: true });
     touch(login, { ownAgentForReviews: { ...recordFor(login)?.ownAgentForReviews, [id]: Boolean(on) } });
     console.log(`userSettings: own ${agent.product} sign-in for reviews`, { login, agent: id, on: Boolean(on) });
@@ -593,7 +603,9 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /** @returns {boolean}  the switch is on and a sign-in is saved */
   function usesOwnAgentForReviews(login, id) {
     const record = recordFor(login);
-    return Boolean(agents.OWN_SIGN_IN_AGENTS.includes(id) && record?.ownAgentForReviews?.[id] !== false && record?.agentAuthAt?.[id]);
+    // An agent with a team key too (Antigravity CLI) would swap the team's key for their plan's limits, so it is on only when they said so.
+    const on = agents.OWN_LOGIN_REVIEWERS.includes(id) ? record?.ownAgentForReviews?.[id] === true : record?.ownAgentForReviews?.[id] !== false;
+    return Boolean(agents.OWN_SIGN_IN_AGENTS.includes(id) && on && record?.agentAuthAt?.[id]);
   }
 
   /**
@@ -651,6 +663,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   /** @returns {string|null}  the person's saved choice, or null for the default */
   function reviewAgents(login) {
     return reviewChoice(recordFor(login)?.reviewAgents);
+  }
+
+  /** @returns {boolean}  whether the person saved the wider review default themselves (setReviewAgents with null) */
+  function acceptedReviewDefault(login) {
+    return recordFor(login)?.reviewDefault === 'all';
   }
 
   /**
@@ -719,7 +736,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

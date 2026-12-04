@@ -1,0 +1,15 @@
+  Cheese, Olives, Mushrooms; second single select "Which crust?" (header Crust) options Thin, Thick.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Toppings  ☒ Crust  ✔ Submit  →
+
+Review your answers
+
+ ● Which toppings?
+   → Cheese, Mushrooms, pineapple
+ ● Which crust?
+   → Neither: a stuffed crust with mozzarella in the rim, baked a little longer than usual so the bottom is crisp and
+   the edges brown nicely
+
+❯ 1. Submit answers
+  2. Cancel

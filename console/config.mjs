@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 import { ENGINE_NAMES } from '../shared/databases/index.mjs';
-import { currentName, envValue } from '../shared/envNames.mjs';
+import { currentName, envValue, refuseRetiredNames } from '../shared/envNames.mjs';
 import { RUNS_ON_NAME } from '../shared/project.mjs';
 import { isSessionVariable } from '../shared/reservedNames.mjs';
 import { parseAppPorts } from './appPorts.mjs';
@@ -247,16 +247,14 @@ export function actionsWorkflows(value) {
   });
 }
 
-// Terraform names the AWS resources after its name_prefix and passes their names. A base box whose stack was written
-// before it did passes none, and its resources are named woodshed-cloud: these fallbacks go once every box has had an
-// apply that passes them.
-const OLD_AWS_PREFIX = 'woodshed-cloud';
+// Terraform names the AWS resources after its name_prefix and passes their names; without them, its default's.
+const AWS_PREFIX = 'woodshed';
 
 function webhookQueue(env) {
   const value = envValue(env, 'WEBHOOK_QUEUE');
   if (value === '0') return '';
   if (value) return value;
-  return envValue(env, 'LAUNCHER') === 'ecs' ? `${OLD_AWS_PREFIX}-webhooks` : '';
+  return envValue(env, 'LAUNCHER') === 'ecs' ? `${AWS_PREFIX}-webhooks` : '';
 }
 
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|\[::1\]|localhost)$/i;
@@ -278,6 +276,16 @@ export function requireClosedWhenReachable(config) {
 export function requireRepo(config) {
   const { repo } = defaultProject(config);
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('WOODSHED_REPO (or WOODSHED_PROJECTS) must name a repo as owner/name, or be left unset for a console that starts with none');
+}
+
+// WOODSHED_FULL_OWNER_TOKEN=1 hands a private session whose project file says `githubAccess: full` its owner's GitHub
+// token as GitHub issued it, which carries every permission the App was granted (Workflows included) on every repo the
+// owner and the App reach. Unset, the console has GitHub scope it to its own repos of the session's repo's owner and to
+// the session permissions, as behind a host: no project gets workflows it did not ask for (`githubWorkflows`).
+function fullOwnerToken(env) {
+  const value = String(env.WOODSHED_FULL_OWNER_TOKEN ?? '').trim();
+  if (!['', '0', '1'].includes(value)) throw new Error(`WOODSHED_FULL_OWNER_TOKEN is 1 (githubAccess: full hands the owner's token as GitHub issued it) or 0, or not set (it is ${value})`);
+  return value === '1';
 }
 
 /** @returns {boolean|null}  WOODSHED_ONE_PERSON: 1 or 0, or null when it is not set */
@@ -323,6 +331,7 @@ function guardedNetwork(env) {
 }
 
 export function loadConfig(env = process.env, { readGhToken = true } = {}) {
+  refuseRetiredNames(env);
   const port = number(envValue(env, 'PORT'), 7690);
   const publicUrl = (envValue(env, 'PUBLIC_URL') || `http://localhost:${port}`).replace(/\/+$/, '');
   const sessionEnv = readSessionEnv(envValue(env, 'SESSION_ENV_FILE'));
@@ -357,8 +366,11 @@ export function loadConfig(env = process.env, { readGhToken = true } = {}) {
     // On a console the internet reaches, sign-in never goes optional: not before the client secret is set,
     // nor while a new one is unproven.
     // A trusted proxy's identity header is sign-in, and always required (trustedIdentity.mjs).
+    // Whether `githubAccess: full` hands a private session its owner's token as GitHub issued it (fullOwnerToken above).
+    fullOwnerToken: fullOwnerToken(env),
     requireSignIn: envValue(env, 'REQUIRE_SIGN_IN') === '1' || Boolean(identitySecret),
     trustedIdentitySecret: identitySecret,
+    // Where a console's state has always been by default: moving it would open an empty store on upgrade.
     stateDir: envValue(env, 'STATE_DIR') || '/var/lib/woodshed-cloud',
     // The repos this installation works on (projects.mjs), or none until an admin adds one on the Console settings page.
     projects: loadProjects(env),
@@ -436,12 +448,12 @@ export function loadConfig(env = process.env, { readGhToken = true } = {}) {
     // list, so there the host says it.
     onePerson: onePerson(env),
     // The Secrets page's store. In AWS, Secrets Manager: it needs the base box role's access to these secrets.
-    secrets: envValue(env, 'LAUNCHER') === 'ecs' ? { prefix: envValue(env, 'SECRET_PREFIX') || `${OLD_AWS_PREFIX}/` } : null,
+    secrets: envValue(env, 'LAUNCHER') === 'ecs' ? { prefix: envValue(env, 'SECRET_PREFIX') || `${AWS_PREFIX}/` } : null,
     // On the local provider, a folder only the console's user can open; none leaves it without a Secrets page.
     localSecretsDir: env.WOODSHED_LOCAL_SECRETS_DIR || null,
     // The key that folder's files are sealed with, in a file of its own outside it (providers/local/secretKey.mjs).
     localSecretsKeyFile: env.WOODSHED_LOCAL_SECRETS_KEY_FILE || null,
-    webhookFunction: envValue(env, 'WEBHOOK_FUNCTION') || (envValue(env, 'LAUNCHER') === 'ecs' ? `${OLD_AWS_PREFIX}-webhooks` : ''),
+    webhookFunction: envValue(env, 'WEBHOOK_FUNCTION') || (envValue(env, 'LAUNCHER') === 'ecs' ? `${AWS_PREFIX}-webhooks` : ''),
     ghToken: app || broker || !readGhToken ? null : ghToken(env),
     // Where sessions fetch GitHub tokens; only with an App, and only on an address sessions can reach.
     sessionApi: { host: envValue(env, 'SESSION_API_HOST') || null, port: number(envValue(env, 'SESSION_API_PORT'), 7691) },

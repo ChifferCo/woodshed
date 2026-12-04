@@ -40,8 +40,10 @@ import { createMcpServers, mcpSettings } from './mcpServers.mjs';
 import { createOpenAiProxy } from './openaiProxy.mjs';
 import { createGeminiProxy } from './geminiProxy.mjs';
 import { createReviewAgentProxy } from './reviewAgentProxy.mjs';
+import { createAntigravityLoginProxy } from './antigravityLoginProxy.mjs';
 import { createCodexModels } from './codexModels.mjs';
 import { createGrokModels } from './grokModels.mjs';
+import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
 import { createSessionStarts, sessionForStartToken } from './sessionStarts.mjs';
@@ -80,7 +82,7 @@ import { createReviewReadiness } from './reviewReadiness.mjs';
 import { createReviewerApp } from './reviewerApp.mjs';
 import { withAppLogins } from './reviewLogins.mjs';
 import { withDefaultReview } from './defaultReview.mjs';
-import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed } from './projects.mjs';
+import { allProjects, defaultProject, hasRepo, projectFor, projectForRepo, projectNamed, sessionProjectStrict } from './projects.mjs';
 
 // A caller that delivers GitHub's webhooks itself (dispatchWebhook) tells the fleet they arrive this often, as the local
 // provider's receiver does, so the GitHub poll slows to its fallback.
@@ -269,6 +271,8 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *            forSession: (args: {name: string, repo: string, session: {id: string, owner: string|null}}) => Promise<Record<string, string>|null>}|null,
  *          signOut?: ((req: object) => Promise<{location?: string, setCookie?: string|string[]}>)|null, newId?: () => string, repos?: object|null,
  *          projectReadiness?: ((project: {name: string, repo: string}) => Promise<object|null>)|null,
+ *          imageBuilds?: ((args: {session: {id: string, owner: string|null, kind: string, startedAt: string|null,
+ *            builtFrom: string|null}, project: string, repo: string}) => Promise<object|null>)|null,
  *          stillSignedIn?: ((who: {login: string, headers: object}) => boolean|Promise<boolean>)|null,
  *          hostApp?: object|null, woodshedUpdate?: boolean, slackEventsUrl?: (() => Promise<string|null>)|null,
  *          slackInstall?: {label: string, description?: string, available?: boolean|(() => boolean|Promise<boolean>),
@@ -286,6 +290,11 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *   tabs of its own pages to Settings (`[{label, href}]`, server.mjs's settingsTabsOf; each page is drawn with
  *   settingsFrame, as are the menu's own pages). `repoPage({name, repo, headers})` adds groups of its own after a
  *   repo's settings page's (repoSettings.mjs, `host`): markup made with settingsMarkup.mjs, or null for none.
+ *   `hostSettings` ({scope, label, note?, list, check?, apply}) puts settings of the program's own on the command line,
+ *   `woodshed config --scope <scope>`, each change kept for its person's yes as any config set (cliConfig.mjs,
+ *   README.md "Embedding the console"). `configConfirm` (configConfirm.mjs's createConfigConfirm) is where those
+ *   changes wait: a program that makes this installation again (its settings changed) passes the same one, so a change
+ *   waiting, or answered and not yet read by its command line, outlives it.
  *   `envSources` says which of a repo's env files get their installation values from a source of the program's own,
  *   such as a secret manager, in place of the values typed on the repo's page: `view` for the pages (each file's
  *   `{label, on, keys?, markup?, scripts?}`, never a value), `forSession` the text of each file whose source is on, at a
@@ -298,6 +307,9 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *   console"): `{list?(), add({repo, name?, by}), remove({name, repo, by}), names?}`. `projectReadiness` says why
  *   sessions cannot start on a project, where the program knows (its image not built, a secret missing): null, or
  *   `{reason, fix: [{text, href?, label?}], ask?: {who, text?}}` (databaseGate.mjs, README.md "Embedding the console").
+ *   `imageBuilds({session, project, repo})` answers a session's own project's session image builds, for its `GET
+ *   /image-builds` (sessionApi.mjs, `woodshed-session image`): null for none, or the program's object (README.md
+ *   "Embedding the console" gives the shape core prints).
  *   `stillSignedIn({login, headers})`, behind `trusted` only, says whether the person who opened the page's live session
  *   list (liveSessions.mjs) is still signed in with the program, asked before each change sent on it, with the headers
  *   of the request that opened it. Without it a hosted console pushes no live list, and its pages poll (README.md
@@ -320,11 +332,15 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  * @returns {Promise<object>}  the installation: `handle` and `upgrade` for the console's server, `sessionApi` for the
  *   session API's, `start` and `stop` for its loops
  */
-export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined }) {
+export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, imageBuilds = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined, hostSettings = null, configConfirm = null }) {
   checkMembersHook(memberList, trusted);
   if (mcpServersHook && ['list', 'save', 'remove'].some((f) => typeof mcpServersHook[f] !== 'function')) throw new Error('mcpServers needs list, save and remove');
   if (projectReadiness != null && typeof projectReadiness !== 'function') throw new Error('projectReadiness must be a function');
+  if (imageBuilds != null && typeof imageBuilds !== 'function') throw new Error('imageBuilds must be a function');
   if (repoPage != null && typeof repoPage !== 'function') throw new Error('repoPage must be a function');
+  if (hostSettings != null && (typeof hostSettings !== 'object' || typeof hostSettings.list !== 'function' || typeof hostSettings.apply !== 'function' || !/^[a-z][a-z-]{0,19}$/.test(String(hostSettings.scope ?? '')) || ['my', 'console'].includes(hostSettings.scope))) {
+    throw new Error('hostSettings must be {scope, label, list, apply, check?}, its scope a lowercase word other than my and console');
+  }
   checkEnvSources(envSources);
   if (stillSignedIn != null && typeof stillSignedIn !== 'function') throw new Error('stillSignedIn must be a function');
   if (slackEventsUrl != null && typeof slackEventsUrl !== 'function') throw new Error('slackEventsUrl must be a function');
@@ -427,8 +443,18 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // A Grok login is refreshed by the console only while none of its owner's Grok sessions runs (grokLogin.mjs).
   const grokLogin = createGrokLogin({ userSettings, sessions: () => fleet.sessions() });
   const reviewAgentProxy = createReviewAgentProxy({ userSettings, grokLogin });
+  // A review's Antigravity CLI on its author's own Google login, added to its calls here and never in the session.
+  const antigravityLogin = createAntigravityLoginProxy({ userSettings, secrets });
+  const antigravityModels = createAntigravityModels({ teamKey: gemini.teamCredential });
   const grokModels = createGrokModels({ userSettings, grokLogin });
-  const anthropic = createAnthropicProxy({ userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null });
+  const anthropic = createAnthropicProxy({
+    userSettings, secrets, teamKey: config.sessionEnv.ANTHROPIC_API_KEY ?? null,
+    // A running question keeps its asker's plan only while their Slack link still says it is them (slackPeople.mjs).
+    askerLinked: (session) => {
+      const asker = session.slack?.user ? slackPeople.askerFor(session.slack.user) : null;
+      return Boolean(asker?.confirmed && asker.login === session.askerLogin);
+    },
+  });
   const attachments = createAttachments({ dir: path.join(loaded.stateDir, 'attachments') });
   const access = mcpAccess({ loaded, secrets, launcher: provider.launcher });
   const mcpServers = createMcpServers({ store, settings: access.settings, secrets, host: mcpServersHook, lockdown: access.lockdown });
@@ -438,8 +464,13 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewAgents = createReviewAgents({
     userSettings, grokLogin,
     connected: async () => {
-      const [claude, codex] = await Promise.all([anthropic.teamCredential(), openai.teamCredential()]);
-      return { claude: Boolean(claude), codex: Boolean(codex) };
+      // A Gemini read that fails leaves only Antigravity out: the other two keys still count.
+      const geminiKey = gemini.teamCredential().catch((err) => {
+        console.warn('reviewAgents: the team Gemini key could not be read', { message: err?.message });
+        return null;
+      });
+      const [claude, codex, antigravity] = await Promise.all([anthropic.teamCredential(), openai.teamCredential(), geminiKey]);
+      return { claude: Boolean(claude), codex: Boolean(codex), antigravity: Boolean(antigravity) };
     },
   });
   const qaRecordings = provider.recordings ? createQaRecordings({ store: provider.recordings }) : null;
@@ -463,10 +494,11 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const reviewGatesOf = async (name) => withAppLogins(withDefaultReview(await readerOf(name).pullRequests()), await logins());
   // Made below, once sign-in and the view prefs are; the fleet asks it only on status reads, after the start.
   let projectAccess = null;
+  let readiness = null;
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
-    config, store, launcher: provider.launcher, github, databases, slack, homes, userSettings, people, members, pings,
+    config, store, launcher: provider.launcher, provider, github, databases, slack, homes, userSettings, people, members, pings,
     autoName: createAutoNamer({ teamKey: anthropic.teamCredential }), attachments, qaRecordings, pullWebhooksFlowing: pullWebhooks.flowing,
     pullRequests: gatesOf, reviewGates: reviewGatesOf,
     projectBlocker: databaseGate.blocker, githubFor,
@@ -476,9 +508,17 @@ export async function createInstallation({ config: loaded, store, provider, trus
     reviewerApp,
     repoTriggers,
     reviewAgents,
+    // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
+    reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
     mcpServers,
     appShares,
     egress: access.egress,
+    // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
+    teamKey: anthropic.teamCredential,
+    // Who a question's asker is on GitHub (People's Slack link), whose own Claude the question runs on: only a link that
+    // is the Slack user's alone, so a Slack ID left under two handles spends neither's plan, and only once it is
+    // confirmed (by its person or an admin) when it was matched by email.
+    slackLogin: (slackId) => slackPeople.askerFor(slackId),
   });
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
   const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });
@@ -511,6 +551,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const asks = slack.canReply && config.sessionApi.host ? createAsks({
     store, fleet, slack, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null,
     issues: { projectForRepo: (repo) => projectForRepo(config, repo), githubOf: githubFor, loginFor: (id) => slackPeople.loginFor(id) },
+    attachments,
   }) : null;
   console.log('console: Slack questions', { available: Boolean(asks) });
   const events = createWebhookEvents({ file: path.join(loaded.stateDir, 'webhookEvents.jsonl'), store });
@@ -593,7 +634,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const handle = createHandler({
     config, fleet, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
-    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
+    prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
     databaseGate, addedProjects, projectColors, repoSettings, promptOverrides, repoTriggers,
     workflowLinks: () => projectReader.workflowLinks(),
     projectAccess,
@@ -602,6 +643,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     userMenu,
     settingsTabs,
     repoPage,
+    hostSettings,
+    configConfirm,
     stillSignedIn,
     signOut,
     appPorts,
@@ -613,7 +656,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // The Analytics page: the fleet's sessions and those kept since they left its list, and each repo's pull requests.
     analytics,
     // Whether a repo's review can run in a session, for `woodshed review`: none with no GitHub App to run it.
-    reviewReadiness: config.githubApp || hostApp ? createReviewReadiness({
+    reviewReadiness: readiness = config.githubApp || hostApp ? createReviewReadiness({
       publicUrl: config.publicUrl, reviewer: reviewerApp, ownReviewer: !hostApp, appLogin: () => appIdentity.login(),
       pullRequestsOf: fileGatesOf,
       runsOnName: config.runsOnName ?? null,
@@ -637,14 +680,20 @@ export async function createInstallation({ config: loaded, store, provider, trus
     fleet, config, startMine: (login, body) => handle.startMine(login, body, { startedFrom: body.startedFrom, startedApart: body.startedApart === true }),
     resumeMine: (login, id) => handle.resumeMine(login, id), statusd: callStatusd,
     agentAction: (req, res, route, login, opts) => handle.agentAction(req, res, route, login, opts),
+    show: (login, caller, body) => handle.showOnPage(login, caller, body),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
     canWrite: (login) => startsWriteAccess.allowed(login),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
-    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, promptOverrides, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, attachments, askTokens: tokens?.asks ?? null, asks,
+    fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, promptOverrides, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,
     githubAccess: (name) => readerOf(name).githubAccess(),
+    githubWorkflows: (name) => readerOf(name).githubWorkflows(),
     mcpRelay, egress: access.egress, sessionStarts,
-    ownerTokenRepos: hostConnect ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
+    // A session's own project's image builds, where the program builds the session images: asked of that project alone.
+    imageBuilds, projectOf: (session) => sessionProjectStrict(config, session),
+    // Behind a host, and on any console not told WOODSHED_FULL_OWNER_TOKEN=1, an owner's token is always scoped by GitHub:
+    // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
+    ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
   }) : null;
   const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
   const loops = createLoops();

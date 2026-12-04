@@ -25,7 +25,7 @@ test('a sign-in links the person to the Slack user with their email', async () =
   assert.equal(await ctx.match('Ana-K'), 'linked');
   assert.equal(ctx.people.slackUserFor('ana-k'), 'U01ANA00001', 'handles are compared without case');
   assert.equal(ctx.store.state.slackAccounts['ana-k'].how, 'email');
-  assert.deepEqual(ctx.people.links(['Ana-K']), { 'Ana-K': { slackId: 'U01ANA00001', name: 'Ana K', how: 'email' } });
+  assert.deepEqual(ctx.people.links(['Ana-K']), { 'Ana-K': { slackId: 'U01ANA00001', name: 'Ana K', how: 'email', confirmed: false } });
   assert.equal(ctx.store.state.people, undefined, 'kept apart from the per-person settings Remove My Woodshed deletes');
 });
 
@@ -152,4 +152,82 @@ test('loginFor finds the handle a Slack user is linked to', () => {
   assert.equal(people.loginFor('U1'), 'ana');
   assert.equal(people.loginFor('U9'), null);
   assert.equal(people.loginFor(undefined), null);
+});
+
+test('onlyLoginFor finds the handle only when one alone is linked to the Slack user', (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const store = { state: { slackAccounts: { ana: { slackId: 'U1' }, bob: { slackId: 'U2' }, cal: { slackId: 'U2' } } }, save() {} };
+  const people = createSlackPeople({ store, slack: null });
+  assert.equal(people.onlyLoginFor('U1'), 'ana');
+  assert.equal(people.onlyLoginFor('U2'), null, 'two handles under one Slack ID: neither is whose plan a question spends');
+  assert.equal(people.onlyLoginFor('U9'), null);
+  assert.equal(people.onlyLoginFor(null), null);
+});
+
+const BOB = { id: 'U01BOB00002', name: 'Bob R', handle: 'bob', reachable: true };
+
+test('a link matched by email decides whose plan a question spends only once its person or an admin confirms it', async () => {
+  const ctx = setup({ byEmail: { 'ana@example.com': ANA } });
+  await ctx.match('ana-k');
+  assert.deepEqual(ctx.people.askerFor('U01ANA00001'), { login: 'ana-k', confirmed: false });
+  assert.equal(ctx.people.linkOf('ana-k').confirmed, false);
+  assert.throws(() => ctx.people.confirm({ login: 'ana-k', by: 'ana-k', slackId: 'U01OTHER001' }), (err) => err.shown && /changed since the page was drawn/.test(err.message));
+  ctx.people.confirm({ login: 'ana-k', by: 'ana-k', slackId: 'U01ANA00001' });
+  assert.deepEqual(ctx.people.askerFor('U01ANA00001'), { login: 'ana-k', confirmed: true }, 'the person themselves');
+  assert.deepEqual(ctx.store.state.slackAccounts['ana-k'].confirmed, { by: 'ana-k', at: 1_000_000 });
+
+  const byAdmin = setup({ byEmail: { 'ana@example.com': ANA } });
+  await byAdmin.match('ana-k');
+  byAdmin.people.confirm({ login: 'ana-k', by: 'boss' });
+  assert.equal(byAdmin.people.askerFor('U01ANA00001').confirmed, true, 'or an admin, on People');
+
+  const byHand = setup({ byId: { U01ANA00001: ANA } });
+  await byHand.people.setManual({ login: 'ana-k', value: 'U01ANA00001', by: 'boss' });
+  assert.equal(byHand.people.askerFor('U01ANA00001').confirmed, true, 'a link set by hand is an admin\'s already');
+  assert.throws(() => setup().people.confirm({ login: 'nobody', by: 'boss' }), (err) => err.shown);
+});
+
+test('a confirmation lasts while the email matches the same Slack user, and a new one starts unconfirmed', async () => {
+  const ctx = setup({ byEmail: { 'ana@example.com': ANA } });
+  await ctx.match('ana-k');
+  ctx.people.confirm({ login: 'ana-k', by: 'ana-k' });
+  ctx.clock.now += 25 * 3_600_000;
+  await ctx.match('ana-k');
+  assert.equal(ctx.people.askerFor('U01ANA00001').confirmed, true, 'the same Slack user keeps it');
+  // Slack gives the work email to Bob: the next match links Bob, unconfirmed, and Bob's questions spend no one's plan.
+  ctx.clock.now += 25 * 3_600_000;
+  const moved = setup({ byEmail: { 'ana@example.com': BOB } });
+  moved.store.state.slackAccounts = ctx.store.state.slackAccounts;
+  moved.clock.now = ctx.clock.now;
+  await moved.match('ana-k');
+  assert.deepEqual(moved.people.askerFor('U01BOB00002'), { login: 'ana-k', confirmed: false });
+});
+
+test('Not me takes the link away, and that Slack user is never matched to the person again', async () => {
+  const ctx = setup({ byEmail: { 'ana@example.com': BOB } });
+  await ctx.match('ana-k');
+  ctx.people.decline({ login: 'ana-k', slackId: 'U01BOB00002' });
+  assert.equal(ctx.people.linkOf('ana-k'), null);
+  assert.equal(ctx.people.askerFor('U01BOB00002'), null);
+  ctx.clock.now += 25 * 3_600_000;
+  assert.equal(await ctx.match('ana-k'), 'unmatched', 'the email still points at Bob, who was turned down');
+  assert.equal(ctx.people.linkOf('ana-k'), null);
+  assert.throws(() => ctx.people.decline({ login: 'ana-k' }), (err) => err.shown, 'nothing left to turn down');
+  // An admin's link by hand is never turned down from My settings.
+  const byHand = setup({ byId: { U01ANA00001: ANA } });
+  await byHand.people.setManual({ login: 'ana-k', value: 'U01ANA00001', by: 'boss' });
+  assert.throws(() => byHand.people.decline({ login: 'ana-k' }), (err) => err.shown);
+});
+
+test('a Slack user turned down stays turned down through an admin\'s link set and taken away', async () => {
+  const ctx = setup({ byEmail: { 'ana@example.com': BOB }, byId: { U01ANA00001: ANA } });
+  await ctx.match('ana-k');
+  ctx.people.decline({ login: 'ana-k' });
+  await ctx.people.setManual({ login: 'ana-k', value: 'U01ANA00001', by: 'boss' });
+  assert.equal(ctx.people.askerFor('U01ANA00001').confirmed, true);
+  await ctx.people.setManual({ login: 'ana-k', value: '', by: 'boss' });
+  assert.equal(ctx.people.linkOf('ana-k'), null);
+  ctx.clock.now += 25 * 3_600_000;
+  assert.equal(await ctx.match('ana-k'), 'unmatched', 'the next sign-in matches again, and Bob is still not linked');
+  assert.equal(ctx.people.linkOf('ana-k'), null);
 });

@@ -74,7 +74,7 @@ test('a webhook label is matched against its repo\'s own label, and its QA label
   assert.equal(messageToTrigger({ source: 'github', type: 'label', number: 1, kind: 'issue', label: 'AGENT', login: 'j' }, { label: 'agent' }).trigger, 'label');
 });
 
-test('with GitHub\'s webhooks off, a repo\'s own label is not logged as one the poll misses', async () => {
+test('with GitHub\'s webhooks off, neither a repo\'s own label nor its QA label is logged as one the poll misses', async () => {
   const config = { projects: [{ name: 'app', repo: 'o/app', default: true }, { name: 'tools', repo: 'o/tools' }] };
   const triggers = createRepoTriggers({ store: memoryStore(), config: { label: 'woodshed' } });
   await triggers.set({ project: 'tools', label: 'agent', by: 'mia' });
@@ -92,6 +92,6 @@ test('with GitHub\'s webhooks off, a repo\'s own label is not logged as one the 
   } finally {
     console.warn = warn;
   }
-  assert.deepEqual(missed, [null, 'QA label']);
-  assert.equal(pollMisses({ type: 'label', kind: 'pr', label: 'Agent' }, 'agent'), null);
+  assert.deepEqual(missed, [null, null], 'the poll finds both');
+  assert.equal(pollMisses({ type: 'label', kind: 'pr', label: 'Agent' }), null);
 });

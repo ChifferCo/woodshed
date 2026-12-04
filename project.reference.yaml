@@ -196,10 +196,20 @@ workflowLinks:
     workflow: .github/workflows/deploy.yml
 
 # Default: full. How far a private session's GitHub token reaches; a private session acts as its owner either way.
-# full is the owner's token as GitHub issued it, reaching every repo they can write to that the GitHub App is on. repo
+# full is the owner's token scoped by GitHub to the console's repos of this repo's owner and the permissions sessions
+# get; on an installation with WOODSHED_FULL_OWNER_TOKEN=1, the token as GitHub issued it, reaching every repo they can
+# write to that the GitHub App is on. repo
 # has GitHub scope it to this repo and the permissions sessions get, for a repo whose content outsiders write, such as
 # public issues and comments. Shared sessions and questions use the App's token, whatever this says.
 githubAccess: repo
+
+# Default: none. Whether a coding session's GitHub token may change the repo's GitHub Actions workflows: write adds
+# workflows: write to it, so a session can push a change under .github/workflows/, which GitHub otherwise refuses. A
+# workflow can read the repo's secrets, so leave it none where sessions start from content outsiders write. Read from
+# the default branch; the GitHub App must have Workflows: Read and write. Questions, reviews and QA stay read-only. It
+# gates every token a session gets, unless the installation sets WOODSHED_FULL_OWNER_TOKEN=1: then githubAccess: full
+# hands the owner's token as GitHub issued it, which carries whatever the App was granted, workflows included.
+githubWorkflows: write
 
 # Default: null. Files in the repo: its rules for sessions, added after Woodshed's own, and its environment notes.
 rules: .woodshed/rules.md
@@ -216,6 +226,9 @@ pullRequests:
     workflow: .github/workflows/review.yml
     # Default: null. What a commit subject carries to run the review again.
     rerun: '[review]'
+    # Default: []. Other tags that start the review too, as `rerun` does: a shortcut the repo already uses, say. The
+    # console still names `rerun` wherever it says how to start a review. Needs `rerun`.
+    rerunAliases: ['[ai]']
     # Default: null. Who posts the review's PR comment, whose risk areas the decision brief quotes.
     commentAuthor: review-bot[bot]
     # Default: actions. Where the review runs: `actions` in the `workflow` above, or `woodshed` in a review session the
@@ -264,3 +277,22 @@ pullRequests:
   # start sessions by hand. Consoles that act as the same App all match it, unless a slash names one by the name it is
   # given (WOODSHED_RUNS_ON_NAME): acme-woodshed[bot]/staging.
   runsOn: acme-woodshed[bot]
+  # Default: null. The console merges a pull request by itself once its rules pass. It needs `review` (it merges only
+  # what the review approved) and `mergeRisk` (it gates on the tier). With `qa` set, QA must pass, though its "nothing to
+  # test" counts when `paths` is set. Any other check failing or still running, or a branch from a fork, blocks it. With
+  # `runsOn` set, only that console merges.
+  autoMerge:
+    # Required. The off switch: nothing auto-merges unless this is true.
+    enabled: true
+    # Default: [Low]. The merge-risk tiers allowed to auto-merge.
+    tiers: [Low]
+    # Default: []. When set, every changed file must be within one of these: a path, a directory (ending in `/`), a
+    # prefix (ending in `*`), or a glob as in a workflow's `paths` (`**/*.test.ts`). Empty allows any files.
+    paths: [docs/, README.md, '**/*.md']
+    # Default: .github/, .woodshed/, .claude/ and every CLAUDE.md, AGENTS.md and SKILL.md. A change to any of these
+    # always waits for a person, whatever its tier: they are how a pull request could vouch for itself. Same rule forms
+    # as `paths`; [] holds none.
+    holdPaths: [.github/, .woodshed/, .claude/, '**/CLAUDE.md', '**/AGENTS.md', '**/SKILL.md']
+    # Default: `paths`. When QA's planner finds nothing to test, the pull request may still merge if every changed file
+    # is within these. Empty or unset with `paths` empty: QA must pass.
+    qaSkipPaths: ['**/*.md']

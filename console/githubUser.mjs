@@ -151,7 +151,7 @@ export function createGitHubUser({
     const secret = clientSecret();
     if (!secret) {
       console.warn('githubUser: no scoped token, the console has no client secret', { login, repo });
-      return null;
+      return { failed: 'no client secret' };
     }
     const id = await clientId();
     const [owner] = repo.split('/');
@@ -169,12 +169,15 @@ export function createGitHubUser({
     } catch (err) {
       if (!(err instanceof TypeError)) throw err;
       console.warn('githubUser: GitHub did not answer the scoped token request', { login, repo, message: String(err.message).slice(0, 80) });
-      return null;
+      return { failed: 'unreachable' };
     }
     const answer = await res.json().catch(() => ({}));
     if (!res.ok || !answer.token) {
-      console.warn('githubUser: GitHub refused a scoped token', { login, repo, status: res.status });
-      return null;
+      // GitHub's rate limit answers 403 or 429, and says so in its headers or message: it passes, unlike a refusal.
+      const rateLimited = res.status === 429 || res.headers?.get?.('x-ratelimit-remaining') === '0'
+        || /rate limit/i.test(String(answer.message ?? ''));
+      console.warn('githubUser: GitHub refused a scoped token', { login, repo, status: res.status, rateLimited });
+      return { failed: 'refused', status: res.status, rateLimited };
     }
     const expiresAt = Date.parse(answer.expires_at ?? '') || from.expiresAt;
     console.log('githubUser: scoped token made', { login, repo, repos: names.length });
@@ -188,32 +191,38 @@ export function createGitHubUser({
    * @param {{repo: string, repos?: string[], permissions: Record<string, 'read'|'write'>}} scope  `repo` is owner/name;
    *   `repos`, more owner/name repos the same token reaches beside it. GitHub scopes a token to one owner's repos, so
    *   any of another owner's are left out
+   * @param {{why?: string, status?: number}} [outcome]  when it answers null, says why: `not connected`, `disconnecting`,
+   *   `no client secret`, `unreachable`, or `refused` with GitHub's `status`, and `rateLimited` when that was a rate limit
    * @returns {Promise<{token: string, expiresAt: number}|null>}  null when they have not connected GitHub, or GitHub
    *   (or a console with no client secret) made none: the caller falls back to the App's token for that repo
    * @throws {Error}  `shown`, as tokenFor, when they had connected and GitHub refuses them now
    */
-  async function scopedTokenFor(login, scope) {
+  async function scopedTokenFor(login, scope, outcome = {}) {
     if (disconnecting.has(loginKey(login))) {
       console.log('githubUser: no scoped token, a Disconnect is running', { login, repo: scope.repo });
+      outcome.why = 'disconnecting';
       return null;
     }
     const since = disconnectsOf(login);
     const from = await tokenFor(login);
     if (!from) {
       forgetScoped(login);
+      outcome.why = 'not connected';
       return null;
     }
     const owner = scope.repo.split('/')[0].toLowerCase();
     const names = [...new Set([scope.repo, ...(scope.repos ?? [])]
       .filter((r) => r.split('/')[0].toLowerCase() === owner)
       .map((r) => r.split('/')[1].toLowerCase()))].sort();
-    const key = `${loginKey(login)}\n${owner}/${names.join(',')}`;
+    // A project whose file starts or stops allowing workflows gets a token of its own, never one made for the other.
+    const perms = Object.keys(scope.permissions ?? {}).sort().map((name) => `${name}=${scope.permissions[name]}`).join(',');
+    const key = `${loginKey(login)}\n${owner}/${names.join(',')}\n${perms}`;
     const held = scoped.get(key);
     if (held && held.from === from.token && held.expiresAt - now() >= REFRESH_MARGIN_MS) return { token: held.token, expiresAt: held.expiresAt };
     if (!scoping.has(key)) {
       // A Disconnect while GitHub was answering: the new token is ended, not kept, as a refresh's is.
       const making = makeScoped(login, from, { ...scope, names }).then(async (made) => {
-        if (!made || (disconnectsOf(login) === since && !disconnecting.has(loginKey(login)) && userSettings.view(login).github.connected)) return made;
+        if (!made || made.failed || (disconnectsOf(login) === since && !disconnecting.has(loginKey(login)) && userSettings.view(login).github.connected)) return made;
         console.log('githubUser: disconnected while a scoped token was made, ending it', { login, repo: scope.repo });
         await revoke(login, made.token);
         return null;
@@ -221,7 +230,12 @@ export function createGitHubUser({
       scoping.set(key, making.finally(() => scoping.delete(key)));
     }
     const made = await scoping.get(key);
-    if (!made) return null;
+    if (!made || made.failed) {
+      outcome.why = made?.failed ?? 'disconnecting';
+      if (made?.status) outcome.status = made.status;
+      if (made?.rateLimited) outcome.rateLimited = true;
+      return null;
+    }
     scoped.set(key, made);
     return { token: made.token, expiresAt: made.expiresAt };
   }

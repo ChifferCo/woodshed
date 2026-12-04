@@ -290,7 +290,7 @@ export async function main(argv, deps = {}) {
   const say = (text) => { if (!json) stdout.write(`${text}\n`); };
 
   // `deadlineMs` in place of the usual 20 s, for a write the console answers only once it is done (a session's stop).
-  async function call(origin, pathname, { method = 'GET', body, token, timeoutMs = REQUEST_MS, deadlineMs = null } = {}) {
+  async function call(origin, pathname, { method = 'GET', body, token, timeoutMs = REQUEST_MS, deadlineMs = null, headers = {} } = {}) {
     let res;
     try {
       res = await fetchFn(`${origin}${pathname}`, {
@@ -300,6 +300,7 @@ export async function main(argv, deps = {}) {
           'user-agent': `woodshed-cli/${VERSION}`, accept: 'application/json',
           ...(body ? { 'content-type': 'application/json' } : {}),
           ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
         redirect: 'manual',
@@ -638,8 +639,23 @@ export async function main(argv, deps = {}) {
     }
     if (args.command === 'config') {
       // A value may follow `--`, so one that starts with - is never read as an option.
-      return await configCommand({ origin, rest: [...args.args, ...(args.rest ?? [])] }, {
-        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, fail: (message, opts) => new CliError(message, opts),
+      const noWait = args.args.includes('--no-wait');
+      // --scope my|console (or --scope=console), before any `--`: whose settings, the person's own or the console's.
+      let scope = 'my';
+      const own = [];
+      for (let i = 0; i < args.args.length; i += 1) {
+        const word = args.args[i];
+        if (word === '--no-wait') continue;
+        if (word === '--scope' || word.startsWith('--scope=')) {
+          scope = word === '--scope' ? args.args[++i] : word.slice('--scope='.length);
+          // my, console, or the scope of the program the console runs in (its own settings), which the console names.
+          if (!/^[a-z][a-z-]{0,19}$/.test(String(scope ?? ''))) throw new CliError('--scope takes my, console, or the scope of the program the console runs in, such as org');
+          continue;
+        }
+        own.push(word);
+      }
+      return await configCommand({ origin, rest: [...own, ...(args.rest ?? [])] }, {
+        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, scope, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
       });
     }
     if (args.command === 'settings') {

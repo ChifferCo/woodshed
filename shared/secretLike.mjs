@@ -15,6 +15,8 @@ export const SECRET_CONTENT = [
   ['an AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
   ['a live Stripe key', /\b[rs]k_live_[A-Za-z0-9]{16,}/],
   ['a Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
+  // As a Grok Build sign-in takes it (shared/agents.cjs, checkSignIn).
+  ['an xAI API key', /\bxai-[0-9A-Za-z_-]{20,}/],
   // Woodshed's own: a computer's command line sign-in (cliSignIn.mjs), and the database tunnel's (dbTunnel.mjs).
   ['a Woodshed command line token', /\bwsc_[0-9a-f]{64}\b/],
   ['a Woodshed database tunnel token', /\bwt_[0-9a-f]{64}\b/],

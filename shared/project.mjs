@@ -62,7 +62,7 @@ export function checkoutDir(repo) {
 
 // Each section's fields, by its path ('' is the file): project.reference.yaml writes each one, which a test checks.
 export const PROJECT_FIELDS = Object.freeze({
-  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'githubAccess', 'rules', 'setup', 'pullRequests'],
+  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'githubAccess', 'githubWorkflows', 'rules', 'setup', 'pullRequests'],
   dependencies: ['installs'],
   'dependencies.installs': ['dir', 'files', 'command', 'output'],
   envFiles: ['path', 'secret', 'defaults', 'overrides'],
@@ -73,13 +73,16 @@ export const PROJECT_FIELDS = Object.freeze({
   'services.data': ['dir', 'keep'],
   app: ['start', 'stop', 'frontendPort', 'backendPort', 'logs', 'paths', 'howToProve'],
   apps: ['name', 'label', 'start', 'stop', 'frontendPort', 'backendPort', 'logs', 'paths', 'howToProve'],
-  pullRequests: ['review', 'suites', 'qa', 'mergeRisk', 'runsOn'],
-  'pullRequests.review': ['author', 'heading', 'workflow', 'rerun', 'commentAuthor', 'runner'],
+  pullRequests: ['review', 'suites', 'qa', 'mergeRisk', 'runsOn', 'autoMerge'],
+  'pullRequests.review': ['author', 'heading', 'workflow', 'rerun', 'rerunAliases', 'commentAuthor', 'runner'],
   'pullRequests.suites': ['name', 'workflow', 'jobs', 'rerun'],
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
   workflowLinks: ['label', 'workflow'],
+  'pullRequests.autoMerge': ['enabled', 'tiers', 'paths', 'holdPaths', 'qaSkipPaths'],
 });
+
+const MERGE_TIERS = ['Low', 'Medium', 'High'];
 
 const PLACEHOLDER = /\{\{([A-Z_][A-Z0-9_]*)(\?)?\}\}/g;
 
@@ -108,12 +111,21 @@ function boolean(value, field) {
   return value;
 }
 
-// How far a private session's GitHub token reaches: `full` is its owner's token as GitHub issued it, `repo` that token
-// scoped by GitHub to this repo and the session permissions.
+// How far a private session's GitHub token reaches: `full` is its owner's token scoped by GitHub to the console's repos
+// of this repo's owner (as GitHub issued it where WOODSHED_FULL_OWNER_TOKEN=1), `repo` that token scoped to this repo
+// alone; both with the session permissions.
 export const GITHUB_ACCESS = Object.freeze(['full', 'repo']);
 
 function githubAccess(value) {
   if (!GITHUB_ACCESS.includes(value)) fail(`githubAccess must be one of ${GITHUB_ACCESS.join(', ')} (it is ${JSON.stringify(value)})`);
+  return value;
+}
+
+// Whether a coding session's GitHub token may change `.github/workflows/`: `none` leaves workflows out, `write` adds it.
+export const GITHUB_WORKFLOWS = Object.freeze(['none', 'write']);
+
+function githubWorkflows(value) {
+  if (!GITHUB_WORKFLOWS.includes(value)) fail(`githubWorkflows must be one of ${GITHUB_WORKFLOWS.join(', ')} (it is ${JSON.stringify(value)})`);
   return value;
 }
 
@@ -520,9 +532,9 @@ export function appNamed(project, name) {
 // the review whose verdict counts, the suites whose jobs must pass, and the QA and Merge risk checks the brief quotes.
 // The console has no names of its own for any of them (console/prAnnouncer.mjs, decisionBrief.mjs).
 function pullRequests(value) {
-  const p = fields(value, 'pullRequests', PROJECT_FIELDS.pullRequests, { review: null, suites: [], qa: null, mergeRisk: null, runsOn: null });
+  const p = fields(value, 'pullRequests', PROJECT_FIELDS.pullRequests, { review: null, suites: [], qa: null, mergeRisk: null, runsOn: null, autoMerge: null });
   const review = nullable(p.review, 'pullRequests.review', (r) => {
-    const f = fields(r, 'pullRequests.review', PROJECT_FIELDS['pullRequests.review'], { rerun: null, commentAuthor: null, runner: 'actions', workflow: null, author: null });
+    const f = fields(r, 'pullRequests.review', PROJECT_FIELDS['pullRequests.review'], { rerun: null, rerunAliases: [], commentAuthor: null, runner: 'actions', workflow: null, author: null });
     if (!QA_RUNNERS.includes(f.runner)) fail(`pullRequests.review.runner must be one of ${QA_RUNNERS.join(', ')} (it is ${JSON.stringify(f.runner)})`);
     // With `actions` the review runs in a workflow, named here; with `woodshed` it runs as a console session and the
     // workflow is the console's App, not a file (so the merge-risk check is trusted from the App, not a workflow run).
@@ -531,9 +543,11 @@ function pullRequests(value) {
     // A session's verdict and comment are the console's own Apps', whose logins it fills in (console/reviewLogins.mjs).
     if (f.runner !== 'woodshed' && !Object.hasOwn(r, 'author')) fail('pullRequests.review is missing author');
     const author = f.runner === 'woodshed' && !Object.hasOwn(r, 'author') ? null : string(f.author, 'pullRequests.review.author');
+    if (Array.isArray(f.rerunAliases) && f.rerunAliases.length && f.rerun === null) fail('pullRequests.review.rerunAliases needs rerun: with no rerun, every commit is reviewed already');
     return {
       author, heading: string(f.heading, 'pullRequests.review.heading'),
       workflow, rerun: nullable(f.rerun, 'pullRequests.review.rerun', string),
+      ...(f.rerunAliases?.length ? { rerunAliases: list(f.rerunAliases, 'pullRequests.review.rerunAliases', string) } : {}),
       commentAuthor: nullable(f.commentAuthor, 'pullRequests.review.commentAuthor', string), runner: f.runner,
     };
   });
@@ -571,10 +585,29 @@ function pullRequests(value) {
   // Left out, every console the repo is connected to does its automatic work, as before. `<app>/<console>` names one of
   // the consoles that act as one App, by the name it is given (WOODSHED_RUNS_ON_NAME).
   const runsOn = p.runsOn === null ? null : string(p.runsOn, 'pullRequests.runsOn');
+  // The console merges a pull request by itself when its rules pass: a merge-risk tier it allows, QA passed (when QA is
+  // configured), and every file within `paths` (when set). It needs the review's approval and the trusted tier to read.
+  const autoMerge = nullable(p.autoMerge, 'pullRequests.autoMerge', (a) => {
+    const f = fields(a, 'pullRequests.autoMerge', PROJECT_FIELDS['pullRequests.autoMerge'], { tiers: ['Low'], paths: [], holdPaths: null, qaSkipPaths: null });
+    if (!review) fail('pullRequests.autoMerge needs pullRequests.review: it merges only what the review approved');
+    if (!mergeRisk) fail('pullRequests.autoMerge needs pullRequests.mergeRisk: it gates on the merge-risk tier');
+    const tiers = list(f.tiers, 'pullRequests.autoMerge.tiers', (t, where) => {
+      const tier = string(t, where);
+      if (!MERGE_TIERS.includes(tier)) fail(`${where} must be one of ${MERGE_TIERS.join(', ')}`);
+      return tier;
+    });
+    return {
+      enabled: boolean(f.enabled, 'pullRequests.autoMerge.enabled'),
+      tiers, paths: list(f.paths, 'pullRequests.autoMerge.paths', repoPath),
+      // Unset, they are the console's defaults (console/autoMerge.mjs): writing [] for `holdPaths` holds nothing.
+      ...(f.holdPaths === null ? {} : { holdPaths: list(f.holdPaths, 'pullRequests.autoMerge.holdPaths', repoPath) }),
+      ...(f.qaSkipPaths === null ? {} : { qaSkipPaths: list(f.qaSkipPaths, 'pullRequests.autoMerge.qaSkipPaths', repoPath) }),
+    };
+  });
   if (runsOn !== null && !RUNS_ON.test(runsOn)) {
     fail(`pullRequests.runsOn must be a GitHub App's login, as acme-woodshed[bot], or one of its consoles, as acme-woodshed[bot]/staging (it is ${JSON.stringify(runsOn)})`);
   }
-  return { review, suites, qa, mergeRisk, ...(runsOn ? { runsOn } : {}) };
+  return { review, suites, qa, mergeRisk, autoMerge, ...(runsOn ? { runsOn } : {}) };
 }
 
 // GitHub runs a workflow only from this folder, never one under it, and its page is named after the file alone.
@@ -604,7 +637,7 @@ function workflowLinks(value) {
 // Only `version` must be written: everything else left out is none.
 const TOP_DEFAULTS = {
   dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: null, editor: false, consoleLinks: true, workflowLinks: null,
-  githubAccess: 'full', rules: null, setup: null, pullRequests: null,
+  githubAccess: 'full', githubWorkflows: 'none', rules: null, setup: null, pullRequests: null,
 };
 
 /**
@@ -617,7 +650,7 @@ const TOP_DEFAULTS = {
  *   app: object|null,
  *   apps: {name: string, label: string}[],
  *   editor: boolean, consoleLinks: boolean, workflowLinks: {label: string, workflow: string}[]|null, githubAccess: 'full'|'repo',
- *   rules: string|null, setup: string|null, pullRequests: object|null}}
+ *   githubWorkflows: 'none'|'write', rules: string|null, setup: string|null, pullRequests: object|null}}
  * @throws {Error}  naming the field that is wrong or missing
  */
 export function parseProject(raw) {
@@ -639,6 +672,7 @@ export function parseProject(raw) {
     consoleLinks: boolean(project.consoleLinks, 'consoleLinks'),
     workflowLinks: nullable(project.workflowLinks, 'workflowLinks', workflowLinks),
     githubAccess: githubAccess(project.githubAccess),
+    githubWorkflows: githubWorkflows(project.githubWorkflows),
     rules: nullable(project.rules, 'rules', repoPath),
     setup: nullable(project.setup, 'setup', repoPath),
     pullRequests: nullable(project.pullRequests, 'pullRequests', pullRequests),
@@ -648,7 +682,7 @@ export function parseProject(raw) {
 /** What a repo with no project file gets: Woodshed's own rules, and nothing else. */
 export const EMPTY_PROJECT = Object.freeze({
   version: PROJECT_VERSION, dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: [], editor: false, consoleLinks: true,
-  workflowLinks: null, githubAccess: 'full', rules: null, setup: null, pullRequests: null,
+  workflowLinks: null, githubAccess: 'full', githubWorkflows: 'none', rules: null, setup: null, pullRequests: null,
 });
 
 // The default branch's copy, or null when it has no such file. Anything else git fails on (no remote branch, not a

@@ -12,7 +12,7 @@ const read = (file) => fs.readFileSync(path.join(DIR, file), 'utf8');
 
 test('the console gets WOODSHED_PROJECTS only when projects is set, quoted for YAML', () => {
   const stack = read('baseBoxStack.sh.tftpl');
-  assert.match(stack, / {6}- \$\{prefix\}REPO=\$\{repo\}\n%\{ endif ~\}\n%\{ if projects != "" ~\}\n {6}#[^\n]*\n {6}- \$\{jsonencode\("\$\{prefix\}PROJECTS=\$\{replace\(projects, "\$", "\$\$"\)\}"\)\}\n%\{ endif ~\}\n/);
+  assert.match(stack, / {6}- WOODSHED_REPO=\$\{repo\}\n%\{ endif ~\}\n%\{ if projects != "" ~\}\n {6}#[^\n]*\n {6}- \$\{jsonencode\("WOODSHED_PROJECTS=\$\{replace\(projects, "\$", "\$\$"\)\}"\)\}\n%\{ endif ~\}\n/);
   const box = read('baseBox.tf');
   assert.match(box, /projects_json = length\(var\.projects\) == 0 \? "" :/, 'no projects, no line');
   assert.match(box, / {4}projects {11}= local\.projects_json\n/);
@@ -45,7 +45,7 @@ test('without sessions_on_github_repo the console gets no WOODSHED_REPO, and may
   assert.match(vars, /variable "sessions_on_github_repo" \{[^}]*type {8}= bool\n {2}default {5}= true\n\}/, 'on by default: an installation that sets nothing keeps its repo');
   assert.match(vars, /condition {5}= length\(var\.projects\) == 0 \|\| !var\.sessions_on_github_repo \|\| anytrue/);
   assert.match(read('baseBox.tf'), / {4}repo {15}= var\.sessions_on_github_repo \? var\.github_repo : ""\n/);
-  assert.match(read('baseBoxStack.sh.tftpl'), /%\{ if repo != "" ~\}\n {6}- \$\{prefix\}REPO=\$\{repo\}\n%\{ endif ~\}\n/);
+  assert.match(read('baseBoxStack.sh.tftpl'), /%\{ if repo != "" ~\}\n {6}- WOODSHED_REPO=\$\{repo\}\n%\{ endif ~\}\n/);
   // The deploy workflow's roles and the image still come from github_repo.
   assert.match(read('github.tf'), /repo:\$\{var\.github_repo\}:environment:\$\{local\.p\}-images/);
 });

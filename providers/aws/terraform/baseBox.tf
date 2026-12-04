@@ -149,6 +149,7 @@ data "aws_iam_policy_document" "base_box" {
         aws_secretsmanager_secret.slack_bot_token.arn,
         aws_secretsmanager_secret.slack_signing.arn,
         aws_secretsmanager_secret.oidc_signing_key.arn,
+        aws_secretsmanager_secret.antigravity_oauth_client_secret.arn,
       ],
     )
   }

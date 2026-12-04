@@ -273,7 +273,12 @@ What to know:
 ### Production access and the lockdown
 
 A session that may use production (`../../docs/reference.md`, "Production access") never gets the machine's Docker:
-its root could join the session to any network again. Its own, under Sysbox, stays, since what it starts shares the
+its root could join the session to any network again. Unless the launcher says
+`lockdownOutsideMachine: true` (`createDockerLauncher`): root on the machine it hands the socket of cannot undo the
+lockdown, since a firewall outside that machine enforces it (a VM of the session's own, behind its host's firewall).
+Then an eligible session that is not tainted gets the socket as any other does, and its endpoint says `lockdownOutside`
+so the console may lock it down while it holds it. A launcher that sets it must also discard the machine's Docker state (volumes, images, containers) when the session stops, since production data the session reached can sit there; the VM's lifecycle, not this launcher, does that. A session already tainted at its start (a resume) still gets none:
+what it holds must not sit in containers on a Docker. Its own, under Sysbox, stays, since what it starts shares the
 session's network. When the session is tainted, `dockerLauncher.mjs`'s `lockDown` moves it, outside its container:
 
 1. a network of its own, `woodshed-locked-<id>`, `--internal` and with no address of the machine's on it
@@ -494,12 +499,10 @@ retry, which the GitHub poll then finds.
 1. Stop the console, then the services, with the same env file as `up`, since compose reads its required values for
    `down` too: `docker compose -f woodshed/providers/local/compose.yml -f woodshed/providers/local/postgres.yml -f woodshed/providers/local/mongo.yml -f ~/woodshed/services.yml --env-file ~/woodshed/stack.env down`, with the files you run.
 2. Remove the sessions' containers and any kept db-admin run (two filters in one `docker ps` must both match, so one
-   each). A session started before its label was `woodshed.session` has `woodshed-cloud.session`, the second line, which
-   goes in a later release:
+   each):
 
    ```bash
    docker ps -aq --filter label=woodshed.session | xargs -r docker rm -f
-   docker ps -aq --filter label=woodshed-cloud.session | xargs -r docker rm -f
    docker ps -aq --filter label=woodshed.db-admin=1 | xargs -r docker rm -f
    ```
 

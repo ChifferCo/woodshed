@@ -26,6 +26,11 @@
     { id: 'tab', then: '1–4', what: 'The session\'s tabs, in their order on its bar', page: 'showTab' },
     // Herdr's goto picker filtered to the blocked: the next session, after the one shown, that waits on you.
     { id: 'needsYou', then: 'N', what: 'Next session that needs you', page: 'nextNeedsYou' },
+    // Tiles (session.js, tiles.cjs): Ctrl and Alt with an arrow or W, the same on every computer (⌃⌥ on a Mac, where ⌘
+    // with an arrow is a line's start and end in a terminal). Read in a terminal and a field too, before xterm, claude
+    // or codex can take them, and only while the page shows tiles: otherwise they are the terminal's, as before.
+    { id: 'tileMove', mod: '⌃⌥←↑↓→', what: 'Move to the tile on that side', page: 'tileKey' },
+    { id: 'tileClose', mod: '⌃⌥W', what: 'Close the tile', page: 'tileKey' },
     // Only where there is a list (notificationBell.js): a page with no one signed in leaves it off the sheet.
     { id: 'notifications', mod: '⌘J', what: 'Notifications', bell: true },
     { id: 'settings', mod: '⇧⌘,', what: 'Display settings: theme, review files, Chat or TUI' },
@@ -108,12 +113,19 @@
     };
   }
 
+  const TILE_DIRS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  /** @returns {'left'|'right'|'up'|'down'|null}  the side an arrow names, for tileMove */
+  function tileDir(e) {
+    return TILE_DIRS[e.key] ?? null;
+  }
+
   /** @returns {boolean}  whether this browser is on an Apple computer, where ⌘ is the key */
   function isMac(nav) {
     return /Mac|iPhone|iPad/.test(String(nav?.platform || nav?.userAgent || ''));
   }
 
-  const MAC_WORDS = { '⇧': 'Shift', '⌘': 'Ctrl', '⌥': 'Alt' };
+  // ⌃ is Ctrl on a Mac too: a combo that needs Ctrl there, not ⌘, writes it so.
+  const MAC_WORDS = { '⌃': 'Ctrl', '⇧': 'Shift', '⌘': 'Ctrl', '⌥': 'Alt' };
   // A key written as a symbol on a Mac and as its name elsewhere.
   const KEY_WORDS = { '↵': 'Enter' };
   /**
@@ -126,7 +138,7 @@
     const key = chars.filter((c) => !MAC_WORDS[c]).join('');
     if (mac) return [...mods, key];
     // Ctrl first, as Windows and Linux write it.
-    const order = ['⌘', '⇧', '⌥'].filter((m) => mods.includes(m));
+    const order = ['⌃', '⌘', '⇧', '⌥'].filter((m) => mods.includes(m));
     return [...order.map((m) => MAC_WORDS[m]), KEY_WORDS[key] || key];
   }
 
@@ -165,6 +177,12 @@
       // Any other key is what it would have been without the mode: / still opens the palette.
       if (move) return move;
     }
+    // Ctrl+Alt is tiles' wherever it is pressed (a terminal, a field), and nothing else of ours.
+    // AltGr types a character (Windows sends it as Ctrl+Alt): it is the person's, never a key of ours.
+    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && !e.getModifierState?.('AltGraph')) {
+      if (tileDir(e)) return 'tileMove';
+      return code === 'KeyW' ? 'tileClose' : null;
+    }
     if (e.metaKey || (e.ctrlKey && !where.inFrame)) {
       if (e.altKey) return null;
       if (e.key === '?' || (e.shiftKey && code === 'Slash')) return 'keys';
@@ -187,5 +205,5 @@
     return null;
   }
 
-  return { SHORTCUTS, byId, isMac, isTap, doubleTap, caps, label, takesTyping, match, tabOf };
+  return { SHORTCUTS, byId, isMac, isTap, doubleTap, caps, label, takesTyping, match, tabOf, tileDir };
 });

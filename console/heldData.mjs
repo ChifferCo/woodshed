@@ -6,7 +6,7 @@
 import { spanText } from './consoleSettings.mjs';
 import { sessionDatabaseName } from './databases.mjs';
 import { sharedHomeName } from './homes.mjs';
-import { ACTIVE_STATUSES, keptIds } from './sessions.mjs';
+import { ACTIVE_STATUSES, isAsk, keptIds } from './sessions.mjs';
 
 // Past this a start or a stop is stuck: a start gives up at 15 minutes, a stop's checkpoint at 90 seconds.
 export const STUCK_MS = 20 * 60_000;
@@ -28,10 +28,14 @@ export function heldReport({ sessions, records, homes, now, dropRetryMs }) {
   const keep = keptIds(sessions);
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const ref = (s) => (s ? { sessionKind: s.kind, number: s.number, prUrl: s.prUrl ?? null } : { sessionKind: null, number: null, prUrl: null });
+  // A question from Slack is its asker's alone (sessions.mjs, canSee): its title, the question's first line, is not
+  // listed, nor anything an admin could not open. It is still listed, with what it holds, and deleted on its own.
+  const titleOf = (s) => (s && isAsk(s) ? null : s?.title ?? null);
+  const question = (s) => (s && isAsk(s) ? { question: true } : {});
   const held = sessions
     .filter((s) => !s.owner && s.kept && !ACTIVE_STATUSES.has(s.status))
     .map((s) => ({
-      id: s.id, title: s.title, ...ref(s), stopReason: s.stopReason ?? null,
+      id: s.id, title: titleOf(s), ...question(s), ...ref(s), stopReason: s.stopReason ?? null,
       stoppedAt: s.stoppedAt ?? null, deletesAt: s.deletesAt ?? null, prClosedAt: s.prClosedAt ?? null, prMerged: Boolean(s.prMerged),
       database: records[s.id] ? sessionDatabaseName(s.id) : null,
       home: homes ? Boolean(homeIds.get(s.id)) : null, homeBytes: homeIds.get(s.id)?.bytes ?? null,
@@ -43,7 +47,7 @@ export function heldReport({ sessions, records, homes, now, dropRetryMs }) {
     const from = s.status === 'starting' ? s.startedAt : s.status === 'stopping' ? s.stoppingAt : null;
     if (!from || since(from, now) <= STUCK_MS) continue;
     stalled.push({
-      kind: 'stuck', id: s.id, title: s.title, ...ref(s), status: s.status,
+      kind: 'stuck', id: s.id, title: titleOf(s), ...question(s), ...ref(s), status: s.status,
       why: `Stuck in ${s.status} for ${spanText(since(from, now))}${s.status === 'stopping' ? ': its last push never answered' : ''}`,
       meta: [records[s.id] ? sessionDatabaseName(s.id) : null].filter(Boolean),
     });
@@ -55,7 +59,7 @@ export function heldReport({ sessions, records, homes, now, dropRetryMs }) {
     const session = byId.get(id);
     const error = record.error ? ` (${record.error})` : '';
     stalled.push({
-      kind: 'databases', id, title: session?.title ?? null, ...ref(session), orphan: !session,
+      kind: 'databases', id, title: titleOf(session), ...question(session), ...ref(session), orphan: !session,
       why: session
         ? `Deleted${session.cleanedAt ? ` ${spanText(since(session.cleanedAt, now))} ago` : ''}, but its databases are still there: the drop did not work${error}`
         : `Databases with no session in the console${error}`,
@@ -66,7 +70,7 @@ export function heldReport({ sessions, records, homes, now, dropRetryMs }) {
     if (keep.has(home.id)) continue;
     const session = byId.get(home.id);
     stalled.push({
-      kind: 'home', id: home.id, title: session?.title ?? null, ...ref(session), orphan: !session,
+      kind: 'home', id: home.id, title: titleOf(session), ...question(session), ...ref(session), orphan: !session,
       why: session ? 'Deleted, but its saved conversation is still there: its delete has not worked yet' : 'A saved conversation with no session in the console',
       meta: [`${sharedHomeName(home.id)}/claude-home.tar.gz`, megabytes(home.bytes)],
     });

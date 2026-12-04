@@ -132,7 +132,7 @@
       // agy's own --mode accept-edits and plan, --dangerously-skip-permissions for auto (the container is the sandbox, as
       // for codex), and its own policy, which asks before a command, for default (session/entrypoint.sh: antigravityFlags).
       modeRanks: { plan: RANKS.readOnly, default: RANKS.asksFirst, acceptEdits: RANKS.edits, auto: RANKS.everything },
-      efforts: ['', 'low', 'medium', 'high', 'xhigh', 'max'], modelHint: 'gemini-3.1-pro-low', modelRe: MODEL_NAME, reviews: false,
+      efforts: ['', 'low', 'medium', 'high', 'xhigh', 'max'], modelHint: 'gemini-3.1-pro-low', modelRe: MODEL_NAME, reviews: true,
       usageUrl: 'https://antigravity.google/', docsUrl: 'https://antigravity.google/docs/cli/reference/',
     },
   };
@@ -145,6 +145,17 @@
   const OWN_ONLY_AGENTS = Object.freeze(OWN_SIGN_IN_AGENTS.filter((id) => !AGENTS[id].signIn.optional));
   /** The agents that may review a pull request, in the order a review's comment names them. */
   const REVIEW_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => AGENTS[id].reviews));
+  /**
+   * The agents whose review runs on their owner's own sign-in alone, with a switch for it on My settings: those that review
+   * and have no team credential (Grok Build, OpenCode).
+   */
+  const OWN_SIGN_IN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && !AGENTS[id].teamCredential));
+  /**
+   * The reviewers that have a team credential and may also review on their author's own login, (Antigravity CLI's Google login, which the
+   * console's proxy adds to agy's calls: antigravityLoginProxy.mjs). A switch on My settings, off until the author turns it on:
+   * a login saved for sessions is never used by a review by itself, and an author's plan spends its own limits.
+   */
+  const OWN_LOGIN_REVIEWERS = Object.freeze(REVIEW_AGENT_IDS.filter((id) => AGENTS[id].signIn && AGENTS[id].teamCredential));
   /**
    * The OpenCode providers a review may run on, in the order one is picked from the author's auth.json: an API key
    * (`{type: 'api'}`) for a provider whose API the console's proxy forwards as it is, with the key in a known header.
@@ -338,5 +349,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

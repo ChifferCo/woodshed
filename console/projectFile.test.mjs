@@ -59,7 +59,7 @@ test('the gates for a pull request are the file\'s pullRequests; an unread file 
   ].join('\n'));
   const reader = createProjectReader({ github: { projectFile: async () => gated } });
   assert.deepEqual(await reader.pullRequests(), {
-    review: null, suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: '[e2e]' }], qa: null, mergeRisk: null,
+    review: null, suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: '[e2e]' }], qa: null, mergeRisk: null, autoMerge: null,
   });
   assert.equal(await createProjectReader({ github: { projectFile: async () => PROJECT } }).pullRequests(), null);
   assert.equal(await createProjectReader({ github: { projectFile: async () => null } }).pullRequests(), null, 'no project file');
@@ -93,6 +93,18 @@ test('githubAccess is the file\'s, full with no file or none written, and null w
   assert.equal(await reader(async () => PROJECT).githubAccess(), 'full', 'left out');
   assert.equal(await reader(async () => null).githubAccess(), 'full', 'no project file');
   assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubAccess(), null);
+});
+
+test('githubWorkflows is the file\'s, none with no file or none written, and null when the file could not be read', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const reader = (projectFile) => createProjectReader({ github: { projectFile } });
+  assert.equal(await reader(async () => `${PROJECT}githubWorkflows: write\n`).githubWorkflows(), 'write');
+  assert.equal(await reader(async () => PROJECT).githubWorkflows(), 'none', 'left out');
+  assert.equal(await reader(async () => null).githubWorkflows(), 'none', 'no project file');
+  assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubWorkflows(), null);
+  const withInstallation = (projectFile) => createProjectReader({ github: { projectFile }, installationFile: () => ({ text: `${PROJECT}githubWorkflows: write\n` }) });
+  assert.equal(await withInstallation(async () => 'version: 99\n').githubWorkflows(), null, 'the repo\'s own file unparsed: not the installation\'s write');
+  assert.equal(await withInstallation(async () => null).githubWorkflows(), 'write', 'a repo with no file: the installation\'s file speaks for it');
 });
 
 test('files asked for at once share one read, and none of them sees an empty answer', async () => {
