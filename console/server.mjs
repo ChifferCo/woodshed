@@ -37,6 +37,10 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/arrange-page         {"on": true|false}   Let my sessions arrange my page: whether woodshed-session show
+//                                     and woodshed session show open tiles on my open page (pageLayout.mjs, viewPrefs.mjs)
+//   POST /api/layout/ack              {"request", "shown"}   this page's answer to a `layout` event on its live stream:
+//                                     whether it opened the tile (pageLayout.mjs)
 //   POST /api/my/claude-token/remove
 //   POST /api/my/claude-token/shared {"on": true}   shared sessions you start (GitHub or the console) run on your token
 //   POST /api/my/slack/confirm|decline {"slackId": "U01…"}   your Slack link matched by email is you, or is not (slackPeople.mjs)
@@ -263,7 +267,7 @@ import { safeNext, signInFailure } from './auth.mjs';
 import { handleDesktopSignIn } from './desktopSignIn.mjs';
 import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
-import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
+import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
 import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
@@ -296,6 +300,7 @@ import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
+import { createPageLayout } from './pageLayout.mjs';
 import { DISCOVERY_PATH, JWKS_PATH } from './oidcIssuer.mjs';
 import { createMcpTester } from './mcpTest.mjs';
 import { ROLES, roleById, roleDiffers, roleOf } from './peopleRoles.mjs';
@@ -435,6 +440,9 @@ const MCP_SERVERS_WRITES = new Set([MCP_SERVERS_PATH, `${MCP_SERVERS_PATH}/remov
 const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 // The tab a session opens on when none was picked for it, on a desktop and on a phone (viewPrefs.mjs).
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
+// Let my sessions arrange my page, and each page's answer to a `layout` event (pageLayout.mjs).
+const MY_ARRANGE_PAGE_PATH = '/api/my/arrange-page';
+const LAYOUT_ACK_PATH = '/api/layout/ack';
 const MY_TOKEN_RE = /^\/api\/my\/claude-token(?:\/(remove|shared))?$/;
 // The person's own Slack link matched by email: confirm it is them, or turn it down (slackPeople.mjs).
 const MY_SLACK_RE = /^\/api\/my\/slack\/(confirm|decline)$/;
@@ -1602,6 +1610,11 @@ export function createHandler({
   // Each open page's list, pushed as it changes (liveSessions.mjs). An embedding's fleet with no onChange pushes only
   // what the sweep finds.
   const liveSessions = createLiveSessions({ bodyFor: sessionsBody, onChange: fleet.onChange ? (fn) => fleet.onChange(fn) : null });
+  // A tile opened on the person's open page by one of their sessions or their command line, pushed on those same streams.
+  const pageLayout = createPageLayout({
+    send: (login, event, data) => liveSessions.sendTo(login, event, data), find: findFor,
+    arrangeOn: (login) => viewPrefs?.arrangePage(login) ?? true,
+  });
 
   function sessionsBody(login) {
     const all = fleet.sessions();
@@ -2997,6 +3010,23 @@ export function createHandler({
     }
   }
 
+  // Let my sessions arrange my page (pageLayout.mjs): kept with the person's pins, as the tab a session opens on is.
+  async function myArrangePageWrite(req, res, login) {
+    if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      return reply(res, 200, { arrangePage: viewPrefs.setArrangePage(login, body?.on) });
+    } catch (err) {
+      if (err.shown) return reply(res, 400, { error: err.message });
+      throw err;
+    }
+  }
+
   // What is still missing for a repo that was just added, from the same check `woodshed review status` reads
   // (reviewReadiness.mjs): each step says what to do, where and who does it. Never fails the add.
   async function repoNextSteps(repo, login) {
@@ -3222,6 +3252,17 @@ export function createHandler({
         () => reply(res, 200, myView(login)));
     }
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
+    if (pathname === MY_ARRANGE_PAGE_PATH) return myArrangePageWrite(req, res, login);
+    if (pathname === LAYOUT_ACK_PATH) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const answer = pageLayout.ack(login, body);
+      return reply(res, answer.status, answer.body);
+    }
     if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);
     if (pathname === '/api/my/sessions' || pathname === '/api/my/remove' || pathname === MY_DEFAULT_PROJECT_PATH || MY_TOKEN_RE.test(pathname) || pathname === MY_LIMITS_PATH || MY_CODEX_AUTH_RE.test(pathname) || MY_AGENT_AUTH_RE.test(pathname) || MY_FILE_RE.test(pathname)
@@ -3395,6 +3436,17 @@ export function createHandler({
     return reply(res, 200, await projectsView(login));
   }
   async function cliWrite(req, res, pathname, login, signedIn) {
+    // woodshed session show: a tile on the person's open page, focused tile's side, as their command line has no caller.
+    if (pathname === CLI_SHOW_PATH) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const answer = await pageLayout.show({ login, caller: null, body, by: 'command line' });
+      return reply(res, answer.status, answer.body);
+    }
     // An own sign-in saved from the command line (woodshed sign-in push): the page's own save, answered with whether one
     // is saved now and when, never the page's whole view. A first save leaves that agent's reviews switch off (myWrite).
     const agentAuth = CLI_AGENT_AUTH_RE.exec(pathname);
@@ -3515,7 +3567,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_SHOW_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -3629,7 +3681,8 @@ export function createHandler({
     if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });
     if (pathname === MY_SESSION_VIEW_PATH) {
       if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
-      return reply(res, 200, viewPrefs.sessionView(user.login));
+      // With Let my sessions arrange my page, which My settings shows beside it.
+      return reply(res, 200, { ...viewPrefs.sessionView(user.login), arrangePage: viewPrefs.arrangePage(user.login) });
     }
     if (pathname === '/api/my/pulls') return pullsReply(res, user.login);
     const machineMatch = MY_SESSION_MACHINE_RE.exec(pathname);
@@ -3725,6 +3778,8 @@ export function createHandler({
   handle.resumeMine = resumeMine;
   handle.agentAction = agentAction;
   handle.liveSessions = liveSessions;
+  // A session's woodshed-session show, through the session API (sessionStarts.mjs): its owner's page, beside it.
+  handle.showOnPage = (login, caller, body) => pageLayout.show({ login, caller, body, by: `session ${caller.id}` });
   return handle;
 }
 

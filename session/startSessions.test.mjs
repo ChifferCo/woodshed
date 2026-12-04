@@ -364,3 +364,33 @@ test('image --wait asks nothing past its budget, and an answer with no newest bu
   assert.equal(buildsSettled({ serving: { id: 'b-41' }, newerWanted: true }), null, 'a newer image wanted is waited on');
   assert.equal(buildsSettled({ latest: { state: 'done' } }), 'unknown');
 });
+
+test('show opens a session beside this one on the person\'s page, on the start token, and says how many pages did', async () => {
+  const files = { '/tmp/token': TOKEN };
+  const { out, args } = io({ files, answers: [[200, { shown: 1, pages: 2 }]] });
+  assert.equal(await run({ ...args, argv: ['show', 'c0c0c0c0', '--tab', 'review'] }), 0);
+  assert.deepEqual(out.calls, [{ url: 'http://10.8.0.1:7691/sessions/show', method: 'POST', auth: `Bearer ${TOKEN}`, body: { id: 'c0c0c0c0', where: 'beside', tab: 'review' } }]);
+  assert.equal(out.stdout, 'shown beside this session on 1 page\n');
+
+  const below = io({ files, answers: [[200, { shown: 0, pages: 1 }]] });
+  assert.equal(await run({ ...below.args, argv: ['show', 'c0c0c0c0', '--below'] }), 1);
+  assert.deepEqual(below.out.calls[0].body, { id: 'c0c0c0c0', where: 'below' });
+  assert.equal(below.out.stdout, 'not shown: no open page has this session\n');
+
+  const none = io({ files, answers: [[200, { shown: 0, pages: 0 }]] });
+  assert.equal(await run({ ...none.args, argv: ['show', 'c0c0c0c0', '--replace', '--json'] }), 1, 'not shown, as the words say');
+  assert.deepEqual(JSON.parse(none.out.stdout), { shown: 0, pages: 0 });
+  assert.equal(none.out.calls[0].body.where, 'replace');
+});
+
+test('show says when the person turned it off, and refuses what is not a show', async () => {
+  const files = { '/tmp/token': TOKEN };
+  const off = io({ files, answers: [[409, { off: true, error: '@joel turned off Let my sessions arrange my page on My settings: nothing was opened' }]] });
+  assert.equal(await run({ ...off.args, argv: ['show', 'c0c0c0c0'] }), 1);
+  assert.equal(off.out.stderr, 'woodshed-session: not shown: @joel turned off Let my sessions arrange my page on My settings: nothing was opened\n');
+  for (const argv of [['show'], ['show', 'nope'], ['show', 'c0c0c0c0', 'babababa'], ['show', 'c0c0c0c0', '--tab', 'app'], ['show', 'c0c0c0c0', '--beside', '--below']]) {
+    const { out, args } = io({ files });
+    assert.notEqual(await run({ ...args, argv }), 0, argv.join(' '));
+    assert.equal(out.calls.length, 0, argv.join(' '));
+  }
+});

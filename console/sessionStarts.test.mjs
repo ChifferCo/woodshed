@@ -9,7 +9,7 @@ const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, waitMs = 60_000, noReplyMs = 60_000 } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000 } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -41,7 +41,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, waitMs, noReplyMs, pollMs: 10,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -52,9 +52,9 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   });
   const server = http.createServer((req, res) => starts.handle(req, res));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const call = async (method, path, { token, body, origin } = {}) => {
+  const call = async (method, path, { token, body, origin, cookie } = {}) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
-      method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(origin ? { origin } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+      method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(origin ? { origin } : {}), ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, body: await res.json() };
@@ -626,4 +626,62 @@ test('a message left unsent in the other\'s box is not noted, so sending it agai
   t.after(inBox.close);
   assert.equal((await inBox.call('POST', `/sessions/${child.id}/messages`, { token, body: { text: 'Use cents.' } })).status, 409);
   assert.deepEqual(inBox.fleet.noted, []);
+});
+
+// woodshed-session show: the page's arrangement, as the calling session's owner, beside the calling session.
+function shows() {
+  const asked = [];
+  return { asked, show: async (login, caller, body) => { asked.push({ login, caller: caller.id, body }); return { status: 200, body: { shown: 1, pages: 1 } }; } };
+}
+
+test('a session shows another on its person\'s page, as its owner and beside itself', async (t) => {
+  const { token, session } = holder();
+  const { asked, show } = shows();
+  const api = await serve({ sessions: [session], show });
+  t.after(api.close);
+  const answer = await api.call('POST', '/sessions/show', { token, body: { id: 'bbbb2222', where: 'beside', tab: 'review' } });
+  assert.deepEqual([answer.status, answer.body], [200, { shown: 1, pages: 1 }]);
+  assert.deepEqual(asked, [{ login: 'joel', caller: 'aaaa0001', body: { id: 'bbbb2222', where: 'beside', tab: 'review' } }]);
+  assert.equal((await api.call('GET', '/sessions/show', { token })).status, 404, 'a write alone');
+});
+
+test('the show route takes the start token alone: never the session token, a page\'s cookie or a browser\'s call', async (t) => {
+  const { token, session } = holder();
+  const { asked, show } = shows();
+  // The session's other token, SESSION_TOKEN, which its app's environment holds: the console knows it, not here.
+  session.token = 'c0ffee'.repeat(10);
+  const api = await serve({ sessions: [session], show });
+  t.after(api.close);
+  const body = { id: 'bbbb2222' };
+  assert.equal((await api.call('POST', '/sessions/show', { token: session.token, body })).status, 401, 'the session token');
+  assert.equal((await api.call('POST', '/sessions/show', { cookie: 'woodshed_session=abc', body })).status, 401, 'a page\'s cookie');
+  assert.equal((await api.call('POST', '/sessions/show', { token: 'wsc_0123456789abcdef', body })).status, 401, 'a command line token');
+  assert.equal((await api.call('POST', '/sessions/show', { token, body, origin: 'https://console.example' })).status, 403, 'a browser\'s call, even with the token');
+  assert.deepEqual(asked, [], 'none reached the page');
+
+  const gone = await serve({ sessions: [session], show, allowed: () => false });
+  t.after(gone.close);
+  assert.equal((await gone.call('POST', '/sessions/show', { token, body })).status, 403, 'someone taken off the console arranges nothing');
+  const noWrite = await serve({ sessions: [session], show, canWrite: () => false });
+  t.after(noWrite.close);
+  assert.equal((await noWrite.call('POST', '/sessions/show', { token, body })).status, 403, 'nor someone who no longer writes to the repo');
+  assert.deepEqual(asked, []);
+});
+
+test('a session with no start token cannot show: shared, a question, a review, a QA run, or one that saw production', async (t) => {
+  for (const [extra, why] of [
+    [{ owner: null }, 'shared'],
+    [{ kind: 'ask' }, 'a question'],
+    [{ review: { base: 'main' } }, 'a review'],
+    [{ qa: { base: 'main' } }, 'a QA run'],
+    [{ taintedAt: new Date(NOW).toISOString() }, 'tainted'],
+    [{ status: 'stopped' }, 'stopped'],
+  ]) {
+    const { token, session } = holder(extra);
+    const { asked, show } = shows();
+    const api = await serve({ sessions: [session], show });
+    t.after(api.close);
+    assert.equal((await api.call('POST', '/sessions/show', { token, body: { id: 'bbbb2222' } })).status, 401, why);
+    assert.deepEqual(asked, [], why);
+  }
 });

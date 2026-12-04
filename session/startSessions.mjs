@@ -13,6 +13,7 @@
 //   woodshed-session read <id> [--last N] [--since <time>]
 //   woodshed-session stop <id> | resume <id>
 //   woodshed-session rename [<id>] "<name>"
+//   woodshed-session show <id> [--beside | --below | --replace] [--tab chat|tui|terminal|review]
 //   woodshed-session agent new [--agent claude|codex] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
 //   woodshed-session agent list | send <agent-N> "<message>" [--wait] | read <agent-N> [--last N] | stop <agent-N>
 //   woodshed-session image [--wait [--timeout M]] [--json]
@@ -35,6 +36,8 @@ const WAIT_REQUEST_MS = 5 * 60_000;
 const AGENT_POLL_MS = 3000;
 const AGENT_NO_REPLY_MS = 90_000;
 const ID_RE = /^[0-9a-f]{8}$/;
+// The tabs `show` opens a session on (console/pageLayout.mjs, TABS).
+const SHOW_TABS = ['chat', 'tui', 'terminal', 'review'];
 // The commit the image's checkout was built from (session/Dockerfile), handed to the console to tell which build this is.
 export const BUILD_SHA_FILE = '/work/build-sha';
 // `image --wait` asks again this often, and gives up after --timeout minutes (this by default, at most IMAGE_WAIT_MAX_MIN).
@@ -73,6 +76,13 @@ Commands:
                          what it was asked and said, newest last (default the last 10)
   stop <id>, resume <id> as Stop and Resume on the console
   rename [<id>] "<name>" rename this session on the console, or another of your person's
+  show <id>              open a session of your person's beside this one on their open console page, as a tile, when
+                         they ask to see something next to this session (a review, a session this one started). Exit 1
+                         when no page showed it
+      --beside, --below, --replace
+                         where, from this session's tile (default --beside)
+      --tab chat|tui|terminal|review
+                         the tab it opens on (default the one the person picked on My settings)
   agent new ("<prompt>" | --prompt-file <file> | -) [--agent claude|codex] [--model <model>] [--effort <effort>] [--wait]
                          a helper beside this session's own agent, in this session and checkout: for a side task of
                          this same work (look into something, review, write the tests). --wait prints what it said
@@ -93,7 +103,7 @@ export function parseArgs(argv) {
   const [command = null, ...words] = argv;
   const flags = { json: false };
   const args = [];
-  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout']);
+  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout', '--tab']);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === '--') {
@@ -107,6 +117,10 @@ export function parseArgs(argv) {
     else if (word === '--all') flags.all = true;
     else if (word === '--separate') flags.separate = true;
     else if (word === '--question') flags.question = true;
+    else if (word === '--beside' || word === '--below' || word === '--replace') {
+      if (flags.where && flags.where !== word.slice(2)) throw new Refused('give one of --beside, --below and --replace');
+      flags.where = word.slice(2);
+    }
     else if (takes.has(word)) {
       if (i + 1 >= words.length) throw new Refused(`${word} needs a value`);
       flags[word.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = words[++i];
@@ -147,7 +161,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     say(USAGE);
     return command || flags.help ? 0 : 2;
   }
-  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'agent', 'image'].includes(command)) {
+  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'show', 'agent', 'image'].includes(command)) {
     stderr.write(`woodshed-session: unknown command ${command}\n\n${USAGE}\n`);
     return 2;
   }
@@ -403,6 +417,22 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       say(flags.json ? JSON.stringify({ session }) : `Renamed ${session.id}: ${session.title}`);
       return 0;
     }
+    if (command === 'show') {
+      const [id] = args;
+      if (!ID_RE.test(id ?? '') || args.length > 1) throw new Refused('give the id of one session: woodshed-session show <id> [--beside | --below | --replace] [--tab chat|tui|terminal|review]');
+      if (flags.tab !== undefined && !SHOW_TABS.includes(flags.tab)) throw new Refused(`--tab is ${SHOW_TABS.join(', ')}`);
+      const where = flags.where ?? 'beside';
+      let answer;
+      try {
+        answer = await call('POST', '/sessions/show', { id, where, ...(flags.tab ? { tab: flags.tab } : {}) });
+      } catch (err) {
+        // Turned off on My settings: said as it is, and nothing was opened.
+        if (err instanceof Refused && /arrange my page/.test(err.message)) throw new Refused(`not shown: ${err.message}`);
+        throw err;
+      }
+      say(flags.json ? JSON.stringify(answer) : showLine(answer, where));
+      return answer.shown > 0 ? 0 : 1;
+    }
     if (command === 'stop' || command === 'resume') {
       const [id] = args;
       if (!ID_RE.test(id ?? '') || args.length > 1) throw new Refused(`give the id of one session: woodshed-session ${command} <id>`);
@@ -566,6 +596,12 @@ export function imageLines(answer) {
 }
 
 /** @returns {string[]}  what a wait's end says beyond the session's own lines */
+/** @returns {string}  what `show` says of the console's answer */
+export function showLine({ shown = 0, pages = 0 } = {}, where = 'beside') {
+  if (shown > 0) return `shown ${where === 'replace' ? 'in place of this session' : `${where} this session`} on ${shown} page${shown === 1 ? '' : 's'}`;
+  return pages > 0 ? 'not shown: no open page has this session' : 'not shown: your person has no console page open';
+}
+
 function waited(session, noReply) {
   if (noReply) return ['  it did not take up what was sent: nothing held for it, and it did not start working'];
   if (session.state === 'needs-you') return ['  it needs its person: a question or an approval on its screen'];
