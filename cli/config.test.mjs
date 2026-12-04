@@ -25,7 +25,7 @@ function listen(server) {
 // signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
 // while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
 // none. `answered` is each change she was shown, and her answer.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0, admin = null } = {}) {
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0, admin = null, hostSettings = null } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
@@ -48,7 +48,7 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   const members = admin !== null ? createMembers({ store }) : null;
   config.limits = { idleMs: 3_600_000, lifetimeMs: 8 * 3_600_000 };
   const consoleSettings = createConsoleSettings({ store, config });
-  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, cli, userSettings, projectAccess, viewPrefs, consoleSettings, members });
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, cli, userSettings, projectAccess, viewPrefs, consoleSettings, members, hostSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -404,7 +404,10 @@ test('config --scope console reads and sets Console settings\' limits, for every
   assert.equal(unknown.code, EXIT.refused);
   assert.match(unknown.err, /not a Console setting\. Keys: max-running, max-private-per-person, idle-hours/);
   assert.equal(c.answered.length, 1, 'none of those reached the person');
-  assert.equal((await c.run(['config', 'list', '--scope', 'mine'])).code, EXIT.failed, 'my or console');
+  const mine = await c.run(['config', 'list', '--scope', 'mine']);
+  assert.equal(mine.code, EXIT.refused, 'a scope the console has not');
+  assert.match(mine.err, /this console has no settings of the program it runs in: the scopes are my and console/);
+  assert.equal((await c.run(['config', 'list', '--scope', 'Not a scope'])).code, EXIT.failed, 'not a scope\'s name');
 });
 
 test('Console settings are an admin\'s: someone else is refused, and an admin who stopped being one cannot confirm', async (t) => {
@@ -430,4 +433,70 @@ test('Console settings are an admin\'s: someone else is refused, and an admin wh
   const answered = await (await fetch(`${c.origin}/api/my/config-confirm/${waiting[0].id}/confirm`, { method: 'POST', headers: page, body: '{}' })).json();
   assert.deepEqual([answered.state, answered.status, answered.error], ['refused', 403, 'only an admin can do this']);
   assert.equal(c.store.state.settings?.idleHours, undefined, 'not made');
+});
+
+// A program the console runs in, with settings of its own under the scope `org`: a name, and a switch. `owner` is who
+// may change them, which its apply checks again; `applied` is each change it made.
+function orgSettings({ owner = 'mia-dev' } = {}) {
+  const org = { name: 'Acme', data: true };
+  const applied = [];
+  const shown = (message, status) => Object.assign(new Error(message), { shown: true, status });
+  return {
+    org, applied,
+    hook: {
+      scope: 'org', label: 'Organization settings', note: 'They apply to everyone in Acme.',
+      list: async ({ login }) => (login ? [
+        { key: 'org-name', label: 'Name', kind: 'text', value: org.name },
+        { key: 'session-data', label: 'Sessions start from your data', kind: 'switch', value: org.data },
+      ] : null),
+      check: async ({ key, value }) => (key === 'org-name' && value.length < 2 ? 'a name is two characters or more' : null),
+      apply: async ({ login, key, value }) => {
+        if (login !== owner) throw shown('only an owner can change it', 403);
+        if (key === 'org-name') org.name = value;
+        else org.data = value === 'on';
+        applied.push({ login, key, value });
+      },
+    },
+  };
+}
+
+test('config --scope <the program\'s scope> reads and sets its settings, made by its apply once the person confirms', async (t) => {
+  const o = orgSettings();
+  const c = await consoleFor(t, { hostSettings: o.hook });
+  const listed = await c.run(['config', 'list', '--scope', 'org']);
+  assert.equal(listed.code, EXIT.done, listed.err);
+  assert.equal(listed.out, 'org-name                  Acme\nsession-data              on\n');
+  assert.equal((await c.run(['config', 'get', 'org-name', '--scope', 'org'])).out, 'Acme\n');
+
+  const set = await c.run(['config', 'set', 'org-name', 'Acme Widgets', '--scope', 'org']);
+  assert.equal(set.code, EXIT.done, set.err);
+  assert.equal(set.out, 'org-name is Acme Widgets (Organization settings).\n');
+  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Organization settings › Name', now: 'Acme', after: 'Acme Widgets' }]]);
+  assert.deepEqual(o.applied, [{ login: 'mia-dev', key: 'org-name', value: 'Acme Widgets' }], 'made by the program\'s apply, as the person');
+
+  const off = await c.run(['config', 'set', 'session-data', 'off', '--scope', 'org', '--json']);
+  assert.deepEqual([off.code, off.lines.at(-1).value, off.lines.at(-1).changed], [EXIT.done, 'off', true]);
+  assert.equal(o.org.data, false);
+
+  // Refused before anyone is asked: the program's own check, a switch's value, a key it has not, a key's shape.
+  const short = await c.run(['config', 'set', 'org-name', 'A', '--scope', 'org']);
+  assert.equal(short.code, EXIT.refused);
+  assert.match(short.err, /a name is two characters or more/);
+  assert.equal((await c.run(['config', 'set', 'session-data', 'maybe', '--scope', 'org'])).code, EXIT.refused);
+  assert.match((await c.run(['config', 'set', 'billing', 'x', '--scope', 'org'])).err, /not one of Organization settings\. Keys: org-name, session-data/);
+  const key = `xai-${'Ab1'.repeat(16)}`;
+  const secret = await c.run(['config', 'set', 'org-name', key, '--scope', 'org']);
+  assert.equal(secret.code, EXIT.refused);
+  assert.ok(!(secret.out + secret.err).includes(key), 'never repeated');
+  assert.equal(c.answered.length, 2, 'none of those reached the person');
+});
+
+test('the program\'s apply has the last word on Confirm: its refusal is the command line\'s, and nothing is made', async (t) => {
+  const o = orgSettings({ owner: 'octocat' });
+  const c = await consoleFor(t, { hostSettings: o.hook });
+  const set = await c.run(['config', 'set', 'org-name', 'Taken Over', '--scope', 'org']);
+  assert.equal(set.code, EXIT.refused);
+  assert.match(set.err, /only an owner can change it/);
+  assert.equal(o.org.name, 'Acme');
+  assert.deepEqual(o.applied, []);
 });
