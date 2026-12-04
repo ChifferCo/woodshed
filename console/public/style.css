@@ -1232,19 +1232,19 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
   /* The ⋯ menu as a sheet from the bottom, its rows tall enough to tap, over a shade of the page. It scrolls inside itself
      when it holds more than the screen: taller, its top rows sat above the screen, out of reach of a finger, since a
      fixed sheet does not scroll with the page. */
-  .card-menu {
+  :where(html:not(.is-tile)) .card-menu {
     top: auto !important; left: 0 !important; right: 0; bottom: 0; width: auto; max-width: none;
     max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); -webkit-overflow-scrolling: touch;
     padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; border-bottom: 0;
     box-shadow: 0 0 0 100vmax rgba(10, 12, 17, 0.5);
   }
-  .card-menu::before { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--idle-dot); }
-  .card-menu-head { display: flex; flex-direction: column; padding: 0 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
-  .card-menu-head b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-menu-head span { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
-  .card-menu-item { padding: 11px 10px; }
-  .card-menu-item b { font-size: 15px; }
-  .card-menu-item span { font-size: 12.5px; }
+  :where(html:not(.is-tile)) .card-menu::before { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--idle-dot); }
+  :where(html:not(.is-tile)) .card-menu-head { display: flex; flex-direction: column; padding: 0 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
+  :where(html:not(.is-tile)) .card-menu-head b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :where(html:not(.is-tile)) .card-menu-head span { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+  :where(html:not(.is-tile)) .card-menu-item { padding: 11px 10px; }
+  :where(html:not(.is-tile)) .card-menu-item b { font-size: 15px; }
+  :where(html:not(.is-tile)) .card-menu-item span { font-size: 12.5px; }
 
   /* / is the list; New session is a screen of its own, /?new=1, with a way back. */
   .shell.is-launcher:not(.is-new) .launch { display: none; }

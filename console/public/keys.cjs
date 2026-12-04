@@ -178,7 +178,8 @@
       if (move) return move;
     }
     // Ctrl+Alt is tiles' wherever it is pressed (a terminal, a field), and nothing else of ours.
-    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+    // AltGr types a character (Windows sends it as Ctrl+Alt): it is the person's, never a key of ours.
+    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && !e.getModifierState?.('AltGraph')) {
       if (tileDir(e)) return 'tileMove';
       return code === 'KeyW' ? 'tileClose' : null;
     }

@@ -65,6 +65,9 @@
       params.delete('tiles');
     }
     const tilesFixed = tilesText !== null && (!tiles || Tiles.serialize(tiles) !== tilesText);
+    // A phone shows the focused tile alone, on the tab the link gave that tile, as a link's own ?tab would.
+    const focusedTab = tiles && narrow.matches ? Tiles.leaves(tiles).find((l) => l.id === id)?.tab : null;
+    if (focusedTab && !params.get('tab')) params.set('tab', focusedTab);
     // Chat is the conversation, drawn from the agent's own record of it, and the default; ?tab=tui is the agent's
     // TUI, its live terminal, ?tab=terminal the plain shell, ?tab=review the review, ?tab=diff the plain diff and
     // ?tab=applog the app's logs. A session that is not running has no chat: its page shows the start, or how it
@@ -3193,7 +3196,16 @@
   }
   // A session opened as always while tiles show: in the focused tile, or its own tile focused.
   function openInTile(sessionId, tabName) {
-    if (Tiles.has(tiles, sessionId)) return focusTile(sessionId, { take: true });
+    if (Tiles.has(tiles, sessionId)) {
+      // Review work on a session already in a tile: that tile, on that tab, as its own tab bar would pick it.
+      if (Tiles.TABS.has(tabName)) {
+        tiles = Tiles.withTab(tiles, sessionId, tabName);
+        const sent = tileSent.get(sessionId);
+        if (sent) sent.tab = tabName;
+        sendTile(sessionId, { what: 'show-tab', tab: tabName });
+      }
+      return focusTile(sessionId, { take: true });
+    }
     setLayout(Tiles.replace(tiles, id, { id: sessionId, tab: tabName }), sessionId);
   }
   // A card dropped on a tile: on an edge it splits that side, in the middle it replaces it. A tile's own card moves it.
@@ -3270,8 +3282,16 @@
       const win = tileHost.frameOf(tid)?.contentWindow;
       const sent = tileSent.get(tid);
       if (!win || !sent?.hello || sent.win !== win) continue;
+      // Only a list of this page's own account, to a tile of the same (Tiles.sameAccount).
+      if (!Tiles.sameAccount({ page: signedInAs, tile: sent.login, lists: [data.login, me?.login] })) continue;
+      // The tab the address asks of a tile (Back or Forward to an entry where it showed another), in its frame as it is.
+      const asked = Tiles.leaves(tiles).find((l) => l.id === tid)?.tab;
+      if (asked && sent.tab && asked !== sent.tab) {
+        sent.tab = asked;
+        sendTile(tid, { what: 'show-tab', tab: asked });
+      }
       if (sent.data !== data || sent.me !== me) {
-        sendTile(tid, { what: 'data', data, me });
+        sendTile(tid, { what: 'data', login: signedInAs, data, me });
         sent.data = data;
         sent.me = me;
       }
@@ -3289,11 +3309,20 @@
     if (!tid || !tiled()) return;
     const m = e.data;
     if (m.what === 'hello') {
-      tileSent.set(tid, { win: e.source, hello: true, data: null, me: null, on: null });
+      // A tile signed in as someone else than this page (an account switched in another browser tab since the page
+      // loaded) is sent nothing: the page loads again, as that account, as it does when an answer names another login.
+      if (!Tiles.sameAccount({ page: signedInAs, tile: typeof m.login === 'string' ? m.login : null })) {
+        W.forgetSignedIn();
+        window.location.reload();
+        return;
+      }
+      tileSent.set(tid, { win: e.source, hello: true, login: m.login ?? null, data: null, me: null, on: null, tab: null });
       sendTiles();
     } else if (m.what === 'focus') focusTile(tid);
     else if (m.what === 'tab' && Tiles.TABS.has(m.tab)) {
       // The tab a tile shows is in the address, for a reload or a link: written in place, as the page's own tab is.
+      const sent = tileSent.get(tid);
+      if (sent) sent.tab = m.tab;
       tiles = Tiles.withTab(tiles, tid, m.tab);
       window.history.replaceState(window.history.state, '', tilesAddress(tiles, id));
     } else if (m.what === 'refresh') refresh();
@@ -3382,6 +3411,8 @@
       if (e.origin !== window.location.origin || e.source !== window.parent || e.data?.type !== 'woodshed:tiles') return;
       const m = e.data;
       if (m.what === 'data' && m.data?.sessions) {
+        // Nothing of another account's, whatever the page around holds (Tiles.sameAccount).
+        if (!Tiles.sameAccount({ page: pageLogin, tile: m.login ?? null, lists: [m.data.login, m.me?.login] })) return;
         data = W.sessionsAnswer(m.data);
         if (m.me) me = m.me;
         routePending = false;
@@ -3392,6 +3423,9 @@
         const was = tileFocused;
         tileFocused = m.on === true;
         if (tileFocused && !was) window.dispatchEvent(new Event('woodshed:tile-focus'));
+      } else if (m.what === 'show-tab' && Tiles.TABS.has(m.tab)) {
+        // As a link to this session on that tab: the tab picks the way its address would.
+        navigate(`${window.location.pathname}?tab=${m.tab}`);
       } else if (m.what === 'take-focus') {
         tileFocused = true;
         window.dispatchEvent(new Event('woodshed:tile-focus'));
@@ -3403,7 +3437,7 @@
     document.addEventListener('pointerdown', activity, true);
     document.addEventListener('focusin', activity, true);
     W.tileActivity = activity;
-    toPageAround({ what: 'hello' });
+    toPageAround({ what: 'hello', login: pageLogin });
   }
 
   // Moving an iframe in the DOM reloads it, so the page is laid out once and only the rail and the bar are swapped on
