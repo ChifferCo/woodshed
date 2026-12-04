@@ -30,6 +30,10 @@ function reviewModelsBody(value) {
 }
 
 export const CONFIG_UNAVAILABLE = 'config-unavailable';
+// A number with its unit: 1 hour, 4 hours (the console's units are plurals).
+const withUnit = (value, unit) => `${value} ${Number(value) === 1 ? String(unit).replace(/s$/, '') : unit}`;
+const CLI_CONSOLE_CONFIG_PATH = '/api/cli/config/console';
+const CONSOLE_SETTINGS_PATH = '/api/console-settings';
 // What a config write sends to say it waits for the person's yes (console/configConfirm.mjs, CONFIRMS_HEADER).
 const CONFIRMS_HEADER = 'x-woodshed-confirms';
 
@@ -135,6 +139,9 @@ Commands:
   set <key> <value>       change it, once you confirm it on the console
       --no-wait           print the link to confirm it at, and do not wait
 
+  --scope console         Console settings' limits and retention instead, for everyone on the console (an admin's):
+                          config list --scope console names each, with its unit and whether it is its default
+
 A set waits for your yes on the console: a dialog opens on any page of it you have open, or at the link it prints.
 Nothing changes unless you confirm it there.
 
@@ -178,15 +185,20 @@ export async function configCommand({ origin, rest }, ctx) {
   }
   if (words.length < shape) throw fail(`usage: woodshed config ${sub}${shape > 0 ? ' <key>' : ''}${shape > 1 ? ' <value>' : ''}`);
   if (words.length > shape) throw fail(`too many words for config ${sub}: put a value with spaces in quotes`);
-  if (key !== undefined && !Object.hasOwn(CONFIG_KEYS, key)) throw refused(`not a config key. Keys: ${Object.keys(CONFIG_KEYS).join(', ')}`);
-  const spec = key ? CONFIG_KEYS[key] : null;
-  if (sub === 'set' && key === 'review-models' && reviewModelsBody(value) === null) {
+  // --scope console: Console settings' limits and retention, an admin's, whose keys the console names (consoleConfig).
+  const consoleScope = ctx.scope === 'console';
+  if (!consoleScope && key !== undefined && !Object.hasOwn(CONFIG_KEYS, key)) throw refused(`not a config key. Keys: ${Object.keys(CONFIG_KEYS).join(', ')}`);
+  const spec = key && !consoleScope ? CONFIG_KEYS[key] : null;
+  const getCommand = `woodshed config get ${key}${consoleScope ? ' --scope console' : ''}`;
+  // Set by a confirmed change's answer: whether its Confirm changed anything.
+  let confirmedChanged = null;
+  if (sub === 'set' && !consoleScope && key === 'review-models' && reviewModelsBody(value) === null) {
     throw refused(`review-models takes default, or reviewer=model words such as claude=sonnet,codex=gpt-5.5`);
   }
   // A switch's on or off is turned into true or false here, so it is checked here, and so is a value of a fixed list
   // (terminal): the person is never asked to confirm one the console would refuse. Every other value the console checks,
   // as it does the page's, when the person confirms it (reviews also takes reviewers joined with +).
-  if (sub === 'set' && spec.values && key !== 'reviews' && !spec.values.includes(value)) {
+  if (sub === 'set' && spec?.values && key !== 'reviews' && !spec.values.includes(value)) {
     throw refused(`not a value ${key} takes. Valid: ${spec.values.join(', ')}`);
   }
   if (!ctx.token) {
@@ -215,6 +227,42 @@ export async function configCommand({ origin, rest }, ctx) {
 
   // What the console says, made printable: a key it does not know is left out, so a console never adds lines here.
   const view = (body) => Object.fromEntries(Object.keys(CONFIG_KEYS).map((k) => [k, printable(body[k]) ?? null]));
+
+  if (consoleScope) return consoleConfig();
+
+  // Console settings' limits and retention, for an admin: everyone's, the same yes on the console as any set.
+  async function consoleConfig() {
+    const read = await ask(CLI_CONSOLE_CONFIG_PATH);
+    if (read.refusal) throw read.refusal.status === 403 ? refused(`${read.refusal.error}: Console settings are an admin's`) : fail(read.refusal.error);
+    const list = (Array.isArray(read.body.settings) ? read.body.settings : []).map((s) => ({
+      key: printable(s.key), id: typeof s.id === 'string' ? s.id : null, label: printable(s.label), unit: printable(s.unit),
+      value: Number(s.value), min: Number(s.min), max: Number(s.max), step: Number(s.step), set: s.set === true,
+    }));
+    if (sub === 'list') {
+      if (json) emit({ console: origin, scope: 'console', config: Object.fromEntries(list.map((s) => [s.key, s.value])), settings: list.map(({ id, ...s }) => s) });
+      else for (const s of list) say(`${s.key.padEnd(26)}${withUnit(s.value, s.unit)}${s.set ? '' : ' (default)'}`);
+      return EXIT.done;
+    }
+    const setting = list.find((s) => s.key === key);
+    if (!setting) throw refused(`not a Console setting. Keys: ${list.map((s) => s.key).join(', ')}`);
+    if (sub === 'get') {
+      if (json) emit({ key, scope: 'console', value: setting.value, unit: setting.unit });
+      else say(String(setting.value));
+      return EXIT.done;
+    }
+    // A number of its unit; its bounds and steps are the console's to check, as the page's are.
+    const number = Number(String(value).trim());
+    if (String(value).trim() === '' || !Number.isFinite(number)) throw refused(`${key} takes a number of ${setting.unit}, from ${setting.min} to ${setting.max}`);
+    const out = await ask(CONSOLE_SETTINGS_PATH, { method: 'POST', body: { values: { [setting.id]: number } } });
+    if (out.refusal) throw await refusalOf(out.refusal);
+    const made = out.status === 202 ? await confirmed(out.body.pending) : out.body;
+    if (typeof made === 'number') return made;
+    const after = (Array.isArray(made.settings) ? made.settings : []).find((s) => s.key === key);
+    const now = after ? Number(after.value) : null;
+    if (json) emit({ event: 'set', scope: 'console', key, value: now, unit: setting.unit, changed: confirmedChanged ?? now !== setting.value });
+    else say(`${key} is ${now === null ? '(unknown)' : withUnit(now, setting.unit)}, for everyone on ${origin}.`);
+    return EXIT.done;
+  }
 
   const read = await ask('/api/cli/config');
   if (read.refusal) throw fail(read.refusal.error);
@@ -257,7 +305,7 @@ export async function configCommand({ origin, rest }, ctx) {
   const made = out.status === 202 ? await confirmed(out.body.pending) : out.body;
   if (typeof made === 'number') return made;
   const after = view(made);
-  const changed = (made[key] ?? null) !== stored[key];
+  const changed = confirmedChanged ?? (made[key] ?? null) !== stored[key];
   const note = changed ? spec.after : null;
   if (json) emit({ event: 'set', key, value: after[key], changed, ...(note ? { note } : {}), config: after });
   else say(`${key} is ${after[key] ?? '(none)'}.${note ? ` ${note}` : ''}`);
@@ -278,8 +326,8 @@ export async function configCommand({ origin, rest }, ctx) {
     // On stderr: stdout stays the value set, for a script.
     else tell(`Waiting for your yes on ${origin} to change ${settings.join(', ') || key}: a dialog asks on any page of it you have open, or open ${url}`);
     const stillWaiting = () => {
-      if (json) emit({ event: 'waiting', status: 'confirm', key, url, expiresAt, error: `Not changed yet: it waits for your yes on the console until ${expiresAt}. Confirm it at ${url}; once you have, woodshed config get ${key} shows what was saved.` });
-      else tell(`Not changed yet: confirm it at ${url}. Once you have, woodshed config get ${key} shows what was saved.`);
+      if (json) emit({ event: 'waiting', status: 'confirm', key, url, expiresAt, error: `Not changed yet: it waits for your yes on the console until ${expiresAt}. Confirm it at ${url}; once you have, ${getCommand} shows what was saved.` });
+      else tell(`Not changed yet: confirm it at ${url}. Once you have, ${getCommand} shows what was saved.`);
       return EXIT.waiting;
     };
     if (noWait) return stillWaiting();
@@ -301,12 +349,16 @@ export async function configCommand({ origin, rest }, ctx) {
       }
       // Kept in the console's memory alone: a restart forgets it, and it may or may not have been confirmed before.
       if (read.refusal?.status === 404) {
-        throw fail(`${origin} no longer has this change (it restarted, or it was answered over 10 minutes ago). woodshed config get ${key} shows what is saved; set it again to ask again.`, { code: EXIT.waiting, status: 'confirm' });
+        throw fail(`${origin} no longer has this change (it restarted, or it was answered over 10 minutes ago). ${getCommand} shows what is saved; set it again to ask again.`, { code: EXIT.waiting, status: 'confirm' });
       }
       if (read.refusal) throw fail(read.refusal.error);
       const state = read.body.pending?.state;
       if (state === 'waiting') continue;
-      if (state === 'confirmed' && read.body.config && typeof read.body.config === 'object') return read.body.config;
+      if (state === 'confirmed' && read.body.config && typeof read.body.config === 'object') {
+        // The console's word on whether this yes changed anything: another may have saved the same before it.
+        if (typeof read.body.pending.changed === 'boolean') confirmedChanged = read.body.pending.changed;
+        return read.body.config;
+      }
       if (state === 'denied') throw refused('You said no on the console: nothing changed.');
       if (state === 'refused') throw await refusalOf({ status: Number(read.body.pending.status) || 400, error: printable(read.body.pending.error) ?? 'the console refused it' });
       if (state === 'expired') throw fail(`Not confirmed in time: nothing changed. Run the same set again to ask again.`, { code: EXIT.waiting, status: 'confirm' });
@@ -330,6 +382,8 @@ export async function configCommand({ origin, rest }, ctx) {
   // The console's refusal, with what is valid: a value it does not take (400), or a step My settings needs first (409:
   // a token or sign-in to save, GitHub to connect).
   async function refusalOf({ status, error }) {
+    // A Console setting's: the console's reason as it is (its bounds, or that only an admin may).
+    if (!spec) return status >= 400 && status < 500 ? refused(status === 400 ? `not a value ${key} takes: ${error}` : error) : fail(error);
     if (status === 400) {
       const valid = spec.values ? spec.values.join(', ') : spec.hint;
       // The git identity is saved whole: a half with no value yet is what was refused, not what was typed.

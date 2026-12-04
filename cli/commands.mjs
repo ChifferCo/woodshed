@@ -42,6 +42,10 @@ const PARENT = [
 ];
 const HERDR_WHY = 'it works on Herdr\'s hc on the person\'s own computer';
 
+// Whose settings `config` reads or sets: the person's own My settings, or Console settings' limits and retention, an
+// admin's (console/cliConfig.mjs). The same yes on the console for either.
+const scopeOption = { name: 'scope', value: 'scope', values: ['my', 'console'], about: 'my (default): your My settings; console: Console settings\' limits and retention, for everyone (an admin\'s)' };
+
 export const COMMANDS = [
   {
     path: ['setup'], effect: 'change', needs: 'computer',
@@ -256,12 +260,12 @@ export const COMMANDS = [
     args: [{ name: 'pulls', about: 'pull requests: 12, #12 or a URL', check: PULL, list: true }],
     options: [repoOption('the repo (default: this checkout\'s origin)'), { name: 'dir', value: 'path', needs: 'computer', about: 'a checkout here' }],
   },
-  { path: ['config', 'list'], effect: 'read', about: 'every choice on your My settings and its value, never a secret' },
-  { path: ['config', 'get', '<key>'], effect: 'read', about: 'one choice\'s value', args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }] },
+  { path: ['config', 'list'], effect: 'read', about: 'every choice on your My settings and its value, never a secret; with scope console, Console settings\' limits and retention (an admin\'s)', options: [scopeOption] },
+  { path: ['config', 'get', '<key>'], effect: 'read', about: 'one choice\'s value', args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }], options: [scopeOption] },
   {
     path: ['config', 'set', '<key>'], effect: 'change', about: 'ask to change one choice on your My settings: it changes only once you confirm it on the console, and waits up to 2 minutes for that',
     args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }, { name: 'value', about: 'its new value', text: true }],
-    options: [{ name: 'no-wait', about: 'print the link to confirm it at, and do not wait for the yes' }],
+    options: [{ name: 'no-wait', about: 'print the link to confirm it at, and do not wait for the yes' }, scopeOption],
   },
   ...['plan', 'push', 'pull'].map((sub) => ({
     path: ['settings', sub], effect: sub === 'plan' ? 'read' : sub === 'push' ? 'change' : 'destructive', needs: 'computer',

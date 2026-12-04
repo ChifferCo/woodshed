@@ -439,7 +439,10 @@ URL on top of each env file's Repo settings values
   with its `status`: its reason goes back to the command line, never to the log) or `expired` after 10 minutes. `you have 20 changes waiting` is a 429 for someone with that many
   unanswered. The dialog asks on a page of the console that is open and signed in as that person: it reads
   `GET /api/my/config-confirm` every 4 s while the tab is shown, and a dialog closed with Escape opens again when the tab
-  is focused. Changes are kept in memory: a restart drops them, and the same set asks again.
+  is focused. Changes are kept in memory: a restart drops them, and the same set asks again. With `--scope console`,
+  `only an admin can do this` is the token's person not an admin (`cliSessions: console settings refused, not an
+  admin`; a 503 `could not check who is an admin` is the hosting program's member list not read, `cliSessions: admin not
+  checked`), or, on Confirm, no longer one (`configConfirm: refused, no longer an admin`).
 - **Hand off refused, or the new session does not know what the old one did.** The console logs `fleet: session handed
   off` with both ids, the agents, `conversation` and how many `entries` went (console/README.md, "My Woodshed"). `hand-off
   refused, the conversation not read` is statusd not answering `/transcript`: nothing was stopped. `it was stopped meanwhile: nothing
