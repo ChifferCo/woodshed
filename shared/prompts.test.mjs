@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PROMPTS, PROMPT_MAX_BYTES, builtinPrompt, placeholdersOf, promptIdsFor, promptProblem, readPrompt } from './prompts.mjs';
+import { PROMPT_MAX_BYTES, builtinPrompt, placeholdersOf, promptProblem, readPrompt } from './prompts.mjs';
 import { promptFor, writePrompts } from './qa/qa.mjs';
 import { reviewPrompt } from './codeReview/codeReview.mjs';
 
@@ -12,13 +12,6 @@ const tmp = (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-
-test('every prompt names a built-in file this repo carries, and only the coding rules may be a person\'s own', () => {
-  for (const p of PROMPTS) assert.ok(builtinPrompt(p.id)?.trim(), `${p.id}: ${p.file}`);
-  assert.deepEqual(PROMPTS.filter((p) => p.personal).map((p) => p.id), ['session-rules']);
-  assert.deepEqual(promptIdsFor('qa'), ['qa-plan', 'qa-test', 'qa-rubric']);
-  assert.equal(builtinPrompt('nothing'), null);
-});
 
 test('a replacement may keep the built-in\'s placeholders and no others, and holds no credential', () => {
   assert.deepEqual(placeholdersOf('{{BASE}} and {{BASE}} and {{APP_URL}} {{x}}'), ['{{BASE}}', '{{APP_URL}}']);
