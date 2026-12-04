@@ -77,6 +77,25 @@ test('a console nobody signs in to is one person\'s, with one list of sessions, 
   assert.equal(await onePerson({ ...base, onePerson: true }), true);
 });
 
+test('a session page may be framed by the console alone, and only as a tile; every other page by nothing', async (t) => {
+  const fleet = { sessions: () => [], find: () => null };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const server = http.createServer(createHandler({ config, fleet }));
+  const port = await listen(server);
+  t.after(() => server.close());
+  const policy = async (path) => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { host: `localhost:${port}`, accept: 'text/html' } });
+    await res.text();
+    assert.equal(res.status, 200, path);
+    return res.headers.get('content-security-policy');
+  };
+  assert.equal(await policy('/s/0a1b2c3d?embed=pane'), "frame-ancestors 'self'", 'a tile (session.js, tileHost.js)');
+  assert.equal(await policy('/s/0a1b2c3d?embed=pane&tab=tui'), "frame-ancestors 'self'");
+  for (const path of ['/s/0a1b2c3d', '/s/0a1b2c3d?tiles=h(0a1b2c3d,1a2b3c4d)', '/s/0a1b2c3d?embed=other', '/?embed=pane', '/all?embed=pane', '/settings?embed=pane']) {
+    assert.equal(await policy(path), "frame-ancestors 'none'", path);
+  }
+});
+
 function post(port, path, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({
@@ -1353,7 +1372,7 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
     // Whose page it is, so the rail draws from what it kept only for the same person.
     assert.match(await getBody(port, page, as('octocat')), /<meta name="woodshed-login" content="octocat">/, `${page} names who it is for`);
     // The same scripts on each, since session.js moves between them in place.
-    assert.deepEqual(scripts.slice(-9), ['dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'session.js'], `${page} is the shell`);
+    assert.deepEqual(scripts.slice(-11), ['dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'], `${page} is the shell`);
     // The notifications on every page, ahead of the shell that opens them on ⌘J: the browser's own list, then the bell.
     assert.deepEqual(scripts.slice(scripts.indexOf('keys.cjs'), scripts.indexOf('keys.cjs') + 4), ['keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js'], `${page} has the notifications`);
   }
