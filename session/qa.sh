@@ -101,9 +101,9 @@ sendVideos() {
   local file bytes code sent=0 first=''
   while IFS= read -r file; do
     [ -n "$file" ] || continue
+    if [ "$sent" -ge "$MAX_VIDEOS" ]; then say "Video not sent, past $MAX_VIDEOS: $file"; continue; fi
     file=$(finalizeVideo "$file")
     bytes=$(stat -c %s "$file")
-    if [ "$sent" -ge "$MAX_VIDEOS" ]; then say "Video not sent, past $MAX_VIDEOS: $file"; continue; fi
     if [ "$bytes" -gt "$MAX_VIDEO_BYTES" ]; then say "Video not sent, over $((MAX_VIDEO_BYTES / 1024 / 1024)) MB ($bytes bytes): $file"; continue; fi
     code=$(sendRecording /qa-video video/webm "$file")
     say "Video sent to the console ($((bytes / 1024)) KB, status: $code)"
@@ -124,7 +124,7 @@ sendVideos() {
 finalizeVideo() {
   local out="$DIR/remuxed/$(basename "$1")"
   if [ -n "$QA_FFMPEG" ] && mkdir -p "$DIR/remuxed" \
-    && "$QA_FFMPEG" -hide_banner -loglevel error -y -i "$1" -c copy "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
+    && "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -i "$1" -c copy "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
     echo "$out"
   else
     say "Video not remuxed, sending it as it is: $1" >&2

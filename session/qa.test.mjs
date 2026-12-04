@@ -35,7 +35,7 @@ else
   # Playwright writes it only as the browser closes, which qaBrowser.mjs may still be doing after claude has gone: a
   # stand-in that carries the run's config in its command line, as the proxy does, and writes the video a second later.
   cfg=$(jq -r '.mcpServers.playwright.args[-1]' .qa/mcp-seen.json)
-  nohup bash -c 'sleep 1; printf "\\x1a\\x45\\xdf\\xa3webm" > .qa/video/page@1.webm' qaBrowser "$cfg" > /dev/null 2>&1 &
+  nohup bash -c 'sleep 1; printf "\\x1a\\x45\\xdf\\xa3webm" > .qa/video/page@1.webm; sleep 0.1; [ -n "$FAKE_TWO" ] && printf "second" > .qa/video/page@2.webm' qaBrowser "$cfg" > /dev/null 2>&1 &
   echo '{"type":"result","total_cost_usd":1.25}'
 fi
 `;
@@ -45,7 +45,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false } = {}) {
+async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-'));
   const sessionDir = path.join(dir, 'session');
   const bin = path.join(dir, 'fakebin');
@@ -70,6 +70,7 @@ esac
 echo "$*" >> "${path.join(dir, 'ffmpeg-args')}"
 if [[ " $* " == *" -c copy "* ]]; then
   [ -n "$FAKE_REMUX_FAIL" ] && exit 1
+  [[ " $* " == *" -nostdin "* ]] || head -c 1 > /dev/null
   { printf 'remuxed:'; cat "\${@: -4:1}"; } > "\${@: -1}"
 else
   printf '\\x89PNG\\r\\n\\x1a\\nstill' > "\${@: -1}"
@@ -119,7 +120,7 @@ fi
   const env = {
     ...isolatedEnv(), PATH: `${bin}:${process.env.PATH}`, SESSION_DIR: sessionDir, REPO_DIR: repo, PR: '7', QA_BASE: 'stacked-base',
     SESSION_ID: '0a1b2c3d', SESSION_TOKEN: 'tok', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${consoleServer.address().port}`,
-    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
+    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
   };
   const output = await new Promise((resolve, reject) => {
     const child = spawn('bash', [QA_SH], { env });
@@ -178,6 +179,13 @@ test('each video is remuxed so it has a duration, the copy is sent, and the stil
   assert.equal(videos[0].body.toString('latin1'), 'remuxed:\x1a\x45\xdf\xa3webm', 'the copy is what the console gets');
   assert.match(still, /-sseof -1 -i \S+\/\.qa\/remuxed\/page@1\.webm -frames:v 1/, 'the copy, so -sseof can find its end');
   assert.equal(fs.existsSync(path.join(repo, '.qa', 'video', 'page@1.webm')), true, 'the original stays');
+});
+
+test('the remux leaves the list of videos alone, so a run with two pages sends both', async (t) => {
+  const { videos } = await runQa(t, { twoPages: true });
+  assert.deepEqual(videos.map((v) => [v.path, v.body.toString('latin1')]), [
+    ['/qa-video', 'remuxed:\x1a\x45\xdf\xa3webm'], ['/qa-video', 'remuxed:second'], ['/qa-poster', '\x89PNG\r\n\x1a\nstill'],
+  ]);
 });
 
 test('a video that cannot be remuxed is sent as it was recorded, and its still comes from it', async (t) => {
