@@ -175,6 +175,7 @@ test('on Mine, Needs you holds only what asks, Running what works, and Idle what
     [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
     [{ status: 'stopped', kept: true, assignee: 'ann', state: 'needs-you', stopReason: 'idle for 1 h' }, 'needs'],
     [{ status: 'failed', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'stopped'],
+    [{ status: 'failed', kept: true, assignee: 'ann', state: 'needs-you' }, 'stopped'],
     [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'the console restarted' }, 'stopped'],
   ];
   for (const [s, zone] of cases) assert.equal(W.mineZone(s), zone, JSON.stringify(s));

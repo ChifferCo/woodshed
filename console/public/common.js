@@ -300,8 +300,10 @@
     }
     if (!needsYou(s)) return group(s) === 'finished' ? 'finished' : 'stopped';
     // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
+    // A failed one asks nothing it can still answer, whatever was on its screen.
+    if (displayStatus(s).key === 'failed') return 'stopped';
     if (s.state === 'needs-you') return 'needs';
-    return displayStatus(s).key !== 'failed' && PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
+    return PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
   /**
