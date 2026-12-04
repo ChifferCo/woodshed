@@ -683,8 +683,10 @@ export function createPrAnnouncer({
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
-    // A conflict ends the wait at once: following its post finds it on its next read, and resumes the session.
-    if (conflicts(pull)) {
+    // A conflict ends the wait at once when its post is followed, which finds it on its next read and resumes the
+    // session. A wait saved before posts were followed has nothing to take it over: it waits on as before.
+    const follower = followed().find((e) => e.number === item.number && (e.project ?? null) === (item.project ?? null));
+    if (conflicts(pull) && follower) {
       postedCheckedAt.delete(keyOf(item.number, item.project));
       return drop(item, 'conflicts with its base branch');
     }
@@ -769,8 +771,16 @@ export function createPrAnnouncer({
       // GitHub still working out whether it merges: the post waits for its answer, read again at the next check, and
       // goes out without it once the pull request has waited as long as it may.
       if (pull.mergeable_state === 'unknown' && !gaveUp) {
+        if (!item.unknownSince) {
+          item.unknownSince = new Date(now()).toISOString();
+          store.save();
+        }
         console.log('slack: ready, waiting for GitHub to work out whether it conflicts', { number: item.number });
         return;
+      }
+      if (item.unknownSince) {
+        delete item.unknownSince;
+        store.save();
       }
       // Its channel was cleared after it was tracked: it waits for one, and gives up in time like any other.
       if (!hasChannel(projectOf(item))) {
@@ -791,7 +801,8 @@ export function createPrAnnouncer({
   function waitsOnTheClock(item) {
     const holding = item.heldAt && now() - Date.parse(item.heldAt) < APPROVAL_GRACE_MS + CHECK_EVERY_MS;
     // A watched session not told yet is tried again each minute, with no webhook to say claude opened.
-    return Boolean(holding || item.qaSince || item.untoldSaid);
+    // So is GitHub's answer on whether a ready one conflicts.
+    return Boolean(holding || item.qaSince || item.untoldSaid || item.unknownSince);
   }
 
   function due(item) {

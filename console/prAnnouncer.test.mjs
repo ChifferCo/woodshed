@@ -1701,3 +1701,31 @@ test('a posted pull request that gave up says its post was not updated, not that
   assert.match(gaveUpComment({ starter: null, pull, review: null, suites: [], gates: null, conflict: true, postedBefore: true }), /so its Slack post was not updated\. .*It conflicts with `main`\./);
   assert.match(gaveUpComment({ starter: null, pull, review: null, suites: [], gates: null }), /so it was not posted to Slack/);
 });
+
+test('an auto-merge wait with no followed post, saved before posts were followed, waits on through a conflict', async () => {
+  const { slack, store, session, github } = setup();
+  const dropped = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: () => false, dropped: (item, why) => dropped.push(why), resumable: () => true },
+  });
+  await announcer.track(session, APP);
+  Object.assign(store.state.slackPending[0], { autoMergeSince: '2026-10-26T12:00:00.000Z', post: { channel: 'C1', ts: '1.2' } });
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  await announcer.check();
+  assert.ok(!dropped.includes('conflicts with its base branch'));
+});
+
+test('a ready pull request GitHub has not worked out is read again a minute later, even while webhooks flow', async () => {
+  const { announcer, slack, session, github, advance, store } = setup({ pull: { mergeable_state: 'unknown' }, flowing: true });
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 0);
+  assert.ok(store.state.slackPending[0].unknownSince);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), mergeable_state: 'clean' });
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1, 'not left to the five-minute fallback');
+});
