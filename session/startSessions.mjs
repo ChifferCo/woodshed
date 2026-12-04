@@ -84,6 +84,8 @@ Commands:
       --tab chat|tui|terminal|review
                          the tab it opens on (default the one the person picked on My settings)
   agent new ("<prompt>" | --prompt-file <file> | -) [--agent claude|codex|grok|opencode|antigravity] [--model <model>] [--effort <effort>] [--wait]
+                         from a session of another kind: claude, codex or antigravity (antigravity needs the team's Gemini
+                         key here); grok and opencode are refused (409), only the page starts a grok
                          a helper beside this session's own agent, in this session and checkout: for a side task of
                          this same work (look into something, review, write the tests). --wait prints what it said
   agent list             the agents beside this one, with their state
