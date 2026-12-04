@@ -2615,6 +2615,19 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   first of them; with no tabs, nothing changes for them. It draws its part with the console's own components, made on
   its server by `settingsMarkup.mjs` (designSystem/components/SettingsRows, "From a program's server"), so it looks
   like the console's pages and follows the design system as it changes; their rows open in place (`public/hostRows.js`).
+- `hostSettings`: settings of the program's own on the command line, `woodshed config list|get|set --scope <scope>`,
+  and so on an MCP server that runs its commands (cliConfig.mjs, `GET /api/cli/config/host?scope=` and `POST
+  /api/cli/config/host`): `{scope, label, note?, list({login}), check?({login, key, value}), apply({login, key, value})}`.
+  `scope` is a lowercase word other than `my` and `console` (such as `org`), `label` how the confirm dialog names them
+  (`Organization settings`), `note` a line it adds (`They apply to everyone in Acme.`). `list` answers the person's
+  view, `[{key, label, kind, value, help?}]` (`kind` `switch`, its value `on`/`off` or a boolean, or `text`, one line),
+  or null when they may not read them (403); up to fifty, a key `^[a-z][a-z0-9-]{0,63}$`, and a text value that looks
+  like a key or token is left out. A set is checked by the console (one line of at most 200 characters, never a
+  credential's shape, a switch `on` or `off`) and by `check`, which answers a reason to refuse it or null, and is then
+  kept for the person's yes as any config set; on Confirm, `apply` makes it, as that person, and checks again that they
+  may: it throws an error with `shown: true` (and a `status`) to refuse it in its own words. A hook that throws
+  otherwise is answered 502 and logged (`cliSessions: the program's settings not read`, `configConfirm: the program's
+  settings not changed`); nothing it holds is printed. The dialog names each change `<label> › <its label>`.
 - `repoPage({name, repo, headers})`: groups of the program's own on a repo's settings page (Console settings → Repos →
   Repo settings), after the console's, for what it keeps about the repo: its session image's project file, the data its
   sessions start from. Async; it answers markup from `settingsMarkup.mjs`, `{markup, scripts}`

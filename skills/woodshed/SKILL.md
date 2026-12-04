@@ -529,6 +529,10 @@ woodshed config list --json
 woodshed config set terminal herdr --json
 ```
 
+A console that runs inside another program may also offer that program's own settings under its own scope (such as
+`org`): `woodshed config list --scope org`, then `set <key> <value> --scope org`, the same yes. A scope it has not is
+refused with the ones it has.
+
 Console settings' limits and retention (an admin's, for everyone): `woodshed config list --scope console` names each
 (`max-running`, `idle-hours`, `keep-after-close-days`, …), and `woodshed config set idle-hours 4 --scope console --json`
 asks to change it, with the same yes as any set. Exit 3 with `only an admin can do this` means they are not one: say so.

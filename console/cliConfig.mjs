@@ -23,6 +23,12 @@
 //
 //   GET  /api/cli/config/console             every limit and retention setting (consoleSettings.mjs), its value and bounds
 //   POST /api/console-settings               {values: {<setting>: <number>}}, the page's own save of them
+//
+// And the settings of a program the console is embedded in (its `hostSettings` hook, console/README.md, "Embedding the
+// console"), under the scope it names (`woodshed config --scope <scope>`), with the same yes:
+//
+//   GET  /api/cli/config/host?scope=<scope>  its settings, as its hook lists them for the token's person
+//   POST /api/cli/config/host                {scope, key, value}: kept for the yes, then made by the hook's `apply`
 
 import agents from '../shared/agents.cjs';
 import { secretContent } from '../shared/secretLike.mjs';
@@ -32,9 +38,11 @@ import { TERMINALS } from './userSettings.mjs';
 export const CLI_CONFIG_PATH = '/api/cli/config';
 export const CLI_CONSOLE_CONFIG_PATH = '/api/cli/config/console';
 export const CONSOLE_SETTINGS_PATH = '/api/console-settings';
+export const HOST_CONFIG_PATH = '/api/cli/config/host';
 
 const MY_WRITE_RE = /^\/api\/my\/(terminal|reviews|codex-auth\/reviews|agent-auth\/(?:grok|opencode)\/reviews|claude-token\/shared|projects\/default|github\/identity)$/;
 const CONSOLE_WRITE_RE = /^\/api\/console-settings$/;
+const HOST_RE = /^\/api\/cli\/config\/host$/;
 
 export const CONFIG_ROUTES = Object.freeze([
   ['GET', /^\/api\/cli\/config$/],
@@ -45,11 +53,64 @@ export const CONFIG_ROUTES = Object.freeze([
   // only one the token may reach). Not its other saves (the Slack channel, repos, webhooks): never reachable this way.
   ['GET', /^\/api\/cli\/config\/console$/],
   ['POST', CONSOLE_WRITE_RE],
+  // An embedding program's own settings (hostSettings): read, and asked to change.
+  ['GET', HOST_RE],
+  ['POST', HOST_RE],
 ]);
 
 /** @returns {boolean}  one of the writes above, each kept for its person's yes */
 export function isConfigWrite(pathname) {
-  return MY_WRITE_RE.test(pathname) || CONSOLE_WRITE_RE.test(pathname);
+  return MY_WRITE_RE.test(pathname) || CONSOLE_WRITE_RE.test(pathname) || HOST_RE.test(pathname);
+}
+
+// An embedding program's settings, as the command line and the dialog take them: what its hook lists is checked here,
+// and anything else of it is dropped, so a program's mistake never reaches a terminal or a page as it was.
+export const HOST_SCOPE_RE = /^[a-z][a-z-]{0,19}$/;
+const HOST_KEY_RE = /^[a-z][a-z0-9-]{0,63}$/;
+const HOST_MAX = 50;
+const oneLine = (v, most) => (typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, most) : '');
+
+/**
+ * The program's scope as it declared it, or null when it declared none the command line can name.
+ * @param {object|null} hostSettings  the hook
+ * @returns {{scope: string, label: string, note: string}|null}
+ */
+export function hostScopeOf(hostSettings) {
+  if (!hostSettings || typeof hostSettings.list !== 'function' || typeof hostSettings.apply !== 'function') return null;
+  if (typeof hostSettings.scope !== 'string' || !HOST_SCOPE_RE.test(hostSettings.scope) || ['my', 'console'].includes(hostSettings.scope)) return null;
+  return { scope: hostSettings.scope, label: oneLine(hostSettings.label, 60) || 'Settings', note: oneLine(hostSettings.note, 200) };
+}
+
+/**
+ * What the program's `list` answered, made safe to hand on: each `{key, label, kind, value}`, a `kind` of `switch`
+ * (`on`/`off`) or `text` (one line), and nothing that looks like a key or token (keyLike) as a value.
+ * @returns {{key: string, label: string, kind: 'switch'|'text', value: string, help?: string}[]}
+ */
+export function hostSettingsView(listed) {
+  if (!Array.isArray(listed)) return [];
+  const out = [];
+  for (const s of listed.slice(0, HOST_MAX)) {
+    if (!s || typeof s !== 'object' || !HOST_KEY_RE.test(String(s.key ?? '')) || out.some((o) => o.key === s.key)) continue;
+    const kind = s.kind === 'switch' ? 'switch' : 'text';
+    const value = kind === 'switch' ? (s.value === true || s.value === 'on' ? 'on' : 'off') : oneLine(s.value ?? '', 200);
+    if (kind === 'text' && keyLike(value)) continue;
+    out.push({ key: s.key, label: oneLine(s.label, 100) || s.key, kind, value, ...(s.help ? { help: oneLine(s.help, 200) } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Why a value for one of the program's settings is never kept to confirm, or null. The program's own `check` follows.
+ * @returns {string|null}
+ */
+export function hostValueProblem(setting, value) {
+  if (typeof value !== 'string') return `${setting.key} takes ${setting.kind === 'switch' ? 'on or off' : 'one line of text'}`;
+  if (setting.kind === 'switch') return ['on', 'off'].includes(value) ? null : `${setting.key} takes on or off`;
+  if (!value.trim() || value.length > 200 || /[\p{Cc}]/u.test(value)) return `${setting.key} takes one line of text, at most 200 characters`;
+  const kind = secretContent(value);
+  if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm`;
+  if (keyLike(value)) return 'that looks like a key or token: it is never sent here, nor shown to confirm';
+  return null;
 }
 
 // A number with its unit as the page says it: 1 hour, 4 hours (the units are plurals: hours, days, sessions).

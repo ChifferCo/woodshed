@@ -10,7 +10,8 @@
 // keptMachine, providers/README.md), for its page's Resume on the latest image: the start that follows is the docker
 // launcher's own, told `latestImage`, which it logs. DEV_CONSOLE_IMAGE_BUILDS=1 gives it a made-up imageBuilds hook, for
 // the session API's GET /image-builds and `woodshed-session image`: a rebuild that goes from queued to building to
-// pushed in a minute and a half from the first ask (`fail` instead ends it failed).
+// pushed in a minute and a half from the first ask (`fail` instead ends it failed). DEV_CONSOLE_HOST_SETTINGS=1 gives it a
+// made-up hostSettings hook, an organization's name and a switch under `woodshed config --scope org`.
 import { run } from '../providers/console.mjs';
 import { isMain } from '../shared/isMain.mjs';
 import { actions, button, figures, form, group, howTo, html, labelled, note, pill, row, secretField, sub, textArea, textField, valueBox } from '../console/settingsMarkup.mjs';
@@ -171,4 +172,26 @@ export function devKeptMachines(provider, outdated = ['fa11ed01']) {
   };
 }
 
-if (isMain(import.meta.url)) run({ repos: devHostRepos(), projectReadiness: devReadiness(), repoPage: devRepoPage(), envSources: devEnvSources(), imageBuilds: devImageBuilds(), withProvider: devKeptMachines });
+/**
+ * A hostSettings hook in the shape createInstallation takes, for DEV_CONSOLE_HOST_SETTINGS=1: settings of a made-up
+ * organization under the scope `org`, for `woodshed config --scope org`: its name, and a switch. Anyone may change them
+ * here (no sign-in); a program's own apply checks who may. What is set lasts until the console stops.
+ */
+export function devHostSettings(on = process.env.DEV_CONSOLE_HOST_SETTINGS === '1') {
+  if (!on) return null;
+  const org = { name: 'Acme', data: true };
+  return {
+    scope: 'org', label: 'Organization settings', note: 'They apply to everyone in Acme.',
+    list: async () => [
+      { key: 'org-name', label: 'Name', kind: 'text', value: org.name },
+      { key: 'session-data', label: 'Sessions start from your data', kind: 'switch', value: org.data },
+    ],
+    check: async ({ key, value }) => (key === 'org-name' && value.trim().length < 2 ? 'a name is two characters or more' : null),
+    apply: async ({ key, value }) => {
+      if (key === 'org-name') org.name = value.trim();
+      else org.data = value === 'on';
+    },
+  };
+}
+
+if (isMain(import.meta.url)) run({ repos: devHostRepos(), projectReadiness: devReadiness(), repoPage: devRepoPage(), envSources: devEnvSources(), imageBuilds: devImageBuilds(), hostSettings: devHostSettings(), withProvider: devKeptMachines });

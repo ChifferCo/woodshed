@@ -648,7 +648,8 @@ export async function main(argv, deps = {}) {
         if (word === '--no-wait') continue;
         if (word === '--scope' || word.startsWith('--scope=')) {
           scope = word === '--scope' ? args.args[++i] : word.slice('--scope='.length);
-          if (!['my', 'console'].includes(scope)) throw new CliError('--scope takes my or console');
+          // my, console, or the scope of the program the console runs in (its own settings), which the console names.
+          if (!/^[a-z][a-z-]{0,19}$/.test(String(scope ?? ''))) throw new CliError('--scope takes my, console, or the scope of the program the console runs in, such as org');
           continue;
         }
         own.push(word);
