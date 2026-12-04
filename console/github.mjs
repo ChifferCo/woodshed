@@ -497,10 +497,14 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
     /** @returns {Promise<object[]>}  the commit's latest run of each check */
     async checkRuns(sha) {
       const runs = [];
+      const repo = currentRepo();
       for (let page = 1; page <= MAX_CHECK_RUN_PAGES; page++) {
-        const batch = (await ghApi([`repos/${currentRepo()}/commits/${sha}/check-runs?filter=latest&per_page=${PAGE_SIZE}&page=${page}`]))?.check_runs ?? [];
+        const batch = (await ghApi([`repos/${repo}/commits/${sha}/check-runs?filter=latest&per_page=${PAGE_SIZE}&page=${page}`]))?.check_runs ?? [];
         runs.push(...batch);
         if (batch.length < PAGE_SIZE) break;
+        // A failing or running check past the last page read must not read as all passed: fail rather than answer
+        // with part of them.
+        if (page === MAX_CHECK_RUN_PAGES) throw new Error(`more than ${MAX_CHECK_RUN_PAGES * PAGE_SIZE} check runs`);
       }
       return runs;
     },

@@ -190,3 +190,9 @@ test('review threads and reviews are read across every page, so one past the fir
   const reviews = await github.reviews(7);
   assert.deepEqual([reviews.length, reviews.at(-1).id], [101, 100]);
 });
+
+test('more check runs than the pages read fails rather than answers with part of them', async () => {
+  const run = async () => ({ stdout: JSON.stringify({ check_runs: Array.from({ length: 100 }, (_, i) => ({ id: i })) }) });
+  const github = createGitHub({ repo: 'o/r', run });
+  await assert.rejects(github.checkRuns('abc'), /more than 500 check runs/);
+});

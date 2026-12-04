@@ -67,11 +67,14 @@ export function endOf(s, kind) {
 const POSTED_WHY = { '': 'posted', 'ready to merge': 'ready', merged: 'merged', closed: 'closed', 'not ready to merge in time': 'unready' };
 
 // What the console marks on a session after it ended: its pull request merged or closed (a kept shared session's, read
-// by retention), or the session deleted (Delete now, or cleaned up). Each is told once, when it first appears.
+// by retention), the session deleted (Delete now, or cleaned up), or a session paused while its posted pull request
+// waited to merge, whose stop the end of that wait turned into a finish (`posted to Slack, <why>`). Each is told once,
+// when it first appears.
 function markOf(s) {
   if (s.prClosedAt) return s.prMerged ? 'merged' : 'closed';
   if (s.cleanedAt) return 'deleted';
-  return null;
+  const posted = /^posted to Slack, (.+)$/.exec(String(s.stopReason ?? ''));
+  return posted ? POSTED_WHY[posted[1]] ?? null : null;
 }
 
 /**

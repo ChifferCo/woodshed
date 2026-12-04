@@ -1658,3 +1658,33 @@ test('a merge wait that runs out while GitHub does not answer ends on what was l
   assert.ok(warn.mock.calls.some((c) => c.arguments[0] === 'slack: posted pull request not read when its merge wait ran out, ended on what was last read'));
   assert.deepEqual(store.state.slackPending, []);
 });
+
+test('a stop that fails once the posted pull request can merge is not taken for GitHub not answering', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const ctx = setup({ heard: false, gates: { ...GATES, qa: null }, mergeWaitMs: 24 * HOUR });
+  const { announcer, github, session } = ctx;
+  threadsAfterPost(ctx, [thread('T1')]);
+  await announcer.track(session);
+  await announcer.check();
+  const commentsBefore = github.comments.length;
+  github.threads = [];
+  assert.ok(ctx.store.state.slackPending[0].mergeSince, 'posted, waiting');
+  // The fleet's stop throws, past the wait's end, after GitHub said it can merge.
+  const events = { dropped: () => { throw new Error('stop failed'); } };
+  const again = createPrAnnouncer({ store: ctx.store, github, slack: ctx.slack, gates: async () => ({ ...GATES, qa: null }), now: () => Date.parse('2026-10-27T13:00:00Z'), events, mergeWaitMs: () => 24 * HOUR });
+  await again.check();
+  assert.equal(github.comments.length, commentsBefore, 'no note says GitHub could not be read');
+});
+
+test('an auto-merge still being decided when the merge wait runs out ends with the wait', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const ctx = setup({ heard: false, gates: { ...GATES, qa: null }, mergeWaitMs: 24 * HOUR });
+  const { announcer, github, dropped, advance } = ctx;
+  github.threads = [thread('T1')];
+  ctx.store.state.slackPending = [{ number: 7, sessionId: 's1', since: '2026-10-26T10:00:00.000Z', repo: 'acme/app', mergeSince: '2026-10-26T10:00:00.000Z', autoMergeSince: '2026-10-26T10:00:00.000Z' }];
+  advance(25 * HOUR);
+  await announcer.check();
+  assert.deepEqual(dropped, ['not ready to merge in time']);
+  assert.match(github.comments.at(-1).body, /Still pending at abc:\n\n- 1 review thread unresolved/);
+});

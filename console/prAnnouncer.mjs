@@ -519,8 +519,9 @@ export function createPrAnnouncer({
   // A posted pull request: whether it can merge now, read afresh. One that can, or that closed, stops waiting; one past
   // the merge wait gives up with a note on it; otherwise its session hears what it can act on.
   async function mergeWatch(item) {
+    let read;
     try {
-      return await mergeRead(item);
+      read = await mergeReads(item);
     } catch (err) {
       // GitHub not answering is tried again at the next check, but never past the wait's end: the wait is bounded, so
       // once it ran out a failed read ends it on what was last read, and the note says GitHub could not be read.
@@ -529,17 +530,26 @@ export function createPrAnnouncer({
       await noteMergeWaitEnded(item, null, (item.lastRead?.pending ?? []).map((text) => ({ text, kind: 'unknown' })), { unread: true });
       return drop(item, 'not ready to merge in time');
     }
+    // Only what GitHub answered is past here: a stop or a message that fails is no read that failed.
+    return mergeAct(item, read);
   }
 
-  async function mergeRead(item) {
+  // GitHub's answers for one check of a posted pull request, read before anything is done with them.
+  async function mergeReads(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     // Its project's repo is another now (a default project replaced): the same number there is someone else's pull
-    // request, so nothing of it is told, commented on, or read further.
+    // request, so nothing more of it is read.
+    if (!sameRepo(item, pull) || pull.state !== 'open') return { gates, pull };
+    const [runs, reviews, threads] = await Promise.all([gh(item).checkRuns(pull.head.sha), gh(item).reviews(item.number), gh(item).reviewThreads(item.number)]);
+    return { gates, pull, runs, reviews, threads };
+  }
+
+  async function mergeAct(item, { gates, pull, runs, reviews, threads }) {
+    // Nothing of another repo's pull request of that number is told or commented on.
     if (!sameRepo(item, pull)) return drop(item, 'its project is on another repo now');
     if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
     const sha = pull.head.sha;
-    const [runs, reviews, threads] = await Promise.all([gh(item).checkRuns(sha), gh(item).reviews(item.number), gh(item).reviewThreads(item.number)]);
     const blockers = mergeBlockers({ pull, runs, reviews, threads, ignore: [gates?.mergeRisk?.check].filter(Boolean) });
     if (!blockers.length) return drop(item, 'ready to merge');
     const said = `${sha}:${blockers.map((b) => b.key ?? b.text).join('|')}`;
