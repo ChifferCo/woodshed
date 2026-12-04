@@ -1636,3 +1636,25 @@ test('every read and the timeout comment of a check stay on the item\'s repo whe
   for (const a of asked) assert.match(a, /repos\/acme\/app\/|owner=acme name=app/, a);
   assert.ok(asked.some((a) => /repos\/acme\/app\/issues\/7\/comments/.test(a)), 'the note went to its own pull request');
 });
+
+test('a merge wait that runs out while GitHub does not answer ends on what was last read, saying GitHub could not be read', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const warn = t.mock.method(console, 'warn', () => {});
+  const ctx = setup({ heard: false, gates: { ...GATES, qa: null }, mergeWaitMs: 24 * HOUR, pull: { body: 'Started by @mia-dev via Woodshed.' } });
+  const { announcer, github, dropped, advance, session, store } = ctx;
+  threadsAfterPost(ctx, [thread('T1')]);
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual(dropped, [], 'posted, a thread open');
+  // GitHub stops answering threads.
+  github.reviewThreads = async () => { throw new Error('HTTP 502'); };
+  advance(12 * HOUR);
+  await announcer.check();
+  assert.deepEqual(dropped, [], 'inside the wait, a failed read is tried again');
+  advance(13 * HOUR);
+  await announcer.check();
+  assert.deepEqual(dropped, ['not ready to merge in time'], 'the wait is bounded, GitHub or not');
+  assert.match(github.comments.at(-1).body, /^@mia-dev This pull request still could not merge 24 hours after it was posted to Slack, so its session was stopped\. GitHub could not be read when the wait ran out, so whether it can merge now is not known\. Still pending when it was last read, at abc:\n\n- 1 review thread unresolved\n\n/);
+  assert.ok(warn.mock.calls.some((c) => c.arguments[0] === 'slack: posted pull request not read when its merge wait ran out, ended on what was last read'));
+  assert.deepEqual(store.state.slackPending, []);
+});

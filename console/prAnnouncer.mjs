@@ -519,6 +519,19 @@ export function createPrAnnouncer({
   // A posted pull request: whether it can merge now, read afresh. One that can, or that closed, stops waiting; one past
   // the merge wait gives up with a note on it; otherwise its session hears what it can act on.
   async function mergeWatch(item) {
+    try {
+      return await mergeRead(item);
+    } catch (err) {
+      // GitHub not answering is tried again at the next check, but never past the wait's end: the wait is bounded, so
+      // once it ran out a failed read ends it on what was last read, and the note says GitHub could not be read.
+      if (!item.mergeSince || now() - Date.parse(item.mergeSince) <= mergeWaitMs()) throw err;
+      console.warn('slack: posted pull request not read when its merge wait ran out, ended on what was last read', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
+      await noteMergeWaitEnded(item, null, (item.lastRead?.pending ?? []).map((text) => ({ text, kind: 'unknown' })), { unread: true });
+      return drop(item, 'not ready to merge in time');
+    }
+  }
+
+  async function mergeRead(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     // Its project's repo is another now (a default project replaced): the same number there is someone else's pull
@@ -532,6 +545,8 @@ export function createPrAnnouncer({
     const said = `${sha}:${blockers.map((b) => b.key ?? b.text).join('|')}`;
     if (item.mergeSaid !== said) {
       item.mergeSaid = said;
+      // What a wait that runs out while GitHub does not answer says was pending, and whom it tags.
+      item.lastRead = { sha, pending: blockers.map((b) => b.text), starter: starterOf(pull) };
       store.save();
       console.log('slack: posted pull request cannot merge yet', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: blockers.map((b) => b.kind) });
     }
@@ -568,6 +583,8 @@ export function createPrAnnouncer({
     return mergeBlockers({ pull, runs, reviews: [], threads, ignore }).filter((b) => b.kind !== 'review' && b.kind !== 'changes');
   }
 
+  const starterOf = (pull) => /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
+
   // Whether the pull request read is on the repo the item was tracked or posted on (an item with none never gets this
   // far, checkOne). An answer that names no base repo is taken as its own: GitHub's always names one.
   function sameRepo(item, pull) {
@@ -577,12 +594,14 @@ export function createPrAnnouncer({
   }
 
   // The console speaks for the session it is about to stop, and tags whoever started it.
-  async function noteMergeWaitEnded(item, pull, blockers) {
-    const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
+  // `pull` null when GitHub did not answer: the note is written from what was last read (`lastRead`).
+  async function noteMergeWaitEnded(item, pull, blockers, { unread = false } = {}) {
+    const starter = pull ? starterOf(pull) : item.lastRead?.starter ?? null;
+    const sha = pull?.head?.sha ?? item.lastRead?.sha ?? null;
     const hours = Math.round(mergeWaitMs() / 3_600_000);
     try {
-      await gh(item).comment(item.number, mergeWaitEndedComment({ starter, sha: pull.head.sha, hours, blockers }));
-      console.log('slack: told the pull request why its session stopped waiting for it to merge', { number: item.number, tagged: Boolean(starter), pending: blockers.map((b) => b.kind) });
+      await gh(item).comment(item.number, mergeWaitEndedComment({ starter, sha, hours, blockers, unread }));
+      console.log('slack: told the pull request why its session stopped waiting for it to merge', { number: item.number, tagged: Boolean(starter), pending: blockers.map((b) => b.kind), unread });
     } catch (err) {
       console.warn('slack: could not comment on a thread', { number: item.number, pull: item.number, message: firstLine(err) });
     }
@@ -734,6 +753,12 @@ export function createPrAnnouncer({
 
   async function checkPinned(item) {
     if (watched(item)) return watchOne(item);
+    // An auto-merge still being decided when the merge wait ran out ends with the wait, as any other.
+    if (item.autoMergeSince && item.mergeSince && now() - Date.parse(item.mergeSince) > mergeWaitMs()) {
+      delete item.autoMergeSince;
+      store.save();
+      return mergeWatch(item);
+    }
     if (item.autoMergeSince) return decideAgain(item);
     if (item.mergeSince) return mergeWatch(item);
     const gates = await gatesOf(item.project ?? null, item.number);

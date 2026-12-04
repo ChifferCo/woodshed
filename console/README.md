@@ -2788,6 +2788,10 @@ or a conflict with the base branch keeps it too (`pullGates.mjs`, `mergeBlockers
   for at most** runs out (24 hours from the post, on the Console settings page), the console comments on the pull
   request with what is still pending, tagging the person on its `Started by @…` line, and stops the session (`posted to
   Slack, not ready to merge in time`; `slack: told the pull request why its session stopped waiting for it to merge`).
+  The wait is bounded even while GitHub does not answer: a failed read inside it is tried again at the next check, and
+  one after it ends the wait on what was last read, with a note saying GitHub could not be read (`slack: posted pull
+  request not read when its merge wait ran out, ended on what was last read`). An auto-merge still being decided ends
+  with the wait too.
   A session with another pull request still waiting stops only once that one is done too. The rail shows such a session
   as *in review* while it waits, and Finished once it stopped.
 - **Which repo.** Each waiting item keeps the repo it was tracked (or posted) on, `repo`: one whose project points at

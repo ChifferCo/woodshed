@@ -144,12 +144,17 @@ export function mergeBlockedNotesFor({ number, sha, repo, blockers, gates, poste
 }
 
 /**
- * @param {{starter: string|null, sha: string, hours: number, blockers: {text: string}[]}} args
+ * @param {{starter: string|null, sha: string|null, hours: number, blockers: {text: string}[], unread?: boolean}} args
+ *   `unread` when GitHub did not answer as the wait ran out: `sha` and `blockers` are then what was last read, if any
  * @returns {string}  the note left on a posted pull request when the console stopped waiting for it to be able to merge
  */
-export function mergeWaitEndedComment({ starter, sha, hours, blockers }) {
+export function mergeWaitEndedComment({ starter, sha, hours, blockers, unread = false }) {
   const waited = hours >= 48 && hours % 24 === 0 ? `${hours / 24} days` : `${hours} hour${hours === 1 ? '' : 's'}`;
+  const list = blockers.map((b) => `- ${capital(b.text)}`).join('\n');
+  const pending = unread
+    ? `GitHub could not be read when the wait ran out, so whether it can merge now is not known. ${
+      sha && blockers.length ? `Still pending when it was last read, at ${sha.slice(0, 7)}:\n\n${list}\n\n` : 'Nothing was read of it after its post.\n\n'}`
+    : `Still pending at ${sha.slice(0, 7)}:\n\n${list}\n\n`;
   return `${starter ? `@${starter} ` : ''}This pull request still could not merge ${waited} after it was posted to Slack, so its session was stopped. `
-    + `Still pending at ${sha.slice(0, 7)}:\n\n${blockers.map((b) => `- ${capital(b.text)}`).join('\n')}\n\n`
-    + 'A `/woodshed` comment resumes the session to work on it.';
+    + `${pending}A \`/woodshed\` comment resumes the session to work on it.`;
 }
