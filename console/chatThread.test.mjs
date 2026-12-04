@@ -328,6 +328,25 @@ test('a longer message that starts the same never settles a queued one, and stri
 });
 
 
+test('a Claude paste in the transcript settles the matching sent bubble', () => {
+  const now = Date.parse('2026-11-19T12:00:00.000Z');
+  const text = 'Check the project.\n\nThen run the tests.';
+  const wrap = (body) => `<pasted_content id="f68d">\n${body}\n</pasted_content>`;
+  const pending = (message, after = null) => [{ text: message, sentAt: now, state: 'sent', after }];
+  const at = new Date(now).toISOString();
+  const record = (body) => [{ role: 'user', text: body, at }];
+
+  assert.deepEqual(chat.stillPending(pending(text), record(wrap(text)), now), []);
+  assert.equal(chat.stillPending(pending(text, at), record(wrap(text)), now).length, 1);
+  assert.equal(chat.stillPending(pending(text), record(wrap(`${text} and lint.`)), now).length, 1);
+  assert.equal(chat.stillPending(pending(text), record(`${wrap(text)}\nAlso lint.`), now).length, 1);
+
+  const long = `${text}\n${'x'.repeat(7950)}`;
+  assert.deepEqual(chat.stillPending(pending(long), record(`${wrap(long).slice(0, 8000)}…`), now), []);
+  const crlfPaste = wrap(long).replaceAll('\n', '\r\n');
+  assert.deepEqual(chat.stillPending(pending(long), record(`${crlfPaste.slice(0, 8000)}…`), now), []);
+});
+
 test('a held bubble moves only on a word about its own id: sent once the console sent it, never on an older read', () => {
   const now = Date.parse('2026-11-19T12:00:00.000Z');
   const a = { id: 'aaaaaaaa-1', text: '/compact', sentAt: now - 60_000, state: 'held' };
