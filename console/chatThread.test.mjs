@@ -343,6 +343,8 @@ test('a Claude paste in the transcript settles the matching sent bubble', () => 
 
   const long = `${text}\n${'x'.repeat(7950)}`;
   assert.deepEqual(chat.stillPending(pending(long), record(`${wrap(long).slice(0, 8000)}…`), now), []);
+  const crlfPaste = wrap(long).replaceAll('\n', '\r\n');
+  assert.deepEqual(chat.stillPending(pending(long), record(`${crlfPaste.slice(0, 8000)}…`), now), []);
 });
 
 test('a held bubble moves only on a word about its own id: sent once the console sent it, never on an older read', () => {
