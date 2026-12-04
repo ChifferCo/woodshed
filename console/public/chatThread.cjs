@@ -293,9 +293,15 @@
   // one that starts the same, which a message submitted in the TUI tab can be. Only an entry the record cut short (past
   // its 8000 characters, marked …) is matched by its start.
   function sameMessage(recorded, want) {
-    const got = squash(typeable(recorded));
-    if (got === want) return true;
-    return got.endsWith('…') && got.length > 8000 && want.startsWith(got.slice(0, -1));
+    const text = typeable(recorded);
+    const got = squash(text);
+    const pasted = got.match(/^<pasted_content id="[a-f0-9]+">/i)?.[0];
+    // Claude can wrap the whole message when it receives a multiline paste from the terminal.
+    const wrapped = pasted && `${pasted} ${want} </pasted_content>`;
+    if (got === want || got === wrapped) return true;
+    if (text.length !== 8001 || !text.endsWith('…')) return false;
+    const prefix = got.slice(0, -1);
+    return want.startsWith(prefix) || !!wrapped?.startsWith(prefix);
   }
 
   // Held by the console, or one whose answer was lost (`unconfirmed`, which may be held): neither goes by the clock, nor
