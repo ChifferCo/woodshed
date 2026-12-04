@@ -126,3 +126,12 @@ test('a session started by another of its person\'s says so, and the other names
   assert.equal(rows(W.peekView(child, { ...data, sessions: [child] }))['Started from'], 'a session no longer on the list');
   assert.equal(rows(W.peekView(from, { ...data, sessions: [from] }))['Started here'], undefined);
 });
+
+test('the one-line rows say the countdown short, with the whole sentence for the tooltip', () => {
+  assert.equal(W.pausesInShort(shared({}), data), null);
+  const soon = W.pausesInShort(shared({ lastActiveAt: minutesAgo(48) }), data);
+  assert.equal(soon.short, '12m');
+  assert.equal(soon.full, 'pauses in 12 min');
+  const stops = W.pausesInShort(shared({ state: 'working', pause: { at: new Date(Date.now() + 5 * 60_000).toISOString(), why: 'lifetime' } }), data);
+  assert.deepEqual({ ...stops }, { short: '5m', full: 'stops in 5 min' });
+});

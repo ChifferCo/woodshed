@@ -468,6 +468,19 @@
   }
 
   /**
+   * The countdown as the rail's one-line rows say it, after the status word: `12m` or `1h`, with the whole sentence
+   * for its tooltip. Null while the pause is not close (pausesIn).
+   * @returns {{short: string, full: string}|null}
+   */
+  function pausesInShort(s, data) {
+    const full = pausesIn(s, data);
+    if (!full) return null;
+    const left = pauseLeft(s, data).left;
+    const min = Math.max(1, Math.round(left / 60000));
+    return { short: min < 60 ? `${min}m` : `${Math.round(min / 60)}h`, full };
+  }
+
+  /**
    * @returns {boolean}  whether the viewer may say when the session pauses and stops: a private session's owner, a shared
    *   one's assignee (the console refuses anyone else), never on a question from Slack
    */
@@ -1186,11 +1199,12 @@
    * @param {object} s  the session, with `pr` from the console (prChips.mjs) or only its prUrl
    * @returns {HTMLElement|null}
    */
-  function prChip(s, { asLink = false } = {}) {
+  // `bare`: the number alone, as the rail's one-line rows have room for.
+  function prChip(s, { asLink = false, bare = false } = {}) {
     const number = prNumber(s.prUrl, s.repo);
     if (!number) return null;
     // Another repo's names its repo, which is label enough: `woodshed-cloud #151`.
-    const label = number.startsWith('#') ? `PR ${number}` : number;
+    const label = number.startsWith('#') && !bare ? `PR ${number}` : number;
     const pr = s.pr;
     const running = runsWord(s.runs);
     const link = { href: asLink ? s.prUrl : null, target: asLink ? '_blank' : null, rel: asLink ? 'noopener' : null };
@@ -2257,7 +2271,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();
