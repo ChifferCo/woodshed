@@ -205,7 +205,8 @@ function readReview(lines, head) {
   const firstRow = rows[0]?.line ?? lines.length;
   const answers = [];
   for (let i = head + 1; i < firstRow; i++) {
-    const text = lines[i].trim();
+    // Claude Code 2.1.337 draws a long question behind a `│` gutter, on each line it wraps onto.
+    const text = lines[i].replace(/^\s*│/, '').trim();
     if (text.startsWith('● ')) answers.push({ question: text.slice(2), answer: null });
     else if (text.startsWith('→ ') && answers.length) answers[answers.length - 1].answer = text.slice(2);
     else if (text && answers.length) {

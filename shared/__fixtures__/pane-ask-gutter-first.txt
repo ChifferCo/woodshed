@@ -1,0 +1,60 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/fx/repo
+
+
+❯ Use the AskUserQuestion tool once with exactly these questions, headers Scope and Prep, options and descriptions verbatim: [{"question":"Scope: the issue asks for a garden shed painted in one
+  colour that lasts through every season of the year. Should this change also paint the fence around the garden (the old wooden one, not the new metal gate) in the same
+  colour?","options":[{"label":"Shed only (Recommended)","description":"Paint the shed alone and leave the fence as it is."},{"label":"Shed and fence","description":"Paint the wooden fence in the
+  same colour as the shed."}]},{"question":"The paint will peel until the old varnish is sanded off and each plank is primed again (the primer does not stick to varnish that is still glossy). That's
+  work outside this change. How should I handle it?","options":[{"label":"Note it, you sand (Recommended)","description":"Write the sanding steps down and leave them to you."},{"label":"Already
+  sanded","description":"The planks are sanded and primed already."}]}] Then tell me what I picked.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Scope  ☐ Prep  ✔ Submit  →
+
+│ Scope: the issue asks for a garden shed painted in one colour that lasts through every season of the year. Should this change also paint the *fence* around the garden (the old wooden one, not the
+│ new metal gate) in the same colour?
+
+❯ 1. Shed only (Recommended)
+     Paint the shed alone and leave the fence as it is.
+  2. Shed and fence
+     Paint the wooden fence in the same colour as the shed.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
