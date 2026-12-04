@@ -287,6 +287,8 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .rail-layout button:hover { color: var(--ink); }
 .rail-layout button[aria-pressed="true"] { background: var(--chip-count); color: var(--ink); }
 .rail-layout svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+/* A touch screen keeps the cards: nothing opens the hover card that rows leave the rest to. */
+@media (hover: none) { .rail-layout { display: none; } }
 .rcard.is-stopped .rname { font-size: 12px; font-weight: 500; }
 .rcard.is-stopped .rsub { min-height: 0; }
 /* A project's colour, on a console with more than one: its cards' left edge, through hover and the open session's

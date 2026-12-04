@@ -1421,9 +1421,10 @@
   }
 
   // Cards or rows: each viewer's own pick, kept in their browser when it lets us. A phone keeps its own list whatever
-  // the pick, and has no switch.
+  // the pick, and has no switch; so does a touch screen of any size, since a row leaves to the hover card what the
+  // card's line two says, and nothing opens it there (peekable).
   const LAYOUT_KEY = 'woodshed-rail-layout';
-  narrow.addEventListener('change', () => { if (railLayout === 'rows' && slots.rail) render(); });
+  for (const q of [narrow, window.matchMedia('(hover: hover)')]) q.addEventListener('change', () => { if (railLayout === 'rows' && slots.rail) render(); });
   let railLayout = 'cards';
   try {
     if (window.localStorage.getItem(LAYOUT_KEY) === 'rows') railLayout = 'rows';
@@ -1431,7 +1432,7 @@
     // A private window starts on cards.
   }
   function railRows() {
-    return railLayout === 'rows' && !narrow.matches;
+    return railLayout === 'rows' && peekable();
   }
   const LAYOUT_ICONS = {
     cards: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1.3"/><rect x="2" y="9" width="12" height="4.5" rx="1.3"/></svg>',
