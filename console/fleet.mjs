@@ -77,6 +77,8 @@ const TITLE_CHARS = 80;
 const PR_STATE_CHECK_MS = 15 * 60_000;
 // A Claude home whose delete failed is tried again after this, until it goes.
 const HOME_DELETE_RETRY_MS = 10 * 60_000;
+// How long a checkpoint ref's delete is tried before it is left to an admin (deleteCheckpointRef).
+const CHECKPOINT_REF_GIVE_UP_MS = 3 * 24 * 3_600_000;
 const FORGET_RETRY_MS = 10 * 60_000;
 const FORGET_TIMEOUT_MS = 30_000;
 // ECS's words when the account's Fargate quota, or the region's capacity, has no room for another task.
@@ -1931,11 +1933,21 @@ export function createFleet({
       const deleted = await githubOf(projectFor(config, session)).deleteRef(ref);
       console.log('fleet: checkpoint ref deleted', { id: session.id, ref, deleted });
     } catch (err) {
+      // GitHub refusing for days (an archived repo, the App taken off it) would hold the card, and Remove, for good: the
+      // ref is left to an admin, named in the log.
+      const since = session.checkpointRefFailingSince ?? nowIso();
+      if (now() - Date.parse(since) >= CHECKPOINT_REF_GIVE_UP_MS) {
+        console.warn('fleet: checkpoint ref not deleted, given up on: delete it by hand', { id: session.id, ref, since, message: firstLine(err) });
+        checkpointRefTriedAt.delete(session.id);
+        update(session, { checkpointRef: false, checkpointRefFailingSince: null });
+        return;
+      }
+      if (!session.checkpointRefFailingSince) update(session, { checkpointRefFailingSince: since });
       console.warn('fleet: checkpoint ref not deleted, tried again later', { id: session.id, ref, message: firstLine(err) });
       return;
     }
     checkpointRefTriedAt.delete(session.id);
-    update(session, { checkpointRef: false });
+    update(session, { checkpointRef: false, checkpointRefFailingSince: null });
   }
 
   // A shared session that ended keeping nothing: deleted, or one that never ran. Only its card is left.

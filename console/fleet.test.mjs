@@ -697,6 +697,32 @@ test('a deleted shared session whose checkpoint ref is not deleted yet stays lis
   assert.ok(!ctx.fleet.sessions().includes(session), 'then it goes');
 });
 
+test('a checkpoint ref GitHub keeps refusing to delete is given up on after three days, and the card goes', async () => {
+  const retention = { afterCloseMs: 3 * 24 * HOUR, withoutPrMs: 7 * 24 * HOUR, openPrMs: 14 * 24 * HOUR, slackGiveUpMs: 7 * 24 * HOUR, removeAfterDeleteMs: 0 };
+  const ctx = setup({ retention });
+  let session;
+  ctx.github.pull = async (number) => ({ number, state: 'closed', merged_at: '2026-10-21T10:30:00Z', head: { ref: session.branch } });
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  [session] = ctx.fleet.sessions();
+  ctx.statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7', branch: session.branch };
+  await ctx.fleet.tick();
+  ctx.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: `refs/woodshed/checkpoints/${session.id}` };
+  await ctx.fleet.stop(session, 'posted to Slack');
+  let tries = 0;
+  ctx.github.deleteRef = async () => { tries++; throw new Error('gh: Repository was archived so is read-only (HTTP 403)'); };
+  await ctx.fleet.deleteShared(session, 'joel');
+  ctx.advance(2 * 24 * HOUR);
+  await ctx.fleet.tick();
+  assert.ok(ctx.fleet.sessions().includes(session), 'still tried after two days');
+  assert.equal(session.checkpointRef, true);
+  ctx.advance(24 * HOUR + 60_000);
+  await ctx.fleet.tick();
+  assert.equal(session.checkpointRef, false, 'left to an admin');
+  assert.equal(tries, 3);
+  await ctx.fleet.tick();
+  assert.ok(!ctx.fleet.sessions().includes(session));
+});
+
 test('a stop that pushed the branch leaves no checkpoint ref to delete, and a private session\'s goes with its removal', async () => {
   const shared = await runningWithPull({ state: 'open' });
   shared.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/heads/woodshed/42-x' };
