@@ -171,6 +171,11 @@ test('on Mine, Needs you holds only what asks, Running what works, and Idle what
     [stopped({ state: 'done', stopReason: 'idle for 1 h', stoppedBy: 'ann' }), 'stopped'],
     [stopped({ status: 'failed', stopReason: 'did not start in time' }), 'stopped'],
     [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann' }, 'finished'],
+    // A kept shared session: idle once paused at a limit, Stopped when it failed or stopped for another reason.
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'needs-you', stopReason: 'idle for 1 h' }, 'needs'],
+    [{ status: 'failed', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'stopped'],
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'the console restarted' }, 'stopped'],
   ];
   for (const [s, zone] of cases) assert.equal(W.mineZone(s), zone, JSON.stringify(s));
 });

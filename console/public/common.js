@@ -275,7 +275,7 @@
     return s.openTo === undefined ? s.askerLogin ?? null : s.openTo;
   }
 
-  /** @returns {boolean}  a session waiting on its person, live or stopped; on Mine the Needs you zone lists only the stopped ones and Active sorts the live ones first */
+  /** @returns {boolean}  a session waiting on its person, live or stopped: done with its turn, asking something, or paused; Mine splits these into Needs you and Idle (mineZone) */
   function needsYou(s) {
     if (isLive(s)) return WAITING_KEYS.has(displayStatus(s).key);
     return isPaused(s) || (!s.owner && group(s) === 'waiting');
@@ -288,7 +288,9 @@
    * The zone a session sits in on Mine. Needs you is only for one that asks its person something: a question or an
    * approval on its screen, live or paused on it. Running is one at work: working, starting, waiting on a job or in
    * line. Idle is one done with its turn: live and waiting for the next message, or paused by the console at its idle
-   * or lifetime limit, which asks nothing either and only waits for Resume. Finished and Stopped are as before.
+   * or lifetime limit, which asks nothing either and only waits for Resume. A stopped one that neither asks nor paused
+   * at a limit (a kept shared session that failed, or one the console stopped for another reason) is Stopped, with its
+   * Resume as before. Finished is as before.
    * @returns {'needs'|'running'|'idle'|'finished'|'stopped'}
    */
   function mineZone(s) {
@@ -297,8 +299,9 @@
       return key === 'needs-you' ? 'needs' : IDLE_KEYS.has(key) ? 'idle' : 'running';
     }
     if (!needsYou(s)) return group(s) === 'finished' ? 'finished' : 'stopped';
-    // Stopped mid-question: the state it stopped in is kept with it.
-    return s.state === 'needs-you' || s.askedAt ? 'needs' : 'idle';
+    // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
+    if (s.state === 'needs-you') return 'needs';
+    return displayStatus(s).key !== 'failed' && PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
   /**

@@ -1100,7 +1100,7 @@
       W.ownsLimits(s, data) && { label: 'Pause and stop…', note: 'How long this session alone waits for input before it pauses, and runs before it stops', run: () => editLimits(s) },
       { label: isPinned(s) ? 'Unpin' : 'Pin', note: 'Keep it at the top of its group. Only you see your pins', run: () => setPinned(s, !isPinned(s)) },
       !live && W.needsYou(s) && {
-        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${W.mineZone(s) === 'needs' ? 'Needs you' : 'Idle'}. Resume still picks it up`, end: true,
+        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${{ needs: 'Needs you', idle: 'Idle' }[W.mineZone(s)] ?? 'Waiting for input'}. Resume still picks it up`, end: true,
         run: () => moveToStopped(s),
       },
       live && {
