@@ -43,8 +43,11 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // What a setting with no limit is saved as (consoleSettings.mjs, NO_LIMIT): how many sessions run at once may have none.
   const NO_LIMIT = 0;
   const unlimited = (s, value) => Boolean(s.noLimit) && Number(value) === NO_LIMIT;
-  // What the Unlimited box puts in place of a typed number, so a 0 typed in the field is refused, not taken as no limit.
-  const NONE_TYPED = 'unlimited';
+  // What the Unlimited box puts in place of a typed number: a symbol, which nothing typed or pasted in the field can be,
+  // so the field's text always goes through the number's checks (a 0 there is refused, not taken as no limit).
+  const NONE_TYPED = Symbol('unlimited');
+  // The number typed in a field when its Unlimited box was ticked, given back if it is unticked before a save.
+  const drafts = new Map();
   const rawOf = (s) => (typed.has(s.key) ? typed.get(s.key) : unlimited(s, s.value) ? NONE_TYPED : String(s.value));
   const numberOf = (raw) => (raw === NONE_TYPED ? NO_LIMIT : Number(raw));
   // A value as a change or a closed row says it.
@@ -100,13 +103,16 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
           oninput: (e) => { typed.set(s.key, e.target.value); render(); },
         }),
         h('span', { class: 'unit' }, s.unit),
-        // Unticked, the field takes back the number it had, or the default when that is no limit as well.
+        // Unticked, the field takes back what was typed in it, else the number saved, else the default (or the least
+        // there can be, when both are no limit).
         s.noLimit && h('label', { class: 'check-line', for: `set-${s.key}-unlimited` },
           h('input', {
             id: `set-${s.key}-unlimited`, type: 'checkbox', checked: none,
             onchange: (e) => {
-              const back = !unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min;
-              typed.set(s.key, e.target.checked ? NONE_TYPED : String(back));
+              if (e.target.checked && typeof raw === 'string') drafts.set(s.key, raw);
+              const back = drafts.get(s.key) ?? String(!unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min);
+              if (!e.target.checked) drafts.delete(s.key);
+              typed.set(s.key, e.target.checked ? NONE_TYPED : back);
               render();
             },
           }),
@@ -123,7 +129,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     try {
       const values = Object.fromEntries(changes.map((c) => [c.key, c.value]));
       data = { ...data, ...(await W.postJson('/api/console-settings', { values })) };
-      for (const c of changes) typed.delete(c.key);
+      for (const c of changes) { typed.delete(c.key); drafts.delete(c.key); }
       notices.set(block, { text: `Saved. ${changes.map((c) => `${c.label}: ${c.from} → ${c.to}`).join('; ')}. Applies on the next check, with no restart.` });
     } catch (err) {
       notices.set(block, { text: err.message, bad: true });
