@@ -2789,6 +2789,17 @@
     return ['Pull requests', W.prLines(s)];
   }
 
+  // Why a session whose pull request went to Slack stopped: once it could merge, merged or closed, or when the wait for
+  // it to merge ran out (fleet.mjs, MERGE_STOP_REASONS). A bare `posted to Slack` is a console from before that wait.
+  function finishedText(s, pr) {
+    const it = pr ? `PR ${pr}` : 'Its pull request';
+    const why = /^posted to Slack, (.+)$/.exec(s.stopReason || '')?.[1];
+    if (why === 'ready to merge') return `${it} was posted to Slack, and the session stopped once it could merge: its checks passed, the latest review approves its head commit, and no review thread is unresolved.`;
+    if (why === 'merged' || why === 'closed') return `${it} was posted to Slack, and the session stopped when it ${why === 'merged' ? 'merged' : 'closed'}.`;
+    if (why === 'not ready to merge in time') return `${it} was posted to Slack, but could still not merge when the wait for it ran out, so the session stopped. A comment on the pull request says what was still pending.`;
+    return `${it} passed its review and checks, so it was posted to Slack and the session stopped.`;
+  }
+
   // A stopped shared session that keeps its conversation and databases: why it stopped, what is kept, and Resume.
   function keptBody(s) {
     const st = W.displayStatus(s);
@@ -2798,7 +2809,7 @@
         ? 'The container is stopped. Resume, or a mention of the bot in its Slack thread, picks the conversation up where it was.'
         : 'Its work is pushed and the container is stopped. Resume picks the conversation up where it was, on the same branch and databases.'],
       failed: ['It did not start again', `${s.error || 'The container did not start.'} Resume tries again, with the same conversation and databases.`],
-      finished: ['Finished: its pull request is in Slack', `The review approved ${pr ? `PR ${pr}` : 'it'} and the agent Playwright suite passed, so it was posted to Slack and the session stopped.`],
+      finished: ['Finished: its pull request is in Slack', finishedText(s, pr)],
       merged: [s.prMerged ? 'Merged' : 'Closed without merging', `${pr ? `PR ${pr}` : 'Its pull request'} ${s.prMerged ? 'merged' : 'closed'} ${W.ago(s.prClosedAt)}. Its conversation and databases are ${W.deletedIn(s) || 'deleted soon'}. The branch stays on GitHub.`],
     }[st.key] || ['Stopped', ''];
     const box = h('textarea', { id: `resume-${s.id}`, placeholder: `What to tell ${W.agentOf(s)} when it opens (optional)`, maxlength: '4000' });
