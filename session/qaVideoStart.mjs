@@ -84,12 +84,14 @@ export function pngSamples(png) {
 }
 
 /**
- * The index of the first frame that is drawn, against the first, or -1 when none is.
+ * The index of the first frame that is drawn, against the first, or -1 when none is. The first must be blank, one colour
+ * within VP8's noise, as the browser's new page is: a video that opens on a page already drawn has no blank lead, and
+ * its next change is no first paint.
  * @param {(Uint8Array|null)[]} frames  each frame's samples, in order
  */
 export function firstDrawn(frames) {
   const [first] = frames;
-  if (!first) return -1;
+  if (!first || first.some((v) => Math.abs(v - first[0]) > CHANGED)) return -1;
   for (let i = 1; i < frames.length; i++) {
     const frame = frames[i];
     if (!frame || frame.length !== first.length) return -1;

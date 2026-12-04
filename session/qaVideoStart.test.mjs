@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 import { BEFORE_SECONDS, FPS, MIN_LEAD_SECONDS, firstDrawn, pngSamples, startFrom } from './qaVideoStart.mjs';
 
 const SCRIPT = path.join(import.meta.dirname, 'qaVideoStart.mjs');
@@ -68,6 +69,12 @@ test('a blank page\'s noise is not drawing; the first frame that moves past it i
   assert.equal(firstDrawn([blank(), null, drawn()]), -1, 'a frame not read stops the look');
 });
 
+test('a video that opens on a page already drawn has no blank lead, whatever changes after', () => {
+  assert.equal(firstDrawn([drawn(), drawn(), drawn(), drawn(), drawn(), blank()]), -1);
+  assert.equal(startFrom([...Array(8).fill(0).map(() => drawn()), blank()]), null);
+  assert.equal(firstDrawn([Uint8Array.from([253, 254, 252, 253]), Uint8Array.from([40, 253, 253, 253])]), 1, 'noise is still blank');
+});
+
 test('the video starts just before the first drawn frame, and only past a second of blank', () => {
   const lead = (frames) => [...Array(frames).fill(0).map(() => blank()), drawn()];
   assert.equal(startFrom(lead(26)), 26 / FPS - BEFORE_SECONDS);
@@ -80,8 +87,9 @@ test('frames that cannot be read leave the video whole, and say why', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-video-start-test-'));
   const ffmpeg = path.join(dir, 'ffmpeg');
   fs.writeFileSync(ffmpeg, '#!/bin/bash\necho "no such video" >&2\nexit 1\n', { mode: 0o755 });
-  const out = execFileSync('node', [SCRIPT, ffmpeg, path.join(dir, 'page.webm')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  assert.equal(out, '');
+  const run = spawnSync('node', [SCRIPT, ffmpeg, path.join(dir, 'page.webm')], { encoding: 'utf8', env: isolatedEnv() });
+  assert.deepEqual([run.status, run.stdout], [0, ''], 'no start, and qa.sh copies the video whole');
+  assert.match(run.stderr, /qaVideoStart: frames not read: no such video/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -102,6 +110,6 @@ const PLAYWRIGHT_FFMPEG = (() => {
 const RECORDING = path.join(import.meta.dirname, '../shared/__fixtures__/qa-blank-lead.webm');
 
 test('on a recording Playwright made, the start is found to within a quarter second of the first paint', { skip: !PLAYWRIGHT_FFMPEG && 'no Playwright ffmpeg here' }, () => {
-  const out = execFileSync('node', [SCRIPT, PLAYWRIGHT_FFMPEG, RECORDING], { encoding: 'utf8' }).trim();
+  const out = execFileSync('node', [SCRIPT, PLAYWRIGHT_FFMPEG, RECORDING], { encoding: 'utf8', env: isolatedEnv() }).trim();
   assert.ok(Math.abs(Number(out) - (2.5 - BEFORE_SECONDS)) <= 1 / FPS, `starts at ${out}`);
 });
