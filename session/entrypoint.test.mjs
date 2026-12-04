@@ -73,6 +73,23 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   }
 }
 
+test('a private session is told to plan first and have other agents review the plan, up to 3 rounds, and a shared one is not', () => {
+  const rules = writePrompt({ kind: 'private' }).rules;
+  const plan = rules.split('\n').find((line) => line.includes('/tmp/woodshed-plan.md'));
+  assert.ok(plan, 'the plan-first rule is in a private session\'s rules');
+  assert.ok(!plan.includes('{{'), 'its marker is filled in');
+  assert.match(plan, /woodshed-session agent new --agent <name>/, 'it shows how to pick the reviewer\'s agent');
+  for (const agent of ['claude', 'codex', 'antigravity']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
+  assert.ok(!plan.includes('`grok`'), 'Grok is not offered: a session cannot start it');
+  assert.match(plan, /at most 3 times/);
+  assert.ok(plan.indexOf('agent send') < plan.indexOf('Stop each reviewer once the rounds are over'), 'reviewers are stopped after the revised plan is sent, not before');
+  assert.match(plan, /sub-agent/, 'it falls back to a sub-agent when no other agent can start');
+  assert.match(plan, /says nothing, or `agent list` shows it `needs-you`/, 'a reviewer that starts but cannot sign in is skipped too');
+  assert.match(plan, /change no file/, 'a reviewer is told to change nothing: it shares the checkout');
+  assert.ok(rules.indexOf('/tmp/woodshed-plan.md') < rules.indexOf('prove it does what the request asked'), 'the plan comes before the proof');
+  assert.ok(!writePrompt({ kind: 'shared' }).rules.includes('woodshed-plan.md'), 'a shared session has no agents beside it, so no plan review');
+});
+
 test('a session with no files attached still gets its prompt written, under the entrypoint\'s set -e', () => {
   const { out, prompt } = writePrompt({ attachments: false });
   assert.match(out, /Prompt written/);
@@ -341,7 +358,7 @@ test('every file outside the repo that Woodshed points claude at is one claude r
   ].join('\n');
   const paths = [...new Set([...told.matchAll(/\/tmp\/[\w.\-/]+/g)].map((m) => m[0]))];
   paths.push(ENTRYPOINT.match(/^DEPS_STATUS=(\S+)$/m)[1]);
-  assert.deepEqual(paths.sort(), ['/tmp/answer.md', '/tmp/issue.json', '/tmp/woodshed-deps', '/tmp/woodshed-docker-ports.log', '/tmp/woodshed-dockerd.log', '/tmp/woodshed-setup.md']);
+  assert.deepEqual(paths.sort(), ['/tmp/answer.md', '/tmp/issue.json', '/tmp/woodshed-deps', '/tmp/woodshed-docker-ports.log', '/tmp/woodshed-dockerd.log', '/tmp/woodshed-plan.md', '/tmp/woodshed-setup.md']);
   for (const p of paths) {
     const allowed = hooks.permissions.allow.includes(`Read(/${p})`) || addDirs.some((dir) => p.startsWith(`${dir}/`));
     assert.ok(allowed, `${p} has a Read rule in claudeHooks.json (an absolute path is written //${p.slice(1)})`);

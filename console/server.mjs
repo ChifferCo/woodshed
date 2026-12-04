@@ -2435,7 +2435,7 @@ export function createHandler({
    */
   // `preset`: a body already read, for a session asking for its own agents through the session API (sessionStarts.mjs),
   // which reads and shapes it first.
-  async function agentAction(req, res, [, id, agentId, action], login, { body: preset } = {}) {
+  async function agentAction(req, res, [, id, agentId, action], login, { body: preset, bySession = false } = {}) {
     const found = findFor(id, login);
     const session = runningFor(id, login);
     if (!found || found.owner !== login) {
@@ -2549,9 +2549,11 @@ export function createHandler({
       // may use only once the agent has started (fleet.allowAgent). Beside an Antigravity session it shares that one's.
       const extraAntigravity = picked.agent === 'antigravity' && session.options?.agent !== 'antigravity';
       let antigravityAuth = null;
+      // Asked for by the session's own agent (its start token, not the owner's click), it never gets the owner's Google
+      // login: code in the session could read the refresh token. It runs on the team's Gemini key, or is refused.
       if (extraAntigravity && userSettings) {
         try {
-          antigravityAuth = await userSettings.agentAuth(session.owner, 'antigravity');
+          antigravityAuth = bySession ? null : await userSettings.agentAuth(session.owner, 'antigravity');
         } catch (err) {
           console.warn('console: Antigravity sign-in not read for an agent', { id: session.id, message: err?.message });
           return reply(res, 502, { error: 'the console could not read your Antigravity sign-in: try again' });
@@ -2566,7 +2568,7 @@ export function createHandler({
           if (held) return startupCodeRefusal('the owner\'s Google login');
           if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
         }
-        if (!antigravityAuth && !(await readTeamGeminiKey())) return reply(res, 409, { error: 'save your Antigravity sign-in on My settings first: the console has no Gemini key' });
+        if (!antigravityAuth && !(await readTeamGeminiKey())) return reply(res, 409, { error: bySession ? 'the console has no Gemini key: start Antigravity from the page\'s + Another agent, which can use your own sign-in' : 'save your Antigravity sign-in on My settings first: the console has no Gemini key' });
         // Asked again after the read: a lockdown that started meanwhile gets no sign-in sent into the session.
         if (session.taintedAt || fleet.isLocked(session)) return reply(res, 409, { error: 'this session has seen production data: no other agent starts in it' });
       }

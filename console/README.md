@@ -1271,10 +1271,10 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
 
 **Helpers beside a session's own agent.** For a side task of the same work, in the same checkout and branch, a session
 starts an agent beside its own, as **+ Another agent** does, instead of a session: `woodshed-session agent new
-"<prompt>" [--agent claude|codex] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
+"<prompt>" [--agent claude|codex|antigravity|grok|opencode] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
 <agent-N>` and `agent stop <agent-N>`. These are the session API's `/agents` routes, which reach only the calling
 session's own agents and go through the page's own route (`agentAction` in `server.mjs`, `handle.agentAction`), with its
-checks: a private session, never a tainted one, three at most, an agent the console allows (a Codex one's sign-in). The
+checks: a private session, never a tainted one, three at most, an agent the console allows (a Codex one's sign-in). Beside an agent of another kind, a session can start claude, codex or antigravity (an Antigravity one on the team's Gemini key, never the owner's Google login; the console's proxy then lets the whole session make Gemini calls on the team account for the rest of the run, not only while the helper lives); Grok is refused beside a different primary (it opens paid access on the owner's key, so only the page starts it), and an OpenCode or Grok helper needs a primary of the same kind. The
 agent runs in the calling session's permission mode, never a looser one, and what it is sent is headed `[From this
 session's own agent]` or `[Message from this session's own agent]`, as its Chat tab shows. `--wait` reads the agents'
 state every 3 s until it worked and is back at its prompt (`it did not take it up` after 90 s with nothing held for it).
