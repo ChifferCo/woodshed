@@ -1922,7 +1922,7 @@ function promptsStart(t, { answer, built = 'built-in rules' }) {
     `SESSION_DIR=${dir}`, `PROMPTS_DIR=${dir}/prompts`, `export WOODSHED_PROMPTS_DIR=$PROMPTS_DIR`,
     fn('fetchPrompts'), fn('promptText'), 'fetchPrompts', 'echo "rules=$(promptText session-rules prompt.md)"',
     `ls ${dir}/prompts 2>/dev/null | tr "\\n" " " || true`,
-  ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, WOODSHED_CONSOLE_URL: 'http://console:7691' } });
+  ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, WOODSHED_CONSOLE_URL: 'http://console:7691' }) });
   return { ...result, dir };
 }
 
@@ -1970,8 +1970,8 @@ test('a Slack question\'s system prompt is the replaced text with its placeholde
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
-  execFileSync('git', ['init', '-q', repo]);
-  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+  execFileSync('git', ['init', '-q', repo], { env: isolatedEnv({ PATH: process.env.PATH }) });
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { env: isolatedEnv({ PATH: process.env.PATH }) });
   const run = (override) => {
     const prompts = path.join(dir, 'prompts');
     fs.rmSync(prompts, { recursive: true, force: true });
@@ -1981,7 +1981,7 @@ test('a Slack question\'s system prompt is the replaced text with its placeholde
     execFileSync('bash', ['-c', [
       'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }', 'resumable() { return 0; }',
       `PROMPTS_DIR=${prompts}`, fn('promptText'), fn('writeAskPrompt').replaceAll('/tmp/', `${dir}/`), 'writeAskPrompt',
-    ].join('\n')], { encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, REPO_DIR: repo, DEFAULT_BRANCH: 'main', PROMPT: 'q', ASKED_BY: 'sam' } });
+    ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, SESSION_DIR, REPO_DIR: repo, DEFAULT_BRANCH: 'main', PROMPT: 'q', ASKED_BY: 'sam' }) });
     return fs.readFileSync(path.join(dir, 'woodshed-rules.md'), 'utf8');
   };
   const replaced = run('TEAM ASK: {{REPO}} on {{DEFAULT_BRANCH}}, answer with {{ANSWER}}, issue with {{ISSUE}}, url {{REPO_URL}}.\n');
