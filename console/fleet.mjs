@@ -235,7 +235,7 @@ export function commentConsoleUrl({ publicUrl, project, consoleLinks }) {
 export function startComment({ session, publicUrl, maxRunning, appDomain = '', linkQuery = null, consoleName = DEFAULT_CONSOLE_NAME, label = 'woodshed' }) {
   if (session.status === 'failed') return failedComment({ session, publicUrl, linkQuery, consoleName, label });
   const head = session.status === 'queued'
-    ? `Queued a session on ${consoleName} for @${session.startedBy}. It starts when one of the ${maxRunning} slots frees up.`
+    ? `Queued a session on ${consoleName} for @${session.startedBy}. It starts when ${Number.isFinite(maxRunning) ? `one of the ${maxRunning} slots frees up` : 'there is room for it'}.`
     : `Started a session on ${consoleName} for @${session.startedBy} on \`${session.branch}\`${session.plan ? `, on @${session.plan}'s own Claude plan` : ''}.`;
   const links = publicUrl
     ? [

@@ -862,6 +862,9 @@ export function servePublic(req, res, url, consoleName = DEFAULT_CONSOLE_NAME) {
   return true;
 }
 
+/** @returns {number|null}  a limit on sessions at once as a page is sent it: null for none (consoleSettings.mjs, NO_LIMIT) */
+const shownLimit = (n) => (Number.isFinite(n) ? n : null);
+
 function reply(res, code, body) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -1610,7 +1613,8 @@ export function createHandler({
       // Each with its own label (repoTriggers.mjs), which a session's details name; `label` is the default project's.
       projects: projectsWithColors().map(({ name, color, default: main }) => ({ name, color, default: main, ...(repoTriggers ? { label: repoTriggers.of(name).label } : {}) })),
       label: repoTriggers?.of(defaultProject(config).name).label ?? config.label,
-      maxRunning: config.maxRunning,
+      // null: no limit (consoleSettings.mjs, NO_LIMIT), which JSON cannot say as Infinity.
+      maxRunning: shownLimit(config.maxRunning),
       login,
       // Whether session apps are on: their name's domain, or with app ports the console's own name.
       appDomain: config.appDomain || (appPorts ? new URL(config.publicUrl).hostname : null),
@@ -1630,7 +1634,7 @@ export function createHandler({
       myIdleHours: (login && userSettings?.limitsFor(login).idleMs / 3_600_000) || null,
       myLifetimeHours: (login && userSettings?.limitsFor(login).lifetimeMs / 3_600_000) || null,
       afterCloseDays: (config.retention?.afterCloseMs ?? 3 * 86_400_000) / 86_400_000,
-      maxPrivate: config.maxPrivatePerPerson,
+      maxPrivate: shownLimit(config.maxPrivatePerPerson),
       // The slots are shared sessions' alone: My Woodshed's start at once.
       running: sharedRunningCount(all),
       queued: all.filter((s) => s.status === 'queued' && !s.owner).length,
@@ -1900,7 +1904,7 @@ export function createHandler({
       cli: cli ? { tokens: cli.list(login) } : null,
       // Their own Slack link (slackPeople.mjs), which they confirm or turn down here: null where the console has no Slack.
       slack: slackPeople ? { link: slackPeople.linkOf(login) } : null,
-      limit: config.maxPrivatePerPerson, limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
+      limit: shownLimit(config.maxPrivatePerPerson), limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
       // A console that started with no repo: the setup card sends an admin to add one on Console settings.
       repoNeeded: !hasRepo(config),
       // A console with a secret store and no GitHub App: the setup card sends whoever opens it to /setup/github. On

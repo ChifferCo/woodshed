@@ -884,7 +884,8 @@
     applyQuery();
 
     let me = null;
-    const full = () => Boolean(me && me.running >= me.limit);
+    // A limit of null is none: the line never fills.
+    const full = () => Boolean(me && me.limit != null && me.running >= me.limit);
     form.addEventListener('keydown', (e) => {
       // The `/` menu's Enter picks a skill first, and only that.
       if (e.defaultPrevented || e.repeat || e.isComposing || K.match(e) !== 'start') return;

@@ -86,6 +86,17 @@ test('sessionsToStart fills free slots with the oldest queued sessions', () => {
   assert.deepEqual(sessionsToStart(sessions, { maxRunning: 1, maxPrivate: 3 }), []);
 });
 
+test('sessionsToStart with no limit (Infinity, as the live config reads it) starts every queued session', () => {
+  const sessions = [
+    session({ id: 'r1', status: 'running' }),
+    session({ id: 'p1', status: 'running', owner: 'joel' }),
+    session({ id: 'q1', status: 'queued', createdAt: '2026-10-21T10:01:00.000Z' }),
+    session({ id: 'j1', status: 'queued', owner: 'joel', createdAt: '2026-10-21T10:02:00.000Z' }),
+  ];
+  assert.deepEqual(sessionsToStart(sessions, { maxRunning: Infinity, maxPrivate: Infinity }).map((s) => s.id), ['q1', 'j1']);
+  assert.deepEqual(sessionsToStart(sessions, { maxRunning: Infinity, maxPrivate: 1 }).map((s) => s.id), ['q1'], 'each line keeps its own limit');
+});
+
 test('sessionsToStart leaves a session AWS had no room for until its retry time', () => {
   const now = Date.parse('2026-10-26T10:00:00Z');
   const sessions = [
