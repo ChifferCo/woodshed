@@ -265,13 +265,21 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .proj-violet { --project: var(--proj-violet); --project-tint: var(--proj-violet-tint); }
 .proj-moss { --project: var(--proj-moss); --project-tint: var(--proj-moss-tint); }
 .rcard.has-project, .rcard.has-project:hover, .rcard.has-project[aria-current="true"] { border-left: 3px solid var(--project, var(--line)); padding-left: 8px; }
-.rail-projects { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
-.proj-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--sub); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.proj-chip:hover { color: var(--ink); }
-.proj-chip .proj-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--project, var(--idle-dot)); flex: none; }
-.proj-chip .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
-.proj-chip[aria-pressed="true"] { border-color: var(--ink); background: var(--project-tint, var(--chip-count)); color: var(--ink); }
-.proj-chip[aria-pressed="true"] .n { color: var(--sub); }
+.rail-projects { display: flex; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.proj-menu { position: relative; min-width: 0; }
+.proj-sum { list-style: none; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--ink); font-size: 12px; cursor: pointer; }
+.proj-sum::-webkit-details-marker { display: none; }
+.proj-menu[open] .proj-sum, .proj-sum:hover { border-color: var(--amber); }
+.proj-what { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-sum .caret { color: var(--meta); font-size: 10px; }
+.proj-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--project, var(--idle-dot)); flex: none; }
+.proj-sum .n, .proj-row .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
+.proj-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
+.proj-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--sub); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.proj-row:first-child { border-bottom: 1px solid var(--line-soft); border-radius: 5px 5px 0 0; margin-bottom: 2px; }
+.proj-row:hover { background: var(--stopped); color: var(--ink); }
+.proj-row[aria-pressed="true"] { background: var(--project-tint, var(--chip-count)); color: var(--ink); }
+.proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The app's button, on the rail, the header and the Shared page. */
 .btn-sm { min-height: 24px; padding: 0 8px; font-size: 11.5px; font-family: inherit; }
 .rsub .btn { flex: none; font-family: "Red Hat Display", system-ui, sans-serif; }
@@ -1218,9 +1226,9 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
   .rcard, .rcard.is-stopped { gap: 3px; padding: 10px 6px 10px 14px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--ground); }
   .rcard[aria-current="true"] { box-shadow: inset 3px 0 0 var(--amber); }
   .rcard.has-project, .rcard.has-project.is-stopped, .rcard.has-project:hover { border-left: 3px solid var(--project, var(--line-soft)); padding-left: 11px; }
-  .rail-projects { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .proj-chip { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; }
-  .proj-chip .n { font-size: 11px; }
+  .proj-sum { min-height: 32px; padding: 0 12px; font-size: 13px; }
+  .proj-row { min-height: 40px; }
+  .proj-sum .n, .proj-row .n { font-size: 11px; }
   .rname, .rcard.is-stopped .rname { font-size: 14.5px; font-weight: 600; }
   .rsub { font-size: 12px; padding-left: 15px; }
   .favstar, .rmenu { width: 34px; height: 34px; border-radius: 8px; }
