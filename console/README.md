@@ -3399,8 +3399,8 @@ save's. Its closed row says **Defaults**, **Changed**, or **Not saved** while a 
 
 | Row | Setting | Range | Default |
 | --- | --- | --- | --- |
-| Shared sessions, Running at once | Shared sessions running at once | 1 to 20 | `WOODSHED_MAX_SESSIONS`, 5 |
-| Shared sessions, Running at once | My Woodshed sessions per person | 1 to 10 | 3 |
+| Shared sessions, Running at once | Shared sessions running at once | 1 or more, or unlimited | `WOODSHED_MAX_SESSIONS`, 5 |
+| Shared sessions, Running at once | My Woodshed sessions per person | 1 or more, or unlimited | 3 |
 | Shared sessions, Timeouts | Pause a session waiting for input after | 0.25 to 24 hours | `WOODSHED_IDLE_HOURS`, 1 |
 | Shared sessions, Timeouts | Stop a working session after | 1 to 24 hours | `WOODSHED_LIFETIME_HOURS`, 8 |
 | Retention | Delete a merged or closed session after | 0 to 30 days | 3 |

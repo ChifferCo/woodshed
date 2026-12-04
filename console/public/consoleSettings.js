@@ -43,13 +43,17 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // What a setting with no limit is saved as (consoleSettings.mjs, NO_LIMIT): how many sessions run at once may have none.
   const NO_LIMIT = 0;
   const unlimited = (s, value) => Boolean(s.noLimit) && Number(value) === NO_LIMIT;
+  // What the Unlimited box puts in place of a typed number, so a 0 typed in the field is refused, not taken as no limit.
+  const NONE_TYPED = 'unlimited';
+  const rawOf = (s) => (typed.has(s.key) ? typed.get(s.key) : unlimited(s, s.value) ? NONE_TYPED : String(s.value));
+  const numberOf = (raw) => (raw === NONE_TYPED ? NO_LIMIT : Number(raw));
   // A value as a change or a closed row says it.
   const valueText = (s, value) => (unlimited(s, value) ? 'unlimited' : `${value} ${s.unit}`);
 
   function problem(s, raw) {
+    if (s.noLimit && raw === NONE_TYPED) return null;
     const value = Number(String(raw).trim());
     if (String(raw).trim() === '' || !Number.isFinite(value)) return 'Give a number.';
-    if (unlimited(s, value)) return null;
     if (s.max == null && value < s.min) return `Must be ${s.min} ${s.unit} or more.`;
     if (s.max != null && (value < s.min || value > s.max)) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
     if (Math.abs(Math.round(value / s.step) * s.step - value) > 1e-9) return `Goes in steps of ${s.step} ${s.unit}.`;
@@ -73,16 +77,16 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       if (!typed.has(s.key)) continue;
       const raw = typed.get(s.key);
       if (problem(s, raw)) bad = true;
-      else if (Number(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: valueText(s, s.value), to: valueText(s, Number(raw)), value: Number(raw) });
+      else if (numberOf(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: valueText(s, s.value), to: valueText(s, numberOf(raw)), value: numberOf(raw) });
     }
     return { changes, bad };
   }
 
   function settingRow(s) {
-    const raw = typed.has(s.key) ? typed.get(s.key) : String(s.value);
+    const raw = rawOf(s);
     const bad = typed.has(s.key) ? problem(s, raw) : null;
-    const changed = !bad && Number(raw) !== s.value;
-    const none = !bad && unlimited(s, raw);
+    const changed = !bad && numberOf(raw) !== s.value;
+    const none = Boolean(s.noLimit) && raw === NONE_TYPED;
     const bounds = s.max == null ? `${s.min} or more ${s.unit}` : `${s.min} to ${s.max} ${s.unit}`;
     return h('div', { class: `set-row${changed ? ' is-changed' : ''}${bad ? ' is-bad' : ''}` },
       h('div', null,
@@ -102,7 +106,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
             id: `set-${s.key}-unlimited`, type: 'checkbox', checked: none,
             onchange: (e) => {
               const back = !unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min;
-              typed.set(s.key, String(e.target.checked ? NO_LIMIT : back));
+              typed.set(s.key, e.target.checked ? NONE_TYPED : String(back));
               render();
             },
           }),

@@ -770,6 +770,10 @@ test('how many run at once has no ceiling, and an Unlimited box that saves no li
   assert.match(textOf(byId(app, 'sessions-running')), /1 or more sessions, or unlimited · default 4/);
   byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
   assert.doesNotMatch(textOf(byId(app, 'sessions-running')), /Must be/, '500 at once is allowed');
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '0' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Must be 1 sessions or more\./, 'a 0 typed in the field is a mistake, not no limit: only the box makes it unlimited');
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, undefined);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
   byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: true } });
   assert.equal(byId(app, 'set-maxRunning').attrs.disabled, '', 'the number is off while there is no limit');
   assert.equal(byId(app, 'set-maxRunning').attrs.value, '');

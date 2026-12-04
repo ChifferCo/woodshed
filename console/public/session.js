@@ -2651,9 +2651,12 @@
     const place = W.linePlace(s, data.sessions);
     return h('div', { class: 'ended' },
       h('h2', null, 'Waiting for a free slot'),
-      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. You have ${runningMine()}${data.maxPrivate == null ? '' : ` of ${data.maxPrivate}`} sessions running. This one starts by itself when one of them stops or is paused.`),
+      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. ${data.maxPrivate == null
+        // No limit any more: it starts on the console's next check, and nothing of the person's need stop first.
+        ? 'It starts by itself in a moment.'
+        : `You have ${runningMine()} of ${data.maxPrivate} sessions running. This one starts by itself when one of them stops or is paused.`}`),
       h('div', { class: 'row' }, W.stopButton(s, refresh, { label: 'Take it out of the line' })),
-      W.isAdmin() && h('p', { class: 'hint' }, 'Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'));
+      data.maxPrivate != null && W.isAdmin() && h('p', { class: 'hint' }, 'Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'));
   }
 
   // A stopped private session's Resume and Remove, with what its kept machine adds: a failed one's note goes above
