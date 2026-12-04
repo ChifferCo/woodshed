@@ -16,10 +16,11 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   PR. Never add the app's integration keys (payments, CRM, accounting, email,
   a hosted database, a bot's Slack token) or real AWS keys. The one AWS exception is a repo's invoke-only Bedrock API
   key for its app's own LLM calls, on an IAM user that can do nothing else, which replaces a direct LLM provider key.
-  That user has no console login and no access keys, and its policy allows `bedrock:CallWithBearerToken`, and
-  `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` only on the ARNs of the Anthropic foundation models
-  and inference profiles the app calls (`anthropic.claude-*` models and their own profiles at most; never `*`, a custom
-  model or provisioned throughput): another project's models and capacity in the same account stay out of its reach.
+  That user has no console login and no access keys, and its policy has two statements: `bedrock:CallWithBearerToken`
+  on `Resource: "*"` (it takes no other), and `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` only on
+  the ARNs of the Anthropic foundation models and inference profiles the app calls, a cross-region profile's models in
+  each Region it routes to (`anthropic.claude-*` models and their own profiles at most; never `*`, a custom model or
+  provisioned throughput): another project's models and capacity in the same account stay out of its reach.
   The one other exception is a person's own MCP sign-in in their private
   sessions: the default plugins (`session/defaultPlugins.mjs`, Slack's MCP)
   sign in as that person, by their own hand, and the login stays in their saved
@@ -33,8 +34,8 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   in the image, a project file, a session's env or a Claude home. What the relay lets a session do with a team's
   header is the admin's choice, and is logged with who made it; a server that reads production data is marked
   production, never added as ordinary.
-- **Production data reaches a session only through a production MCP server, and locks it down.** The one exception to
-  the first rule, and it is narrow: a My Woodshed session running claude, of a person and on a repo a production
+- **Production data reaches a session only through a production MCP server, and locks it down.** The one exception for
+  production data, and it is narrow: a My Woodshed session running claude, of a person and on a repo a production
   server lists, may read production through it (such as woodshed-prod-mcp), relayed by the console (docs/reference.md
   "Production access"). Admins add one on Console settings, or the installation names one (`WOODSHED_PROD_MCP_URL`),
   and only where the console can lock a session down. Its tools are listed in /mcp from the start (the relay lets
