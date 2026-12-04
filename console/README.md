@@ -106,6 +106,15 @@ screen: one not displayed (a phone on its list, another tab) never takes the win
 minimum, tmux would draw every device's screen at 2 columns, and claude's lines would stay that narrow in their history.
 The last size stays until the next resize.
 
+The page adds the text editor's keys xterm leaves out (`editorKey`). On a Mac, ⌘← and ⌘→ go to the start and end of the
+line, as a Mac's own terminals have them: xterm sends nothing for ⌘ with an arrow, so the page sends Home and End
+(`ESC [ H`, `ESC [ F`, or `ESC O H`/`F` while the program asked for application cursor keys), which claude, codex and
+readline read alike. ⌥← and ⌥→ already go a word back and on (xterm sends `ESC b` and `ESC f` on a Mac), and ⌥⌫ deletes
+a word. On the TUI tab, Shift+Enter starts a new line of the message instead of sending it: xterm sends it as Enter, so
+the page sends LF (Ctrl+J), a new line to claude and codex (claude's, through tmux, measured with Claude Code 2.1.336).
+Not on the Terminal tab, where LF runs the command as Enter does. Selecting with Shift is the agent's own: the browser
+does not know what is in the agent's box or where its cursor is.
+
 On a phone (720px wide or less) it works as the shed does there: the sessions
 page is the rail, and a session's page is its pane alone, with **‹** back to the
 list. The terminal is drawn at 0.7 of its size so about 70 columns fit, and a
