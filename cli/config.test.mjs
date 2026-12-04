@@ -491,6 +491,20 @@ test('config --scope <the program\'s scope> reads and sets its settings, made by
   assert.equal(c.answered.length, 2, 'none of those reached the person');
 });
 
+test('the program\'s check may refuse someone before any dialog, in its own words and status', async (t) => {
+  const o = orgSettings({ owner: 'octocat' });
+  o.hook.check = async ({ login }) => {
+    if (login !== 'octocat') throw Object.assign(new Error('Only an owner of Acme changes this.'), { shown: true, status: 403 });
+    return null;
+  };
+  const c = await consoleFor(t, { hostSettings: o.hook });
+  const set = await c.run(['config', 'set', 'org-name', 'Taken Over', '--scope', 'org']);
+  assert.equal(set.code, EXIT.refused);
+  assert.equal(set.err, 'woodshed: Only an owner of Acme changes this.\n', 'its words as they are, not as a value refused');
+  assert.equal(c.answered.length, 0, 'no dialog');
+  assert.equal(o.org.name, 'Acme');
+});
+
 test('the program\'s apply has the last word on Confirm: its refusal is the command line\'s, and nothing is made', async (t) => {
   const o = orgSettings({ owner: 'octocat' });
   const c = await consoleFor(t, { hostSettings: o.hook });

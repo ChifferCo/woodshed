@@ -3582,6 +3582,9 @@ export function createHandler({
     try {
       refused = (await hostSettings.check?.({ login, key: setting.key, value: body.value })) ?? null;
     } catch (err) {
+      // A refusal the program words for the person, with its status (a 403 for someone who may not change it), as its
+      // apply's: answered before anything is kept, so nobody is shown a dialog that could only fail on Confirm.
+      if (err?.shown) return reply(res, Number(err.status) || 400, { error: String(err.message).slice(0, 200) });
       console.warn('cliSessions: the program\'s settings check failed', { login, key: setting.key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
       return reply(res, 502, { error: `${hostScope.label} could not check it: try again` });
     }
