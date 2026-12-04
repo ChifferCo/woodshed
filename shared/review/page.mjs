@@ -471,7 +471,8 @@ ${DARK_PALETTE}
     .cmthead [data-tip]:hover::after, .cmthead [data-tip]:focus-visible::after,
     .saidhead [data-tip]:hover::after, .saidhead [data-tip]:focus-visible::after,
     .pickbar [data-tip]:hover::after, .pickbar [data-tip]:focus-visible::after,
-    .tabbar [data-tip]:hover::after, .tabbar [data-tip]:focus-visible::after {
+    .tabbar [data-tip]:hover::after, .tabbar [data-tip]:focus-visible::after,
+    .livenote [data-tip]:hover::after, .livenote [data-tip]:focus-visible::after {
       left: auto; right: 0;
     }
     /* The pull request switch is the first row of the page, so a tip opening
@@ -725,7 +726,8 @@ ${DARK_PALETTE}
        for the one state that is not permanent: a run that failed. */
     .statebox {
       border: 1px solid var(--rule); border-left: 3px solid var(--rule-strong);
-      border-radius: 5px; overflow: hidden; background: var(--sunk);
+      border-radius: 5px; background: var(--sunk);
+      /* No overflow:hidden: the Re-review tip opens upward out of this box. */
       margin: 0.7rem 0 1.4rem;
     }
     .statebox.bad { border-left-color: var(--del); }
