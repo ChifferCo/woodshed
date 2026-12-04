@@ -1070,7 +1070,7 @@ test('a project removed while a watch reads its gates ends the watch, reading no
     gates: async () => { gone = true; return GATES; }, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
     events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => (gone ? 'ended' : 'yes') },
   });
-  await watcher.track({ ...session, owner: 'joel' }, { name: 'web', repo: 'acme/web' }, { watch: true });
+  await watcher.track({ ...session, owner: 'joel', prUrl: 'https://github.com/acme/web/pull/7' }, { name: 'web', repo: 'acme/web' }, { watch: true });
   await watcher.check();
   assert.deepEqual([dropped, defaultReads, told], [['its session ended'], [], []]);
 });
@@ -1398,4 +1398,395 @@ test('auto-merge: a :merge: reaction refused for another reason is not swapped f
   await announcer.track(session);
   await announcer.check();
   assert.deepEqual(slack.reactions.map((r) => r.name), ['merge']);
+});
+
+// A conflict with the base branch: GitHub's `mergeable_state` is `dirty` once another pull request merged under it.
+const APP = { name: 'app', repo: 'acme/app', default: true };
+const DIRTY = { mergeable_state: 'dirty', base: { ref: 'main', sha: 'base1' } };
+
+test('a waiting pull request that conflicts with its base is not posted: its session is told to merge the base in, once per head', async () => {
+  const { slack, store, session, github } = setup({ pull: DIRTY });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const conflicted = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text, opts) => { told.push({ text, why: opts?.why }); return true; } },
+  });
+  await conflicted.track(session, APP);
+  await conflicted.check();
+  assert.deepEqual(slack.posts, [], 'approved and green, but not posted while it conflicts');
+  assert.deepEqual(told.map((t) => t.why), ['merge conflict']);
+  assert.match(told[0].text, /^PR #7 at abc now conflicts with main/);
+  assert.match(told[0].text, /git merge origin\/main/);
+  assert.match(told[0].text, /subject that has \[review\]\[e2e\]/, 'the merge commit runs the gates again');
+  assert.match(told[0].text, /Needs a human:/, 'a shared session asks GitHub when it cannot decide');
+  clock += MINUTE;
+  await conflicted.check();
+  assert.equal(told.length, 1, 'the same head is not told again');
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'def' } });
+  clock += MINUTE;
+  await conflicted.check();
+  assert.equal(told.length, 2, 'a new head that still conflicts is told again');
+  assert.equal(store.state.slackPending.length, 1, 'it keeps waiting');
+});
+
+test('a posted pull request is followed, and a conflict puts it back to wait and resumes its session with it', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const dropped = [];
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    // Only the conflict is heard: an approval heard would hold the post for its grace period.
+    events: { feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push({ text, why: opts.why }), true) : false), dropped: (item, why) => { dropped.push(why); }, resumable: () => true },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+  assert.deepEqual([store.state.slackPending, dropped], [[], ['posted']], 'its session stops, as before');
+  assert.deepEqual(store.state.slackPosted.map((e) => [e.number, e.sessionId, e.post]), [[7, 's1', { channel: 'C1', ts: '111.222' }]]);
+
+  // main moves on and the pull request now conflicts: it is read again five minutes on.
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += MINUTE;
+  await announcer.check();
+  assert.equal(told.length, 0, 'read every five minutes, not every minute');
+  clock += 5 * MINUTE;
+  await announcer.check();
+  assert.deepEqual(told.map((t) => t.why), ['merge conflict']);
+  assert.match(told[0].text, /now conflicts with main/);
+  assert.deepEqual(store.state.slackPosted, [], 'no longer followed: it waits again');
+  assert.equal(store.state.slackPending.length, 1);
+  assert.deepEqual(store.state.slackPending[0].post, { channel: 'C1', ts: '111.222' }, 'it keeps where its post is');
+
+  // The session merged main in and pushed: approved and green on the new head, it goes back in the post's thread.
+  github.pull = async (n) => ({ ...(await pull(n)), mergeable_state: 'clean', base: { ref: 'main' }, head: { sha: 'abc' } });
+  clock += MINUTE;
+  await announcer.check();
+  assert.equal(slack.posts.length, 1, 'not posted again');
+  const back = slack.replies.find((r) => /conflicts with `main` are resolved/.test(r.markdown));
+  assert.ok(back, 'a reply in its thread says so');
+  assert.deepEqual([back.channel, back.threadTs], ['C1', '111.222']);
+  assert.deepEqual(dropped, ['posted', 'posted'], 'its session stops again');
+  assert.equal(store.state.slackPosted.length, 1, 'and it is followed again');
+});
+
+test('a posted pull request stops being followed once it closes or its session can no longer be resumed', async () => {
+  for (const [why, pull, resumable] of [['closed', { state: 'closed' }, true], ['its session can no longer be resumed', {}, false]]) {
+    const { slack, store, session, github } = setup();
+    let clock = Date.parse('2026-10-26T12:00:00.000Z');
+    const told = [];
+    const announcer = createPrAnnouncer({
+      store, github, slack, gates: async () => GATES, now: () => clock,
+      events: { feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => resumable },
+    });
+    await announcer.track(session, APP);
+    await announcer.check();
+    assert.equal(store.state.slackPosted.length, 1);
+    const { pull: read } = github;
+    github.pull = async (n) => ({ ...(await read(n)), ...DIRTY, ...pull });
+    clock += 5 * MINUTE;
+    await announcer.check();
+    assert.deepEqual([store.state.slackPosted, store.state.slackPending, told], [[], [], []], why);
+  }
+});
+
+test('a posted pull request marked due by a webhook is read before its five minutes are up', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => true },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  assert.equal(store.state.slackPosted.length, 1);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += MINUTE;
+  announcer.stale([7]);
+  await announcer.check();
+  assert.equal(told.length, 1);
+});
+
+test('a watched pull request that conflicts tells its session so rather than that it passed', async () => {
+  const { store, session, github } = setup({ pull: { ...DIRTY, user: { login: 'joel' } } });
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: (item, text) => { told.push(text); return true; }, listening: () => 'yes' },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, APP, { watch: true });
+  await watcher.check();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /now conflicts with main/);
+  assert.match(told[0], /ask what to do/, 'its owner is asked, at its terminal');
+  assert.doesNotMatch(told[0], /passed its review/);
+  assert.equal(store.state.slackPosted, undefined, 'a watch is never posted, so never followed');
+});
+
+test('a pull request that gave up while it conflicts says so in its Needs a human comment', async () => {
+  const { announcer, github, session, advance, dropped } = setup({ pull: DIRTY });
+  await announcer.track(session, APP);
+  advance(8 * 24 * 60 * MINUTE);
+  await announcer.check();
+  assert.deepEqual(dropped, ['not approved and green in time']);
+  assert.match(github.comments[0].body, /It conflicts with `main`\./);
+});
+
+test('a followed post is bound to its repo: a default project replaced by another repo never reads or replies for it', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let repo = 'acme/app';
+  const told = [];
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: {
+      feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => true,
+      sameRepo: (item) => item.repo === repo,
+    },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  assert.deepEqual(store.state.slackPosted.map((e) => e.repo), ['acme/app']);
+  // The console restarts with another repo as its default, whose #7 conflicts.
+  repo = 'acme/other';
+  const reads = github.reads;
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += 5 * MINUTE;
+  await announcer.check();
+  assert.deepEqual([store.state.slackPosted, store.state.slackPending, told], [[], [], []]);
+  assert.equal(github.reads, reads, 'the other repo\'s #7 is not even read');
+});
+
+test('a pull request put back to wait whose repo changed meanwhile is dropped, not replied in the old thread', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let repo = 'acme/app';
+  const told = [];
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => true, sameRepo: (item) => item.repo === repo },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += 5 * MINUTE;
+  await announcer.check();
+  assert.equal(store.state.slackPending.length, 1);
+  repo = 'acme/other';
+  github.pull = async (n) => ({ ...(await pull(n)), mergeable_state: 'clean', base: { ref: 'main' } });
+  clock += MINUTE;
+  await announcer.check();
+  assert.deepEqual([store.state.slackPending, slack.posts.length], [[], 1]);
+  assert.equal(slack.replies.filter((r) => /are resolved/.test(r.markdown)).length, 0, 'nothing in the old thread');
+});
+
+test('a pull request put back to wait whose repo changed meanwhile is dropped before it is read, the other repo\'s conflict told to nobody', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let repo = 'acme/app';
+  const told = [];
+  const gaveUp = [];
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: {
+      feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => true,
+      sameRepo: (item) => item.repo === repo, gaveUp: (item, info) => gaveUp.push(info),
+    },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += 5 * MINUTE;
+  await announcer.check();
+  assert.deepEqual([told.length, store.state.slackPending.length], [1, 1]);
+  // Restarted with another repo as the default, whose #7 also conflicts, on a new head.
+  repo = 'acme/other';
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY, head: { sha: 'other-head' } });
+  const reads = github.reads;
+  const comments = github.comments.length;
+  clock += MINUTE;
+  await announcer.check();
+  assert.equal(github.reads, reads, 'not read');
+  assert.deepEqual([told.length, gaveUp, store.state.slackPending, github.comments.length], [1, [], [], comments]);
+});
+
+test('a ready pull request still unknown once it has waited as long as it may is posted without the answer', async () => {
+  const { announcer, slack, session, advance } = setup({ pull: { mergeable_state: 'unknown' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 0);
+  advance(8 * 24 * 60 * MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+});
+
+test('a pull request with no repo kept is posted but not followed', async () => {
+  const { announcer, slack, store, session } = setup();
+  await announcer.track(session);
+  await announcer.check();
+  assert.deepEqual([slack.posts.length, store.state.slackPosted ?? []], [1, []]);
+});
+
+test('a ready pull request waits while GitHub has not worked out whether it conflicts', async () => {
+  const { announcer, slack, session, github, advance } = setup({ pull: { mergeable_state: 'unknown' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 0);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), mergeable_state: 'clean' });
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+});
+
+test('a conflict ends an auto-merge wait at once, and its followed post puts it back to wait', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const dropped = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), dropped: (item, why) => dropped.push(why), resumable: () => true },
+  });
+  await announcer.track(session, APP);
+  // As if posted and waiting on a check still running for its merge.
+  Object.assign(store.state.slackPending[0], { autoMergeSince: new Date(clock).toISOString(), post: { channel: 'C1', ts: '1.2' } });
+  store.state.slackPosted = [{ number: 7, sessionId: 's1', repo: 'acme/app', post: { channel: 'C1', ts: '1.2' } }];
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  await announcer.check();
+  assert.deepEqual(dropped, ['conflicts with its base branch']);
+  assert.equal(told.length, 1, 'the followed post read it on the same pass');
+  assert.equal(store.state.slackPending.length, 1);
+});
+
+test('a resume that throws is tried again for the same head', async () => {
+  const { slack, store, session, github } = setup({ pull: DIRTY });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let fail = true;
+  const told = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { if (fail) throw new Error('launcher down'); told.push(text); return true; } },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  fail = false;
+  clock += MINUTE;
+  await announcer.check();
+  assert.equal(told.length, 1);
+});
+
+test('the conflict note quotes a base branch a shell would read otherwise', async () => {
+  const { conflictFor } = await import('./prMessages.mjs');
+  assert.match(conflictFor({ number: 7, sha: 'abc1234', base: 'main', gates: null }), /`git fetch origin main` and `git merge origin\/main`/);
+  assert.match(conflictFor({ number: 7, sha: 'abc1234', base: "rel;it's", gates: null }), /`git fetch origin 'rel;it'\\''s'` and `git merge 'origin\/rel;it'\\''s'`/);
+});
+
+test('a posted pull request that gave up says its post was not updated, not that it was never posted', async () => {
+  const { gaveUpComment } = await import('./prMessages.mjs');
+  const pull = { head: { sha: 'abc1234' }, base: { ref: 'main' } };
+  assert.match(gaveUpComment({ starter: null, pull, review: null, suites: [], gates: null, conflict: true, postedBefore: true }), /so its Slack post was not updated\. .*It conflicts with `main`\./);
+  assert.match(gaveUpComment({ starter: null, pull, review: null, suites: [], gates: null }), /so it was not posted to Slack/);
+});
+
+test('an auto-merge wait with no followed post, saved before posts were followed, waits on through a conflict', async () => {
+  const { slack, store, session, github } = setup();
+  const dropped = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
+    events: { feedback: () => false, dropped: (item, why) => dropped.push(why), resumable: () => true },
+  });
+  await announcer.track(session, APP);
+  Object.assign(store.state.slackPending[0], { autoMergeSince: '2026-10-26T12:00:00.000Z', post: { channel: 'C1', ts: '1.2' } });
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  await announcer.check();
+  assert.ok(!dropped.includes('conflicts with its base branch'));
+});
+
+test('a ready pull request GitHub has not worked out is read again a minute later, even while webhooks flow', async () => {
+  const { announcer, slack, session, github, advance, store } = setup({ pull: { mergeable_state: 'unknown' }, flowing: true });
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 0);
+  assert.ok(store.state.slackPending[0].unknownSince);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), mergeable_state: 'clean' });
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1, 'not left to the five-minute fallback');
+});
+
+test('a waiting pull request tracked before items kept their repo hears nothing of a conflict, and its gave-up comment names none', async () => {
+  const { slack, store, session, github, advance } = setup({ pull: DIRTY });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, sameRepo: () => false },
+  });
+  void advance;
+  // As saved by a console before this one: no repo.
+  store.state.slackPending = [{ number: 7, sessionId: 's1', since: new Date(clock).toISOString() }];
+  await announcer.check();
+  assert.ok(told.every((t) => !/conflicts with/.test(t)), 'no conflict note');
+  assert.ok(told.every((t) => !/\bbase1\b|now conflicts/.test(t)));
+  clock += 8 * 24 * 60 * MINUTE;
+  await announcer.check();
+  assert.ok(github.comments.every((c) => !/conflicts with/.test(c.body)), 'the gave-up comment names no conflict');
+  void session;
+});
+
+test('a shared session reporting a pull request on another repo than its project is not tracked', async () => {
+  const { announcer, store, session } = setup();
+  assert.equal(await announcer.track({ ...session, prUrl: 'https://github.com/acme/elsewhere/pull/7' }, APP), false);
+  assert.equal(await announcer.track({ ...session, prUrl: 'https://github.com/acme/elsewhere/pull/7' }, APP, { watch: true }), false);
+  assert.deepEqual(store.state.slackPending ?? [], []);
+  assert.equal(await announcer.track(session, APP), true, 'its own repo\'s is');
+});
+
+test('the minute\'s reads for an unknown merge state stop once the pull request is no longer ready', async () => {
+  const { announcer, session, github, advance, store } = setup({ pull: { mergeable_state: 'unknown' }, flowing: true });
+  await announcer.track(session, APP);
+  await announcer.check();
+  assert.ok(store.state.slackPending[0].unknownSince);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(store.state.slackPending[0].unknownSince, undefined, 'cleared on the conflict');
+});
+
+test('a project removed during a check that gives up writes nothing, on its repo or the default one', async () => {
+  const { store, session, github } = setup({ pull: { ...DIRTY } });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let gone = false;
+  const defaultRepo = { comments: [], comment: async (number, body) => { defaultRepo.comments.push({ number, body }); return 1; }, pull: async () => { throw new Error('the default repo was read'); } };
+  const gaveUp = [];
+  const { pull } = github;
+  // The project leaves once its pull request has been read.
+  github.pull = async (n) => { const read = await pull(n); gone = true; return read; };
+  const announcer = createPrAnnouncer({
+    store, github: defaultRepo, githubOf: (name) => (name === 'web' && !gone ? github : defaultRepo), slack: { available: true, postPr: async () => true },
+    gates: async () => GATES, now: () => clock,
+    events: { feedback: () => true, gaveUp: (item, info) => gaveUp.push(info), sameRepo: (item) => !gone && item.repo === 'acme/web' },
+  });
+  await announcer.track({ ...session, prUrl: 'https://github.com/acme/web/pull/7' }, { name: 'web', repo: 'acme/web' });
+  gone = false;
+  clock += 8 * 24 * 60 * MINUTE;
+  await announcer.check();
+  assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
 });

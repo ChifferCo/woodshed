@@ -529,6 +529,10 @@ woodshed config list --json
 woodshed config set terminal herdr --json
 ```
 
+Console settings' limits and retention (an admin's, for everyone): `woodshed config list --scope console` names each
+(`max-running`, `idle-hours`, `keep-after-close-days`, …), and `woodshed config set idle-hours 4 --scope console --json`
+asks to change it, with the same yes as any set. Exit 3 with `only an admin can do this` means they are not one: say so.
+
 Keys and values: `terminal` (`tmux`, `herdr`), `reviews` (`none`, `claude`, `codex`, `both`, `default`),
 `codex-reviews` and `claude-token-shared` (`on`, `off`), `default-repo` (`owner/name`), `github-name`, `github-email`.
 Change one only when the person asks. Every `set` waits for the person's own yes on the console: a dialog opens on any

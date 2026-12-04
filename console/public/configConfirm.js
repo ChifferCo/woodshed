@@ -39,6 +39,9 @@
 
   function show(waiting) {
     const asking = [...new Set(waiting.map((c) => c.by))];
+    // Console settings are everyone's: the dialog says so, and names them, never "your settings" alone.
+    const everyones = waiting.some((c) => c.scope === 'console');
+    const mine = waiting.some((c) => c.scope !== 'console');
     const several = waiting.length > 1;
     // Boxes to tick: for several, or for one left alone that the person had unticked, which stays as they left it.
     const boxed = several || waiting.some((c) => unticked.has(c.id));
@@ -70,8 +73,10 @@
         : table(c.rows);
     });
     const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'config-confirm-title' },
-      h('h2', { id: 'config-confirm-title' }, several ? `Confirm ${waiting.length} changes to your settings` : 'Confirm a change to your settings'),
-      h('p', { class: 'sub' }, `Asked through your command line sign-in “${asking.join('”, “')}”, which an agent may be using. Nothing changes unless you confirm. ${several ? 'Untick any you do not want.' : ''}`),
+      h('h2', { id: 'config-confirm-title' }, several
+        ? `Confirm ${waiting.length} changes to ${everyones ? (mine ? 'settings' : 'Console settings') : 'your settings'}`
+        : everyones ? 'Confirm a change to Console settings' : 'Confirm a change to your settings'),
+      h('p', { class: 'sub' }, `Asked through your command line sign-in “${asking.join('”, “')}”, which an agent may be using. Nothing changes unless you confirm.${everyones ? ' Console settings apply to everyone on this console.' : ''} ${several ? 'Untick any you do not want.' : ''}`),
       ...changes,
       h('p', { class: 'sub' }, `Expires in ${minutesLeft(waiting[0].expiresAt)} min.`),
       error,

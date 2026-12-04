@@ -439,7 +439,10 @@ URL on top of each env file's Repo settings values
   with its `status`: its reason goes back to the command line, never to the log) or `expired` after 10 minutes. `you have 20 changes waiting` is a 429 for someone with that many
   unanswered. The dialog asks on a page of the console that is open and signed in as that person: it reads
   `GET /api/my/config-confirm` every 4 s while the tab is shown, and a dialog closed with Escape opens again when the tab
-  is focused. Changes are kept in memory: a restart drops them, and the same set asks again.
+  is focused. Changes are kept in memory: a restart drops them, and the same set asks again. With `--scope console`,
+  `only an admin can do this` is the token's person not an admin (`cliSessions: console settings refused, not an
+  admin`; a 503 `could not check who is an admin` is the hosting program's member list not read, `cliSessions: admin not
+  checked`), or, on Confirm, no longer one (`configConfirm: refused, no longer an admin`).
 - **Hand off refused, or the new session does not know what the old one did.** The console logs `fleet: session handed
   off` with both ids, the agents, `conversation` and how many `entries` went (console/README.md, "My Woodshed"). `hand-off
   refused, the conversation not read` is statusd not answering `/transcript`: nothing was stopped. `it was stopped meanwhile: nothing
@@ -860,6 +863,14 @@ URL on top of each env file's Repo settings values
   `posted`, the session stops with `posted to Slack`. `slack: pull
   request check failed` is GitHub or Slack failing; it is checked again a minute
   later.
+- **A posted pull request conflicts with main and its session did not pick it up.** The console reads each posted
+  pull request every 5 minutes while its session is kept (`slackPosted` in `state.json`), and logs `slack: posted pull
+  request conflicts with its base branch, waiting again`, then `fleet: resuming a shared session` with `why: 'merge
+  conflict'`. `slack: posted pull request no longer followed for conflicts` with `why` says it stopped looking: the
+  pull request closed, or its session was cleaned up (`its session can no longer be resumed`), and a `/woodshed`
+  comment starts one on the branch. A pull request posted before this console followed them is not followed. GitHub
+  answers `mergeable_state` `unknown` until it has worked it out, which is read again 5 minutes later. Once the session
+  pushed and the gates passed again, `slack: pull request back in its thread, its conflicts resolved`.
 - **An approved, green pull request's brief has not gone out, or says `QA: not run`.** It waits for the `qa` check on
   the head commit: `slack: approved and green, waiting for the QA check` with the `check` and `waitMinutes`, then
   `slack: the QA check did not finish in time, the brief says it was not run` once the Console setting's wait ran out.

@@ -183,7 +183,7 @@ test('with no Slack on the console, the rows say nothing of a channel', async ()
   assert.deepEqual(channelHints(app), []);
 });
 
-const SETTING = { key: 'maxRunning', label: 'Shared sessions at once', help: 'At most this many.', group: 'sessions', min: 1, max: 20, step: 1, unit: 'sessions', defaultValue: 4, value: 4 };
+const SETTING = { key: 'maxRunning', label: 'Shared sessions at once', help: 'At most this many.', group: 'sessions', min: 1, max: null, step: 1, noLimit: true, unit: 'sessions', defaultValue: 4, value: 4 };
 const WITH_SETTINGS = { ...ANSWER, settings: [SETTING] };
 const sessionsSave = (app) => walk(app).find((e) => e.tag === 'button' && /^(Save|Saving…)$/.test(textOf(e)) && e.className === 'btn btn-open');
 
@@ -716,7 +716,7 @@ test('MCP servers: a test that reaches the server saves and says what it found; 
 
 const NUMBERS = [
   SETTING,
-  { key: 'maxPrivatePerPerson', label: 'My Woodshed sessions per person', help: 'For each person.', group: 'sessions', min: 1, max: 10, step: 1, unit: 'sessions', defaultValue: 3, value: 1 },
+  { key: 'maxPrivatePerPerson', label: 'My Woodshed sessions per person', help: 'For each person.', group: 'sessions', min: 1, max: null, step: 1, noLimit: true, unit: 'sessions', defaultValue: 3, value: 1 },
   { key: 'idleHours', label: 'Pause a session waiting for input after', help: 'Nothing came in.', group: 'sessions', min: 0.25, max: 24, step: 0.25, unit: 'hours', defaultValue: 1, value: 1 },
   { key: 'lifetimeHours', label: 'Stop a working session after', help: 'A backstop.', group: 'sessions', min: 1, max: 24, step: 1, unit: 'hours', defaultValue: 8, value: 8 },
   { key: 'keepAfterCloseDays', label: 'Delete a merged or closed session after', help: 'From its merge.', group: 'retention', min: 0, max: 30, step: 1, unit: 'days', defaultValue: 3, value: 3 },
@@ -757,9 +757,40 @@ test('Running at once and Timeouts each save their own numbers, and leave the ot
   assert.equal(byId(app, 'set-maxRunning').attrs.value, '6', 'what was typed in the other row is kept');
   assert.match(textOf(headOf(app, 'sessions-running')), /Not saved/);
   assert.match(textOf(headOf(app, 'sessions-timeouts')), /Pause after 2 hours waiting for input · stop after 6 hours workingChanged/);
-  byId(app, 'set-maxRunning').listeners.input({ target: { value: '99' } });
-  assert.match(textOf(byId(app, 'sessions-running')), /Must be from 1 to 20 sessions\./);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '-3' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Must be 1 sessions or more\./);
   assert.equal(buttonIn(byId(app, 'sessions-running'), 'Save').attrs.disabled, '');
+  byId(app, 'set-idleHours').listeners.input({ target: { value: '30' } });
+  assert.match(textOf(byId(app, 'sessions-timeouts')), /Must be from 0\.25 to 24 hours\./, 'a setting with a ceiling keeps it');
+});
+
+test('how many run at once has no ceiling, and an Unlimited box that saves no limit and gives the number back', async () => {
+  const { app, posted } = await loadPage({ ...ANSWER, settings: NUMBERS });
+  posted.reply = (path, body) => ({ settings: NUMBERS.map((s) => (s.key in body.values ? { ...s, value: body.values[s.key] } : s)) });
+  assert.match(textOf(byId(app, 'sessions-running')), /1 or more sessions, or unlimited · default 4/);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
+  assert.doesNotMatch(textOf(byId(app, 'sessions-running')), /Must be/, '500 at once is allowed');
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '0' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Must be 1 sessions or more\./, 'a 0 typed in the field is a mistake, not no limit: only the box makes it unlimited');
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, undefined);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: 'unlimited' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Give a number\./, 'nor is the word, typed or pasted');
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, undefined);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: true } });
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: false } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '500', 'ticked and unticked before a save, the field gives back what was typed');
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: true } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.disabled, '', 'the number is off while there is no limit');
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '');
+  buttonIn(byId(app, 'sessions-running'), 'Save').listeners.click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: '/api/console-settings', body: { values: { maxRunning: 0 } } }]);
+  assert.match(textOf(byId(app, 'sessions-running')), /Shared sessions at once: 4 sessions → unlimited/);
+  assert.match(textOf(headOf(app, 'sessions-running')), /Unlimited shared sessions · 1 My Woodshed session per person/);
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, '', 'the box stays ticked once saved');
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: false } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '4', 'unticked, the field takes back the default');
 });
 
 test('the old #slack, followed while the page is shown, lands on the Slack group', async () => {

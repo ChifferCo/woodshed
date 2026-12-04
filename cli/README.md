@@ -774,6 +774,18 @@ With `--json`, `list` prints `{"console","config":{…}}`, `get` `{"key","value"
 `{"event":"set","key","value","changed","note"?,"config":{…}}`, or `{"event":"waiting","status":"confirm","key","url",…}`
 with exit 2 when it stops waiting first.
 
+### Console settings' limits and retention: `--scope console`
+
+An admin reads and sets Console settings' limits and retention the same way, with `--scope console` (or
+`--scope=console`): `config list --scope console` names each setting the page has (`max-running`, `idle-hours`,
+`keep-after-close-days`, …) with its value, unit and whether it is still its default, and `config set idle-hours 4
+--scope console` asks to change it for everyone on the console. The keys are the console's own (`GET
+/api/cli/config/console`, made from `console/consoleSettings.mjs`), so one the page gains is one here. A set is the
+page's own save (`POST /api/console-settings`, its values alone: never the Slack channel, repos or webhooks), checked
+against the page's bounds before anyone is asked, and waits for the same yes, below; the dialog names each as
+`Console settings › …`. Someone who is not an admin is refused (exit 3), and so is a Confirm by someone who stopped
+being one since it was asked.
+
 ### Every change waits for your yes on the console
 
 `config set` never changes a setting by itself. The command line's sign-in may be an agent's (an MCP client acting as

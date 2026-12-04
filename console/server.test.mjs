@@ -2033,8 +2033,8 @@ test('Console settings: a card\'s values and the channel saved together, refused
   assert.equal(saved.body.settings.find((x) => x.key === 'slackGiveUpDays').value, 10);
   assert.deepEqual(saved.body.slack, { channel: 'C0123456789', canPost: true });
 
-  const bad = await post(port, '/api/console-settings', { values: { maxRunning: 50, idleHours: 2 }, slackChannel: '' });
-  assert.deepEqual(bad, { status: 400, body: { error: 'Shared sessions running at once must be from 1 to 20 sessions.' } });
+  const bad = await post(port, '/api/console-settings', { values: { maxRunning: -1, idleHours: 2 }, slackChannel: '' });
+  assert.deepEqual(bad, { status: 400, body: { error: 'Shared sessions running at once must be 1 sessions or more, or unlimited.' } });
   assert.equal(store.state.settings.idleHours, undefined, 'nothing from a refused card is kept');
   assert.equal(store.state.settings.slackChannel, 'C0123456789', 'not even its channel');
   const name = await post(port, '/api/console-settings', { values: { idleHours: 2 }, slackChannel: '#dev-test' });

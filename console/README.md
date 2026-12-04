@@ -17,7 +17,7 @@ CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.*
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
 turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions, the questions you asked the bot in Slack (each with a **Slack** tag; a
 stopped one under Stopped), and the shared ones you
-started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (stopped sessions waiting on you; **Move to Stopped** in a card's ⋯ menu marks one stopped by you, which moves it to Stopped and leaves Resume as it was), then **Active** (those waiting on you first), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top, and no question from Slack: a question you asked is on Mine, with its own **Slack** tag ("Questions from Slack"). Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
+started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (sessions asking you something: a question or an approval, live or paused on it), **Running** (working, starting, waiting on a job or in line), **Idle** (done with their turn: the live ones, then those the console paused at its idle or lifetime limit; **Move to Stopped** in a paused card's ⋯ menu marks it stopped by you, which moves it to Stopped and leaves Resume as it was), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top, and no question from Slack: a question you asked is on Mine, with its own **Slack** tag ("Questions from Slack"). Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
 every session, with no switch, and its head reads **My sessions** (`/all` opens it): one nobody signs in to (it listens on
 loopback alone), one whose People list has a single member, or one whose `WOODSHED_ONE_PERSON` is `1`. The setting
 decides when set, `0` keeping the two views (the dev console sets it, `DEV_CONSOLE_ONE_PERSON=1` for the one list);
@@ -541,7 +541,7 @@ list as Deleted for 14 days after its delete (the Console settings page's
 its ⋯ menu takes it off at once, for everyone. Its branch and pull request stay
 on GitHub. One whose Claude home is still being deleted stays until it is
 gone, and a question from Slack until its thread was told it went unanswered.
-My Woodshed sessions are unchanged: Active and Stopped, and their own Resume.
+My Woodshed sessions are unchanged: Needs you, Running, Idle and Stopped, and their own Resume.
 
 ## My Woodshed
 
@@ -551,7 +551,7 @@ opens the same card in the pane in place of the form. The card lists Choose your
 that box on My settings, and, once either is saved, the databases (the console starts the copy then, so it is progress; if it failed or never
 started the row has an **Open My settings** button). It goes when both are done. Connect GitHub, which makes your sessions push and review as you, is on My settings and not a
 step: sessions work without it. My Woodshed is the shed's launcher, inside the console. The rail
-lists your own sessions, Active and Stopped, under **+ New session**. The form starts
+lists your own sessions, Needs you, Running, Idle and Stopped, under **+ New session**. The form starts
 with **Project**, the repo the session works on. With one project it only names it; with more, it lists the projects whose repo you
 can write to (`console/projectAccess.mjs`; GitHub is asked once every 10 minutes per person
 and project, so a person just given write access waits up to 10 minutes for it to show), opening on your default, marked **— your default**. **Make my default** beside
@@ -2310,7 +2310,11 @@ when the person presses Confirm in the dialog every page of theirs opens for it 
 reaches). Confirm runs the route with what the command line sent, under the browser's sign-in; the token reads the
 answer at `GET /api/cli/config/pending/<id>` (waiting, confirmed with the view, denied, refused with the route's status
 and error, or expired after 10 minutes). One that would change nothing is answered at once with that same view rather
-than the page's whole My settings answer. `woodshed sign-in push` (and setup) uses
+than the page's whole My settings answer. For an admin, `GET /api/cli/config/console` answers Console settings' limits
+and retention (each with its command line name, unit, bounds and value), and `POST /api/console-settings` with
+`{values}` alone is kept for the same yes, the dialog naming each `Console settings › …`; the admin is checked when it
+is asked (as `woodshed repo` is, `cliRepoRole`) and again by the page's Confirm (`isAdmin`), since the confirm route is
+not one the page's admin check knows. `woodshed sign-in push` (and setup) uses
 `POST /api/my/agent-auth/grok|opencode`, the own sign-in's save alone (never `…/remove`), answered with whether one is
 saved and when. Each is answered by the page's own code as the token's
 person, so it sees and changes exactly what they could on the page.
@@ -2941,7 +2945,25 @@ Finished. While it waits, a review verdict asking for changes on
 its head commit, or a suite that failed or was skipped there, is typed
 into the session, once each, with the `rerun` tags to put on the next commit, and a paused session is resumed with it.
 A pull request older than the session is never posted: a resumed
-branch's, or the one a PR's own session works on.
+branch's, or the one a PR's own session works on. Nor is one whose URL is on another repo than the session's
+project's, since its number is read on the project's repo (`slack: pull request on another repo than the session's
+project, not tracked`).
+
+**A conflict with the base branch.** A pull request GitHub says it cannot merge (`mergeable_state` `dirty`, as once
+another pull request merged under it) runs no checks, so it is never posted while it conflicts: its session hears it
+should merge the base branch in, resolve the conflicts, run the tests and push a merge commit with the `rerun` tags,
+once for each head commit (`slack: pull request conflicts with its base branch, its session told`). A posted pull
+request is still followed for this (`slackPosted` in `state.json`), read every 5 minutes, since a push to the base
+branch gives it no webhook of its own, for as long as its session can be resumed (`kept`), it is open, and its repo
+(kept when it was first tracked) is still its project's, so a default project replaced by another repo never reads or
+replies for the old one's number (`slack: posted pull request no longer followed for conflicts` with why). A ready pull
+request whose `mergeable_state` GitHub still reads as `unknown` waits a minute for it before it is posted, and a
+conflict ends an auto-merge wait at once. A conflict puts it back to wait (`slack: posted pull
+request conflicts with its base branch, waiting again`) and resumes its stopped session with the conflict (`fleet:
+resuming a shared session` with `why: 'merge conflict'`). Once approved and green again it goes back in the thread of
+its post, never in a new one (`slack: pull request back in its thread, its conflicts resolved`), and its session stops
+again. A My Woodshed session's watched pull request hears the conflict in place of the pass while it runs; a stopped one
+is not resumed.
 
 **A My Woodshed session's pull request is watched**, with or without Slack (`watch` on its `slackPending` item), so
 the session keeps going until its review and suites pass:
@@ -3470,8 +3492,8 @@ save's. Its closed row says **Defaults**, **Changed**, or **Not saved** while a 
 
 | Row | Setting | Range | Default |
 | --- | --- | --- | --- |
-| Shared sessions, Running at once | Shared sessions running at once | 1 to 20 | `WOODSHED_MAX_SESSIONS`, 5 |
-| Shared sessions, Running at once | My Woodshed sessions per person | 1 to 10 | 3 |
+| Shared sessions, Running at once | Shared sessions running at once | 1 or more, or unlimited | `WOODSHED_MAX_SESSIONS`, 5 |
+| Shared sessions, Running at once | My Woodshed sessions per person | 1 or more, or unlimited | 3 |
 | Shared sessions, Timeouts | Pause a session waiting for input after | 0.25 to 24 hours | `WOODSHED_IDLE_HOURS`, 1 |
 | Shared sessions, Timeouts | Stop a working session after | 1 to 24 hours | `WOODSHED_LIFETIME_HOURS`, 8 |
 | Retention | Delete a merged or closed session after | 0 to 30 days | 3 |
