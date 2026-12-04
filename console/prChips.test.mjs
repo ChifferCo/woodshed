@@ -174,3 +174,32 @@ test('a pull request is reading until it is read, found missing, or GitHub fails
   assert.equal(createPrChips({ github, repo: 'o/r', polled: false }).reading(url(1)), false);
   assert.equal(createPrChips({ github: null, repo: 'o/r' }).reading(url(1)), false);
 });
+
+test('changes requested on an old commit, then approved on the head: GitHub\'s decision is approved, and the mark follows it', () => {
+  // GitHub's reviewDecision is the latest review of each reviewer, so the first CHANGES_REQUESTED no longer counts.
+  const approved = describePr(pr(20, { reviewDecision: 'APPROVED', checks: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }] }));
+  assert.equal(approved.review, 'approved');
+  assert.equal(approved.checks.fail, 0);
+});
+
+test('a pull request that merged is merged, with no mark from the review it had when it was open', async () => {
+  let clock = 0;
+  const answers = { 21: pr(21, { reviewDecision: 'CHANGES_REQUESTED' }) };
+  const github = { pullStatuses: async (numbers) => numbers.map((n) => answers[n]).filter(Boolean) };
+  const chips = createPrChips({ github, repo: 'o/r', now: () => clock });
+  const url = 'https://github.com/o/r/pull/21';
+  await chips.refresh([{ prUrl: url }]);
+  assert.equal(chips.view(url).review, 'changes');
+  answers[21] = pr(21, { state: 'MERGED', reviewDecision: 'APPROVED' });
+  clock += 61_000;
+  // The session was cleaned up meanwhile: it is still read, since its chip would keep the old read for good.
+  await chips.refresh([{ prUrl: url, cleanedAt: 1 }]);
+  assert.equal(chips.view(url).state, 'merged');
+  assert.equal(chips.view(url).review, null);
+  // Once settled, a cleaned-up session's pull request is not read again.
+  clock += 16 * 60_000;
+  let asked = 0;
+  github.pullStatuses = async () => { asked++; return []; };
+  await chips.refresh([{ prUrl: url, cleanedAt: 1 }]);
+  assert.equal(asked, 0);
+});

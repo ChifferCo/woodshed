@@ -2449,11 +2449,21 @@ ${DARK_PALETTE}
         watchPullRequest();
         if (document.hidden || !state.session || !state.livePr) return;
         var before = JSON.stringify(draft);
+        var liveBefore = JSON.stringify(state.livePr);
         try {
           await loadDraft();
         } catch (e) {
           return;
         }
+        // The header's state, review and checks are read once at load: a pull request merged since would still say
+        // Open. The server answers them from its own refreshed cache, so asking again costs it nothing.
+        try {
+          var again = await api('GET', '/reviews/' + state.session);
+          if (again && again.livePr && state.livePr && again.livePr.number === state.livePr.number) {
+            state.livePr = again.livePr;
+          }
+        } catch (e) { /* the header stays as it was */ }
+        if (JSON.stringify(state.livePr) !== liveBefore) draftUndrawn = true;
         if (headMovedOnGitHub() && followedSha !== draft.headSha) {
           render();
           followPullRequest();
