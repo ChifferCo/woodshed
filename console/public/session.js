@@ -296,7 +296,7 @@
     ];
     const row = (a) => ({
       group: 'Agents',
-      label: `${(shown?.id ?? null) === a.id ? '✓ ' : ''}${agentLabel(a.agent, a.model)}${a.id ? '' : ' (the session\'s own)'}`,
+      label: `${(shown?.id ?? null) === a.id ? '✓ ' : ''}${agentLabel(a.agent, a.model)}${a.id ? '' : ' (primary agent)'}`,
       note: [AGENT_STATE_WORDS[a.state] ?? 'Starting', a.id && a.permissionMode && `${a.permissionMode} mode`, a.effort && `${a.effort} effort`].filter(Boolean).join(' · '),
       run: () => pickAgent(s, a.id),
     });
