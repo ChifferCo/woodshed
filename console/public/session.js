@@ -1680,7 +1680,9 @@
   // Mine's slots ride on New session. Everyone's row has no room, so the team's count is in the tooltip.
   function slotsOnButton() {
     const mine = railMine();
-    const text = mine ? `${runningMine()}/${data.maxPrivate}` : `${data.running}/${data.maxRunning}`;
+    // A limit of null is none: the count alone.
+    const of = (n, limit) => (limit == null ? String(n) : `${n}/${limit}`);
+    const text = mine ? of(runningMine(), data.maxPrivate) : of(data.running, data.maxRunning);
     const waiting = mine ? waitingMine() : data.queued;
     railFrame.slots.textContent = mine ? text : '';
     railFrame.slots.hidden = !mine;
@@ -2649,7 +2651,7 @@
     const place = W.linePlace(s, data.sessions);
     return h('div', { class: 'ended' },
       h('h2', null, 'Waiting for a free slot'),
-      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. You have ${runningMine()} of ${data.maxPrivate} sessions running. This one starts by itself when one of them stops or is paused.`),
+      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. You have ${runningMine()}${data.maxPrivate == null ? '' : ` of ${data.maxPrivate}`} sessions running. This one starts by itself when one of them stops or is paused.`),
       h('div', { class: 'row' }, W.stopButton(s, refresh, { label: 'Take it out of the line' })),
       W.isAdmin() && h('p', { class: 'hint' }, 'Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'));
   }
@@ -2670,7 +2672,7 @@
     if (W.waitsForProvider(s) && s.waitProgress?.steps?.length) return waitingBody(s);
     const waiting = {
       queued: W.waitsForProvider(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '', s.error]
-        : ['Waiting for a free slot', `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
+        : ['Waiting for a free slot', data.maxRunning == null ? 'This session starts as soon as there is room.' : `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
       stopping: ['Stopping', 'Committing and pushing work in progress, then removing the container.'],
     }[s.status];
     if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]), waiting[2] && h('p', { class: 'hint' }, `Why: ${waiting[2]}`));

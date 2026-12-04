@@ -847,6 +847,12 @@ test('sessions get separate statusd and terminal tokens', async () => {
   assert.notEqual(env.TERMINAL_TOKEN, env.SESSION_TOKEN);
 });
 
+test('startComment on a queued session names the slots only when there is a limit', () => {
+  const session = { id: 'abcd1234', status: 'queued', startedBy: 'joel', branch: 'woodshed/1-abcd1234' };
+  assert.match(startComment({ session, publicUrl: 'https://x', maxRunning: 5 }), /It starts when one of the 5 slots frees up\./);
+  assert.match(startComment({ session, publicUrl: 'https://x', maxRunning: Infinity }), /It starts when there is room for it\./);
+});
+
 test('startComment never mentions @claude', () => {
   const body = startComment({ session: { id: 'abcd1234', status: 'starting', startedBy: 'joel', branch: 'woodshed/1-abcd1234' }, publicUrl: 'https://x', maxRunning: 5 });
   assert.doesNotMatch(body, /@claude/i);

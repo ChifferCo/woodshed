@@ -40,10 +40,18 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // These saves have no typed confirm: each is undone by changing it back, and is logged with who made it. The typed
   // confirm (W.confirmChange) is kept for what cannot be undone: a held session's data, secrets, a restore.
 
+  // What a setting with no limit is saved as (consoleSettings.mjs, NO_LIMIT): how many sessions run at once may have none.
+  const NO_LIMIT = 0;
+  const unlimited = (s, value) => Boolean(s.noLimit) && Number(value) === NO_LIMIT;
+  // A value as a change or a closed row says it.
+  const valueText = (s, value) => (unlimited(s, value) ? 'unlimited' : `${value} ${s.unit}`);
+
   function problem(s, raw) {
     const value = Number(String(raw).trim());
     if (String(raw).trim() === '' || !Number.isFinite(value)) return 'Give a number.';
-    if (value < s.min || value > s.max) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
+    if (unlimited(s, value)) return null;
+    if (s.max == null && value < s.min) return `Must be ${s.min} ${s.unit} or more.`;
+    if (s.max != null && (value < s.min || value > s.max)) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
     if (Math.abs(Math.round(value / s.step) * s.step - value) > 1e-9) return `Goes in steps of ${s.step} ${s.unit}.`;
     return null;
   }
@@ -65,7 +73,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       if (!typed.has(s.key)) continue;
       const raw = typed.get(s.key);
       if (problem(s, raw)) bad = true;
-      else if (Number(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: `${s.value} ${s.unit}`, to: `${Number(raw)} ${s.unit}`, value: Number(raw) });
+      else if (Number(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: valueText(s, s.value), to: valueText(s, Number(raw)), value: Number(raw) });
     }
     return { changes, bad };
   }
@@ -74,18 +82,31 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     const raw = typed.has(s.key) ? typed.get(s.key) : String(s.value);
     const bad = typed.has(s.key) ? problem(s, raw) : null;
     const changed = !bad && Number(raw) !== s.value;
+    const none = !bad && unlimited(s, raw);
+    const bounds = s.max == null ? `${s.min} or more ${s.unit}` : `${s.min} to ${s.max} ${s.unit}`;
     return h('div', { class: `set-row${changed ? ' is-changed' : ''}${bad ? ' is-bad' : ''}` },
       h('div', null,
         h('label', { class: 'set-name', for: `set-${s.key}` }, s.label),
         h('div', { class: 'set-help' }, s.help),
-        h('div', { class: 'set-bounds' }, `${s.min} to ${s.max} ${s.unit} · default ${s.defaultValue}`)),
+        h('div', { class: 'set-bounds' }, `${bounds}${s.noLimit ? ', or unlimited' : ''} · default ${unlimited(s, s.defaultValue) ? 'unlimited' : s.defaultValue}`)),
       h('div', { class: 'set-value' },
         h('input', {
-          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: raw,
-          'aria-invalid': bad ? 'true' : null,
+          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: none ? '' : raw,
+          disabled: none, placeholder: none ? 'none' : null, 'aria-invalid': bad ? 'true' : null,
           oninput: (e) => { typed.set(s.key, e.target.value); render(); },
         }),
-        h('span', { class: 'unit' }, s.unit)),
+        h('span', { class: 'unit' }, s.unit),
+        // Unticked, the field takes back the number it had, or the default when that is no limit as well.
+        s.noLimit && h('label', { class: 'check-line', for: `set-${s.key}-unlimited` },
+          h('input', {
+            id: `set-${s.key}-unlimited`, type: 'checkbox', checked: none,
+            onchange: (e) => {
+              const back = !unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min;
+              typed.set(s.key, String(e.target.checked ? NO_LIMIT : back));
+              render();
+            },
+          }),
+          'Unlimited')),
       bad && h('p', { class: 'form-error', role: 'alert' }, bad));
   }
 
@@ -142,7 +163,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   }
 
   function sessionRows() {
-    const n = (key, words) => { const s = settingOf(key); return s && `${s.value} ${words(s.value === 1)}`; };
+    const n = (key, words) => { const s = settingOf(key); return s && `${unlimited(s, s.value) ? 'Unlimited' : s.value} ${words(s.value === 1)}`; };
     return [
       numbersRow({
         id: 'sessions-running', title: 'Running at once', block: 'running',

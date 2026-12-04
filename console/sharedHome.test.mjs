@@ -81,3 +81,17 @@ test('the page follows the rail\'s project chip', () => {
   const list = home.el.children[2];
   assert.equal(list.textContent, 'No sessions on docs here. All shows the other projects\'.', 'the rail\'s words when the project has none');
 });
+
+test('the page counts running sessions against the limit, or alone when there is none', () => {
+  const W = load('?status=merged');
+  const data = { sessions: [], login: 'allen', running: 7, maxRunning: 10, queued: 0, idleHours: 1, lifetimeHours: 8, afterCloseDays: 3, label: 'woodshed' };
+  const home = W.createSharedHome({ onChange() {} });
+  home.update({ data, picked: [] });
+  assert.match(home.el.textContent, /running 7\/10/);
+  assert.match(home.el.textContent, /At most 10 run at once and the rest wait in line\./);
+  // null is how the server sends no limit (consoleSettings.mjs, NO_LIMIT).
+  home.update({ data: { ...data, maxRunning: null }, picked: [] });
+  assert.match(home.el.textContent, /running 7queued/);
+  assert.match(home.el.textContent, /Any number run at once\. A session waiting/);
+  assert.doesNotMatch(home.el.textContent, /null/);
+});
