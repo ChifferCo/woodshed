@@ -17,23 +17,82 @@
 // answer (myView, which says more of the person than the command line asks for).
 //
 //   GET  /api/cli/config/pending/<id>        a write's answer: waiting, confirmed (with the view), denied, refused, expired
+//
+// And Console settings' limits and retention, for an admin (`woodshed config --scope console`): the same yes, and the
+// admin's rights checked when the change is asked and again when it is confirmed.
+//
+//   GET  /api/cli/config/console             every limit and retention setting (consoleSettings.mjs), its value and bounds
+//   POST /api/console-settings               {values: {<setting>: <number>}}, the page's own save of them
 
 import agents from '../shared/agents.cjs';
 import { secretContent } from '../shared/secretLike.mjs';
+import { SETTINGS } from './consoleSettings.mjs';
 import { TERMINALS } from './userSettings.mjs';
 
 export const CLI_CONFIG_PATH = '/api/cli/config';
+export const CLI_CONSOLE_CONFIG_PATH = '/api/cli/config/console';
+export const CONSOLE_SETTINGS_PATH = '/api/console-settings';
+
+const MY_WRITE_RE = /^\/api\/my\/(terminal|reviews|codex-auth\/reviews|agent-auth\/(?:grok|opencode)\/reviews|claude-token\/shared|projects\/default|github\/identity)$/;
+const CONSOLE_WRITE_RE = /^\/api\/console-settings$/;
 
 export const CONFIG_ROUTES = Object.freeze([
   ['GET', /^\/api\/cli\/config$/],
-  ['POST', /^\/api\/my\/(terminal|reviews|codex-auth\/reviews|agent-auth\/(?:grok|opencode)\/reviews|claude-token\/shared|projects\/default|github\/identity)$/],
+  ['POST', MY_WRITE_RE],
   // A write's answer, once its person has said yes or no on the console (configConfirm.mjs).
   ['GET', /^\/api\/cli\/config\/pending\/[0-9a-f]{32}$/],
+  // Console settings' limits and retention, for an admin (checked by the console, not here: a route this lists is
+  // only one the token may reach). Not its other saves (the Slack channel, repos, webhooks): never reachable this way.
+  ['GET', /^\/api\/cli\/config\/console$/],
+  ['POST', CONSOLE_WRITE_RE],
 ]);
 
-/** @returns {boolean}  one of the writes above */
+/** @returns {boolean}  one of the writes above, each kept for its person's yes */
 export function isConfigWrite(pathname) {
-  return CONFIG_ROUTES[1][1].test(pathname);
+  return MY_WRITE_RE.test(pathname) || CONSOLE_WRITE_RE.test(pathname);
+}
+
+// A Console setting's name on the command line: maxRunning is max-running, idleHours idle-hours.
+const kebab = (key) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+const BY_NAME = new Map(SETTINGS.map((s) => [kebab(s.key), s]));
+
+/**
+ * Console settings' limits and retention as the command line reads them: never another of the page's settings.
+ * @param {{view: () => object[]}} consoleSettings  consoleSettings.mjs's
+ * @returns {{settings: {key: string, id: string, label: string, unit: string, min: number, max: number, step: number,
+ *   value: number, default: number, set: boolean}[]}}  `key` the command line's name, `id` the page's
+ */
+export function consoleConfigView(consoleSettings) {
+  return {
+    settings: consoleSettings.view().map((s) => ({
+      key: kebab(s.key), id: s.key, label: s.label, unit: s.unit, min: s.min, max: s.max, step: s.step, value: s.value, default: s.defaultValue, set: s.set,
+    })),
+  };
+}
+
+/**
+ * What a write to Console settings' limits would change, for the admin to confirm: a row each, in the page's words,
+ * saying it is the console's (everyone's), not the admin's own.
+ * @param {object} body  {values: {<setting>: <number>}}, as checked already (configWriteProblem)
+ * @param {object[]} view  consoleSettings.view()
+ * @returns {{key: string, what: string, now: string, after: string, same: boolean}[]|null}
+ */
+export function describeConsoleSettingsWrite(body, view) {
+  const values = body?.values;
+  if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) return null;
+  const rows = [];
+  for (const [id, raw] of Object.entries(values)) {
+    const now = view.find((s) => s.key === id);
+    if (!now) return null;
+    const after = Number(raw);
+    rows.push({ key: kebab(id), what: `Console settings › ${now.label}`, now: `${now.value} ${now.unit}`, after: `${after} ${now.unit}`, same: after === now.value });
+  }
+  return rows;
+}
+
+/** @returns {string|null}  a Console setting's page name for its command line name, null for none */
+export function consoleSettingId(name) {
+  return BY_NAME.get(name)?.key ?? null;
 }
 
 // What each write changes, as My settings names it: [the view's key, its label, the value the body sets, as the view
@@ -83,8 +142,21 @@ const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object'
  *   the console's own check of review models (userSettings.mjs, checkReviewModels), which throws the reason
  * @returns {string|null}
  */
-export function configWriteProblem(pathname, body, { projects, checkModels = null }) {
+export function configWriteProblem(pathname, body, { projects = [], checkModels = null, checkConsole = null }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'not a change the console can show you to confirm: the command line sent something it does not read';
+  if (CONSOLE_WRITE_RE.test(pathname)) {
+    // The limits alone: the page's save also takes the Slack channel, which the command line never sets.
+    if (Object.keys(body).some((k) => k !== 'values') || !body.values || typeof body.values !== 'object' || Array.isArray(body.values) || !Object.keys(body.values).length) {
+      return 'a Console settings change from the command line is {values: {<setting>: <number>}} and nothing else';
+    }
+    if (Object.values(body.values).some((v) => typeof v !== 'number')) return 'a Console setting\'s value is a number';
+    try {
+      checkConsole?.(body.values);
+    } catch (err) {
+      return err?.shown ? err.message : 'not values Console settings takes';
+    }
+    return null;
+  }
   const texts = textsOf(body);
   const kind = texts.map((t) => secretContent(t)).find(Boolean);
   if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm. Save a credential on My settings`;

@@ -2239,7 +2239,11 @@ when the person presses Confirm in the dialog every page of theirs opens for it 
 reaches). Confirm runs the route with what the command line sent, under the browser's sign-in; the token reads the
 answer at `GET /api/cli/config/pending/<id>` (waiting, confirmed with the view, denied, refused with the route's status
 and error, or expired after 10 minutes). One that would change nothing is answered at once with that same view rather
-than the page's whole My settings answer. `woodshed sign-in push` (and setup) uses
+than the page's whole My settings answer. For an admin, `GET /api/cli/config/console` answers Console settings' limits
+and retention (each with its command line name, unit, bounds and value), and `POST /api/console-settings` with
+`{values}` alone is kept for the same yes, the dialog naming each `Console settings › …`; the admin is checked when it
+is asked (as `woodshed repo` is, `cliRepoRole`) and again by the page's Confirm (`isAdmin`), since the confirm route is
+not one the page's admin check knows. `woodshed sign-in push` (and setup) uses
 `POST /api/my/agent-auth/grok|opencode`, the own sign-in's save alone (never `…/remove`), answered with whether one is
 saved and when. Each is answered by the page's own code as the token's
 person, so it sees and changes exactly what they could on the page.

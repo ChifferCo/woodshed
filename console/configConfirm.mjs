@@ -61,7 +61,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
    *   other half: two halves asked apart must not undo each other)
    * @returns {{change: object|null, error: string|null}}
    */
-  function ask({ login, by, path, body, rows, keep = [] }) {
+  function ask({ login, by, path, body, rows, keep = [], scope = 'my' }) {
     sweep();
     const same = [...changes.values()].find((c) => sameAsk(c, login, path, body));
     if (same) return { change: view(same), error: null };
@@ -69,7 +69,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     if (waiting >= MAX_WAITING) return { change: null, error: `you have ${MAX_WAITING} changes waiting for your yes already: answer them on the console first` };
     const id = crypto.randomBytes(16).toString('hex');
     const at = now();
-    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null, keep });
+    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null, keep, scope });
     console.log('configConfirm: asked', { login, id, by, path });
     return { change: view(changes.get(id)), error: null };
   }
@@ -115,7 +115,8 @@ export function createConfigConfirm({ now = Date.now } = {}) {
 
   function view(c) {
     return {
-      id: c.id, by: c.by, rows: c.rows, askedAt: new Date(c.askedAt).toISOString(), expiresAt: new Date(c.expiresAt).toISOString(),
+      // Whose settings: the person's own (my), or Console settings, everyone's (console).
+      id: c.id, by: c.by, scope: c.scope, rows: c.rows, askedAt: new Date(c.askedAt).toISOString(), expiresAt: new Date(c.expiresAt).toISOString(),
       // Answering is waiting still, for whoever reads it: the answer is a moment away.
       state: c.state === 'answering' ? 'waiting' : c.state, ...(c.error ? { error: c.error, status: c.status } : {}),
     };

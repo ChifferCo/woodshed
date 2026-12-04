@@ -265,7 +265,7 @@ import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
@@ -3165,12 +3165,13 @@ export function createHandler({
     }
   }
 
-  async function write(req, res, pathname, login) {
+  async function write(req, res, pathname, login, user = { login }) {
     if (req.headers['x-woodshed'] !== '1') return reply(res, 403, { error: 'missing x-woodshed header' });
     if (!isSameOrigin(req.headers)) return reply(res, 403, { error: 'cross-origin request refused' });
-    // Here and not in writeRoute, which the command line's writes reach too: only the page answers a change.
+    // Here and not in writeRoute, which the command line's writes reach too: only the page answers a change, as the
+    // signed-in person (their admin rights too, for an admin's route).
     const answer = CONFIG_CONFIRM_RE.exec(pathname);
-    if (answer) return answerConfigChange(res, answer[1], answer[2], login);
+    if (answer) return answerConfigChange(res, answer[1], answer[2], user);
     return writeRoute(req, res, pathname, login);
   }
 
@@ -3353,6 +3354,11 @@ export function createHandler({
     const { pathname } = url;
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
+    if (pathname === CLI_CONSOLE_CONFIG_PATH) {
+      if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
+      if (!cliIsAdmin(login)) return reply(res, 403, { error: 'only an admin can do this' });
+      return reply(res, 200, consoleConfigView(consoleSettings));
+    }
     const pendingRead = CONFIG_PENDING_RE.exec(pathname);
     if (pendingRead) {
       const change = configConfirm.get(login, pendingRead[1]);
@@ -3408,6 +3414,14 @@ export function createHandler({
   // change nothing is answered as made, as the route would.
   // The body field of each config key a write may carry unchanged beside the one it changes (configConfirm.mjs, keep).
   const KEPT_FIELDS = { 'github-name': 'name', 'github-email': 'email' };
+  // An admin, as the command line's token's person: the page's own check (isAdmin) needs the browser's sign-in, or the
+  // hosting program's role, which the token's call has neither of; this is what `woodshed repo` asks too.
+  const cliIsAdmin = (login) => cliRepoRole(login) === 'owner';
+  // What a confirmed change answers its command line with: the view of what it changed.
+  const viewAfter = (pathname, login) => (pathname === CONSOLE_SETTINGS_PATH
+    ? Promise.resolve(consoleSettings ? consoleConfigView(consoleSettings) : null)
+    : configView({ userSettings, projectsView }, login));
+
   async function askConfigChange(req, res, pathname, login, signedIn) {
     let body;
     try {
@@ -3415,6 +3429,7 @@ export function createHandler({
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }
+    if (pathname === CONSOLE_SETTINGS_PATH) return askConsoleSettingsChange(req, res, body, login, signedIn);
     const view = () => configView({ userSettings, projectsView }, login);
     // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
     const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
@@ -3428,7 +3443,31 @@ export function createHandler({
     if (rows.every((r) => r.same)) return reply(res, 200, await view());
     // The keys the body carries only as they were (the git identity's other half): Confirm sends them as they are then.
     const keep = rows.filter((r) => r.same && KEPT_FIELDS[r.key]).map((r) => r.key);
-    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep });
+    return keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep });
+  }
+
+  // Console settings' limits and retention, from an admin's command line: everyone's, so the admin is checked now, and
+  // again when it is confirmed (answerConfigChange). Nothing but `values`: never the page's Slack channel.
+  async function askConsoleSettingsChange(req, res, body, login, signedIn) {
+    if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
+    if (!cliIsAdmin(login)) {
+      console.log('cliSessions: console settings change refused, not an admin', { login });
+      return reply(res, 403, { error: 'only an admin can do this' });
+    }
+    const problem = configWriteProblem(CONSOLE_SETTINGS_PATH, body, { checkConsole: consoleSettings.check });
+    if (problem) {
+      console.log('cliSessions: settings change refused before it was asked', { login, path: CONSOLE_SETTINGS_PATH });
+      return reply(res, 400, { error: problem });
+    }
+    const rows = describeConsoleSettingsWrite(body, consoleSettings.view());
+    if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
+    if (rows.every((r) => r.same)) return reply(res, 200, consoleConfigView(consoleSettings));
+    return keepForConfirm(req, res, { login, signedIn, pathname: CONSOLE_SETTINGS_PATH, body, rows, keep: [], scope: 'console' });
+  }
+
+  // A change kept for its person's yes, and the command line told where it waits.
+  function keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep, scope = 'my' }) {
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep, scope });
     if (!change) return reply(res, 429, { error });
     const path = `/settings?confirm=${change.id}`;
     // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
@@ -3442,12 +3481,20 @@ export function createHandler({
 
   // The page's answer to a change the command line asked for: its own route, run as the page's write is, with what the
   // command line sent; or nothing, for Deny. Only the page reaches this (write, with its header and origin checks).
-  async function answerConfigChange(res, id, answer, login) {
+  async function answerConfigChange(res, id, answer, user) {
+    const login = user?.login ?? null;
     const taken = configConfirm.take(login, id);
     if (!taken) return reply(res, 409, { error: 'this change was answered already, or has expired' });
     if (answer === 'deny') {
       configConfirm.settle(login, id, 'denied');
       return reply(res, 200, { state: 'denied', waiting: configConfirm.waiting(login) });
+    }
+    // An admin's route is an admin's still: this path is not one the page's admin check knows (ADMIN_API_RE), and the
+    // person may have stopped being one since the change was asked.
+    if (ADMIN_API_RE.test(taken.path) && !isAdmin(user)) {
+      console.log('configConfirm: refused, no longer an admin', { login, id, path: taken.path });
+      configConfirm.settle(login, id, 'refused', 'only an admin can do this', 403);
+      return reply(res, 200, { state: 'refused', error: 'only an admin can do this', status: 403, waiting: configConfirm.waiting(login) });
     }
     // A half the command line sent only as it was is sent as it is now: the other half's change, confirmed meanwhile, stays.
     const body = { ...taken.body };
@@ -3475,7 +3522,7 @@ export function createHandler({
     if (held.status >= 200 && held.status < 300) {
       // The config as this change left it: a batch answers several before the command lines read theirs.
       // Made: answered as such even when the config cannot be read now, which the command line's read then reads itself.
-      const after = await configView({ userSettings, projectsView }, login).catch(() => null);
+      const after = await viewAfter(taken.path, login).catch(() => null);
       configConfirm.settle(login, id, 'confirmed', null, null, after);
       return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
     }
@@ -3511,7 +3558,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_CONSOLE_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -3563,7 +3610,7 @@ export function createHandler({
       console.log('console: admin call refused', { login: user.login, pathname, method: req.method });
       return reply(res, 403, { error: 'only an admin can do this' });
     }
-    if (req.method === 'POST') return write(req, res, pathname, user.login);
+    if (req.method === 'POST') return write(req, res, pathname, user.login, user);
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'method not allowed' });
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });
