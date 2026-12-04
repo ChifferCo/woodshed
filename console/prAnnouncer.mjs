@@ -744,15 +744,18 @@ export function createPrAnnouncer({
     return { passed: approved && suites.every((s) => s.outcome === 'green'), review, suites };
   }
 
+  // Every read and write of one check goes to the repo the check started on: a project removed meanwhile must not move
+  // the rest of them to the default project's repo, where the number is another pull request.
   async function checkOne(item) {
-    if (watched(item)) {
-      pinned.set(item, gh(item));
-      try {
-        return await watchOne(item);
-      } finally {
-        pinned.delete(item);
-      }
+    pinned.set(item, gh(item));
+    try {
+      return await (watched(item) ? watchOne(item) : checkShared(item));
+    } finally {
+      pinned.delete(item);
     }
+  }
+
+  async function checkShared(item) {
     // A shared item keeps its repo: once that is no longer its project's (a default project replaced by another repo),
     // the number names another repo's pull request, which nothing of this item's session may be told of. Before any
     // read. An item tracked before items kept their repo has none, and goes on as before.
@@ -771,6 +774,8 @@ export function createPrAnnouncer({
       store.save();
     }
     if (gaveUp && (!passed || blocked)) {
+      // Its project may have left during the reads: nothing is written or told for a repo no longer its own.
+      if (item.repo && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
       await escalate(item, pull, review, suites, gates);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
       await events.gaveUp?.(item, { number: item.number, url: pull.html_url, review: reviewState, suites: suites.map(({ name, outcome }) => ({ name, outcome })) });
@@ -856,9 +861,12 @@ export function createPrAnnouncer({
       if (last !== undefined && now() - last < POSTED_EVERY_MS) continue;
       postedCheckedAt.set(key, now());
       try {
+        pinned.set(entry, gh(entry));
         await checkPosted(entry);
       } catch (err) {
         console.warn('slack: posted pull request check failed', { number: entry.number, message: firstLine(err) });
+      } finally {
+        pinned.delete(entry);
       }
     }
   }

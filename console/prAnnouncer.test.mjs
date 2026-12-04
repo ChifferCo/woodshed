@@ -1769,3 +1769,24 @@ test('the minute\'s reads for an unknown merge state stop once the pull request 
   await announcer.check();
   assert.equal(store.state.slackPending[0].unknownSince, undefined, 'cleared on the conflict');
 });
+
+test('a project removed during a check that gives up writes nothing, on its repo or the default one', async () => {
+  const { store, session, github } = setup({ pull: { ...DIRTY } });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let gone = false;
+  const defaultRepo = { comments: [], comment: async (number, body) => { defaultRepo.comments.push({ number, body }); return 1; }, pull: async () => { throw new Error('the default repo was read'); } };
+  const gaveUp = [];
+  const { pull } = github;
+  // The project leaves once its pull request has been read.
+  github.pull = async (n) => { const read = await pull(n); gone = true; return read; };
+  const announcer = createPrAnnouncer({
+    store, github: defaultRepo, githubOf: (name) => (name === 'web' && !gone ? github : defaultRepo), slack: { available: true, postPr: async () => true },
+    gates: async () => GATES, now: () => clock,
+    events: { feedback: () => true, gaveUp: (item, info) => gaveUp.push(info), sameRepo: (item) => !gone && item.repo === 'acme/web' },
+  });
+  await announcer.track({ ...session, prUrl: 'https://github.com/acme/web/pull/7' }, { name: 'web', repo: 'acme/web' });
+  gone = false;
+  clock += 8 * 24 * 60 * MINUTE;
+  await announcer.check();
+  assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
+});
