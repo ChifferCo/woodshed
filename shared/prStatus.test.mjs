@@ -288,3 +288,11 @@ test('describePr rejects a record with no usable number', () => {
   assert.equal(describePr({ number: 'abc', state: 'OPEN' }), null);
   assert.equal(describePr(null), null);
 });
+
+import { pullRequestByNumber } from './prStatus.mjs';
+
+test('a pull request is found by its number in any state, even where the card list drops it', () => {
+  // Nothing is cached for this branch, so nothing is found and nothing throws.
+  assert.equal(pullRequestByNumber(['never-asked'], 5), null);
+  assert.equal(pullRequestByNumber(null, 5), null);
+});

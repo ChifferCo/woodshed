@@ -88,10 +88,25 @@ export function createPrChips({ github, repo, now = Date.now, webhooksFlowing = 
     return marked;
   }
 
-  /** Reads the pull requests of the sessions listed that are due, in calls of 50. */
+  /**
+   * Reads the pull requests of the sessions listed that are due, in calls of 50. A cleaned-up session's pull request is
+   * read until it merges and never after (a closed one is read at the slow settled pace, since it can reopen): its chip keeps showing the last read, so one left at an open read (changes
+   * requested, a failing check) would otherwise stay that way for good once the pull request merged.
+   */
   async function refresh(sessions) {
     if (!github?.pullStatuses) return;
-    const numbers = [...new Set(sessions.flatMap((s) => prUrlsOf(s).map((url) => prNumberOf(url, repo))).filter(Boolean))].filter(due);
+    const wanted = new Set();
+    for (const s of sessions) {
+      for (const url of prUrlsOf(s)) {
+        const number = prNumberOf(url, repo);
+        if (!number) continue;
+        const entry = known.get(number);
+        // A webhook marked it (reopened, say): it is read again.
+        if (s.cleanedAt && !entry?.stale && entry?.pr.state === 'merged') continue;
+        wanted.add(number);
+      }
+    }
+    const numbers = [...wanted].filter(due);
     for (let i = 0; i < numbers.length; i += MAX_PER_CALL) {
       const batch = numbers.slice(i, i + MAX_PER_CALL);
       const from = now();

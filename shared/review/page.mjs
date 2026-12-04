@@ -30,6 +30,7 @@
 import { readFileSync } from 'node:fs';
 import { tokenizeLine } from './highlight.mjs';
 import { createAskState } from './askState.mjs';
+import { settleLivePr } from './livePr.mjs';
 import { layoutDiagram } from './diagram.mjs';
 import { layoutCodebaseMap } from './codebaseMapLayout.mjs';
 import { MAX_ASK_DEPTH, MAX_USER_QUESTION } from './qa.mjs';
@@ -2251,6 +2252,7 @@ ${DARK_PALETTE}
     // Inlined from review/askState.mjs, same contract, same reason: it is unit
     // tested there, and this page is the only thing that runs it.
     ${createAskState.toString()}
+    ${settleLivePr.toString()}
 
     // Inlined from review/diagram.mjs, same contract: where the architecture's
     // before and after draw each piece, tested there.
@@ -2449,11 +2451,19 @@ ${DARK_PALETTE}
         watchPullRequest();
         if (document.hidden || !state.session || !state.livePr) return;
         var before = JSON.stringify(draft);
+        var liveBefore = JSON.stringify(state.livePr);
+        // Two reads that do not depend on each other: one failing leaves the other's answer in use.
         try {
           await loadDraft();
-        } catch (e) {
-          return;
-        }
+        } catch (e) { /* the draft on screen stays */ }
+        // The header's state, review and checks are read once at load: a pull request merged since would still say
+        // Open. The server answers from its own refreshed cache, and by the number the page holds, so a merged one
+        // is still answered when its branch has no open pull request any more.
+        try {
+          var again = await api('GET', '/reviews/' + state.session + '?pr=' + state.livePr.number);
+          state.livePr = settleLivePr(state.livePr, again && again.livePr);
+        } catch (e) { /* the header stays as it was */ }
+        if (JSON.stringify(state.livePr) !== liveBefore) draftUndrawn = true;
         if (headMovedOnGitHub() && followedSha !== draft.headSha) {
           render();
           followPullRequest();
@@ -2471,7 +2481,7 @@ ${DARK_PALETTE}
       }
       // The draft on screen stays until GitHub's answer replaces it: the minute's check would otherwise leave a redraw
       // in that second with no comments drawn.
-      var got = await api('GET', '/reviews/' + state.session + '/comments');
+      var got = await api('GET', '/reviews/' + state.session + '/comments?pr=' + state.livePr.number);
       draft = {
         prId: got.prId || null,
         headSha: got.headSha || null,
