@@ -421,7 +421,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable },
+    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2077,6 +2077,13 @@ export function createFleet({
     if (!project || (item.repo && item.repo.toLowerCase() !== String(project.repo ?? '').toLowerCase())) return 'ended';
     const current = session.reportedPrUrl === undefined ? session.prUrl : session.reportedPrUrl;
     return pullNumber(current) === item.number && onProjectRepo(current, project) ? 'yes' : 'elsewhere';
+  }
+
+  // Whether a pull request's repo, kept when it was tracked, is still its project's: a project that left the console, or a
+  // default project replaced by another repo, makes a pull request of the same number another one.
+  function prSameRepo(item) {
+    const project = item.project ? projectNamed(config, item.project) : defaultProject(config);
+    return Boolean(project && item.repo && item.repo.toLowerCase() === String(project.repo ?? '').toLowerCase());
   }
 
   // Whether a posted pull request's shared session can still be told of a conflict: it runs, or is kept to resume.

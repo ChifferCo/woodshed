@@ -12,6 +12,9 @@ const JOBS_NAMED = 4;
 // it (gaveUp), so the fleet does not message them again when the comment comes back as a webhook.
 export const GAVE_UP_TEXT = 'this pull request did not pass its review and checks in time';
 
+// A branch name may hold what a shell reads otherwise (`;`, `$`, a quote): it is quoted in a command the session runs.
+const shellQuote = (text) => (/^[A-Za-z0-9._\/-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
+
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function pushWith(tags) {
@@ -106,12 +109,12 @@ export function feedbackFor({ number, sha, review, broken, runs, gates, watch = 
  * @param {{starter: string|null, pull: object, review: object|null, suites: {name: string, outcome: string}[], gates: object|null}} args
  * @returns {string}  the `Needs a human:` comment for a pull request that gave up
  */
-export function gaveUpComment({ starter, pull, review, suites, gates, conflict = false }) {
+export function gaveUpComment({ starter, pull, review, suites, gates, conflict = false, postedBefore = false }) {
   const conflicts = conflict ? ` It conflicts with ${pull.base?.ref ? `\`${pull.base.ref}\`` : 'its base branch'}.` : '';
   const state = gates
     ? [`Review verdict: ${gates.review ? review?.state ?? 'none' : 'not configured'}.`, ...suites.map((s) => `${capital(s.name)}: ${s.outcome}.`)].join(' ')
     : `It is ${pull.draft ? 'still a draft' : 'out of draft, and its checks have not all passed'}.`;
-  return `Needs a human: ${starter ? `@${starter} ` : ''}${GAVE_UP_TEXT}, so it was not posted to Slack. ${state}${conflicts} `
+  return `Needs a human: ${starter ? `@${starter} ` : ''}${GAVE_UP_TEXT}, ${postedBefore ? 'so its Slack post was not updated' : 'so it was not posted to Slack'}. ${state}${conflicts} `
     + `Look at the runs on ${pull.head.sha.slice(0, 7)} (a cancelled job can be re-run from the Actions page), then push a fix or ask for another run.`;
 }
 
@@ -124,7 +127,7 @@ export function conflictFor({ number, sha, base, gates, watch = false }) {
   const branch = base || 'main';
   const tags = rerunTags(gates);
   return `PR #${number} at ${sha.slice(0, 7)} now conflicts with ${branch}: GitHub cannot merge it, and its checks do not run until the conflicts are resolved. `
-    + `Run \`git fetch origin ${branch}\` and \`git merge origin/${branch}\` (no rebase, no force-push), resolve each conflict keeping what both sides meant, `
+    + `Run \`git fetch origin ${shellQuote(branch)}\` and \`git merge ${shellQuote(`origin/${branch}`)}\` (no rebase, no force-push), resolve each conflict keeping what both sides meant, `
     + `run the tests the change touches, commit the merge${tags ? ` with a subject that has ${tags}` : ''} and push. `
     + `If a conflict needs a decision you cannot make, ${stuck(watch)}`;
 }

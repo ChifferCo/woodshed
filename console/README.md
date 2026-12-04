@@ -2870,8 +2870,11 @@ another pull request merged under it) runs no checks, so it is never posted whil
 should merge the base branch in, resolve the conflicts, run the tests and push a merge commit with the `rerun` tags,
 once for each head commit (`slack: pull request conflicts with its base branch, its session told`). A posted pull
 request is still followed for this (`slackPosted` in `state.json`), read every 5 minutes, since a push to the base
-branch gives it no webhook of its own, for as long as its session can be resumed (`kept`) and it is open (`slack:
-posted pull request no longer followed for conflicts` with why). A conflict puts it back to wait (`slack: posted pull
+branch gives it no webhook of its own, for as long as its session can be resumed (`kept`), it is open, and its repo
+(kept when it was first tracked) is still its project's, so a default project replaced by another repo never reads or
+replies for the old one's number (`slack: posted pull request no longer followed for conflicts` with why). A ready pull
+request whose `mergeable_state` GitHub still reads as `unknown` waits a minute for it before it is posted, and a
+conflict ends an auto-merge wait at once. A conflict puts it back to wait (`slack: posted pull
 request conflicts with its base branch, waiting again`) and resumes its stopped session with the conflict (`fleet:
 resuming a shared session` with `why: 'merge conflict'`). Once approved and green again it goes back in the thread of
 its post, never in a new one (`slack: pull request back in its thread, its conflicts resolved`), and its session stops

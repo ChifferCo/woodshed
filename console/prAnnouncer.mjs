@@ -88,6 +88,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
  *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    resumable?: (item: object) => boolean,
+ *                    sameRepo?: (item: object) => boolean,
  *                    mention?: (item: object) => Promise<string|null>|string|null}}} deps
  *   `gates` is the project file's `pullRequests` from the default branch (projectFile.mjs) of the pull request's project
  *   (null for the default project's), null for a repo with none; `githubOf` is another project's GitHub client, for a
@@ -99,7 +100,9 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *   whose Slack member ID to mention in the post's thread; `listening` says whether a watched pull request's session
  *   can still be told about it (`yes`), is on another pull request or none for now (`elsewhere`), or ended (`ended`), and `feedback` answers true when it was, and `later` when a watched one's session
  *   could not be typed into just now; `resumable` whether a posted pull request's session can still be told of a
- *   conflict (it runs, or is kept to resume). While pull request webhooks arrive (`webhooksFlowing`), a
+ *   conflict (it runs, or is kept to resume); `sameRepo` whether an item's repo, kept when it was tracked, is still
+ *   its project's (a default project replaced since is another repo, whose pull request of that number is not this one).
+ *   While pull request webhooks arrive (`webhooksFlowing`), a
  *   webhook marks its pull request due (`stale`) and the rest are read only every `fallbackMs`, except one waiting out
  *   a deadline of its own, which is still read every minute
  */
@@ -221,7 +224,8 @@ export function createPrAnnouncer({
       pending().push({
         number, sessionId: session.id, since: new Date(now()).toISOString(), ...(other ? { project: other } : {}),
         // A watch keeps its repo: a default project replaced since is another repo, whose pull request it is not.
-        ...(watch ? { watch: true, ...(project?.repo ? { repo: project.repo } : {}) } : {}),
+        // So is a shared one's, which a post's thread is then bound to.
+        ...(project?.repo ? { repo: project.repo } : {}), ...(watch ? { watch: true } : {}),
       });
       store.save();
       console.log(watch ? 'slack: pull request watched for its session, until its review and suites pass' : 'slack: pull request waiting for its review and suites', { id: session.id, number });
@@ -315,9 +319,17 @@ export function createPrAnnouncer({
       number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), base: pull.base?.ref ?? null, watch: watched(item),
     });
     const text = conflictFor({ number: item.number, sha, base: pull.base?.ref ?? null, gates: hasNoGates(gates) ? null : gates, watch: watched(item) });
-    const heard = await events.feedback?.(item, text, {
-      why: 'merge conflict', stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now(),
-    });
+    let heard;
+    try {
+      heard = await events.feedback?.(item, text, {
+        why: 'merge conflict', stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now(),
+      });
+    } catch (err) {
+      // A resume that failed is tried again at the next check, not taken for told.
+      if ((item.run ?? 0) === before.run) item.conflictSha = before.conflictSha;
+      store.save();
+      throw err;
+    }
     if (heard === 'later') untold(item, before);
     else if (heard === true) told(item);
     return heard;
@@ -334,6 +346,7 @@ export function createPrAnnouncer({
   }
 
   const listening = (item) => events.listening?.(item) ?? 'yes';
+  const sameRepo = (item) => events.sameRepo?.(item) ?? true;
 
   // A watch dropped for its wait running out is remembered, so it is not started again by the session coming back.
   async function endWatch(item, why) {
@@ -405,7 +418,7 @@ export function createPrAnnouncer({
   // The session may be gone by now, so the console speaks for it, and tags whoever started it.
   async function escalate(item, pull, review, suites, gates) {
     const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
-    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: conflicts(pull) });
+    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: conflicts(pull), postedBefore: Boolean(item.post) });
     // The ticket is read from the PR body's `Closes #N` / `Part of #N` line, so a stuck PR is not lost in the ticket either.
     const ticket = Number(/\b(?:closes|fixes|resolves|part of)\s+#(\d+)/i.exec(pull.body ?? '')?.[1]) || null;
     const targets = ticket && ticket !== item.number ? [item.number, ticket] : [item.number];
@@ -516,6 +529,8 @@ export function createPrAnnouncer({
     console.log('slack: decision brief written on the pull request', { number: item.number, commentId: written.id, updated: written.updated, ...brief.facts });
     // No `mergeRisk`, no risk tag on the post: undefined leaves it out, where null says the check was not posted.
     const tier = gates?.mergeRisk ? brief.tier : undefined;
+    // A post's thread is its repo's: a pull request of the same number on another repo never goes in it.
+    if (item.post && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
     const posted = item.post?.channel && item.post.ts && slack.reply ? await postAgain(item, pull, brief) : await slack.postPr({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
@@ -550,11 +565,12 @@ export function createPrAnnouncer({
 
   // A posted pull request is followed for a conflict, once: one already followed keeps its entry.
   function follow(item) {
-    if (item.watch) return;
+    // One with no repo kept cannot be told from another repo's of the same number later: it is not followed.
+    if (item.watch || !item.repo) return;
     const same = (e) => e.number === item.number && (e.project ?? null) === (item.project ?? null);
     if (followed().some(same)) return;
     followed().push({
-      number: item.number, sessionId: item.sessionId, postedAt: new Date(now()).toISOString(), ...(item.project ? { project: item.project } : {}),
+      number: item.number, sessionId: item.sessionId, repo: item.repo, postedAt: new Date(now()).toISOString(), ...(item.project ? { project: item.project } : {}),
       ...(item.post ? { post: item.post } : {}), ...(item.briefCommentId ? { briefCommentId: item.briefCommentId } : {}),
     });
     // The post's own reads stand for its first: it is read again five minutes on.
@@ -572,16 +588,19 @@ export function createPrAnnouncer({
   // A posted pull request whose base branch moved on under it: back to wait, with its session resumed to merge the base
   // branch in. One still waiting for its merge (or put back already) is left to that.
   async function checkPosted(entry) {
+    if (!sameRepo(entry)) return unfollow(entry, 'its repo is not its project\'s any more');
     if (events.resumable && !events.resumable(entry)) return unfollow(entry, 'its session can no longer be resumed');
     if (pending().some((p) => !p.watch && p.number === entry.number && (p.project ?? null) === (entry.project ?? null))) return;
     const pull = await gh(entry).pull(entry.number);
+    // The project may have changed during the read.
+    if (!sameRepo(entry)) return unfollow(entry, 'its repo is not its project\'s any more');
     if (pull.state !== 'open') return unfollow(entry, 'closed');
     if (!conflicts(pull)) return;
     const gates = await gatesOf(entry.project ?? null, entry.number);
     state.slackPosted = followed().filter((e) => e !== entry);
     postedCheckedAt.delete(keyOf(entry.number, entry.project));
     const item = {
-      number: entry.number, sessionId: entry.sessionId, since: new Date(now()).toISOString(), ...(entry.project ? { project: entry.project } : {}),
+      number: entry.number, sessionId: entry.sessionId, repo: entry.repo, since: new Date(now()).toISOString(), ...(entry.project ? { project: entry.project } : {}),
       ...(entry.post ? { post: entry.post } : {}), ...(entry.briefCommentId ? { briefCommentId: entry.briefCommentId } : {}),
     };
     pending().push(item);
@@ -664,6 +683,11 @@ export function createPrAnnouncer({
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
+    // A conflict ends the wait at once: following its post finds it on its next read, and resumes the session.
+    if (conflicts(pull)) {
+      postedCheckedAt.delete(keyOf(item.number, item.project));
+      return drop(item, 'conflicts with its base branch');
+    }
     if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
@@ -738,6 +762,11 @@ export function createPrAnnouncer({
       return;
     }
     if (passed) {
+      // GitHub still working out whether it merges: the post waits for its answer, read again at the next check.
+      if (pull.mergeable_state === 'unknown') {
+        console.log('slack: ready, waiting for GitHub to work out whether it conflicts', { number: item.number });
+        return;
+      }
       // Its channel was cleared after it was tracked: it waits for one, and gives up in time like any other.
       if (!hasChannel(projectOf(item))) {
         if (gaveUp) return drop(item, 'no Slack channel');
