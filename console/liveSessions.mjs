@@ -8,6 +8,9 @@
 // chips, Slack's waits) is compared every SWEEP_MS. The page still polls, less often, so a stream a proxy holds back
 // or cuts costs it nothing but time.
 //
+// The same streams carry what a person's own sessions ask of their open pages (`layout`, pageLayout.mjs): sent to that
+// person's streams alone (sendTo), never another's, on no connection of its own.
+//
 // Before each send the stream's own request is signed in again (`stillAllowed`, the same check every request gets): one
 // person removed from People, or signed out, gets nothing more, and their stream ends. A stream also ends after
 // MAX_AGE_MS and the browser opens it again. The console's stop ends them all (closeAll), so a redeploy is not held up
@@ -221,6 +224,27 @@ export function createLiveSessions({ bodyFor, onChange = null, later = setTimeou
       if (!streams.has(stream)) return;
       sweepTimer ??= unref(later(sweep, SWEEP_MS));
       heartbeatTimer ??= unref(later(heartbeat, HEARTBEAT_MS));
+    },
+    /**
+     * Sends one event to the open streams of `login` alone, each signed in again first as every send is: a stream whose
+     * sign-in no longer lets it in ends, and gets nothing.
+     * @returns {Promise<number>}  how many streams it went to
+     */
+    async sendTo(login, event, data) {
+      if (!login) return 0;
+      const mine = [...streams].filter((stream) => stream.login === login);
+      const sent = await Promise.all(mine.map(async (stream) => {
+        const allowed = await allows(stream.stillAllowed);
+        if (!streams.has(stream)) return false;
+        if (!allowed) {
+          console.log('liveSessions: stream ended, its sign-in no longer lets it in', { login: stream.login });
+          end(stream);
+          return false;
+        }
+        write(stream, event, data);
+        return streams.has(stream);
+      }));
+      return sent.filter(Boolean).length;
     },
     /** Ends every stream: the console is stopping. */
     closeAll() {

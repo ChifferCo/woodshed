@@ -784,7 +784,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   let sessionView = null;
   let viewLoaded = false;
   const displayStatus = h('p', { class: 'form-note', role: 'status' });
-  const loadSessionView = () => W.getJson('/api/my/session-view').then((answer) => { sessionView = answer; }, (err) => {
+  // Whether your sessions and your command line may open tiles on your open page (woodshed-session show, pageLayout.mjs):
+  // kept with the tab a session opens on, and on until turned off.
+  let arrangePage = null;
+  const loadSessionView = () => W.getJson('/api/my/session-view').then(({ arrangePage: arrange, ...answer }) => { sessionView = answer; arrangePage = arrange !== false; }, (err) => {
     displayStatus.textContent = `Could not load your session views: ${err.message}`;
     displayStatus.classList.add('is-error');
   }).finally(() => { viewLoaded = true; if (me) render(); });
@@ -833,6 +836,19 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     } });
   }
 
+  function setArrangePage(on) {
+    const before = arrangePage;
+    arrangePage = on;
+    return act({ card: 'display', note: displayStatus, done: on ? 'On: your sessions can open tiles on this page.' : 'Off: your sessions open nothing on your page.', call: async () => {
+      try {
+        ({ arrangePage } = await W.postJson('/api/my/arrange-page', { on }));
+      } catch (err) {
+        arrangePage = before;
+        throw err;
+      }
+    } });
+  }
+
   function seg(label, options, current, onPick, disabled = false) {
     return h('div', { class: 'theme-seg', role: 'group', 'aria-label': label }, options.map(([value, text, title]) => h('button', {
       type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current) onPick(value); },
@@ -854,7 +870,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         displayRow('Review files', 'Whether a review opens with every file\u2019s diff showing or folded. Files you mark as viewed stay folded.',
           seg('Review files', [['collapsed', 'folded', 'Open a review with every file folded'], ['all', 'expanded', 'Open a review with every file\u2019s diff showing']], reviewExpands() ? 'all' : 'collapsed', setReviewExpand)),
         viewRow('desktop', 'Sessions on a desktop', 'The tab a session opens on in a wide window.'),
-        viewRow('phone', 'Sessions on a phone', 'The same for a window under 720px wide.'));
+        viewRow('phone', 'Sessions on a phone', 'The same for a window under 720px wide.'),
+        displayRow('Let my sessions arrange my page', 'When you ask a session to show you something beside it, such as a review, it opens it as a tile here, with Undo. So can woodshed session show.',
+          seg('Let my sessions arrange my page', [['on', 'on', 'Your sessions may open tiles on your page'], ['off', 'off', 'Your sessions open nothing on your page']], arrangePage === false ? 'off' : 'on',
+            (value) => setArrangePage(value === 'on'), arrangePage === null || busy.has('display'))));
   }
 
   // Who reviews the pull requests you open (console/reviewAgents.mjs), as a grid: each agent that reviews on its own row

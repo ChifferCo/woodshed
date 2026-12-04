@@ -678,6 +678,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     fleet, config, startMine: (login, body) => handle.startMine(login, body, { startedFrom: body.startedFrom, startedApart: body.startedApart === true }),
     resumeMine: (login, id) => handle.resumeMine(login, id), statusd: callStatusd,
     agentAction: (req, res, route, login, opts) => handle.agentAction(req, res, route, login, opts),
+    show: (login, caller, body) => handle.showOnPage(login, caller, body),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
     canWrite: (login) => startsWriteAccess.allowed(login),
   });

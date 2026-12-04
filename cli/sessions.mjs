@@ -118,6 +118,13 @@ Commands:
                              held while it works or a prompt is on its screen, typed in once it is back at its prompt
       --wait                 then wait until it has gone in and been worked on, and print what it said
   rename <id> "name"         rename one of your sessions, as its title on the page does
+  show <id> [options]        open one of your sessions as a tile on your open console page, beside its focused tile;
+                             exits 1 when no page showed it. Off when you turned off Let my sessions arrange my page
+                             on My settings
+      --beside               beside the focused tile (the default)
+      --below                below it
+      --replace              in its place
+      --tab <tab>            the tab it opens on: chat, tui, terminal or review (default the one My settings says)
   wait <id>                  until one of your sessions is done with its turn, needs you, or stops
   read <id> [--last <n>]     what it was asked and said, newest last (default 10, up to 100), from its Chat. Never a
                              session that has seen production data: its conversation is read on the console only
@@ -207,6 +214,8 @@ const looksLikeAddress = (word) => typeof word === 'string' && word.length <= 32
 const ID_RE = /^[0-9a-f]{8}$/;
 // An app's name in the project file (shared/project.mjs, APP_NAME).
 const APP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// The tabs session show opens a session on (console/pageLayout.mjs, TABS).
+const SHOW_TABS = ['chat', 'tui', 'terminal', 'review'];
 
 // What a console says reaches a terminal: never a control character or a direction override, which could move the
 // cursor, retitle the window or make one id read as another. Other text, accents and all, is kept.
@@ -1247,6 +1256,23 @@ export async function sessionCommand({ origin, rest }, ctx) {
     return turnCode(turn);
   }
 
+  if (sub === 'show') {
+    let answer;
+    try {
+      answer = await ask('/api/cli/show', { method: 'POST', body: { id, where: opts.where, ...(opts.tab ? { tab: opts.tab } : {}) } });
+    } catch (err) {
+      // Turned off on My settings: refused, as the console said it.
+      if (err.http === 409) throw fail(`Not shown: ${err.message}`, { code: EXIT.refused, status: 'off' });
+      if (err.http === 404 && !/no session/.test(err.message)) throw fail(`${origin} cannot show a session on your page: a console from before session show`);
+      throw err;
+    }
+    const shown = Number(answer.shown) || 0;
+    const text = shown > 0 ? `shown on ${shown} page${shown === 1 ? '' : 's'}` : Number(answer.pages) > 0 ? 'not shown: no open page has this session' : 'not shown: you have no console page open in front (a page in a background tab does not count)';
+    if (json) emit({ event: 'shown', session: id, where: opts.where, tab: opts.tab ?? null, shown, pages: Number(answer.pages) || 0 });
+    else say(text);
+    return shown > 0 ? EXIT.done : EXIT.failed;
+  }
+
   if (sub === 'rename') {
     const renamed = await ask(`/api/sessions/${id}/rename`, { method: 'POST', body: { title: opts.text } });
     const title = printable(renamed.title, 200);
@@ -1695,7 +1721,7 @@ export function parseSessionArgs(sub, words, fail) {
   const wordsOf = {
     new: 'prompt', connect: 'id', agents: 'id', agent: 'id-agent', herdr: 'id', list: null, get: 'id', app: 'id-action',
     extend: 'id', limits: 'id', stop: 'id', resume: 'id', handoff: 'id', remove: 'id', prune: null, watch: null,
-    send: 'id-text', wait: 'id', read: 'id', rename: 'id-text',
+    send: 'id-text', wait: 'id', read: 'id', rename: 'id-text', show: 'id',
   };
   const commands = Object.fromEntries(Object.entries(wordsOf).map(([name, w]) => [name, { ...sessionOptions(name), words: w }]));
   // Its own keys only: `constructor` or `toString` is no command.
@@ -1734,6 +1760,12 @@ export function parseSessionArgs(sub, words, fail) {
   }
   for (const flag of PARENT_FLAGS) if (out[flag] && !out.parent) throw fail(`--${flag} goes with --parent`);
   if (sub === 'resume' && out.herdr && out.wait === false) throw fail('--herdr waits for the session to run: leave out --no-wait');
+  if (sub === 'show') {
+    const where = ['beside', 'below', 'replace'].filter((w) => out[w]);
+    if (where.length > 1) throw fail(`session show takes one of --beside, --below and --replace, not ${where.map((w) => `--${w}`).join(' and ')}`);
+    if (out.tab !== undefined && !SHOW_TABS.includes(out.tab)) throw fail(`--tab must be one of ${SHOW_TABS.join(', ')}`);
+    out.where = where[0] ?? 'beside';
+  }
   if (sub === 'read' && out.last !== undefined && !/^(100|[1-9][0-9]?)$/.test(out.last)) throw fail('--last needs a number from 1 to 100');
   if (sub === 'limits' && out['idle-hours'] === undefined && out['lifetime-hours'] === undefined) throw fail('session limits needs --idle-hours or --lifetime-hours (a number, or default)');
   if (sub === 'connect' && out.agent !== undefined) {

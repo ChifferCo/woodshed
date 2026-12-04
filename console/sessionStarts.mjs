@@ -30,6 +30,14 @@
 //   POST /sessions/<id>/resume      Resume, with the page's checks (server.mjs's resumeMine)
 //   POST /sessions/<id>/rename      {"name"}  as the page's rename; POST /rename names the calling session itself
 //
+// And the person's open page (pageLayout.mjs), which the calling session arranges for them:
+//
+//   POST /sessions/show   {"id", "where"?: "beside"|"below"|"replace", "tab"?: "chat"|"tui"|"terminal"|"review"}
+//                         ->  {"shown": n, "pages": n}: any session the person can open (the check /s/<id> makes, not
+//                         only those reached above), opened beside, below or in place of this session's tile on each of
+//                         their pages that shows it; 409 {"off": true} when they turned Let my sessions arrange my page
+//                         off on My settings
+//
 // And the agents beside the calling session's own, in its own container (session/agents.mjs), through the page's own
 // route for + Another agent (server.mjs agentAction), with its checks: a helper on the same work, in the same checkout.
 //
@@ -62,6 +70,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 // A first prompt is the whole brief for a session that knows nothing else: room for a long one, not for a dump.
 export const MAX_PROMPT_CHARS = 20_000;
 const SESSION_PATH_RE = /^\/sessions\/([0-9a-f]{8})(?:\/(messages|wait|transcript|stop|resume|rename))?$/;
+const SHOW_PATH = '/sessions/show';
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
 // statusd types no more in one go (session/statusd.mjs, MAX_SEND_CHARS), less the line that says who sent it.
 export const MAX_MESSAGE_CHARS = 7500;
@@ -100,7 +109,7 @@ export function sessionForStartToken(given, sessions) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -149,10 +158,11 @@ async function readJson(req) {
  *   `startMine` is New session's own start, with its checks (server.mjs); `allowed` whether the person may still use
  *   the console, and `canWrite` whether GitHub still lets them write to the console's repo, as a command line token's
  *   person must (cliSignIn.mjs, createWriteAccess). New session's project check asks nothing of the default project,
- *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here.
+ *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
+ *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}
  */
 export function createSessionStarts({
-  fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, allowed = () => true, canWrite = () => true,
+  fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -188,6 +198,23 @@ export function createSessionStarts({
       const read = await readJson(req);
       if (read.tooLarge || read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
       return rename(res, session, session, read.body);
+    }
+    if (pathname === SHOW_PATH) {
+      if (req.method !== 'POST') return notFound(req, res);
+      if (!show) {
+        req.resume();
+        return reply(res, 404, { error: 'this console cannot arrange a page from a session' });
+      }
+      if (!(await allowed(session.owner)) || !(await canWrite(session.owner))) {
+        req.resume();
+        console.log('sessionStarts: refused', { from: session.id, action: 'show', why: 'no longer allowed' });
+        return reply(res, 403, { error: `@${session.owner} can no longer use this console, or no longer writes to its repo` });
+      }
+      const read = await readJson(req);
+      if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+      if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+      const answer = await show(session.owner, session, read.body);
+      return reply(res, answer.status, answer.body);
     }
     if (pathname === '/sessions') {
       if (req.method === 'GET') {

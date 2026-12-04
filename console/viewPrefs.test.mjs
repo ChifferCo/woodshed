@@ -54,3 +54,17 @@ test('the tab a session opens on is Chat until the person picks TUI, for a deskt
   assert.throws(() => prefs.setSessionView('joel', {}), /chat or tui/);
   assert.equal(store.saves, 3);
 });
+
+test('Let my sessions arrange my page is on until the person turns it off, each person\'s own', () => {
+  const store = { state: {}, saves: 0, save() { this.saves += 1; } };
+  const prefs = createViewPrefs(store);
+  assert.equal(prefs.arrangePage('joel'), true);
+  assert.equal(prefs.view('joel').arrangePage, true);
+  assert.equal(prefs.setArrangePage('joel', false), false);
+  assert.equal(prefs.view('joel').arrangePage, false);
+  assert.equal(prefs.arrangePage('mia'), true, 'nobody else\'s');
+  assert.equal(prefs.setArrangePage('joel', true), true);
+  assert.equal(store.state.viewPrefs.joel.arrangePage, undefined, 'the default is kept as nothing');
+  assert.throws(() => prefs.setArrangePage('joel', 'off'), /true or false/);
+  assert.equal(store.saves, 2);
+});

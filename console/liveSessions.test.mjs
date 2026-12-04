@@ -214,3 +214,22 @@ test('an opening still waiting on its sign-in check when the console stops is an
   assert.equal(res.events().length, 0);
   assert.deepEqual(timers.pending(), []);
 });
+
+test('an event for one person goes to their own streams alone, each signed in again first', async () => {
+  const { live, open } = setup([{ id: 'aaaa1111', state: 'done' }]);
+  let member = true;
+  const mine = await open('joel');
+  const mineElsewhere = await open('joel', { stillAllowed: async () => member });
+  const theirs = await open('mia');
+  assert.equal(await live.sendTo('joel', 'layout', { open: 'bbbb2222' }), 2);
+  assert.deepEqual(mine.events().at(-1), { event: 'layout', data: { open: 'bbbb2222' } });
+  assert.deepEqual(mineElsewhere.events().at(-1), { event: 'layout', data: { open: 'bbbb2222' } });
+  assert.ok(!theirs.events().some((e) => e.event === 'layout'), 'never another person\'s');
+
+  member = false;
+  assert.equal(await live.sendTo('joel', 'layout', { open: 'cccc3333' }), 1, 'a sign-in that no longer lets it in gets nothing');
+  assert.equal(mineElsewhere.ended, true);
+  assert.ok(!mineElsewhere.events().some((e) => e.data.open === 'cccc3333'));
+  assert.equal(await live.sendTo(null, 'layout', {}), 0, 'nobody is no one');
+  assert.equal(await live.sendTo('sam', 'layout', {}), 0, 'a person with no page open');
+});

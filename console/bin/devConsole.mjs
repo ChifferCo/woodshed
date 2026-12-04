@@ -587,6 +587,9 @@ function serveSessionApp(consolePort) {
       res.end('the dev console is not up yet\n');
     });
     req.pipe(upstream);
+    // A browser that went away ends its request to the console too: a live stream left open behind it would be counted
+    // as an open page (console/pageLayout.mjs), and held until its five minutes are up.
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
   });
   front.on('upgrade', (req, socket, head) => {
     if (!isSessionAppHost(req.headers.host)) return socket.end('HTTP/1.1 421 Misdirected Request\r\n\r\n');
