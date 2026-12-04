@@ -30,9 +30,8 @@ rules: .woodshed/rules.md
 # What a pull request a session opens must pass before the console posts it to Slack: the review session's APPROVE,
 # the Check suite's `test` job, and the review's Merge risk check, which the brief quotes.
 pullRequests:
-  # This repo is connected to Woodshed Internal and to two Woodshed Cloud orgs, which all act as one App: only the
-  # woodrow org starts sessions from a label or comment and runs review and QA, so a ticket gets one session and one set
-  # of comments. Sessions started by hand still run on any console.
+  # This repo is connected to two Woodshed Cloud orgs, which act as one App: only the woodrow org starts sessions from a
+  # label or comment and runs review and QA, so a ticket gets one session and one set of comments. Sessions started by hand still run on any console.
   runsOn: woodshed-cloud[bot]/woodrow
   review:
     # The review runs as a Woodshed session on each new commit of a ready pull request, with no tag. The verdict is the
@@ -46,6 +45,14 @@ pullRequests:
       jobs: test
   mergeRisk:
     check: Merge risk
+  # The console merges a pull request its shared sessions opened, through the merge queue, when the review approved it,
+  # every check is green, QA passed, the merge risk is Low and it changes only tests, READMEs and docs/. Not every
+  # Markdown file: CONTRIBUTING.md is the review's rules and session/*.md the sessions' prompts. A change to .github/,
+  # .woodshed/, .claude/ or agent instructions still waits for a person (console/README.md, "Auto-merge").
+  autoMerge:
+    enabled: true
+    tiers: [Low]
+    paths: ['**/*.test.mjs', '**/README.md', docs/]
   # QA in a Woodshed session: the console adds the `woodshed-qa` label to each new pull request, and once the review
   # approves, a QA session tests it against the dev console app above and reports in the console's `QA` check, quoted
   # by the decision brief. Removing the label skips QA. No `author`: the report is that check, and sessions comment as

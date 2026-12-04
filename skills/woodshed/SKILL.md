@@ -203,7 +203,7 @@ Pass `--json` when you will read the output: each command then writes one JSON o
 | `woodshed tunnel <id> -- <line>` | Runs `<line>` with `sh -c` in their running session, in its checkout | the line's code, 255 the pipe failed | main |
 | `woodshed config list` | Their choices on My settings: `terminal`, `reviews`, `codex-reviews`, `claude-token-shared`, `default-repo`, `github-name`, `github-email` | 0 | main |
 | `woodshed config get <key>` | One of them, bare (an empty line for none) | 0, 3 unknown key or a secret | main |
-| `woodshed config set <key> <value>` | Changes it through My settings' own route and checks | 0, 3 unknown key, invalid value (it lists the valid ones), a secret, or a step only My settings does | main |
+| `woodshed config set <key> <value> [--no-wait]` | Asks to change it: it changes only once the person confirms it on the console, through My settings' own route and checks | 0, 2 still waiting for their yes (with the link), 3 unknown key, invalid value (it lists the valid ones), a secret, a step only My settings does, or they denied it | main |
 
 "main" is in every copy. A pull request number means the command arrives when that pull request merges; until then,
 section 1 applies. Session ids are 8 hex characters, as `session list` prints them.
@@ -529,10 +529,23 @@ woodshed config list --json
 woodshed config set terminal herdr --json
 ```
 
+A console that runs inside another program may also offer that program's own settings under its own scope (such as
+`org`): `woodshed config list --scope org`, then `set <key> <value> --scope org`, the same yes. A scope it has not is
+refused with the ones it has.
+
+Console settings' limits and retention (an admin's, for everyone): `woodshed config list --scope console` names each
+(`max-running`, `idle-hours`, `keep-after-close-days`, …), and `woodshed config set idle-hours 4 --scope console --json`
+asks to change it, with the same yes as any set. Exit 3 with `only an admin can do this` means they are not one: say so.
+
 Keys and values: `terminal` (`tmux`, `herdr`), `reviews` (`none`, `claude`, `codex`, `both`, `default`),
 `codex-reviews` and `claude-token-shared` (`on`, `off`), `default-repo` (`owner/name`), `github-name`, `github-email`.
-Change one only when the person asks. `set` prints a `note` when the change reaches only sessions started after it
-(`terminal`: running sessions keep theirs); pass it on. Exit 3 is final: an invalid value says `Valid: …` (pick from
+Change one only when the person asks. Every `set` waits for the person's own yes on the console: a dialog opens on any
+page of it they have open, and the `pending` event's `url` opens it too. Tell them to confirm it there, with the link.
+`set` waits up to 2 minutes; exit 2 with `"status":"confirm"` means it is still waiting: give them the link and stop,
+then, once they say they confirmed it, run `woodshed config get <key>` to see what was saved (not the same `set`
+again, which for a switch or `default-repo` asks anew). Never try to confirm it
+yourself, by a browser or otherwise: the yes is theirs. `set` prints a `note` when the change reaches only sessions
+started after it (`terminal`: running sessions keep theirs); pass it on. Exit 3 is final, a change they denied too: an invalid value says `Valid: …` (pick from
 that, or ask), and `On My settings: <link>` means a step only the person does on the page first (save a Claude token or
 Codex sign-in, connect GitHub): give them the link and stop. Secrets are never set here: `config set claude-token` and
 the like refuse without sending anything. Never ask the person for a token to get past that.

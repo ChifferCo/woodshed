@@ -1,0 +1,38 @@
+<!-- @dsCard group="Dialogs" height=640 subtitle="A settings change the command line asked for: one change, and three with one unticked" -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
+<style>
+ body{margin:0;padding:20px;background:rgba(20,23,31,.5);font-family:"Red Hat Display",system-ui,sans-serif;display:grid;gap:16px;justify-items:start}
+ .confirm{width:min(500px,100%);box-sizing:border-box;padding:20px;border:1px solid var(--line);border-radius:8px;background:var(--ground);color:var(--ink)}
+ h2{margin:0 0 12px;font-size:17px}
+ .sub{margin:0 0 12px;font-size:13px;color:var(--sub);line-height:1.45}
+ table{margin:0 0 12px;border-collapse:collapse;font-size:13px}
+ th,td{text-align:left;padding:4px 12px 4px 0;vertical-align:top}
+ th{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
+ .was{color:var(--meta);text-decoration:line-through}
+ .now{font-weight:600;color:var(--amber-ink)}
+ .pick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:start;margin:0 0 8px;padding:12px;border:1px solid var(--line);border-radius:8px}
+ .pick input{accent-color:var(--slate);margin:2px 0 0}
+ .pick .label{display:block;margin-bottom:6px;font-size:14px;font-weight:600}
+ .pick table{margin:0}
+ .actions{display:flex;justify-content:flex-end;gap:6px;margin-top:14px}
+ .btn{min-height:30px;padding:0 12px;border-radius:var(--radius-sm);font:600 13px "Red Hat Display",system-ui,sans-serif;border:1px solid transparent}
+ .quiet{background:transparent;color:var(--ink);border-color:var(--line)}
+ .primary{background:var(--action);color:var(--action-ink);border-color:var(--action)}
+ .primary[disabled]{opacity:.45}
+</style>
+<div class="confirm">
+ <h2>Confirm a change to your settings</h2>
+ <p class="sub">Asked through your command line sign-in “mia-laptop”, which an agent may be using. Nothing changes unless you confirm.</p>
+ <table><thead><tr><th>Setting</th><th>Now</th><th>After</th></tr></thead><tbody><tr><td>Agent terminal for new private sessions</td><td class="was">tmux</td><td class="now">herdr</td></tr></tbody></table>
+ <p class="sub">Expires in 9 min. Confirm is held back for its first second.</p>
+ <div class="actions"><button class="btn quiet" type="button">Deny</button><button class="btn primary" type="button" disabled>Confirm</button></div>
+</div>
+<div class="confirm">
+ <h2>Confirm 3 changes to your settings</h2>
+ <p class="sub">Asked through your command line sign-in “Claude”, which an agent may be using. Nothing changes unless you confirm. Untick any you do not want.</p>
+ <label class="pick"><input type="checkbox" checked><span><span class="label">Asked 1 min ago</span><table><thead><tr><th>Setting</th><th>Now</th><th>After</th></tr></thead><tbody><tr><td>Who reviews my pull requests</td><td class="was">claude+codex</td><td class="now">claude+codex+grok</td></tr></tbody></table></span></label>
+ <label class="pick"><input type="checkbox" checked><span><span class="label">Asked 1 min ago</span><table><thead><tr><th>Setting</th><th>Now</th><th>After</th></tr></thead><tbody><tr><td>Default repo for new sessions</td><td class="was">web</td><td class="now">api</td></tr></tbody></table></span></label>
+ <label class="pick"><input type="checkbox"><span><span class="label">Asked just now</span><table><thead><tr><th>Setting</th><th>Now</th><th>After</th></tr></thead><tbody><tr><td>Name on my commits</td><td class="was">Mia Dev</td><td class="now">Mia D.</td></tr><tr><td>Email on my commits</td><td class="was">mia@example.com</td><td class="now">mia@example.com</td></tr></tbody></table></span></label>
+ <p class="sub">Expires in 9 min.</p>
+ <div class="actions"><button class="btn quiet" type="button">Deny all</button><button class="btn primary" type="button">Confirm 2</button></div>
+</div>

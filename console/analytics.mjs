@@ -47,7 +47,7 @@ function personOf(session) {
 }
 
 /**
- * A session as the page keeps it once it is off the list: no prompt, and a private one's title left out.
+ * A session as the page keeps it once it is off the list: no prompt, and a private one's or a question's title left out.
  * @param {object} session
  * @param {{name: string, repo: string}|null} project  its project (projects.mjs, projectFor): a session on the default
  *   project may name none itself
@@ -60,7 +60,9 @@ export function usageRecord(session, project = null) {
   return {
     id: session.id, project: session.project ?? project?.name ?? null, repo: session.repo ?? project?.repo ?? null, kind: sessionKind(session),
     login: personOf(session), private: Boolean(session.owner), agent: session.options?.agent ?? 'claude',
-    createdAt: session.createdAt ?? null, title: session.owner || tainted ? null : String(session.title ?? '').slice(0, 200) || null,
+    // A question from Slack is its asker's alone (sessions.mjs, canSee): its title, the question's first line, is left
+    // out as a private session's is.
+    createdAt: session.createdAt ?? null, title: session.owner || tainted || isAsk(session) ? null : String(session.title ?? '').slice(0, 200) || null,
     branch: tainted ? null : session.branch ?? null, prUrls: tainted ? [] : prUrlsOf(session), number: session.number ?? null,
     tier: session.review?.tier ?? null, status: session.status ?? null,
     // The models a review session ran (none named: the default, Claude), once it reported.

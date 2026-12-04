@@ -1,5 +1,6 @@
-// Each person's rail: the sessions they pinned, the project New session opens on, and the tab a session opens on when
-// none was picked for it (Chat or TUI, one for a desktop and one for a phone). After the shed's
+// Each person's rail: the sessions they pinned, the project New session opens on, the tab a session opens on when
+// none was picked for it (Chat or TUI, one for a desktop and one for a phone), and whether their sessions may open tiles
+// on their open page (Let my sessions arrange my page, pageLayout.mjs: on unless turned off). After the shed's
 // viewPrefs.mjs, but per person, since everyone here sees the same shared sessions. Kept in the console's state, so
 // it is the same in every browser the person signs in from.
 
@@ -50,7 +51,7 @@ export function createViewPrefs(store) {
   /**
    * @param {string|null} login
    * @param {Set<string>} [ids]  the sessions the person can see now; a pin of any other is left out
-   * @returns {{pinned: string[], sessionView: {desktop: string, phone: string}}}
+   * @returns {{pinned: string[], sessionView: {desktop: string, phone: string}, arrangePage: boolean}}
    */
   function view(login, ids = null) {
     const prefs = all()[login ?? ''] ?? emptyPrefs();
@@ -58,7 +59,24 @@ export function createViewPrefs(store) {
     return {
       pinned: prefs.pinned.filter(kept),
       sessionView: sessionView(login),
+      arrangePage: arrangePage(login),
     };
+  }
+
+  /** @returns {boolean}  whether the person's sessions and command line may open tiles on their open page: on unless turned off */
+  function arrangePage(login) {
+    return all()[login ?? '']?.arrangePage !== false;
+  }
+
+  /** @returns {boolean}  the choice now; on, the default, is kept as nothing */
+  function setArrangePage(login, on) {
+    if (typeof on !== 'boolean') throw Object.assign(new Error('on is true or false'), { shown: true });
+    const prefs = prefsOf(login);
+    if (on) delete prefs.arrangePage;
+    else prefs.arrangePage = false;
+    store.save();
+    console.log('viewPrefs: arrange my page changed', { login, on });
+    return arrangePage(login);
   }
 
   /** @returns {{desktop: string, phone: string}}  the tab a session opens on when none was picked, Chat unless changed */
@@ -108,5 +126,5 @@ export function createViewPrefs(store) {
     return view(login);
   }
 
-  return { view, setPinned, defaultProject, setDefaultProject, sessionView, setSessionView };
+  return { view, setPinned, defaultProject, setDefaultProject, sessionView, setSessionView, arrangePage, setArrangePage };
 }

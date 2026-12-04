@@ -45,3 +45,21 @@ test('each project\'s tokens reach its repo alone, from its own installation', a
   assert.deepEqual(github.asked[2], { installation: '7', repositories: ['app'], permissions: null }, 'the console\'s own token, on the default project');
   assert.equal(tokens.forSession({ project: 'tools' }).sessions, onTools.sessions, 'a project\'s sources are made once, so its token is cached');
 });
+
+test('a coding session on a project that allows workflows gets a token GitHub is asked to give workflows: write', async () => {
+  const projects = loadProjects({ WOODSHED_PROJECTS: '[{"name":"app","repo":"acme/app","default":true}]' });
+  const github = fakeGitHub();
+  const tokens = createProjectTokens({ config: { projects, githubApp: { appId: '1', installationId: '7' } }, privateKey, fetchImpl: github.fetchImpl, now });
+  const onApp = tokens.forSession({ project: 'app' });
+  assert.deepEqual(onApp.workflowPermissions, { ...onApp.permissions, workflows: 'write' });
+  assert.equal(onApp.permissions.workflows, undefined, 'the ordinary session token still leaves workflows out');
+
+  await onApp.workflowSessions.token();
+  assert.deepEqual(github.asked[0], {
+    installation: '7', repositories: ['app'],
+    permissions: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', checks: 'read', actions: 'write', statuses: 'read', workflows: 'write' },
+  });
+  await onApp.sessions.token();
+  assert.equal(github.asked[1].permissions.workflows, undefined);
+  assert.notEqual(onApp.workflowSessions, onApp.sessions, 'each is minted and cached apart');
+});

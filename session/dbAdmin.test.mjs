@@ -24,7 +24,7 @@ const database = {
 const MONGO = { ...database, engine: 'mongo', migrate: null, seed: 'npm run seed:mongo' };
 // What the task definition's entryPoint fixes; a run adds only what comes after the `--`.
 const FIXED = ['--region', 'us-east-1', '--pg-host', 'db.rds', '--pg-root-user', 'app_user', '--pg-ca', '/ca.pem',
-  '--mongo-host', '10.0.0.10:27017', '--secret-prefix', 'woodshed-cloud/', '--repo', '/work/app', '--'];
+  '--mongo-host', '10.0.0.10:27017', '--secret-prefix', 'woodshed/', '--repo', '/work/app', '--'];
 // The same for an installation with Postgres alone: no Mongo host; and with Mongo alone.
 const without = (flags) => FIXED.filter((a, i) => !flags.includes(a) && !flags.includes(FIXED[i - 1]));
 const PG_ONLY = without(['--mongo-host']);
@@ -80,7 +80,7 @@ test('parseArgs takes the secrets from Secrets Manager or from a folder of files
   assert.throws(() => parseArgs(['--region', 'us-east-1', ...local, 'template']), /give one of --region or --secrets-dir/);
   const noSource = local.slice(2);
   assert.throws(() => parseArgs([...noSource, 'template']), /give one of/);
-  const emptyPrefixOnAws = FIXED.map((a) => (a === 'woodshed-cloud/' ? '' : a));
+  const emptyPrefixOnAws = FIXED.map((a) => (a === 'woodshed/' ? '' : a));
   assert.throws(() => parseArgs([...emptyPrefixOnAws, 'template']), /missing flags: secret-prefix/);
 });
 
@@ -95,8 +95,8 @@ test('ownerName gives each GitHub login a name no other login, session or the te
 });
 
 test('a person\'s password is among their own secrets, and a session\'s among the sessions\'', () => {
-  assert.equal(secretName('woodshed-cloud/', 'Mia-Dev'), 'woodshed-cloud/users/mia-dev/database');
-  assert.equal(sessionSecretName('woodshed-cloud/', '0a1b2c3d'), 'woodshed-cloud/sessions/0a1b2c3d/database');
+  assert.equal(secretName('woodshed/', 'Mia-Dev'), 'woodshed/users/mia-dev/database');
+  assert.equal(sessionSecretName('woodshed/', '0a1b2c3d'), 'woodshed/sessions/0a1b2c3d/database');
 });
 
 // db-admin runs the session image, so a variable the image's Dockerfile sets reaches it on every run. #26867 added
@@ -533,7 +533,7 @@ test('a migrate runs the project\'s migrate commands on the owner\'s own databas
     { user: 'woodshed__0a1b2c3d', name: 'woodshed__0a1b2c3d', password: PASSWORD, migrateOnly: true, own: true },
     { user: 'woodshed_mia_dev', name: 'woodshed_mia_dev', password: PASSWORD, migrateOnly: true, own: true },
   ], 'migrate only, never the seed, with the password the console saved for the owner');
-  assert.deepEqual(read, ['woodshed-cloud/sessions/0a1b2c3d/database', 'woodshed-cloud/users/mia-dev/database']);
+  assert.deepEqual(read, ['woodshed/sessions/0a1b2c3d/database', 'woodshed/users/mia-dev/database']);
   assert.deepEqual(queries, [], 'no root connection: nothing copied, dropped or swapped, and the template\'s marker is as it was');
 });
 
@@ -541,7 +541,7 @@ test('a migrate with no saved password is refused, one that fails says which dat
   const { driver } = fakeTemplatePg();
   const flags = { ...parseArgs([...FIXED, 'migrate-session', '0a1b2c3d']).flags, 'pg-ca': 'none' };
   const make = (over) => createDbAdmin({ flags, env: { PG_ROOT_PASSWORD: 'x' }, databases: [database], drivers: driver, secrets: { get: async () => PASSWORD }, seed: async () => {}, ...over });
-  await assert.rejects(make({ secrets: { get: async () => null } }).migrateSession('0a1b2c3d'), { refused: true, message: /no password in woodshed-cloud\/sessions\/0a1b2c3d\/database/ });
+  await assert.rejects(make({ secrets: { get: async () => null } }).migrateSession('0a1b2c3d'), { refused: true, message: /no password in woodshed\/sessions\/0a1b2c3d\/database/ });
   await assert.rejects(make({ secrets: { get: async () => 'not hex' } }).migrateSession('0a1b2c3d'), /is not one Woodshed made/);
   const failing = make({ seed: async ({ name }) => { throw new Error(`migrating ${name} failed (exit 1)`); } });
   await assert.rejects(failing.migrateSession('0a1b2c3d'), /^Error: migrating woodshed__0a1b2c3d failed \(exit 1\)$/);

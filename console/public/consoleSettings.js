@@ -33,14 +33,32 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   const saving = new Set();
   // What the last Remove on a repo's row said, by project name, until the page is drawn again.
   const rowNotes = new Map();
+  // What each repo still needs on the console's side (the readiness check `woodshed review status` reads), by project
+  // name: an array of steps once read, absent while unknown or when the console cannot say.
+  const repoSetup = new Map();
 
   // These saves have no typed confirm: each is undone by changing it back, and is logged with who made it. The typed
   // confirm (W.confirmChange) is kept for what cannot be undone: a held session's data, secrets, a restore.
 
+  // What a setting with no limit is saved as (consoleSettings.mjs, NO_LIMIT): how many sessions run at once may have none.
+  const NO_LIMIT = 0;
+  const unlimited = (s, value) => Boolean(s.noLimit) && Number(value) === NO_LIMIT;
+  // What the Unlimited box puts in place of a typed number: a symbol, which nothing typed or pasted in the field can be,
+  // so the field's text always goes through the number's checks (a 0 there is refused, not taken as no limit).
+  const NONE_TYPED = Symbol('unlimited');
+  // The number typed in a field when its Unlimited box was ticked, given back if it is unticked before a save.
+  const drafts = new Map();
+  const rawOf = (s) => (typed.has(s.key) ? typed.get(s.key) : unlimited(s, s.value) ? NONE_TYPED : String(s.value));
+  const numberOf = (raw) => (raw === NONE_TYPED ? NO_LIMIT : Number(raw));
+  // A value as a change or a closed row says it.
+  const valueText = (s, value) => (unlimited(s, value) ? 'unlimited' : `${value} ${s.unit}`);
+
   function problem(s, raw) {
+    if (s.noLimit && raw === NONE_TYPED) return null;
     const value = Number(String(raw).trim());
     if (String(raw).trim() === '' || !Number.isFinite(value)) return 'Give a number.';
-    if (value < s.min || value > s.max) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
+    if (s.max == null && value < s.min) return `Must be ${s.min} ${s.unit} or more.`;
+    if (s.max != null && (value < s.min || value > s.max)) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
     if (Math.abs(Math.round(value / s.step) * s.step - value) > 1e-9) return `Goes in steps of ${s.step} ${s.unit}.`;
     return null;
   }
@@ -62,27 +80,43 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       if (!typed.has(s.key)) continue;
       const raw = typed.get(s.key);
       if (problem(s, raw)) bad = true;
-      else if (Number(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: `${s.value} ${s.unit}`, to: `${Number(raw)} ${s.unit}`, value: Number(raw) });
+      else if (numberOf(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: valueText(s, s.value), to: valueText(s, numberOf(raw)), value: numberOf(raw) });
     }
     return { changes, bad };
   }
 
   function settingRow(s) {
-    const raw = typed.has(s.key) ? typed.get(s.key) : String(s.value);
+    const raw = rawOf(s);
     const bad = typed.has(s.key) ? problem(s, raw) : null;
-    const changed = !bad && Number(raw) !== s.value;
+    const changed = !bad && numberOf(raw) !== s.value;
+    const none = Boolean(s.noLimit) && raw === NONE_TYPED;
+    const bounds = s.max == null ? `${s.min} or more ${s.unit}` : `${s.min} to ${s.max} ${s.unit}`;
     return h('div', { class: `set-row${changed ? ' is-changed' : ''}${bad ? ' is-bad' : ''}` },
       h('div', null,
         h('label', { class: 'set-name', for: `set-${s.key}` }, s.label),
         h('div', { class: 'set-help' }, s.help),
-        h('div', { class: 'set-bounds' }, `${s.min} to ${s.max} ${s.unit} · default ${s.defaultValue}`)),
+        h('div', { class: 'set-bounds' }, `${bounds}${s.noLimit ? ', or unlimited' : ''} · default ${unlimited(s, s.defaultValue) ? 'unlimited' : s.defaultValue}`)),
       h('div', { class: 'set-value' },
         h('input', {
-          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: raw,
-          'aria-invalid': bad ? 'true' : null,
+          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: none ? '' : raw,
+          disabled: none, placeholder: none ? 'none' : null, 'aria-invalid': bad ? 'true' : null,
           oninput: (e) => { typed.set(s.key, e.target.value); render(); },
         }),
-        h('span', { class: 'unit' }, s.unit)),
+        h('span', { class: 'unit' }, s.unit),
+        // Unticked, the field takes back what was typed in it, else the number saved, else the default (or the least
+        // there can be, when both are no limit).
+        s.noLimit && h('label', { class: 'check-line', for: `set-${s.key}-unlimited` },
+          h('input', {
+            id: `set-${s.key}-unlimited`, type: 'checkbox', checked: none,
+            onchange: (e) => {
+              if (e.target.checked && typeof raw === 'string') drafts.set(s.key, raw);
+              const back = drafts.get(s.key) ?? String(!unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min);
+              if (!e.target.checked) drafts.delete(s.key);
+              typed.set(s.key, e.target.checked ? NONE_TYPED : back);
+              render();
+            },
+          }),
+          'Unlimited')),
       bad && h('p', { class: 'form-error', role: 'alert' }, bad));
   }
 
@@ -95,7 +129,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     try {
       const values = Object.fromEntries(changes.map((c) => [c.key, c.value]));
       data = { ...data, ...(await W.postJson('/api/console-settings', { values })) };
-      for (const c of changes) typed.delete(c.key);
+      for (const c of changes) { typed.delete(c.key); drafts.delete(c.key); }
       notices.set(block, { text: `Saved. ${changes.map((c) => `${c.label}: ${c.from} → ${c.to}`).join('; ')}. Applies on the next check, with no restart.` });
     } catch (err) {
       notices.set(block, { text: err.message, bad: true });
@@ -139,7 +173,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   }
 
   function sessionRows() {
-    const n = (key, words) => { const s = settingOf(key); return s && `${s.value} ${words(s.value === 1)}`; };
+    const n = (key, words) => { const s = settingOf(key); return s && `${unlimited(s, s.value) ? 'Unlimited' : s.value} ${words(s.value === 1)}`; };
     return [
       numbersRow({
         id: 'sessions-running', title: 'Running at once', block: 'running',
@@ -165,7 +199,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // The repos sessions can start on: the installation's own (read-only here), and the ones added on this page.
   // `error` is {message, link?}: the server's refusal, shown under the field with the page that fixes it. `typing` is
   // true once Another repo is picked from the list: the field then takes owner/name typed in.
-  const repoForm = { repo: '', name: '', error: null, notice: null, busy: false, typing: false };
+  const repoForm = { repo: '', name: '', error: null, notice: null, busy: false, typing: false, steps: [] };
   // The list's last option, which swaps it for the field: a value no repo can have.
   const TYPE_ONE = ':type';
   // What Add a repo offers (GET /api/console-settings/projects/repos): `repos` the App may reach and that are not
@@ -217,14 +251,17 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     const href = `/console-settings/repos/${encodeURIComponent(p.name)}`;
     const id = `repo-${p.name}`;
     const note = rowNotes.get(p.name);
+    const todo = repoSetup.get(p.name) ?? [];
     return row({
       id,
       title: [data.palette && p.color && h('span', { class: `proj-dot proj-${p.color}`, 'aria-hidden': 'true' }), p.repo, ' ', h('span', { class: 'rref' }, p.name)],
       value: [how, live, prs].filter(Boolean).join(' · '),
       // Whether sessions can start on it (databaseGate.mjs): a word, never a colour alone.
-      pill: p.blocker ? h('span', { class: 'pill is-warn' }, 'Needs setup') : p.blocker === null ? h('span', { class: 'pill is-ok' }, 'Ready') : null,
+      pill: p.blocker ? h('span', { class: 'pill is-warn' }, 'Needs setup')
+        : todo.length ? h('span', { class: 'pill is-warn' }, `${todo.length} to do`) : p.blocker === null ? h('span', { class: 'pill is-ok' }, 'Ready') : null,
     },
       p.blocker && W.blockerCard(p.blocker, { head: false, admin: true }),
+      todo.length > 0 && stepsList(todo, 'Still to do for this repo'),
       h('div', { class: 'set-rows' },
         p.default && h('div', { class: 'set-row' }, h('div', null,
           h('div', { class: 'set-name' }, 'Default project'),
@@ -280,6 +317,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // No typed confirm: an added repo is taken off again with Remove, and the console checks it with GitHub first.
   async function addRepo() {
     if (repoForm.busy) return;
+    // The last add's notice and steps go as soon as another is tried, even one the browser refuses itself.
+    repoForm.notice = null;
+    repoForm.steps = [];
     // A pasted link is read the way the server reads it (addedProjects.mjs).
     const repo = repoForm.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '').replace(/\.git$/, '');
     const name = repoForm.name.trim();
@@ -291,10 +331,14 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     if (name && !NAME_RE.test(name)) { repoForm.error = { message: 'The name is lowercase letters and digits, in words joined by single dashes.' }; render(); return; }
     repoForm.error = null;
     repoForm.notice = null;
+    repoForm.steps = [];
     repoForm.busy = true;
     render();
     try {
-      data = { ...data, ...(await W.postJson('/api/console-settings/projects', { repo, name })) };
+      const out = await W.postJson('/api/console-settings/projects', { repo, name });
+      data = { ...data, ...out };
+      repoForm.steps = Array.isArray(out.nextSteps) ? out.nextSteps : [];
+      loadRepoSetup();
       repoForm.repo = '';
       repoForm.name = '';
       repoForm.typing = false;
@@ -360,6 +404,34 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // Where the App is given more repos: each account's installation settings, or the App's install page for another
   // account. A repo granted there shows here once the list is read again, on List again or when the tab comes back.
   // Shown with the typed field too: a repo typed in that the App cannot reach is given to it there.
+  // The readiness check's missing steps: each says what to do, where and who. A link in a step opens on GitHub or this
+  // console only (https).
+  function stepsList(steps, heading) {
+    const linked = (text) => String(text).split(/(https:\/\/[^\s)]*[^\s).,;:])/).map((part, i) => (i % 2
+      ? h('a', { href: part, target: '_blank', rel: 'noopener' }, `${part.replace(/^https:\/\//, '')} ↗`) : part));
+    return h('div', { class: 'todo-card', role: 'status' },
+      h('strong', null, heading),
+      h('ol', null, steps.map((m) => h('li', null, linked(m.step)))));
+  }
+
+  function repoNextSteps() {
+    return repoForm.steps?.length ? stepsList(repoForm.steps, 'Still to do for this repo') : null;
+  }
+
+  // Each repo's steps, read one by one so a slow GitHub answer for one holds back no other; a repo the console cannot
+  // say anything of keeps none.
+  async function loadRepoSetup() {
+    await Promise.all((data?.projects ?? []).map(async (p) => {
+      try {
+        const got = await W.getJson(`/api/review-readiness?repo=${encodeURIComponent(p.repo)}`);
+        repoSetup.set(p.name, (Array.isArray(got?.missing) ? got.missing : []).filter((m) => m.key !== 'repo' && typeof m.step === 'string'));
+      } catch {
+        repoSetup.delete(p.name);
+      }
+    }));
+    if (data && !typing()) render();
+  }
+
   function repoAccessNote() {
     const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, `${text} ↗`);
     const again = h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => loadRepoChoices() }, 'List again');
@@ -411,6 +483,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
             onkeydown: (e) => { if (e.key === 'Enter') addRepo(); },
           })),
         repoAccessNote(),
+        repoNextSteps(),
         repoForm.error && h('p', { class: 'form-error', role: 'alert' }, W.errorParts(repoForm.error))),
       h('div', { class: 'card-foot' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: repoForm.busy, onclick: addRepo }, repoForm.busy ? 'Checking with GitHub…' : 'Add repo'),
@@ -993,7 +1066,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   function stalledRow(r) {
     return h('div', { class: 'data-row is-stalled' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('b', null, r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, h('b', null, r.question ? 'A question from Slack' : r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-why' }, r.why),
         r.meta.length > 0 && h('div', { class: 'data-meta' }, r.meta.map((m) => h('span', null, m)))),
       h('div', { class: 'data-actions' }, stalledAction(r)));
@@ -1001,17 +1074,19 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
 
   function heldRow(r) {
     const conversation = r.home === null ? 'conversation not listed' : r.home ? 'conversation saved' : 'no conversation';
+    // A question is its asker's alone to open, resume or delete: here it is named, not linked, and it is deleted on its own.
     return h('div', { class: 'data-row' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('a', { href: `/s/${r.id}` }, h('b', null, r.title)), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, r.question ? h('b', null, 'A question from Slack') : h('a', { href: `/s/${r.id}` }, h('b', null, r.title)),
+          refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-meta' },
           h('span', null, `stopped: ${r.stopReason || 'no reason recorded'}`),
           h('span', null, r.database || 'no databases'),
           h('span', null, conversation),
           h('span', null, deletesText(r)))),
       h('div', { class: 'data-actions' },
-        W.resumeSharedButton(r, { small: true, onDone: refreshData }),
-        W.deleteSharedButton(r, refreshData)));
+        !r.question && W.resumeSharedButton(r, { small: true, onDone: refreshData }),
+        !r.question && W.deleteSharedButton(r, refreshData)));
   }
 
   function homesPlace() {
@@ -1387,7 +1462,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     await loadMcp();
     render();
     showAsked();
-    if (data?.projects) await loadRepoChoices();
+    if (data?.projects) { await loadRepoChoices(); loadRepoSetup(); }
     await loadSlack();
     render();
     showAsked();

@@ -19,7 +19,7 @@ function setup({ secret = 'cs', removeMs = 0 } = {}) {
   };
   const store = { state: {}, save() {} };
   const userSettings = createUserSettings({ store, secrets, now: () => clock });
-  const github = { refreshes: [], refuse: false, issued: 0, revoked: [], revokeStatus: 204, onRefresh: null, scoped: [], scopeStatus: 200, scopeDown: false };
+  const github = { refreshes: [], refuse: false, issued: 0, revoked: [], revokeStatus: 204, onRefresh: null, scoped: [], scopeStatus: 200, scopeDown: false, scopeMessage: 'Validation Failed' };
   async function fetchImpl(url, init) {
     if (url.endsWith('/applications/Iv1.app/token/scoped')) {
       assert.equal(init.method, 'POST');
@@ -29,7 +29,7 @@ function setup({ secret = 'cs', removeMs = 0 } = {}) {
       github.scoped.push(body);
       await new Promise((resolve) => setTimeout(resolve, 5));
       const ok = github.scopeStatus < 300;
-      return { ok, status: github.scopeStatus, json: async () => (ok ? { token: `ghu_scoped_${github.scoped.length}`, expires_at: '2026-10-23T18:00:00Z' } : { message: 'Validation Failed' }) };
+      return { ok, status: github.scopeStatus, json: async () => (ok ? { token: `ghu_scoped_${github.scoped.length}`, expires_at: '2026-10-23T18:00:00Z' } : { message: github.scopeMessage }) };
     }
     if (url.endsWith('/applications/Iv1.app/token')) {
       assert.equal(init.method, 'DELETE');
@@ -194,6 +194,17 @@ test('a scoped token reaches one repo with the given permissions, is made once a
   assert.equal(github.scoped.at(-1).access_token, 'ghu_1');
 });
 
+test('a scoped token asked for with workflows is GitHub\'s to scope so, and kept apart from the one without', async () => {
+  const { user, github } = setup();
+  await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
+  const withWorkflows = { ...TOOLS, permissions: { ...TOOLS.permissions, workflows: 'write' } };
+  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_1');
+  assert.equal((await user.scopedTokenFor('octocat', withWorkflows)).token, 'ghu_scoped_2', 'not the token made without workflows');
+  assert.deepEqual(github.scoped.at(-1), { access_token: 'ghu_first', target: 'acme', repositories: ['tools'], permissions: withWorkflows.permissions });
+  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_1', 'each is kept');
+  assert.equal(github.scoped.length, 2);
+});
+
 test('a scoped token can reach several of one owner\'s repos, and never another owner\'s', async () => {
   const { user, github } = setup();
   await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
@@ -210,16 +221,27 @@ test('a scoped token GitHub refuses, cannot be reached for, or a console with no
   const { user, github } = setup();
   await user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
   github.scopeStatus = 422;
-  assert.equal(await user.scopedTokenFor('octocat', TOOLS), null);
+  const refused = {};
+  assert.equal(await user.scopedTokenFor('octocat', TOOLS, refused), null);
+  assert.deepEqual(refused, { why: 'refused', status: 422 }, 'the caller is told why');
+  github.scopeStatus = 403;
+  github.scopeMessage = 'API rate limit exceeded for user ID 42.';
+  const limited = {};
+  assert.equal(await user.scopedTokenFor('octocat', TOOLS, limited), null);
+  assert.deepEqual(limited, { why: 'refused', status: 403, rateLimited: true }, 'a rate limit is told apart from a refusal');
   github.scopeStatus = 200;
   github.scopeDown = true;
-  assert.equal(await user.scopedTokenFor('octocat', TOOLS), null);
+  const unreachable = {};
+  assert.equal(await user.scopedTokenFor('octocat', TOOLS, unreachable), null);
+  assert.deepEqual(unreachable, { why: 'unreachable' });
   github.scopeDown = false;
-  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_2', 'a refusal is not kept: the next ask tries again');
+  assert.equal((await user.scopedTokenFor('octocat', TOOLS)).token, 'ghu_scoped_3', 'a refusal is not kept: the next ask tries again');
 
   const noSecret = setup({ secret: null });
   await noSecret.user.connect({ login: 'octocat', answer: { access_token: 'ghu_first', expires_in: 28800, refresh_token: 'ghr_first' } });
-  assert.equal(await noSecret.user.scopedTokenFor('octocat', TOOLS), null);
+  const noSecretWhy = {};
+  assert.equal(await noSecret.user.scopedTokenFor('octocat', TOOLS, noSecretWhy), null);
+  assert.deepEqual(noSecretWhy, { why: 'no client secret' });
   assert.deepEqual(noSecret.github.scoped, [], 'GitHub is not asked without the secret');
 });
 

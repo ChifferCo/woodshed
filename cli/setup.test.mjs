@@ -207,7 +207,7 @@ test('setup skips already enabled reviews, applies a changed personal choice and
   assert.equal(after.code, 0);
   assert.deepEqual(after.calls.slice(3), [
     ['review', 'status', '--repo', repo], ['review', 'status', '--repo', 'acme/lib'],
-    ['config', 'list'], ['config', 'set', 'reviews', 'both'], ['config', 'get', 'terminal'], ['session', 'watch', '--herdr', '--add'], ['session', 'list'],
+    ['config', 'list'], ['config', 'set', 'reviews', '--no-wait', 'both'], ['config', 'get', 'terminal'], ['session', 'watch', '--herdr', '--add'], ['session', 'list'],
     ['session', 'new', '--herdr', '--repo', repo, '--agent', 'claude', '--', '-v is broken'],
   ]);
   assert.equal(lastEntry(after.events).url, url);
@@ -220,7 +220,7 @@ test('setup writes an explicit --reviews default even when the choice already re
   } });
   const after = await invoke('--yes', '--reviews', 'default', '--no-session');
   assert.equal(after.code, 0);
-  assert.deepEqual(after.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', 'default']]);
+  assert.deepEqual(after.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', '--no-wait', 'default']]);
 
   // Enter keeps a choice that already reads as default, and does not accept a wider one by writing it again.
   const kept = await fake({ commands: ['config'], tty: true, input: [''], answers: { 'config list': result(0, { config: { reviews: 'default' } }) } })
@@ -235,7 +235,7 @@ test('setup writes an explicit --reviews default even when the choice already re
     'config set': result(0, { event: 'set', key: 'reviews', value: 'default' }),
   } }).invoke('--no-session');
   assert.equal(typed.code, 0);
-  assert.deepEqual(typed.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', 'default']]);
+  assert.deepEqual(typed.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', '--no-wait', 'default']]);
 });
 
 test('setup takes a combined reviewer choice from --reviews, and reads a saved one back without refusing it', async () => {
@@ -246,7 +246,7 @@ test('setup takes a combined reviewer choice from --reviews, and reads a saved o
   } });
   const changed = await invoke('--yes', '--reviews', 'claude+grok', '--no-session');
   assert.equal(changed.code, 0);
-  assert.deepEqual(changed.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', 'claude+grok']]);
+  assert.deepEqual(changed.calls.filter((call) => call[0] === 'config' && call[1] !== 'get'), [['config', 'list'], ['config', 'set', 'reviews', '--no-wait', 'claude+grok']]);
   const saved = changed.events.find((event) => event.step === 'review-choice');
   assert.deepEqual([saved.status, saved.choice], ['done', 'claude+grok']);
 
@@ -376,7 +376,7 @@ test('setup saves the interactive Herdr choice before starting and attaching the
   const after = await invoke('--skip-reviews', '--repo', repo, '--prompt', 'Fix the redirect.');
   assert.equal(after.code, EXIT.done);
   assert.deepEqual(after.calls.slice(-5), [
-    ['config', 'get', 'terminal'], ['config', 'set', 'terminal', 'herdr'], ['session', 'watch', '--herdr', '--add'], ['session', 'list'],
+    ['config', 'get', 'terminal'], ['config', 'set', 'terminal', '--no-wait', 'herdr'], ['session', 'watch', '--herdr', '--add'], ['session', 'list'],
     ['session', 'new', '--herdr', '--repo', repo, '--agent', 'claude', '--', 'Fix the redirect.'],
   ]);
 });
@@ -439,7 +439,7 @@ test('setup accepts a terminal choice in agent mode even without a first session
   } });
   const after = await invoke('--yes', '--terminal', 'tmux', '--skip-reviews', '--no-session');
   assert.equal(after.code, EXIT.done);
-  assert.deepEqual(after.calls.slice(-2), [['config', 'get', 'terminal'], ['config', 'set', 'terminal', 'tmux']]);
+  assert.deepEqual(after.calls.slice(-2), [['config', 'get', 'terminal'], ['config', 'set', 'terminal', '--no-wait', 'tmux']]);
   assert.deepEqual(after.questions, []);
 });
 
@@ -1093,4 +1093,45 @@ test('a failed push stops setup with the console\'s reason, never the file', asy
   assert.equal(lastEntry(after.events).step, 'own-agents');
   assert.match(lastEntry(after.events).message, /refused it/);
   assertNoContent(after);
+});
+
+test('a choice setup saves waits for the person\'s yes on the console: on a terminal setup waits on it, else it stops there with the link', async () => {
+  const url = `${origin}/settings?confirm=${'a'.repeat(32)}`;
+  const pending = { event: 'pending', key: 'terminal', url, expiresAt: '2026-12-03T12:10:00.000Z', settings: ['Agent terminal for new private sessions'] };
+  const waiting = { event: 'waiting', status: 'confirm', key: 'terminal', url, error: 'Not changed yet' };
+  // An agent's run: no terminal, so setup hands the yes to the person and stops at the step.
+  const agent = fake({ commands: ['config'], answers: { 'config set': result(EXIT.waiting, pending, waiting) } });
+  const handed = await agent.invoke('--yes', '--skip-reviews', '--repo', repo, '--terminal', 'herdr');
+  assert.equal(handed.code, EXIT.waiting);
+  const stopped = lastEntry(handed.events);
+  assert.deepEqual([stopped.step, stopped.status, stopped.url, stopped.finished], ['terminal', 'needs-you', url, false]);
+  assert.match(stopped.message, /Confirm the change to terminal on the console .* then run setup again/);
+  assert.deepEqual(handed.calls.filter(([group, sub]) => group === 'config' && sub === 'set'), [['config', 'set', 'terminal', '--no-wait', 'herdr']], 'asked once, and not waited on');
+
+  // A person at a terminal: setup shows the link, then waits on the same change with a second set.
+  let sets = 0;
+  const person = fake({ tty: true, input: ['Herdr'], commands: ['config'], answers: {
+    'config set': () => (sets++ === 0 ? result(EXIT.waiting, pending, waiting) : result(0, { event: 'set', key: 'terminal', value: 'herdr' })),
+    'session list': result(0, { sessions: [] }),
+    'session watch': result(0, { event: 'herdr', action: 'started', terminal: 'woodshed-watch', add: true }),
+  } });
+  const waited = await person.invoke('--skip-reviews', '--repo', repo, '--no-session');
+  assert.equal(waited.code, EXIT.done, JSON.stringify(waited.events.at(-1)));
+  assert.deepEqual(waited.calls.filter(([group, sub]) => group === 'config' && sub === 'set'), [['config', 'set', 'terminal', '--no-wait', 'herdr'], ['config', 'set', 'terminal', 'herdr']]);
+  const told = waited.events.find((e) => e.step === 'terminal' && e.status === 'waiting');
+  assert.equal(told.url, url);
+});
+
+test('setup stops with the link of what waits now: a change asked anew between its two calls gives its own', async () => {
+  const first = `${origin}/settings?confirm=${'a'.repeat(32)}`;
+  const second = `${origin}/settings?confirm=${'b'.repeat(32)}`;
+  const pending = (url) => ({ event: 'pending', key: 'terminal', url, expiresAt: '2026-12-03T12:10:00.000Z', settings: ['Agent terminal for new private sessions'] });
+  const waiting = (url) => ({ event: 'waiting', status: 'confirm', key: 'terminal', url, error: 'Not changed yet' });
+  let sets = 0;
+  const person = fake({ tty: true, input: ['Herdr'], commands: ['config'], answers: {
+    'config set': () => (sets++ === 0 ? result(EXIT.waiting, pending(first), waiting(first)) : result(EXIT.waiting, pending(second), waiting(second))),
+  } });
+  const out = await person.invoke('--skip-reviews', '--repo', repo, '--no-session');
+  assert.equal(out.code, EXIT.waiting);
+  assert.equal(lastEntry(out.events).url, second);
 });

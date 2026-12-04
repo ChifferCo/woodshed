@@ -6,6 +6,10 @@
 //   Codex         the team's openai-api-key, or the author's own Codex sign-in while they use it for reviews
 //   Grok Build    the author's own Grok sign-in (an xAI key, or a login that has not expired) while they use it for
 //                 reviews. There is no team key for it
+//   Antigravity   the team's gemini-api-key, through the console's /gemini, or the author's own Google login (their
+//                 Antigravity plan: its daily, weekly and monthly limits, no API meter) when they turned it on for
+//                 reviews. The console adds the login to agy's calls (antigravityLoginProxy.mjs) through a relay in the
+//                 review session, which holds a stand-in, so no sign-in enters the review session. Off until the author says so
 //   OpenCode      the author's own OpenCode sign-ins while they use them for reviews, and only an API key of a provider
 //                 the proxy forwards (shared/agents.cjs, OPENCODE_REVIEW_PROVIDERS). There is no team key for it either
 //
@@ -27,7 +31,7 @@ import agentsRegistry from '../shared/agents.cjs';
 
 export const CHOICES = Object.keys(agentsRegistry.REVIEW_PRESETS);
 /** The agents a review may run on its author's own sign-in alone: no team key runs them. */
-export const OWN_ONLY_REVIEWERS = Object.freeze(agentsRegistry.REVIEW_AGENT_IDS.filter((id) => agentsRegistry.OWN_SIGN_IN_AGENTS.includes(id)));
+export const OWN_ONLY_REVIEWERS = agentsRegistry.OWN_SIGN_IN_REVIEWERS;
 
 /**
  * The OpenCode provider a review runs on, from the author's auth.json: the first of OPENCODE_REVIEW_PROVIDERS saved
@@ -90,7 +94,7 @@ export function bestChoice(available, { expanded = true } = {}) {
 }
 
 /**
- * @param {{connected: () => Promise<{claude: boolean, codex: boolean}>,
+ * @param {{connected: () => Promise<{claude: boolean, codex: boolean, antigravity?: boolean}>,
  *          userSettings?: {reviewAgents: (login: string) => string|null, usesOwnTokenForShared: (login: string) => boolean,
  *            usesOwnCodexForReviews: (login: string) => boolean, codexAuth: (login: string) => Promise<string|null>,
  *            usesOwnAgentForReviews?: (login: string, id: string) => boolean,
@@ -105,7 +109,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     try {
       return { ...(await connected()), why: null };
     } catch (err) {
-      return { claude: false, codex: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
+      return { claude: false, codex: false, antigravity: false, why: `the team keys could not be read: ${String(err?.message ?? err).split('\n')[0]}` };
     }
   }
 
@@ -146,6 +150,14 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     }
   }
 
+  // The author's own Google login for Antigravity CLI, when they turned it on for reviews. The console's proxy adds it to agy's
+  // calls (antigravityLoginProxy.mjs), so only the login's name is recorded here.
+  function ownLogin(login) {
+    const id = 'antigravity';
+    if (!login || !agentsRegistry.OWN_LOGIN_REVIEWERS.includes(id) || !userSettings?.usesOwnAgentForReviews?.(login, id)) return null;
+    return { login };
+  }
+
   async function ownAgents(login) {
     return Object.fromEntries(await Promise.all(OWN_ONLY_REVIEWERS.map(async (id) => [id, await ownAgent(login, id)])));
   }
@@ -159,9 +171,9 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
   async function options(login) {
     const team = await teamKeys();
     const others = await ownAgents(login);
-    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred) };
+    const own = { claude: Boolean(login && userSettings?.usesOwnTokenForShared(login)), codex: Boolean((await ownCodex(login)).cred), antigravity: Boolean(ownLogin(login)) };
     for (const id of OWN_ONLY_REVIEWERS) own[id] = Boolean(others[id].use);
-    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex };
+    const available = { claude: team.claude || own.claude, codex: team.codex || own.codex, antigravity: Boolean(team.antigravity) || own.antigravity };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = own[id];
     const ownWhy = Object.fromEntries(OWN_ONLY_REVIEWERS.map((id) => [id, others[id].use || others[id].off ? null : others[id].why]));
     const expanded = expandedDefault(login);
@@ -186,7 +198,8 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     const codexOwn = await ownCodex(login);
     const others = await ownAgents(login);
     const claudeOwn = Boolean(login && userSettings?.usesOwnTokenForShared(login));
-    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred) };
+    const antigravityOwn = ownLogin(login);
+    const available = { claude: team.claude || claudeOwn, codex: team.codex || Boolean(codexOwn.cred), antigravity: Boolean(team.antigravity) || Boolean(antigravityOwn) };
     for (const id of OWN_ONLY_REVIEWERS) available[id] = Boolean(others[id].use);
     const saved = login ? userSettings?.reviewAgents?.(login) ?? null : null;
     const chosen = agentsRegistry.reviewersOf(saved);
@@ -221,6 +234,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
       }
     }
     const ownSignIns = Object.fromEntries(OWN_ONLY_REVIEWERS.filter((id) => agents.includes(id)).map((id) => [id, others[id].use]));
+    if (agents.includes('antigravity') && antigravityOwn) ownSignIns.antigravity = antigravityOwn;
     // An own sign-in that could not be read counts as unread too, whether or not its agent was left out for it.
     const unread = [codexOwn, ...Object.values(others)].filter((o) => o.unread);
     for (const o of unread) if (!why.some((w) => w.endsWith(o.why))) why.push(o.why);

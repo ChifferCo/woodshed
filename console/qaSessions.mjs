@@ -31,6 +31,16 @@ export function runningComment({ heading, sessionUrl }) {
   return `${heading}\n\n**Running** in ${where}: planning the tests, then running them in a browser, which it records. ${SPINNER_HTML}\n`;
 }
 
+/**
+ * The QA comment for a run that did not start because it had no Claude to run on: the reason, which names the
+ * starter's own settings, stays on the console, where `hint` points.
+ * @param {{heading: string, hint: string}} args
+ * @returns {string}
+ */
+export function qaNotStartedComment({ heading, hint }) {
+  return `${heading}\n\n**Did not start**: it has no Claude to run on. ${hint}\n`;
+}
+
 /** @returns {boolean}  whether the bytes are a WebM file, the only kind of video the session sends */
 export function isWebm(buffer) {
   return buffer.length > WEBM_MAGIC.length && buffer.subarray(0, WEBM_MAGIC.length).equals(WEBM_MAGIC);

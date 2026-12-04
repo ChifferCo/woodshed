@@ -289,39 +289,45 @@ test('WOODSHED_IMAGE tags the session image as the console runs it, for the cons
   assert.match(out, /build woodshed-session\n/);
 });
 
-// A stack.env written before the rename keeps working: install.sh reads its old names, says each once, and moves only
-// the line it rewrites.
-test('a stack.env with the old WOODSHED_CLOUD_ names is read, named as deprecated and still starts the console', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-old-names-'));
+// stack.env holds each console setting under its current name (shared/envNames.mjs): a run over one says nothing of
+// old names, and a name from before the rename, in stack.env or the environment, stops the run before anything is set up.
+test('a stack.env with the current names is read again with no warning, and an old name stops the run, named', () => {
+  const again = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-again-'));
+  runMain({ WOODSHED_HOME: again });
+  assert.ok(fs.existsSync(path.join(again, 'stack.env')));
+  assert.doesNotMatch(runMain({ WOODSHED_HOME: again }), /deprecated|no longer read/i, 'the second run reads the first one\'s stack.env');
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-names-'));
   const file = path.join(home, 'stack.env');
   runInstallFunction(`writeStackEnv "${file}" "${home}" acme/app woodshed-session:acme-app app-env postgres woodshed`);
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^WOODSHED_(?!LOCAL_|PROVIDER)/gm, 'WOODSHED_CLOUD_'), { mode: 0o600 });
-  const old = readEnvFile(file);
-  assert.ok(old.WOODSHED_CLOUD_REPO && !old.WOODSHED_REPO, 'the file has the old names only');
-
   assert.equal(runInstallFunction(`savedConsoleSetting "${file}" REPO`), 'acme/app\n');
-  assert.equal(runInstallFunction(`refuseOtherRepo "${file}" acme/app && echo same`), 'same\n');
-  const said = runInstallFunction(`warnOldNames "${file}" 2>&1`);
-  assert.match(said, /^woodshed install: deprecated variable, use WOODSHED_REPO \(.*stack\.env has WOODSHED_CLOUD_REPO\)$/m);
-  assert.equal(said.match(/WOODSHED_CLOUD_REPO\)/g).length, 1, 'once a name');
-  assert.doesNotMatch(said, /acme\/app|app-env/, 'names only, never a value');
   assert.equal(runInstallFunction(`set -a; . "${file}"; set +a; consoleSetting STATE_DIR`), `${home}/console`);
-  runInstallFunction(`set -a; . "${file}"; set +a; writeSessionEnv "$(consoleSetting SESSION_ENV_FILE)" host.docker.internal postgres`);
-  assert.ok(fs.existsSync(path.join(home, 'session-env.json')), 'the session env goes where the old name says');
+  assert.equal(runInstallFunction(`refuseRetiredNames "${file}" && echo none`), 'none\n');
 
-  runInstallFunction(`saveProjectFilesDir "${file}" /srv/project-files`);
-  runInstallFunction(`saveProjectFilesDir "${file}" /srv/other-files`);
-  const moved = readEnvFile(file);
-  assert.equal(moved.WOODSHED_PROJECT_FILES_DIR, '/srv/other-files', 'written under the new name');
-  assert.ok(!('WOODSHED_CLOUD_PROJECT_FILES_DIR' in moved));
-  assert.equal(moved.WOODSHED_CLOUD_REPO, 'acme/app', 'the rest of the file is kept as it was');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^WOODSHED_REPO=/m, 'WOODSHED_CLOUD_REPO=') + 'WOODSHED_CLOUD_REQUIRE_SIGN_IN=1\n', { mode: 0o600 });
+  assert.equal(runInstallFunction(`savedConsoleSetting "${file}" REPO`), '', 'the old name is not read');
+  const said = runInstallFunction(`(refuseRetiredNames "${file}") 2>&1 || echo "exit $?"`);
+  assert.match(said, /^woodshed install: these settings still have their names from before Woodshed was called Woodshed, which are no longer read: WOODSHED_CLOUD_REPO is WOODSHED_REPO, WOODSHED_CLOUD_REQUIRE_SIGN_IN is WOODSHED_REQUIRE_SIGN_IN\. Rename them/m);
+  assert.match(said, /exit 1\n$/);
+  assert.doesNotMatch(said, /acme\/app/, 'names only, never a value');
+  assert.throws(() => runMain({ WOODSHED_HOME: home }), (err) => /no longer read: WOODSHED_CLOUD_REPO is WOODSHED_REPO, WOODSHED_CLOUD_REQUIRE_SIGN_IN is WOODSHED_REQUIRE_SIGN_IN/.test(err.stdout) && !/Using the session image/.test(err.stdout), 'main stops there, before anything is set up');
+  assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_PORT: '7690' }), /no longer read: WOODSHED_CLOUD_PORT is WOODSHED_PORT\./, 'from the environment too');
+  // The two renamed otherwise are named as they are now, not after a plain prefix swap.
+  assert.match(runInstallFunction(`(refuseRetiredNames /nonexistent) 2>&1 || true`, { WOODSHED_CLOUD_CONSOLE_URL: 'https://c.example', WOODSHED_CLOUD_INSTALL_SECRETS: 'a=B' }),
+    /WOODSHED_CLOUD_CONSOLE_URL is WOODSHED_CONSOLE_WEB_URL, WOODSHED_CLOUD_INSTALL_SECRETS is WOODSHED_INSTALL_SECRET_PAIRS\./);
 
-  const config = loadConfig(moved, { readGhToken: false });
-  assert.equal(config.port, 7690);
-  assert.equal(config.stateDir, `${home}/console`);
-  assert.equal(config.projectFilesDir, '/srv/other-files');
-  assert.equal(defaultProject(config).repo, 'acme/app');
-  assert.deepEqual(config.dbEnvSecrets, ['app-env']);
+  // An old name beside its current one loses nothing, so it does not stop the run: in the file, or the current in the environment.
+  const both = path.join(home, 'both.env');
+  fs.writeFileSync(both, 'WOODSHED_REPO=acme/app\nWOODSHED_CLOUD_REPO=acme/app\nWOODSHED_INSTALL_SECRET_PAIRS=\nWOODSHED_CLOUD_INSTALL_SECRETS=\n', { mode: 0o600 });
+  assert.equal(runInstallFunction(`refuseRetiredNames "${both}" && echo none`), 'none\n');
+  assert.equal(runInstallFunction(`refuseRetiredNames /nonexistent && echo none`, { WOODSHED_CLOUD_PORT: '7690', WOODSHED_PORT: '7690' }), 'none\n');
+
+  // Taking a setting out of such a file takes its old name too, so the old one is not left alone to stop the next run.
+  const ports = path.join(home, 'ports.env');
+  fs.writeFileSync(ports, 'WOODSHED_REPO=acme/app\nWOODSHED_APP_PORTS=7701-7710\nWOODSHED_CLOUD_APP_PORTS=7701-7710\n', { mode: 0o600 });
+  runInstallFunction(`setStackSetting "${ports}" APP_PORTS ''`);
+  assert.deepEqual(readEnvFile(ports), { WOODSHED_REPO: 'acme/app' });
+  assert.equal(runInstallFunction(`refuseRetiredNames "${ports}" && echo none`), 'none\n');
 });
 
 // A stand-in tailscale on the PATH: it says this machine's MagicDNS name and records each `serve` it was asked for.

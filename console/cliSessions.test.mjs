@@ -6,6 +6,7 @@ import { createAppShares } from './appShares.mjs';
 import { createCliSignIn } from './cliSignIn.mjs';
 import { carriesCliToken, cliMayCall } from './cliSessions.mjs';
 import { createHandler } from './server.mjs';
+import { createViewPrefs } from './viewPrefs.mjs';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -15,7 +16,7 @@ function listen(server) {
 // made for each of them, and cookies for the page.
 // With `shares`, sessions' apps are served on an app domain and their owners can share them (appShares.mjs); mia-dev
 // also has a private session that has seen production data.
-async function consoleFor(t, { people = null, writers = null, claudeToken = true, shares = false } = {}) {
+async function consoleFor(t, { people = null, writers = null, claudeToken = true, shares = false, prefs = false } = {}) {
   let clock = Date.parse('2026-11-20T10:00:00Z');
   const store = { state: {}, save() {} };
   const asked = [];
@@ -56,7 +57,8 @@ async function consoleFor(t, { people = null, writers = null, claudeToken = true
   };
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, ...(shares && { appDomain: 'apps.example' }) };
   const appShares = shares ? createAppShares({ store, now: () => clock }) : null;
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, ...(appShares && { appShares }) });
+  const viewPrefs = prefs ? createViewPrefs(store) : null;
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }) });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -75,7 +77,7 @@ async function consoleFor(t, { people = null, writers = null, claudeToken = true
     });
     return { status: res.status, body: await res.json().catch(() => null) };
   }
-  return { origin, call, calls, cli, tokens, asked, appShares, tick: (ms) => { clock += ms; } };
+  return { origin, call, calls, cli, tokens, asked, appShares, viewPrefs, handle, tick: (ms) => { clock += ms; } };
 }
 
 test('the command line allows only the session, config and review routes', () => {
@@ -293,4 +295,95 @@ test('resume answers someone else\'s private session as it does one that does no
   assert.deepEqual(none, { status: 409, body: { error: 'no session you can open with that id' } });
   assert.equal(c.calls.length, 0, 'the fleet is never asked');
   assert.match((await c.call('/api/my/sessions/aaaa0001/resume', { method: 'POST', body: {} })).body.error, /save your Claude token/, 'her own still says what it needs');
+});
+
+// A page of `login`'s, open on its live stream: the events it gets, and its answer to a layout event, as session.js sends it.
+async function pageOf(c, login) {
+  const controller = new AbortController();
+  const res = await fetch(`${c.origin}/api/sessions/live`, { headers: { cookie: `woodshed_session=${login}` }, signal: controller.signal });
+  assert.equal(res.status, 200);
+  const events = [];
+  const decoder = new TextDecoder();
+  let buffer = '';
+  (async () => {
+    try {
+      for await (const chunk of res.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = /^event: (\w+)/m.exec(block)?.[1];
+          const data = /^data: (.*)$/m.exec(block)?.[1];
+          if (event) events.push({ event, data: JSON.parse(data) });
+        }
+      }
+    } catch {
+      // Closed by the test.
+    }
+  })();
+  const ack = (body) => c.call('/api/layout/ack', { method: 'POST', token: null, headers: { cookie: `woodshed_session=${login}`, 'x-woodshed': '1', origin: c.origin }, body });
+  return { events, ack, close: () => controller.abort() };
+}
+
+const until = async (check) => {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(check());
+};
+
+test('session show with a command line token opens a tile on its person\'s own open page alone, and says how many did', async (t) => {
+  const c = await consoleFor(t, { prefs: true });
+  const show = (body, opts = {}) => c.call('/api/cli/show', { method: 'POST', body, ...opts });
+
+  const none = await show({ id: 'aaaa0001', tab: 'review' });
+  assert.deepEqual([none.status, none.body], [200, { shown: 0, pages: 0 }], 'no page open');
+
+  const mine = await pageOf(c, 'mia-dev');
+  const theirs = await pageOf(c, 'octocat');
+  t.after(() => { mine.close(); theirs.close(); });
+  await until(() => mine.events.length && theirs.events.length);
+  const waiting = show({ id: 'aaaa0001', where: 'below', tab: 'review' });
+  await until(() => mine.events.some((e) => e.event === 'layout'));
+  const layout = mine.events.find((e) => e.event === 'layout').data;
+  assert.deepEqual({ ...layout, request: 'x' }, { request: 'x', caller: null, open: 'aaaa0001', where: 'below', tab: 'review' }, 'no caller: the page\'s focused tile');
+  assert.equal((await theirs.ack({ request: layout.request, shown: true })).body.counted, false, 'another person\'s page answers for nothing');
+  assert.equal((await mine.ack({ request: layout.request, shown: true })).body.counted, true);
+  assert.deepEqual((await waiting).body, { shown: 1, pages: 1 });
+  assert.ok(!theirs.events.some((e) => e.event === 'layout'), 'never another person\'s page');
+
+  const notTheirs = await show({ id: 'aaaa0001' }, { token: c.tokens.octocat });
+  assert.equal(notTheirs.status, 404, 'a session its person cannot open, by the check /s/<id> makes');
+
+  c.viewPrefs.setArrangePage('mia-dev', false);
+  const off = await show({ id: 'aaaa0001' });
+  assert.deepEqual([off.status, off.body.off], [409, true]);
+  assert.match(off.body.error, /turned off Let my sessions arrange my page/);
+});
+
+test('the show route takes a command line token alone: never a page\'s cookie, a session\'s token or a browser\'s call', async (t) => {
+  const c = await consoleFor(t, { prefs: true });
+  const body = { id: 'aaaa0001' };
+  const cookie = 'woodshed_session=mia-dev';
+  const page = await c.call('/api/cli/show', { method: 'POST', token: null, headers: { cookie, 'x-woodshed': '1', origin: c.origin }, body });
+  assert.equal(page.status, 403, 'a page, with its cookie and the console\'s own origin');
+  const cookieOnly = await c.call('/api/cli/show', { method: 'POST', token: null, headers: { cookie }, body });
+  assert.equal(cookieOnly.status, 401, 'a cookie is no sign-in here');
+  assert.equal((await c.call('/api/cli/show', { method: 'POST', token: 'statusd-secret', body })).status, 401, 'a session\'s own token');
+  assert.equal((await c.call('/api/cli/show', { method: 'POST', token: `wst_${'0'.repeat(64)}`, body })).status, 401, 'a start token');
+  assert.equal((await c.call('/api/cli/show', { method: 'POST', headers: { origin: c.origin }, body })).status, 403, 'a token from a page');
+  assert.equal((await c.call('/api/cli/show', { method: 'GET' })).status, 403, 'a write alone');
+  assert.equal((await c.call('/api/cli/show', { method: 'POST', body })).status, 200, 'its token');
+});
+
+test('Let my sessions arrange my page is a page write of the person\'s own, and the list carries it', async (t) => {
+  const c = await consoleFor(t, { prefs: true });
+  const headers = { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1', origin: c.origin };
+  const off = await c.call('/api/my/arrange-page', { method: 'POST', token: null, headers, body: { on: false } });
+  assert.deepEqual([off.status, off.body], [200, { arrangePage: false }]);
+  assert.equal(c.viewPrefs.arrangePage('mia-dev'), false);
+  assert.equal(c.viewPrefs.arrangePage('octocat'), true, 'nobody else\'s');
+  assert.equal((await c.call('/api/my/arrange-page', { method: 'POST', body: { on: true } })).status, 403, 'not the command line\'s to change');
+  const list = await c.call('/api/sessions', { token: null, headers: { cookie: 'woodshed_session=mia-dev' } });
+  assert.equal(list.body.viewPrefs.arrangePage, false);
+  assert.equal((await c.call('/api/my/arrange-page', { method: 'POST', token: null, headers, body: { on: 'yes' } })).status, 400);
 });

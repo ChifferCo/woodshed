@@ -43,7 +43,7 @@
   const MODES = [['auto', 'auto', 'Works unattended; refuses what looks risky'], ['acceptEdits', 'acceptEdits', 'Edits freely, asks before commands'],
     ['plan', 'plan', 'Plans only, changes nothing'], ['default', 'default', 'Asks before every tool']];
 
-  // Antigravity CLI's models, as agy names them for --model; the console reads no list of them.
+  // Antigravity CLI's built-in models, as agy names them for --model: shown until the console's live list (below) arrives.
   const ANTIGRAVITY_MODELS = [['', 'default', 'Antigravity\u2019s own default'], ['gemini-3.1-pro-low', 'gemini-3.1-pro-low', 'Gemini 3.1 Pro, low reasoning'],
     ['gemini-3.1-pro-high', 'gemini-3.1-pro-high', 'Gemini 3.1 Pro, high reasoning'], ['gemini-3-flash', 'gemini-3-flash', 'Gemini 3 Flash, fastest']];
   // For + Another agent on a session's pane bar (session.js), which offers the same choices.
@@ -753,6 +753,21 @@
       }, () => {});
     }
     // Asked each time Grok Build is picked, as Codex's is: a sign-in saved since, or xAI back, shows at once.
+    // Antigravity's, the Gemini API's list on the team key (GET /api/my/antigravity-models, antigravityModels.mjs), newest
+    // first; the built-in names while it has not come or cannot be read.
+    let antigravityCatalog = null;
+    function antigravityModelOptions() {
+      const live = antigravityCatalog?.source === 'team' ? antigravityCatalog.models.map((m) => [m.slug, m.slug, m.description || m.name]) : [];
+      return live.length ? [ANTIGRAVITY_MODELS[0], ...live] : ANTIGRAVITY_MODELS;
+    }
+    function loadAntigravityCatalog() {
+      W.getJson('/api/my/antigravity-models').then((answer) => {
+        antigravityCatalog = answer;
+        if (agent.value !== 'antigravity') return;
+        keepPick(model, modelOptions());
+        showPicked();
+      }, () => {});
+    }
     function loadGrokCatalog() {
       W.getJson('/api/my/grok-models').then((answer) => {
         grokCatalog = answer;
@@ -791,6 +806,7 @@
       fill(mode, codex ? CODEX_MODES : own ? ownModes(agent.value) : MODES);
       if (codex) loadCodexCatalog();
       if (grok) loadGrokCatalog();
+      if (agent.value === 'antigravity') loadAntigravityCatalog();
       showCatalogNote();
       prompt.placeholder = `What should ${a.name} do? Type / for the repo\u2019s skills.`;
       settingsHead.textContent = `${a.name}\u2019s settings`;
@@ -808,7 +824,7 @@
     }
     function modelOptions() {
       return agent.value === 'codex' ? codexModelOptions() : agent.value === 'grok' ? grokModelOptions()
-        : agent.value === 'antigravity' ? withDefaultModel('antigravity', ANTIGRAVITY_MODELS) : withDefaultModel('claude', MODELS);
+        : agent.value === 'antigravity' ? withDefaultModel('antigravity', antigravityModelOptions()) : withDefaultModel('claude', MODELS);
     }
     function effortOptions() {
       if (agent.value === 'codex') return codexEffortOptions();
@@ -868,7 +884,8 @@
     applyQuery();
 
     let me = null;
-    const full = () => Boolean(me && me.running >= me.limit);
+    // A limit of null is none: the line never fills.
+    const full = () => Boolean(me && me.limit != null && me.running >= me.limit);
     form.addEventListener('keydown', (e) => {
       // The `/` menu's Enter picks a skill first, and only that.
       if (e.defaultPrevented || e.repeat || e.isComposing || K.match(e) !== 'start') return;

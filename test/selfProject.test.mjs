@@ -39,6 +39,7 @@ test('Woodshed\'s pull requests wait for its Claude review, its Check suite\'s t
     suites: [{ name: 'Check', workflow: '.github/workflows/check.yml', jobs: 'test', rerun: null }],
     qa: { check: 'QA', label: 'woodshed-qa', heading: '## QA', author: null, runner: 'woodshed', autoLabel: true, recordings: 'public' },
     mergeRisk: { check: 'Merge risk' },
+    autoMerge: { enabled: true, tiers: ['Low'], paths: ['**/*.test.mjs', '**/README.md', 'docs/'] },
   });
 });
 

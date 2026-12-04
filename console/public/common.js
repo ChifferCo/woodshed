@@ -28,12 +28,26 @@
     }
   }
 
+  // A tile of the session page's tiling (session.js, tileHost.js): a session's page with no rail, `?embed=pane`, in a
+  // frame of the console's own page around it, which holds the session list and passes it in. Anything else asking for
+  // it (a page opened by itself, or framed by another site, which the console's frame-ancestors refuses) is the page.
+  const EMBEDDED = (() => {
+    try {
+      return new URLSearchParams(location.search).get('embed') === 'pane' && window.parent !== window && window.parent.location.origin === location.origin;
+    } catch {
+      return false;
+    }
+  })();
+  // Before the page draws: the phone's styles are the window's width, and a narrow tile is no phone (style.css).
+  if (EMBEDDED) document.documentElement.classList.add('is-tile');
+
   // A sign-in that lapsed (its cookie expired, or a sign-out in another tab) turns every call into the console's 401,
   // which pages only showed as an error until a reload. Any call answered so takes the page to sign in again, and
   // back here after. The login page answers its own visitors' 401s.
   let sendingToSignIn = false;
   function toSignIn() {
-    if (sendingToSignIn || location.pathname === '/login') return;
+    // A tile's page leaves it to the page around it, whose own next call is answered the same.
+    if (sendingToSignIn || location.pathname === '/login' || EMBEDDED) return;
     sendingToSignIn = true;
     console.log('signIn: the console needs a sign-in again, going to the login page');
     // The sign-in is gone, so what this login kept in the browser tab goes now, and nothing still answering writes it
@@ -181,8 +195,8 @@
 
   /** @returns {number|null}  where a private session waits in its owner's line, from 1, or null when it is not in it */
   function linePlace(s, sessions) {
-    if (!s.owner || s.status !== 'queued' || waitsForRetry(s)) return null;
-    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForRetry(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
+    if (!s.owner || s.status !== 'queued' || waitsForProvider(s)) return null;
+    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForProvider(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
     return line.indexOf(s) + 1 || null;
   }
 
@@ -190,6 +204,12 @@
   // The server's copy is waitsForRetry in sessions.mjs: change both.
   function waitsForRetry(s) {
     return s.status === 'queued' && Boolean(s.retryAt) && Date.parse(s.retryAt) > Date.now();
+  }
+
+  // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
+  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
+  function waitsForProvider(s) {
+    return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
   }
 
   function ordinal(n) {
@@ -253,13 +273,51 @@
    */
   function inMine(s, login) {
     if (s.owner) return sameLogin(s.owner, login);
+    // A question you asked the bot in Slack: yours alone to open (sessions.mjs, canSee), so it sits with your own.
+    if (isQuestion(s)) return Boolean(login) && sameLogin(askerOf(s), login);
     return Boolean(login) && (sameLogin(s.assignee, login) || sameLogin(s.startedBy, login));
   }
 
-  /** @returns {boolean}  a session waiting on its person, live or stopped; on Mine the Needs you zone lists only the stopped ones and Active sorts the live ones first */
+  /** @returns {boolean}  a question asked of the bot in Slack (asks.mjs) */
+  function isQuestion(s) {
+    return s.kind === 'ask';
+  }
+
+  /** @returns {string|null}  who asked a question, as the console opens it to them: `openTo`, or for one made before
+   *  it was kept, the asker its plan recorded (sessions.mjs, canSee) */
+  function askerOf(s) {
+    return s.openTo === undefined ? s.askerLogin ?? null : s.openTo;
+  }
+
+  /** @returns {boolean}  a session waiting on its person, live or stopped: done with its turn, asking something, or paused; Mine splits these into Needs you and Idle (mineZone) */
   function needsYou(s) {
     if (isLive(s)) return WAITING_KEYS.has(displayStatus(s).key);
     return isPaused(s) || (!s.owner && group(s) === 'waiting');
+  }
+
+  // A live session done with its turn and waiting for the next message: in review, done, or its agent exited.
+  const IDLE_KEYS = new Set(['done', 'review', 'idle']);
+
+  /**
+   * The zone a session sits in on Mine. Needs you is only for one that asks its person something: a question or an
+   * approval on its screen, live or paused on it. Running is one at work: working, starting, waiting on a job or in
+   * line. Idle is one done with its turn: live and waiting for the next message, or paused by the console at its idle
+   * or lifetime limit, which asks nothing either and only waits for Resume. A stopped one that neither asks nor paused
+   * at a limit (a kept shared session that failed, or one the console stopped for another reason) is Stopped, with its
+   * Resume as before. Finished is as before.
+   * @returns {'needs'|'running'|'idle'|'finished'|'stopped'}
+   */
+  function mineZone(s) {
+    if (isLive(s)) {
+      const { key } = displayStatus(s);
+      return key === 'needs-you' ? 'needs' : IDLE_KEYS.has(key) ? 'idle' : 'running';
+    }
+    if (!needsYou(s)) return group(s) === 'finished' ? 'finished' : 'stopped';
+    // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
+    // A failed one asks nothing it can still answer, whatever was on its screen.
+    if (displayStatus(s).key === 'failed') return 'stopped';
+    if (s.state === 'needs-you') return 'needs';
+    return PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
   /**
@@ -309,6 +367,8 @@
     // A session that has seen production data is its owner's alone too, and says so first.
     if (s.owner && s.taintedAt) return productionTag(s);
     if (s.owner) return h('span', { class: 'otag is-private', title: 'Only you see this session' }, 'Private');
+    // A question is its asker's alone to open here, as Private is, but anyone in its Slack thread types into it: no lock.
+    if (isQuestion(s)) return h('span', { class: 'otag is-question', title: 'A question asked of the bot in Slack. Only the person who asked sees it here; anyone in its Slack thread can follow up there.' }, 'Slack');
     if (s.assignee && named) return h('span', { class: 'otag is-assigned is-named', title: `Assigned to @${s.assignee}` }, personText(s.assignee));
     if (s.assignee) return h('span', { class: 'otag is-assigned', title: `Assigned to ${personText(s.assignee)}` }, 'Assigned');
     return null;
@@ -419,6 +479,19 @@
     const end = pauseLeft(s, data);
     if (!end || end.left > PAUSE_WARN_MS) return null;
     return `${end.why === 'lifetime' ? 'stops' : 'pauses'} in ${span(end.left)}`;
+  }
+
+  /**
+   * The countdown as the rail's one-line rows say it, after the status word: `12m` or `1h`, with the whole sentence
+   * for its tooltip. Null while the pause is not close (pausesIn).
+   * @returns {{short: string, full: string}|null}
+   */
+  function pausesInShort(s, data) {
+    const full = pausesIn(s, data);
+    if (!full) return null;
+    const left = pauseLeft(s, data).left;
+    const min = Math.max(1, Math.round(left / 60000));
+    return { short: min < 60 ? `${min}m` : `${Math.round(min / 60)}h`, full };
   }
 
   /**
@@ -740,7 +813,7 @@
   // The line under a card's title: claude's last message, or what the console knows.
   function lastLine(s) {
     if (s.status === 'failed') return { who: 'console', text: s.error || 'The container did not start.', error: true };
-    if (waitsForRetry(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
+    if (waitsForProvider(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
     if (s.status === 'queued') return { who: 'console', text: s.owner ? 'Waiting in line for one of your slots.' : 'Waiting for a free slot.' };
     if (s.status === 'starting') return { who: 'console', text: 'Starting the container and checking out the branch.' };
     if (s.status === 'stopping') return { who: 'console', text: 'Pushing work in progress, then stopping.' };
@@ -886,6 +959,15 @@
   // The actions a menu row runs, by session id, with the label of the one that runs: one at a time for each session.
   const menuActing = new Map();
 
+  // A scroll event the page made itself by putting the rail's list back at its place after drawing it again (session.js
+  // render marks the list `data-restored`). It moves no card, so the ⋯ menu and the hover card stay.
+  function isRestoredScroll(e) {
+    return Boolean(e?.target?.dataset?.restored);
+  }
+  // Whether a scroll closes the open ⋯ menu: one that moves its card (the page's or the rail's: `movesCard`), and not a restored one.
+  function scrollClosesMenu(e, { menuOpen, movesCard }) {
+    return menuOpen && !isRestoredScroll(e) && movesCard(e.target);
+  }
   /**
    * One row of the page's ⋯ menu (session.js's card menu, the phone's sheet). With `href` it is a link to a new tab,
    * which a phone opens on a tap as it does any link, where a window.open after the tap is only as good as the browser's
@@ -1131,11 +1213,12 @@
    * @param {object} s  the session, with `pr` from the console (prChips.mjs) or only its prUrl
    * @returns {HTMLElement|null}
    */
-  function prChip(s, { asLink = false } = {}) {
+  // `bare`: the number alone, as the rail's one-line rows have room for.
+  function prChip(s, { asLink = false, bare = false } = {}) {
     const number = prNumber(s.prUrl, s.repo);
     if (!number) return null;
     // Another repo's names its repo, which is label enough: `woodshed-cloud #151`.
-    const label = number.startsWith('#') ? `PR ${number}` : number;
+    const label = number.startsWith('#') && !bare ? `PR ${number}` : number;
     const pr = s.pr;
     const running = runsWord(s.runs);
     const link = { href: asLink ? s.prUrl : null, target: asLink ? '_blank' : null, rel: asLink ? 'noopener' : null };
@@ -1229,13 +1312,14 @@
   }
 
   /**
-   * Whether a session in a group asks its person for something: a question or an approval on its screen, or paused
-   * waiting for Resume. Narrower than needsYou, which counts a live session that is done (waiting for the next message)
-   * too: a finished piece of a group's work is not a call for the person.
+   * Whether a session in a group asks its person for something: a question or an approval on its screen, live or
+   * paused on it, as Mine's Needs you counts it (mineZone). Narrower than needsYou, which counts a session that is done
+   * (waiting for the next message, or paused at a limit) too: a finished piece of a group's work is not a call for the
+   * person.
    * @returns {boolean}
    */
   function asksPerson(s) {
-    return isLive(s) ? displayStatus(s).key === 'needs-you' : needsYou(s);
+    return mineZone(s) === 'needs';
   }
 
   /**
@@ -1355,6 +1439,8 @@
       ['Works on', s.number && !(s.kind === 'pr' && prs.some((p) => p.number === `#${s.number}`)) ? ref(s) : null],
       ['Branch', s.branch],
       ['Agent', `${agentTitle(s)}${model ? ` · ${model}` : ''}`],
+      // A shared session on its starter's own Claude plan says whose, as the card's `◆ own plan` does: a row has no room.
+      ['Runs on', !isPrivate(s) && s.plan ? `${personText(s.plan)}'s own Claude plan` : null],
       ['Last activity', activity],
       ['Started', s.startedAt ? [startedBy, ago(s.startedAt)].filter(Boolean).join(', ') : null],
       ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
@@ -2197,11 +2283,11 @@
   }
 
   window.Woodshed = {
-    fitField,
+    fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
-    appUrl, appAction, appButton, runAppAction, notify, menuItem, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
+    appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

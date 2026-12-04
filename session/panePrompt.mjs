@@ -20,6 +20,11 @@
 //     4. Chat about this
 //   Enter to select · Tab/Arrow keys to navigate · Esc to cancel
 //
+// Type something takes an answer of the person's own: with the highlight on it, text typed shows in its place, and Enter
+// answers with it. A multi-select question (2.1.335, pane-ask-multi-*.txt) draws each row with a checkbox (`[✔]` once
+// Enter turned it on), Type something with one too, and under it a `Next` row with no number (`Submit` when it is the
+// only question), which goes on.
+//
 // With several questions, the last answer opens a review (`Review your answers`, each `● question` over `→ answer`,
 // then `1. Submit answers`, `2. Cancel`). An approval is a title (`Do you want to proceed?`, codex's `Would you like to
 // run the following command?`) over numbered options from `Yes` to `No`, with what it asks to run above it (claude) or
@@ -56,6 +61,10 @@ const AGY_FOOT = /^\s*↑\/↓ Navigate\b/;
 const AGY_QUESTION = /^\s*Question \d+\/\d+:/;
 // What a row that is the picker's own says: no answer from the page picks these.
 const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Chat about this|Next)$/;
+// The own row while nothing is typed in it.
+const TYPE_ROW = /^Type something\.?$/;
+// A multi-select question's row that ends it, unnumbered: `Next`, or `Submit` when it is the only question.
+const NEXT_ROW = /^(❯)?\s*(Next|Submit)$/;
 const CHECKBOX = /^\[(.)\]\s+/;
 const CHOSEN = /\s+✔$/;
 const SHORTCUT = /\s+\((?:[a-z]|esc|enter)\)$/i;
@@ -114,10 +123,14 @@ export function readTabs(line) {
  * claude's AskUserQuestion picker, as the pane shows it now.
  * @param {string} pane  raw `tmux capture-pane -p` output
  * @returns {null|{step: 'question', question: string, multiSelect: boolean, tabs: object,
- *   options: {n: number, label: string, highlighted: boolean, chosen: boolean}[], highlighted: number|null}
+ *   options: {n: number, label: string, highlighted: boolean, chosen: boolean}[],
+ *   own: null|{n: number, typed: boolean, text: string, highlighted: boolean, chosen: boolean},
+ *   next: null|{label: string, highlighted: boolean}, rows: object[], highlighted: number|null}
  *   |{step: 'review', answers: {question: string, answer: string}[], options: object[], highlighted: number|null}}
- *   options are the answers only (not Type something, nor Chat about this); highlighted is the option's index there,
- *   or null when the highlight is on one of the picker's own rows
+ *   options are the answers only (not Type something, nor Chat about this). own is the row an answer of the person's
+ *   own is typed into: `Type something.` until something is, then that text (typed). next is a multi-select
+ *   question's unnumbered `Next` (or `Submit`) row under it. rows are the rows the arrow keys walk, options first, then
+ *   own and next; highlighted is the highlighted one's index there
  */
 export function readQuestionPicker(pane) {
   const lines = linesOf(pane);
@@ -128,26 +141,60 @@ export function readQuestionPicker(pane) {
   const tabLine = lastIndex(lines, TABS, foot);
   // The picker sits under the rule that ends the conversation above it.
   if (tabLine === -1 || lastIndex(lines, RULE, tabLine) === -1) return null;
-  const rows = rowsOf(lines, tabLine + 1, foot);
+  // Chat about this sits under a rule of its own, and the row right above that rule is the one an answer is typed
+  // into: once typed, it shows the text in place of `Type something.`, so only where it is tells it from an option.
+  const ownRule = lastIndex(lines, RULE, foot);
+  const ownBlock = ownRule > tabLine && rowsOf(lines, ownRule + 1, foot).some((r) => /^Chat about this$/.test(r.text));
+  const rows = rowsOf(lines, tabLine + 1, ownBlock ? ownRule : foot);
   if (!rows.length) return null;
   const question = squash(lines.slice(tabLine + 1, rows[0].line).map((l) => l.replace(/^\s*│\s?/, '')).join(' '));
   if (!question) return null;
+  // A multi-select question's Next (Submit with one question) is drawn under its last row with no number.
+  let next = null;
+  const last = rows[rows.length - 1];
+  const nextAt = last.under.findIndex((l) => NEXT_ROW.test(l));
+  if (nextAt !== -1) {
+    const m = NEXT_ROW.exec(last.under[nextAt]);
+    next = { label: m[2], highlighted: Boolean(m[1]) };
+    last.under.splice(nextAt, 1);
+  }
+  let own = null;
+  // A question drawn with checkboxes takes several options; its own row has one too, as does its Next row under it.
+  let multiSelect = Boolean(next);
+  if (ownBlock) {
+    const row = rows.pop();
+    const box = CHECKBOX.exec(row.text);
+    if (box) multiSelect = true;
+    const label = row.text.replace(CHECKBOX, '');
+    // The text typed shows in place of `Type something.`, wrapped onto the lines under it as a long label is. A
+    // multi-select's checkbox turns on with text in it, which tells an answer that reads `Type something` from the
+    // empty row; any other text, `Next` included, is text.
+    const typed = !TYPE_ROW.test(label) || Boolean(box && box[1] !== ' ');
+    own = {
+      n: row.n, typed, text: typed ? squash([label, ...row.under].join(' ')) : '', highlighted: row.highlighted,
+      chosen: box ? box[1] !== ' ' : CHOSEN.test(label),
+    };
+  }
   const answers = [];
-  let multiSelect = false;
   for (const row of rows) {
     let label = row.text;
-    if (CHECKBOX.test(label)) {
+    const box = CHECKBOX.exec(label);
+    if (box) {
       multiSelect = true;
       label = label.replace(CHECKBOX, '');
     }
     if (OWN_ROW.test(label)) break;
-    const chosen = CHOSEN.test(label);
+    const chosen = CHOSEN.test(label) || (box ? box[1] !== ' ' : false);
     // The lines under it: the rest of a label claude wrapped (at a word, anywhere short of the edge), then its
     // description, indented alike; which is which is known only against the label given (sameLabel).
     answers.push({ n: row.n, label: label.replace(CHOSEN, '').slice(0, MAX_LINE), highlighted: row.highlighted, chosen, under: row.under.slice(0, MAX_DETAIL) });
   }
-  const at = answers.findIndex((o) => o.highlighted);
-  return { step: 'question', question: question.slice(0, 1000), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, highlighted: at === -1 ? null : at };
+  const walk = [...answers, ...(own ? [{ ...own, own: true }] : []), ...(next ? [{ ...next, next: true }] : [])];
+  const at = walk.findIndex((o) => o.highlighted);
+  return {
+    step: 'question', question: question.slice(0, 1000), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
+    rows: walk, highlighted: at === -1 ? null : at,
+  };
 }
 
 function readReview(lines, head) {
@@ -436,28 +483,48 @@ function sameLabel(option, given, description) {
 }
 
 /**
+ * One question's answer, as the page sends it: one option (`pick`), or several of a multi-select question (`picks`),
+ * and an answer of the person's own (`text`), typed into the picker's Type something row.
+ * @typedef {{question: string, options: string[], descriptions?: string[], multiSelect?: boolean, pick?: number,
+ *   picks?: number[], text?: string}} Want
+ */
+
+/**
  * @param {ReturnType<typeof readQuestionPicker>} screen
- * @param {{question: string, options: string[], descriptions?: string[]}} want  as the transcript holds it
+ * @param {Want} want  as the transcript holds it
  * @returns {{ok: true}|{ok: false, why: string}}  why is a code: no-picker, other-question, multi-select, other-options
  */
 export function matchQuestion(screen, want) {
   if (!screen) return { ok: false, why: 'no-picker' };
   if (screen.step !== 'question' || squash(screen.question) !== squash(want.question)) return { ok: false, why: 'other-question' };
-  if (screen.multiSelect) return { ok: false, why: 'multi-select' };
+  if (screen.multiSelect !== Boolean(want.multiSelect)) return { ok: false, why: screen.multiSelect ? 'multi-select' : 'other-options' };
   if (screen.options.length !== want.options.length || !screen.options.every((o, i) => sameLabel(o, want.options[i], want.descriptions?.[i]))) {
     return { ok: false, why: 'other-options' };
   }
+  // Text typed in the TUI tab is the person's answer there, unless it is this one's own.
+  if (screen.own?.typed && !(want.text && screen.own.text === squash(want.text))) return { ok: false, why: 'other-options' };
   return { ok: true };
 }
 
 /**
+ * What claude's review shows for an answer: the option, the text typed, or a multi-select's options in their order and
+ * the text after them, each after a comma.
+ * @param {Want} want
+ */
+export function answerText(want) {
+  if (!want.multiSelect) return want.text ? squash(want.text) : want.options[want.pick];
+  const picked = [...(want.picks ?? [])].sort((a, b) => a - b).map((k) => want.options[k]);
+  return [...picked, ...(want.text ? [squash(want.text)] : [])].join(', ');
+}
+
+/**
  * @param {ReturnType<typeof readQuestionPicker>} screen  the review step
- * @param {{question: string, options: string[], pick: number}[]} wants
+ * @param {Want[]} wants
  */
 export function matchReview(screen, wants) {
   if (!screen || screen.step !== 'review') return { ok: false, why: 'no-review' };
   if (screen.answers.length !== wants.length) return { ok: false, why: 'other-answers' };
-  const same = wants.every((w, i) => squash(screen.answers[i].question) === squash(w.question) && squash(screen.answers[i].answer) === squash(w.options[w.pick]));
+  const same = wants.every((w, i) => squash(screen.answers[i].question) === squash(w.question) && squash(screen.answers[i].answer) === squash(answerText(w)));
   return same ? { ok: true } : { ok: false, why: 'other-answers' };
 }
 
@@ -473,14 +540,15 @@ export function matchApproval(screen, want) {
 }
 
 /**
- * The arrow keys that move the picker's highlight to the option at `index`, from the row it has highlighted now.
+ * The arrow keys that move the picker's highlight to the row at `index`, from the row it has highlighted now.
  * Enter then picks it, once the pane shows the highlight there.
- * @param {{options: object[], highlighted: number|null}} screen
+ * @param {{options: object[], rows?: object[], highlighted: number|null}} screen  rows: a question's, which go on past
+ *   its options (readQuestionPicker); an approval's are its options
  * @param {number} index
- * @returns {string[]|null}  tmux key names; null when the highlight is on none of the options, so no count is safe
+ * @returns {string[]|null}  tmux key names; null when the highlight is on none of the rows, so no count is safe
  */
 export function planMoves(screen, index) {
-  if (screen?.highlighted === null || screen?.highlighted === undefined || !screen.options[index]) return null;
+  if (screen?.highlighted === null || screen?.highlighted === undefined || !(screen.rows ?? screen.options)[index]) return null;
   const steps = index - screen.highlighted;
   return Array.from({ length: Math.abs(steps) }, () => (steps > 0 ? 'Down' : 'Up'));
 }
@@ -489,7 +557,7 @@ export function planMoves(screen, index) {
 const REFUSALS = {
   'no-picker': 'the agent\'s terminal shows no question now',
   'other-question': 'the agent\'s terminal shows another question',
-  'multi-select': 'this question takes several options, which only the TUI tab can pick',
+  'multi-select': 'the agent\'s terminal asks this question with several options to pick',
   'other-options': 'the options on screen are not the ones shown here',
   'no-review': 'the agent\'s terminal did not show its review of the answers',
   'other-answers': 'the agent\'s terminal shows other answers than the ones sent',
@@ -499,6 +567,9 @@ const REFUSALS = {
   'no-highlight': 'the agent\'s terminal shows no highlighted option',
   'not-moved': 'the highlight did not move where it should',
   'still-there': 'the agent\'s terminal still shows the prompt',
+  'not-picked': 'the option did not turn on or off as it should',
+  'no-typing': 'this session\'s terminal takes no typed answer from here',
+  'not-typed': 'the agent\'s terminal did not show the answer typed: finish it in the TUI tab',
 };
 
 export class Refusal extends Error {
@@ -528,23 +599,88 @@ async function settle(io, read, ok) {
   }
 }
 
-// Moves the highlight to `index`, checks the pane shows it there and is still the same picker, then presses Enter.
-async function pickRow(io, read, screen, index, still, typed) {
+// Moves the highlight to `index` and checks the pane shows it there and is still the same picker.
+// Returns the screen it left and how many keys it took.
+async function moveTo(io, read, screen, index, still, typed) {
   const moves = planMoves(screen, index);
   if (!moves) throw new Refusal('no-highlight', typed);
-  if (moves.length) {
-    await io.keys(...moves);
-    const moved = await settle(io, read, (s) => s && still(s) && s.highlighted === index);
-    if (!moved.ok) throw new Refusal(moved.screen && still(moved.screen) ? 'not-moved' : 'other-question', typed);
-  }
+  if (!moves.length) return { screen, moves: 0 };
+  await io.keys(...moves);
+  const moved = await settle(io, read, (s) => s && still(s) && s.highlighted === index);
+  if (!moved.ok) throw new Refusal(moved.screen && still(moved.screen) ? 'not-moved' : 'other-question', typed);
+  return { screen: moved.screen, moves: moves.length };
+}
+
+// Moves the highlight to `index`, as moveTo, then presses Enter.
+async function pickRow(io, read, screen, index, still, typed) {
+  const { moves } = await moveTo(io, read, screen, index, still, typed);
   await io.keys('Enter');
-  return moves.length;
+  return moves;
+}
+
+// One question's answer, on the picker showing it: a multi-select's options turned on or off one by one, each checked
+// on screen, then the text typed into the own row and checked there too, then Enter (on a multi-select's Next).
+// Text goes in only where the terminal types it as it is (io.literal): an Enter in it would answer early.
+async function answerOne(io, screen, want, i) {
+  const still = (s) => matchQuestion(s, want).ok;
+  const read = readQuestionPicker;
+  let moves = 0;
+  if (!want.multiSelect && !want.text) return pickRow(io, read, screen, want.pick, still, i);
+  if (want.text && !io.literal) throw new Refusal('no-typing', i);
+  if (want.multiSelect) {
+    for (let k = 0; k < want.options.length; k++) {
+      const on = want.picks.includes(k);
+      if (screen.options[k].chosen === on) continue;
+      const moved = await moveTo(io, read, screen, k, still, i);
+      moves += moved.moves;
+      await io.keys('Enter');
+      const turned = await settle(io, read, (s) => s && still(s) && s.options[k].chosen === on);
+      if (!turned.ok) throw new Refusal(turned.screen && still(turned.screen) ? 'not-picked' : 'other-question', i);
+      screen = turned.screen;
+    }
+  }
+  if (want.text) {
+    const ownAt = screen.rows.findIndex((r) => r.own);
+    if (ownAt === -1) throw new Refusal('other-options', i);
+    // Onto the own row whether or not the text is there already (typed in the TUI tab, or by an answer that stopped):
+    // the Enter below goes to the highlighted row, which must be this one.
+    const moved = await moveTo(io, read, screen, ownAt, still, i);
+    moves += moved.moves;
+    screen = moved.screen;
+    const shows = (s) => s && still(s) && s.own?.typed && s.own.text === squash(want.text) && s.highlighted === ownAt;
+    if (!shows(screen)) {
+      try {
+        await io.literal(want.text);
+      } catch {
+        // The terminal's own error quotes the command, the text with it: never passed on, to a log or the page.
+        throw new Refusal('not-typed', i);
+      }
+      const shown = await settle(io, read, shows);
+      if (!shown.ok) throw new Refusal('not-typed', i);
+      screen = shown.screen;
+    }
+    // A multi-select's own row with its text, turned off in the TUI tab: Enter turns it on again, checked on screen.
+    if (want.multiSelect && !screen.own.chosen) {
+      await io.keys('Enter');
+      const on = await settle(io, read, (s) => shows(s) && s.own.chosen);
+      if (!on.ok) throw new Refusal('not-picked', i);
+      screen = on.screen;
+    }
+  }
+  if (!want.multiSelect) {
+    await io.keys('Enter');
+    return moves;
+  }
+  const nextAt = screen.rows.findIndex((r) => r.next);
+  if (nextAt === -1) throw new Refusal('other-options', i);
+  return moves + await pickRow(io, read, screen, nextAt, still, i);
 }
 
 /**
- * Answers claude's AskUserQuestion in its pane: each question's option, then Submit answers on the review.
+ * Answers claude's AskUserQuestion in its pane: each question's option, options or own text, then Submit answers on
+ * the review.
  * @param {PaneIo} io
- * @param {{question: string, options: string[], pick: number}[]} wants  every question the picker asks, in order
+ * @param {Want[]} wants  every question the picker asks, in order
  * @returns {Promise<{moves: number}>}  how many arrow keys it took
  * @throws {Refusal}
  */
@@ -561,7 +697,7 @@ export async function answerQuestions(io, wants) {
       if (!next.ok) throw new Refusal(matchQuestion(next.screen, wants[i]).why, i);
       screen = next.screen;
     }
-    moves += await pickRow(io, readQuestionPicker, screen, wants[i].pick, (s) => matchQuestion(s, wants[i]).ok, i);
+    moves += await answerOne(io, screen, wants[i], i);
   }
   if (screen.tabs.submit) {
     const review = await settle(io, readQuestionPicker, (s) => matchReview(s, wants).ok);

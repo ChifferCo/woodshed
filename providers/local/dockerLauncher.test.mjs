@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fixtureProject, fixtureProjectFiles } from '../../shared/projectFixture.mjs';
 import http from 'node:http';
 
-import { DOCKER_SOCKET, OLD_SESSION_LABEL, OWN_DOCKER_START, SESSION_LABEL, createDockerLauncher, gatewayName, lockedNetworkName, parseDockerPort } from './dockerLauncher.mjs';
+import { DOCKER_SOCKET, OWN_DOCKER_START, SESSION_LABEL, createDockerLauncher, gatewayName, lockedNetworkName, parseDockerPort } from './dockerLauncher.mjs';
 import { PROJECT_FILES_MOUNT, projectFileMounts } from './projectFileMounts.mjs';
 
 test('parseDockerPort reads the host port docker published', () => {
@@ -29,17 +29,14 @@ function launch({ projectFilesDir, repo = 'acme/app', env = {} }) {
   return launcher.start('a1b2c3d4', { SESSION_ID: 'a1b2c3d4', ...env }).then(() => runs[0]);
 }
 
-test('a session is labelled woodshed.session, and what lists them reads that and the label it had before', async () => {
+test('a session is labelled woodshed.session, and what lists them reads that label', async () => {
   const { args } = await launch({ projectFilesDir: null });
   const labels = args.flatMap((a, i) => (args[i - 1] === '--label' ? [a] : []));
   assert.deepEqual(labels, [`${SESSION_LABEL}=a1b2c3d4`]);
   assert.equal(SESSION_LABEL, 'woodshed.session');
-  // Nothing in the console lists sessions by label: the README's removal step does, and must still find a container
-  // started before the rename.
+  // Nothing in the console lists sessions by label: the README's removal step does.
   const readme = fs.readFileSync(path.join(import.meta.dirname, 'README.md'), 'utf8');
-  for (const label of [SESSION_LABEL, OLD_SESSION_LABEL]) {
-    assert.ok(readme.includes(`docker ps -aq --filter label=${label} | xargs -r docker rm -f`), label);
-  }
+  assert.ok(readme.includes(`docker ps -aq --filter label=${SESSION_LABEL} | xargs -r docker rm -f`));
 });
 
 function mountsOf(args) {
@@ -57,8 +54,6 @@ test('a session gets its repo\'s and the image\'s repo\'s installation project f
   assert.deepEqual(mountsOf(own.args), [`type=bind,source=${path.join(dir, 'acme/app.yaml')},target=${PROJECT_FILES_MOUNT}/acme/app.yaml,readonly`]);
   assert.equal(own.env.WOODSHED_PROJECT_FILES_DIR, PROJECT_FILES_MOUNT);
   assert.ok(own.args.includes('WOODSHED_PROJECT_FILES_DIR'), 'passed by name, as every variable is');
-  assert.equal(own.env.WOODSHED_CLOUD_PROJECT_FILES_DIR, PROJECT_FILES_MOUNT, 'and under its old name, for an older session image');
-  assert.ok(own.args.includes('WOODSHED_CLOUD_PROJECT_FILES_DIR'));
 
   const other = await launch({ projectFilesDir: dir, env: { PROJECT_REPO: 'other/web' } });
   assert.deepEqual(mountsOf(other.args), [
@@ -69,7 +64,6 @@ test('a session gets its repo\'s and the image\'s repo\'s installation project f
   const none = await launch({ projectFilesDir: dir, repo: 'acme/nothing' });
   assert.deepEqual(mountsOf(none.args), []);
   assert.equal(none.env.WOODSHED_PROJECT_FILES_DIR, undefined, 'a repo with no file there reads none, as one with no folder');
-  assert.equal(none.env.WOODSHED_CLOUD_PROJECT_FILES_DIR, undefined);
   assert.deepEqual(mountsOf((await launch({ projectFilesDir: null })).args), []);
   assert.deepEqual(mountsOf((await launch({ projectFilesDir: path.join(dir, 'missing') })).args), []);
 });
@@ -489,6 +483,37 @@ test('a session that may use production never gets the machine\'s Docker, and sa
   assert.equal(production.docker, null);
   const run = runs.filter((a) => a[0] === 'run' && a.includes('woodshed-b1b2c3d4'))[0];
   assert.ok(!run.some((a) => a.includes('docker.sock')));
+});
+
+test('with lockdownOutsideMachine an eligible session that is not tainted gets the machine\'s Docker, a tainted one never', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const runs = [];
+  const run = async (args) => {
+    runs.push(args);
+    if (args[0] === 'run' && args.includes('stat')) return '999';
+    return args[0] === 'port' ? '127.0.0.1:49153' : '';
+  };
+  const launcher = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', hostDocker: true, lockdownOutsideMachine: true, run });
+  const eligible = await launcher.start('a1b2c3d4', { SESSION_ID: 'a1b2c3d4', WOODSHED_PROD_MCP: '1' });
+  assert.equal(eligible.docker, 'host');
+  assert.equal(eligible.lockdownOutside, true);
+  const run1 = runs.filter((a) => a[0] === 'run' && a.includes('woodshed-a1b2c3d4'))[0];
+  assert.ok(run1.some((a) => a.includes('docker.sock')));
+  const plain = createDockerLauncher({ image: 'i', memory: '6g', cpus: '2', hostDocker: true, run });
+  const without = await plain.start('c1b2c3d4', { SESSION_ID: 'c1b2c3d4' });
+  assert.equal(without.lockdownOutside, undefined);
+});
+
+test('with lockdownOutsideMachine a session tainted at its start still starts locked down, with no Docker of the machine\'s', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const statusPort = await statusdStandIn(t);
+  const { state, run } = fakeDocker({ statusPort });
+  const launcher = createDockerLauncher({ image: 'woodshed-session', memory: '6g', cpus: '2', network: 'woodshed', hostDocker: true, lockdownOutsideMachine: true, run });
+  const started = await launcher.start('b1b2c3d4', { ...SESSION_ENV, WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://host.docker.internal:7693' });
+  assert.deepEqual(started, { ref: 'woodshed-b1b2c3d4', host: '127.0.0.1', termPort: statusPort, statusPort, shellPort: statusPort, docker: null, locked: true });
+  const session = state.calls.find((c) => c[0] === 'run' && c.includes('woodshed-b1b2c3d4'));
+  assert.ok(session, 'the session container was run');
+  assert.ok(!session.some((a) => a.includes('docker.sock')));
 });
 
 test('stop takes a locked-down session\'s gateway and isolated network with it', async () => {

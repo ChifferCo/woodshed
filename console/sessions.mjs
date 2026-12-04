@@ -23,6 +23,16 @@ export function isAsk(session) {
   return session.kind === 'ask';
 }
 
+/**
+ * Whose Claude plan a shared session may run on: the person who started it, GitHub's login. A question from Slack was
+ * started by a Slack user (`startedBy` is `slack:<id>`), so its plan may be only the GitHub login the fleet mapped the
+ * first asker to at launch (`askerLogin`), which nothing but the fleet sets.
+ * @returns {string|null}
+ */
+export function planStarter(session) {
+  return isAsk(session) ? session.askerLogin ?? null : session.startedBy ?? null;
+}
+
 /** @returns {boolean}  whether the session runs QA on a pull request (qaSessions.mjs), rather than working on it */
 export function isQa(session) {
   return Boolean(session.qa);
@@ -154,13 +164,25 @@ export function routeQa({ sessions, number }) {
 
 /**
  * A shared session, started from GitHub, is open to everyone signed in. A private one, started from My Woodshed,
- * has an `owner` and is open to that login alone.
- * @param {{owner?: string|null}} session
- * @param {string|null} login  who is asking; null where the console has no sign-in
+ * has an `owner` and is open to that login alone. A question from Slack is open to whoever asked it and nobody else,
+ * admins included, as a private session is: `openTo`, the GitHub login People linked the first asker's Slack
+ * account to when the question first named one. It runs on its asker's own Claude, and its card says which of their
+ * settings is missing, which is theirs to see. Everyone in its Slack thread still asks and follows up there. A question
+ * whose asker is not linked is nobody's to open in the console.
+ * @param {{owner?: string|null, kind?: string, openTo?: string|null}} session
+ * @param {string|null} login  who is asking; null where the console has no sign-in, which tells nobody apart
  * @returns {boolean}
  */
 export function canSee(session, login) {
-  return !session.owner || session.owner === login;
+  if (session.owner) return session.owner === login;
+  // A question made before `openTo` was kept has none at all (not null): its asker is the one its plan recorded.
+  if (isAsk(session)) return !login || sameLogin(session.openTo === undefined ? session.askerLogin : session.openTo, login);
+  return true;
+}
+
+// GitHub logins are not case-sensitive, and People's Slack link may keep one in another case than the sign-in's.
+function sameLogin(a, b) {
+  return Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
 }
 
 /**
@@ -426,6 +448,8 @@ export function runsCodex(session) {
  * in it (fleet.allowAgent): the team's Gemini key (geminiProxy.mjs) is for it as for an Antigravity session. Never once the
  * session has seen production data, for an agent started beside another. */
 export function runsAntigravity(session) {
+  // A review whose Antigravity reviews beside the others (reviewAgents.mjs): on the team key alone, never a login.
+  if (isReview(session)) return Boolean(session.review.agents?.includes('antigravity'));
   return session.options?.agent === 'antigravity' || (Boolean(session.owner) && !session.taintedAt && (session.extraAgents ?? []).includes('antigravity'));
 }
 

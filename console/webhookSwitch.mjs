@@ -1,7 +1,7 @@
 // The switches on Console settings, one for each source of webhooks: GitHub's and Slack's. GitHub's off, the
 // console drops each GitHub delivery as it arrives (the queue or the caller forgets it), stops telling the fleet and
 // the pull request readers that webhooks flow, and so polls GitHub at full speed, as a console with no webhooks does.
-// The poll finds the label and /woodshed comments; what only a webhook starts stops (webhookDispatch.pollMisses).
+// The poll finds the label, the QA label and /woodshed comments; what only a webhook starts stops (webhookDispatch.pollMisses).
 // Slack's off, it drops each mention: nothing else brings them, so questions from Slack go unanswered. Kept in
 // state.json under `webhooks`, so they survive a restart.
 

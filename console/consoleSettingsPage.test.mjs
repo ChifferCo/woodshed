@@ -51,7 +51,7 @@ function openAll(app) {
 // `updates` may be a function, called on each read (throwing as a console that does not answer); `clock.now` stands in
 // for Date.now, and `timers` collects what the page schedules, so a test can run them. Every row is opened once the
 // page has loaded, unless `opened` is false; `hash` is the link the page was opened by.
-async function loadPage(answer, { repos, updates = null, clock = null, timers = null, slack = null, opened = true, hash = '' } = {}) {
+async function loadPage(answer, { repos, updates = null, clock = null, timers = null, slack = null, opened = true, hash = '', readiness = null } = {}) {
   const app = element('div');
   const posted = [];
   const confirms = [];
@@ -73,6 +73,10 @@ async function loadPage(answer, { repos, updates = null, clock = null, timers = 
     h, nav: () => element('nav'), settingsTabs: () => element('nav'), scopePill: () => element('span'), providerWords: {},
     settingsPage: (_match, start) => start(app, { nav: () => element('nav'), interval: (fn, ms) => context.setInterval?.(fn, ms), timeout: (fn, ms) => context.setTimeout(fn, ms), on: (target, type, fn) => target.addEventListener?.(type, fn) }),
     getJson: async (path) => {
+      if (path.startsWith('/api/review-readiness')) {
+        if (!readiness) throw new Error('not asked');
+        return structuredClone(readiness(decodeURIComponent(path.split('repo=')[1])));
+      }
       if (path === '/api/console-settings/projects/repos' && repos) {
         if (repos instanceof Error) throw repos;
         return structuredClone(typeof repos === 'function' ? repos() : repos);
@@ -179,7 +183,7 @@ test('with no Slack on the console, the rows say nothing of a channel', async ()
   assert.deepEqual(channelHints(app), []);
 });
 
-const SETTING = { key: 'maxRunning', label: 'Shared sessions at once', help: 'At most this many.', group: 'sessions', min: 1, max: 20, step: 1, unit: 'sessions', defaultValue: 4, value: 4 };
+const SETTING = { key: 'maxRunning', label: 'Shared sessions at once', help: 'At most this many.', group: 'sessions', min: 1, max: null, step: 1, noLimit: true, unit: 'sessions', defaultValue: 4, value: 4 };
 const WITH_SETTINGS = { ...ANSWER, settings: [SETTING] };
 const sessionsSave = (app) => walk(app).find((e) => e.tag === 'button' && /^(Save|Saving…)$/.test(textOf(e)) && e.className === 'btn btn-open');
 
@@ -712,7 +716,7 @@ test('MCP servers: a test that reaches the server saves and says what it found; 
 
 const NUMBERS = [
   SETTING,
-  { key: 'maxPrivatePerPerson', label: 'My Woodshed sessions per person', help: 'For each person.', group: 'sessions', min: 1, max: 10, step: 1, unit: 'sessions', defaultValue: 3, value: 1 },
+  { key: 'maxPrivatePerPerson', label: 'My Woodshed sessions per person', help: 'For each person.', group: 'sessions', min: 1, max: null, step: 1, noLimit: true, unit: 'sessions', defaultValue: 3, value: 1 },
   { key: 'idleHours', label: 'Pause a session waiting for input after', help: 'Nothing came in.', group: 'sessions', min: 0.25, max: 24, step: 0.25, unit: 'hours', defaultValue: 1, value: 1 },
   { key: 'lifetimeHours', label: 'Stop a working session after', help: 'A backstop.', group: 'sessions', min: 1, max: 24, step: 1, unit: 'hours', defaultValue: 8, value: 8 },
   { key: 'keepAfterCloseDays', label: 'Delete a merged or closed session after', help: 'From its merge.', group: 'retention', min: 0, max: 30, step: 1, unit: 'days', defaultValue: 3, value: 3 },
@@ -753,9 +757,40 @@ test('Running at once and Timeouts each save their own numbers, and leave the ot
   assert.equal(byId(app, 'set-maxRunning').attrs.value, '6', 'what was typed in the other row is kept');
   assert.match(textOf(headOf(app, 'sessions-running')), /Not saved/);
   assert.match(textOf(headOf(app, 'sessions-timeouts')), /Pause after 2 hours waiting for input · stop after 6 hours workingChanged/);
-  byId(app, 'set-maxRunning').listeners.input({ target: { value: '99' } });
-  assert.match(textOf(byId(app, 'sessions-running')), /Must be from 1 to 20 sessions\./);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '-3' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Must be 1 sessions or more\./);
   assert.equal(buttonIn(byId(app, 'sessions-running'), 'Save').attrs.disabled, '');
+  byId(app, 'set-idleHours').listeners.input({ target: { value: '30' } });
+  assert.match(textOf(byId(app, 'sessions-timeouts')), /Must be from 0\.25 to 24 hours\./, 'a setting with a ceiling keeps it');
+});
+
+test('how many run at once has no ceiling, and an Unlimited box that saves no limit and gives the number back', async () => {
+  const { app, posted } = await loadPage({ ...ANSWER, settings: NUMBERS });
+  posted.reply = (path, body) => ({ settings: NUMBERS.map((s) => (s.key in body.values ? { ...s, value: body.values[s.key] } : s)) });
+  assert.match(textOf(byId(app, 'sessions-running')), /1 or more sessions, or unlimited · default 4/);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
+  assert.doesNotMatch(textOf(byId(app, 'sessions-running')), /Must be/, '500 at once is allowed');
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '0' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Must be 1 sessions or more\./, 'a 0 typed in the field is a mistake, not no limit: only the box makes it unlimited');
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, undefined);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: 'unlimited' } });
+  assert.match(textOf(byId(app, 'sessions-running')), /Give a number\./, 'nor is the word, typed or pasted');
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, undefined);
+  byId(app, 'set-maxRunning').listeners.input({ target: { value: '500' } });
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: true } });
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: false } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '500', 'ticked and unticked before a save, the field gives back what was typed');
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: true } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.disabled, '', 'the number is off while there is no limit');
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '');
+  buttonIn(byId(app, 'sessions-running'), 'Save').listeners.click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: '/api/console-settings', body: { values: { maxRunning: 0 } } }]);
+  assert.match(textOf(byId(app, 'sessions-running')), /Shared sessions at once: 4 sessions → unlimited/);
+  assert.match(textOf(headOf(app, 'sessions-running')), /Unlimited shared sessions · 1 My Woodshed session per person/);
+  assert.equal(byId(app, 'set-maxRunning-unlimited').attrs.checked, '', 'the box stays ticked once saved');
+  byId(app, 'set-maxRunning-unlimited').listeners.change({ target: { checked: false } });
+  assert.equal(byId(app, 'set-maxRunning').attrs.value, '4', 'unticked, the field takes back the default');
 });
 
 test('the old #slack, followed while the page is shown, lands on the Slack group', async () => {
@@ -778,4 +813,36 @@ test('a link that names a row opens it: the repos open on Add a repo, and the ol
   const none = await loadPage({ ...ANSWER, projects: [] }, { opened: false });
   assert.ok(isOpen(none.app, 'repos-add'), 'with no repo yet, Add a repo is open');
   assert.match(textOf(byId(none.app, 'repos-none')), /^No repo yetSo no session can start\. The first one added becomes the default\.$/);
+});
+
+test('a repo added shows what it still needs, with a link, and the next try clears it even when the browser refuses it', async () => {
+  const { app, posted } = await loadPage(ANSWER);
+  const step = 'An owner of acme installs the reviewer App on acme/web: https://github.com/apps/r/installations/new.';
+  posted.reply = () => ({ ...ANSWER, nextSteps: [{ key: 'reviewer-installed', step }] });
+  const field = () => walk(app).find((e) => e.attrs.id === 'repos-add__repo');
+  const addOf = () => walk(app).find((e) => e.tag === 'button' && /^Add repo$/.test(textOf(e)));
+  field().listeners.input({ target: { value: 'acme/web' } });
+  addOf().listeners.click();
+  await tick();
+  const steps = () => walk(app).filter((e) => e.tag === 'li' && /reviewer App/.test(textOf(e)));
+  assert.equal(steps().length, 1);
+  const a = walk(steps()[0]).find((e) => e.tag === 'a');
+  assert.deepEqual([a.attrs.href, textOf(a)], ['https://github.com/apps/r/installations/new', 'github.com/apps/r/installations/new ↗'], 'the full stop is not part of the link');
+  field().listeners.input({ target: { value: 'not a repo' } });
+  addOf().listeners.click();
+  assert.equal(steps().length, 0, 'the old steps do not sit beside a new error');
+});
+
+test('each repo\'s row says what it still needs, from the readiness check, and a repo the check cannot read shows none', async () => {
+  const step = 'An owner of acme installs the reviewer App on acme/app: https://github.com/apps/r/installations/new.';
+  const { app } = await loadPage(ANSWER, { readiness: (repo) => {
+    if (repo === 'acme/old') throw new Error('x');
+    return { missing: [{ key: 'repo', step: 'An admin adds it.' }, { key: 'reviewer-installed', step }] };
+  } });
+  await tick();
+  await tick();
+  const first = byId(app, 'repo-r');
+  assert.match(textOf(headOf(app, 'repo-r')), /1 to do/);
+  assert.match(textOf(first), /installs the reviewer App on acme\/app/);
+  assert.doesNotMatch(textOf(first), /An admin adds it/, 'the repo step is not one of the repo\'s own');
 });
