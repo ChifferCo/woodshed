@@ -445,12 +445,17 @@ test('a session starts, messages, reads and stops the agents beside its own, thr
   assert.deepEqual(asked[1].body, { text: '[Message from this session\'s own agent]\n\nAlso the rounding case.' }, 'headed, so the agent and its Chat tell it from the person');
   assert.equal((await api.call('POST', '/agents', { token, body: { prompt: '  ' } })).status, 400);
   // Plan first's reviewers: each agent a pool names starts as that agent, never as claude; one the console does not know is refused.
-  for (const agent of ['antigravity', 'grok', 'opencode']) {
+  for (const agent of ['antigravity', 'opencode']) {
     const before = asked.length;
     assert.equal((await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan', agent } })).status, 200, agent);
     assert.equal(asked[before].body.agent, agent);
     assert.equal(asked[before].bySession, true, 'asked for by the session\'s own agent: no personal login goes with it');
   }
+  const beforeGrok = asked.length;
+  const grok = await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan', agent: 'grok' } });
+  assert.equal(grok.status, 409);
+  assert.match(grok.body.error, /cannot start Grok for itself/);
+  assert.equal(asked.length, beforeGrok, 'no grant on the owner\'s xAI key is opened by a session\'s own agent');
   const unnamed = asked.length;
   await api.call('POST', '/agents', { token, body: { prompt: 'Evaluate the plan' } });
   assert.equal(asked[unnamed].body.agent, 'claude', 'none named: claude, as before');

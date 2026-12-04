@@ -298,6 +298,9 @@ export function createSessionStarts({
       // loose as the calling session, never looser, by the rule a session it starts gets (shared/agents.cjs, modeForStartedSession).
       if (body.agent !== undefined && !agents.AGENT_IDS.includes(body.agent)) return reply(res, 400, { error: `agent must be ${agents.AGENT_IDS.join(', ')}` });
       const agent = body.agent ?? 'claude';
+      // Grok beside another agent opens a grant on the owner's xAI key for the rest of the run, so only the owner's own click
+      // (the page's + Another agent) starts it: a session's own agent never does.
+      if (agent === 'grok' && agents.agentOfSession(session) !== 'grok') return reply(res, 409, { error: 'a session cannot start Grok for itself, since that opens paid access: your person starts it from + Another agent' });
       const permissionMode = agents.modeForStartedSession(agents.agentOfSession(session), session.options?.permissionMode || 'auto', agent);
       console.log('sessionStarts: agent asked for', { from: session.id, agent, permissionMode });
       return agentAction(req, res, route, login, { bySession: true, body: {
