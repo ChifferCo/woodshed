@@ -62,7 +62,8 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
   Needs you line says `Reading what codex asks…`, with no button; then, with no approval on it, the line to the TUI tab
   above. With one, the line says `codex asks: <its own question>` (claude's with what it is, `Bash command: Do you want
   to proceed?`), then what it would run in a mono box on `stopped` with a `line-soft` border (`radius 6`, the reason
-  last), then three buttons at the right: quiet `btn-plain` **TUI tab** and **Deny**, and **Approve** outlined in
+  last; it grows to the whole of what is asked, up to `min(24em, 45vh)` (about 16 lines), then scrolls, so an MCP
+  tool's arguments, description and the rule that made it ask are in view before Approve), then three buttons at the right: quiet `btn-plain` **TUI tab** and **Deny**, and **Approve** outlined in
   `wait`, the line's own colour. While one is on its way it says `Approving…` or `Denying…` and both are off; a refusal
   is a `bad` line in the box, `Not answered: <reason>. Answer in the TUI tab.` Once answered, until the agent's state
   moves, the line is `Approved` or `Denied` in `ink` 600 and `· waiting for codex` in `sub`, with no border. Approve is
