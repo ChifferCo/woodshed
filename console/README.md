@@ -2863,7 +2863,9 @@ Finished. While it waits, a review verdict asking for changes on
 its head commit, or a suite that failed or was skipped there, is typed
 into the session, once each, with the `rerun` tags to put on the next commit, and a paused session is resumed with it.
 A pull request older than the session is never posted: a resumed
-branch's, or the one a PR's own session works on.
+branch's, or the one a PR's own session works on. Nor is one whose URL is on another repo than the session's
+project's, since its number is read on the project's repo (`slack: pull request on another repo than the session's
+project, not tracked`).
 
 **A conflict with the base branch.** A pull request GitHub says it cannot merge (`mergeable_state` `dirty`, as once
 another pull request merged under it) runs no checks, so it is never posted while it conflicts: its session hears it
