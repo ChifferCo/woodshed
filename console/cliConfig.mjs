@@ -106,7 +106,9 @@ export function hostSettingsView(listed) {
 export function hostValueProblem(setting, value) {
   if (typeof value !== 'string') return `${setting.key} takes ${setting.kind === 'switch' ? 'on or off' : 'one line of text'}`;
   if (setting.kind === 'switch') return ['on', 'off'].includes(value) ? null : `${setting.key} takes on or off`;
-  if (!value.trim() || value.length > 200 || /[\p{Cc}]/u.test(value)) return `${setting.key} takes one line of text, at most 200 characters`;
+  // No control or format marks (a direction override, a zero-width space): the dialog is the person's guard, and shows
+  // the value exactly as the program's apply gets it.
+  if (!value.trim() || value.length > 200 || /[\p{Cc}\p{Cf}]/u.test(value)) return `${setting.key} takes one line of plain text, at most 200 characters`;
   const kind = secretContent(value);
   if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm`;
   if (keyLike(value)) return 'that looks like a key or token: it is never sent here, nor shown to confirm';

@@ -3582,7 +3582,14 @@ export function createHandler({
       for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
     }
     // The program's own setting: its `apply` makes it, and checks again that the person may (it was asked earlier).
-    if (taken.path === HOST_CONFIG_PATH) return answerHostChange(res, id, login, taken.body);
+    if (taken.path === HOST_CONFIG_PATH) {
+      // Asked of the program's scope as it was: one it no longer offers is not made.
+      if (!hostScope || taken.body?.scope !== hostScope.scope) {
+        configConfirm.settle(login, id, 'refused', 'the console no longer offers those settings', 404);
+        return reply(res, 200, { state: 'refused', error: 'the console no longer offers those settings', status: 404, waiting: configConfirm.waiting(login) });
+      }
+      return answerHostChange(res, id, login, taken.body);
+    }
     // What it is before, to tell whether this Confirm changed anything: another may have saved the same meanwhile.
     const before = await viewAfter(taken.path, login).catch(() => null);
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });

@@ -555,6 +555,7 @@ test('what a program\'s settings hook lists is made safe, and its scope must be 
   assert.equal(hostSettingsView('nope').length, 0);
   assert.match(hostValueProblem({ key: 'name', kind: 'text' }, 'x'.repeat(201)), /at most 200 characters/);
   assert.match(hostValueProblem({ key: 'name', kind: 'text' }, 'a\nb'), /one line/);
+  for (const mark of ['\u202e', '\u200b', '\u2066']) assert.match(hostValueProblem({ key: 'name', kind: 'text' }, `Acme${mark}moc.evil`), /plain text/, 'no direction or zero-width marks: the dialog shows what apply gets');
   assert.equal(hostValueProblem({ key: 'name', kind: 'text' }, 'Acme Widgets'), null);
 });
 
