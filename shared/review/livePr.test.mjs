@@ -30,3 +30,9 @@ test('a pull request the page put in the merge queue stays queued while GitHub s
   assert.equal(settleLivePr(queued, { ...open }), queued);
   assert.equal(settleLivePr(queued, { ...open, state: 'merged' }).state, 'merged');
 });
+
+test('a pull request that was closed and is reopened on GitHub replaces Closed; Merged stays final', () => {
+  const closed = { ...open, state: 'closed', review: null };
+  assert.equal(settleLivePr(closed, open).state, 'open');
+  assert.equal(settleLivePr({ ...open, state: 'merged' }, open).state, 'merged');
+});

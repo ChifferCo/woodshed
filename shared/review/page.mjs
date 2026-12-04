@@ -2481,7 +2481,7 @@ ${DARK_PALETTE}
       }
       // The draft on screen stays until GitHub's answer replaces it: the minute's check would otherwise leave a redraw
       // in that second with no comments drawn.
-      var got = await api('GET', '/reviews/' + state.session + '/comments');
+      var got = await api('GET', '/reviews/' + state.session + '/comments?pr=' + state.livePr.number);
       draft = {
         prId: got.prId || null,
         headSha: got.headSha || null,

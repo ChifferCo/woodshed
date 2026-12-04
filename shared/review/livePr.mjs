@@ -10,8 +10,9 @@
  */
 export function settleLivePr(current, answer) {
   if (!current || !answer || answer.number !== current.number) return current;
-  // Merged or closed is final: a cached open read that is older than the page's own merge never undoes it.
-  if ((current.state === 'merged' || current.state === 'closed') && answer.state !== current.state) return current;
+  // Merged is final: a cached open read that is older than the page's own merge never undoes it. Closed is not: a
+  // pull request reopened on GitHub answers open or draft, and replaces it.
+  if (current.state === 'merged' && answer.state !== 'merged') return current;
   // Waiting in the merge queue is the page's own knowledge until GitHub says otherwise.
   const queued = current.queued && answer.state === 'open' ? { queued: true } : {};
   const next = { ...answer, ...queued };

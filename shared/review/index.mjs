@@ -61,7 +61,7 @@ import {
 } from './qa.mjs';
 import { enqueuePr, fetchMergeReadiness, mergeBlocker, mergePr } from './merge.mjs';
 import { buildCodebaseMap } from './codebaseMap.mjs';
-import { pullRequestsFor, schedulePrRefresh } from '../prStatus.mjs';
+import { pullRequestByNumber, pullRequestsFor, schedulePrRefresh } from '../prStatus.mjs';
 
 // Set by install.sh's throwaway verify instance, which boots the server purely
 // to check that the pages parse and must never spawn a model or touch a repo.
@@ -1031,8 +1031,7 @@ export async function handleReviewRequest(req, res, ctx) {
   }
 
   if (req.method === 'GET' && !section) {
-    const hint = Number(url.searchParams.get('pr'));
-    json(res, 200, statusPayload(session, Number.isSafeInteger(hint) && hint > 0 ? hint : null));
+    json(res, 200, statusPayload(session, hintedPrOf(url)));
     return true;
   }
   // Review this session's own worktree against the default branch, or re-take a review
@@ -1090,7 +1089,7 @@ export async function handleReviewRequest(req, res, ctx) {
   // throwing the lot away. The draft lives on GitHub, not here, so all four
   // are thin wrappers over it.
   if (req.method === 'GET' && section === '/comments') {
-    await handleCommentsRead(res, ctx, session);
+    await handleCommentsRead(res, ctx, session, hintedPrOf(url));
     return true;
   }
   if (req.method === 'POST' && section === '/comments') {
@@ -1337,10 +1336,10 @@ function handleDiscardReview(res, ctx, session) {
  * A review's pull request, and the slug to reach it by, or the reason not to.
  * Shared by the three routes that all need the same two facts first.
  */
-async function prContextFor(ctx, session) {
+async function prContextFor(ctx, session, hintedPr = null) {
   const review = readSessionReview(session);
   if (!review) return { ok: false, status: 404, error: 'no review for this session' };
-  const live = livePrFor(review);
+  const live = livePrFor(review, hintedPr);
   if (!live) {
     return { ok: false, status: 409, error: 'this branch has no pull request' };
   }
@@ -1399,8 +1398,8 @@ async function handleConversations(payload, res, ctx, session) {
   return ctx.json(res, result.ok ? 200 : result.status, result);
 }
 
-async function handleCommentsRead(res, ctx, session) {
-  const got = await prContextFor(ctx, session);
+async function handleCommentsRead(res, ctx, session, hintedPr = null) {
+  const got = await prContextFor(ctx, session, hintedPr);
   // No pull request means no draft, which is an empty answer rather than an
   // error: the page draws no comment controls either.
   if (!got.ok) {
@@ -1762,6 +1761,12 @@ async function takeRefreshReview(res, ctx, session) {
  * approve, and offering it would be the page inviting a request that GitHub
  * will refuse.
  */
+/** The pull request number an open page holds, sent as `?pr=`; null when absent or not a number. */
+function hintedPrOf(url) {
+  const hint = Number(url.searchParams.get('pr'));
+  return Number.isSafeInteger(hint) && hint > 0 ? hint : null;
+}
+
 function livePrFor(review, hintedPr = null) {
   // A pull request review knows its number but stores only what was true at
   // launch. A branch review knows no number at all. Both look the same way
@@ -1771,10 +1776,9 @@ function livePrFor(review, hintedPr = null) {
   const want = review?.kind === 'pr' ? review.pr : hintedPr;
   if (branch) {
     schedulePrRefresh([branch]);
-    const found = pullRequestsFor([branch]);
     const match = want
-      ? found.find((pr) => pr.number === want)
-      : found.find((pr) => pr.state === 'open' || pr.state === 'draft');
+      ? pullRequestByNumber([branch], want)
+      : pullRequestsFor([branch]).find((pr) => pr.state === 'open' || pr.state === 'draft');
     if (match) {
       return {
         number: match.number,
