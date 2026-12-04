@@ -1590,6 +1590,48 @@ test('a pull request put back to wait whose repo changed meanwhile is dropped, n
   assert.equal(slack.replies.filter((r) => /are resolved/.test(r.markdown)).length, 0, 'nothing in the old thread');
 });
 
+test('a pull request put back to wait whose repo changed meanwhile is dropped before it is read, the other repo\'s conflict told to nobody', async () => {
+  const { slack, store, session, github } = setup();
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  let repo = 'acme/app';
+  const told = [];
+  const gaveUp = [];
+  slack.postResult = { channel: 'C1', ts: '111.222' };
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: {
+      feedback: (item, text, opts) => (opts?.why === 'merge conflict' ? (told.push(text), true) : false), resumable: () => true,
+      sameRepo: (item) => item.repo === repo, gaveUp: (item, info) => gaveUp.push(info),
+    },
+  });
+  await announcer.track(session, APP);
+  await announcer.check();
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  clock += 5 * MINUTE;
+  await announcer.check();
+  assert.deepEqual([told.length, store.state.slackPending.length], [1, 1]);
+  // Restarted with another repo as the default, whose #7 also conflicts, on a new head.
+  repo = 'acme/other';
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY, head: { sha: 'other-head' } });
+  const reads = github.reads;
+  const comments = github.comments.length;
+  clock += MINUTE;
+  await announcer.check();
+  assert.equal(github.reads, reads, 'not read');
+  assert.deepEqual([told.length, gaveUp, store.state.slackPending, github.comments.length], [1, [], [], comments]);
+});
+
+test('a ready pull request still unknown once it has waited as long as it may is posted without the answer', async () => {
+  const { announcer, slack, session, advance } = setup({ pull: { mergeable_state: 'unknown' } });
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 0);
+  advance(8 * 24 * 60 * MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+});
+
 test('a pull request with no repo kept is posted but not followed', async () => {
   const { announcer, slack, store, session } = setup();
   await announcer.track(session);

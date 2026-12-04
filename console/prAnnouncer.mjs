@@ -741,6 +741,10 @@ export function createPrAnnouncer({
         pinned.delete(item);
       }
     }
+    // A shared item keeps its repo: once that is no longer its project's (a default project replaced by another repo),
+    // the number names another repo's pull request, which nothing of this item's session may be told of. Before any
+    // read. An item tracked before items kept their repo has none, and goes on as before.
+    if (item.repo && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
     if (item.autoMergeSince) return decideAgain(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
@@ -762,8 +766,9 @@ export function createPrAnnouncer({
       return;
     }
     if (passed) {
-      // GitHub still working out whether it merges: the post waits for its answer, read again at the next check.
-      if (pull.mergeable_state === 'unknown') {
+      // GitHub still working out whether it merges: the post waits for its answer, read again at the next check, and
+      // goes out without it once the pull request has waited as long as it may.
+      if (pull.mergeable_state === 'unknown' && !gaveUp) {
         console.log('slack: ready, waiting for GitHub to work out whether it conflicts', { number: item.number });
         return;
       }
