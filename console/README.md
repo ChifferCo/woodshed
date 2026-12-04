@@ -3780,7 +3780,8 @@ everyone; a person's own layer never reaches a review, a QA run or a question fr
 whole built-in text and keeps the `{{NAME}}` placeholders it wants filled in, the same ones the built-in has and no
 others; a text over 48 KB, with an unknown placeholder or that looks like a credential is refused. Saving nothing puts
 the built-in back. The repo's own review instructions (`.woodshed/review.md`) and QA notes (`.woodshed/qa.md`), and
-the instructions of Repo settings, are added to the prompt as before: replacing the prompt does not change them. What
+the instructions of Repo settings, are still staged for the session as before, but a replacement is what points the
+agent at them: keep the built-in's lines that tell it to read `{{DIR}}/instructions.md`, or they go unread. What
 a prompt does not cover, because it is built in code with an output the console reads, stays Woodshed's: the Review
 tab's analysis, chat and explain prompts, the hand-off prompt and Set up app's.
 
