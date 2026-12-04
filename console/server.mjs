@@ -269,7 +269,7 @@ import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, HOST_CONFIG_PATH, hostScopeOf, hostSettingsView, hostValueProblem, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
@@ -994,8 +994,10 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null,
 }) {
+  // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
+  const hostScope = hostScopeOf(hostSettings);
   // Settings changes the command line asked for, each waiting for its person's own yes on a page (configConfirm.mjs).
   const configConfirm = givenConfigConfirm ?? createConfigConfirm();
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
@@ -3403,6 +3405,10 @@ export function createHandler({
     const { pathname } = url;
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
+    if (pathname === HOST_CONFIG_PATH) {
+      const listed = await hostList(res, url.searchParams.get('scope'), login);
+      return listed && reply(res, 200, { scope: hostScope.scope, label: hostScope.label, settings: listed });
+    }
     if (pathname === CLI_CONSOLE_CONFIG_PATH) {
       if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
       if (!(await cliAdminOr(res, login))) return undefined;
@@ -3505,6 +3511,7 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     if (pathname === CONSOLE_SETTINGS_PATH) return askConsoleSettingsChange(req, res, body, login, signedIn);
+    if (pathname === HOST_CONFIG_PATH) return askHostSettingsChange(req, res, body, login, signedIn);
     const view = () => configView({ userSettings, projectsView }, login);
     // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
     const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
@@ -3537,9 +3544,56 @@ export function createHandler({
     return keepForConfirm(req, res, { login, signedIn, pathname: CONSOLE_SETTINGS_PATH, body, rows, keep: [], scope: 'console' });
   }
 
+  // The program's settings for `login`, made safe (hostSettingsView), or null with the reply given: no such scope, not
+  // theirs to read (the hook's null), or the hook failing, which is the program's and is answered, never thrown.
+  async function hostList(res, scope, login) {
+    if (!hostScope || scope !== hostScope.scope) {
+      reply(res, 404, { error: hostScope ? `this console's settings scopes are my, console and ${hostScope.scope}` : 'this console has no settings of the program it runs in: the scopes are my and console' });
+      return null;
+    }
+    let listed;
+    try {
+      listed = await hostSettings.list({ login });
+    } catch (err) {
+      console.warn('cliSessions: the program\'s settings not read', { login, scope, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      reply(res, 502, { error: `${hostScope.label} could not be read: try again` });
+      return null;
+    }
+    if (listed === null) {
+      reply(res, 403, { error: `${hostScope.label} are not yours to read` });
+      return null;
+    }
+    return hostSettingsView(listed);
+  }
+
+  // One of an embedding program's settings, asked from the command line: listed for the person, its value checked here
+  // and by the program's `check`, then kept for the same yes; the program's `apply` makes it on Confirm.
+  async function askHostSettingsChange(req, res, body, login, signedIn) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['scope', 'key', 'value'].includes(k))) {
+      return reply(res, 400, { error: 'a change of the program\'s settings is {scope, key, value} and nothing else' });
+    }
+    const listed = await hostList(res, body.scope, login);
+    if (!listed) return undefined;
+    const setting = listed.find((s) => s.key === body.key);
+    if (!setting) return reply(res, 400, { error: `not one of ${hostScope.label}: ${listed.map((s) => s.key).join(', ') || 'none'}` });
+    const problem = hostValueProblem(setting, body.value);
+    if (problem) return reply(res, 400, { error: problem });
+    let refused = null;
+    try {
+      refused = (await hostSettings.check?.({ login, key: setting.key, value: body.value })) ?? null;
+    } catch (err) {
+      console.warn('cliSessions: the program\'s settings check failed', { login, key: setting.key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      return reply(res, 502, { error: `${hostScope.label} could not check it: try again` });
+    }
+    if (typeof refused === 'string' && refused) return reply(res, 400, { error: refused.slice(0, 200) });
+    if (setting.value === body.value) return reply(res, 200, { scope: hostScope.scope, label: hostScope.label, settings: listed });
+    const rows = [{ what: `${hostScope.label} › ${setting.label}`, now: setting.value || '(none)', after: body.value }];
+    return keepForConfirm(req, res, { login, signedIn, pathname: HOST_CONFIG_PATH, body: { scope: hostScope.scope, key: setting.key, value: body.value }, rows, keep: [], scope: hostScope.scope, scopeLabel: hostScope.label, scopeNote: hostScope.note });
+  }
+
   // A change kept for its person's yes, and the command line told where it waits.
-  function keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep, scope = 'my' }) {
-    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep, scope });
+  function keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep, scope = 'my', scopeLabel = null, scopeNote = null }) {
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep, scope, scopeLabel, scopeNote });
     if (!change) return reply(res, 429, { error });
     const path = `/settings?confirm=${change.id}`;
     // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
@@ -3583,6 +3637,15 @@ export function createHandler({
       }
       for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
     }
+    // The program's own setting: its `apply` makes it, and checks again that the person may (it was asked earlier).
+    if (taken.path === HOST_CONFIG_PATH) {
+      // Asked of the program's scope as it was: one it no longer offers is not made.
+      if (!hostScope || taken.body?.scope !== hostScope.scope) {
+        configConfirm.settle(login, id, 'refused', 'the console no longer offers those settings', 404);
+        return reply(res, 200, { state: 'refused', error: 'the console no longer offers those settings', status: 404, waiting: configConfirm.waiting(login) });
+      }
+      return answerHostChange(res, id, login, taken.body);
+    }
     // What it is before, to tell whether this Confirm changed anything: another may have saved the same meanwhile.
     const before = await viewAfter(taken.path, login).catch(() => null);
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
@@ -3612,6 +3675,28 @@ export function createHandler({
     return reply(res, 200, { state: 'refused', error: why, status: held.status, waiting: configConfirm.waiting(login) });
   }
 
+  async function answerHostChange(res, id, login, { key, value }) {
+    try {
+      await hostSettings.apply({ login, key, value });
+    } catch (err) {
+      // A refusal the program words for the person (`shown`), or its failure, said as such and logged.
+      const why = err?.shown ? String(err.message).slice(0, 200) : `${hostScope?.label ?? 'The program'} could not make the change`;
+      const status = err?.shown ? (Number(err.status) || 400) : 502;
+      if (!err?.shown) console.warn('configConfirm: the program\'s settings not changed', { login, id, key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      configConfirm.settle(login, id, 'refused', why, status);
+      return reply(res, 200, { state: 'refused', error: why, status, waiting: configConfirm.waiting(login) });
+    }
+    // Made: answered as such, though its settings cannot be read now (the command line then says it cannot tell the value).
+    let after = { scope: hostScope.scope, label: hostScope.label, settings: [] };
+    try {
+      after = { ...after, settings: hostSettingsView(await hostSettings.list({ login })) };
+    } catch {
+      // As above.
+    }
+    configConfirm.settle(login, id, 'confirmed', null, null, after, true);
+    return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
+  }
+
   const handle = async function handle(req, res) {
     // An app port answers its session's app and nothing else: the console's own pages there would share the app's origin.
     if (appPorts?.owns(req.socket?.localPort)) return appPortRequest(req, res, req.socket.localPort);
@@ -3633,7 +3718,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_CONSOLE_CONFIG_PATH || url.pathname === CLI_SHOW_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_CONSOLE_CONFIG_PATH || url.pathname === HOST_CONFIG_PATH || url.pathname === CLI_SHOW_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -4009,7 +4094,7 @@ export function createConsoleUpgrade({ config, fleet, auth = null, members = nul
  *   `repos`, `projectReadiness` and `imageBuilds` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
  *   only the dev console's stand-in (scripts/devHostConsole.mjs) passes them here
  */
-export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null }) {
+export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null, hostSettings = null }) {
   const first = given ?? loadConfig();
   const store = openStore(first.stateDir);
   // An App saved on the setup page is the console's own from the next start.
@@ -4019,7 +4104,7 @@ export async function startConsole({ provider, config: given = null, repos = nul
   const trusted = loaded.trustedIdentitySecret ? createTrustedIdentity({ secret: loaded.trustedIdentitySecret }) : null;
   console.log('console: hosted mode', { githubBroker: Boolean(loaded.githubBroker), trustedIdentity: Boolean(trusted) });
   await checkGh();
-  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds });
+  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds, hostSettings });
   const { config, handle } = installation;
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {

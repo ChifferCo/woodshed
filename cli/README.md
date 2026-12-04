@@ -786,6 +786,14 @@ against the page's bounds before anyone is asked, and waits for the same yes, be
 `Console settings › …`. Someone who is not an admin is refused (exit 3), and so is a Confirm by someone who stopped
 being one since it was asked.
 
+### The settings of the program the console runs in: `--scope <its scope>`
+
+A console embedded in another program may offer that program's own settings (its `hostSettings` hook,
+console/README.md, "Embedding the console") under a scope it names, such as `org`: `config list --scope org` lists them
+(each `on`/`off`, or a line of text), `config get <key> --scope org` reads one, and `config set <key> <value> --scope
+org` asks to change it, with the same yes below; the program checks who may, when it lists them and again when the
+change is confirmed. A scope the console has not is refused with the ones it has.
+
 ### Every change waits for your yes on the console
 
 `config set` never changes a setting by itself. The command line's sign-in may be an agent's (an MCP client acting as

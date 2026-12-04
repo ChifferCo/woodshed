@@ -34,6 +34,7 @@ export const CONFIG_UNAVAILABLE = 'config-unavailable';
 const withUnit = (value, unit) => `${value} ${Number(value) === 1 ? String(unit).replace(/s$/, '') : unit}`;
 const CLI_CONSOLE_CONFIG_PATH = '/api/cli/config/console';
 const CONSOLE_SETTINGS_PATH = '/api/console-settings';
+const HOST_CONFIG_PATH = '/api/cli/config/host';
 // What a config write sends to say it waits for the person's yes (console/configConfirm.mjs, CONFIRMS_HEADER).
 const CONFIRMS_HEADER = 'x-woodshed-confirms';
 
@@ -187,12 +188,15 @@ export async function configCommand({ origin, rest }, ctx) {
   if (words.length > shape) throw fail(`too many words for config ${sub}: put a value with spaces in quotes`);
   // --scope console: Console settings' limits and retention, an admin's, whose keys the console names (consoleConfig).
   const consoleScope = ctx.scope === 'console';
-  if (!consoleScope && key !== undefined && !Object.hasOwn(CONFIG_KEYS, key)) throw refused(`not a config key. Keys: ${Object.keys(CONFIG_KEYS).join(', ')}`);
-  const spec = key && !consoleScope ? CONFIG_KEYS[key] : null;
-  const getCommand = `woodshed config get ${key}${consoleScope ? ' --scope console' : ''}`;
+  // Any other scope is the program the console runs in, whose settings and keys it names (hostConfig).
+  const hostScope = ctx.scope && !['my', 'console'].includes(ctx.scope) ? ctx.scope : null;
+  const myScope = !consoleScope && !hostScope;
+  if (myScope && key !== undefined && !Object.hasOwn(CONFIG_KEYS, key)) throw refused(`not a config key. Keys: ${Object.keys(CONFIG_KEYS).join(', ')}`);
+  const spec = key && myScope ? CONFIG_KEYS[key] : null;
+  const getCommand = `woodshed config get ${key}${myScope ? '' : ` --scope ${ctx.scope}`}`;
   // Set by a confirmed change's answer: whether its Confirm changed anything.
   let confirmedChanged = null;
-  if (sub === 'set' && !consoleScope && key === 'review-models' && reviewModelsBody(value) === null) {
+  if (sub === 'set' && myScope && key === 'review-models' && reviewModelsBody(value) === null) {
     throw refused(`review-models takes default, or reviewer=model words such as claude=sonnet,codex=gpt-5.5`);
   }
   // A switch's on or off is turned into true or false here, so it is checked here, and so is a value of a fixed list
@@ -218,6 +222,8 @@ export async function configCommand({ origin, rest }, ctx) {
     }
     // A change the console no longer has is no old console: the caller says what it means (confirmed below).
     if (out.status === 404 && pathname.startsWith('/api/cli/config/pending/')) return { refusal: { status: 404, error: why ?? 'no such change' } };
+    // A scope this console has not: its answer names the ones it has. One from before the scopes answers no reason.
+    if (out.status === 404 && pathname.startsWith(HOST_CONFIG_PATH) && why) return { refusal: { status: 404, error: why } };
     if (out.status === 404 && (method === 'GET' || !why)) throw fail(`${origin} answered 404: a console from before woodshed config`, { status: CONFIG_UNAVAILABLE });
     if (out.status === 403 && /does not reach this/.test(why ?? '')) throw fail(`${origin} does not let the command line change ${key ?? 'settings'}: a console from before woodshed config`);
     if (out.status >= 400) return { refusal: { status: out.status, error: why ?? `${origin} answered ${out.status}` } };
@@ -229,6 +235,38 @@ export async function configCommand({ origin, rest }, ctx) {
   const view = (body) => Object.fromEntries(Object.keys(CONFIG_KEYS).map((k) => [k, printable(body[k]) ?? null]));
 
   if (consoleScope) return consoleConfig();
+  if (hostScope) return hostConfig();
+
+  // The settings of the program the console runs in, under its scope: what its hook lists, each `on`/`off` or a line of
+  // text, with the same yes on the console as any set. The program says who may read or change each.
+  async function hostConfig() {
+    const read = await ask(`${HOST_CONFIG_PATH}?scope=${encodeURIComponent(hostScope)}`);
+    if (read.refusal) throw read.refusal.status === 404 || read.refusal.status === 403 ? refused(read.refusal.error) : fail(read.refusal.error);
+    const label = printable(read.body.label) ?? hostScope;
+    const list = (Array.isArray(read.body.settings) ? read.body.settings : []).map((s) => ({ key: printable(s.key), label: printable(s.label), kind: s.kind === 'switch' ? 'switch' : 'text', value: printable(s.value) ?? '' }));
+    if (sub === 'list') {
+      if (json) emit({ console: origin, scope: hostScope, label, config: Object.fromEntries(list.map((s) => [s.key, s.value])), settings: list });
+      else for (const s of list) say(`${s.key.padEnd(26)}${s.value || '(none)'}`);
+      return EXIT.done;
+    }
+    const setting = list.find((s) => s.key === key);
+    if (!setting) throw refused(`not one of ${label}. Keys: ${list.map((s) => s.key).join(', ') || 'none'}`);
+    if (sub === 'get') {
+      if (json) emit({ key, scope: hostScope, value: setting.value });
+      else say(setting.value);
+      return EXIT.done;
+    }
+    if (setting.kind === 'switch' && !['on', 'off'].includes(value)) throw refused(`not a value ${key} takes. Valid: on, off`);
+    const out = await ask(HOST_CONFIG_PATH, { method: 'POST', body: { scope: hostScope, key, value } });
+    if (out.refusal) throw out.refusal.status >= 400 && out.refusal.status < 500 ? refused(out.refusal.status === 400 ? `not a value ${key} takes: ${out.refusal.error}` : out.refusal.error) : fail(out.refusal.error);
+    const made = out.status === 202 ? await confirmed(out.body.pending) : out.body;
+    if (typeof made === 'number') return made;
+    const after = (Array.isArray(made.settings) ? made.settings : []).find((s) => s.key === key);
+    const now = after ? printable(after.value) : null;
+    if (json) emit({ event: 'set', scope: hostScope, key, value: now, changed: confirmedChanged ?? now !== setting.value });
+    else say(`${key} is ${now ?? '(unknown)'} (${label}).`);
+    return EXIT.done;
+  }
 
   // Console settings' limits and retention, for an admin: everyone's, the same yes on the console as any set.
   async function consoleConfig() {

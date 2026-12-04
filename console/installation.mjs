@@ -289,6 +289,11 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  *   tabs of its own pages to Settings (`[{label, href}]`, server.mjs's settingsTabsOf; each page is drawn with
  *   settingsFrame, as are the menu's own pages). `repoPage({name, repo, headers})` adds groups of its own after a
  *   repo's settings page's (repoSettings.mjs, `host`): markup made with settingsMarkup.mjs, or null for none.
+ *   `hostSettings` ({scope, label, note?, list, check?, apply}) puts settings of the program's own on the command line,
+ *   `woodshed config --scope <scope>`, each change kept for its person's yes as any config set (cliConfig.mjs,
+ *   README.md "Embedding the console"). `configConfirm` (configConfirm.mjs's createConfigConfirm) is where those
+ *   changes wait: a program that makes this installation again (its settings changed) passes the same one, so a change
+ *   waiting, or answered and not yet read by its command line, outlives it.
  *   `envSources` says which of a repo's env files get their installation values from a source of the program's own,
  *   such as a secret manager, in place of the values typed on the repo's page: `view` for the pages (each file's
  *   `{label, on, keys?, markup?, scripts?}`, never a value), `forSession` the text of each file whose source is on, at a
@@ -326,12 +331,15 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
  * @returns {Promise<object>}  the installation: `handle` and `upgrade` for the console's server, `sessionApi` for the
  *   session API's, `start` and `stop` for its loops
  */
-export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, imageBuilds = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined }) {
+export async function createInstallation({ config: loaded, store, provider, trusted = null, githubSetup = null, userMenu = null, settingsTabs = null, repoPage = null, envSources = null, signOut = null, newId = undefined, repos = null, projectReadiness = null, imageBuilds = null, stillSignedIn = null, hostApp = null, woodshedUpdate: followUpdates = true, githubConnect = null, slackEventsUrl = null, slackInstall = null, members: memberList = null, mcpServers: mcpServersHook = null, cliDevices = undefined, hostSettings = null, configConfirm = null }) {
   checkMembersHook(memberList, trusted);
   if (mcpServersHook && ['list', 'save', 'remove'].some((f) => typeof mcpServersHook[f] !== 'function')) throw new Error('mcpServers needs list, save and remove');
   if (projectReadiness != null && typeof projectReadiness !== 'function') throw new Error('projectReadiness must be a function');
   if (imageBuilds != null && typeof imageBuilds !== 'function') throw new Error('imageBuilds must be a function');
   if (repoPage != null && typeof repoPage !== 'function') throw new Error('repoPage must be a function');
+  if (hostSettings != null && (typeof hostSettings !== 'object' || typeof hostSettings.list !== 'function' || typeof hostSettings.apply !== 'function' || !/^[a-z][a-z-]{0,19}$/.test(String(hostSettings.scope ?? '')) || ['my', 'console'].includes(hostSettings.scope))) {
+    throw new Error('hostSettings must be {scope, label, list, apply, check?}, its scope a lowercase word other than my and console');
+  }
   checkEnvSources(envSources);
   if (stillSignedIn != null && typeof stillSignedIn !== 'function') throw new Error('stillSignedIn must be a function');
   if (slackEventsUrl != null && typeof slackEventsUrl !== 'function') throw new Error('slackEventsUrl must be a function');
@@ -633,6 +641,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     userMenu,
     settingsTabs,
     repoPage,
+    hostSettings,
+    configConfirm,
     stillSignedIn,
     signOut,
     appPorts,

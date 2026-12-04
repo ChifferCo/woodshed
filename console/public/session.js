@@ -1611,7 +1611,7 @@
   document.addEventListener('focusin', (e) => {
     const name = peekable() && e.target.closest?.('.rail .rcard .rname');
     if (name && name.matches(':focus-visible')) peekSoon(name.closest('.rcard').dataset.session, 'focus', name.closest('.rcard').classList.contains('is-copy'));
-    // The redraw giving a project chip its focus back is not the person moving on from the card the pointer rests on.
+    // The redraw giving the project dropdown its focus back is not the person moving on from the card the pointer rests on.
     else if (peek.by === 'focus') hidePeek();
   });
   // A window made phone-wide, or a pointer that can no longer hover, takes the card away.
@@ -1683,20 +1683,48 @@
     render();
   }
 
-  // All, then a chip per project with its colour and how many of the sessions the rail shows are on it. They are the
-  // legend of the cards' edges too. A rail with no sessions has nothing to filter.
-  function projectChips(listed) {
+  // A dropdown of All, then each project with its colour and how many of the sessions the rail shows are on it. The
+  // swatches are the legend of the cards' edges too. Built once and updated in place, so a refresh neither closes it nor
+  // takes the focus off the row someone is on. A rail with no sessions has nothing to filter.
+  let projectMenu = null;
+  function projectPicker(listed) {
     if (!projectsShown() || !listed.length) return null;
+    if (!projectMenu) {
+      const summary = h('summary', { class: 'proj-sum', title: 'Filter the rail by project' });
+      const list = h('div', { class: 'proj-list', role: 'group', 'aria-label': 'Project' });
+      const el = h('details', { class: 'proj-menu' }, summary, list);
+      document.addEventListener('click', (e) => { if (el.open && !el.contains(e.target)) el.open = false; });
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !el.open) return;
+        el.open = false;
+        summary.focus();
+      });
+      projectMenu = { el, summary, list, shown: '' };
+    }
+    const { el, summary, list } = projectMenu;
     const current = railProject();
     const counts = window.WoodshedProjectColors.countByProject(listed);
-    const chip = (name, label, n, color) => h('button', {
-      type: 'button', class: `proj-chip${color ? ` proj-${color}` : ''}`, 'aria-pressed': String(current === name), 'data-project': name ?? '',
-      title: name ? `Only the sessions on ${name}` : 'Every project\'s sessions',
-      onclick: () => pickProject(name),
-    }, name && h('span', { class: 'proj-swatch', 'aria-hidden': 'true' }), label, h('span', { class: 'n' }, n));
-    return h('div', { class: 'rail-projects', role: 'group', 'aria-label': 'Project' },
-      chip(null, 'All', listed.length, null),
-      projectList().map((p) => chip(p.name, p.name, counts[p.name] || 0, p.color)));
+    const entries = [{ name: null, label: 'All projects', n: listed.length, color: null },
+      ...projectList().map((p) => ({ name: p.name, label: p.name, n: counts[p.name] || 0, color: p.color }))];
+    const swatch = (e) => e.name && h('span', { class: 'proj-swatch', 'aria-hidden': 'true' });
+    const shown = JSON.stringify([current, entries]);
+    if (shown !== projectMenu.shown) {
+      projectMenu.shown = shown;
+      list.replaceChildren(...entries.map((e) => h('button', {
+        type: 'button', class: `proj-row${e.color ? ` proj-${e.color}` : ''}`, 'aria-pressed': String(current === e.name), 'data-project': e.name ?? '',
+        title: e.name ? `Only the sessions on ${e.name}` : 'Every project\'s sessions',
+        onclick: () => {
+          el.open = false;
+          summary.focus();
+          pickProject(e.name);
+        },
+      }, swatch(e), h('span', { class: 'proj-name' }, e.label), h('span', { class: 'n' }, e.n))));
+      const picked = entries.find((e) => e.name === current) ?? entries[0];
+      summary.className = `proj-sum${picked.color ? ` proj-${picked.color}` : ''}`;
+      summary.replaceChildren(...[swatch(picked), h('b', { class: 'proj-what' }, picked.label), h('span', { class: 'n' }, picked.n),
+        h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')].filter(Boolean));
+    }
+    return h('div', { class: 'rail-projects' }, el);
   }
 
   // Each zone's dot: the colour of what is in it, and a ring for what has stopped.
@@ -1943,7 +1971,7 @@
       : [zone('unassigned', 'Unassigned', unassigned),
         ...W.GROUPS.filter((g) => status === 'all' || g.key === status).map((g) => zone(g.key, g.title, rest.filter((s) => W.group(s) === g.key)))];
     return [
-      projectChips(all),
+      projectPicker(all),
       !railMine() && statusChips(listed, status),
       h('div', { class: 'rail-list' },
         setupNotice(),
@@ -3598,9 +3626,10 @@
       if (slots.rail.firstChild !== slots.railBody) slots.rail.firstChild.remove();
       slots.rail.prepend(top);
     }
-    // The rail's list is drawn again on every refresh: a project chip that had the focus gets it back, so the keyboard
-    // stays where it was.
-    const focusedChip = document.activeElement?.closest?.('.rail-projects') ? document.activeElement.dataset.project ?? null : null;
+    // The rail's list is drawn again on every refresh: the project picker is kept, but moving it loses the focus, which
+    // it gets back, so the keyboard stays where it was.
+    const active = document.activeElement;
+    const focusedInPicker = !projectMenu?.el.contains(active) ? null : active === projectMenu.summary ? 'summary' : active.dataset.project ?? null;
     // The list is its own scroller, and a new one starts at the top: it keeps the old one's place, or each refresh
     // would throw someone reading the reviews at the bottom back up. Another list (Mine or Everyone, a project, people
     // or a status picked) starts at the top: the old place means nothing in it. A hidden rail (⌘.) reads 0, so its
@@ -3611,7 +3640,8 @@
     else if (oldList?.getClientRects().length) slots.railListTop = oldList.scrollTop;
     slots.railListKey = listKey;
     slots.railBody.replaceChildren(...railBody());
-    if (focusedChip !== null) slots.railBody.querySelector(`.rail-projects [data-project="${CSS.escape(focusedChip)}"]`)?.focus();
+    if (focusedInPicker === 'summary') projectMenu.summary.focus();
+    else if (focusedInPicker !== null) projectMenu.list.querySelector(`[data-project="${CSS.escape(focusedInPicker)}"]`)?.focus();
     const railList = slots.railBody.querySelector('.rail-list');
     if (railList && slots.railListTop) {
       // The page putting the list back where it was is not someone scrolling: the hover card stays (railPeek).

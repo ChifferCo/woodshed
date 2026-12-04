@@ -39,9 +39,12 @@
 
   function show(waiting) {
     const asking = [...new Set(waiting.map((c) => c.by))];
-    // Console settings are everyone's: the dialog says so, and names them, never "your settings" alone.
-    const everyones = waiting.some((c) => c.scope === 'console');
-    const mine = waiting.some((c) => c.scope !== 'console');
+    // Whose settings each is: the person's own, Console settings (everyone's), or the settings of the program the console
+    // runs in, by its own name. The dialog names them, never "your settings" for what is not.
+    const nameOf = (c) => (c.scope === 'console' ? 'Console settings' : c.scope && c.scope !== 'my' ? c.scopeLabel || 'Settings' : 'your settings');
+    const names = [...new Set(waiting.map(nameOf))];
+    const noteOf = (c) => (c.scope === 'console' ? 'Console settings apply to everyone on this console.' : c.scope && c.scope !== 'my' ? c.scopeNote || '' : '');
+    const notes = [...new Set(waiting.map(noteOf).filter(Boolean))];
     const several = waiting.length > 1;
     // Boxes to tick: for several, or for one left alone that the person had unticked, which stays as they left it.
     const boxed = several || waiting.some((c) => unticked.has(c.id));
@@ -74,9 +77,9 @@
     });
     const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'config-confirm-title' },
       h('h2', { id: 'config-confirm-title' }, several
-        ? `Confirm ${waiting.length} changes to ${everyones ? (mine ? 'settings' : 'Console settings') : 'your settings'}`
-        : everyones ? 'Confirm a change to Console settings' : 'Confirm a change to your settings'),
-      h('p', { class: 'sub' }, `Asked through your command line sign-in “${asking.join('”, “')}”, which an agent may be using. Nothing changes unless you confirm.${everyones ? ' Console settings apply to everyone on this console.' : ''} ${several ? 'Untick any you do not want.' : ''}`),
+        ? `Confirm ${waiting.length} changes to ${names.length === 1 ? names[0] : 'settings'}`
+        : `Confirm a change to ${names[0]}`),
+      h('p', { class: 'sub' }, `Asked through your command line sign-in “${asking.join('”, “')}”, which an agent may be using. Nothing changes unless you confirm.${notes.map((n) => ` ${n}`).join('')} ${several ? 'Untick any you do not want.' : ''}`),
       ...changes,
       h('p', { class: 'sub' }, `Expires in ${minutesLeft(waiting[0].expiresAt)} min.`),
       error,

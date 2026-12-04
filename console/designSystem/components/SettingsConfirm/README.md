@@ -6,7 +6,8 @@ A settings change the command line asked for, waiting for the person's own yes (
 - A heading that says what is asked: **Confirm a change to your settings**, or **Confirm 3 changes to your settings**.
   A change to Console settings (an admin's, `config --scope console`) says **Confirm a change to Console settings**
   (**Confirm 2 changes to settings** when both kinds wait), and its `sub` line adds that Console settings apply to everyone
-  on this console.
+  on this console. A change to the settings of the program the console runs in (its `hostSettings`) is named by that
+  program's label (**Confirm a change to Organization settings**), its rows `<label> › …`, and its note follows.
 - A `sub` line naming the sign-in that asked, as My settings lists it ("Asked through your command line sign-in
   “mia-laptop”, which an agent may be using"), and that nothing changes unless they confirm.
 - Each change is the `confirm-rows` table: **Setting**, **Now** (`meta`, struck through) and **After** (`amber-ink`,
