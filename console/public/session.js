@@ -3284,6 +3284,9 @@
     if (Tiles.leaves(next).length < 2) {
       keepGroups(Tiles.forgetGroup(tileGroups(), tid));
       rememberedTiles = null;
+      // The session left alone shows the tab its tile showed, as ⤢ does (onlyTile).
+      const last = Tiles.leaves(next)[0];
+      if (last?.tab) tabMemory.remember(last.id, last.tab);
     }
     const focus = tid !== id ? id : ['left', 'up', 'right', 'down'].map((dir) => Tiles.neighbour(rects, tid, dir)).find(Boolean) ?? Tiles.ids(next)[0];
     setLayout(next, focus);
@@ -3537,7 +3540,11 @@
   }
   window.visualViewport?.addEventListener('resize', fitToKeyboard);
   // A window widened past a phone's shows the Shared page's pane, so it is filled at once, and its tiles.
-  narrow.addEventListener('change', () => { if (onShared || (id && defaulted) || tiles) render(); });
+  narrow.addEventListener('change', () => {
+    // Narrowed to a phone's width, tiles become the focused one alone, on the tab its tile showed (readRoute).
+    if (tiles && narrow.matches) readRoute();
+    if (onShared || (id && defaulted) || tiles) render();
+  });
 
   // The session's own id first: moving to another session in place must rebuild its terminal.
   function bodyKey(s) {
