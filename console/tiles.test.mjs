@@ -107,3 +107,20 @@ test('a tile gets the page\'s list only when the page, the tile and the list are
   assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'alice', lists: ['alice', 'bob'] }), false);
   assert.equal(Tiles.sameAccount({ page: null, tile: null, lists: ['local'] }), true, 'a console nobody signs in to');
 });
+
+test('the browser remembers each group of tiles, a session in one at most, and forgets one closed down to a tile', () => {
+  let groups = Tiles.rememberGroup([], Tiles.parse(`h(${A},${B}:tui)`));
+  assert.deepEqual(groups, [`h(${A},${B}:tui)`]);
+  groups = Tiles.rememberGroup(Tiles.readGroups(groups), Tiles.parse(`v(${C},${D})`));
+  assert.deepEqual(groups, [`v(${C},${D})`, `h(${A},${B}:tui)`]);
+  assert.equal(Tiles.serialize(Tiles.groupOf(Tiles.readGroups(groups), B)), `h(${A},${B}:tui)`);
+  assert.equal(Tiles.groupOf(Tiles.readGroups(groups), E), null);
+  // A grows into a new layout with E: its old group goes, so A is in one group only.
+  groups = Tiles.rememberGroup(Tiles.readGroups(groups), Tiles.parse(`h(${A},${E})`));
+  assert.deepEqual(groups, [`h(${A},${E})`, `v(${C},${D})`]);
+  assert.equal(Tiles.groupOf(Tiles.readGroups(groups), B), null);
+  assert.deepEqual(Tiles.forgetGroup(Tiles.readGroups(groups), D), [`h(${A},${E})`]);
+  // Read strictly, as the address is: whatever else storage holds is dropped.
+  assert.deepEqual(Tiles.readGroups([`h(${A},${B})`, 'h(<img>,x)', A, 42, null]).map(Tiles.serialize), [`h(${A},${B})`]);
+  assert.deepEqual(Tiles.readGroups('junk'), []);
+});

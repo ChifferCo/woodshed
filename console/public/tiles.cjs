@@ -261,5 +261,33 @@
     return lists.every((login) => !login || !page || login === page);
   }
 
-  return { sameAccount, MAX_TILES, TABS, parse, serialize, shape, leaves, ids, has, remove, prune, replace, withTab, split, layout, neighbour, dropSide, stalest, sizesFor, clampRatio, leaf };
+  // ---- groups: the tiles the browser remembers, so a plain click on one of their sessions shows them all again ----
+  // Kept as the address writes them (`woodshed-tile-groups`, a list of `?tiles=` texts) and read back strictly. A
+  // session is in one group at most: a new group takes its sessions out of any other, which then goes.
+  const MAX_GROUPS = 8;
+
+  /** @returns {Node[]}  the groups kept, each read as the address is (parse), anything else dropped */
+  function readGroups(stored) {
+    if (!Array.isArray(stored)) return [];
+    return stored.slice(0, MAX_GROUPS).map(parse).filter((tree) => tree && leaves(tree).length > 1);
+  }
+
+  /** @returns {string[]}  the groups to keep once `tree` shows: it first, every group sharing a session with it gone */
+  function rememberGroup(groups, tree) {
+    const mine = new Set(ids(tree));
+    const others = groups.filter((g) => !ids(g).some((id) => mine.has(id)));
+    return [tree, ...others].slice(0, MAX_GROUPS).map(serialize);
+  }
+
+  /** @returns {string[]}  the groups to keep once the group holding `id` is closed down to one tile */
+  function forgetGroup(groups, id) {
+    return groups.filter((g) => !has(g, id)).map(serialize);
+  }
+
+  /** @returns {Node|null}  the group a session is in */
+  function groupOf(groups, id) {
+    return groups.find((g) => has(g, id)) ?? null;
+  }
+
+  return { readGroups, rememberGroup, forgetGroup, groupOf, sameAccount, MAX_TILES, TABS, parse, serialize, shape, leaves, ids, has, remove, prune, replace, withTab, split, layout, neighbour, dropSide, stalest, sizesFor, clampRatio, leaf };
 });

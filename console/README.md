@@ -290,8 +290,11 @@ On a desktop the pane holds up to four sessions side by side, as a tiling termin
 session's pane, unchanged: the same page, `/s/<id>?embed=pane`, framed with no rail (`public/tileHost.js`, laid out by
 `public/tiles.cjs`). A tile is any session the person can open, mine or shared: it draws from the same list as the rail,
 so a session someone may not see is no tile of theirs. ⌘-click (Ctrl-click off a Mac) on a rail card, or **Open
-beside** in its ⋯ menu, splits the focused tile, the new session on its longer side; a plain click still opens a session
-in the focused tile, so nothing changes for anyone who does not tile. A card dragged onto a tile's left, right, top or
+beside** in its ⋯ menu, splits the focused tile, the new session on its longer side. A plain click opens a session alone,
+as it always did, so nothing changes for anyone who does not tile: a session that is a tile takes the focus instead, and
+one in a group of tiles the browser remembers shows that group again, focused on it. The browser keeps each layout shown
+as a group (`woodshed-tile-groups` in localStorage, the person's own), a session in one group at most; a group closed
+down to one tile is forgotten, while ⤢ keeps it. A card dragged onto a tile's left, right, top or
 bottom edge splits that side, and onto its middle replaces it. A tile's bar has ⤢, that session alone as the page always
 showed it, and ✕, which closes it. Layouts are a split in two, side by side or stacked, and splits of those: two side
 by side, two stacked, a main tile beside two, and 2×2. A fifth takes the place of the tile that went longest without

@@ -445,12 +445,15 @@
       } else toPageAround({ what: 'navigate', href: url.href });
       return;
     }
-    // With tiles showing, a session opened as always (a card's click, the palette, Resume, Hand off) opens in the
-    // focused tile, or focuses its own tile when it has one: nothing changes for anyone who does not tile.
+    // A session opened as always (a card's click, the palette, Resume, Hand off) opens alone, as it always did, unless
+    // it is a tile now, which then takes the focus, or in a group the browser remembers, which then shows again with
+    // it focused (tileGroups).
     const opened = SESSION_PATH_RE.exec(url.pathname)?.[1];
-    if (!layout && tiled() && opened && url.origin === window.location.origin && !url.searchParams.has('tiles')) {
-      openInTile(opened, url.searchParams.get('tab'));
-      return;
+    if (!layout && opened && url.origin === window.location.origin && !url.searchParams.has('tiles')) {
+      const asked = url.searchParams.get('tab');
+      if (tiled() && Tiles.has(tiles, opened)) return focusTileOn(opened, asked);
+      const group = canTile() ? Tiles.groupOf(tileGroups(), opened) : null;
+      if (group) return setLayout(Tiles.TABS.has(asked) ? Tiles.withTab(group, opened, asked) : group, opened);
     }
     if (url.origin !== window.location.origin || !SHELL_PATH_RE.test(url.pathname)) {
       window.location.href = url.href;
@@ -3194,19 +3197,43 @@
     const gone = tileToReplace(tree, id);
     setLayout(gone ? Tiles.replace(tree, gone, { id: sessionId }) : Tiles.split(tree, id, { id: sessionId }, sideFor(id)), sessionId);
   }
-  // A session opened as always while tiles show: in the focused tile, or its own tile focused.
-  function openInTile(sessionId, tabName) {
-    if (Tiles.has(tiles, sessionId)) {
-      // Review work on a session already in a tile: that tile, on that tab, as its own tab bar would pick it.
-      if (Tiles.TABS.has(tabName)) {
-        tiles = Tiles.withTab(tiles, sessionId, tabName);
-        const sent = tileSent.get(sessionId);
-        if (sent) sent.tab = tabName;
-        sendTile(sessionId, { what: 'show-tab', tab: tabName });
-      }
-      return focusTile(sessionId, { take: true });
+  // A session opened as always while it is a tile: its tile takes the focus, on the tab asked for (Review work), as its
+  // own tab bar would pick it.
+  function focusTileOn(sessionId, tabName) {
+    if (Tiles.TABS.has(tabName)) {
+      tiles = Tiles.withTab(tiles, sessionId, tabName);
+      const sent = tileSent.get(sessionId);
+      if (sent) sent.tab = tabName;
+      sendTile(sessionId, { what: 'show-tab', tab: tabName });
+      rememberTiles();
     }
-    setLayout(Tiles.replace(tiles, id, { id: sessionId, tab: tabName }), sessionId);
+    focusTile(sessionId, { take: true });
+  }
+  // The groups of tiles this browser remembers for the person signed in (tiles.cjs, readGroups): each layout shown is
+  // kept, so a plain click on one of its sessions later shows them all again. A group closed down to one tile goes;
+  // ⤢, one session alone for a while, keeps it.
+  const TILE_GROUPS_KEY = 'woodshed-tile-groups';
+  function tileGroups() {
+    try {
+      const kept = JSON.parse(window.localStorage.getItem(TILE_GROUPS_KEY) || 'null');
+      return kept?.login === signedInAs ? Tiles.readGroups(kept.groups) : [];
+    } catch {
+      return [];
+    }
+  }
+  function keepGroups(groups) {
+    try {
+      window.localStorage.setItem(TILE_GROUPS_KEY, JSON.stringify({ login: signedInAs, groups }));
+    } catch {
+      // A private window, or storage full: groups last as long as the page.
+    }
+  }
+  let rememberedTiles = null;
+  function rememberTiles() {
+    const text = Tiles.serialize(tiles);
+    if (!tiled() || text === rememberedTiles) return;
+    rememberedTiles = text;
+    keepGroups(Tiles.rememberGroup(tileGroups(), tiles));
   }
   // A card dropped on a tile: on an edge it splits that side, in the middle it replaces it. A tile's own card moves it.
   function dropOnTile(sessionId, target, side) {
@@ -3235,6 +3262,10 @@
     if (!tiled() || !Tiles.has(tiles, tid)) return;
     const rects = tileHost.rects();
     const next = Tiles.remove(tiles, tid);
+    if (Tiles.leaves(next).length < 2) {
+      keepGroups(Tiles.forgetGroup(tileGroups(), tid));
+      rememberedTiles = null;
+    }
     const focus = tid !== id ? id : ['left', 'up', 'right', 'down'].map((dir) => Tiles.neighbour(rects, tid, dir)).find(Boolean) ?? Tiles.ids(next)[0];
     setLayout(next, focus);
   }
@@ -3325,6 +3356,7 @@
       if (sent) sent.tab = m.tab;
       tiles = Tiles.withTab(tiles, tid, m.tab);
       window.history.replaceState(window.history.state, '', tilesAddress(tiles, id));
+      rememberTiles();
     } else if (m.what === 'refresh') refresh();
     else if (m.what === 'navigate' && typeof m.href === 'string') {
       const url = new URL(m.href, window.location.href);
@@ -3348,6 +3380,7 @@
     const kept = Tiles.prune(tiles, (tid) => known.has(tid));
     if (kept && Tiles.serialize(kept) === Tiles.serialize(tiles)) return;
     const focus = kept && Tiles.has(kept, id) ? id : Tiles.ids(kept)[0] ?? id;
+    if (!kept || Tiles.leaves(kept).length < 2) keepGroups(Tiles.forgetGroup(tileGroups(), focus));
     window.history.replaceState(null, '', kept ? tilesAddress(kept, focus) : `/s/${focus}`);
     readRoute();
   }
@@ -3387,6 +3420,7 @@
     shellPool.retain([]);
     renderTileChips();
     tileHost.update({ tree: tiles, focused: id });
+    rememberTiles();
     for (const tid of tileSent.keys()) if (!Tiles.has(tiles, tid)) tileSent.delete(tid);
     sendTiles();
   }
