@@ -860,6 +860,14 @@ URL on top of each env file's Repo settings values
   `posted`, the session stops with `posted to Slack`. `slack: pull
   request check failed` is GitHub or Slack failing; it is checked again a minute
   later.
+- **A posted pull request conflicts with main and its session did not pick it up.** The console reads each posted
+  pull request every 5 minutes while its session is kept (`slackPosted` in `state.json`), and logs `slack: posted pull
+  request conflicts with its base branch, waiting again`, then `fleet: resuming a shared session` with `why: 'merge
+  conflict'`. `slack: posted pull request no longer followed for conflicts` with `why` says it stopped looking: the
+  pull request closed, or its session was cleaned up (`its session can no longer be resumed`), and a `/woodshed`
+  comment starts one on the branch. A pull request posted before this console followed them is not followed. GitHub
+  answers `mergeable_state` `unknown` until it has worked it out, which is read again 5 minutes later. Once the session
+  pushed and the gates passed again, `slack: pull request back in its thread, its conflicts resolved`.
 - **An approved, green pull request's brief has not gone out, or says `QA: not run`.** It waits for the `qa` check on
   the head commit: `slack: approved and green, waiting for the QA check` with the `check` and `waitMinutes`, then
   `slack: the QA check did not finish in time, the brief says it was not run` once the Console setting's wait ran out.

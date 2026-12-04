@@ -154,7 +154,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
     return due.map(({ ms }) => ms);
   }
-  return { fleet, calls, github, alive, pulls, statuses, answers, store, fail, launcher, runLater, advance: (ms) => { clock += ms; } };
+  return { fleet, calls, github, alive, pulls, statuses, answers, store, fail, launcher, runLater, config, advance: (ms) => { clock += ms; } };
 }
 
 // A project that is not ready (databaseGate.mjs) starts no session that would get databases, and the reason, with its
@@ -1785,6 +1785,64 @@ test('a stopped shared session is kept; posting its pull request to Slack stops 
   advance(60_000);
   await fleet.tick();
   assert.deepEqual(store.state.slackPending, []);
+});
+
+test('a posted pull request that later conflicts with main resumes its stopped session to merge main in', async () => {
+  const { fleet, github, slack, statuses, session, store, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  github.reviews = async () => approvedReview();
+  github.checkRuns = async () => e2eRuns();
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  advance(APPROVAL_GRACE_MS);
+  await fleet.tick();
+  assert.deepEqual([slack.posts.length, session.status, session.stopReason], [1, 'stopped', 'posted to Slack']);
+  assert.deepEqual(store.state.slackPosted.map((e) => [e.number, e.sessionId]), [[7, session.id]]);
+
+  // Another pull request merged into main, and this one now conflicts.
+  const { pull } = github;
+  github.pull = async (number) => ({ ...(await pull(number)), mergeable_state: 'dirty', base: { ref: 'main' } });
+  advance(5 * 60_000);
+  await fleet.tick();
+  assert.equal(session.resumedBy, 'woodshed');
+  assert.ok(['queued', 'starting', 'running'].includes(session.status), session.status);
+  assert.match(session.pendingMessages.at(-1), /^PR #7 at abc now conflicts with main/);
+  assert.deepEqual(store.state.slackPending.map((p) => p.number), [7], 'it waits for its gates again');
+  assert.equal(slack.posts.length, 1, 'and is not posted again');
+});
+
+test('a posted pull request is not followed onto another repo once the default project is replaced', async () => {
+  const { fleet, github, slack, statuses, session, store, config, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  github.reviews = async () => approvedReview();
+  github.checkRuns = async () => e2eRuns();
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  advance(APPROVAL_GRACE_MS);
+  await fleet.tick();
+  assert.deepEqual(store.state.slackPosted.map((e) => [e.number, e.repo]), [[7, 'o/r']]);
+  // Restarted with another repo as its default, whose #7 conflicts.
+  config.repo = 'o/other';
+  const { pull } = github;
+  github.pull = async (number) => ({ ...(await pull(number)), mergeable_state: 'dirty', base: { ref: 'main' } });
+  advance(5 * 60_000);
+  await fleet.tick();
+  assert.deepEqual([store.state.slackPosted, store.state.slackPending, session.status, slack.posts.length], [[], [], 'stopped', 1]);
+});
+
+test('a posted pull request whose session was cleaned up is no longer followed', async () => {
+  const { fleet, github, slack, statuses, session, store, advance } = await sessionWithPull({ createdAt: '2026-10-21T10:05:00Z' });
+  github.reviews = async () => approvedReview();
+  github.checkRuns = async () => e2eRuns();
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+  await fleet.tick();
+  advance(APPROVAL_GRACE_MS);
+  await fleet.tick();
+  assert.equal(slack.posts.length, 1);
+  session.kept = false;
+  const { pull } = github;
+  github.pull = async (number) => ({ ...(await pull(number)), mergeable_state: 'dirty', base: { ref: 'main' } });
+  advance(5 * 60_000);
+  await fleet.tick();
+  assert.deepEqual([store.state.slackPosted, store.state.slackPending, session.status], [[], [], 'stopped']);
 });
 
 test('review feedback is typed into a running session, and resumes a stopped one', async () => {

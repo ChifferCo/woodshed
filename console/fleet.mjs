@@ -421,7 +421,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening },
+    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2079,6 +2079,19 @@ export function createFleet({
     return pullNumber(current) === item.number && onProjectRepo(current, project) ? 'yes' : 'elsewhere';
   }
 
+  // Whether a pull request's repo, kept when it was tracked, is still its project's: a project that left the console, or a
+  // default project replaced by another repo, makes a pull request of the same number another one.
+  function prSameRepo(item) {
+    const project = item.project ? projectNamed(config, item.project) : defaultProject(config);
+    return Boolean(project && item.repo && item.repo.toLowerCase() === String(project.repo ?? '').toLowerCase());
+  }
+
+  // Whether a posted pull request's shared session can still be told of a conflict: it runs, or is kept to resume.
+  function prResumable(item) {
+    const session = find(item.sessionId);
+    return Boolean(session && !session.owner && (ACTIVE_STATUSES.has(session.status) || session.kept));
+  }
+
   // Whether a pull request URL is the item's pull request, on its project's repo.
   function samePull(prUrl, item) {
     const project = item.project ? projectNamed(config, item.project) : defaultProject(config);
@@ -2091,9 +2104,10 @@ export function createFleet({
     return Boolean(repo && project?.repo && repo.toLowerCase() === project.repo.toLowerCase());
   }
 
-  // A review asking for changes, an approval's notes, or a suite that failed or was skipped: typed into the session,
-  // or resumed with it (a shared one: a stopped My Woodshed session is not). True when the session was told.
-  async function prFeedback(item, text, { stillWanted = async () => true, sha = null, untilMs = () => Infinity } = {}) {
+  // A review asking for changes, an approval's notes, a suite that failed or was skipped, or a conflict with the base
+  // branch: typed into the session, or resumed with it (a shared one: a stopped My Woodshed session is not). True when
+  // the session was told. `why` is what a resume is logged with.
+  async function prFeedback(item, text, { stillWanted = async () => true, sha = null, untilMs = () => Infinity, why = 'review feedback' } = {}) {
     const session = find(item.sessionId);
     if (!session) return false;
     // A My Woodshed session is typed into now or told again at the next check, never held: a held message would be
@@ -2145,7 +2159,7 @@ export function createFleet({
       console.log('fleet: review feedback dropped, the session is deleted', { id: session.id, number: item.number });
       return false;
     }
-    await resumeShared(session, { text, by: 'woodshed', why: 'review feedback' });
+    await resumeShared(session, { text, by: 'woodshed', why });
     return true;
   }
 
