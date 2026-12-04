@@ -1025,6 +1025,15 @@
   // A session that stopped by itself (paused when idle or at its lifetime) waits in Idle, or in Needs you when it paused
   // on a question, until its person resumes it; stopping it again marks it stopped by them, which moves it to Stopped
   // (fleet.stop).
+  // The zone Move to Stopped takes a session out of, as the rail shows it now, or null when it is not offered: on Mine,
+  // Needs you or Idle (W.mineZone; one Mine already has in Stopped gets none); on Everyone, a shared session's Waiting
+  // for input.
+  function moveToStoppedFrom(s) {
+    if (W.isLive(s) || !W.needsYou(s)) return null;
+    if (!railMine()) return 'Waiting for input';
+    return { needs: 'Needs you', idle: 'Idle' }[W.mineZone(s)] ?? null;
+  }
+
   async function moveToStopped(s) {
     try {
       await W.stopSession(s.id);
@@ -1099,8 +1108,8 @@
       live && s.kind !== 'ask' && W.canExtend(s, data) && { label: 'Extend 1 hour', note: `${W.pausesIn(s, data)}: put it off by an hour`, run: async () => { await W.extendSession(s); refresh(); } },
       W.ownsLimits(s, data) && { label: 'Pause and stop…', note: 'How long this session alone waits for input before it pauses, and runs before it stops', run: () => editLimits(s) },
       { label: isPinned(s) ? 'Unpin' : 'Pin', note: 'Keep it at the top of its group. Only you see your pins', run: () => setPinned(s, !isPinned(s)) },
-      !live && W.needsYou(s) && {
-        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${{ needs: 'Needs you', idle: 'Idle' }[W.mineZone(s)] ?? 'Waiting for input'}. Resume still picks it up`, end: true,
+      moveToStoppedFrom(s) && {
+        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${moveToStoppedFrom(s)}. Resume still picks it up`, end: true,
         run: () => moveToStopped(s),
       },
       live && {
@@ -1920,7 +1929,7 @@
       W.ownsLimits(s, data) && { group: 'Session', label: 'Change when it pauses and stops…', run: () => editLimits(s) },
       { group: 'Session', label: isPinned(s) ? 'Unpin it' : 'Pin it', run: () => setPinned(s, !isPinned(s)) },
       s.prUrl && { group: 'Elsewhere', label: 'Open its pull request ↗', run: () => window.open(s.prUrl, '_blank', 'noopener') },
-      !W.isLive(s) && W.needsYou(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
+      moveToStoppedFrom(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
       (s.status === 'running' || s.status === 'starting' || s.status === 'queued') && {
         group: 'Danger', label: 'Stop it', danger: true,
         run: async () => {
