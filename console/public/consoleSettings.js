@@ -40,10 +40,25 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   // These saves have no typed confirm: each is undone by changing it back, and is logged with who made it. The typed
   // confirm (W.confirmChange) is kept for what cannot be undone: a held session's data, secrets, a restore.
 
+  // What a setting with no limit is saved as (consoleSettings.mjs, NO_LIMIT): how many sessions run at once may have none.
+  const NO_LIMIT = 0;
+  const unlimited = (s, value) => Boolean(s.noLimit) && Number(value) === NO_LIMIT;
+  // What the Unlimited box puts in place of a typed number: a symbol, which nothing typed or pasted in the field can be,
+  // so the field's text always goes through the number's checks (a 0 there is refused, not taken as no limit).
+  const NONE_TYPED = Symbol('unlimited');
+  // The number typed in a field when its Unlimited box was ticked, given back if it is unticked before a save.
+  const drafts = new Map();
+  const rawOf = (s) => (typed.has(s.key) ? typed.get(s.key) : unlimited(s, s.value) ? NONE_TYPED : String(s.value));
+  const numberOf = (raw) => (raw === NONE_TYPED ? NO_LIMIT : Number(raw));
+  // A value as a change or a closed row says it.
+  const valueText = (s, value) => (unlimited(s, value) ? 'unlimited' : `${value} ${s.unit}`);
+
   function problem(s, raw) {
+    if (s.noLimit && raw === NONE_TYPED) return null;
     const value = Number(String(raw).trim());
     if (String(raw).trim() === '' || !Number.isFinite(value)) return 'Give a number.';
-    if (value < s.min || value > s.max) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
+    if (s.max == null && value < s.min) return `Must be ${s.min} ${s.unit} or more.`;
+    if (s.max != null && (value < s.min || value > s.max)) return `Must be from ${s.min} to ${s.max} ${s.unit}.`;
     if (Math.abs(Math.round(value / s.step) * s.step - value) > 1e-9) return `Goes in steps of ${s.step} ${s.unit}.`;
     return null;
   }
@@ -65,27 +80,43 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       if (!typed.has(s.key)) continue;
       const raw = typed.get(s.key);
       if (problem(s, raw)) bad = true;
-      else if (Number(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: `${s.value} ${s.unit}`, to: `${Number(raw)} ${s.unit}`, value: Number(raw) });
+      else if (numberOf(raw) !== s.value) changes.push({ key: s.key, label: s.label, from: valueText(s, s.value), to: valueText(s, numberOf(raw)), value: numberOf(raw) });
     }
     return { changes, bad };
   }
 
   function settingRow(s) {
-    const raw = typed.has(s.key) ? typed.get(s.key) : String(s.value);
+    const raw = rawOf(s);
     const bad = typed.has(s.key) ? problem(s, raw) : null;
-    const changed = !bad && Number(raw) !== s.value;
+    const changed = !bad && numberOf(raw) !== s.value;
+    const none = Boolean(s.noLimit) && raw === NONE_TYPED;
+    const bounds = s.max == null ? `${s.min} or more ${s.unit}` : `${s.min} to ${s.max} ${s.unit}`;
     return h('div', { class: `set-row${changed ? ' is-changed' : ''}${bad ? ' is-bad' : ''}` },
       h('div', null,
         h('label', { class: 'set-name', for: `set-${s.key}` }, s.label),
         h('div', { class: 'set-help' }, s.help),
-        h('div', { class: 'set-bounds' }, `${s.min} to ${s.max} ${s.unit} · default ${s.defaultValue}`)),
+        h('div', { class: 'set-bounds' }, `${bounds}${s.noLimit ? ', or unlimited' : ''} · default ${unlimited(s, s.defaultValue) ? 'unlimited' : s.defaultValue}`)),
       h('div', { class: 'set-value' },
         h('input', {
-          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: raw,
-          'aria-invalid': bad ? 'true' : null,
+          id: `set-${s.key}`, class: 'field', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: none ? '' : raw,
+          disabled: none, placeholder: none ? 'none' : null, 'aria-invalid': bad ? 'true' : null,
           oninput: (e) => { typed.set(s.key, e.target.value); render(); },
         }),
-        h('span', { class: 'unit' }, s.unit)),
+        h('span', { class: 'unit' }, s.unit),
+        // Unticked, the field takes back what was typed in it, else the number saved, else the default (or the least
+        // there can be, when both are no limit).
+        s.noLimit && h('label', { class: 'check-line', for: `set-${s.key}-unlimited` },
+          h('input', {
+            id: `set-${s.key}-unlimited`, type: 'checkbox', checked: none,
+            onchange: (e) => {
+              if (e.target.checked && typeof raw === 'string') drafts.set(s.key, raw);
+              const back = drafts.get(s.key) ?? String(!unlimited(s, s.value) ? s.value : !unlimited(s, s.defaultValue) ? s.defaultValue : s.min);
+              if (!e.target.checked) drafts.delete(s.key);
+              typed.set(s.key, e.target.checked ? NONE_TYPED : back);
+              render();
+            },
+          }),
+          'Unlimited')),
       bad && h('p', { class: 'form-error', role: 'alert' }, bad));
   }
 
@@ -98,7 +129,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     try {
       const values = Object.fromEntries(changes.map((c) => [c.key, c.value]));
       data = { ...data, ...(await W.postJson('/api/console-settings', { values })) };
-      for (const c of changes) typed.delete(c.key);
+      for (const c of changes) { typed.delete(c.key); drafts.delete(c.key); }
       notices.set(block, { text: `Saved. ${changes.map((c) => `${c.label}: ${c.from} → ${c.to}`).join('; ')}. Applies on the next check, with no restart.` });
     } catch (err) {
       notices.set(block, { text: err.message, bad: true });
@@ -142,7 +173,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   }
 
   function sessionRows() {
-    const n = (key, words) => { const s = settingOf(key); return s && `${s.value} ${words(s.value === 1)}`; };
+    const n = (key, words) => { const s = settingOf(key); return s && `${unlimited(s, s.value) ? 'Unlimited' : s.value} ${words(s.value === 1)}`; };
     return [
       numbersRow({
         id: 'sessions-running', title: 'Running at once', block: 'running',
@@ -1035,7 +1066,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   function stalledRow(r) {
     return h('div', { class: 'data-row is-stalled' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('b', null, r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, h('b', null, r.question ? 'A question from Slack' : r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-why' }, r.why),
         r.meta.length > 0 && h('div', { class: 'data-meta' }, r.meta.map((m) => h('span', null, m)))),
       h('div', { class: 'data-actions' }, stalledAction(r)));
@@ -1043,17 +1074,19 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
 
   function heldRow(r) {
     const conversation = r.home === null ? 'conversation not listed' : r.home ? 'conversation saved' : 'no conversation';
+    // A question is its asker's alone to open, resume or delete: here it is named, not linked, and it is deleted on its own.
     return h('div', { class: 'data-row' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('a', { href: `/s/${r.id}` }, h('b', null, r.title)), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, r.question ? h('b', null, 'A question from Slack') : h('a', { href: `/s/${r.id}` }, h('b', null, r.title)),
+          refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-meta' },
           h('span', null, `stopped: ${r.stopReason || 'no reason recorded'}`),
           h('span', null, r.database || 'no databases'),
           h('span', null, conversation),
           h('span', null, deletesText(r)))),
       h('div', { class: 'data-actions' },
-        W.resumeSharedButton(r, { small: true, onDone: refreshData }),
-        W.deleteSharedButton(r, refreshData)));
+        !r.question && W.resumeSharedButton(r, { small: true, onDone: refreshData }),
+        !r.question && W.deleteSharedButton(r, refreshData)));
   }
 
   function homesPlace() {

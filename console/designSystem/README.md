@@ -8,7 +8,7 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A status is always a word. "Paused", "Needs you", "Working", "Done". A dot or color never stands alone.
 - A session absent from the previous page's list shows "Loading…" until its page's lookup answers. Only a successful lookup can say there is no session; a failed lookup shows its error.
 - No emoji. Use the glyphs the console already uses: `▾ ▸ ✓ ✗ ⋯ ☆ ↗`.
-- Say "Mine" and "Everyone" for the rail's two views, "People" for the filter on Everyone, "Assigned" and "Private" for the tags.
+- Say "Mine" and "Everyone" for the rail's two views, "People" for the filter on Everyone, "Assigned", "Private" and "Slack" for the tags.
 
 ## Visual foundations
 
@@ -38,11 +38,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - The pane bar is one row: the tabs (Chat, TUI, Terminal, Review), a smaller switch beside them for Terminal's and Review's two views while one shows, while Chat or TUI shows on a private session with more than its own agent possible the agent switch (`components/AgentSwitch`: the agent shown, how many, and how many others need you in `bar-amber`, the status word's colour), the session's name, its status word, issue and PR, Details ▾ (`components/SessionDetails`), then on the right Invite, the meter, **Open ▾**, in a session's last 15 minutes before it pauses or stops `Pauses in N min · Extend` (or `Stops in`; `pbtn pextend`, in `bar-amber` with a `bar-amber-line` border, the bar's one warning), on a My Woodshed session whose app can be shared **Share** (`pbtn pshare`, quiet; **Shared** in `bar-slate` with a `bar-well-line` border while members or a live link open the app, its title saying who; never orange), the app's button and **Stop**. Every button on it is `pbtn` type (Red Hat Display, 600); only numbers are mono. The session's name never shrinks to nothing: as the bar narrows the meter goes first (unless something runs high), then Invite, then Details, Open, Share and the PR chip fold into **⋯**, as on a phone, and narrower still the name and its status take a row of their own over the tabs and buttons. What it leaves out is never lost: Details ▾ (or ⋯) then holds the meter's readings and Invite. On a phone the countdown stays on the status line, in `bar-amber` mono (`ptimer`), and **Extend 1 hour** is in ⋯ with the card's actions.
 - CPU and memory, the Plan reading and Start app are in the pane bar, never on a card. The plan and the machine are one quiet meter (`pmeter`): `Plan 68% · CPU 41%` in `bar-sub` mono while all is well, a part in `bar-amber` as it runs high and red when it is out or nearly full, with an amber border then. It opens the bar's menu with each plan window and the machine (CPU, memory with its peak, the checkout's disk), each a bar against its limit, `slate` until `amber` (with `amber-ink` for the number) and `bad` when nearly full. On a phone the CPU and memory badge stays after the status word and opens the machine's dialog. **Editor ↗** and the databases' viewers are under **Open ▾**, never filled. The plan shows the private session's agent's plan (Claude, Codex or Grok Build; OpenCode reports none, so its sessions show no plan); only sessions on that agent share its readings and running count, and no reading appears before that agent reports limits. Its detail colors a window from 70% `amber` with `amber-ink` for the number, never `wait`: the plan running low is not a session that needs a person.
 - A pull request row has two lines, as a card does: its title and its checks' dot, then (`meta`) the project's name and the number, the checks in their colour and how long since it moved, with Open, Resume or Start and a `slate` ↗ to GitHub at the right end. With more than one project it has its project's 3px edge, and the name is always on line two.
-- Group heads are `group-label` with a dot and a count. On Mine: Needs you (stopped sessions waiting on you), Active (every live session, those waiting on you first), Finished (shared sessions you started or have whose pull request is in Slack), Stopped, then Pull requests. On Everyone: Unassigned first (shared sessions nobody has, with a primary **Take it** on each card), then the console's groups. Both end with Reviews and QA (sessions the console started to review or QA a pull request: each one still going, and the last that ended of each kind on each pull request), folded until opened: they run by themselves, so they are never Unassigned and carry no **Take it**, nor Assign to me, Hand over… or Unassign in their ⋯ menu. A status chip on the phone's Everyone shows those of that status in it.
+- Group heads are `group-label` with a dot and a count. On Mine: Needs you (sessions asking you something: a question or an approval, live or paused on it), Running (at work: working, starting, waiting on a job or in line), Idle (done with their turn: live ones first, with when they pause, then those the console paused at a limit, each with Resume), Finished (shared sessions you started or have whose pull request is in Slack), Stopped, then Pull requests. On Everyone: Unassigned first (shared sessions nobody has, with a primary **Take it** on each card), then the console's groups. Both end with Reviews and QA (sessions the console started to review or QA a pull request: each one still going, and the last that ended of each kind on each pull request), folded until opened: they run by themselves, so they are never Unassigned and carry no **Take it**, nor Assign to me, Hand over… or Unassign in their ⋯ menu. A status chip on the phone's Everyone shows those of that status in it.
 - A session that has seen production data carries the Production tag (`prod`, `components/Tag`) on its card in place
   of Private, on every rail, and **Production data** on its pane bar after the status word. Its pane has no Share, Editor ↗ or Sign in for Remote Control, and its Details say since when. Never a status color: it is still
   Working, Needs you or Paused like any other.
-- A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you. **People** on Everyone filters by assignee. A resume keeps the assignee.
+- A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you, and the questions you asked the bot in Slack, each with its Slack tag. **People** on Everyone filters by assignee. A resume keeps the assignee.
 
 ## Settings pages
 
@@ -245,7 +245,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   `stopped`. Members are grouped by role, in the Role select's order, each role a table body of its own under a head row
   (`Owner · 2`, a `rowgroup` heading with the same look as the head cells), and sorted by name within it. Personal tokens names each sign-in the person saved on My
   settings (Claude, Codex, Grok Build, OpenCode, and GitHub once connected) as a green `pill`, or None in `foot`: never
-  a value. Invite someone
+  a value. With a Claude token saved, under the pills sits My settings' switch for shared sessions on their own plan
+  (`switch-ui`, the same toggle as My settings', labelled **Claude for shared sessions** at 12.5px), with who set it last
+  under the label in `meta` (`On by default`, `Set by them · Dec 3`, `Set by @mia · Dec 3`). Turning it on is
+  confirmed first, since it spends their plan; without a token there is no switch. On My settings an admin's change is
+  a `sub` line under that switch: `Turned on by @mia on Dec 3.` Invite someone
   (Add someone) picks the role from a table under the handle: a row per role with a radio, a column per power (Private sessions,
   which every role has, then Settings pages, Sessions from GitHub, Can be assigned) that says Yes or No (No in `meta`), and its sentence; the picked row is on `stopped`. Invite comes after the table. The table
   scrolls sideways on a phone.
@@ -318,6 +322,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 
 - **Assigned**: outlined, `slate` text and border. A shared session someone has. On Everyone it shows the person's name, in sentence case, instead of the word.
 - **Private**: filled `private` with `private-ink` and a small lock. A session only its owner sees.
+- **Slack**: filled `private` with `private-ink`, no lock. A question asked of the bot in Slack, on its asker's Mine:
+  only they open it in the console, but anyone in its Slack thread types into it, so it has no lock. It shows on every
+  question's card, whatever else the rail lists.
 - **Unassigned**: `stopped` fill, `sub` text. A shared session nobody has taken.
 - Filled means private, outlined means assigned. Never use a purple or red for ownership.
 
@@ -398,6 +405,13 @@ No icon set. The console uses text glyphs (`▾ ▸ ✓ ✗ ⋯ ☆ ↗`) and 6p
 In Review's Files changed tab, Ask uses an outline Dictate button beside Explain or Send. It says Stop while listening, with a muted status line under the question.
 
 Analytics (`public/analytics.js`) is the other exception: small 16px line icons (`currentColor`, 1.4 stroke, drawn inline, never loaded) sit beside a figure's label, a chart's label, a person or repo name in a table and the Show more buttons. They are decoration: the words and numbers always say the same, so an icon is `aria-hidden` and never alone.
+
+## Confirming a change the command line asked for
+
+- A settings change from the command line (`woodshed config set`, or an agent through it) is never made by its token:
+  the console asks the person in a dialog over whatever page is open (`components/SettingsConfirm`), with the setting,
+  its value now and after in the console's words, and which sign-in asked. It opens on Deny and holds Confirm back for
+  a second, so a keypress meant for a terminal is never the yes.
 
 ## Asking for one line of text
 

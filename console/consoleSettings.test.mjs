@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createConsoleSettings, liveConfig, spanText } from './consoleSettings.mjs';
+import { createConsoleSettings, liveConfig, NO_LIMIT, spanText } from './consoleSettings.mjs';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -48,7 +48,7 @@ test('a card\'s values are all checked before any is kept: one out of bounds kee
     (err) => err.shown && /Delete a merged or closed session after must be from 0 to 30 days/.test(err.message));
   assert.equal(store.state.settings, undefined);
   for (const [values, why] of [
-    [{ maxRunning: 0 }, /from 1 to 20 sessions/],
+    [{ maxRunning: -1 }, /must be 1 sessions or more, or unlimited/],
     [{ maxRunning: 2.5 }, /steps of 1 sessions/],
     [{ idleHours: 0.3 }, /steps of 0.25 hours/],
     [{ idleHours: '' }, /give a number/],
@@ -69,12 +69,28 @@ test('spanText says a duration as the page and the logs do', () => {
     ['45 min', '1 h', '1 h 30 min', '3 days', '24 h']);
 });
 
-test('My Woodshed sessions per person is a setting: 3 by default, from 1 to 10', () => {
+test('My Woodshed sessions per person is a setting: 3 by default, 1 or more with no upper bound', () => {
   const { live, settings } = setup();
   assert.equal(live.maxPrivatePerPerson, 3);
   settings.setMany({ values: { maxPrivatePerPerson: 1 }, by: 'joel' });
   assert.equal(live.maxPrivatePerPerson, 1);
-  assert.throws(() => settings.setMany({ values: { maxPrivatePerPerson: 0 }, by: 'joel' }), /from 1 to 10 sessions/);
+  settings.setMany({ values: { maxPrivatePerPerson: 250 }, by: 'joel' });
+  assert.equal(live.maxPrivatePerPerson, 250);
+  assert.throws(() => settings.setMany({ values: { maxPrivatePerPerson: 2.5 }, by: 'joel' }), /steps of 1 sessions/);
+});
+
+test('how many run at once may have no limit: saved as NO_LIMIT, read live as Infinity, and back to a number', () => {
+  const { live, settings, store } = setup();
+  settings.setMany({ values: { maxRunning: NO_LIMIT, maxPrivatePerPerson: NO_LIMIT }, by: 'joel' });
+  assert.deepEqual([live.maxRunning, live.maxPrivatePerPerson], [Infinity, Infinity]);
+  assert.deepEqual(JSON.parse(JSON.stringify(store.state.settings)), { maxRunning: 0, maxPrivatePerPerson: 0 }, 'kept as a number state.json can hold');
+  const view = settings.view().find((s) => s.key === 'maxRunning');
+  assert.deepEqual([view.value, view.defaultValue, view.max, view.noLimit], [0, 5, null, true]);
+  settings.setMany({ values: { maxRunning: 40 }, by: 'joel' });
+  assert.equal(live.maxRunning, 40);
+  // Only the two limits on sessions at once may be unlimited: 0 means 0 everywhere else, or is refused.
+  assert.deepEqual(settings.view().filter((s) => s.noLimit).map((s) => s.key), ['maxRunning', 'maxPrivatePerPerson']);
+  assert.throws(() => settings.setMany({ values: { maxAsks: NO_LIMIT }, by: 'joel' }), /from 1 to 10 sessions/);
 });
 
 test('the wait for the QA check before a decision brief is 30 minutes until set, and read live', () => {

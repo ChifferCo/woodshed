@@ -86,6 +86,17 @@ test('sessionsToStart fills free slots with the oldest queued sessions', () => {
   assert.deepEqual(sessionsToStart(sessions, { maxRunning: 1, maxPrivate: 3 }), []);
 });
 
+test('sessionsToStart with no limit (Infinity, as the live config reads it) starts every queued session', () => {
+  const sessions = [
+    session({ id: 'r1', status: 'running' }),
+    session({ id: 'p1', status: 'running', owner: 'joel' }),
+    session({ id: 'q1', status: 'queued', createdAt: '2026-10-21T10:01:00.000Z' }),
+    session({ id: 'j1', status: 'queued', owner: 'joel', createdAt: '2026-10-21T10:02:00.000Z' }),
+  ];
+  assert.deepEqual(sessionsToStart(sessions, { maxRunning: Infinity, maxPrivate: Infinity }).map((s) => s.id), ['q1', 'j1']);
+  assert.deepEqual(sessionsToStart(sessions, { maxRunning: Infinity, maxPrivate: 1 }).map((s) => s.id), ['q1'], 'each line keeps its own limit');
+});
+
 test('sessionsToStart leaves a session AWS had no room for until its retry time', () => {
   const now = Date.parse('2026-10-26T10:00:00Z');
   const sessions = [
@@ -377,6 +388,17 @@ test('a private session is its owner\'s alone, and GitHub triggers never route t
   assert.equal(canSee(mine, 'mia'), false);
   assert.equal(canSee(mine, null), false, 'a console with no sign-in shows nobody\'s private sessions');
   assert.equal(canSee({ id: 's', owner: null }, 'mia'), true);
+  // A question from Slack: its asker's alone (any case GitHub gives the login in), as a private session is.
+  const question = { id: 'q', kind: 'ask', owner: null, openTo: 'Joel' };
+  assert.equal(canSee(question, 'joel'), true);
+  assert.equal(canSee(question, 'mia'), false);
+  assert.equal(canSee(question, null), true, 'a console with no sign-in tells nobody apart');
+  assert.equal(canSee({ ...question, openTo: null }, 'joel'), false, 'an asker not linked on People: nobody\'s');
+  // Made before `openTo` was kept: the asker its plan recorded (askerLogin), not nobody.
+  const older = { id: 'o', kind: 'ask', owner: null, askerLogin: 'joel' };
+  assert.equal(canSee(older, 'joel'), true);
+  assert.equal(canSee(older, 'mia'), false);
+  assert.equal(canSee({ ...older, openTo: null }, 'joel'), false, 'an openTo of null is a decision, not a gap');
   assert.deepEqual(routeTrigger({ sessions: [mine], number: 42, trigger: 'comment', text: 'hi' }), { action: 'start', resumeBranch: null },
     'a /woodshed comment starts a shared session rather than typing into a private one, or resuming its branch');
   assert.equal(activePrivateCount([mine, { ...mine, status: 'stopping' }, { ...mine, status: 'queued' }, { ...mine, status: 'stopped' }, { ...mine, owner: 'mia' }], 'joel'), 2,

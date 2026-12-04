@@ -259,8 +259,9 @@ export const COMMANDS = [
   { path: ['config', 'list'], effect: 'read', about: 'every choice on your My settings and its value, never a secret' },
   { path: ['config', 'get', '<key>'], effect: 'read', about: 'one choice\'s value', args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }] },
   {
-    path: ['config', 'set', '<key>'], effect: 'change', about: 'change one choice on your My settings',
+    path: ['config', 'set', '<key>'], effect: 'change', about: 'ask to change one choice on your My settings: it changes only once you confirm it on the console, and waits up to 2 minutes for that',
     args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }, { name: 'value', about: 'its new value', text: true }],
+    options: [{ name: 'no-wait', about: 'print the link to confirm it at, and do not wait for the yes' }],
   },
   ...['plan', 'push', 'pull'].map((sub) => ({
     path: ['settings', sub], effect: sub === 'plan' ? 'read' : sub === 'push' ? 'change' : 'destructive', needs: 'computer',

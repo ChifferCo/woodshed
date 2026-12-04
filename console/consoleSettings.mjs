@@ -25,15 +25,22 @@ export const ASK_DEFAULTS = { maxAsks: 3, idleMs: 5 * MINUTE_MS, lifetimeMs: 2 *
 
 const retention = (config) => ({ ...DEFAULT_RETENTION, ...config.retention });
 
-/** Each setting, in its own unit and card: `read` is its value from the console's environment. */
+// What a setting that may have no limit (`noLimit`) is saved as when it has none: none of them can be 0 otherwise. The
+// live config reads it as Infinity, so the line that counts against it never fills.
+export const NO_LIMIT = 0;
+
+/**
+ * Each setting, in its own unit and card: `read` is its value from the console's environment. `max` null has no upper
+ * bound: how many sessions run at once is held back by the console's machines and credits, not by this page.
+ */
 export const SETTINGS = [
   {
-    key: 'maxRunning', group: 'sessions', label: 'Shared sessions running at once', unit: 'sessions', min: 1, max: 20, step: 1,
+    key: 'maxRunning', group: 'sessions', label: 'Shared sessions running at once', unit: 'sessions', min: 1, max: null, step: 1, noLimit: true,
     help: 'More wait in line. My Woodshed sessions are counted separately.',
     read: (config) => config.maxRunning,
   },
   {
-    key: 'maxPrivatePerPerson', group: 'sessions', label: 'My Woodshed sessions per person', unit: 'sessions', min: 1, max: 10, step: 1,
+    key: 'maxPrivatePerPerson', group: 'sessions', label: 'My Woodshed sessions per person', unit: 'sessions', min: 1, max: null, step: 1, noLimit: true,
     help: 'Running or waiting, per person. They take none of the shared slots.',
     read: (config) => config.maxPrivatePerPerson ?? 3,
   },
@@ -115,7 +122,10 @@ function storedValue(store, key) {
 export function settingProblem(setting, value) {
   const number = typeof value === 'number' ? value : Number(String(value ?? '').trim());
   if (String(value ?? '').trim() === '' || !Number.isFinite(number)) return `${setting.label}: give a number.`;
-  if (number < setting.min || number > setting.max) return `${setting.label} must be from ${setting.min} to ${setting.max} ${setting.unit}.`;
+  if (setting.noLimit && number === NO_LIMIT) return null;
+  if (setting.max == null) {
+    if (number < setting.min) return `${setting.label} must be ${setting.min} ${setting.unit} or more${setting.noLimit ? ', or unlimited' : ''}.`;
+  } else if (number < setting.min || number > setting.max) return `${setting.label} must be from ${setting.min} to ${setting.max} ${setting.unit}.`;
   if (Math.abs(Math.round(number / setting.step) * setting.step - number) > 1e-9) return `${setting.label} goes in steps of ${setting.step} ${setting.unit}.`;
   return null;
 }
@@ -131,6 +141,7 @@ export function settingProblem(setting, value) {
  */
 export function liveConfig(config, store, { hostProjects = null } = {}) {
   const value = (key) => storedValue(store, key) ?? BY_KEY.get(key).read(config);
+  const limit = (key) => (value(key) === NO_LIMIT ? Infinity : value(key));
   let merged = null;
   return {
     ...config,
@@ -158,8 +169,8 @@ export function liveConfig(config, store, { hostProjects = null } = {}) {
       }
       return merged.list;
     },
-    get maxRunning() { return value('maxRunning'); },
-    get maxPrivatePerPerson() { return value('maxPrivatePerPerson'); },
+    get maxRunning() { return limit('maxRunning'); },
+    get maxPrivatePerPerson() { return limit('maxPrivatePerPerson'); },
     get maxAsks() { return value('maxAsks'); },
     limits: {
       ...config.limits,
@@ -187,9 +198,9 @@ export function liveConfig(config, store, { hostProjects = null } = {}) {
 export function createConsoleSettings({ store, config }) {
   /** @returns {object[]}  each setting with its value now, and what it is when nobody set it */
   function view() {
-    return SETTINGS.map(({ key, group, label, unit, min, max, step, help, read }) => {
+    return SETTINGS.map(({ key, group, label, unit, min, max, step, noLimit = false, help, read }) => {
       const stored = storedValue(store, key);
-      return { key, group, label, unit, min, max, step, help, value: stored ?? read(config), defaultValue: read(config), set: stored !== null };
+      return { key, group, label, unit, min, max, step, noLimit, help, value: stored ?? read(config), defaultValue: read(config), set: stored !== null };
     });
   }
 

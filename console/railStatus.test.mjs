@@ -149,6 +149,47 @@ test('a Codex session is named codex where a Claude session says claude', () => 
   assert.equal(opening({}), 'Opening claude');
 });
 
+// Mine's zones (W.mineZone): Needs you only for a session asking its person something, Running for one at work, Idle
+// for one done with its turn, live or paused by the console at a limit.
+test('on Mine, Needs you holds only what asks, Running what works, and Idle what is done or paused at a limit', () => {
+  const stopped = (extra) => ({ owner: 'ann', status: 'stopped', stoppedAt: '2026-12-04T10:00:00Z', ...extra });
+  const cases = [
+    [running({ owner: 'ann', state: 'needs-you' }), 'needs'],
+    [running({ owner: 'ann', askedAt: '2026-12-04T10:00:00Z' }), 'needs'],
+    [running({ owner: 'ann', state: 'working' }), 'running'],
+    [running({ owner: 'ann', state: 'starting' }), 'running'],
+    [{ owner: 'ann', status: 'queued' }, 'running'],
+    [running({ owner: 'ann', shells: 1, prUrl: PR }), 'running'],
+    [running({ owner: 'ann' }), 'idle'],
+    [running({ owner: 'ann', state: null }), 'idle'],
+    [running({ slackWaiting: true }), 'idle'],
+    // Paused at the idle limit after its turn: it asks nothing, so it is idle, not Needs you.
+    [stopped({ state: 'done', stopReason: 'idle for 1 h' }), 'idle'],
+    [stopped({ state: 'done', stopReason: 'ran for 8 h' }), 'idle'],
+    // Paused on a question it asked: that still waits on its person.
+    [stopped({ state: 'needs-you', stopReason: 'idle for 1 h' }), 'needs'],
+    [stopped({ state: 'done', stopReason: 'idle for 1 h', stoppedBy: 'ann' }), 'stopped'],
+    [stopped({ status: 'failed', stopReason: 'did not start in time' }), 'stopped'],
+    [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann', stopReason: 'posted to Slack, ready to merge' }, 'finished'],
+    // Posted, then paused while its pull request still waited to merge: idle, not finished.
+    [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
+    // A kept shared session: idle once paused at a limit, Stopped when it failed or stopped for another reason.
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'needs-you', stopReason: 'idle for 1 h' }, 'needs'],
+    [{ status: 'failed', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'stopped'],
+    [{ status: 'failed', kept: true, assignee: 'ann', state: 'needs-you' }, 'stopped'],
+    [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'the console restarted' }, 'stopped'],
+  ];
+  for (const [s, zone] of cases) assert.equal(W.mineZone(s), zone, JSON.stringify(s));
+});
+
+test('a paused piece of a group\'s work asks its person only when it paused on a question', () => {
+  const paused = { owner: 'ann', status: 'stopped', stopReason: 'idle for 1 h', state: 'done' };
+  assert.equal(W.needsYou(paused), true);
+  assert.equal(W.asksPerson(paused), false);
+  assert.equal(W.asksPerson({ ...paused, state: 'needs-you' }), true);
+});
+
 test('a shared session stopped by its post is finished; one paused while its posted pull request still waits to merge is paused', () => {
   const kept = { status: 'stopped', kept: true, slackPostedAt: '2026-12-03T10:00:00Z' };
   assert.equal(W.displayStatus({ ...kept, stopReason: 'posted to Slack, ready to merge' }).key, 'finished');

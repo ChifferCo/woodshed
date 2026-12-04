@@ -182,8 +182,8 @@
 
   /** @returns {number|null}  where a private session waits in its owner's line, from 1, or null when it is not in it */
   function linePlace(s, sessions) {
-    if (!s.owner || s.status !== 'queued' || waitsForRetry(s)) return null;
-    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForRetry(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
+    if (!s.owner || s.status !== 'queued' || waitsForProvider(s)) return null;
+    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForProvider(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
     return line.indexOf(s) + 1 || null;
   }
 
@@ -191,6 +191,12 @@
   // The server's copy is waitsForRetry in sessions.mjs: change both.
   function waitsForRetry(s) {
     return s.status === 'queued' && Boolean(s.retryAt) && Date.parse(s.retryAt) > Date.now();
+  }
+
+  // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
+  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
+  function waitsForProvider(s) {
+    return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
   }
 
   function ordinal(n) {
@@ -254,13 +260,51 @@
    */
   function inMine(s, login) {
     if (s.owner) return sameLogin(s.owner, login);
+    // A question you asked the bot in Slack: yours alone to open (sessions.mjs, canSee), so it sits with your own.
+    if (isQuestion(s)) return Boolean(login) && sameLogin(askerOf(s), login);
     return Boolean(login) && (sameLogin(s.assignee, login) || sameLogin(s.startedBy, login));
   }
 
-  /** @returns {boolean}  a session waiting on its person, live or stopped; on Mine the Needs you zone lists only the stopped ones and Active sorts the live ones first */
+  /** @returns {boolean}  a question asked of the bot in Slack (asks.mjs) */
+  function isQuestion(s) {
+    return s.kind === 'ask';
+  }
+
+  /** @returns {string|null}  who asked a question, as the console opens it to them: `openTo`, or for one made before
+   *  it was kept, the asker its plan recorded (sessions.mjs, canSee) */
+  function askerOf(s) {
+    return s.openTo === undefined ? s.askerLogin ?? null : s.openTo;
+  }
+
+  /** @returns {boolean}  a session waiting on its person, live or stopped: done with its turn, asking something, or paused; Mine splits these into Needs you and Idle (mineZone) */
   function needsYou(s) {
     if (isLive(s)) return WAITING_KEYS.has(displayStatus(s).key);
     return isPaused(s) || (!s.owner && group(s) === 'waiting');
+  }
+
+  // A live session done with its turn and waiting for the next message: in review, done, or its agent exited.
+  const IDLE_KEYS = new Set(['done', 'review', 'idle']);
+
+  /**
+   * The zone a session sits in on Mine. Needs you is only for one that asks its person something: a question or an
+   * approval on its screen, live or paused on it. Running is one at work: working, starting, waiting on a job or in
+   * line. Idle is one done with its turn: live and waiting for the next message, or paused by the console at its idle
+   * or lifetime limit, which asks nothing either and only waits for Resume. A stopped one that neither asks nor paused
+   * at a limit (a kept shared session that failed, or one the console stopped for another reason) is Stopped, with its
+   * Resume as before. Finished is as before.
+   * @returns {'needs'|'running'|'idle'|'finished'|'stopped'}
+   */
+  function mineZone(s) {
+    if (isLive(s)) {
+      const { key } = displayStatus(s);
+      return key === 'needs-you' ? 'needs' : IDLE_KEYS.has(key) ? 'idle' : 'running';
+    }
+    if (!needsYou(s)) return group(s) === 'finished' ? 'finished' : 'stopped';
+    // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
+    // A failed one asks nothing it can still answer, whatever was on its screen.
+    if (displayStatus(s).key === 'failed') return 'stopped';
+    if (s.state === 'needs-you') return 'needs';
+    return PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
   /**
@@ -310,6 +354,8 @@
     // A session that has seen production data is its owner's alone too, and says so first.
     if (s.owner && s.taintedAt) return productionTag(s);
     if (s.owner) return h('span', { class: 'otag is-private', title: 'Only you see this session' }, 'Private');
+    // A question is its asker's alone to open here, as Private is, but anyone in its Slack thread types into it: no lock.
+    if (isQuestion(s)) return h('span', { class: 'otag is-question', title: 'A question asked of the bot in Slack. Only the person who asked sees it here; anyone in its Slack thread can follow up there.' }, 'Slack');
     if (s.assignee && named) return h('span', { class: 'otag is-assigned is-named', title: `Assigned to @${s.assignee}` }, personText(s.assignee));
     if (s.assignee) return h('span', { class: 'otag is-assigned', title: `Assigned to ${personText(s.assignee)}` }, 'Assigned');
     return null;
@@ -741,7 +787,7 @@
   // The line under a card's title: claude's last message, or what the console knows.
   function lastLine(s) {
     if (s.status === 'failed') return { who: 'console', text: s.error || 'The container did not start.', error: true };
-    if (waitsForRetry(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
+    if (waitsForProvider(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
     if (s.status === 'queued') return { who: 'console', text: s.owner ? 'Waiting in line for one of your slots.' : 'Waiting for a free slot.' };
     if (s.status === 'starting') return { who: 'console', text: 'Starting the container and checking out the branch.' };
     if (s.status === 'stopping') return { who: 'console', text: 'Pushing work in progress, then stopping.' };
@@ -1239,13 +1285,14 @@
   }
 
   /**
-   * Whether a session in a group asks its person for something: a question or an approval on its screen, or paused
-   * waiting for Resume. Narrower than needsYou, which counts a live session that is done (waiting for the next message)
-   * too: a finished piece of a group's work is not a call for the person.
+   * Whether a session in a group asks its person for something: a question or an approval on its screen, live or
+   * paused on it, as Mine's Needs you counts it (mineZone). Narrower than needsYou, which counts a session that is done
+   * (waiting for the next message, or paused at a limit) too: a finished piece of a group's work is not a call for the
+   * person.
    * @returns {boolean}
    */
   function asksPerson(s) {
-    return isLive(s) ? displayStatus(s).key === 'needs-you' : needsYou(s);
+    return mineZone(s) === 'needs';
   }
 
   /**
@@ -2209,9 +2256,9 @@
   window.Woodshed = {
     fitField,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

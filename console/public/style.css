@@ -705,6 +705,8 @@ dialog.wizard:focus { outline: none; }
 .otag.is-named { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 600; }
 .otag.is-private { background: var(--private); color: var(--private-ink); }
 .otag.is-private::before { content: ""; display: inline-block; width: 6px; height: 5px; background: currentColor; border-radius: 1px; margin-right: 4px; box-shadow: 0 -3px 0 -1px currentColor; }
+/* A question asked in Slack: filled like Private, as only its asker opens it here, but with no lock, as anyone in its thread types into it. */
+.otag.is-question { background: var(--private); color: var(--private-ink); }
 /* A session that has seen production data (console/prodMcp.mjs): filled like Private, with the same lock, in its own colour. */
 .otag.is-production { background: var(--prod); color: var(--prod-ink); }
 .otag.is-production::before { content: ""; display: inline-block; width: 6px; height: 5px; background: currentColor; border-radius: 1px; margin-right: 4px; box-shadow: 0 -3px 0 -1px currentColor; }
@@ -726,6 +728,8 @@ dialog.wizard:focus { outline: none; }
 .toggle-row .why-off { grid-column: 2; margin: 0; font-size: 12.5px; color: var(--amber-ink); }
 /* The Share the app dialog: its switch is the toggle row's, its link list sits under it. */
 dialog.confirm .toggle-row { margin-top: 12px; }
+/* A settings change's box when several wait for a yes (configConfirm.js): checkboxes take slate, as on People. */
+dialog.confirm .toggle-row input[type="checkbox"] { accent-color: var(--slate); margin: 2px 0 0; }
 dialog.confirm .share-heading { margin: 16px 0 2px; font-size: 14px; }
 dialog.confirm .share-new, dialog.confirm .share-fresh-row { display: flex; gap: 6px; margin-top: 8px; }
 dialog.confirm .share-fresh-row .field { flex: 1; min-width: 0; }
@@ -749,6 +753,8 @@ dialog.confirm .share-link { display: flex; align-items: center; justify-content
 .launch-body[hidden] { display: none; }
 .home { padding: 24px; display: flex; flex-direction: column; gap: 18px; max-width: 1040px; overflow-y: auto; min-width: 0; }
 .home[hidden] { display: none; }
+/* Its tabs keep their height: a strip with overflow hidden would otherwise shrink to its border once the cards overflow. */
+.home > .seg { flex-shrink: 0; }
 .launch-title { margin: 0 0 4px; font: 700 22px/1.25 "Red Hat Display", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
 .launch-form { display: flex; flex-direction: column; gap: 12px; }
 .launch-form[hidden], .launch-card[hidden] { display: none; }
@@ -1472,6 +1478,9 @@ dialog.machine .machine-foot { margin: 0; padding-top: 10px; }
 .risk-mix-counts { display: flex; gap: 8px; font-size: 11.5px; color: var(--meta); white-space: nowrap; }
 .analytics-table tr.is-picked .risk-mix-counts .is-high, .risk-mix-counts .is-high { color: var(--bad); font-weight: 600; }
 .sign-in-list { display: flex; flex-wrap: wrap; gap: 4px; }
+/* People: a member's switch for shared sessions on their own Claude, under their personal tokens. */
+.claude-shared { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: 12.5px; }
+.claude-shared .meta { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .slack-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .slack-edit { margin-top: 6px; }
@@ -1668,6 +1677,13 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-opt-n { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
 .chat-opt-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chat-opt-mark { flex: none; color: var(--slate); font-weight: 700; }
+/* The row an answer of the person's own is typed in, under the options, as claude's Type something: the same row, its
+   field borderless inside it, the row's slate border showing where the caret is. */
+.chat-opt-own { align-items: center; cursor: text; }
+.chat-opt-own:focus-within { border-color: var(--slate); }
+.chat-opt-own-field { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; }
+.chat-opt-own-field::placeholder { color: var(--meta); }
+.chat-ask-many { font-weight: 400; font-size: 12.5px; color: var(--meta); }
 .chat-ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .chat-ask-note { font-size: 12px; color: var(--meta); }
 .chat-ask-error { margin: 8px 0 0; font-size: 12.5px; color: var(--bad); }

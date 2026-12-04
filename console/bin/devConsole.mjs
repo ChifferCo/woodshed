@@ -372,24 +372,27 @@ Verdict: APPROVE
     taintedAt: new Date(Date.now() - 12 * 60_000).toISOString(), taintNoticedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
     app: 'running', appServers: { frontend: true, backend: true, frontendPort: 5173, backendPort: 8080 },
   }),
-  // Paused when idle, so it waits in Mine's Needs you, with Move to Stopped in its ⋯ menu.
-  // Both kept their conversation at their last save (devSavedConversations.mjs), which their Chat shows while stopped.
+  // Paused when idle after its turn, so it waits in Mine's Idle, with Move to Stopped in its ⋯ menu.
+  // It and the Codex one below kept their conversation at their last save (devSavedConversations.mjs), which their Chat shows while stopped.
   session('ba5ed001', null, 'A private session paused when idle', { kind: 'task', trigger: 'my-woodshed', owner: 'local', stopReason: 'idle for 1 h', prUrl: null, conversationSavedAt: savedConversations.ba5ed001 }),
+  // Paused at the idle limit while it asked a question: Needs you on the rail, where the one above is Idle.
+  session('ba5ed002', null, 'A private session paused on a question', { kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'needs-you', stopReason: 'idle for 1 h', prUrl: null }),
   session('c0dec0d1', null, 'Stopped Codex session', { kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'codex' }, prUrl: null, conversationSavedAt: savedConversations.c0dec0d1 }),
   // Deleted, so listed under Ended with Remove in its ⋯ menu. The older one has been deleted for longer than the
   // Console setting's days, so the first tick takes it off the list.
   session('de1e7e01', 26689, 'manage_datasets convert_file keeps headers', { cleanedAt: now, stopReason: 'its pull request merged 3 days ago', prClosedAt: now, prMerged: true }),
   session('de1e7e02', 26601, 'A session deleted a month ago', { cleanedAt: new Date(Date.now() - 30 * 86_400_000).toISOString(), prClosedAt: now, prMerged: true }),
-  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended.
+  // A question from Slack that answered and paused: kept for a follow-up, and listed under Ended. Both questions are
+  // @local's (`openTo`, which People's Slack link gives): a console with sign-in shows them to their asker alone.
   session('ffff6666', null, 'What happens when someone adds the woodshed label?', {
     kind: 'ask', stopReason: 'idle for 5 min', kept: true, branch: null, prUrl: null, startedBy: 'slack:U0DEV', trigger: 'slack',
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // A question from Slack that has answered, for its own idle countdown.
   session('eeee5555', null, 'How does the console pick a session to start?', {
     kind: 'ask', status: 'running', state: 'idle', stoppedAt: null, stopReason: null, branch: null, prUrl: null,
     startedBy: 'slack:U0DEV', trigger: 'slack', lastActiveAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' },
+    slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
   // Running, with its Review tab answered by the stand-in statusd above. Its terminal, Diff and app go nowhere.
   session(REVIEW_ID, 26701, 'Retry webhook deliveries with backoff', {
@@ -461,6 +464,12 @@ Verdict: APPROVE
     status: 'starting', stoppedAt: null, stopReason: null, prUrl: null, startedAt: new Date(Date.now() - 135_000).toISOString(),
     startSteps: Object.fromEntries([['container', 122], ['settings', 121], ['home', 121], ['branch', 121], ['databases', 121], ['env', 120], ['claude', 120]]
       .map(([step, secondsAgo]) => [step, new Date(Date.now() - secondsAgo * 1000).toISOString()])),
+  }),
+  // @local's own session the provider had no room for, with a non-AWS reason, whose retry came due a moment ago and
+  // has not been tried again: it waits for the provider, not for one of @local's slots, so no line and no `N of M`.
+  session('7e7e7e70', 26702, 'A private session waiting for the provider', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'queued', startedAt: null, stoppedAt: null, stopReason: null, prUrl: null,
+    retryAt: new Date(Date.now() - 1_000).toISOString(), error: 'getting the session image and its databases onto a host',
   }),
   // Waiting for room, with the steps its launcher says the wait is at (a launcher's `progress`, providers/README.md).
   // Its next try is an hour away, so the docker launcher never takes it, and nothing here changes the steps.

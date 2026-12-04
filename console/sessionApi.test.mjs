@@ -1300,6 +1300,29 @@ test('a review session gets the plan from /settings, no database, and the team k
   assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer review-team' }), { status: 200, body: {} }, 'no plan recorded, so the team key');
 });
 
+test('a question from Slack gets its asker\'s plan from /settings, no database, and nothing for any other plan', async (t) => {
+  const sessions = [
+    { id: 'a1a1a1a1', status: 'running', token: 'ask-plan', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'joel', plan: 'joel' },
+    { id: 'a2a2a2a2', status: 'running', token: 'ask-team', kind: 'ask', startedBy: 'slack:U1', askerLogin: null, plan: null },
+    { id: 'a3a3a3a3', status: 'running', token: 'ask-mismatch', kind: 'ask', startedBy: 'slack:U1', askerLogin: 'mia', plan: 'joel' },
+    { id: 'a4a4a4a4', status: 'running', token: 'ask-starter', kind: 'ask', startedBy: 'joel', plan: 'joel' },
+  ];
+  const userSettings = { usesOwnTokenForShared: () => true, claudeToken: async () => 'sk-ant-joel' };
+  // Databases the console makes for shared sessions: an ask still never waits on them.
+  const databases = { available: true, sessionDatabase: async () => ({ status: 'working' }) };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, databases, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-plan' }), { status: 200, body: { plan: 'joel' } }, 'the plan, no database');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-team' }), { status: 200, body: {} }, 'no plan, so the team key');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-mismatch' }), { status: 200, body: {} }, 'a plan not its asker\'s');
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-starter' }), { status: 200, body: {} }, 'startedBy is no asker');
+  userSettings.usesOwnTokenForShared = () => false;
+  assert.deepEqual(await request(port, { path: '/settings', authorization: 'Bearer ask-plan' }), { status: 200, body: {} }, 'switched off since the launch');
+});
+
 test('/repo-settings answers for the calling session\'s own project, a private one with its owner\'s layer, an ask session nothing', async (t) => {
   const { createRepoSettings } = await import('./repoSettings.mjs');
   const values = new Map([
@@ -1674,4 +1697,68 @@ test('a Grok session starting while the console refreshes its owner\'s login is 
   const got = await request(server.address().port, { path: '/settings', authorization: 'Bearer grok-token' });
   assert.equal(got.body.agentAuth, 'refreshed-login');
   assert.deepEqual(order, ['turn joel/grok']);
+});
+
+test('GET /image-builds answers the program\'s builds of the session\'s own project alone, on its own token', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'live-token', owner: 'octocat', project: 'api', startedAt: '2026-12-03T10:00:00.000Z' },
+    { id: 'cccccccc', status: 'starting', token: 'new-token', project: 'web' },
+    { id: 'bbbbbbbb', status: 'stopped', token: 'old-token', project: 'api' },
+  ];
+  const projects = { api: { name: 'api', repo: 'acme/api' }, web: { name: 'web', repo: 'acme/web' } };
+  const asked = [];
+  const builds = {
+    current: { id: 'b-41', corePin: 'b77e314a', repoCommit: 'c0ffee1', pushedAt: '2026-12-03T09:00:00Z' },
+    latest: { id: 'b-42', state: 'building', corePin: '0cc7d85', repoCommit: 'c0ffee1' },
+    newerWanted: true,
+  };
+  const handle = createSessionApi({
+    fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) },
+    projectOf: (s) => projects[s.project],
+    imageBuilds: async (args) => {
+      asked.push(args);
+      return args.repo === 'acme/api' ? builds : null;
+    },
+  });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const get = (token, path = '/image-builds') => request(port, { method: 'GET', path, authorization: `Bearer ${token}` });
+
+  assert.deepEqual(await get('live-token', '/image-builds?builtFrom=c0ffee1&repo=acme/web'), { status: 200, body: { project: 'api', repo: 'acme/api', builds } });
+  assert.deepEqual(asked[0], {
+    session: { id: 'aaaaaaaa', owner: 'octocat', kind: 'private', startedAt: '2026-12-03T10:00:00.000Z', builtFrom: 'c0ffee1' },
+    project: 'api', repo: 'acme/api',
+  }, 'asked of its own project whatever the query names, and never handed its token');
+  assert.deepEqual(await get('new-token', '/image-builds?builtFrom=%24(rm%20-rf)'), { status: 200, body: { project: 'web', repo: 'acme/web', builds: null } }, 'no builds of that repo');
+  assert.equal(asked[1].session.builtFrom, null, 'a commit that is no commit is not handed on');
+  assert.equal(asked[1].session.kind, 'shared');
+  assert.equal((await get('old-token')).status, 401, 'a stopped session\'s token');
+  assert.equal((await get('nobody')).status, 401);
+  assert.equal((await request(port, { path: '/image-builds', authorization: 'Bearer live-token' })).status, 404, 'a read, never a POST');
+  assert.equal(asked.length, 2);
+});
+
+test('GET /image-builds is 404 where the console builds no images, and 502 or 504 when the program fails', async (t) => {
+  const sessions = [{ id: 'aaaaaaaa', status: 'running', token: 'live-token', project: 'api' }];
+  const serve = async (opts) => {
+    const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, projectOf: () => ({ name: 'api', repo: 'acme/api' }), ...opts });
+    const server = http.createServer((req, res) => { handle(req, res); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    return (await request(server.address().port, { method: 'GET', path: '/image-builds', authorization: 'Bearer live-token' }));
+  };
+  const none = await serve({});
+  assert.equal(none.status, 404);
+  assert.match(none.body.error, /builds no session images/);
+  const threw = await serve({ imageBuilds: async () => { throw new Error('mongo: secret detail'); } });
+  assert.equal(threw.status, 502);
+  assert.doesNotMatch(threw.body.error, /secret detail/);
+  assert.equal((await serve({ imageBuilds: async () => ({ repo: 'other/repo', latest: { state: 'pushed' } }) })).status, 502, 'another repo\'s builds are never passed on');
+  assert.equal((await serve({ imageBuilds: async () => ['not', 'an', 'object'] })).status, 502);
+  assert.equal((await serve({ imageBuilds: async () => ({ log: 'x'.repeat(70_000) }) })).status, 502, 'too large');
+  assert.equal((await serve({ imageBuilds: async () => ({ repo: 'ACME/api', latest: null }) })).status, 200, 'its own repo, in any case');
+  const slow = await serve({ imageBuilds: () => new Promise(() => {}), imageBuildsTimeoutMs: 50 });
+  assert.equal(slow.status, 504);
 });

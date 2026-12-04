@@ -2,7 +2,8 @@
 ## This session has seen production data
 
 This session connected to production through a production MCP server (such as woodshed-prod-mcp), so Woodshed locked
-its network down, and that cannot be undone. It reaches only:
+its network down, and that cannot be undone. (If these rules also say the production server is off, that no longer
+applies: it is on.) It reaches only:
 
 - the Woodshed console: models, its production MCP servers and the session API;
 - its own databases (a copy made for this session alone, not your other sessions' `woodshed_<login>`) and the

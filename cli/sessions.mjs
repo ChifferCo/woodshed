@@ -359,9 +359,12 @@ export function pullRequestOf(s) {
 
 const sameLogin = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** @returns {boolean}  on the rail's Mine: your own private session, or a shared one you started or have */
+/** @returns {boolean}  on the rail's Mine: your own private session, a question you asked in Slack, or a shared one
+ *  you started or have */
 export function inMine(s, login) {
   if (s.owner) return sameLogin(s.owner, login);
+  // Its asker as the console opens it to them: `openTo`, or for one made before it was kept, the plan's askerLogin.
+  if (s.kind === 'ask') return sameLogin(s.openTo === undefined ? s.askerLogin : s.openTo, login);
   return sameLogin(s.assignee, login) || sameLogin(s.startedBy, login);
 }
 
@@ -496,6 +499,8 @@ export function kindText(x) {
 /** @returns {string}  whose a session is, in a word: a review or QA run is whoever it was started for */
 export function whoseText(x, login) {
   if (x.kind === 'review' || x.kind === 'qa') return x.inMine ? 'you' : x.startedBy ? `@${x.startedBy}` : '-';
+  // A question you asked in Slack is yours alone to open, as on the rail's Mine.
+  if (x.kind === 'ask' && x.inMine) return 'you';
   if (x.mine) return 'mine';
   if (!x.shared) return `@${x.owner}`;
   if (!x.assignee) return 'shared';

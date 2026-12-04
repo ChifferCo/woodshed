@@ -10,7 +10,7 @@ import vm from 'node:vm';
 const SOURCE = fs.readFileSync(path.join(import.meta.dirname, 'public/terminalPage.js'), 'utf8');
 const FOCUS_IN = '0\x1b[I';
 
-function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 900, height: 600 }, proposed = { cols: 120, rows: 40 } } = {}) {
+function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 900, height: 600 }, proposed = { cols: 120, rows: 40 }, platform = 'MacIntel', applicationCursorKeysMode = false } = {}) {
   const fits = [];
   const frame = { proposed };
   const listeners = { window: {}, document: {} };
@@ -32,10 +32,15 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
     }
   }
   const noop = () => ({ dispose() {} });
+  // xterm's own: the page's custom key handler, and what it types as the person would (input, then onData).
+  const xterm = { keyHandler: null, onData: null };
   class FakeTerminal {
     constructor(options) {
-      Object.assign(this, { options, cols: 120, rows: 40, modes: { sendFocusMode }, unicode: {} });
+      Object.assign(this, { options, cols: 120, rows: 40, modes: { sendFocusMode, applicationCursorKeysMode }, unicode: {} });
     }
+    attachCustomKeyEventHandler(fn) { xterm.keyHandler = fn; }
+    input(data) { xterm.onData?.(data); }
+    onData(fn) { xterm.onData = fn; return { dispose() {} }; }
     loadAddon() {}
     open() {}
     focus() {}
@@ -43,7 +48,7 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
     write() {}
     getSelection() { return ''; }
   }
-  for (const event of ['onTitleChange', 'onData', 'onBinary', 'onResize', 'onSelectionChange', 'onKey']) FakeTerminal.prototype[event] = noop;
+  for (const event of ['onTitleChange', 'onBinary', 'onResize', 'onSelectionChange', 'onKey']) FakeTerminal.prototype[event] = noop;
   const addon = (name) => ({ [name]: class { fit() {} onContextLoss() {} dispose() {} } });
   // xterm's fit: what it would size the terminal to in the frame as it is, and each time it did.
   const fitAddon = { FitAddon: class { proposeDimensions() { return frame.proposed; } fit() { fits.push(frame.proposed); } } };
@@ -51,6 +56,7 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
   const element = (id) => (id === 'terminal-container' ? container : { textContent: '', hidden: true });
   const window = {
     location: { hash, host: 'console.example', protocol: 'https:' },
+    navigator: { platform, userAgent: '' },
     addEventListener: on('window'),
     Terminal: FakeTerminal,
     FitAddon: fitAddon,
@@ -75,6 +81,14 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
     fire,
     later: (ms) => { now += ms; },
     focusIns: () => sockets.at(-1).sent.filter((m) => m === FOCUS_IN).length,
+    // A key pressed in the terminal: what xterm's handler said (false: xterm does nothing with it) and whether the
+    // browser was told to do nothing either.
+    key(init) {
+      const e = { type: 'keydown', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...init, prevented: false };
+      e.preventDefault = () => { e.prevented = true; };
+      return { xterm: xterm.keyHandler(e), prevented: e.prevented };
+    },
+    typed: () => sockets.at(-1).sent.filter((m) => m.startsWith('0')).map((m) => m.slice(1)),
   };
 }
 
@@ -152,4 +166,60 @@ test('a terminal not displayed never says its device is in use', () => {
   page.box.height = 600;
   page.fire('window', 'focus');
   assert.equal(page.focusIns(), 1);
+});
+
+test('on a Mac, ⌘← and ⌘→ go to the start and end of the line, as Home and End', () => {
+  const page = load();
+  page.socket().open();
+  assert.deepEqual(page.key({ key: 'ArrowLeft', metaKey: true }), { xterm: false, prevented: true });
+  page.key({ key: 'ArrowRight', metaKey: true });
+  assert.deepEqual(page.typed(), ['\x1b[H', '\x1b[F'], 'the bytes xterm sends for Home and End');
+  // Its keypress and keyup are kept from xterm too, and send nothing more.
+  assert.deepEqual(page.key({ type: 'keyup', key: 'ArrowLeft', metaKey: true }), { xterm: false, prevented: false });
+  assert.equal(page.typed().length, 2);
+
+  const app = load({ applicationCursorKeysMode: true });
+  app.socket().open();
+  app.key({ key: 'ArrowLeft', metaKey: true });
+  app.key({ key: 'ArrowRight', metaKey: true });
+  assert.deepEqual(app.typed(), ['\x1bOH', '\x1bOF'], 'as xterm sends them while a program asked for application cursor keys');
+
+  const shell = load({ hash: '#shell/0a1b2c3d' });
+  shell.socket().open();
+  shell.key({ key: 'ArrowLeft', metaKey: true });
+  assert.deepEqual(shell.typed(), ['\x1b[H'], 'the plain shell\'s line editor reads them too');
+});
+
+test('⌘ with an arrow is xterm\'s as before off a Mac, and with another modifier anywhere', () => {
+  const other = load({ platform: 'Win32' });
+  other.socket().open();
+  assert.equal(other.key({ key: 'ArrowLeft', metaKey: true }).xterm, true, 'the Windows key is no editing key');
+  const mac = load();
+  mac.socket().open();
+  for (const held of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }]) {
+    assert.equal(mac.key({ key: 'ArrowLeft', metaKey: true, ...held }).xterm, true, JSON.stringify(held));
+  }
+  assert.equal(mac.key({ key: 'ArrowLeft' }).xterm, true, 'an arrow alone');
+  assert.equal(mac.key({ key: 'ArrowUp', metaKey: true }).xterm, true);
+  assert.deepEqual(mac.typed(), []);
+});
+
+test('Shift+Enter is a new line in the agent\'s message, not a send, and Enter in the plain shell', () => {
+  for (const platform of ['MacIntel', 'Win32']) {
+    const page = load({ platform });
+    page.socket().open();
+    assert.deepEqual(page.key({ key: 'Enter', shiftKey: true }), { xterm: false, prevented: true });
+    assert.deepEqual(page.typed(), ['\n'], `LF, which claude and codex take as a new line (${platform})`);
+    assert.equal(page.key({ key: 'Enter' }).xterm, true, 'Enter alone still sends');
+    assert.equal(page.key({ key: 'Enter', shiftKey: true, isComposing: true }).xterm, true, 'an input method\'s Enter is its own');
+  }
+  const agent = load({ hash: '#term/0a1b2c3d?arg=agent-2' });
+  agent.socket().open();
+  agent.key({ key: 'Enter', shiftKey: true });
+  assert.deepEqual(agent.typed(), ['\n'], 'an agent beside the session\'s own too');
+
+  const shell = load({ hash: '#shell/0a1b2c3d' });
+  shell.socket().open();
+  assert.equal(shell.key({ key: 'Enter', shiftKey: true }).xterm, true, 'LF would run the command there, as Enter does');
+  assert.deepEqual(shell.typed(), []);
 });

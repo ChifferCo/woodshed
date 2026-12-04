@@ -85,3 +85,16 @@ test('files nobody started a session with are swept after a day', async (t) => {
   await attachments.sweep();
   assert.deepEqual(await fs.readdir(path.join(dir, 'staged', 'joel')), []);
 });
+
+test('the console\'s own files take bytes, and keep a name the session gave one only when it is one plain segment', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'woodshed-attach-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const attachments = createAttachments({ dir });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  assert.equal(await attachments.put({ sessionId: '0a1b2c3d', files: [{ name: 'shot one.png', data: png }] }), 1);
+  await attachments.put({ sessionId: '0a1b2c3d', files: [{ name: '20261027T100000-ab12-phil.png', data: png, exact: true }], after: 1 });
+  await attachments.put({ sessionId: '0a1b2c3d', files: [{ name: '../escape.png', data: png, exact: true }], after: 2 });
+  const held = (await fs.readdir(path.join(dir, 'sessions', '0a1b2c3d'))).sort();
+  assert.deepEqual(held, ['1-shot-one.png', '20261027T100000-ab12-phil.png', '3-escape.png'], 'a name that is not one plain segment is the console\'s own');
+  assert.deepEqual(await fs.readFile(path.join(dir, 'sessions', '0a1b2c3d', '1-shot-one.png')), png);
+});

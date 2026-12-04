@@ -12,21 +12,146 @@
 //   POST /api/my/projects/default            default-repo
 //   POST /api/my/github/identity             github-name and github-email
 //
-// Each write runs as the page's does, by the same code; what the command line gets back is this view alone, never the
-// page's whole answer (myView, which says more of the person than the command line asks for).
+// The token never makes a write itself: each waits for its person's yes on a page (configConfirm.mjs), and Confirm runs
+// it as the page's does, by the same code. What the command line gets back is this view alone, never the page's whole
+// answer (myView, which says more of the person than the command line asks for).
+//
+//   GET  /api/cli/config/pending/<id>        a write's answer: waiting, confirmed (with the view), denied, refused, expired
 
 import agents from '../shared/agents.cjs';
+import { secretContent } from '../shared/secretLike.mjs';
+import { TERMINALS } from './userSettings.mjs';
 
 export const CLI_CONFIG_PATH = '/api/cli/config';
 
 export const CONFIG_ROUTES = Object.freeze([
   ['GET', /^\/api\/cli\/config$/],
   ['POST', /^\/api\/my\/(terminal|reviews|codex-auth\/reviews|agent-auth\/(?:grok|opencode)\/reviews|claude-token\/shared|projects\/default|github\/identity)$/],
+  // A write's answer, once its person has said yes or no on the console (configConfirm.mjs).
+  ['GET', /^\/api\/cli\/config\/pending\/[0-9a-f]{32}$/],
 ]);
 
 /** @returns {boolean}  one of the writes above */
 export function isConfigWrite(pathname) {
   return CONFIG_ROUTES[1][1].test(pathname);
+}
+
+// What each write changes, as My settings names it: [the view's key, its label, the value the body sets, as the view
+// would say it]. Read from the body the command line sent, which is what Confirm runs.
+// The switches, whose value as configView reads it is not what is stored (above).
+const SWITCHES = new Set(['codex-reviews', 'grok-reviews', 'opencode-reviews', 'claude-token-shared']);
+const onOff = (on) => (on === true ? 'on' : on === false ? 'off' : undefined);
+const text = (v) => (typeof v === 'string' || v === null ? v : undefined);
+const WRITES = {
+  '/api/my/terminal': (b) => [['terminal', 'Agent terminal for new private sessions', text(b.terminal)]],
+  '/api/my/reviews': (b) => [
+    ...(Object.hasOwn(b, 'choice') ? [['reviews', 'Who reviews my pull requests', b.choice === null ? 'default' : text(b.choice)]] : []),
+    ...(Object.hasOwn(b, 'models') ? [['review-models', 'Review models', b.models === null || typeof b.models !== 'object' || Array.isArray(b.models) ? undefined : (agents.reviewModelsText(b.models) || 'default')]] : []),
+  ],
+  '/api/my/codex-auth/reviews': (b) => [['codex-reviews', 'Reviews run Codex on my own sign-in', onOff(b.on)]],
+  '/api/my/agent-auth/grok/reviews': (b) => [['grok-reviews', 'Reviews may run Grok Build on my own sign-in', onOff(b.on)]],
+  '/api/my/agent-auth/opencode/reviews': (b) => [['opencode-reviews', 'Reviews may run OpenCode on my own API key', onOff(b.on)]],
+  '/api/my/claude-token/shared': (b) => [['claude-token-shared', 'Shared sessions I start run on my own Claude token', onOff(b.on)]],
+  '/api/my/projects/default': (b) => [['default-repo', 'Default repo for new sessions', text(b.project)]],
+  '/api/my/github/identity': (b) => [['github-name', 'Name on my commits', text(b.name)], ['github-email', 'Email on my commits', text(b.email)]],
+};
+
+// Whether a text holds a key or token: a known kind (secretLike.mjs), or a word that looks like one (agents.cjs).
+const keyLike = (text) => Boolean(secretContent(text)) || text.split(/[\s,;:=]+/).some((word) => agents.looksLikeSecret(word));
+
+// A value as the dialog shows it: one line, no control or direction marks, and not a page long; and never a key, which
+// a value saved before may be (a commit name, say): the dialog is drawn unasked on any open page, a shared screen's too.
+const shown = (v) => {
+  if (v === null || v === undefined) return '(none)';
+  const text = String(v);
+  return keyLike(text) ? '(hidden: it looks like a key or token)' : text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 200);
+};
+
+// The review models configView says (`claude=sonnet codex=gpt-5.5`, or `default`), as reviewer to model.
+const modelsOf = (text) => Object.fromEntries(String(text ?? '').split(/\s+/).map((w) => w.split('=')).filter(([id, m]) => id && m));
+
+// Every text a body holds, however deep: what is checked for a credential's shape before anything is kept.
+const textsOf = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(textsOf) : []);
+
+/**
+ * Why a command line write is never kept to confirm, or null: a value that holds a credential, or one no form of the
+ * setting takes. Kept, it would be shown, unasked, in the dialog of any page of the person's that is open, a shared
+ * screen's too. The reason names the kind or the form, never what was sent.
+ * @param {string} pathname  one of CONFIG_ROUTES' writes
+ * @param {object} body
+ * @param {{projects: string[], checkModels?: (models: object) => void}} p  the repos the person may pick (by name), and
+ *   the console's own check of review models (userSettings.mjs, checkReviewModels), which throws the reason
+ * @returns {string|null}
+ */
+export function configWriteProblem(pathname, body, { projects, checkModels = null }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'not a change the console can show you to confirm: the command line sent something it does not read';
+  const texts = textsOf(body);
+  const kind = texts.map((t) => secretContent(t)).find(Boolean);
+  if (kind) return `that holds ${kind}: it is never sent here, nor shown to confirm. Save a credential on My settings`;
+  // A kind no list names yet looks like one all the same: a known key's start, or a long mixed run no setting's value is.
+  if (texts.some(keyLike)) {
+    return 'that looks like a key or token: it is never sent here, nor shown to confirm. Save a credential on My settings';
+  }
+  if (pathname === '/api/my/terminal' && !TERMINALS.includes(body.terminal)) return `the terminal must be one of ${TERMINALS.join(', ')}`;
+  if (pathname === '/api/my/reviews') {
+    if (Object.hasOwn(body, 'choice') && body.choice !== null && !agents.reviewersOf(body.choice)) {
+      return `reviews must be one of ${Object.keys(agents.REVIEW_PRESETS).join(', ')}, or reviewers joined with + (${agents.REVIEW_AGENT_IDS.join(', ')}), such as claude+grok`;
+    }
+    if (Object.hasOwn(body, 'models') && checkModels) {
+      try {
+        checkModels(body.models);
+      } catch (err) {
+        return err?.shown ? err.message : 'not review models the console takes';
+      }
+    }
+  }
+  if (pathname === '/api/my/projects/default' && !projects.includes(body.project)) return 'that is not a repo you can start sessions on';
+  if (pathname === '/api/my/github/identity') {
+    if (typeof body.email === 'string' && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(body.email)) return 'that is not an email address';
+    if (typeof body.name === 'string' && (/[<>\r\n]/.test(body.name) || body.name.length > 200)) return 'a name is one line, without < or >';
+  }
+  return null;
+}
+
+/**
+ * What a command line write would change, read by the console from what was sent, for the person to confirm.
+ * @param {string} pathname  one of CONFIG_ROUTES' writes
+ * @param {unknown} body  what the command line sent
+ * @param {Record<string, string|null>} before  configView's answer now
+ * @param {{wideDefaultAccepted?: boolean}} [opts]  whether the person saved the wider review default already (not just
+ *   uses it: one who never chose has it recorded only by that save, which a sign-in found later depends on)
+ * @returns {{key: string, what: string, now: string, after: string, same: boolean}[]|null}  every row, the unchanged ones too, or null for a body
+ *   the console cannot read as a change (the page's route would refuse it as well)
+ */
+export function describeConfigWrite(pathname, body, before, { wideDefaultAccepted = false } = {}) {
+  const rowsOf = WRITES[pathname];
+  if (!rowsOf || !body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const rows = rowsOf(body);
+  if (!rows.length || rows.some(([, , after]) => after === undefined)) return null;
+  // `same` is told by the values themselves, never by what is shown: a mark the dialog leaves out is still a change.
+  // Saving `default` for who reviews is never nothing, though it reads the same: it accepts the wider default for someone
+  // still on the previous one (cli/README.md, setup's reviews). Nor is a switch: it reads `off` wherever it has no effect
+  // (no token or sign-in saved), while what is stored may be on, and an off saved then is kept for the one saved later.
+  // Once the wider default is accepted, `default` again is nothing: else setup, which sends it every run, asks every run.
+  // The default repo neither: the one in effect may be the installation's while a personal one is still stored (one the
+  // person cannot open now), and saving the installation's clears it.
+  const accepts = pathname === '/api/my/reviews' && body.choice === null && !wideDefaultAccepted;
+  const unknown = (key) => SWITCHES.has(key) || key === 'default-repo' || (accepts && key === 'reviews');
+  // `same` is told by the values themselves, never by what is shown: a mark the dialog leaves out is still a change.
+  const read = rows.map(([key, what, after]) => ({ key, what, now: shown(before[key]), after: shown(after), same: !unknown(key) && (before[key] ?? null) === after }));
+  // Review models, a row for each reviewer saved or picked: several long model names would be cut in one row, and every
+  // model confirmed is shown. Whether it is a change at all is the whole value's, above.
+  const models = read.findIndex((r) => r.key === 'review-models');
+  if (models === -1) return read;
+  const was = modelsOf(before['review-models']);
+  // As sent, which is what Confirm sends (checked before it was kept): an empty pick is the reviewer's default.
+  const picks = Object.fromEntries(Object.entries(body.models ?? {}).filter(([, m]) => typeof m === 'string' && m));
+  const ids = agents.REVIEW_AGENT_IDS.filter((id) => Object.hasOwn(was, id) || Object.hasOwn(picks, id));
+  const each = (ids.length ? ids : [null]).map((id) => ({
+    key: 'review-models', what: id ? `Review model: ${agents.agent(id).product}` : 'Review models',
+    now: shown(id ? was[id] ?? 'default' : 'default'), after: shown(id ? picks[id] ?? 'default' : 'default'), same: read[models].same,
+  }));
+  return [...read.slice(0, models), ...each, ...read.slice(models + 1)];
 }
 
 /**

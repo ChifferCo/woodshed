@@ -39,6 +39,7 @@
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
 //   POST /api/my/claude-token/remove
 //   POST /api/my/claude-token/shared {"on": true}   shared sessions you start (GitHub or the console) run on your token
+//   POST /api/my/slack/confirm|decline {"slackId": "U01…"}   your Slack link matched by email is you, or is not (slackPeople.mjs)
 //   POST /api/my/remove          {"confirm": "<your login>"}  Remove My Woodshed: stops your sessions, deletes your settings
 //   GET  /api/my/pulls           your open pull requests on every repo you may start on, and those waiting on your review, for the rail
 //   POST /api/my/pulls/<number>/review {"project": "<name>"}   the console's review of your own open pull request, now
@@ -140,6 +141,8 @@
 //                                local provider has no WOODSHED_LOCAL_SECRETS_DIR (providers/local/secretSlot.mjs)
 //   POST /api/secrets/<name>/reveal
 //   POST /api/secrets/<name>     {"value": "...", "confirm": "<name>"}
+//   POST /api/secrets/<name>/remove  {"confirm": "<name>", "store": {"kind", "prefix"}}   the secret deleted, where the store makes it again on its
+//                                next write (`removable` in GET's list); never one of the GitHub App's
 //   GET  /api/console-settings   the limits and retention numbers, the Slack channel, and the sessions holding data
 //   GET  /api/people             who may sign in, and who asks to (members.mjs)
 //   POST /api/people/invite|accept|decline|remove  {"login": "<handle>"}   an admin's change to that list
@@ -147,6 +150,8 @@
 //   POST /api/people/github-sessions  {"login": "<handle>", "on": true|false}   who starts sessions from GitHub and sees shared ones
 //   POST /api/people/assignable  {"login": "<handle>", "on": true|false}   who may be assigned a shared session (needs the above)
 //   POST /api/people/admin      {"login": "<handle>", "admin": true|false}   who is an admin; the last one keeps it
+//   POST /api/people/claude-plan  {"login": "<handle>", "on": true|false}   My settings' Also use it for shared sessions I
+//                                start, set for a member with a Claude token saved; their own next change wins
 //   POST /api/people/access     {"login": "<handle>", "access": "owner"|"member"|"contributor"|"private"}   a role on People,
 //                                which sets the three switches above at once (peopleRoles.mjs); behind a hosting proxy
 //                                Owner is the program's owner role and the rest its member role. Invite and add take
@@ -156,6 +161,7 @@
 //                                takes them off there. Invite, accept, decline and admin are not there
 //   POST /api/sessions/<id>/assign  {"to": "<handle>"|null}   a change of who has a shared session, by someone who can be assigned
 //   POST /api/people/slack       {"login": "<handle>", "slack": "U01ABC2DEF3" | "@handle" | ""}   links a member's Slack user by hand (slackPeople.mjs)
+//   POST /api/people/slack-confirm {"login": "<handle>", "slackId": "U01…"}   an admin confirms a link matched by email
 //   POST /api/access/ask|withdraw  a visitor, signed in but not on the list, asks to join or takes it back
 //   POST /api/console-settings   {"values": {"maxRunning": 6, ...}, "slackChannel": "C..."}   one card's changes, all or none
 //   POST /api/console-settings/webhooks  {"source": "github"|"slack", "off": true|false}   drop that source's webhooks (webhookSwitch.mjs)
@@ -242,6 +248,7 @@ import { beginInteractiveGrok } from './reviewAgentProxy.mjs';
 import { safeHref } from './settingsMarkup.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -258,7 +265,8 @@ import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, configView, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
+import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
 import { MAX_ATTACHMENT_BYTES } from './attachments.mjs';
@@ -340,6 +348,7 @@ const STATIC_FILES = {
   'chat.js': 'text/javascript; charset=utf-8',
   'appShare.js': 'text/javascript; charset=utf-8',
   'notificationBell.js': 'text/javascript; charset=utf-8',
+  'configConfirm.js': 'text/javascript; charset=utf-8',
   'browserNotifications.js': 'text/javascript; charset=utf-8',
   'attention.mjs': 'text/javascript; charset=utf-8',
   'session.js': 'text/javascript; charset=utf-8',
@@ -399,7 +408,7 @@ const TERMINAL_PAGE_SCRIPTS = ['vendor/xterm/xterm.js', 'vendor/xterm/addon-fit.
 const MAX_BODY_BYTES = 16 * 1024;
 // A whole .env file, JSON-escaped, under Secrets Manager's 64 KB.
 const MAX_SECRET_BODY_BYTES = 160 * 1024;
-const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|assignable|github-sessions|admin|add|role|access)$/;
+const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|slack-confirm|assignable|github-sessions|admin|add|role|access|claude-plan)$/;
 const SESSION_PAGE_RE = /^\/s\/([0-9a-f]{8})$/;
 // A repo's settings page: its project's name, as Console settings' Repos card links it.
 const REPO_SETTINGS_PAGE_RE = /^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -425,6 +434,8 @@ const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 // The tab a session opens on when none was picked for it, on a desktop and on a phone (viewPrefs.mjs).
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
 const MY_TOKEN_RE = /^\/api\/my\/claude-token(?:\/(remove|shared))?$/;
+// The person's own Slack link matched by email: confirm it is them, or turn it down (slackPeople.mjs).
+const MY_SLACK_RE = /^\/api\/my\/slack\/(confirm|decline)$/;
 const PULLS_FRESH_MS = 60_000;
 const MY_FILE_RE = /^\/api\/my\/files\/([a-z-]+)(\/reset)?$/;
 const MY_GITHUB_RE = /^\/api\/my\/github\/(identity|disconnect)$/;
@@ -465,7 +476,7 @@ const MAX_RESUME_MESSAGE_CHARS = 4000;
 const CLAUDE_LOGIN_RE = /^\/api\/sessions\/([0-9a-f]{8})\/claude-login$/;
 const APP_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/app\/(start|stop|setup)$/;
 const REVIEW_RE = /^\/api\/sessions\/([0-9a-f]{8})\/review$/;
-const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(\/reveal)?$/;
+const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(?:\/(reveal|remove))?$/;
 const SETUP_WRITE_RE = /^\/api\/setup\/github\/(manifest|paste|installation|restart)$/;
 const REVIEWER_SETUP_PATH = '/api/setup/github/reviewer';
 const WEBHOOK_RE = /^\/api\/webhook\/(rotate|apply|url)$/;
@@ -716,6 +727,7 @@ ${fontFaces()}
 <script src="${staticUrl('browserNotifications.js')}" data-attention="${staticUrl('attention.mjs')}"></script>
 <script src="${staticUrl('notificationBell.js')}"></script>
 <script src="${staticUrl('shell.js')}"></script>
+<script src="${staticUrl('configConfirm.js')}"></script>
 ${[script].flat().map((s) => `<script src="${staticUrl(s)}"></script>`).join('\n')}
 </body>
 </html>
@@ -850,6 +862,9 @@ export function servePublic(req, res, url, consoleName = DEFAULT_CONSOLE_NAME) {
   return true;
 }
 
+/** @returns {number|null}  a limit on sessions at once as a page is sent it: null for none (consoleSettings.mjs, NO_LIMIT) */
+const shownLimit = (n) => (Number.isFinite(n) ? n : null);
+
 function reply(res, code, body) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -967,8 +982,10 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null,
 }) {
+  // Settings changes the command line asked for, each waiting for its person's own yes on a page (configConfirm.mjs).
+  const configConfirm = givenConfigConfirm ?? createConfigConfirm();
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
@@ -1217,7 +1234,9 @@ export function createHandler({
     const view = members.view();
     const logins = [...view.members, ...view.requests].flatMap((p) => [p.login, p.addedBy]).filter(Boolean);
     // Each member's role, named from their switches, and the roles People offers with what each gives.
-    view.members = view.members.map((m) => ({ ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login) }) }));
+    view.members = view.members.map((m) => ({
+      ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login), claudeShared: claudeSharedOf(m.login) }),
+    }));
     return reply(res, 200, {
       ...view, roles: ROLES.map(({ id, label, explain, privateSessions, admin, githubSessions, assignable }) => ({ id, label, explain, privateSessions, admin, githubSessions, assignable })), hosted: Boolean(members.hosted), names: namesFor(logins), slack: slackPeople ? slackPeople.links(view.members.map((m) => m.login)) : null, ...extra,
     });
@@ -1234,6 +1253,28 @@ export function createHandler({
     ].filter(Boolean);
   }
 
+  // My settings' switch for shared sessions on the person's own plan, for a member with a Claude token saved: whether it
+  // is on, and who set it last (null while it has its default). null with no token, where it does nothing.
+  function claudeSharedOf(login) {
+    const v = userSettings.view(login);
+    if (!v.claudeToken.set) return null;
+    return { on: Boolean(v.ownTokenForShared), set: v.ownTokenForSharedSet ?? null };
+  }
+
+  // An admin sets a member's switch for shared sessions on their own plan. The person's own next change wins.
+  function peopleClaudePlan(res, { handle, on, by }) {
+    if (!userSettings) return reply(res, 404, { error: 'this console has no My settings' });
+    if (typeof on !== 'boolean') return reply(res, 400, { error: 'on must be true or false' });
+    if (!members.isMember(handle)) return reply(res, 404, { error: `@${handle} is not a member` });
+    try {
+      userSettings.setOwnTokenForShared(handle, on, { by });
+    } catch (err) {
+      if (err.shown) return reply(res, 409, { error: err.message });
+      throw err;
+    }
+    return peopleReply(res);
+  }
+
   async function slackSearchReply(res, query) {
     if (!members || !slackPeople) return reply(res, 404, { error: 'this console has no Slack' });
     try {
@@ -1243,6 +1284,18 @@ export function createHandler({
       console.error('console: Slack members not searched', { message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 502, { error: 'Slack did not answer; try again' });
     }
+  }
+
+  // Confirming a Slack link matched by email, or turning one down: the store's refusal is said as it is.
+  function slackLinkWrite(res, change, then) {
+    if (!slackPeople) return reply(res, 404, { error: 'this console has no Slack' });
+    try {
+      change();
+    } catch (err) {
+      if (err.shown) return reply(res, 409, { error: err.message });
+      throw err;
+    }
+    return then();
   }
 
   async function peopleSlack(res, { handle, value, by }) {
@@ -1361,9 +1414,11 @@ export function createHandler({
     if (!handle) return reply(res, 400, { error: 'login must be a GitHub handle' });
     const action = pathname.split('/').pop();
     if (action === 'slack') return peopleSlack(res, { handle, value: body?.slack, by: login });
+    if (action === 'slack-confirm') return slackLinkWrite(res, () => slackPeople.confirm({ login: handle, by: login, slackId: body?.slackId ?? null }), () => peopleReply(res));
     if (action === 'access') return peopleAccess(res, { handle, access: body?.access, by: login });
     if (action === 'assignable') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setAssignable });
     if (action === 'github-sessions') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setGithubSessions });
+    if (action === 'claude-plan') return peopleClaudePlan(res, { handle, on: body?.on, by: login });
     if (members.hosted && ['add', 'remove', 'role', 'admin', 'invite', 'accept', 'decline'].includes(action)) {
       return hostedPeopleWrite(res, { action, handle, body, by: login });
     }
@@ -1558,7 +1613,8 @@ export function createHandler({
       // Each with its own label (repoTriggers.mjs), which a session's details name; `label` is the default project's.
       projects: projectsWithColors().map(({ name, color, default: main }) => ({ name, color, default: main, ...(repoTriggers ? { label: repoTriggers.of(name).label } : {}) })),
       label: repoTriggers?.of(defaultProject(config).name).label ?? config.label,
-      maxRunning: config.maxRunning,
+      // null: no limit (consoleSettings.mjs, NO_LIMIT), which JSON cannot say as Infinity.
+      maxRunning: shownLimit(config.maxRunning),
       login,
       // Whether session apps are on: their name's domain, or with app ports the console's own name.
       appDomain: config.appDomain || (appPorts ? new URL(config.publicUrl).hostname : null),
@@ -1578,7 +1634,7 @@ export function createHandler({
       myIdleHours: (login && userSettings?.limitsFor(login).idleMs / 3_600_000) || null,
       myLifetimeHours: (login && userSettings?.limitsFor(login).lifetimeMs / 3_600_000) || null,
       afterCloseDays: (config.retention?.afterCloseMs ?? 3 * 86_400_000) / 86_400_000,
-      maxPrivate: config.maxPrivatePerPerson,
+      maxPrivate: shownLimit(config.maxPrivatePerPerson),
       // The slots are shared sessions' alone: My Woodshed's start at once.
       running: sharedRunningCount(all),
       queued: all.filter((s) => s.status === 'queued' && !s.owner).length,
@@ -1649,11 +1705,14 @@ export function createHandler({
     const name = secretMatch?.[1];
     const expected = secretMatch ? name : action === 'rotate' ? WEBHOOK_SECRET : 'webhook';
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'body must be a JSON object' });
-    const confirmed = Boolean(secretMatch?.[2]) || body.confirm === expected;
+    const secretAction = secretMatch?.[2];
+    // Show needs no typed name; Replace and Remove do.
+    const confirmed = secretAction === 'reveal' || body.confirm === expected;
     if (!confirmed) return reply(res, 400, { error: `type ${expected} to confirm` });
     try {
-      if (secretMatch?.[2]) return reply(res, 200, { value: await settings.reveal(name) });
-      if (secretMatch) await settings.replace(name, body.value);
+      if (secretAction === 'reveal') return reply(res, 200, { value: await settings.reveal(name) });
+      if (secretAction === 'remove') await settings.remove(name, body.store ?? null);
+      else if (secretMatch) await settings.replace(name, body.value);
       else if (action === 'rotate') await settings.rotateWebhookSecret();
       else if (action === 'apply') await settings.applyWebhook();
       else await settings.setWebhookUrl(body.url);
@@ -1843,7 +1902,9 @@ export function createHandler({
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
-      limit: config.maxPrivatePerPerson, limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
+      // Their own Slack link (slackPeople.mjs), which they confirm or turn down here: null where the console has no Slack.
+      slack: slackPeople ? { link: slackPeople.linkOf(login) } : null,
+      limit: shownLimit(config.maxPrivatePerPerson), limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
       // A console that started with no repo: the setup card sends an admin to add one on Console settings.
       repoNeeded: !hasRepo(config),
       // A console with a secret store and no GitHub App: the setup card sends whoever opens it to /setup/github. On
@@ -2286,14 +2347,31 @@ export function createHandler({
     req.pipe(upstream);
   }
 
-  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing.
+  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing. Each
+  // question has one option picked (`pick`), or text of the person's own (`text`); a multi-select one the options
+  // turned on (`picks`), its own text, or both.
   function answerBody(body) {
     const str = (v) => typeof v === 'string' && v.length <= 1000;
     if (body?.kind === 'question' && Array.isArray(body.questions) && body.questions.length >= 1 && body.questions.length <= 4) {
       const descriptionsOf = (q) => (Array.isArray(q.descriptions) && q.descriptions.length === q.options.length
         && q.descriptions.every((d) => typeof d === 'string' && d.length <= 300) ? { descriptions: q.descriptions } : {});
-      const questions = body.questions.map((q) => (str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str)
-        && Number.isInteger(q.pick) && q.pick >= 0 && q.pick < q.options.length ? { question: q.question, options: q.options, ...descriptionsOf(q), pick: q.pick } : null));
+      // One line: it is typed into the picker's row, where an Enter would answer.
+      const own = (v) => str(v) && v.trim() && !/[\u0000-\u001f\u007f]/.test(v);
+      const pickedOf = (q) => {
+        const index = (n) => Number.isInteger(n) && n >= 0 && n < q.options.length;
+        if (q.text !== undefined && !own(q.text)) return null;
+        const text = q.text === undefined ? {} : { text: q.text };
+        if (q.multiSelect === true) {
+          return Array.isArray(q.picks) && q.picks.every(index) && new Set(q.picks).size === q.picks.length && (q.picks.length || text.text)
+            ? { multiSelect: true, picks: q.picks, ...text } : null;
+        }
+        if (text.text) return q.pick === undefined ? text : null;
+        return index(q.pick) ? { pick: q.pick } : null;
+      };
+      const questions = body.questions.map((q) => {
+        const picked = str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str) ? pickedOf(q) : null;
+        return picked && { question: q.question, options: q.options, ...descriptionsOf(q), ...picked };
+      });
       return questions.every(Boolean) ? { kind: 'question', questions } : null;
     }
     if (body?.kind === 'approval' && (body.decision === 'approve' || body.decision === 'deny')
@@ -2553,10 +2631,15 @@ export function createHandler({
     if (action === 'answer') {
       const sent = answerBody(body);
       if (!sent) return reply(res, 400, { error: 'not an answer: a question\'s picks, or approve or deny' });
-      // Which picks, never their text: an answer can say anything.
+      // Which picks, never their text: an answer can say anything. `own` is an answer of the person's own.
+      const picksOf = (q) => {
+        const numbers = (q.multiSelect ? q.picks : q.pick === undefined ? [] : [q.pick]).map((n) => n + 1);
+        const all = q.text ? [...numbers, 'own'] : numbers;
+        return q.multiSelect ? all : all[0];
+      };
       console.log('console: answer typed in from the page', {
         id: session.id, kind: sent.kind,
-        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map((q) => q.pick + 1) } : { decision: sent.decision }),
+        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map(picksOf) } : { decision: sent.decision }),
       });
       // Its card changes from what this does: read again in a moment, and often for a while.
       fleet.soon?.(session);
@@ -3089,6 +3172,9 @@ export function createHandler({
   async function write(req, res, pathname, login) {
     if (req.headers['x-woodshed'] !== '1') return reply(res, 403, { error: 'missing x-woodshed header' });
     if (!isSameOrigin(req.headers)) return reply(res, 403, { error: 'cross-origin request refused' });
+    // Here and not in writeRoute, which the command line's writes reach too: only the page answers a change.
+    const answer = CONFIG_CONFIRM_RE.exec(pathname);
+    if (answer) return answerConfigChange(res, answer[1], answer[2], login);
     return writeRoute(req, res, pathname, login);
   }
 
@@ -3123,6 +3209,18 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    const mySlack = MY_SLACK_RE.exec(pathname);
+    if (mySlack) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const slackId = typeof body?.slackId === 'string' ? body.slackId : null;
+      return slackLinkWrite(res, () => (mySlack[1] === 'confirm' ? slackPeople.confirm({ login, by: login, slackId }) : slackPeople.decline({ login, slackId })),
+        () => reply(res, 200, myView(login)));
+    }
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
     if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);
@@ -3259,6 +3357,12 @@ export function createHandler({
     const { pathname } = url;
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
+    const pendingRead = CONFIG_PENDING_RE.exec(pathname);
+    if (pendingRead) {
+      const change = configConfirm.get(login, pendingRead[1]);
+      if (!change) return reply(res, 404, { error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' });
+      return reply(res, 200, { pending: change, ...(change.state === 'confirmed' ? { config: configConfirm.configAfter(login, pendingRead[1]) ?? await configView({ userSettings, projectsView }, login) } : {}) });
+    }
     if (pathname === '/api/my/pulls') return pullsReply(res, login);
     const shareRead = APP_SHARE_RE.exec(pathname);
     if (shareRead && !shareRead[2]) return appShareAction(req, res, shareRead, login);
@@ -3290,7 +3394,7 @@ export function createHandler({
     }
     return reply(res, 200, await projectsView(login));
   }
-  function cliWrite(req, res, pathname, login) {
+  async function cliWrite(req, res, pathname, login, signedIn) {
     // An own sign-in saved from the command line (woodshed sign-in push): the page's own save, answered with whether one
     // is saved now and when, never the page's whole view. A first save leaves that agent's reviews switch off (myWrite).
     const agentAuth = CLI_AGENT_AUTH_RE.exec(pathname);
@@ -3300,7 +3404,94 @@ export function createHandler({
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
     }
     if (!isConfigWrite(pathname)) return writeRoute(req, res, pathname, login);
-    return answerWithView(res, (held) => writeRoute(req, held, pathname, login), () => configView({ userSettings, projectsView }, login), reply);
+    return askConfigChange(req, res, pathname, login, signedIn);
+  }
+
+  // A settings change from the command line's token is never made by it: it waits for its person's Confirm on a page
+  // (configConfirm.mjs, public/configConfirm.js), which runs the page's own route with what was sent. One that would
+  // change nothing is answered as made, as the route would.
+  // The body field of each config key a write may carry unchanged beside the one it changes (configConfirm.mjs, keep).
+  const KEPT_FIELDS = { 'github-name': 'name', 'github-email': 'email' };
+  async function askConfigChange(req, res, pathname, login, signedIn) {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    const view = () => configView({ userSettings, projectsView }, login);
+    // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
+    const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
+    const problem = configWriteProblem(pathname, body, { projects, checkModels: userSettings?.checkReviewModels ?? null });
+    if (problem) {
+      console.log('cliSessions: settings change refused before it was asked', { login, path: pathname });
+      return reply(res, pathname === '/api/my/projects/default' ? 403 : 400, { error: problem });
+    }
+    const rows = describeConfigWrite(pathname, body, await view(), { wideDefaultAccepted: userSettings?.acceptedReviewDefault?.(login) === true });
+    if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
+    if (rows.every((r) => r.same)) return reply(res, 200, await view());
+    // The keys the body carries only as they were (the git identity's other half): Confirm sends them as they are then.
+    const keep = rows.filter((r) => r.same && KEPT_FIELDS[r.key]).map((r) => r.key);
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep });
+    if (!change) return reply(res, 429, { error });
+    const path = `/settings?confirm=${change.id}`;
+    // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
+    if (req.headers[CONFIRMS_HEADER] !== '1') {
+      const link = config.publicUrl ? `${String(config.publicUrl).replace(/\/$/, '')}${path}` : path;
+      // The link first, and short: an older woodshed prints at most 200 characters of a console's reason.
+      return reply(res, 409, { error: `not changed yet: confirm it at ${link} (this woodshed is too old to wait for it: update it)` });
+    }
+    return reply(res, 202, { pending: { ...change, path } });
+  }
+
+  // The page's answer to a change the command line asked for: its own route, run as the page's write is, with what the
+  // command line sent; or nothing, for Deny. Only the page reaches this (write, with its header and origin checks).
+  async function answerConfigChange(res, id, answer, login) {
+    const taken = configConfirm.take(login, id);
+    if (!taken) return reply(res, 409, { error: 'this change was answered already, or has expired' });
+    if (answer === 'deny') {
+      configConfirm.settle(login, id, 'denied');
+      return reply(res, 200, { state: 'denied', waiting: configConfirm.waiting(login) });
+    }
+    // A half the command line sent only as it was is sent as it is now: the other half's change, confirmed meanwhile, stays.
+    const body = { ...taken.body };
+    if (taken.keep?.length) {
+      let now;
+      try {
+        now = await configView({ userSettings, projectsView }, login);
+      } catch (err) {
+        // Never left being answered: it is answered, refused, and can be asked again.
+        const why = 'the console could not read your settings to make the change';
+        console.warn('configConfirm: settings not read for a confirm', { login, id, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+        configConfirm.settle(login, id, 'refused', why, 500);
+        return reply(res, 500, { error: why });
+      }
+      for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
+    }
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
+    const held = { status: 0, body: '', writeHead(status) { this.status = status; return this; }, setHeader() {}, end(b) { this.body = b === undefined ? '' : String(b); } };
+    try {
+      await writeRoute(req, held, taken.path, login);
+    } catch (err) {
+      configConfirm.settle(login, id, 'refused', 'the console could not make the change', 500);
+      throw err;
+    }
+    if (held.status >= 200 && held.status < 300) {
+      // The config as this change left it: a batch answers several before the command lines read theirs.
+      // Made: answered as such even when the config cannot be read now, which the command line's read then reads itself.
+      const after = await configView({ userSettings, projectsView }, login).catch(() => null);
+      configConfirm.settle(login, id, 'confirmed', null, null, after);
+      return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
+    }
+    let error = null;
+    try {
+      error = JSON.parse(held.body)?.error ?? null;
+    } catch {
+      // Not JSON: said as the status alone.
+    }
+    const why = typeof error === 'string' ? error : `the console answered ${held.status}`;
+    configConfirm.settle(login, id, 'refused', why, held.status);
+    return reply(res, 200, { state: 'refused', error: why, status: held.status, waiting: configConfirm.waiting(login) });
   }
 
   const handle = async function handle(req, res) {
@@ -3324,7 +3515,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -3431,6 +3622,7 @@ export function createHandler({
       return reply(res, 200, myView(user.login));
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));
+    if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });
     if (pathname === MY_SESSION_VIEW_PATH) {
       if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
       return reply(res, 200, viewPrefs.sessionView(user.login));
@@ -3553,7 +3745,8 @@ function accessList(auth, members) {
 
 /**
  * Someone else's private session is nobody's to open. A shared one is for members with sessions from GitHub (People);
- * a console with no sign-in or no list has nobody to tell apart.
+ * a console with no sign-in or no list has nobody to tell apart. A question from Slack is its asker's alone (canSee),
+ * and as its container is a shared session's, with a checkout and a terminal, its asker needs sessions from GitHub too.
  * @returns {boolean}
  */
 export function canOpen(session, login, members) {
@@ -3688,10 +3881,10 @@ export function createConsoleUpgrade({ config, fleet, auth = null, members = nul
  *   (databases.mjs), `webhooks` hands GitHub and Slack events to webhookDispatch.mjs, and `webhookUrl` is where GitHub
  *   should post them
  *   `config` is loadConfig()'s, read again when left out
- *   `repos` and `projectReadiness` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
+ *   `repos`, `projectReadiness` and `imageBuilds` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
  *   only the dev console's stand-in (scripts/devHostConsole.mjs) passes them here
  */
-export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null }) {
+export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null }) {
   const first = given ?? loadConfig();
   const store = openStore(first.stateDir);
   // An App saved on the setup page is the console's own from the next start.
@@ -3701,7 +3894,7 @@ export async function startConsole({ provider, config: given = null, repos = nul
   const trusted = loaded.trustedIdentitySecret ? createTrustedIdentity({ secret: loaded.trustedIdentitySecret }) : null;
   console.log('console: hosted mode', { githubBroker: Boolean(loaded.githubBroker), trustedIdentity: Boolean(trusted) });
   await checkGh();
-  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources });
+  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds });
   const { config, handle } = installation;
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {

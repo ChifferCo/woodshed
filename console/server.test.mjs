@@ -97,6 +97,7 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
   const settings = {
     async replace(name, value) { done.push(['replace', name, value]); },
     async reveal(name) { done.push(['reveal', name]); return 'the-value'; },
+    async remove(name, store) { done.push(['remove', name, ...(store ? [store] : [])]); },
     async rotateWebhookSecret() { done.push(['rotate']); },
     async applyWebhook() { done.push(['apply']); },
     async setWebhookUrl(url) {
@@ -115,16 +116,21 @@ test('a secrets change needs the name typed, from the console\'s own origin', as
 
   assert.equal((await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'registry-token' }, { origin: 'https://evil.example' })).status, 403);
   assert.deepEqual(await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'npm' }), { status: 400, body: { error: 'type registry-token to confirm' } });
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'npm' })).status, 400);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', {})).status, 400);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token' }, { origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/webhook/rotate', { confirm: 'webhook' })).status, 400);
   assert.equal((await post(port, '/api/webhook/apply', null)).status, 400);
   assert.deepEqual(done, []);
 
   assert.equal((await post(port, '/api/secrets/registry-token', { value: 'v', confirm: 'registry-token' })).status, 200);
   assert.deepEqual(await post(port, '/api/secrets/registry-token/reveal', {}), { status: 200, body: { value: 'the-value' } });
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token' })).status, 200);
+  assert.equal((await post(port, '/api/secrets/registry-token/remove', { confirm: 'registry-token', store: { kind: 'aws', prefix: 'a/' } })).status, 200);
   assert.equal((await post(port, '/api/webhook/rotate', { confirm: 'github-webhook-secret' })).status, 200);
   assert.equal((await post(port, '/api/webhook/apply', { confirm: 'webhook' })).status, 200);
   assert.deepEqual(await post(port, '/api/webhook/url', { url: 'http://x', confirm: 'webhook' }), { status: 409, body: { error: 'GitHub must post over https' } });
-  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['rotate'], ['apply'], ['url', 'http://x']]);
+  assert.deepEqual(done, [['replace', 'registry-token', 'v'], ['reveal', 'registry-token'], ['remove', 'registry-token'], ['remove', 'registry-token', { kind: 'aws', prefix: 'a/' }], ['rotate'], ['apply'], ['url', 'http://x']]);
 });
 
 function getWith(port, path, headers = {}) {
@@ -468,13 +474,37 @@ test('the Chat tab\'s answer goes to the running session\'s statusd with only th
   assert.notEqual((await post('0a1b2c3d', approval, {})).status, 200, 'a cross-site form cannot send it');
   assert.equal(asked.length, 3);
 
+  // An answer of the person's own, and a multi-select question's options: passed on, and logged as `own`, never its text.
+  answerStatus = 200;
+  const typed = { kind: 'question', questions: [
+    { question: 'Which toppings?', options: ['Cheese', 'Olives'], multiSelect: true, picks: [1], text: 'Basil leaves' },
+    { question: 'Which crust?', options: ['Thin', 'Thick'], text: 'Stuffed crust' },
+  ] };
+  lines.length = 0;
+  console.log = (...args) => { lines.push(args); };
+  try {
+    assert.equal((await post('0a1b2c3d', typed)).status, 200);
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(JSON.parse(asked[3].body), typed);
+  assert.match(JSON.stringify(lines), /"picks":\[\[2,"own"\],"own"\]/);
+  assert.doesNotMatch(JSON.stringify(lines), /Basil|Stuffed/, 'the log never carries what the person typed');
+  for (const bad of [
+    { question: 'q', options: ['a'], pick: 0, text: 'both' },
+    { question: 'q', options: ['a'], text: 'two\nlines' },
+    { question: 'q', options: ['a'], multiSelect: true, picks: [] },
+    { question: 'q', options: ['a'], multiSelect: true, picks: [0, 0] },
+  ]) assert.equal((await post('0a1b2c3d', { kind: 'question', questions: [bad] })).status, 400, JSON.stringify(bad));
+  assert.equal(asked.length, 4);
+
   const prompt = await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/prompt`);
   assert.equal(prompt.status, 200);
   assert.equal((await prompt.json()).prompt.kind, 'approval');
-  assert.deepEqual(asked[3], { method: 'GET', url: '/prompt', authorization: 'Bearer tok', body: '' });
+  assert.deepEqual(asked[4], { method: 'GET', url: '/prompt', authorization: 'Bearer tok', body: '' });
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/prompt`)).status, 409);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/prompt`)).status, 404);
-  assert.equal(asked.length, 4);
+  assert.equal(asked.length, 5);
 });
 
 test('with sign-in on, everything but the sign-in pages needs a session', async (t) => {
@@ -595,7 +625,7 @@ test('with sign-in always required, no route but sign-in\'s own answers a signed
     }
     const posts = ['/api/sessions', '/api/sessions/0a1b2c3d/stop', '/api/sessions/0a1b2c3d/app/start', '/api/sessions/0a1b2c3d/app/stop',
       '/api/sessions/0a1b2c3d/resume', '/api/sessions/0a1b2c3d/delete',
-      '/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url', '/term/0a1b2c3d/'];
+      '/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/secrets/registry-token/remove', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url', '/term/0a1b2c3d/'];
     for (const path of posts) assert.equal(await request(port, { method: 'POST', path, headers: write }), 401, `POST ${path}`);
     for (const method of ['PUT', 'DELETE', 'PATCH']) assert.equal(await request(port, { method, path: '/api/sessions', headers: write }), 401, method);
 
@@ -710,6 +740,72 @@ test('People names the personal tokens each member saved on My settings, never a
   });
 });
 
+test('an admin turns a member\'s Claude for shared sessions on and off from People; never for one with no token, never by a non-admin, and the token is never in an answer', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createMembers } = await import('./members.mjs');
+  const store = {
+    state: {
+      members: {
+        'mia-dev': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true },
+        'sam-ops': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+        'tom-qa': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+      },
+      people: { 'sam-ops': { claudeTokenAt: '2026-10-03T00:00:00.000Z', ownTokenForShared: false } },
+    },
+    save() {},
+  };
+  const values = new Map([['users/sam-ops/claude-token', 'sk-ant-oat01-sam-secret']]);
+  const secrets = { read: async (name) => values.get(name) ?? null, save: async (name, value) => { values.set(name, value); }, remove: async (name) => { values.delete(name); } };
+  const members = createMembers({ store });
+  const userSettings = createUserSettings({ store, secrets });
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const loginOf = (cookie) => /woodshed_session=([\w-]+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = {
+    enabled: () => true, available: () => true,
+    sessionFor: async (cookie) => (loginOf(cookie) ? { login: loginOf(cookie) } : null), visitorFor: async () => null,
+  };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const mia = { cookie: 'woodshed_session=mia-dev' };
+  const sam = { cookie: 'woodshed_session=sam-ops' };
+  const path = '/api/people/claude-plan';
+  const row = (body, login) => body.members.find((m) => m.login === login).claudeShared;
+
+  const people = await (await fetch(`http://127.0.0.1:${port}/api/people`, { headers: mia })).json();
+  assert.deepEqual(row(people, 'sam-ops'), { on: false, set: null }, 'a token saved: its switch, off as they left it');
+  assert.equal(row(people, 'tom-qa'), null, 'no token: no switch');
+
+  const on = await post(port, path, { login: 'sam-ops', on: true }, mia);
+  assert.equal(on.status, 200);
+  assert.equal(row(on.body, 'sam-ops').on, true);
+  assert.equal(row(on.body, 'sam-ops').set.by, 'mia-dev', 'People says who set it');
+  assert.equal(userSettings.usesOwnTokenForShared('sam-ops'), true);
+  assert.doesNotMatch(JSON.stringify(on.body), /sk-ant/, 'the token is never in the answer');
+
+  assert.equal((await post(port, path, { login: 'tom-qa', on: true }, mia)).status, 409, 'no token, nothing to turn on');
+  assert.deepEqual((await post(port, path, { login: 'tom-qa', on: false }, mia)).body, { error: '@tom-qa has no Claude token saved' });
+  assert.equal((await post(port, path, { login: 'nobody', on: true }, mia)).status, 404, 'only members');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: 'yes' }, mia)).status, 400, 'on or off, not a word');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: false }, sam)).status, 403, 'a member who is not an admin is refused');
+  assert.equal((await post(port, path, { login: 'sam-ops', on: false }, { ...mia, origin: 'https://evil.example' })).status, 403);
+  assert.equal(userSettings.usesOwnTokenForShared('sam-ops'), true, 'neither refusal changed it');
+
+  const mine = await post(port, '/api/my/claude-token/shared', { on: false }, sam);
+  assert.equal(mine.status, 200);
+  assert.equal(mine.body.ownTokenForShared, false, 'their own later change wins');
+  assert.equal(mine.body.ownTokenForSharedSet.by, 'sam-ops');
+  assert.doesNotMatch(JSON.stringify(mine.body), /sk-ant/);
+  const after = await (await fetch(`http://127.0.0.1:${port}/api/people`, { headers: mia })).json();
+  assert.deepEqual([row(after, 'sam-ops').on, row(after, 'sam-ops').set.by], [false, 'sam-ops'], 'People says they set it themselves');
+
+  assert.equal((await post(port, path, { login: 'sam-ops', on: true }, mia)).status, 200);
+  const my = await (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: sam })).json();
+  assert.deepEqual([my.ownTokenForShared, my.ownTokenForSharedSet.by], [true, 'mia-dev'], 'My settings says an admin set it');
+  assert.doesNotMatch(JSON.stringify(my), /sk-ant/);
+});
+
 test('on a console with no list of people, everyone signed in reaches the Secrets & webhooks and Webhook events pages', async (t) => {
   const reached = [];
   const settings = new Proxy({}, { get: (_, name) => async () => { reached.push(`settings.${String(name)}`); return {}; } });
@@ -782,7 +878,7 @@ test('a member who is not an admin loads the console\'s own pages, and every cal
   assert.equal((await getWith(port, '/console-settings/repos/Not_A_Name', { ...mia, accept: 'text/html' })).status, 404, 'only a project\'s name');
   const reads = ['/api/people', '/api/people/slack-search?q=ana', '/api/secrets', '/api/webhook/deliveries', '/api/webhook-events', '/api/console-settings', '/api/console-settings/updates', '/api/console-settings/repos/app', '/api/console-settings/slack', '/api/console-settings/slack/channels?q=a'];
   for (const path of reads) assert.equal((await getWith(port, path, sam)).status, 403, `GET ${path}`);
-  const writes = ['/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url',
+  const writes = ['/api/secrets/registry-token', '/api/secrets/registry-token/reveal', '/api/secrets/registry-token/remove', '/api/webhook/rotate', '/api/webhook/apply', '/api/webhook/url',
     '/api/console-settings', '/api/console-settings/clean', '/api/console-settings/projects/color', '/api/console-settings/projects/slack-channel', '/api/console-settings/projects/triggers', '/api/people/invite',
     '/api/console-settings/updates/check', '/api/console-settings/updates/update', '/api/console-settings/webhooks', '/api/console-settings/reviews', '/api/console-settings/slack', '/api/console-settings/slack/check', '/api/console-settings/slack/channels', '/api/console-settings/slack/disconnect'];
   for (const path of writes) assert.equal((await post(port, path, { confirm: 'x', login: 'ana-k', values: {} }, sam)).status, 403, `POST ${path}`);
@@ -1018,6 +1114,148 @@ test('a teammate gets the unknown-id answer on every route of someone\'s private
   assert.equal((await answer('octocat', mine.id, { method: 'POST', path: '/api/sessions/ID/extend' })).status, 200);
   assert.equal((await answer('octocat', mine.id, { method: 'POST', path: '/api/sessions/ID/limits' })).status, 200);
   assert.deepEqual(reached, ['stop 3f9a1c20', 'review 3f9a1c20', 'appCode', 'extend 3f9a1c20', 'setLimits 3f9a1c20']);
+});
+
+// A question from Slack runs on its asker's own Claude, and its card can say which of their settings is missing: in the
+// console it is its asker's alone, admins included, on every route that lists or opens a session, a command line token's too.
+// octocat asked (People links their Slack account), mia-dev is an admin, sam-ops a member with sessions from GitHub,
+// and lee-new asked one too, with no sessions from GitHub: a question's container is a shared session's to open.
+test('a question from Slack is listed and opened by its asker alone, an admin included in no exception, on every route', async (t) => {
+  const { createMembers } = await import('./members.mjs');
+  const member = (extra) => ({ addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'invited', ...extra });
+  const store = { state: { members: { 'mia-dev': member({ admin: true, githubSessions: true }), 'sam-ops': member({ githubSessions: true }), octocat: member({ githubSessions: true }), 'lee-new': member({}) } }, save() {} };
+  const members = createMembers({ store });
+  const reached = [];
+  const ttyd = net.createServer((conn) => {
+    conn.once('data', (d) => reached.push(`ttyd ${d.toString().split(' ')[1]}`));
+    conn.on('error', () => {});
+    conn.end();
+  });
+  const termPort = await listen(ttyd);
+  t.after(() => ttyd.close());
+  const endpoint = { host: '127.0.0.1', termPort, statusPort: 1, shellPort: 1 };
+  const ask = { id: 'a5c0ffee', kind: 'ask', status: 'running', title: 'Why?', owner: null, startedBy: 'slack:U1', openTo: 'OctoCat', askerLogin: 'octocat', slack: { channel: 'C1', threadTs: '1.0', user: 'U1' }, token: 'tok', terminalToken: 'tt', endpoint };
+  // Not linked on People: nobody's. Waiting in its line, mapped as it was made (fleet.createSession).
+  const unlinked = { ...ask, id: 'a5c0ff01', openTo: null, askerLogin: null, slack: { ...ask.slack, user: 'U9' } };
+  const lees = { ...ask, id: 'a5c0ff03', openTo: 'lee-new', askerLogin: 'lee-new', slack: { ...ask.slack, user: 'U7' } };
+  const queued = { ...ask, id: 'a5c0ff02', status: 'queued', endpoint: null };
+  const shared = { id: '7c21e0d4', status: 'running', title: 'shared', owner: null, startedBy: 'sam-ops' };
+  const all = [ask, unlinked, queued, lees, shared];
+  const fleet = {
+    sessions: () => all,
+    find: (id) => all.find((s) => s.id === id) ?? null,
+    stop: async (s) => { reached.push(`stop ${s.id}`); },
+  };
+  const loginOf = (cookie) => /woodshed_session=([\w-]+)/.exec(String(cookie))?.[1] ?? null;
+  const auth = {
+    enabled: () => true,
+    available: () => true,
+    sessionFor: async (cookie) => (loginOf(cookie) ? { login: loginOf(cookie) } : null),
+    appSessionFor: async ({ cookieHeader }) => (loginOf(cookieHeader) ? { login: loginOf(cookieHeader) } : null),
+    appCode: async () => { reached.push('appCode'); return 'code'; },
+    canWrite: async () => true,
+  };
+  const cli = createCliSignIn({ store: { state: {}, save() {} }, now: () => Date.parse('2026-12-01T10:00:00Z'), allowed: (login) => members.isMember(login), canWrite: async () => true });
+  const config = {
+    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
+    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, appDomain: 'console.example',
+  };
+  const handle = createHandler({ config, fleet, auth, members, cli });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  server.on('upgrade', createConsoleUpgrade({ config, fleet, auth, members }));
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  function websocket(login, id) {
+    return new Promise((resolve) => {
+      const client = net.connect(port, '127.0.0.1', () => {
+        client.write([`GET /term/${id}/ws HTTP/1.1`, 'Host: console.example', 'Origin: https://console.example', `Cookie: woodshed_session=${login}`,
+          'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Protocol: tty', '', ''].join('\r\n'));
+      });
+      let got = '';
+      client.on('data', (d) => { got += d; });
+      client.on('error', () => {});
+      client.on('close', () => resolve(got.split('\r\n')[0]));
+    });
+  }
+  async function answer(login, id, { method = 'GET', path, host = 'console.example', token = null }) {
+    const headers = token ? { host, authorization: `Bearer ${token}` }
+      : { host, cookie: `woodshed_session=${login}`, accept: 'text/html', 'x-woodshed': '1', origin: 'https://console.example' };
+    return new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method, path: path.replaceAll('ID', id), headers }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location ?? null, body }));
+      });
+      req.on('error', reject);
+      req.end(method === 'POST' ? '{}' : undefined);
+    });
+  }
+  const tokenOf = (login) => {
+    const { deviceCode, userCode } = cli.start({ name: `${login}-laptop` });
+    cli.decide({ code: userCode, login, approve: true });
+    return cli.poll(deviceCode).token;
+  };
+  const listOf = async (login, opts = {}) => JSON.parse((await answer(login, '', { path: '/api/sessions', ...opts })).body).sessions.map((s) => s.id).sort();
+
+  // The list, for the page and for the command line.
+  assert.deepEqual(await listOf('octocat'), ['7c21e0d4', 'a5c0ff02', 'a5c0ffee'], 'the asker: their questions, queued one included, and the shared work');
+  assert.deepEqual(await listOf('mia-dev'), ['7c21e0d4'], 'an admin: no question of anyone\'s, the unlinked one included');
+  assert.deepEqual(await listOf('lee-new'), [], 'an asker with no sessions from GitHub: not even their own, whose container is a shared session\'s');
+  assert.deepEqual(await listOf('sam-ops'), ['7c21e0d4'], 'another member: the shared session, no question');
+  assert.deepEqual(await listOf(null, { token: tokenOf('sam-ops') }), ['7c21e0d4'], 'nor on the command line');
+  assert.deepEqual(await listOf(null, { token: tokenOf('octocat') }), ['7c21e0d4', 'a5c0ff02', 'a5c0ffee'], 'whose asker lists theirs there');
+
+  // Every route that opens one: another member gets the unknown-id answer, and nothing reaches the session.
+  const routes = [
+    { path: '/api/sessions/ID/applog', opens: true }, { path: '/term/ID/' }, { path: '/term/ID/token' }, { path: '/api/sessions/ID/transcript', opens: true },
+    { method: 'POST', path: '/api/sessions/ID/stop', opens: true }, { path: '/auth/app?id=ID&next=/', opens: true },
+    { path: '/workflows', host: 'ID.console.example' }, { path: '/__woodshed/code/', host: 'ID.console.example' },
+  ];
+  for (const route of routes) {
+    const host = route.host?.replace('ID', ask.id);
+    const nobodyHost = route.host?.replace('ID', 'ffffffff');
+    for (const [who, id] of [['sam-ops', ask.id], ['sam-ops', unlinked.id], ['mia-dev', ask.id], ['mia-dev', unlinked.id]]) {
+      assert.deepEqual(await answer(who, id, { ...route, host: route.host?.replace('ID', id) }), await answer(who, 'ffffffff', { ...route, host: nobodyHost }), `${who}: ${route.method ?? 'GET'} ${route.host ?? ''}${route.path} of ${id}`);
+    }
+    assert.deepEqual(await answer('octocat', unlinked.id, { ...route, host: route.host?.replace('ID', unlinked.id) }), await answer('octocat', 'ffffffff', { ...route, host: nobodyHost }), `octocat: someone else's question, ${route.path}`);
+    if (route.opens) assert.notDeepEqual(await answer('octocat', ask.id, { ...route, host }), await answer('octocat', 'ffffffff', { ...route, host: nobodyHost }), `octocat opens their own: ${route.path}`);
+  }
+  assert.equal(await websocket('sam-ops', ask.id), await websocket('sam-ops', 'ffffffff'), 'the terminal websocket');
+  assert.equal(await websocket('lee-new', lees.id), await websocket('lee-new', 'ffffffff'), 'nor its asker\'s, with no sessions from GitHub');
+  assert.deepEqual(reached.filter((r) => !r.startsWith('stop') && r !== 'appCode'), [], 'nothing of the question reached for another member');
+  const samToken = tokenOf('sam-ops');
+  assert.equal((await answer(null, ask.id, { path: '/api/sessions/ID/transcript', token: samToken })).status, (await answer(null, 'ffffffff', { path: '/api/sessions/ID/transcript', token: samToken })).status, 'nor a command line token of theirs');
+
+  reached.length = 0;
+  assert.equal(await websocket('mia-dev', ask.id), await websocket('mia-dev', 'ffffffff'), 'nor an admin\'s');
+  for (const [login, id] of [['octocat', ask.id]]) {
+    assert.notEqual((await answer(login, id, { path: '/api/sessions/ID/applog' })).status, 404, `${login} opens ${id}`);
+    assert.equal((await answer(login, id, { path: '/auth/app?id=ID&next=/' })).status, 302, `${login}: the app's sign-in`);
+    await websocket(login, id);
+  }
+  assert.deepEqual(reached, ['appCode', `ttyd /term/${ask.id}/ws`], 'the asker alone reaches its terminal');
+});
+
+// Behind a hosting proxy, with no People roster, a question is still its asker's alone: the proxy's owners included.
+test('a hosted console shows a question to its asker alone, an owner included in no exception', async (t) => {
+  const ask = { id: 'a5c0ffee', kind: 'ask', status: 'running', title: 'Why?', owner: null, startedBy: 'slack:U1', openTo: 'octo', slack: { channel: 'C1', threadTs: '1.0', user: 'U1' } };
+  const shared = { id: '7c21e0d4', status: 'running', title: 'shared', owner: null, startedBy: 'sam' };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const clock = Date.now();
+  const secret = 'test-secret-for-the-hosting-proxy';
+  const trusted = createTrustedIdentity({ secret, now: () => clock });
+  const fleet = { sessions: () => [ask, shared], find: (id) => [ask, shared].find((s) => s.id === id) ?? null };
+  const handle = createHandler({ config, fleet, trusted });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const as = (login, role) => ({ [IDENTITY_HEADER]: signIdentity({ secret, login, role, exp: clock + 60_000 }) });
+  const listed = async (login, role) => (await (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: as(login, role) })).json()).sessions.map((s) => s.id).sort();
+  assert.deepEqual(await listed('sam', 'member'), ['7c21e0d4'], 'a member who did not ask');
+  assert.deepEqual(await listed('octo', 'member'), ['7c21e0d4', 'a5c0ffee'], 'the asker');
+  assert.deepEqual(await listed('boss', 'owner'), ['7c21e0d4'], 'an owner, the proxy\'s admin, is no exception');
 });
 
 test('pins are the signed-in person\'s, a rename is the session\'s, and the app\'s icons need no sign-in', async (t) => {
@@ -1776,8 +2014,8 @@ test('Console settings: a card\'s values and the channel saved together, refused
   assert.equal(saved.body.settings.find((x) => x.key === 'slackGiveUpDays').value, 10);
   assert.deepEqual(saved.body.slack, { channel: 'C0123456789', canPost: true });
 
-  const bad = await post(port, '/api/console-settings', { values: { maxRunning: 50, idleHours: 2 }, slackChannel: '' });
-  assert.deepEqual(bad, { status: 400, body: { error: 'Shared sessions running at once must be from 1 to 20 sessions.' } });
+  const bad = await post(port, '/api/console-settings', { values: { maxRunning: -1, idleHours: 2 }, slackChannel: '' });
+  assert.deepEqual(bad, { status: 400, body: { error: 'Shared sessions running at once must be 1 sessions or more, or unlimited.' } });
   assert.equal(store.state.settings.idleHours, undefined, 'nothing from a refused card is kept');
   assert.equal(store.state.settings.slackChannel, 'C0123456789', 'not even its channel');
   const name = await post(port, '/api/console-settings', { values: { idleHours: 2 }, slackChannel: '#dev-test' });
@@ -2518,13 +2756,68 @@ test('a member links a member to a Slack user on the People page, and the page l
   assert.equal((await post(port, '/api/people/slack', { login: 'nobody', slack: 'U01ANA00001' }, mia)).status, 404, 'only members are linked');
   const ok = await post(port, '/api/people/slack', { login: 'mia-dev', slack: 'U01ANA00001' }, mia);
   assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body.slack, { 'mia-dev': { slackId: 'U01ANA00001', name: 'Ana K', how: 'manual' } });
+  assert.deepEqual(ok.body.slack, { 'mia-dev': { slackId: 'U01ANA00001', name: 'Ana K', how: 'manual', confirmed: true } });
   assert.equal(slackPeople.slackUserFor('mia-dev'), 'U01ANA00001');
   const searched = await (await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=ana`, { headers: mia })).json();
   assert.deepEqual(searched.found, [{ id: 'U01ANA00001', name: 'Ana K', handle: 'ana' }]);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=zzz`, { headers: mia })).status, 400, 'Slack refusing is said, not shown as no matches');
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/people/slack-search?q=ana`)).status, 401, 'a visitor cannot list the workspace');
   assert.equal((await post(port, '/api/people/slack', { login: 'mia-dev', slack: 'U01ANA00001' }, {})).status, 401);
+});
+
+test('a Slack link matched by email is confirmed by its person on My settings or by an admin on People, and only they', async (t) => {
+  const { createMembers } = await import('./members.mjs');
+  const { createSlackPeople } = await import('./slackPeople.mjs');
+  const store = {
+    state: {
+      members: {
+        'mia-dev': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true },
+        'sam-ops': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+        'ana-k': { addedBy: 'mia-dev', addedAt: '2026-10-02T00:00:00.000Z', how: 'invited' },
+      },
+      slackAccounts: {
+        'sam-ops': { slackId: 'U02SAM00001', name: 'Sam O', how: 'email', checkedAt: 1 },
+        'ana-k': { slackId: 'U03ANA00001', name: 'Ana K', how: 'email', checkedAt: 1 },
+      },
+    },
+    save() {},
+  };
+  const members = createMembers({ store });
+  const slackPeople = createSlackPeople({ store, slack: null });
+  const config = {
+    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
+    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, maxPrivatePerPerson: 3,
+  };
+  const auth = {
+    enabled: () => true,
+    available: () => true,
+    sessionFor: async (cookie) => (/session=([\w-]+)/.exec(String(cookie)) ? { login: /session=([\w-]+)/.exec(String(cookie))[1] } : null),
+    visitorFor: async () => null,
+  };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, slackPeople });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const as = (login) => ({ cookie: `woodshed_session=${login}` });
+
+  const mine = await (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: as('sam-ops') })).json();
+  assert.deepEqual(mine.slack, { link: { slackId: 'U02SAM00001', name: 'Sam O', how: 'email', confirmed: false } });
+  assert.equal((await post(port, '/api/my/slack/confirm', { slackId: 'U09OTHER001' }, as('sam-ops'))).status, 409, 'not the link the page showed');
+  const confirmed = await post(port, '/api/my/slack/confirm', { slackId: 'U02SAM00001' }, as('sam-ops'));
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.slack.link.confirmed, true);
+  assert.deepEqual(slackPeople.askerFor('U02SAM00001'), { login: 'sam-ops', confirmed: true });
+
+  assert.equal((await post(port, '/api/people/slack-confirm', { login: 'ana-k', slackId: 'U03ANA00001' }, as('sam-ops'))).status, 403, 'only an admin confirms someone else\'s');
+  assert.equal(slackPeople.askerFor('U03ANA00001').confirmed, false);
+  const byAdmin = await post(port, '/api/people/slack-confirm', { login: 'ana-k', slackId: 'U03ANA00001' }, as('mia-dev'));
+  assert.equal(byAdmin.status, 200);
+  assert.equal(byAdmin.body.slack['ana-k'].confirmed, true);
+
+  const declined = await post(port, '/api/my/slack/decline', { slackId: 'U02SAM00001' }, as('sam-ops'));
+  assert.equal(declined.status, 200);
+  assert.equal(declined.body.slack.link, null, 'Not me takes the link away');
+  assert.equal(slackPeople.askerFor('U02SAM00001'), null);
 });
 
 test('an admin turns on sessions from GitHub, then Can be assigned, and only then is a shared session seen and assigned', async (t) => {

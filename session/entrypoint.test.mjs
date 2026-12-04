@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null }) {
+function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -50,6 +50,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     fn('leaveOutConsoleLinks'),
     fn('readProjectFrom'),
     fn('appRules'),
+    'tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ]; }',
     fn('writeRules').replaceAll('/tmp/', `${tmp}/`),
     'writePrompt',
     'writeRules',
@@ -59,7 +60,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   try {
     const out = execFileSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}) },
+      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {})  }),
     });
     return {
       out,
@@ -335,7 +336,7 @@ test('every file outside the repo that Woodshed points claude at is one claude r
   // What claude is told: Woodshed's rules for each kind of session, the notes' pointer, and the dependencies' status,
   // which the project's notes have claude wait for.
   const told = [
-    ...['prompt.md', 'ask.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
+    ...['prompt.md', 'ask.md', 'prodMcp.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
     fn('writeRules').split('\n').find((line) => line.includes('Environment notes (')),
   ].join('\n');
   const paths = [...new Set([...told.matchAll(/\/tmp\/[\w.\-/]+/g)].map((m) => m[0]))];
@@ -503,6 +504,56 @@ test('an ask session clears the env files\' secrets and the install secrets, and
   assert.equal(broken.status, 1);
   assert.match(broken.stdout, /ERROR: the project's secret variables could not be read/);
   assert.doesNotMatch(broken.stdout, /API_ENV=/);
+});
+
+test('an ask asks the console for its asker\'s plan before it chooses how claude reaches Anthropic', (t) => {
+  const body = fn('runAsk');
+  assert.ok(body.indexOf('fetchStarterPlan') > 0 && body.indexOf('fetchStarterPlan') < body.indexOf('chooseClaudeAuth'), 'the plan first');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-plan-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const run = (answer) => spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'tainted() { return 1; }',
+    `consoleCall() { printf '%s' '${answer.body}' > "$2"; printf '%s' '${answer.status}'; }`,
+    `SETTINGS_ANSWER=${home}/settings.json`, "PLAN_ONLY_HEADER='X-Woodshed-Plan-Only: 1'",
+    fn('fetchStarterPlan'), fn('chooseClaudeAuth'), 'fetchStarterPlan', 'chooseClaudeAuth', 'echo "auth=${WOODSHED_CLAUDE_AUTH:-none}"',
+  ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, HOME: home, SESSION_DIR, SESSION_MODE: 'ask', WOODSHED_CONSOLE_URL: 'http://console:7691', SESSION_TOKEN: 't' }) });
+  const plan = run({ status: 200, body: '{"plan":"joel"}' });
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  assert.match(plan.stdout, /claude runs on a Claude plan, through the console \(plan: joel\)/);
+  assert.match(plan.stdout, /auth=plan$/m);
+  const team = run({ status: 200, body: '{}' });
+  assert.match(team.stdout, /claude runs on the team key, through the console/);
+  assert.match(team.stdout, /auth=key$/m);
+});
+
+test('an ask fetches the pictures from its Slack thread and lists them under the question', (t) => {
+  const body = fn('runAsk');
+  assert.ok(body.indexOf('fetchAttachments') > body.indexOf('configureClaude') && body.indexOf('fetchAttachments') < body.indexOf('writeAskPrompt'), 'fetched before the prompt is written');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-pictures-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  // The console's POST /attachments: a tar of the session's files (console/attachments.mjs).
+  const files = path.join(work, 'files');
+  fs.mkdirSync(files);
+  fs.writeFileSync(path.join(files, '1-screen.png'), 'png bytes');
+  spawnSync('tar', ['cf', path.join(work, 'attachments.tar'), '-C', files, '1-screen.png']);
+  const repoDir = path.join(work, 'repo');
+  spawnSync('git', ['init', '-q', repoDir]);
+  spawnSync('git', ['-C', repoDir, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
+  const uploads = path.join(work, 'uploads');
+  const run = spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'resumable() { return 1; }',
+    `consoleCall() { cp ${path.join(work, 'attachments.tar')} "$2"; printf 200; }`,
+    // Its own files in the test's folder: /tmp's are a running session's own.
+    ...[fn('fetchAttachments'), fn('writeAskPrompt')].map((f) => f.replaceAll('/tmp/woodshed-', `${work}/woodshed-`)),
+    'fetchAttachments', 'writeAskPrompt', `cat ${work}/woodshed-prompt.md`,
+  ].join('\n')], {
+    encoding: 'utf8',
+    env: isolatedEnv({ PATH: process.env.PATH, SESSION_DIR, SESSION_MODE: 'ask', ATTACHMENTS: '1', WOODSHED_CONSOLE_URL: 'http://console:7691', UPLOADS_DIR: uploads, REPO_DIR: repoDir, DEFAULT_BRANCH: 'main', PROMPT: 'why is the button grey?', ASKED_BY: 'Ana' }),
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(fs.readFileSync(path.join(uploads, '1-screen.png'), 'utf8'), 'png bytes');
+  assert.match(run.stdout, /Attachments fetched \(files: 1\)/);
+  assert.match(run.stdout, new RegExp(`Question from Ana in Slack:\\nwhy is the button grey\\?\\n\\n\\[Attached file 1: ${uploads}/1-screen\\.png\\]\\nThese are the pictures posted in the Slack thread\\.`));
 });
 
 // A repo with one install, whose command stands in for a package manager and counts its runs, and the image's record
@@ -1850,4 +1901,40 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(claudeBeside(''), /--mcp-config/);
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
+});
+
+test('claude opens on the settings with the production ask rule when the session has a production server, and on claudeHooks.json otherwise', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-flags-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mcp = path.join(tmp, 'mcp.json');
+  const settings = path.join(tmp, 'settings.json');
+  fs.writeFileSync(mcp, '{}');
+  const flags = (env) => execFileSync('bash', ['-c', ['set -euo pipefail', 'tainted() { return 1; }', fn('claudeFlags'), 'claudeFlags'].join('\n')],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, SESSION_DIR, MCP_CONFIG: mcp, CLAUDE_SETTINGS: settings, ...env } });
+  assert.match(flags({}), /--settings \S*claudeHooks\.json/, 'no production server, so no settings file');
+  fs.writeFileSync(settings, '{}');
+  assert.ok(flags({}).includes(`--settings ${settings}`));
+  assert.doesNotMatch(flags({}), /claudeHooks\.json/);
+  assert.match(flags({ MCP_CONFIG: '' }), /claudeHooks\.json/, 'agents that get no MCP servers keep the plain settings');
+});
+
+test('a session offered a production MCP server is told it exists, that it is the only way to production, and to ask for /mcp', () => {
+  const prod = [{ name: 'woodshed-prod-mcp', production: true }, { name: 'docs', production: false }];
+  const { rules } = writePrompt({ attachments: false, mcp: prod });
+  assert.match(rules, /production MCP server: `woodshed-prod-mcp`\. It is on in `\/mcp`, with its tools listed/);
+  assert.doesNotMatch(rules, /`docs`/, 'an ordinary server is not named');
+  assert.match(rules, /Production data is reached only through it/);
+  assert.match(rules, /repo's own MCP servers .* local or development data only/s);
+  assert.match(rules, /Never ask for or use cloud or production database credentials/);
+  assert.match(rules, /approving locks the session down\s+for good: no internet and no other MCP servers/);
+  assert.doesNotMatch(rules, /\{\{/);
+  const two = writePrompt({ attachments: false, mcp: [...prod, { name: 'other-prod', production: true }] }).rules;
+  assert.match(two, /: `woodshed-prod-mcp` and `other-prod`\./);
+});
+
+test('a session with no production server, a tainted one, or an agent other than claude gets no production note', () => {
+  const prod = [{ name: 'woodshed-prod-mcp', production: true }];
+  for (const args of [{}, { mcp: [{ name: 'docs', production: false }] }, { mcp: prod, tainted: true }, { mcp: prod, agent: 'codex' }]) {
+    assert.doesNotMatch(writePrompt({ attachments: false, ...args }).rules, /## Production data/, JSON.stringify(args));
+  }
 });

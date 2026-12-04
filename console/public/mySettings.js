@@ -187,7 +187,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // agent's calls (console/reviewAgentProxy.mjs), never into the review session.
   function agentReviewsSwitch(id) {
     const a = A.agent(id);
-    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id)) return null;
+    const loginReviewer = A.OWN_LOGIN_REVIEWERS.includes(id);
+    if (!A.OWN_SIGN_IN_REVIEWERS.includes(id) && !loginReviewer) return null;
     const saved = Boolean(me.agentAuth?.[id]?.set);
     const on = Boolean(saved && me.ownAgentForReviews?.[id]);
     // The reviews answer is newer than `me` after Include every reviewer: that save returns `expanded` before the
@@ -200,10 +201,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
       h('button', {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': `${id}-reviews-label`, disabled: !saved || !me.available || busy.has(id),
-        onclick: () => agentChange(id, `/api/my/agent-auth/${id}/reviews`, { on: !on }, on ? `Off: ${a.name} does not review your pull requests.` : widened ? `On: ${a.name} reviews your pull requests, unless your own reviewer choice leaves it out. If none of that choice can run, the default includes it.` : `On: ${a.name} reviews your pull requests when your choice names it. Include every reviewer to put it in the default.`),
+        onclick: () => agentChange(id, `/api/my/agent-auth/${id}/reviews`, { on: !on }, on ? (loginReviewer ? `Off: reviews of your pull requests no longer use your Google login.` : `Off: ${a.name} does not review your pull requests.`) : loginReviewer ? `On: reviews of your pull requests run ${a.name} on your own Google login.` : widened ? `On: ${a.name} reviews your pull requests, unless your own reviewer choice leaves it out. If none of that choice can run, the default includes it.` : `On: ${a.name} reviews your pull requests when your choice names it. Include every reviewer to put it in the default.`),
       }),
       h('span', { class: 'toggle-label', id: `${id}-reviews-label` }, 'Also use it for reviews of my pull requests'),
-      h('p', { class: 'sub' }, on
+      loginReviewer ? h('p', { class: 'sub' }, on
+        ? `On: reviews of your pull requests run ${a.name} on your own Google login, in place of the team\u2019s key. The review session never holds the login: the console adds it to ${a.name}\u2019s calls, as it does for Claude Code, and the review spends your Antigravity plan\u2019s limits, not an API meter. A pull request that ships its own agent hooks is not reviewed by ${a.name}.`
+        : `Off: ${a.name} reviews your pull requests on the team\u2019s key, when the console has one, and your login stays unused.`)
+      : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
       !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
@@ -225,7 +229,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
-        : set ? `Your own sign-in, for ${a.name} sessions${A.OWN_SIGN_IN_REVIEWERS.includes(id) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
+        : set ? `Your own sign-in, for ${a.name} sessions${(A.OWN_SIGN_IN_REVIEWERS.includes(id) || A.OWN_LOGIN_REVIEWERS.includes(id)) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
           : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
@@ -305,7 +309,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       status);
   }
 
-  // Whether the shared sessions you start, from GitHub or the console, run on your token too. Only with a token saved: removing it
+  // Whether the shared sessions you start, from GitHub or the console, and the questions you ask the bot in Slack, run on
+  // your token too. Only with a token saved: removing it
   // turns this off in effect, though the choice is kept for the next token.
   function sharedSwitch() {
     const saved = me.claudeToken.set;
@@ -313,13 +318,23 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
       h('button', {
         type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': 'own-shared-label', disabled: !saved || !me.available || busy.has('token'),
-        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start run on the team key.' : 'On: shared sessions you start run on your plan.'),
+        onclick: () => change('/api/my/claude-token/shared', { on: !on }, on ? 'Off: shared sessions you start, and questions you ask in Slack, run on the team key.' : 'On: shared sessions you start, and questions you ask in Slack, run on your plan.'),
       }),
       h('span', { class: 'toggle-label', id: 'own-shared-label' }, 'Also use it for shared sessions I start'),
       h('p', { class: 'sub' }, on
-        ? 'On: shared sessions you start run on your plan. Everyone can see them and type into them, on your plan. Your token stays in the console.'
+        ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see and type into the shared sessions; a question is yours alone to open in the console, and anyone in its Slack thread can follow up there, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'),
+      setByAdmin());
+  }
+
+  // An admin may set this switch from People: it spends your plan, so the page says who did and when. Your own change
+  // takes the line away.
+  function setByAdmin() {
+    const set = me.ownTokenForSharedSet;
+    if (!set || W.sameLogin(set.by, me.login)) return null;
+    const when = new Date(set.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return h('p', { class: 'sub' }, `Turned ${me.ownTokenForShared ? 'on' : 'off'} by @${set.by} on ${when}.`);
   }
 
   // Connect GitHub: a sign-in that keeps its token, so your sessions push and open pull requests as you.
@@ -478,6 +493,38 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // The computers the woodshed command line is signed in on as you (console/cliSignIn.mjs), each with Revoke. A sign-in
   // is made by `woodshed login` and approved on the console's /cli page, never here: this row only lists and ends them.
   const cliStatus = h('p', { class: 'form-note', role: 'status' });
+
+  // Your Slack account on People, which questions you ask the bot in Slack find you by. One matched by email runs your
+  // questions on your Claude only once you (or an admin, on People) confirm it is you: Slack can give a work email to
+  // someone new, and their questions would then spend your plan. Not me takes the link away for good.
+  const slackStatus = h('p', { class: 'form-note', role: 'status' });
+  function slackChange(path, body, done) {
+    return act({ card: 'slack', note: slackStatus, done, call: async () => { me = await W.postJson(path, body); } });
+  }
+  function slackCard() {
+    if (!me.slack) return null;
+    const link = me.slack.link;
+    if (!link) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not linked'), value: 'An admin links your Slack account on People' },
+        h('p', { class: 'sub' }, 'The console matches it by your GitHub email when you sign in, if Slack has the same one. Until then, questions you ask the bot in Slack run on the team key.'));
+    }
+    const name = link.name || link.slackId;
+    if (link.confirmed) {
+      return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill is-ok' }, 'Confirmed'), value: `Linked to ${name}` },
+        h('p', { class: 'sub' }, link.how === 'manual' ? 'An admin linked it on People.' : 'Matched by your email, and confirmed.'),
+        slackStatus);
+    }
+    return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not confirmed'), value: `Matched by your email to ${name}. Is this you?` },
+      h('p', { class: 'sub' }, `Questions you ask the bot in Slack run on your Claude only once you confirm this is your Slack account. If ${name} is not you, say so: the link goes, and the console does not match that account to you again.`),
+      h('div', { class: 'set-actions' },
+        h('button', { type: 'button', class: 'btn btn-open', disabled: busy.has('slack'), onclick: () => slackChange('/api/my/slack/confirm', { slackId: link.slackId }, 'Confirmed.') }, 'Yes, this is me'),
+        h('button', {
+          type: 'button', class: 'btn btn-quiet', disabled: busy.has('slack'), onclick: () => {
+            if (window.confirm(`${name} is not you? The link goes, and it is not matched to you again.`)) slackChange('/api/my/slack/decline', { slackId: link.slackId }, 'Taken away.');
+          },
+        }, 'Not me')),
+      slackStatus);
+  }
 
   function cliCard() {
     if (!me.cli) return null;
@@ -879,7 +926,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       codex: 'Needs a Codex sign-in (Sign-ins), or the team\u2019s OpenAI key.',
       grok: 'Needs your Grok Build sign-in (Sign-ins), on for reviews. There is no team key for it.',
       opencode: 'Needs an Anthropic or OpenAI API key in your OpenCode sign-ins (Sign-ins), on for reviews. There is no team key for it.',
-      antigravity: 'Needs the team\u2019s Gemini key. A review never uses your own Google login.',
+      antigravity: 'Runs on the team\u2019s Gemini key, or on your own Google login when you turn that on under your Antigravity sign-in.',
     };
     const rows = A.REVIEW_AGENT_IDS.map((id) => [id, A.agent(id).product, ownWhy[id] ? `${ownWhy[id].replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}.` : needs[id]]);
     const pick = (agent, value) => {
@@ -1015,7 +1062,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       // A repo sessions cannot start on is said first: it is what stops the person, whatever else is set.
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
-      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), cliCard()),
+      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
       group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

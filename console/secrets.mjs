@@ -37,6 +37,7 @@ export function secretSpecs({ installSecrets = [] } = {}) {
     { name: 'github-reviewer-app-key', group: 'console', kind: 'pem', readable: false },
     { name: 'slack-bot-token', group: 'console', kind: 'line', readable: false },
     { name: 'slack-signing-secret', group: 'console', kind: 'line', readable: false },
+    { name: 'antigravity-oauth-client-secret', group: 'console', kind: 'line', readable: false },
   ];
 }
 

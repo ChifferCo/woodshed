@@ -262,7 +262,7 @@ test('Antigravity CLI reviews on the team Gemini key alone, and joins the defaul
   assert.deepEqual((await without.forReview({ login: 'bo' })).agents, ['claude', 'codex']);
   const withKey = setup({ team: { claude: true, codex: true, antigravity: true } });
   assert.equal((await withKey.options('bo')).available.antigravity, true);
-  assert.equal((await withKey.options('bo')).own.antigravity, false, 'never an own login');
+  assert.equal((await withKey.options('bo')).own.antigravity, false, 'no own login unless the author turned it on');
   const run = await withKey.forReview({ login: 'bo' });
   assert.deepEqual(run.agents, ['claude', 'codex', 'antigravity']);
   assert.equal(run.ownSignIns, undefined, 'no sign-in of the author\'s is used');
@@ -271,4 +271,20 @@ test('Antigravity CLI reviews on the team Gemini key alone, and joins the defaul
   const left = await chosen.forReview({ login: 'a' });
   assert.deepEqual(left.agents, ['claude']);
   assert.deepEqual(left.leftOut, [{ agent: 'antigravity' }]);
+});
+
+test('Antigravity CLI reviews on the author\'s own Google login only when they turned it on, and then without a team key too', async () => {
+  const on = setup({ team: { claude: true, codex: true }, agentOwn: { antigravity: ['bo'] } });
+  assert.equal((await on.options('bo')).own.antigravity, true);
+  assert.equal((await on.options('bo')).available.antigravity, true, 'their login is enough, with no team Gemini key');
+  const run = await on.forReview({ login: 'bo' });
+  assert.deepEqual(run.agents, ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(run.ownSignIns, { antigravity: { login: 'bo' } }, 'only whose login: the session is handed it by the console');
+  // Someone else's pull request, or a choice that leaves it out, does not use it.
+  assert.equal((await on.forReview({ login: 'cy' })).ownSignIns, undefined);
+  const left = setup({ team: { claude: true, codex: true }, agentOwn: { antigravity: ['bo'] }, choices: { bo: 'claude' } });
+  assert.equal((await left.forReview({ login: 'bo' })).ownSignIns, undefined);
+  // On the team key as well, their own login still wins.
+  const both = setup({ team: { claude: true, codex: true, antigravity: true }, agentOwn: { antigravity: ['bo'] } });
+  assert.deepEqual((await both.forReview({ login: 'bo' })).ownSignIns, { antigravity: { login: 'bo' } });
 });

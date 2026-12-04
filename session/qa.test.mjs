@@ -35,7 +35,7 @@ else
   # Playwright writes it only as the browser closes, which qaBrowser.mjs may still be doing after claude has gone: a
   # stand-in that carries the run's config in its command line, as the proxy does, and writes the video a second later.
   cfg=$(jq -r '.mcpServers.playwright.args[-1]' .qa/mcp-seen.json)
-  nohup bash -c 'sleep 1; printf "\\x1a\\x45\\xdf\\xa3webm" > .qa/video/page@1.webm' qaBrowser "$cfg" > /dev/null 2>&1 &
+  nohup bash -c 'sleep 1; printf "\\x1a\\x45\\xdf\\xa3webm" > .qa/video/page@1.webm; sleep 0.1; [ -n "$FAKE_TWO" ] && printf "second" > .qa/video/page@2.webm' qaBrowser "$cfg" > /dev/null 2>&1 &
   echo '{"type":"result","total_cost_usd":1.25}'
 fi
 `;
@@ -45,7 +45,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false } = {}) {
+async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-'));
   const sessionDir = path.join(dir, 'session');
   const bin = path.join(dir, 'fakebin');
@@ -63,9 +63,19 @@ case "$*" in
   'api repos/{owner}/{repo}/commits?path=src%2Fapp.js'*) echo "- fix: the app crashed on load" ;;
 esac
 `, { mode: 0o755 });
-  // A stand-in for Playwright's ffmpeg: it says what it was given, and writes a PNG where its last argument says.
+  // A stand-in for Playwright's ffmpeg: it logs each call, remuxes (-c copy) by writing the input behind a "remuxed:" mark
+  // (or fails when FAKE_REMUX_FAIL is set), and writes a PNG where a still's last argument says.
   const ffmpeg = path.join(bin, 'ffmpeg-linux');
-  fs.writeFileSync(ffmpeg, `#!/bin/bash\necho "$*" > "${path.join(dir, 'ffmpeg-args')}"\nprintf '\\x89PNG\\r\\n\\x1a\\nstill' > "\${@: -1}"\n`, { mode: 0o755 });
+  fs.writeFileSync(ffmpeg, `#!/bin/bash
+echo "$*" >> "${path.join(dir, 'ffmpeg-args')}"
+if [[ " $* " == *" -c copy "* ]]; then
+  [ -n "$FAKE_REMUX_FAIL" ] && exit 1
+  [[ " $* " == *" -nostdin "* ]] || head -c 1 > /dev/null
+  { printf 'remuxed:'; cat "\${@: -4:1}"; } > "\${@: -1}"
+else
+  printf '\\x89PNG\\r\\n\\x1a\\nstill' > "\${@: -1}"
+fi
+`, { mode: 0o755 });
   // The base is a branch the clone has never fetched, as for a stacked pull request.
   execFileSync('bash', ['-c', `git init -q -b main "${repo}" && cd "${repo}" && mkdir .woodshed docs && echo 'Sign in as demo.' > .woodshed/qa.md && echo 'Custom notes.' > docs/qa-notes.md &&
     git add -A && git -c user.email=t@t -c user.name=t commit -qm base && git init -q --bare "${dir}/origin.git" &&
@@ -110,7 +120,7 @@ esac
   const env = {
     ...isolatedEnv(), PATH: `${bin}:${process.env.PATH}`, SESSION_DIR: sessionDir, REPO_DIR: repo, PR: '7', QA_BASE: 'stacked-base',
     SESSION_ID: '0a1b2c3d', SESSION_TOKEN: 'tok', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${consoleServer.address().port}`,
-    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
+    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
   };
   const output = await new Promise((resolve, reject) => {
     const child = spawn('bash', [QA_SH], { env });
@@ -120,7 +130,7 @@ esac
     child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`qa.sh exited ${code}: ${out}`))));
   });
-  const ffmpegArgs = () => fs.readFileSync(path.join(dir, 'ffmpeg-args'), 'utf8').trim();
+  const ffmpegArgs = () => fs.readFileSync(path.join(dir, 'ffmpeg-args'), 'utf8').trim().split('\n');
   return { reports, videos, logs, statusdCalls, output, repo, outside, ffmpegArgs, running: path.join(dir, 'qa-running') };
 }
 
@@ -157,10 +167,33 @@ test('the tests run on a browser that records, and its video goes to the console
   const config = JSON.parse(fs.readFileSync(mcp.args.at(-1), 'utf8'));
   assert.equal(config.browser.contextOptions.recordVideo.dir, path.join(repo, '.qa', 'video'));
   assert.deepEqual(videos.map((v) => v.path), ['/qa-video', '/qa-poster'], 'the video, then a still from it');
-  assert.deepEqual([videos[0].authorization, videos[0].type, videos[0].body.toString('latin1'), videos[0].before], ['Bearer tok', 'video/webm', '\x1a\x45\xdf\xa3webm', 0]);
+  assert.deepEqual([videos[0].authorization, videos[0].type, videos[0].body.toString('latin1'), videos[0].before], ['Bearer tok', 'video/webm', 'remuxed:\x1a\x45\xdf\xa3webm', 0]);
   assert.deepEqual([videos[1].authorization, videos[1].type, videos[1].body.toString('latin1'), videos[1].before], ['Bearer tok', 'image/png', '\x89PNG\r\n\x1a\nstill', 0]);
-  assert.match(ffmpegArgs(), /-sseof -1 -i \S+\/\.qa\/video\/page@1\.webm -frames:v 1/, 'the first video\'s last second');
   assert.equal(reports.length, 1);
+});
+
+test('each video is remuxed so it has a duration, the copy is sent, and the still is taken from the copy\'s last second', async (t) => {
+  const { videos, repo, ffmpegArgs } = await runQa(t);
+  const [remux, still] = ffmpegArgs();
+  assert.match(remux, /-i \S+\/\.qa\/video\/page@1\.webm -c copy \S+\/\.qa\/remuxed\/page@1\.webm$/, 'streams copied, not re-encoded');
+  assert.equal(videos[0].body.toString('latin1'), 'remuxed:\x1a\x45\xdf\xa3webm', 'the copy is what the console gets');
+  assert.match(still, /-sseof -1 -i \S+\/\.qa\/remuxed\/page@1\.webm -frames:v 1/, 'the copy, so -sseof can find its end');
+  assert.equal(fs.existsSync(path.join(repo, '.qa', 'video', 'page@1.webm')), true, 'the original stays');
+});
+
+test('the remux leaves the list of videos alone, so a run with two pages sends both', async (t) => {
+  const { videos } = await runQa(t, { twoPages: true });
+  assert.deepEqual(videos.map((v) => [v.path, v.body.toString('latin1')]), [
+    ['/qa-video', 'remuxed:\x1a\x45\xdf\xa3webm'], ['/qa-video', 'remuxed:second'], ['/qa-poster', '\x89PNG\r\n\x1a\nstill'],
+  ]);
+});
+
+test('a video that cannot be remuxed is sent as it was recorded, and its still comes from it', async (t) => {
+  const { videos, output, ffmpegArgs } = await runQa(t, { remuxFail: true });
+  assert.equal(videos[0].body.toString('latin1'), '\x1a\x45\xdf\xa3webm');
+  assert.match(output, /Video not remuxed, sending it as it is: \S+page@1\.webm/);
+  assert.match(ffmpegArgs().at(-1), /-sseof -1 -i \S+\/\.qa\/video\/page@1\.webm -frames:v 1/);
+  assert.deepEqual(videos.map((v) => v.path), ['/qa-video', '/qa-poster']);
 });
 
 test('a plan with nothing to test sends a neutral verdict and never starts the app', async (t) => {

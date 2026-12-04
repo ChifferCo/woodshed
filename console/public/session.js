@@ -520,7 +520,7 @@
     if (oneList()) return (lastRailMine = true);
     if (onMy) lastRailMine = true;
     else if (onShared || !id) lastRailMine = false;
-    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
+    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || myQuestion(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
     return lastRailMine;
   }
 
@@ -1022,8 +1022,18 @@
     ].filter(Boolean);
   }
 
-  // A session that stopped by itself (paused when idle or at its lifetime) waits in Needs you until its person resumes
-  // it; stopping it again marks it stopped by them, which moves it to Stopped (fleet.stop).
+  // A session that stopped by itself (paused when idle or at its lifetime) waits in Idle, or in Needs you when it paused
+  // on a question, until its person resumes it; stopping it again marks it stopped by them, which moves it to Stopped
+  // (fleet.stop).
+  // The zone Move to Stopped takes a session out of, as the rail shows it now, or null when it is not offered: on Mine,
+  // Needs you or Idle (W.mineZone; one Mine already has in Stopped gets none); on Everyone, a shared session's Waiting
+  // for input.
+  function moveToStoppedFrom(s) {
+    if (W.isLive(s) || !W.needsYou(s)) return null;
+    if (!railMine()) return 'Waiting for input';
+    return { needs: 'Needs you', idle: 'Idle' }[W.mineZone(s)] ?? null;
+  }
+
   async function moveToStopped(s) {
     try {
       await W.stopSession(s.id);
@@ -1098,8 +1108,8 @@
       live && s.kind !== 'ask' && W.canExtend(s, data) && { label: 'Extend 1 hour', note: `${W.pausesIn(s, data)}: put it off by an hour`, run: async () => { await W.extendSession(s); refresh(); } },
       W.ownsLimits(s, data) && { label: 'Pause and stop…', note: 'How long this session alone waits for input before it pauses, and runs before it stops', run: () => editLimits(s) },
       { label: isPinned(s) ? 'Unpin' : 'Pin', note: 'Keep it at the top of its group. Only you see your pins', run: () => setPinned(s, !isPinned(s)) },
-      !live && W.needsYou(s) && {
-        label: 'Move to Stopped', note: 'Nothing to do on it now: take it out of Needs you. Resume still picks it up', end: true,
+      moveToStoppedFrom(s) && {
+        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${moveToStoppedFrom(s)}. Resume still picks it up`, end: true,
         run: () => moveToStopped(s),
       },
       live && {
@@ -1256,8 +1266,15 @@
     return [...list.filter(isPinned), ...list.filter((s) => !isPinned(s))];
   }
 
-  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet.
+  // A question you asked in Slack is on Mine, not Everyone: only you open it (W.inMine).
+  function myQuestion(s) {
+    return W.isQuestion(s) && W.inMine(s, data?.login);
+  }
+
+  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet. A question
+  // always says Slack: it is neither a private session of yours nor shared work.
   function showOwnerTag(s) {
+    if (W.isQuestion(s)) return true;
     // Production data is said on every card that has seen it, whatever else the rail lists.
     if (s.taintedAt) return true;
     if (!W.isPrivate(s)) return Boolean(s.assignee);
@@ -1314,7 +1331,7 @@
   // The name on a card's line two, only where the card does not already say it: on Mine a shared session someone else
   // started, on Everyone one nobody has. Everyone names whoever has a session in its Assigned tag instead.
   function cardPerson(s) {
-    if (W.isPrivate(s)) return null;
+    if (W.isPrivate(s) || myQuestion(s)) return null;
     if (railMine()) return W.sameLogin(s.startedBy, data.login) ? null : ['from ', W.person(s.startedBy)];
     return s.assignee ? null : ['from ', W.person(s.startedBy)];
   }
@@ -1610,7 +1627,7 @@
 
   // Each zone's dot: the colour of what is in it, and a ring for what has stopped.
   const ZONE_DOTS = {
-    active: 'dot zone-dot', working: 'dot zone-dot is-working', waiting: 'dot zone-dot is-waiting', finished: 'dot zone-dot is-finished',
+    running: 'dot zone-dot is-working', idle: 'dot', working: 'dot zone-dot is-working', waiting: 'dot zone-dot is-waiting', finished: 'dot zone-dot is-finished',
     paused: 'dot ring is-paused', needs: 'dot zone-dot is-waiting', unassigned: 'dot zone-dot is-waiting',
   };
 
@@ -1661,7 +1678,7 @@
     // The people filter belongs to Everyone: each person's shared sessions, as the old Shared page's dropdown showed them.
     railFrame.picker.el.hidden = railMine();
     if (!railMine()) {
-      const shared = data.sessions.filter((s) => !W.isPrivate(s));
+      const shared = data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s));
       const counts = { '': shared.length };
       for (const s of shared) if (s.assignee) counts[s.assignee] = (counts[s.assignee] || 0) + 1;
       railFrame.picker.update({ logins, picked, counts });
@@ -1673,7 +1690,9 @@
   // Mine's slots ride on New session. Everyone's row has no room, so the team's count is in the tooltip.
   function slotsOnButton() {
     const mine = railMine();
-    const text = mine ? `${runningMine()}/${data.maxPrivate}` : `${data.running}/${data.maxRunning}`;
+    // A limit of null is none: the count alone.
+    const of = (n, limit) => (limit == null ? String(n) : `${n}/${limit}`);
+    const text = mine ? of(runningMine(), data.maxPrivate) : of(data.running, data.maxRunning);
     const waiting = mine ? waitingMine() : data.queued;
     railFrame.slots.textContent = mine ? text : '';
     railFrame.slots.hidden = !mine;
@@ -1809,7 +1828,7 @@
   function railListing() {
     if (data.onePerson === true) return data.sessions;
     if (railMine()) return data.sessions.filter((s) => W.inMine(s, data.login));
-    return data.sessions.filter((s) => !W.isPrivate(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    return data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
@@ -1823,9 +1842,9 @@
     // On a phone the rail is the Shared page, so its status filter is chips above the list; a desktop has the
     // filter in the pane beside it and shows every group.
     const status = !railMine() && narrow.matches ? railStatus() : 'all';
-    // Mine: stopped sessions that wait on you (paused at a limit, or stopped mid-wait), then every live session with the
-    // ones waiting on you first (their card says so), then the shared ones whose pull request is in Slack, then the rest
-    // that stopped.
+    // Mine (W.mineZone): the sessions asking you something, live first; then the live ones at work; then the idle ones,
+    // live and done with their turn first, then those the console paused at a limit, newest first; then the shared
+    // ones whose pull request is in Slack, then the rest that stopped.
     // Everyone: what nobody has, then the shed's groups.
     // Reviews and QA the console ran on pull requests come last, in a zone of their own folded until opened.
     const checks = listed.filter(W.isPullCheck);
@@ -1838,11 +1857,15 @@
     const inGroups = groups ? [...groups.parentOf.keys()].map((sid) => work.find((s) => s.id === sid)).filter(W.asksPerson) : [];
     const grouped = (s) => railCardAndGroup(s, groups);
     const needsCard = (s) => (groups?.parentOf.has(s.id) ? railCard(s, { inGroup: groups.parentOf.get(s.id) }) : grouped(s));
+    const inZone = (key) => rest.filter((s) => W.mineZone(s) === key);
+    const stoppedLast = (list) => [...list.filter(W.isLive),
+      ...list.filter((s) => !W.isLive(s)).sort((a, b) => Date.parse(b.stoppedAt ?? b.createdAt) - Date.parse(a.stoppedAt ?? a.createdAt))];
     const zones = railMine()
-      ? [zone('needs', 'Needs you', [...inGroups, ...rest.filter((s) => !W.isLive(s) && W.needsYou(s)).sort((a, b) => Date.parse(b.stoppedAt ?? b.createdAt) - Date.parse(a.stoppedAt ?? a.createdAt))], needsCard),
-        zone('active', 'Active', rest.filter(W.isLive).sort((a, b) => Number(W.needsYou(b)) - Number(W.needsYou(a))), grouped),
-        zone('finished', 'Finished', rest.filter((s) => W.group(s) === 'finished'), grouped),
-        zone('stopped', 'Stopped', rest.filter((s) => !W.isLive(s) && !W.needsYou(s) && W.group(s) !== 'finished'), grouped)]
+      ? [zone('needs', 'Needs you', [...inGroups, ...stoppedLast(inZone('needs'))], needsCard),
+        zone('running', 'Running', inZone('running'), grouped),
+        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped),
+        zone('finished', 'Finished', inZone('finished'), grouped),
+        zone('stopped', 'Stopped', inZone('stopped'), grouped)]
       : [zone('unassigned', 'Unassigned', unassigned),
         ...W.GROUPS.filter((g) => status === 'all' || g.key === status).map((g) => zone(g.key, g.title, rest.filter((s) => W.group(s) === g.key)))];
     return [
@@ -1863,7 +1886,7 @@
   }
 
   function waitingMine() {
-    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForRetry(s)).length;
+    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForProvider(s)).length;
   }
 
   // ⌘. hides the rail, as the shed's; this browser remembers it.
@@ -1908,7 +1931,7 @@
       W.ownsLimits(s, data) && { group: 'Session', label: 'Change when it pauses and stops…', run: () => editLimits(s) },
       { group: 'Session', label: isPinned(s) ? 'Unpin it' : 'Pin it', run: () => setPinned(s, !isPinned(s)) },
       s.prUrl && { group: 'Elsewhere', label: 'Open its pull request ↗', run: () => window.open(s.prUrl, '_blank', 'noopener') },
-      !W.isLive(s) && W.needsYou(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
+      moveToStoppedFrom(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
       (s.status === 'running' || s.status === 'starting' || s.status === 'queued') && {
         group: 'Danger', label: 'Stop it', danger: true,
         run: async () => {
@@ -2140,7 +2163,10 @@
       row('Runs on', claude),
       s.kind !== 'ask' && s.runsOn && row('Pauses', limitsLine(s)),
       !W.isPrivate(s) && s.kind !== 'ask' && row('Assigned to', assignedLine(s)),
-      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      // A question opens to its asker alone here (sessions.mjs, canSee); its Slack thread is anyone's there.
+      row('Visible to', W.isPrivate(s) ? 'Only you'
+        : W.isQuestion(s) ? `${myQuestion(s) ? 'Only you' : 'Only the person who asked'} on the console; anyone in its Slack thread follows up there`
+          : 'Everyone on the console'),
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
@@ -2639,9 +2665,12 @@
     const place = W.linePlace(s, data.sessions);
     return h('div', { class: 'ended' },
       h('h2', null, 'Waiting for a free slot'),
-      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. You have ${runningMine()} of ${data.maxPrivate} sessions running. This one starts by itself when one of them stops or is paused.`),
+      h('p', null, `${W.lineText(place).replace(/^./, (c) => c.toUpperCase())}. ${data.maxPrivate == null
+        // No limit any more: it starts on the console's next check, and nothing of the person's need stop first.
+        ? 'It starts by itself in a moment.'
+        : `You have ${runningMine()} of ${data.maxPrivate} sessions running. This one starts by itself when one of them stops or is paused.`}`),
       h('div', { class: 'row' }, W.stopButton(s, refresh, { label: 'Take it out of the line' })),
-      W.isAdmin() && h('p', { class: 'hint' }, 'Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'));
+      data.maxPrivate != null && W.isAdmin() && h('p', { class: 'hint' }, 'Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'));
   }
 
   // A stopped private session's Resume and Remove, with what its kept machine adds: a failed one's note goes above
@@ -2657,13 +2686,13 @@
   function terminalBody(s) {
     if (s.status === 'starting' && s.startedAt) return startingBody(s);
     if (W.linePlace(s, data.sessions)) return lineBody(s);
-    if (W.waitsForRetry(s) && s.waitProgress?.steps?.length) return waitingBody(s);
+    if (W.waitsForProvider(s) && s.waitProgress?.steps?.length) return waitingBody(s);
     const waiting = {
-      queued: W.waitsForRetry(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '']
-        : ['Waiting for a free slot', `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
+      queued: W.waitsForProvider(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '', s.error]
+        : ['Waiting for a free slot', data.maxRunning == null ? 'This session starts as soon as there is room.' : `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
       stopping: ['Stopping', 'Committing and pushing work in progress, then removing the container.'],
     }[s.status];
-    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]));
+    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]), waiting[2] && h('p', { class: 'hint' }, `Why: ${waiting[2]}`));
     if (W.isResumable(s)) return keptBody(s);
     const paused = W.isPaused(s);
     const facts = [
@@ -2740,6 +2769,7 @@
     return h('div', { class: 'ended starting' },
       h('div', { class: 'start-head' }, h('h2', null, words.title ?? 'Waiting for room'), since && h('span', { class: 'start-clock' }, W.clock(since))),
       words.detail && h('p', null, words.detail),
+      s.error && h('p', { class: 'hint' }, `Why: ${s.error}`),
       startSteps(steps));
   }
 
@@ -3088,8 +3118,8 @@
     if (!s) return `missing:${id}:${routePending}:${loadError}`;
     if (s.status === 'starting') return `${s.id}:starting:${Date.now()}`;
     // A wait with steps counts its seconds, as a start does.
-    if (W.waitsForRetry(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
-    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}`;
+    if (W.waitsForProvider(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
+    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}:${s.status === 'queued' ? s.error : ''}`;
   }
 
   function setReviewHidden(hidden) {
@@ -3161,7 +3191,7 @@
     }
     if (sharedHome) sharedHome.el.hidden = !onShared;
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
-    if (onShared && !narrow.matches) sharedHome.update({ data, picked });
+    if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });
     const key = bodyKey(s);
     if (slots.bodyKey !== key) {
       slots.bodyKey = key;

@@ -267,6 +267,26 @@ export async function setupCommand(args, ctx) {
   function childError(step, result, message, fields) {
     return stop(step, result.code || EXIT.failed, printable(result.error?.error) || message, fields);
   }
+  // A choice saved with config set, which changes only once the person confirms it on the console. On a terminal setup
+  // shows them the link and waits on that yes; otherwise it stops at the step with the link, as its sign-in does.
+  // @returns {Promise<number|null>}  null once saved, else the exit code to end with
+  async function setConfig(step, key, value) {
+    const failed = { reviews: 'Could not save your reviewer choice.', terminal: 'Could not save your agent terminal preference.' }[key];
+    let set = await call(`config set ${key}`, 'config', 'set', key, '--no-wait', value);
+    const pending = set.events.find((event) => event.event === 'pending');
+    const url = linkTo(pending?.url, origin);
+    if (set.code === EXIT.waiting && url) {
+      if (!choose) return stop(step, EXIT.waiting, `Confirm the change to ${key} on the console (a dialog on any page of it you have open, or the link), then run setup again.`, { url });
+      report(step, 'waiting', `Confirm the change to ${key} on the console: a dialog asks on any page of it you have open, or open the link. Setup waits here for up to 2 minutes.`, { url });
+      set = await call(`config set ${key}`, 'config', 'set', key, value);
+      if (set.code === EXIT.waiting && set.events.some((event) => event.event === 'waiting')) {
+        // The link of what is waiting now: the same change, or a new one if the first was answered between the calls.
+        const now = linkTo(set.events.find((event) => event.event === 'pending')?.url, origin) ?? url;
+        return stop(step, EXIT.waiting, `The change to ${key} was not confirmed yet. Confirm it on the console, then run setup again.`, { url: now });
+      }
+    }
+    return set.code === EXIT.done ? null : childError(step, set, failed);
+  }
   // Credential-store origins have no shell metacharacters inside double quotes, including in cmd.exe.
   const consoleArg = ORIGIN_RE.test(origin) ? `"${origin}"` : '"YOUR_CONSOLE_URL"';
   const command = (...words) => `woodshed ${words.join(' ')} --console ${consoleArg}`;
@@ -617,8 +637,8 @@ export async function setupCommand(args, ctx) {
       }
       if (!isReviewChoice(value)) return stop('review-choice', EXIT.waiting, `Choose who reviews your pull requests with --reviews ${REVIEW_CHOICES.join('|')} or reviewers joined with + (claude+grok), or use --skip-reviews. Current choice: ${prior}.`);
       if (value !== prior || opts['--reviews'] === 'default' || (typed && value === 'default')) {
-        const set = await call('config set reviews', 'config', 'set', 'reviews', value);
-        if (set.code !== EXIT.done) return childError('review-choice', set, 'Could not save your reviewer choice.');
+        const set = await setConfig('review-choice', 'reviews', value);
+        if (set !== null) return set;
       }
       reviewChoice = value;
       report('review-choice', 'done', `Your reviewer choice is ${value}.`, { choice: value });
@@ -734,8 +754,8 @@ export async function setupCommand(args, ctx) {
     }
     terminal ??= prior;
     if (terminal !== prior) {
-      const set = await call('config set terminal', 'config', 'set', 'terminal', terminal);
-      if (set.code !== EXIT.done) return childError('terminal', set, 'Could not save your agent terminal preference.');
+      const set = await setConfig('terminal', 'terminal', terminal);
+      if (set !== null) return set;
     }
     report('terminal', 'done', `New private sessions will run their agents in ${terminal === 'herdr' ? 'Herdr' : 'tmux'}.`, { terminal });
   } else {

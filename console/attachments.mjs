@@ -20,6 +20,8 @@ const MAX_STAGED_BYTES = 40 * 1024 * 1024;
 const STAGED_KEPT_MS = 24 * 3_600_000;
 const UPLOAD_ID_RE = /^[0-9a-f]{16}$/;
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}$/;
+// A name statusd gave an upload (session/terminalFiles.mjs, uploadName): one path segment, nothing a shell or tar reads.
+const EXACT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 function shown(message, status = 400) {
   return Object.assign(new Error(message), { shown: true, status });
@@ -106,8 +108,11 @@ export function createAttachments({ dir, now = Date.now }) {
   }
 
   /**
-   * Files the console made itself for a session (a hand-off's conversation, handoff.mjs), after any the person attached.
-   * @param {{sessionId: string, files: {name: string, text: string}[], after?: number}} args  after: how many it has already
+   * Files the console made or fetched itself for a session (a hand-off's conversation, handoff.mjs; a question's pictures
+   * from Slack, asks.mjs), after any it has already.
+   * @param {{sessionId: string, files: {name: string, text?: string, data?: Buffer, exact?: boolean}[], after?: number}} args
+   *   after: how many it has already. `exact` keeps a name the session already gave the file (statusd's, for one handed
+   *   to a running session), so a Resume puts it back at the path its conversation names
    * @returns {Promise<number>}  how many it wrote
    */
   async function put({ sessionId, files, after = 0 }) {
@@ -115,7 +120,8 @@ export function createAttachments({ dir, now = Date.now }) {
     const to = sessionDir(sessionId);
     await fsp.mkdir(to, { recursive: true });
     for (const [i, file] of files.entries()) {
-      await fsp.writeFile(path.join(to, attachmentName(file.name, after + i)), file.text, { mode: 0o600, flag: 'wx' });
+      const name = file.exact && EXACT_NAME_RE.test(file.name) ? file.name : attachmentName(file.name, after + i);
+      await fsp.writeFile(path.join(to, name), file.data ?? file.text, { mode: 0o600, flag: 'wx' });
     }
     console.log('attachments: written by the console', { sessionId, count: files.length });
     return files.length;
