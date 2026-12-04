@@ -1307,6 +1307,9 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .theme-opt:disabled { cursor: default; opacity: 0.6; }
 .theme-opt:disabled:hover { background: none; color: var(--meta); }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 50; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 6px; background: var(--ink); color: var(--ground); font-size: 13px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.2); }
+/* A tile a session opened on the page, with Undo (session.js noteLayout, designSystem/components/LayoutNote). */
+.layout-note-undo { padding: 0; border: 0; background: none; color: var(--ground); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.layout-note-undo:focus-visible { outline: 2px solid var(--ground); outline-offset: 2px; border-radius: 2px; }
 
 /* ---- the terminal's pictures: a thumbnail on hover, a viewer on click (terminal.js) ---- */
 .imgpeek { position: fixed; z-index: 44; width: 320px; height: 240px; display: flex; flex-direction: column; padding: 6px; pointer-events: none; background: var(--bar); border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }

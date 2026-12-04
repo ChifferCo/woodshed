@@ -326,6 +326,33 @@ conversation three times less often, and at once when it gets the focus.
 under the pane bar, one tap each. A tile is never a phone's, however narrow: its page has `html.is-tile`, and the
 phone's rules in `style.css` leave it out.
 
+### A session opening a tile
+
+A session, or the person's own command line, opens a session beside another on the person's open console page:
+`woodshed-session show <id> [--beside | --below | --replace] [--tab chat|tui|terminal|review]` from a session (asked
+"open the review next to this one"), and `woodshed session show <id> …` from the command line (`pageLayout.mjs`).
+
+- **The routes.** `POST /sessions/show` on the session API, with the session's start token alone, as the other
+  `/sessions` routes take it ("Sessions that start sessions"): never its `SESSION_TOKEN`, a page's cookie, or a call
+  with an Origin. A session with no start token cannot call it: a shared session, a question, a review, a QA run, one
+  that has seen production data. `POST /api/cli/show` takes the command line's token alone (`wsc_`), which a page's
+  cookie never reaches. Both act as the person (the session's owner, or the token's), and `{"id", "where"?, "tab"?}`
+  names a session that person can open, by the check `/s/<id>` makes (`findFor`); `where` is `beside` unless said.
+- **The push.** The console sends a `layout` event, `{request, caller, open, where, tab}`, on that person's own
+  `/api/sessions/live` streams alone (`liveSessions.sendTo`), each signed in again before it goes, as every send is: no
+  other person's page, and no connection of its own. `caller` is the calling session, `null` from the command line.
+- **The page.** A page that shows `caller` in a tile opens `open` beside, below or in place of that tile, on `tab`
+  (with none, the tab the person picked on My settings), keeping the person's focus where it was, and says so in a short note with Undo (`designSystem/components/LayoutNote`): "<caller> opened <open>
+  beside it · Undo". A page that does not show the caller does nothing. With no caller, the page uses its focused tile.
+  Each page answers `POST /api/layout/ack {"request", "shown"}` with its cookie, and the verb waits for those answers,
+  3 s at most, to say `shown on 1 page` or `not shown: no open page has this session` (exit 1).
+- **The setting.** **Let my sessions arrange my page**, under Display on My settings, kept per person with their pins
+  (`viewPrefs.mjs`, `POST /api/my/arrange-page {"on"}`), is on by default. Off, nothing is pushed, and the verb answers
+  409 `turned off Let my sessions arrange my page`.
+
+The console logs `pageLayout: show` with `login`, `by`, `caller`, `open`, `where`, `tab`, how many `pages` it went to and
+how many `shown`, `pageLayout: not shown, the person turned it off`, and `viewPrefs: arrange my page changed` with `on`.
+
 ## How sessions start
 
 Every 30 seconds it reads the repo's issue events and new comments:
@@ -1255,33 +1282,6 @@ for`.
 The console logs `sessionStarts: message` with `from`, `to`, the `chars` and `outcome` (`sent`, `queued`, `in-box`,
 `unknown`, `answered a wait`), `sessionStarts: wait answered at once, the other session waits on this one`, `sessionStarts: session stopped`, `sessionStarts: resume` with the `status`, `sessionStarts: session renamed`, and `sessionStarts: transcript
 not read` when the other's statusd did not answer.
-
-### Opening a tile on the person's page
-
-A session, or the person's own command line, opens a session beside another on the person's open console page:
-`woodshed-session show <id> [--beside | --below | --replace] [--tab chat|tui|terminal|review]` from a session (asked
-"open the review next to this one"), and `woodshed session show <id> …` from the command line (`pageLayout.mjs`).
-
-- **The routes.** `POST /sessions/show` on the session API, with the session's start token alone, as the other
-  `/sessions` routes take it ("Sessions that start sessions"): never its `SESSION_TOKEN`, a page's cookie, or a call
-  with an Origin. A session with no start token cannot call it: a shared session, a question, a review, a QA run, one
-  that has seen production data. `POST /api/cli/show` takes the command line's token alone (`wsc_`), which a page's
-  cookie never reaches. Both act as the person (the session's owner, or the token's), and `{"id", "where"?, "tab"?}`
-  names a session that person can open, by the check `/s/<id>` makes (`findFor`); `where` is `beside` unless said.
-- **The push.** The console sends a `layout` event, `{request, caller, open, where, tab}`, on that person's own
-  `/api/sessions/live` streams alone (`liveSessions.sendTo`), each signed in again before it goes, as every send is: no
-  other person's page, and no connection of its own. `caller` is the calling session, `null` from the command line.
-- **The page.** A page that shows `caller` in a tile opens `open` beside, below or in place of that tile, on `tab`
-  (with none, the tab the person picked on My settings), and says so in a short note with Undo: "<caller> opened <open>
-  beside it · Undo". A page that does not show the caller does nothing. With no caller, the page uses its focused tile.
-  Each page answers `POST /api/layout/ack {"request", "shown"}` with its cookie, and the verb waits for those answers,
-  3 s at most, to say `shown on 1 page` or `not shown: no open page has this session` (exit 1).
-- **The setting.** **Let my sessions arrange my page**, under Display on My settings, kept per person with their pins
-  (`viewPrefs.mjs`, `POST /api/my/arrange-page {"on"}`), is on by default. Off, nothing is pushed, and the verb answers
-  409 `turned off Let my sessions arrange my page`.
-
-The console logs `pageLayout: show` with `login`, `by`, `caller`, `open`, `where`, `tab`, how many `pages` it went to and
-how many `shown`, `pageLayout: not shown, the person turned it off`, and `viewPrefs: arrange my page changed` with `on`.
 
 ### A repo's session image builds
 

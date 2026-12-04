@@ -3830,6 +3830,17 @@
     };
     stream.addEventListener('full', take('full'));
     stream.addEventListener('patch', take('patch'));
+    // A session, or the person's command line, opening a tile here (woodshed-session show, console/pageLayout.mjs).
+    stream.addEventListener('layout', (event) => {
+      if (live !== stream) return;
+      let body;
+      try {
+        body = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      applyLayout(body);
+    });
     stream.addEventListener('error', () => {
       if (live !== stream) return;
       const wasOpen = liveOpen;
@@ -3847,6 +3858,52 @@
         liveRefusedAt = Date.now();
       }
     });
+  }
+  // ---- a tile opened by one of the person's sessions, or their command line (console/pageLayout.mjs) ----
+  // The console sends `layout` on this person's own stream: {request, caller, open, where, tab}. A page that shows
+  // `caller` (in a tile, or alone) opens `open` beside, below or in place of it; with no caller, beside the focused
+  // tile. A page that does not show the caller, or a phone, which never tiles, does nothing. Either way it answers, so
+  // the verb can say whether any page showed it, and the person gets a note with Undo.
+  const LAYOUT_SIDE = { beside: 'right', below: 'bottom' };
+  const LAYOUT_TABS = new Set(['chat', 'tui', 'terminal', 'review']);
+  const LAYOUT_WORDS = { beside: 'beside it', below: 'below it', replace: 'in its place' };
+  const LAYOUT_NOTE_MS = 8000;
+  let layoutNote = null;
+  let layoutNoteTimer = 0;
+  function applyLayout({ request, caller = null, open, where = 'beside', tab = null } = {}) {
+    const idRe = /^[0-9a-f]{8}$/;
+    const answer = (shown) => W.postJson('/api/layout/ack', { request, shown }).catch(() => {});
+    if (typeof request !== 'string' || !idRe.test(open ?? '') || (caller !== null && !idRe.test(caller)) || !LAYOUT_WORDS[where]) return;
+    const before = currentTree();
+    const target = caller ?? id;
+    const showsTarget = Boolean(target) && (tiled() ? Tiles.has(tiles, target) : id === target);
+    if (!canTile() || !showsTarget || open === target) return answer(false);
+    const focusBefore = id;
+    const next = { id: open, tab: LAYOUT_TABS.has(tab) ? tab : null };
+    let tree = before;
+    // Already a tile: it moves to where it was asked for, on the tab asked for.
+    if (Tiles.has(tree, open)) tree = Tiles.remove(tree, open);
+    if (where === 'replace') tree = Tiles.replace(tree, target, next);
+    else {
+      const gone = tileToReplace(tree, target);
+      tree = Tiles.split(gone ? Tiles.remove(tree, gone) : tree, target, next, LAYOUT_SIDE[where]);
+    }
+    // The person's own focus stays where it was, unless the tile it was on went.
+    const focus = Tiles.has(tree, focusBefore) ? focusBefore : open;
+    setLayout(tree, focus);
+    noteLayout(`${caller ? titleOf(caller) : 'Your command line'} opened ${titleOf(open)} ${caller ? LAYOUT_WORDS[where] : LAYOUT_WORDS[where].replace('it', 'this one').replace('its place', 'this one\'s place')}`,
+      () => setLayout(before, Tiles.has(before, focusBefore) ? focusBefore : Tiles.ids(before)[0]));
+    return answer(true);
+  }
+  // A toast with Undo (designSystem/components/LayoutNote): Undo puts the tiles back as they were before it.
+  function noteLayout(text, undo) {
+    layoutNote ??= document.body.appendChild(h('div', { class: 'toast layout-note', role: 'status', hidden: true }));
+    const undoButton = h('button', { type: 'button', class: 'layout-note-undo', onclick: () => { hide(); undo(); } }, 'Undo');
+    const hide = () => { clearTimeout(layoutNoteTimer); layoutNote.hidden = true; };
+    layoutNote.replaceChildren(h('span', null, text), ' · ', undoButton);
+    layoutNote.hidden = false;
+    clearTimeout(layoutNoteTimer);
+    layoutNoteTimer = setTimeout(hide, LAYOUT_NOTE_MS);
   }
   function closeLive() {
     live?.close();
