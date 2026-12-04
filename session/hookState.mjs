@@ -101,7 +101,7 @@ function runningSubagents(payload) {
 }
 
 // A shell that waits on something and then ends, as claude writes it: a poll loop (`until`, `while`, `sleep`), a check
-// on GitHub, a deploy or a URL, or a finite job such as a test run. An allowlist, not a blocklist: a dev server
+// on GitHub, a deploy or a URL, another session, or a finite job such as a test run. An allowlist, not a blocklist: a dev server
 // (`npm run dev`, `node server.js`) matches none of it, and an unknown shell reads as done, so a person looks.
 // A shell entry in a Stop payload has `command` and `description` (measured on Claude Code 2.1.x).
 const WAITING_JOB_RE = new RegExp([
@@ -113,6 +113,9 @@ const WAITING_JOB_RE = new RegExp([
   String.raw`\bkubectl\s+(wait|rollout)\b`,
   String.raw`\b(npm|yarn|pnpm)\s+(run\s+)?(test|build)\b`,
   String.raw`\bnpx\s+(jest|vitest|playwright)\b`,
+  // A session waiting on another it started, or on a helper agent: `woodshed-session wait <id>`, or a send or an agent
+  // run with --wait, which print what the other said once it is done.
+  String.raw`\bwoodshed-session\b.*(\swait\b|\s--wait\b)`,
 ].join('|'));
 
 /** @returns {number}  the background shells still waiting on a job when claude's turn ends */

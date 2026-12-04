@@ -68,6 +68,15 @@ test('other jobs that end count too: a deploy wait, a health check, a poll loop,
   assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: commands.map(job) }), commands.length);
 });
 
+test('waiting on another session or a helper agent is a waiting job', () => {
+  const job = (command) => ({ type: 'shell', status: 'running', command });
+  const commands = ['woodshed-session wait 3f9a2c1d', 'woodshed-session send 3f9a2c1d "rebase on main" --wait',
+    'woodshed-session agent new "review the diff" --wait', 'woodshed-session agent send agent-2 "and the tests" --wait'];
+  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: commands.map(job) }), commands.length);
+  // What answers at once is not.
+  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [job('woodshed-session list'), job('woodshed-session read 3f9a2c1d')] }), 0);
+});
+
 test('a dev server or a shell with no command is not a waiting job', () => {
   const server = (command) => ({ type: 'shell', status: 'running', command });
   assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [server('npm run dev'), server('node server.js --port 3001'), server('cd app && npm start'), { type: 'shell', status: 'running' }] }), 0);
