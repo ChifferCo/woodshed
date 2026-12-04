@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null }) {
+function writePrompt({ attachments, rulesOverride = null, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -50,12 +50,18 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     fn('leaveOutConsoleLinks'),
     fn('readProjectFrom'),
     fn('appRules'),
+    fn('promptText'),
+    `PROMPTS_DIR=${tmp}/no-prompts`,
     'tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ]; }',
     fn('writeRules').replaceAll('/tmp/', `${tmp}/`),
     'writePrompt',
     'writeRules',
     'echo "after writePrompt"',
   ].join('\n');
+  if (rulesOverride !== null) {
+    fs.mkdirSync(path.join(tmp, 'no-prompts'));
+    fs.writeFileSync(path.join(tmp, 'no-prompts', 'session-rules.txt'), rulesOverride);
+  }
   if (attachments) fs.writeFileSync(path.join(tmp, 'woodshed-attachments.md'), '\n[Attached file 1: /tmp/uploads/1-notes.md]\n');
   try {
     const out = execFileSync('bash', ['-c', script], {
@@ -543,6 +549,7 @@ test('an ask fetches the pictures from its Slack thread and lists them under the
   const run = spawnSync('bash', ['-c', [
     'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'resumable() { return 1; }',
     `consoleCall() { cp ${path.join(work, 'attachments.tar')} "$2"; printf 200; }`,
+    fn('promptText'), `PROMPTS_DIR=${work}/no-prompts`,
     // Its own files in the test's folder: /tmp's are a running session's own.
     ...[fn('fetchAttachments'), fn('writeAskPrompt')].map((f) => f.replaceAll('/tmp/woodshed-', `${work}/woodshed-`)),
     'fetchAttachments', 'writeAskPrompt', `cat ${work}/woodshed-prompt.md`,
@@ -1901,6 +1908,87 @@ test('the agents beside an Antigravity CLI skip branch startup configuration onl
   assert.match(claudeBeside(''), /--mcp-config/);
   // A Codex beside it likewise leaves the branch\'s configuration untrusted where there is a login to read.
   assert.match(fn('configureCodex'), /antigravity\) \[ ! -s "\$OWN_AGENT_AUTH_FILE" \] \|\| trust=untrust ;;/);
+});
+
+// The prompts a team (or a private session's owner) replaced: fetchPrompts writes each to the prompts folder for
+// promptText and shared/prompts.mjs's readPrompt, and a start never runs on the built-in text when the console failed.
+function promptsStart(t, { answer, built = 'built-in rules' }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'prompt.md'), built);
+  const result = spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }',
+    `consoleCall() { printf '%s' '${answer.body.replaceAll("'", "'\\''")}' > "$2"; printf '%s' '${answer.status}'; }`,
+    `SESSION_DIR=${dir}`, `PROMPTS_DIR=${dir}/prompts`, `export WOODSHED_PROMPTS_DIR=$PROMPTS_DIR`,
+    fn('fetchPrompts'), fn('promptText'), 'fetchPrompts', 'echo "rules=$(promptText session-rules prompt.md)"',
+    `ls ${dir}/prompts 2>/dev/null | tr "\\n" " " || true`,
+  ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, WOODSHED_CONSOLE_URL: 'http://console:7691' }) });
+  return { ...result, dir };
+}
+
+test('fetchPrompts writes the replaced prompts, which promptText reads before the built-in file', (t) => {
+  const answer = { status: 200, body: JSON.stringify({ prompts: { 'session-rules': 'Team rules for {{BRANCH}}\n\nSecond paragraph.', 'ask-rules': 'Ask rules' }, sources: { 'session-rules': 'personal', 'ask-rules': 'team' } }) };
+  const run = promptsStart(t, { answer });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /Prompts fetched \(replaced: session-rules: personal, ask-rules: team\)/);
+  assert.match(run.stdout, /rules=Team rules for \{\{BRANCH\}\}\n\nSecond paragraph\./);
+  assert.doesNotMatch(run.stdout, /built-in rules/);
+  assert.equal(fs.readFileSync(path.join(run.dir, 'prompts', 'ask-rules.txt'), 'utf8'), 'Ask rules');
+  assert.equal(fs.statSync(path.join(run.dir, 'prompts')).mode & 0o777, 0o700);
+});
+
+test('fetchPrompts with nothing replaced, or a console from before the route, leaves the built-in text', (t) => {
+  const none = promptsStart(t, { answer: { status: 200, body: '{"prompts":{},"sources":{}}' } });
+  assert.equal(none.status, 0, none.stdout + none.stderr);
+  assert.match(none.stdout, /Prompts fetched \(replaced: none\)/);
+  assert.match(none.stdout, /rules=built-in rules/);
+  const old = promptsStart(t, { answer: { status: 404, body: '{"error":"not found"}' } });
+  assert.equal(old.status, 0, old.stdout + old.stderr);
+  assert.match(old.stdout, /Prompts not offered by the console, every prompt is the built-in/);
+  assert.match(old.stdout, /rules=built-in rules/);
+});
+
+test('fetchPrompts stops the start when the console fails, and refuses a name that is no prompt\'s id', (t) => {
+  const down = promptsStart(t, { answer: { status: 503, body: '{"error":"try again"}' } });
+  assert.notEqual(down.status, 0);
+  assert.match(down.stdout, /ERROR: could not get the prompts from the console \(status 503\): try again/);
+  const evil = promptsStart(t, { answer: { status: 200, body: JSON.stringify({ prompts: { '../../etc/x': 'x' }, sources: {} }) } });
+  assert.notEqual(evil.status, 0);
+  assert.match(evil.stdout, /ERROR: the console named a prompt that is no prompt's id/);
+});
+
+test('a coding session\'s rules are the replaced text with its placeholders filled in, then the project\'s rules, and not the built-in', () => {
+  const { rules } = writePrompt({ attachments: false, rulesOverride: 'TEAM RULES: branch {{BRANCH}} off {{DEFAULT_BRANCH}} for {{STARTED_BY}}.\n' });
+  assert.match(rules, /^TEAM RULES: branch woodshed\/x off main for octocat\./);
+  assert.match(rules, /Run `make check` before every push\./, 'the repo\'s own rules still follow');
+  assert.doesNotMatch(rules, /You are running in a Woodshed session/);
+  assert.doesNotMatch(rules, /\{\{[A-Z_]+\}\}/, 'nothing is left unfilled');
+});
+
+test('a Slack question\'s system prompt is the replaced text with its placeholders filled in, and the built-in without one', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-ask-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  execFileSync('git', ['init', '-q', repo], { env: isolatedEnv({ PATH: process.env.PATH }) });
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { env: isolatedEnv({ PATH: process.env.PATH }) });
+  const run = (override) => {
+    const prompts = path.join(dir, 'prompts');
+    fs.rmSync(prompts, { recursive: true, force: true });
+    fs.mkdirSync(prompts);
+    if (override !== null) fs.writeFileSync(path.join(prompts, 'ask-rules.txt'), override);
+    fs.rmSync(path.join(dir, 'woodshed-rules.md'), { force: true });
+    execFileSync('bash', ['-c', [
+      'set -euo pipefail', 'log() { echo "[woodshed] $*"; }', 'die() { log "ERROR: $*"; exit 1; }', 'resumable() { return 0; }',
+      `PROMPTS_DIR=${prompts}`, fn('promptText'), fn('writeAskPrompt').replaceAll('/tmp/', `${dir}/`), 'writeAskPrompt',
+    ].join('\n')], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, SESSION_DIR, REPO_DIR: repo, DEFAULT_BRANCH: 'main', PROMPT: 'q', ASKED_BY: 'sam' }) });
+    return fs.readFileSync(path.join(dir, 'woodshed-rules.md'), 'utf8');
+  };
+  const replaced = run('TEAM ASK: {{REPO}} on {{DEFAULT_BRANCH}}, answer with {{ANSWER}}, issue with {{ISSUE}}, url {{REPO_URL}}.\n');
+  assert.match(replaced, /^TEAM ASK: acme\/app on main, answer with .*\/answer\.sh, issue with .*\/issue\.sh, url https:\/\/github\.com\/acme\/app\.$/m);
+  assert.doesNotMatch(replaced, /You are running in a Woodshed ask session/);
+  assert.doesNotMatch(replaced, /\{\{[A-Z_]+\}\}/);
+  assert.match(run(null), /You are running in a Woodshed ask session/, 'with nothing replaced it is the built-in');
 });
 
 test('claude opens on the settings with the production ask rule when the session has a production server, and on claudeHooks.json otherwise', (t) => {

@@ -9,6 +9,8 @@
 #   qa.sh        the whole run, once; the entrypoint starts it after statusd's port is open
 set -uo pipefail
 
+# Where the session's start put the prompts its team replaced (entrypoint.sh, fetchPrompts; shared/prompts.mjs reads them).
+export WOODSHED_PROMPTS_DIR=${WOODSHED_PROMPTS_DIR:-/tmp/woodshed-prompts}
 : "${SESSION_DIR:?}" "${REPO_DIR:?}" "${PR:?}" "${QA_BASE:?}" "${SESSION_TOKEN:?}" "${WOODSHED_CONSOLE_URL:?}"
 QA=${QA_SCRIPT:-/opt/woodshed/shared/qa/qa.mjs}
 RUN_LOG=$(dirname "$QA")/runLog.mjs

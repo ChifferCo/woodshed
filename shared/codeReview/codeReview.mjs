@@ -17,12 +17,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { isMain } from '../isMain.mjs';
 import agentRegistry from '../agents.cjs';
 import { failureReason } from './failureReason.mjs';
+import { readPrompt } from '../prompts.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONCLUSIONS = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'];
 const TIERS = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' };
 
@@ -31,7 +30,7 @@ const TIERS = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' };
  * comment's fold, `<summary>Claude review</summary>` or `<summary>Codex review</summary>`.
  */
 export function reviewPrompt({ dir, pr, head, server, repo, reviewer = '', agent = 'Claude' }) {
-  return fs.readFileSync(path.join(HERE, 'prompt.txt'), 'utf8')
+  return readPrompt('review')
     .replaceAll('{{DIR}}', dir).replaceAll('{{PR}}', String(pr)).replaceAll('{{HEAD_SHA}}', head)
     .replaceAll('{{SERVER}}', server).replaceAll('{{REPO}}', repo)
     .replaceAll('{{REVIEWER}}', reviewer || 'the review\'s own account').replaceAll('{{AGENT}}', agent);

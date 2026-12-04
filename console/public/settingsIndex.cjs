@@ -13,6 +13,7 @@
   // sessions alone, `everyone` the console's. `words` are what people type that the title and note do not say.
   const PAGES = {
     '/settings': { label: 'My settings', scope: 'you' },
+    '/prompts': { label: 'Prompts', scope: 'everyone' },
     '/console-settings': { label: 'Settings', scope: 'everyone', admin: true },
     '/secrets': { label: 'Secrets & webhooks', scope: 'everyone', admin: true },
     '/people': { label: 'People', scope: 'everyone', admin: true },
@@ -60,6 +61,16 @@
       words: 'shell bash zsh alias aliases bashrc zshrc bash_aliases dotfiles' },
     { page: '/settings', id: 'my-remove', title: 'Remove My Woodshed', note: 'Stop your private sessions and delete everything saved for you.',
       words: 'delete leave wipe reset account remove everything uninstall clean up' },
+
+    // Prompts (everyone; the team's layer is an admin's)
+    { page: '/prompts', id: 'prompts-coding', title: 'Coding session rules', note: 'Woodshed\'s rules at the top of every coding session\'s prompt, for everyone or for you.',
+      words: 'prompt system prompt rules instructions override replace customize edit claude codex branch pull request pr proof session built-in team mine own' },
+    { page: '/prompts', id: 'prompts-ask', title: 'Slack question rules', note: 'The rules of the read-only session that answers a question in Slack.',
+      words: 'prompt system prompt ask question slack answer rules override replace customize edit built-in team' },
+    { page: '/prompts', id: 'prompts-review', title: 'Code review prompt', note: 'What a review session is told to do and how it gives its verdict and merge risk.',
+      words: 'prompt review reviewer verdict approve merge risk instructions override replace customize edit built-in team' },
+    { page: '/prompts', id: 'prompts-qa', title: 'QA prompts', note: 'The plan, the test pass and the rubric of a QA session.',
+      words: 'prompt qa quality test plan rubric report override replace customize edit built-in team' },
 
     // Settings, General (admins)
     { page: '/console-settings', id: 'card-updates', title: 'Update Woodshed', note: 'Newer Woodshed commits, and the Update button.',

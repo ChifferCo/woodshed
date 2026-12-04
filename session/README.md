@@ -97,6 +97,12 @@ change to the stage by the workflow's run, about the time the build takes.
    (`replaced by the session`; files that share a key are one entry, `api/.env, worker/.env from app-env (…)`, with the
    values' sizes once and each path's layers), and a line for repo settings no env file of the checkout has a key for:
    never a value.
+   Every session, a question from Slack included, then fetches the prompts its team replaced (`POST /prompts`,
+   console/README.md "Prompts"; `fetchPrompts`): each is written to `/tmp/woodshed-prompts/<id>.txt` (the owner's own
+   coding rules over the team's, in a private session alone), and `promptText` here and `readPrompt` in
+   `shared/prompts.mjs` (for `review.sh` and `qa.sh`) read it before the built-in file. The log says `Prompts fetched`
+   with the ids and whose each is, or `Prompts not offered by the console` (a 404: every prompt is the built-in); any
+   other refusal stops the start, so a session never runs on text its team replaced.
 3. Starts its own Redis on 127.0.0.1, with redis-commander for Open ▾, when the
    project file's `env` or `envFiles` mention `REDIS_URL` (`startRedisIfUsed`), and
    logs `Redis started`; otherwise it logs `Redis not started (the project uses none…)`,

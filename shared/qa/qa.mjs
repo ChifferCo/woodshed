@@ -8,11 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { isMain } from '../isMain.mjs';
+import { readPrompt } from '../prompts.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const read = (name) => fs.readFileSync(path.join(HERE, name), 'utf8');
 const NOTES_HEADING = "# The repository's QA notes";
 const NO_NOTES = 'No QA notes on the base branch';
 
@@ -22,7 +20,7 @@ const NO_NOTES = 'No QA notes on the base branch';
  * @returns {string}
  */
 export function promptFor({ kind, appUrl, base, rubric, notes }) {
-  const filled = read(`${kind}.txt`).replaceAll('{{APP_URL}}', appUrl).replaceAll('{{BASE}}', base).replaceAll('{{RUBRIC}}', rubric);
+  const filled = readPrompt(`qa-${kind}`).replaceAll('{{APP_URL}}', appUrl).replaceAll('{{BASE}}', base).replaceAll('{{RUBRIC}}', rubric);
   return `${filled}\n${NOTES_HEADING}\n\n${notes?.trim() || NO_NOTES}\n`;
 }
 
@@ -30,7 +28,7 @@ export function promptFor({ kind, appUrl, base, rubric, notes }) {
 export function writePrompts({ dir, appUrl, base, notes }) {
   fs.mkdirSync(dir, { recursive: true });
   const rubric = path.join(dir, 'rubric.md');
-  fs.writeFileSync(rubric, read('rubric.txt'));
+  fs.writeFileSync(rubric, readPrompt('qa-rubric'));
   for (const kind of ['plan', 'test']) {
     fs.writeFileSync(path.join(dir, `${kind}-prompt.md`), promptFor({ kind, appUrl, base, rubric, notes }));
   }

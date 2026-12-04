@@ -19,6 +19,8 @@
 #   review.sh    the whole run, once; the entrypoint starts it
 set -uo pipefail
 
+# Where the session's start put the prompts its team replaced (entrypoint.sh, fetchPrompts; shared/prompts.mjs reads them).
+export WOODSHED_PROMPTS_DIR=${WOODSHED_PROMPTS_DIR:-/tmp/woodshed-prompts}
 : "${SESSION_DIR:?}" "${REPO_DIR:?}" "${PR:?}" "${REVIEW_BASE:?}" "${SESSION_TOKEN:?}" "${WOODSHED_CONSOLE_URL:?}"
 REVIEW=${REVIEW_SCRIPT:-/opt/woodshed/shared/codeReview/codeReview.mjs}
 DIR=$REPO_DIR/.review
