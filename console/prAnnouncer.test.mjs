@@ -1757,3 +1757,15 @@ test('a shared session reporting a pull request on another repo than its project
   assert.deepEqual(store.state.slackPending ?? [], []);
   assert.equal(await announcer.track(session, APP), true, 'its own repo\'s is');
 });
+
+test('the minute\'s reads for an unknown merge state stop once the pull request is no longer ready', async () => {
+  const { announcer, session, github, advance, store } = setup({ pull: { mergeable_state: 'unknown' }, flowing: true });
+  await announcer.track(session, APP);
+  await announcer.check();
+  assert.ok(store.state.slackPending[0].unknownSince);
+  const { pull } = github;
+  github.pull = async (n) => ({ ...(await pull(n)), ...DIRTY });
+  advance(MINUTE);
+  await announcer.check();
+  assert.equal(store.state.slackPending[0].unknownSince, undefined, 'cleared on the conflict');
+});

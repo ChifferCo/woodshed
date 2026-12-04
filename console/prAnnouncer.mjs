@@ -765,6 +765,11 @@ export function createPrAnnouncer({
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     const blocked = Boolean(item.repo) && conflicts(pull);
+    // The minute's reads for GitHub's answer last only while it is ready and that answer is unknown.
+    if (item.unknownSince && !(passed && !blocked && !gaveUp && pull.mergeable_state === 'unknown')) {
+      delete item.unknownSince;
+      store.save();
+    }
     if (gaveUp && (!passed || blocked)) {
       await escalate(item, pull, review, suites, gates);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
@@ -787,10 +792,6 @@ export function createPrAnnouncer({
         }
         console.log('slack: ready, waiting for GitHub to work out whether it conflicts', { number: item.number });
         return;
-      }
-      if (item.unknownSince) {
-        delete item.unknownSince;
-        store.save();
       }
       // Its channel was cleared after it was tracked: it waits for one, and gives up in time like any other.
       if (!hasChannel(projectOf(item))) {
