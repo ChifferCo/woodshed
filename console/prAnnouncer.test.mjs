@@ -1070,7 +1070,7 @@ test('a project removed while a watch reads its gates ends the watch, reading no
     gates: async () => { gone = true; return GATES; }, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
     events: { feedback: (item, text) => { told.push(text); return true; }, dropped: (item, why) => { dropped.push(why); }, listening: () => (gone ? 'ended' : 'yes') },
   });
-  await watcher.track({ ...session, owner: 'joel' }, { name: 'web', repo: 'acme/web' }, { watch: true });
+  await watcher.track({ ...session, owner: 'joel', prUrl: 'https://github.com/acme/web/pull/7' }, { name: 'web', repo: 'acme/web' }, { watch: true });
   await watcher.check();
   assert.deepEqual([dropped, defaultReads, told], [['its session ended'], [], []]);
 });
@@ -1412,7 +1412,7 @@ test('a waiting pull request that conflicts with its base is not posted: its ses
     store, github, slack, gates: async () => GATES, now: () => clock,
     events: { feedback: (item, text, opts) => { told.push({ text, why: opts?.why }); return true; } },
   });
-  await conflicted.track(session);
+  await conflicted.track(session, APP);
   await conflicted.check();
   assert.deepEqual(slack.posts, [], 'approved and green, but not posted while it conflicts');
   assert.deepEqual(told.map((t) => t.why), ['merge conflict']);
@@ -1520,7 +1520,7 @@ test('a watched pull request that conflicts tells its session so rather than tha
     store, github, slack: null, gates: async () => GATES, now: () => Date.parse('2026-10-26T12:00:00.000Z'),
     events: { feedback: (item, text) => { told.push(text); return true; }, listening: () => 'yes' },
   });
-  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.track({ ...session, owner: 'joel' }, APP, { watch: true });
   await watcher.check();
   assert.equal(told.length, 1);
   assert.match(told[0], /now conflicts with main/);
@@ -1531,7 +1531,7 @@ test('a watched pull request that conflicts tells its session so rather than tha
 
 test('a pull request that gave up while it conflicts says so in its Needs a human comment', async () => {
   const { announcer, github, session, advance, dropped } = setup({ pull: DIRTY });
-  await announcer.track(session);
+  await announcer.track(session, APP);
   advance(8 * 24 * 60 * MINUTE);
   await announcer.check();
   assert.deepEqual(dropped, ['not approved and green in time']);
@@ -1728,4 +1728,32 @@ test('a ready pull request GitHub has not worked out is read again a minute late
   advance(MINUTE);
   await announcer.check();
   assert.equal(slack.posts.length, 1, 'not left to the five-minute fallback');
+});
+
+test('a waiting pull request tracked before items kept their repo hears nothing of a conflict, and its gave-up comment names none', async () => {
+  const { slack, store, session, github, advance } = setup({ pull: DIRTY });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const announcer = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, sameRepo: () => false },
+  });
+  void advance;
+  // As saved by a console before this one: no repo.
+  store.state.slackPending = [{ number: 7, sessionId: 's1', since: new Date(clock).toISOString() }];
+  await announcer.check();
+  assert.ok(told.every((t) => !/conflicts with/.test(t)), 'no conflict note');
+  assert.ok(told.every((t) => !/\bbase1\b|now conflicts/.test(t)));
+  clock += 8 * 24 * 60 * MINUTE;
+  await announcer.check();
+  assert.ok(github.comments.every((c) => !/conflicts with/.test(c.body)), 'the gave-up comment names no conflict');
+  void session;
+});
+
+test('a shared session reporting a pull request on another repo than its project is not tracked', async () => {
+  const { announcer, store, session } = setup();
+  assert.equal(await announcer.track({ ...session, prUrl: 'https://github.com/acme/elsewhere/pull/7' }, APP), false);
+  assert.equal(await announcer.track({ ...session, prUrl: 'https://github.com/acme/elsewhere/pull/7' }, APP, { watch: true }), false);
+  assert.deepEqual(store.state.slackPending ?? [], []);
+  assert.equal(await announcer.track(session, APP), true, 'its own repo\'s is');
 });

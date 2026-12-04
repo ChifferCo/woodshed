@@ -191,6 +191,13 @@ export function createPrAnnouncer({
   async function track(session, project = null, { watch = false } = {}) {
     const number = Number(/\/pull\/(\d+)$/.exec(session.prUrl ?? '')?.[1]);
     if (!number) return false;
+    // The URL's repo must be the project's: the number is read on the project's repo, where it may be another pull
+    // request altogether.
+    const urlRepo = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/i.exec(session.prUrl ?? '')?.[1] ?? null;
+    if (project?.repo && (!urlRepo || urlRepo.toLowerCase() !== project.repo.toLowerCase())) {
+      console.log('slack: pull request on another repo than the session\'s project, not tracked', { id: session.id, number, project: project.name ?? null });
+      return false;
+    }
     const other = project && !project.default ? project.name : null;
     // An app's pull request waiting for the App's login is read again a minute later, not at every tick.
     const waited = appWaits.get(session.id);
@@ -310,6 +317,9 @@ export function createPrAnnouncer({
   // The pull request conflicts with its base branch: the session hears it once for each head commit, so a merge that
   // still conflicts after the base moved again is told again, and one it could not push is not told over and over.
   async function tellConflict(item, pull, gates) {
+    // One tracked before items kept their repo cannot be told from another repo's of the same number: its session
+    // hears nothing of a conflict, which would name that repo's branch and commit.
+    if (!item.repo) return undefined;
     const sha = pull.head.sha;
     if (item.conflictSha === sha) return undefined;
     const before = { conflictSha: item.conflictSha, run: item.run ?? 0 };
@@ -418,7 +428,7 @@ export function createPrAnnouncer({
   // The session may be gone by now, so the console speaks for it, and tags whoever started it.
   async function escalate(item, pull, review, suites, gates) {
     const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
-    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: conflicts(pull), postedBefore: Boolean(item.post) });
+    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: Boolean(item.repo) && conflicts(pull), postedBefore: Boolean(item.post) });
     // The ticket is read from the PR body's `Closes #N` / `Part of #N` line, so a stuck PR is not lost in the ticket either.
     const ticket = Number(/\b(?:closes|fixes|resolves|part of)\s+#(\d+)/i.exec(pull.body ?? '')?.[1]) || null;
     const targets = ticket && ticket !== item.number ? [item.number, ticket] : [item.number];
@@ -754,7 +764,7 @@ export function createPrAnnouncer({
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
-    const blocked = conflicts(pull);
+    const blocked = Boolean(item.repo) && conflicts(pull);
     if (gaveUp && (!passed || blocked)) {
       await escalate(item, pull, review, suites, gates);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
