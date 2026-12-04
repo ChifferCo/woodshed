@@ -1425,6 +1425,8 @@
       ['Works on', s.number && !(s.kind === 'pr' && prs.some((p) => p.number === `#${s.number}`)) ? ref(s) : null],
       ['Branch', s.branch],
       ['Agent', `${agentTitle(s)}${model ? ` · ${model}` : ''}`],
+      // A shared session on its starter's own Claude plan says whose, as the card's `◆ own plan` does: a row has no room.
+      ['Runs on', !isPrivate(s) && s.plan ? `${personText(s.plan)}'s own Claude plan` : null],
       ['Last activity', activity],
       ['Started', s.startedAt ? [startedBy, ago(s.startedAt)].filter(Boolean).join(', ') : null],
       ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],

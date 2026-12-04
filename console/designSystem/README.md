@@ -31,7 +31,7 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A whole card is the click target. A button on it must stop the click from also opening the session.
 - Resting the pointer on a card, or focusing its name, shows its hover card beside it (`components/RailPeek`): the whole
   title, the status word and when it next pauses or stops, the agent's last line, each pull request with its checks in
-  words, then the branch, agent, last activity, who started it and who has it. It replaces the card's tooltip, holds no
+  words, then the branch, agent, whose Claude plan a shared session runs on, last activity, who started it and who has it. It replaces the card's tooltip, holds no
   action, and never shows on a phone.
 - With several apps, Start app is **Start app ▾**, a menu of the apps' labels, and while one runs the button beside
   Open app carries its label (`Admin ▾`), which says which app runs and opens the same menu (`components/AppPicker`).

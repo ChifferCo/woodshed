@@ -135,3 +135,8 @@ test('the one-line rows say the countdown short, with the whole sentence for the
   const stops = W.pausesInShort(shared({ state: 'working', pause: { at: new Date(Date.now() + 5 * 60_000).toISOString(), why: 'lifetime' } }), data);
   assert.deepEqual({ ...stops }, { short: '5m', full: 'stops in 5 min' });
 });
+
+test('a shared session on its starter\'s own Claude plan says whose, which a one-line row has no room for', () => {
+  assert.equal(rows(W.peekView(shared({ plan: 'ana' }), data))['Runs on'], "@ana's own Claude plan");
+  assert.equal(rows(W.peekView(shared({}), data))['Runs on'], undefined);
+});
