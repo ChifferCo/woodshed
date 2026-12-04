@@ -363,7 +363,7 @@ logs `fleet: checkpoint pushed` with `pushedTo`. To get it back,
 `git fetch origin refs/woodshed/checkpoints/<id>` and check out `FETCH_HEAD`; a
 Resume picks it up by itself. The ref goes when the session does (a kept session's clean-up or Delete now, a My
 Woodshed session's Remove): the console logs `fleet: checkpoint ref deleted`, or `checkpoint ref not deleted, tried
-again later` while the session is still listed. A hand-off's stop pushes the branch whatever its pull request did,
+again later`, and a shared session stays listed (Remove waits) until it is gone. A hand-off's stop pushes the branch whatever its pull request did,
 since the new session starts from it. Those numbers, and the
 retention ones below, are the defaults: the Console settings page changes them.
 My Woodshed sessions take no shared slot: each person may have 3 running or

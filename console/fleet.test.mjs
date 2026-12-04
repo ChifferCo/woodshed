@@ -668,6 +668,35 @@ test('the checkpoint ref a closed pull request\'s stop pushed to is deleted when
   assert.equal(deletes.length, 2);
 });
 
+test('a deleted shared session whose checkpoint ref is not deleted yet stays listed, and Remove waits for it', async () => {
+  const retention = { afterCloseMs: 3 * 24 * HOUR, withoutPrMs: 7 * 24 * HOUR, openPrMs: 14 * 24 * HOUR, slackGiveUpMs: 7 * 24 * HOUR, removeAfterDeleteMs: 0 };
+  const ctx = setup({ retention });
+  let session;
+  ctx.github.pull = async (number) => ({ number, state: 'closed', merged_at: '2026-10-21T10:30:00Z', head: { ref: session.branch } });
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  [session] = ctx.fleet.sessions();
+  ctx.statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7', branch: session.branch };
+  await ctx.fleet.tick();
+  ctx.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: `refs/woodshed/checkpoints/${session.id}` };
+  await ctx.fleet.stop(session, 'posted to Slack');
+  let down = true;
+  ctx.github.deleteRef = async () => { if (down) throw new Error('gh: HTTP 502'); return true; };
+  await ctx.fleet.deleteShared(session, 'joel');
+  assert.throws(() => ctx.fleet.removeShared(session, 'joel'), /checkpoint ref on GitHub is still being deleted/);
+  // A card deleted cards leave at once (removeAfterDeleteMs 0) stays while its ref is still on GitHub.
+  for (let i = 0; i < 3; i++) {
+    ctx.advance(11 * 60_000);
+    await ctx.fleet.tick();
+  }
+  assert.ok(ctx.fleet.sessions().includes(session));
+  down = false;
+  ctx.advance(11 * 60_000);
+  await ctx.fleet.tick();
+  assert.equal(session.checkpointRef, false);
+  await ctx.fleet.tick();
+  assert.ok(!ctx.fleet.sessions().includes(session), 'then it goes');
+});
+
 test('a stop that pushed the branch leaves no checkpoint ref to delete, and a private session\'s goes with its removal', async () => {
   const shared = await runningWithPull({ state: 'open' });
   shared.answers['/checkpoint'] = { committed: true, head: 'abc', pushedTo: 'refs/heads/woodshed/42-x' };

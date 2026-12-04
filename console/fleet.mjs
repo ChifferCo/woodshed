@@ -1949,7 +1949,8 @@ export function createFleet({
   // An ended review stays while the approval it holds for QA waits on its record (heldApproval), then as long as a
   // kept review lasted: its record is what tells reviewOnTag that its commit was reviewed.
   function dropIfDue(session) {
-    if (session.homeDeletePending || (isAsk(session) && !session.noticedAt) || session.review?.held) return;
+    // A checkpoint ref whose delete failed waits like a home: once the record goes, nothing would try it again.
+    if (session.homeDeletePending || session.checkpointRef || (isAsk(session) && !session.noticedAt) || session.review?.held) return;
     const from = Date.parse(session.cleanedAt ?? session.stoppedAt ?? session.createdAt);
     const removeMs = retention().removeAfterDeleteMs ?? DEFAULT_RETENTION.removeAfterDeleteMs;
     const listed = isReview(session) ? removeMs + (retention().withoutPrMs ?? DEFAULT_RETENTION.withoutPrMs) : removeMs;
@@ -2033,6 +2034,7 @@ export function createFleet({
     if (session.owner) throw shown('a My Woodshed session is removed from My Woodshed');
     if (!isGone(session)) throw shown('only a session whose conversation and databases are deleted can be removed: delete it first');
     if (session.homeDeletePending) throw shown('its saved conversation is still being deleted: try again in a minute');
+    if (session.checkpointRef) throw shown('its checkpoint ref on GitHub is still being deleted: try again in a few minutes');
     dropRecord(session, `removed from the console by @${by}`);
   }
 
