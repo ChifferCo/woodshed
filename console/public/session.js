@@ -3867,6 +3867,8 @@
   const LAYOUT_SIDE = { beside: 'right', below: 'bottom' };
   const LAYOUT_TABS = new Set(['chat', 'tui', 'terminal', 'review']);
   const LAYOUT_WORDS = { beside: 'beside it', below: 'below it', replace: 'in its place' };
+  // With no caller (the command line), the place is the focused tile's: the one the person is on.
+  const LAYOUT_WORDS_HERE = { beside: 'beside this one', below: 'below this one', replace: 'in this one\u2019s place' };
   const LAYOUT_NOTE_MS = 8000;
   let layoutNote = null;
   let layoutNoteTimer = 0;
@@ -3881,20 +3883,38 @@
     const focusBefore = id;
     const next = { id: open, tab: LAYOUT_TABS.has(tab) ? tab : null };
     let tree = before;
-    // Already a tile: it moves to where it was asked for, on the tab asked for.
-    if (Tiles.has(tree, open)) tree = Tiles.remove(tree, open);
+    // Already a tile: it moves to where it was asked for, on the tab asked for. Its frame is kept (tileHost.js), so a
+    // tab asked for is put in its address below.
+    const was = Tiles.leaves(tree).find((l) => l.id === open);
+    if (was) tree = Tiles.remove(tree, open);
     if (where === 'replace') tree = Tiles.replace(tree, target, next);
     else {
-      const gone = tileToReplace(tree, target);
+      // A fifth tile: never the one it goes beside, nor the one the person is on.
+      const gone = layoutToReplace(tree, target, focusBefore);
       tree = Tiles.split(gone ? Tiles.remove(tree, gone) : tree, target, next, LAYOUT_SIDE[where]);
     }
     // The person's own focus stays where it was, unless the tile it was on went.
     const focus = Tiles.has(tree, focusBefore) ? focusBefore : open;
+    // One session left (a replace of the only one): its address has no tiles, so its tab is remembered, as ⤢ does.
+    if (Tiles.leaves(tree).length === 1 && next.tab) tabMemory.remember(open, next.tab);
     setLayout(tree, focus);
-    noteLayout(`${caller ? titleOf(caller) : 'Your command line'} opened ${titleOf(open)} ${caller ? LAYOUT_WORDS[where] : LAYOUT_WORDS[where].replace('it', 'this one').replace('its place', 'this one\'s place')}`,
+    const frame = was && next.tab && was.tab !== next.tab ? tileHost.frameOf(open) : null;
+    if (frame) frame.src = `/s/${open}?${new URLSearchParams({ embed: 'pane', tab: next.tab })}`;
+    noteLayout(`${caller ? titleOf(caller) : 'Your command line'} opened ${titleOf(open)} ${(caller ? LAYOUT_WORDS : LAYOUT_WORDS_HERE)[where]}`,
       () => setLayout(before, Tiles.has(before, focusBefore) ? focusBefore : Tiles.ids(before)[0]));
     return answer(true);
   }
+  // As tileToReplace, keeping the focused tile too: four tiles is the most, and a fifth takes the place of the one that
+  // went longest without focus. @returns {string|null}
+  function layoutToReplace(tree, keep, focused) {
+    if (Tiles.leaves(tree).length < Tiles.MAX_TILES) return null;
+    const gone = Tiles.stalest(tree, { ...tileFocusedAt, [focused]: Infinity }, keep);
+    if (gone) W.shell.toast(`Replaced \u201c${titleOf(gone)}\u201d: four tiles is the most, and it went longest without focus`, { ms: 6000 });
+    return gone;
+  }
+  // A page going away, for good or into the back-forward cache, lets go of its stream, so the console never counts it as
+  // an open page (pageLayout.mjs). The loop opens it again on a page brought back.
+  window.addEventListener('pagehide', () => { if (!EMBED) closeLive(); });
   // A toast with Undo (designSystem/components/LayoutNote): Undo puts the tiles back as they were before it.
   function noteLayout(text, undo) {
     layoutNote ??= document.body.appendChild(h('div', { class: 'toast layout-note', role: 'status', hidden: true }));

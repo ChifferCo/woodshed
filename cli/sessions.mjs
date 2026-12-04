@@ -1267,7 +1267,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       throw err;
     }
     const shown = Number(answer.shown) || 0;
-    const text = shown > 0 ? `shown on ${shown} page${shown === 1 ? '' : 's'}` : Number(answer.pages) > 0 ? 'not shown: no open page has this session' : 'not shown: you have no console page open';
+    const text = shown > 0 ? `shown on ${shown} page${shown === 1 ? '' : 's'}` : Number(answer.pages) > 0 ? 'not shown: no open page has this session' : 'not shown: you have no console page open in front (a page in a background tab does not count)';
     if (json) emit({ event: 'shown', session: id, where: opts.where, tab: opts.tab ?? null, shown, pages: Number(answer.pages) || 0 });
     else say(text);
     return shown > 0 ? EXIT.done : EXIT.failed;

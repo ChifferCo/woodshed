@@ -2051,7 +2051,7 @@ test('session show asks the console to open one of your sessions on your open pa
   const c = await consoleFor(t, { viewPrefs, extra: [{ id: 'c0c0aa05', owner: 'mia-dev', title: 'Review it', status: 'running', state: 'done' }] });
   const none = await c.run(['session', 'show', 'c0c0aa05', '--tab', 'review']);
   assert.equal(none.code, EXIT.failed, none.err);
-  assert.equal(none.out, 'not shown: you have no console page open\n');
+  assert.equal(none.out, 'not shown: you have no console page open in front (a page in a background tab does not count)\n');
   const json = await c.run(['session', 'show', 'c0c0aa05', '--below', '--json']);
   assert.deepEqual(JSON.parse(json.out), { event: 'shown', session: 'c0c0aa05', where: 'below', tab: null, shown: 0, pages: 0 });
 

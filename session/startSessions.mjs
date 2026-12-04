@@ -595,13 +595,13 @@ export function imageLines(answer) {
   return lines;
 }
 
-/** @returns {string[]}  what a wait's end says beyond the session's own lines */
 /** @returns {string}  what `show` says of the console's answer */
 export function showLine({ shown = 0, pages = 0 } = {}, where = 'beside') {
   if (shown > 0) return `shown ${where === 'replace' ? 'in place of this session' : `${where} this session`} on ${shown} page${shown === 1 ? '' : 's'}`;
-  return pages > 0 ? 'not shown: no open page has this session' : 'not shown: your person has no console page open';
+  return pages > 0 ? 'not shown: no open page has this session' : 'not shown: your person has no console page open in front (a page in a background tab does not count)';
 }
 
+/** @returns {string[]}  what a wait's end says beyond the session's own lines */
 function waited(session, noReply) {
   if (noReply) return ['  it did not take up what was sent: nothing held for it, and it did not start working'];
   if (session.state === 'needs-you') return ['  it needs its person: a question or an approval on its screen'];

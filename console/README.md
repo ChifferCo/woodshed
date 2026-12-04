@@ -345,7 +345,9 @@ A session, or the person's own command line, opens a session beside another on t
   (with none, the tab the person picked on My settings), keeping the person's focus where it was, and says so in a short note with Undo (`designSystem/components/LayoutNote`): "<caller> opened <open>
   beside it · Undo". A page that does not show the caller does nothing. With no caller, the page uses its focused tile.
   Each page answers `POST /api/layout/ack {"request", "shown"}` with its cookie, and the verb waits for those answers,
-  3 s at most, to say `shown on 1 page` or `not shown: no open page has this session` (exit 1).
+  3 s at most, to say `shown on 1 page` or `not shown: no open page has this session` (exit 1). A page in a
+  background tab holds no stream ("How the rail keeps up"), and a page that went away lets go of its own (`pagehide`),
+  so neither is counted: with none in front the verb says the person has no console page open.
 - **The setting.** **Let my sessions arrange my page**, under Display on My settings, kept per person with their pins
   (`viewPrefs.mjs`, `POST /api/my/arrange-page {"on"}`), is on by default. Off, nothing is pushed, and the verb answers
   409 `turned off Let my sessions arrange my page`.
