@@ -640,8 +640,21 @@ export async function main(argv, deps = {}) {
     if (args.command === 'config') {
       // A value may follow `--`, so one that starts with - is never read as an option.
       const noWait = args.args.includes('--no-wait');
-      return await configCommand({ origin, rest: [...args.args.filter((a) => a !== '--no-wait'), ...(args.rest ?? [])] }, {
-        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
+      // --scope my|console (or --scope=console), before any `--`: whose settings, the person's own or the console's.
+      let scope = 'my';
+      const own = [];
+      for (let i = 0; i < args.args.length; i += 1) {
+        const word = args.args[i];
+        if (word === '--no-wait') continue;
+        if (word === '--scope' || word.startsWith('--scope=')) {
+          scope = word === '--scope' ? args.args[++i] : word.slice('--scope='.length);
+          if (!['my', 'console'].includes(scope)) throw new CliError('--scope takes my or console');
+          continue;
+        }
+        own.push(word);
+      }
+      return await configCommand({ origin, rest: [...own, ...(args.rest ?? [])] }, {
+        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, scope, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
       });
     }
     if (args.command === 'settings') {

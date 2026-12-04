@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createCliSignIn } from '../console/cliSignIn.mjs';
+import { createConsoleSettings } from '../console/consoleSettings.mjs';
+import { createMembers } from '../console/members.mjs';
 import { createProjectAccess } from '../console/projectAccess.mjs';
 import { createHandler } from '../console/server.mjs';
 import { createUserSettings } from '../console/userSettings.mjs';
@@ -23,7 +25,7 @@ function listen(server) {
 // signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
 // while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
 // none. `answered` is each change she was shown, and her answer.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0 } = {}) {
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0, admin = null } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
@@ -40,7 +42,13 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', projects, label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
   const viewPrefs = createViewPrefs(store);
   const projectAccess = createProjectAccess({ config, githubFor: () => auth, viewPrefs });
-  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, cli, userSettings, projectAccess, viewPrefs });
+  // Console settings, and who is an admin of them: with `admin` set, a People list where mia-dev is one or is not
+  // (octocat is the other member, an admin when she is not); with none, a console with no list, where everyone is.
+  if (admin !== null) store.state.members = { 'mia-dev': { admin }, octocat: { admin: !admin } };
+  const members = admin !== null ? createMembers({ store }) : null;
+  config.limits = { idleMs: 3_600_000, lifetimeMs: 8 * 3_600_000 };
+  const consoleSettings = createConsoleSettings({ store, config });
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, cli, userSettings, projectAccess, viewPrefs, consoleSettings, members });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -87,7 +95,7 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   const signed = await run(['login', '--console', origin]);
   assert.equal(signed.code, EXIT.done, signed.err);
   asked.length = 0;
-  return { origin, run, asked, answered, userSettings, projectAccess };
+  return { origin, run, asked, answered, userSettings, projectAccess, consoleSettings, store };
 }
 
 test('config list and get print the person\'s choices, and --json gives every key', async (t) => {
@@ -360,4 +368,66 @@ test('the 2 minute wait is a deadline by the clock: a slow console gets fewer re
   assert.equal(out.lines.at(-1).event, 'waiting', 'it ends still waiting, with the link');
   // Each round is a 2 s pause and a 1.5 s read: a read starts while time is left, at 2 s, 5.5 s, … 117.5 s (34 of them).
   assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 34);
+});
+
+test('config --scope console reads and sets Console settings\' limits, for everyone, once the admin confirms', async (t) => {
+  const c = await consoleFor(t, { admin: true });
+  const listed = await c.run(['config', 'list', '--scope', 'console']);
+  assert.equal(listed.code, EXIT.done, listed.err);
+  assert.match(listed.out, /^max-running {15}5 sessions \(default\)\n/m);
+  assert.match(listed.out, /^idle-hours {16}1 hour \(default\)\n/m);
+  const json = await c.run(['config', 'list', '--scope', 'console', '--json']);
+  assert.equal(json.lines[0].scope, 'console');
+  assert.equal(json.lines[0].config['idle-hours'], 1);
+  assert.ok(json.lines[0].settings.every((s) => !('id' in s)), 'the page\'s own names stay the console\'s');
+  assert.equal((await c.run(['config', 'get', 'idle-hours', '--scope=console'])).out, '1\n');
+
+  const set = await c.run(['config', 'set', 'idle-hours', '4', '--scope', 'console']);
+  assert.equal(set.code, EXIT.done, set.err);
+  assert.equal(set.out, `idle-hours is 4 hours, for everyone on ${c.origin}.\n`);
+  assert.match(set.err, /Waiting for your yes on .* to change Console settings › Pause a session waiting for input after/);
+  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Console settings › Pause a session waiting for input after', now: '1 hour', after: '4 hours' }]], 'the page\'s words, saying it is the console\'s');
+  assert.equal(c.consoleSettings.view().find((s) => s.key === 'idleHours').value, 4, 'made by the page\'s own save');
+  assert.equal(c.store.state.settings.idleHours, 4);
+  assert.deepEqual(c.asked.filter((a) => a.startsWith('POST')), ['POST /api/console-settings']);
+
+  const again = await c.run(['config', 'set', 'idle-hours', '4', '--scope', 'console', '--json']);
+  assert.deepEqual([again.code, again.lines.at(-1).changed], [EXIT.done, false], 'nothing to change, nothing to confirm');
+  assert.equal(c.answered.length, 1);
+
+  // The console's own bounds, before anyone is asked; and only its limits are keys here.
+  const tooMany = await c.run(['config', 'set', 'idle-hours', '30', '--scope', 'console']);
+  assert.equal(tooMany.code, EXIT.refused);
+  assert.match(tooMany.err, /Pause a session waiting for input after must be from 0\.25 to 24 hours/);
+  assert.equal((await c.run(['config', 'set', 'idle-hours', 'soon', '--scope', 'console'])).code, EXIT.refused);
+  const unknown = await c.run(['config', 'set', 'slack-channel', 'C123', '--scope', 'console']);
+  assert.equal(unknown.code, EXIT.refused);
+  assert.match(unknown.err, /not a Console setting\. Keys: max-running, max-private-per-person, idle-hours/);
+  assert.equal(c.answered.length, 1, 'none of those reached the person');
+  assert.equal((await c.run(['config', 'list', '--scope', 'mine'])).code, EXIT.failed, 'my or console');
+});
+
+test('Console settings are an admin\'s: someone else is refused, and an admin who stopped being one cannot confirm', async (t) => {
+  const c = await consoleFor(t, { admin: false });
+  const read = await c.run(['config', 'list', '--scope', 'console']);
+  assert.equal(read.code, EXIT.refused);
+  assert.match(read.err, /only an admin can do this: Console settings are an admin's/);
+  const set = await c.run(['config', 'set', 'idle-hours', '4', '--scope', 'console']);
+  assert.equal(set.code, EXIT.refused);
+  assert.equal(c.answered.length, 0, 'never kept, so never shown');
+  assert.equal(c.store.state.settings?.idleHours, undefined);
+
+  // Asked as an admin, then the admin rights went before Confirm: the page's Confirm refuses it.
+  c.store.state.members['mia-dev'].admin = true;
+  c.store.state.members.octocat.admin = false;
+  const asked = await c.run(['config', 'set', 'idle-hours', '4', '--scope', 'console', '--no-wait']);
+  assert.equal(asked.code, EXIT.waiting, asked.err);
+  c.store.state.members['mia-dev'].admin = false;
+  c.store.state.members.octocat.admin = true;
+  const page = { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1', 'content-type': 'application/json' };
+  const { waiting } = await (await fetch(`${c.origin}/api/my/config-confirm`, { headers: page })).json();
+  assert.equal(waiting[0].scope, 'console', 'the dialog says it is Console settings, everyone\'s');
+  const answered = await (await fetch(`${c.origin}/api/my/config-confirm/${waiting[0].id}/confirm`, { method: 'POST', headers: page, body: '{}' })).json();
+  assert.deepEqual([answered.state, answered.status, answered.error], ['refused', 403, 'only an admin can do this']);
+  assert.equal(c.store.state.settings?.idleHours, undefined, 'not made');
 });

@@ -61,7 +61,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
    *   other half: two halves asked apart must not undo each other)
    * @returns {{change: object|null, error: string|null}}
    */
-  function ask({ login, by, path, body, rows, keep = [] }) {
+  function ask({ login, by, path, body, rows, keep = [], scope = 'my' }) {
     sweep();
     const same = [...changes.values()].find((c) => sameAsk(c, login, path, body));
     if (same) return { change: view(same), error: null };
@@ -69,7 +69,7 @@ export function createConfigConfirm({ now = Date.now } = {}) {
     if (waiting >= MAX_WAITING) return { change: null, error: `you have ${MAX_WAITING} changes waiting for your yes already: answer them on the console first` };
     const id = crypto.randomBytes(16).toString('hex');
     const at = now();
-    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null, keep });
+    changes.set(id, { id, login, by, path, body, bodyText: JSON.stringify(body), rows, askedAt: at, expiresAt: at + LASTS_MS, state: 'waiting', answeredAt: null, error: null, status: null, keep, scope });
     console.log('configConfirm: asked', { login, id, by, path });
     return { change: view(changes.get(id)), error: null };
   }
@@ -100,13 +100,14 @@ export function createConfigConfirm({ now = Date.now } = {}) {
   }
 
   /** The answer to a change taken: confirmed (made), refused (the route's own check said no, with its status) or denied. */
-  function settle(login, id, state, error = null, status = null, config = null) {
+  function settle(login, id, state, error = null, status = null, config = null, changed = null) {
     const c = changes.get(id);
     if (!c || c.login !== login || c.state !== 'answering') return;
     c.state = state;
     c.error = error;
     c.status = status;
     c.config = config;
+    c.changed = changed;
     c.answeredAt = now();
     // The route's status, never its error: a route's refusal may quote what was sent (default-repo's does), and what a
     // command line sent can be anything, a credential pasted in the wrong place included. The command line gets it back.
@@ -115,9 +116,12 @@ export function createConfigConfirm({ now = Date.now } = {}) {
 
   function view(c) {
     return {
-      id: c.id, by: c.by, rows: c.rows, askedAt: new Date(c.askedAt).toISOString(), expiresAt: new Date(c.expiresAt).toISOString(),
+      // Whose settings: the person's own (my), or Console settings, everyone's (console).
+      id: c.id, by: c.by, scope: c.scope, rows: c.rows, askedAt: new Date(c.askedAt).toISOString(), expiresAt: new Date(c.expiresAt).toISOString(),
       // Answering is waiting still, for whoever reads it: the answer is a moment away.
       state: c.state === 'answering' ? 'waiting' : c.state, ...(c.error ? { error: c.error, status: c.status } : {}),
+      // Whether this Confirm changed anything (null where it could not be told): another may have saved the same first.
+      ...(c.state === 'confirmed' ? { changed: c.changed ?? null } : {}),
     };
   }
 
