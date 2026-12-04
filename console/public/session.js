@@ -1407,6 +1407,7 @@
   // `group`: the sessions started as pieces of this one's work, counted on its card with the toggle that folds them
   // (railGroup). `inGroup`: the session whose group this card also sits in, said on the copy Needs you shows.
   function railCard(s, { group = null, inGroup = null } = {}) {
+    if (railRows()) return railRow(s, { group, inGroup });
     const st = W.displayStatus(s);
     const live = W.isLive(s);
     const word = h('b', null, st.word.charAt(0).toUpperCase() + st.word.slice(1));
@@ -1458,6 +1459,80 @@
         W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh })),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       group && group.count > 0 && groupToggle(s, group));
+  }
+
+  // The rail's one-line layout, picked with Cards | Rows at its foot: the dot, the title, the ownership tag, the status
+  // word (with the countdown in its last 15 minutes), then the newest pull request (older ones fold into +N), the issue,
+  // or Take it or Resume, and the star and ⋯. What a card's line two says besides (who started it, how far its start
+  // has got, its place in line, how long a stopped one is kept) is in the hover card, and Extend is in ⋯. A group's
+  // toggle and a Needs you copy's `In …` keep a line of their own under the row.
+  function railRow(s, { group = null, inGroup = null } = {}) {
+    const st = W.displayStatus(s);
+    const live = W.isLive(s);
+    const timer = live ? W.pausesInShort(s, data) : null;
+    const project = projectsShown() && s.project ? projectList().find((p) => p.name === s.project) ?? { name: s.project, color: null } : null;
+    const href = sessionHref(s);
+    const action = (W.isUnassigned(s) && data.assignable && takeButton(s))
+      || (!live && W.canResumePrivate(s) && resumeButton(s, true))
+      || (W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh }));
+    return h('div', {
+      class: `rcard is-row is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
+      'aria-current': s.id === id ? 'true' : null,
+      'data-session': s.id,
+      title: project && !peekable() ? `Project ${project.name}` : null,
+      onclick: (e) => { if (!e.target.closest('a, button')) navigate(href); },
+    },
+      h('div', { class: 'rtop' },
+        live ? h('span', { class: `status is-${st.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' })) : h('span', { class: `dot ring is-${st.key}`, 'aria-hidden': 'true' }),
+        h('a', { class: 'rname', href, title: peekable() ? null : project ? `${s.title} · project ${project.name}` : s.title, 'aria-label': project ? `${s.title}, project ${project.name}` : null }, s.title),
+        showOwnerTag(s) && W.ownerTag(s, { named: !railMine() || !W.sameLogin(s.assignee, data.login) }),
+        h('span', { class: 'rword' }, h('b', null, st.word.charAt(0).toUpperCase() + st.word.slice(1)),
+          timer && [' ', h('span', { class: 'timer', title: timer.full, 'aria-label': timer.full }, timer.short)]),
+        action || (W.hasPrs(s) ? W.prChips(s, { asLink: true, max: 1, bare: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, String(W.ref(s) ?? '').replace(/^PR /, ''))),
+        h('span', { class: 'rmarks' }, starButton(s), menuButton(s, inGroup ? `${s.id}:copy` : s.id))),
+      inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
+      group && group.count > 0 && groupToggle(s, group));
+  }
+
+  // Cards or rows: each viewer's own pick, kept in their browser when it lets us. A phone keeps its own list whatever
+  // the pick, and has no switch; so does a touch screen of any size, since a row leaves to the hover card what the
+  // card's line two says, and nothing opens it there (peekable).
+  const LAYOUT_KEY = 'woodshed-rail-layout';
+  for (const q of [narrow, window.matchMedia('(hover: hover)')]) q.addEventListener('change', () => { if (railLayout === 'rows' && slots.rail) render(); });
+  let railLayout = 'cards';
+  try {
+    if (window.localStorage.getItem(LAYOUT_KEY) === 'rows') railLayout = 'rows';
+  } catch {
+    // A private window starts on cards.
+  }
+  function railRows() {
+    return railLayout === 'rows' && peekable();
+  }
+  const LAYOUT_ICONS = {
+    cards: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1.3"/><rect x="2" y="9" width="12" height="4.5" rx="1.3"/></svg>',
+    rows: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
+  };
+  let layoutSwitch = null;
+  function setRailLayout(to) {
+    if (railLayout === to) return;
+    railLayout = to;
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, to);
+    } catch {
+      // A private window keeps the choice for this page only.
+    }
+    for (const b of layoutSwitch?.querySelectorAll('button') ?? []) b.setAttribute('aria-pressed', String(b.dataset.layout === to));
+    hidePeek();
+    render();
+  }
+  function railLayoutSwitch() {
+    layoutSwitch = h('div', { class: 'rail-layout', role: 'group', 'aria-label': 'Rail layout' },
+      [['cards', 'Cards: two lines a session'], ['rows', 'Rows: one line a session']].map(([key, hint]) => {
+        const b = h('button', { type: 'button', 'data-layout': key, 'aria-pressed': String(railLayout === key), 'aria-label': hint.split(':')[0], title: hint, onclick: () => setRailLayout(key) });
+        b.innerHTML = LAYOUT_ICONS[key];
+        return b;
+      }));
+    return layoutSwitch;
   }
 
   // ---- groups: the sessions a session started as pieces of its work (W.railGroups) ----
@@ -1806,7 +1881,7 @@
   let railUser = null;
   function railUserFoot() {
     // In the desktop app, its notifications under a bell beside the menu (notificationBell.js); nothing in a browser.
-    railUser ??= h('div', { class: 'rail-user' }, W.userMenuSlot(), W.notificationBell?.({ navigate }) ?? null, railToggle('rail-hide', 'Hide the rail'));
+    railUser ??= h('div', { class: 'rail-user' }, W.userMenuSlot(), railLayoutSwitch(), W.notificationBell?.({ navigate }) ?? null, railToggle('rail-hide', 'Hide the rail'));
     return railUser;
   }
 
@@ -3639,6 +3714,7 @@
     if (slots.railListKey !== listKey) slots.railListTop = 0;
     else if (oldList?.getClientRects().length) slots.railListTop = oldList.scrollTop;
     slots.railListKey = listKey;
+    slots.rail.classList.toggle('is-rows', railRows());
     slots.railBody.replaceChildren(...railBody());
     if (focusedInPicker === 'summary') projectMenu.summary.focus();
     else if (focusedInPicker !== null) projectMenu.list.querySelector(`[data-project="${CSS.escape(focusedInPicker)}"]`)?.focus();

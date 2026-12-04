@@ -254,6 +254,41 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .is-review .rsub b, .is-job .rsub b { color: var(--slate); } .is-paused .rsub b { color: var(--wait); } .is-finished .rsub b { color: var(--green); }
 .is-failed .rsub b { color: var(--bad); } .is-queued .rsub b { color: var(--wait); }
 .rcard.is-stopped { padding: 6px 9px 6px 10px; }
+/* Rows, picked with Cards | Rows at the rail's foot: one line a session, flush, a hairline between, as a phone lists
+   them. The open session has an amber edge and tint in place of the card's outline. */
+.rail.is-rows .zone { padding: 0; }
+.rail.is-rows .zone-head { padding: 8px 12px 5px; }
+.rail.is-rows .zone-cards, .rail.is-rows .rgroup { gap: 0; }
+.rail.is-rows .zone-cards { border-top: 1px solid var(--line-soft); }
+.rail.is-rows .rgroup { margin-left: 12px; padding-left: 0; }
+.rcard.is-row, .rcard.is-row.is-stopped { gap: 0; padding: 0 6px 0 12px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--ground); }
+.rcard.is-row.is-stopped { background: var(--stopped); }
+.rcard.is-row:hover { background: var(--chip-count); }
+.rcard.is-row[aria-current="true"] { background: var(--amber-tint); box-shadow: inset 3px 0 0 var(--amber); }
+.rcard.is-row.has-project, .rcard.is-row.has-project:hover, .rcard.is-row.has-project[aria-current="true"] { border-left: 3px solid var(--project, var(--line)); padding-left: 9px; }
+.rcard.is-row .rtop { gap: 6px; min-height: 28px; }
+.rcard.is-row .rname { font-size: 12.5px; }
+.rcard.is-row.is-stopped .rname { font-size: 12.5px; font-weight: 500; color: var(--sub); }
+.rcard.is-row .otag.is-named { max-width: 28%; padding: 0; border: 0; box-shadow: none; background: none; color: var(--slate); font: 500 10.5px var(--mono); }
+.rword { flex: none; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; color: var(--meta); }
+.rword b { font-weight: 600; }
+.is-needs-you .rword b, .is-paused .rword b, .is-queued .rword b { color: var(--wait); }
+.is-working .rword b, .is-review .rword b, .is-job .rword b { color: var(--slate); }
+.is-done .rword b, .is-finished .rword b { color: var(--green); }
+.is-failed .rword b { color: var(--bad); }
+.rcard.is-row .rmarks { margin-left: 0; gap: 0; }
+.rcard.is-row .favstar[aria-pressed="false"] { display: none; }
+.rcard.is-row:hover .favstar, .rcard.is-row:focus-within .favstar { display: inline-grid; }
+.rcard.is-row .rin, .rcard.is-row .rkids { margin-bottom: 5px; }
+.rcard.is-row .rin { margin-top: -3px; }
+/* Cards | Rows, at the rail's foot beside the bell: quiet, the pick on the count chip's ground. */
+.rail-layout { flex: none; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+.rail-layout button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--meta); cursor: pointer; }
+.rail-layout button:hover { color: var(--ink); }
+.rail-layout button[aria-pressed="true"] { background: var(--chip-count); color: var(--ink); }
+.rail-layout svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+/* A touch screen keeps the cards: nothing opens the hover card that rows leave the rest to. */
+@media (hover: none) { .rail-layout { display: none; } }
 .rcard.is-stopped .rname { font-size: 12px; font-weight: 500; }
 .rcard.is-stopped .rsub { min-height: 0; }
 /* A project's colour, on a console with more than one: its cards' left edge, through hover and the open session's
@@ -1269,7 +1304,7 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
 .rail-strip { display: none; }
 .shell.is-railless .rail-strip { flex: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 8px 5px; border-right: 1px solid var(--line); background: var(--ground); }
 @media (min-width: 900px) { .shell.is-railless .rail-strip { height: 100vh; position: sticky; top: 0; } }
-@media (max-width: 720px) { .rail-hide, .shell.is-railless .rail-strip { display: none; } }
+@media (max-width: 720px) { .rail-hide, .rail-layout, .shell.is-railless .rail-strip { display: none; } }
 
 kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--ground); color: var(--ink); font: 500 10.5px/1.5 var(--mono); text-align: center; }
 /* ---- the palette, the shortcuts and settings sheets ---- */
