@@ -119,6 +119,18 @@ test('an approval: claude\'s permission dialogs, old and new, with what is asked
   assert.equal(writeNarrow.options[writeNarrow.deny].label, 'No');
   assert.equal(writeNarrow.deny, 2);
 
+  // Captured live from claude 2.1.336: an MCP tool's prompt, its arguments and description under the server's name, and
+  // with an ask rule (a production server's) the rule's note over the options. Longer than a command's, still shown whole.
+  const mcp = readApproval(pane('pane-permission-mcp.txt'), 'claude');
+  assert.equal(mcp.what, 'Tool use');
+  assert.equal(mcp.complete, true);
+  assert.equal(mcp.options[mcp.approve].label, 'Yes');
+  assert.equal(mcp.options[mcp.deny].label, 'No');
+  const mcpAsk = readApproval(pane('pane-permission-mcp-auto.txt'), 'claude');
+  assert.equal(mcpAsk.complete, true, 'seven lines of detail are not too many to answer from the page');
+  assert.ok(mcpAsk.detail.some((l) => /overrides auto mode/.test(l)));
+  assert.ok(mcpAsk.detail.some((l) => /let auto mode decide/.test(l)));
+
   const noOnce = pane('pane-permission-bash.txt').replace('❯ 1. Yes\n', '❯ 1. Yes, and don\'t ask again for date\n');
   assert.notEqual(noOnce, pane('pane-permission-bash.txt'));
   assert.equal(readApproval(noOnce), null, 'with no one-time Yes, Approve has nothing it may pick');
@@ -269,7 +281,7 @@ test('approving and denying claude\'s permission dialog, and refusing a differen
 test('an approval too long for the page to show in full is answered in the TUI tab alone, and a clipped part counts', async () => {
   const codex = (command) => [
     'Would you like to run the following command?', '',
-    ...Array.from({ length: 7 }, (_, i) => `  Reason line ${i + 1}`),
+    ...Array.from({ length: 31 }, (_, i) => `  Reason line ${i + 1}`),
     `  $ ${command}`, '',
     '› 1. Yes, proceed (y)',
     '  3. No, and tell Codex what to do differently (esc)', '',
@@ -277,11 +289,11 @@ test('an approval too long for the page to show in full is answered in the TUI t
   ].join('\n');
   const long = readApproval(codex('npm test'));
   assert.equal(long.complete, false, 'more lines than the page shows');
-  assert.equal(long.detail.length, 6, 'the command, the 8th line, is not among them');
+  assert.equal(long.detail.length, 30, 'the command, the 33rd line, is not among them');
   assert.equal(matchApproval(long, { key: long.key }).why, 'incomplete');
   // The part the page never showed still tells two approvals apart.
   assert.notEqual(readApproval(codex('rm -rf /')).key, long.key);
-  const wide = readApproval(codex(`echo ${'x'.repeat(400)}`).replace(/ {2}Reason line [2-7]\n/g, ''));
+  const wide = readApproval(codex(`echo ${'x'.repeat(400)}`).replace(/ {2}Reason line (?:[2-9]|[12][0-9]|3[01])\n/g, ''));
   assert.equal(wide.complete, false, 'a line longer than the page keeps');
 });
 

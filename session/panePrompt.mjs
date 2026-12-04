@@ -71,6 +71,9 @@ const SHORTCUT = /\s+\((?:[a-z]|esc|enter)\)$/i;
 // The most a field read from the screen keeps.
 const MAX_LINE = 300;
 const MAX_DETAIL = 6;
+// An approval's own limit: an MCP tool's prompt draws its arguments, the tool's description and the rule that made it ask, so
+// it runs longer than a command's. Past it the page still refuses to answer one it cannot show whole (`complete`).
+const MAX_APPROVAL_DETAIL = 30;
 
 /**
  * What an approval asks, exactly: the lines it draws from its head down to its first option, each as on screen (its
@@ -311,7 +314,7 @@ function numberedApproval(agent, lines, title, from, rows, what, detail, extra =
   if (approve === -1 || deny === -1) return null;
   const at = options.findIndex((o) => o.highlighted);
   // The page shows the whole of what it asks, or nothing to answer it with: a clipped command could hide its end.
-  const complete = detail.length <= MAX_DETAIL && detail.every((l) => l.length <= MAX_LINE) && (!what || what.length <= MAX_LINE)
+  const complete = detail.length <= MAX_APPROVAL_DETAIL && detail.every((l) => l.length <= MAX_LINE) && (!what || what.length <= MAX_LINE)
     && squash(lines[title]).length <= MAX_LINE;
   return {
     agent,
@@ -319,7 +322,7 @@ function numberedApproval(agent, lines, title, from, rows, what, detail, extra =
     complete,
     what: what ? what.slice(0, MAX_LINE) : null,
     title: squash(lines[title]).slice(0, MAX_LINE),
-    detail: detail.slice(0, MAX_DETAIL).map((l) => l.slice(0, MAX_LINE)),
+    detail: detail.slice(0, MAX_APPROVAL_DETAIL).map((l) => l.slice(0, MAX_LINE)),
     options,
     highlighted: at === -1 ? null : at,
     approve,
