@@ -375,6 +375,8 @@ Verdict: APPROVE
   // Paused when idle, so it waits in Mine's Needs you, with Move to Stopped in its ⋯ menu.
   // Both kept their conversation at their last save (devSavedConversations.mjs), which their Chat shows while stopped.
   session('ba5ed001', null, 'A private session paused when idle', { kind: 'task', trigger: 'my-woodshed', owner: 'local', stopReason: 'idle for 1 h', prUrl: null, conversationSavedAt: savedConversations.ba5ed001 }),
+  // Paused at the idle limit while it asked a question: Needs you on the rail, where the one above is Idle.
+  session('ba5ed002', null, 'A private session paused on a question', { kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'needs-you', stopReason: 'idle for 1 h', prUrl: null, conversationSavedAt: now }),
   session('c0dec0d1', null, 'Stopped Codex session', { kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'codex' }, prUrl: null, conversationSavedAt: savedConversations.c0dec0d1 }),
   // Deleted, so listed under Ended with Remove in its ⋯ menu. The older one has been deleted for longer than the
   // Console setting's days, so the first tick takes it off the list.
