@@ -55,14 +55,12 @@ export function messageToTrigger(message, { label }) {
  */
 /**
  * What a GitHub message would have started that the poll never does, so it stops while GitHub's webhooks are off: a
- * session's Needs a human comment (its assignee's message), a QA label, and on a pull request's change QA after a
- * review, the QA label on a new pull request and the review a commit's tag starts.
- * @param {string} label  the message's repo's own label (repoTriggers.mjs)
- * @returns {string|null}  null for what the poll finds by itself: the label, /woodshed comments, anything else
+ * session's Needs a human comment (its assignee's message), and on a pull request's change QA after a review, the QA
+ * label on a new pull request and the review a commit's tag starts.
+ * @returns {string|null}  null for what the poll finds by itself: the label, the QA label, /woodshed comments, anything else
  */
-export function pollMisses(body, label) {
+export function pollMisses(body) {
   if (body?.type === 'needsHuman') return 'Needs a human';
-  if (body?.type === 'label' && body.kind === 'pr' && !sameLabel(body.label, label)) return 'QA label';
   if (body?.type === 'pr') return 'QA and review steps';
   return null;
 }
@@ -109,7 +107,7 @@ export function createWebhookDispatch({ label, labelOf = null, config = null, fl
     // Turned off on Console settings (webhookSwitch.mjs). The poll finds each repo's own label and /woodshed comments,
     // and reads pull requests again at full speed; what else a message would have started stops (pollMisses).
     if (body?.source === 'github' && webhookSwitch?.off('github')) {
-      webhookSwitch.dropped('github', pollMisses(body, labelFor(body)));
+      webhookSwitch.dropped('github', pollMisses(body));
       return true;
     }
     if (body?.source === 'github') {

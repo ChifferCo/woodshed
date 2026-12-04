@@ -193,12 +193,28 @@ test('a question is answered from the page while it is open and each takes one o
   assert.equal(chat.canAnswer(two), true);
   assert.equal(chat.canAnswer({ ...two, answered: true }), false);
   assert.equal(chat.canAnswer({ ...two, declined: true }), false);
-  assert.equal(chat.canAnswer({ ...two, questions: [{ question: 'Toppings?', options: ['Cheese'], multiSelect: true }] }), false);
+  assert.equal(chat.canAnswer({ ...two, questions: [{ question: 'Toppings?', options: ['Cheese'], multiSelect: true }] }), true, 'several options are picked here too');
   assert.equal(chat.answerBody(two, [1]), null, 'the second has no pick yet');
   assert.equal(chat.answerBody(two, [1, 3]), null);
   assert.deepEqual(chat.answerBody(two, [1, 0]), { kind: 'question', questions: [
     { question: 'Which colour?', options: ['Red', 'Blue'], pick: 1 }, { question: 'Which size?', options: ['S', 'M', 'L'], pick: 0 },
   ] });
+});
+
+test('an answer of the person\'s own, and a multi-select question\'s options, make the answer\'s body', () => {
+  const item = { kind: 'ask', answered: false, declined: false, questions: [
+    { question: 'Which toppings?', options: ['Cheese', 'Olives', 'Basil'], multiSelect: true }, { question: 'Which crust?', options: ['Thin', 'Thick'] },
+  ] };
+  assert.equal(chat.answerBody(item, [[], 'own'], ['', 'Stuffed']), null, 'a multi-select with nothing on and no text has no answer');
+  assert.equal(chat.answerBody(item, [[0], 'own'], ['', '   ']), null, 'own picked with nothing typed is no answer');
+  assert.deepEqual(chat.answerBody(item, [[2, 0, 2], 'own'], ['  pineapple ', 'Stuffed,\nwith cheese']), { kind: 'question', questions: [
+    { question: 'Which toppings?', options: ['Cheese', 'Olives', 'Basil'], multiSelect: true, picks: [0, 2], text: 'pineapple' },
+    { question: 'Which crust?', options: ['Thin', 'Thick'], text: 'Stuffed, with cheese' },
+  ] }, 'the options in order, once each; the text on one line, as the picker takes it');
+  assert.deepEqual(chat.answerBody(item, [[], 1], ['Anchovies', 'typed, then another picked']).questions,
+    [{ question: 'Which toppings?', options: ['Cheese', 'Olives', 'Basil'], multiSelect: true, picks: [], text: 'Anchovies' },
+      { question: 'Which crust?', options: ['Thin', 'Thick'], pick: 1 }], 'text left behind when an option was picked is not sent');
+  assert.equal(chat.ownText('x'.repeat(1200)).length, 1000);
 });
 
 test('an approval reads as what is asked, then what would run, the reason last', () => {

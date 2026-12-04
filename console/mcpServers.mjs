@@ -7,8 +7,8 @@
 //   ordinary     a tool the team shares (an issue tracker, docs, an error tracker's read API). Handed to the sessions it
 //                names; its calls go on as they come, with what the console adds to them (`auth`).
 //   production   one that reads production data, such as woodshed-prod-mcp. Only a My Woodshed session running claude,
-//                of a person and repo it names, gets it, turned off until its person turns it on; the first relayed
-//                call taints the session, which is locked down outside its container before the call goes on (fleet's
+//                of a person and repo it names, gets it, on in /mcp and asked about before a tool runs; the first relayed
+//                call that can return production data taints the session, which is locked down outside its container before the call goes on (fleet's
 //                taint). Offered only where the launcher can lock a session down (`lockdown`).
 //
 // What the console adds to each relayed call (`auth`):

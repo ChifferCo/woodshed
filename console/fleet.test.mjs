@@ -5,7 +5,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { commentConsoleUrl, createFleet, failedComment, failureReason, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment } from './fleet.mjs';
+import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -2088,6 +2088,27 @@ test('a start AWS has no room for waits in the queue, says why, and is tried aga
   assert.equal(session.retryAt, null);
 });
 
+test('startError puts AWS\'s words on AWS\'s errors alone, and shows a launcher\'s own reason plainly', () => {
+  const ecs = new Error('aws ecs run-task failed: You\'ve reached the limit on the number of vCPUs you can run concurrently');
+  assert.match(startError(ecs, { name: 'aws' }), /^AWS has no room for another session: the account's Fargate vCPU quota/);
+  assert.match(startError(ecs), /^AWS has no room/, 'no provider named: as it always read');
+  const pool = { name: 'pool', words: { noRoom: { detail: 'The pool has no host free right now.' } } };
+  assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), pool), 'getting the session image and its databases onto a host');
+  assert.equal(startError(new Error('Capacity is unavailable: getting the session image and its databases onto a host'), { name: 'aws' }), 'getting the session image and its databases onto a host');
+  assert.equal(startError(new Error('RESOURCE:MEMORY'), pool), 'RESOURCE:MEMORY', 'not AWS\'s words; the page adds the provider\'s');
+  assert.equal(startError(new Error('docker exploded'), pool), 'docker exploded');
+});
+
+test('a non-AWS provider\'s no-room start waits in the queue with its own reason, never AWS\'s Fargate words', async () => {
+  const ctx = setup();
+  ctx.fail.start = 'Capacity is unavailable: getting the session image onto a host';
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = ctx.fleet.sessions();
+  assert.equal(session.status, 'queued');
+  assert.equal(session.error, 'getting the session image onto a host');
+  assert.ok(session.retryAt);
+});
+
 test('a start waiting for room shows the steps its launcher reports, saved only when they change, and drops them when it starts', async () => {
   const ctx = setup();
   const saves = [];
@@ -2275,10 +2296,224 @@ test('a resume by someone else runs on the starter\'s plan, decided again at tha
   assert.equal(session.plan, null, 'switched off since: the team key from this launch');
 });
 
-test('a session started from the console\'s API never runs on a personal plan, whoever it names', async () => {
-  const ctx = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+test('a session started from the console\'s API runs on a personal plan only when its starter is the person signed in', async () => {
+  const unsigned = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+  const named = await unsigned.fleet.startManual({ number: 42, startedBy: 'joel' });
+  assert.equal(named.plan, null, 'a console with no sign-in takes the name from the body: it could be anyone\'s');
+  const signed = setup({ userSettings: ownTokens({ on: ['joel'] }), databases: madeDatabases() });
+  const mine = await signed.fleet.startManual({ number: 42, startedBy: 'joel', signedIn: true });
+  assert.equal(mine.plan, 'joel');
+  assert.equal(mine.signedIn, true);
+});
+
+const noTeamKey = async () => null;
+
+test('a shared session with no Claude to run on fails at its start: the card says why and both fixes, the issue only where to look', async () => {
+  for (const [settings, why, fix] of [
+    [ownTokens({ on: [], tokens: {} }), /@joel has no Claude token saved, and this console has no Anthropic key/, /@joel can save their Claude token on My settings → Claude, or an admin can set anthropic-api-key on Settings → Secrets & webhooks\.$/],
+    [ownTokens({ on: [] }), /@joel has their own Claude switched off for shared sessions/, /turn on "Also use it for shared sessions I start" on My settings → Claude, or an admin/],
+    [ownTokens({ unreadable: ['joel'] }), /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
+    // Switched off, and the token not read for the reason: never told to save one they may have.
+    [ownTokens({ on: [], unreadable: ['joel'] }), /@joel's Claude token could not be read just now/, /Start it again in a minute/],
+  ]) {
+    const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: noTeamKey });
+    await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+    const [session] = ctx.fleet.sessions();
+    assert.equal(session.status, 'failed');
+    assert.deepEqual(ctx.calls.started, [], 'no container is started for a claude that cannot call Anthropic');
+    assert.match(session.error, why, 'the card says why');
+    assert.match(session.error, fix);
+    // The issue may be public: whether @joel saved a token, or turned their switch off, stays on the console.
+    const body = ctx.calls.comments.map((c) => c.body).join('\n');
+    assert.ok(body.includes(`did not start: it has no Claude to run on. The console says why and how to fix it: https://console.test/s/${session.id}`), body);
+    assert.doesNotMatch(body, /token|switched|My settings/);
+    assert.deepEqual([ctx.calls.statusMoves, ctx.calls.assignees], [[], []], 'nothing runs, so the issue is not marked in progress or assigned');
+  }
+});
+
+test('the starter\'s token is read for the reason only when there is no team key to start on', async () => {
+  let reads = 0;
+  const settings = { usesOwnTokenForShared: () => false, async claudeToken() { reads += 1; return 'sk-ant-oat01-joel'; } };
+  const ctx = setup({ userSettings: settings, databases: madeDatabases(), teamKey: async () => 'sk-ant-api' });
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  assert.equal(ctx.fleet.sessions()[0].status, 'starting');
+  assert.equal(reads, 0, 'switched off, on the team key: nothing to read');
+});
+
+test('a session with a plan, or a team key, or a team key the store would not read, starts as before', async () => {
+  const onPlan = setup({ userSettings: ownTokens(), databases: madeDatabases(), teamKey: noTeamKey });
+  await onPlan.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  assert.deepEqual(onPlan.fleet.sessions().map((s) => [s.status, s.plan]), [['starting', 'joel']], 'its own Claude needs no team key');
+  for (const teamKey of [async () => 'sk-ant-api', async () => { throw new Error('AccessDeniedException'); }]) {
+    const ctx = setup({ userSettings: ownTokens({ on: [], tokens: {} }), databases: madeDatabases(), teamKey });
+    await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+    const [session] = ctx.fleet.sessions();
+    assert.deepEqual([session.status, session.plan, session.noClaude], ['starting', null, null]);
+  }
+});
+
+test('a console start that is no one\'s to vouch for says only the console\'s key is missing', async () => {
+  const ctx = setup({ userSettings: ownTokens(), databases: madeDatabases(), teamKey: noTeamKey });
   const session = await ctx.fleet.startManual({ number: 42, startedBy: 'joel' });
-  assert.equal(session.plan, null, 'GitHub did not vouch for this starter');
+  assert.equal(session.status, 'failed');
+  assert.deepEqual(session.noClaude, { login: null, why: 'not-vouched' });
+  assert.equal(session.error, 'it runs on this console\'s Anthropic key, and none is set. To fix it, an admin can set anthropic-api-key on Settings → Secrets & webhooks.', 'plain text on the card');
+});
+
+// A question from Slack, asked by Slack user U1 (and followed up by U2): its plan is its first asker's, on GitHub.
+const slackLinks = (links = { U1: 'joel', U2: 'mia' }) => (id) => links[id] ?? null;
+async function ask(ctx) {
+  return ctx.fleet.createSession({
+    kind: 'ask', number: null, title: 'Why?', startedBy: 'slack:U1', trigger: 'slack', prompt: 'Why?',
+    slack: { channel: 'C1', threadTs: '1.0', user: 'U1', name: 'Joel' },
+  });
+}
+
+test('a question from Slack runs on its first asker\'s own Claude, found through their Slack link', async () => {
+  const ctx = setup({ userSettings: ownTokens(), slackLogin: slackLinks(), teamKey: noTeamKey });
+  const session = await ask(ctx);
+  assert.deepEqual([session.status, session.plan, session.askerLogin], ['starting', 'joel', 'joel']);
+  assert.equal(ctx.calls.started.length, 1);
+  assert.equal(JSON.stringify(ctx.store.state).includes('sk-ant'), false, 'the token itself is never kept');
+  assert.equal(JSON.stringify(ctx.calls.started[0].env).includes('sk-ant'), false, 'nor in the task\'s environment');
+});
+
+test('a question runs on its asker\'s plan through a confirmed link, and on nobody\'s through one not confirmed', async () => {
+  const confirmed = setup({ userSettings: ownTokens(), slackLogin: () => ({ login: 'joel', confirmed: true }) });
+  const ran = await ask(confirmed);
+  assert.deepEqual([ran.plan, ran.askerLogin], ['joel', 'joel']);
+  const unconfirmed = setup({ userSettings: ownTokens(), slackLogin: () => ({ login: 'joel', confirmed: false }), teamKey: async () => 'sk-ant-api' });
+  const onKey = await ask(unconfirmed);
+  assert.deepEqual([onKey.status, onKey.plan, onKey.askerLogin], ['starting', null, null], 'the team key, recorded as nobody\'s question');
+  assert.equal(onKey.openTo, null, 'and opens to nobody in the console: the link may point at someone else');
+});
+
+test('a question waiting in its line is its asker\'s already: mapped as it is made, and again at its launch', async () => {
+  const ctx = setup({ userSettings: ownTokens(), slackLogin: slackLinks(), teamKey: async () => 'sk-ant-api' });
+  // Three questions at once by default (ASK_DEFAULTS): the fourth waits.
+  for (let i = 0; i < 3; i += 1) await ask(ctx);
+  const waiting = await ask(ctx);
+  assert.deepEqual([waiting.status, waiting.openTo, waiting.plan], ['queued', 'joel', undefined], 'whose it is, and no plan before its launch');
+  const unlinked = setup({ userSettings: ownTokens(), slackLogin: slackLinks({}), teamKey: async () => 'sk-ant-api' });
+  for (let i = 0; i < 3; i += 1) await ask(unlinked);
+  assert.equal((await ask(unlinked)).openTo, null, 'not linked on People: nobody\'s to open');
+  const unread = setup({ userSettings: ownTokens(), slackLogin: () => { throw new Error('state not read'); }, teamKey: async () => 'sk-ant-api' });
+  assert.equal((await ask(unread)).openTo, null, 'a mapping that failed is no one\'s either');
+});
+
+test('a question whose asker\'s Slack link moved to another account stays with the first to open', async () => {
+  const links = { U1: 'joel' };
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: (id) => links[id] ?? null });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // An admin relinks U1 on People to another GitHub account; a follow-up in the thread resumes the question.
+  links.U1 = 'mia';
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'mia'], 'the conversation stays the first account\'s to open; the plan\'s asker follows the link');
+});
+
+test('a question made before openTo was kept stays with the asker it ran on, when its link moved before its next launch', async () => {
+  const links = { U1: 'joel' };
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: (id) => links[id] ?? null });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // As a question kept from before the deploy: no openTo at all, the asker it ran on in askerLogin.
+  delete session.openTo;
+  links.U1 = 'mia';
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.deepEqual([session.openTo, session.askerLogin], ['joel', 'mia']);
+});
+
+test('a relinked question that cannot launch tells its first asker nothing of the new account', async () => {
+  const links = { U1: 'joel' };
+  let teamKeySet = true;
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel'], tokens: { joel: 'sk-ant-oat01-joel' } }), slackLogin: (id) => links[id] ?? null, teamKey: async () => (teamKeySet ? 'sk-ant-api' : null) });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'idle for 5 min');
+  // Relinked to mia, who may not run it on her own Claude here, on a console whose team key is gone since.
+  links.U1 = 'mia';
+  teamKeySet = false;
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U1', why: 'slack' });
+  assert.equal(session.status, 'failed');
+  assert.equal(session.openTo, 'joel');
+  assert.deepEqual(session.noClaude, { login: null, why: 'asker-refused' }, 'mia is refused here, and neither her login nor the reason is kept');
+  assert.doesNotMatch(session.error, /mia/, 'no login of the new account on the card');
+  assert.match(session.error, /^this question cannot run on the Claude of the person who asked/, 'the sentence the thread gets, naming nobody');
+});
+
+test('a follow-up from someone else, resumed, still runs on the first asker\'s Claude', async () => {
+  const ctx = setup({ userSettings: ownTokens({ on: ['joel', 'mia'], tokens: { joel: 'sk-ant-oat01-joel', mia: 'sk-ant-oat01-mia' } }), slackLogin: slackLinks() });
+  const session = await ask(ctx);
+  ctx.statuses[session.id] = { state: 'working' };
+  await ctx.fleet.tick();
+  await ctx.fleet.stop(session, 'stopped from the console');
+  session.slack = { ...session.slack, lastUser: 'U2' };
+  await ctx.fleet.resumeShared(session, { text: 'and this?', by: 'slack:U2', why: 'slack' });
+  assert.deepEqual([session.plan, session.askerLogin], ['joel', 'joel']);
+});
+
+test('a question with no usable Claude of its asker runs on the team key, and with none fails saying why', async () => {
+  const cases = [
+    // [what, slackLogin, userSettings, extra setup, noClaude, the thread's words, its fix]
+    ['unlinked', slackLinks({}), ownTokens(), {}, { login: null, why: 'asker-unlinked' },
+      /the person who asked is not linked to a GitHub account on People/, /an admin can link their Slack account to their GitHub account on People/],
+    ['no token', slackLinks(), ownTokens({ on: [], tokens: {} }), {}, { login: 'joel', why: 'asker-no-token' },
+      /@joel, who asked, has no Claude token saved/, /@joel can save their Claude token on My settings → Claude/],
+    ['switched off', slackLinks(), ownTokens({ on: [] }), {}, { login: 'joel', why: 'asker-switched-off' },
+      /@joel, who asked, has their own Claude switched off/, /turn on "Also use it for shared sessions I start" on My settings → Claude/],
+    ['no sessions from GitHub', slackLinks(), ownTokens(), { githubSessions: [] }, { login: 'joel', why: 'asker-refused', reason: 'cannot start sessions from GitHub' },
+      /@joel, who asked, may not run it on their own Claude \(cannot start sessions from GitHub\)/, /an admin can turn on Sessions from GitHub for @joel on People/],
+    ['another account\'s name', slackLinks(), ownTokens(), { people: { check: async () => false } }, { login: 'joel', why: 'asker-refused', reason: 'the GitHub name was another account\'s when last used here' },
+      /may not run it on their own Claude \(the GitHub name was another account's/, /an admin can link their Slack account to their current GitHub account on People/],
+    ['token not read', slackLinks(), ownTokens({ unreadable: ['joel'] }), {}, { login: 'joel', why: 'token-unread' },
+      /@joel's Claude token could not be read just now/, /Start it again in a minute, or an admin can set anthropic-api-key/],
+    ['matched by email, not confirmed', () => ({ login: 'joel', confirmed: false }), ownTokens(), {}, { login: null, why: 'asker-unconfirmed' },
+      /matched by email and not confirmed yet/, /they can confirm their Slack account on My settings → Slack, or an admin can confirm it on People/],
+    ['no Slack mapping at all', null, ownTokens(), {}, { login: null, why: 'slack' },
+      /questions from Slack run on this console's Anthropic key, and none is set/, /an admin can set anthropic-api-key/],
+  ];
+  for (const [what, slackLogin, userSettings, extra, noClaude, words, fix] of cases) {
+    const withKey = setup({ userSettings, slackLogin, ...extra, teamKey: async () => 'sk-ant-api' });
+    const onKey = await ask(withKey);
+    assert.deepEqual([onKey.status, onKey.plan], ['starting', null], `${what}: the team key, when there is one`);
+    const ctx = setup({ userSettings, slackLogin, ...extra, teamKey: noTeamKey });
+    const session = await ask(ctx);
+    assert.equal(session.status, 'failed', what);
+    assert.deepEqual(ctx.calls.started, [], `${what}: no container`);
+    assert.deepEqual(session.noClaude, noClaude, what);
+    assert.equal(session.askerLogin, noClaude.login, what);
+    assert.match(session.error, words, `${what}: the card says why`);
+    assert.match(session.error, fix, `${what}: and how to fix it`);
+    assert.doesNotMatch(session.error, /\]\(/, `${what}: plain on the card`);
+    assert.match(session.error, /an admin can set anthropic-api-key on Settings → Secrets & webhooks\.$/, what);
+  }
+});
+
+test('the thread\'s words for a question with no Claude are Markdown, with links', () => {
+  const at = 'https://console.test';
+  assert.equal(noClaudeText({ login: null, why: 'asker-unlinked' }, at),
+    'the person who asked is not linked to a GitHub account on People, so the question cannot run on their own Claude, and this console has no Anthropic key for it to run on instead. '
+    + 'To fix it, an admin can link their Slack account to their GitHub account on [People](https://console.test/people), or an admin can set `anthropic-api-key` on [Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key).');
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-no-token' }, at), /@joel can save their Claude token on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\), or an admin can set `anthropic-api-key`/);
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-switched-off' }, at), /on \[My settings → Claude\]\(https:\/\/console\.test\/settings#claude\), or an admin/);
+  assert.match(noClaudeText({ login: 'joel', why: 'asker-refused', reason: 'cannot start sessions from GitHub' }, at), /Sessions from GitHub for @joel on \[People\]\(https:\/\/console\.test\/people\)/);
+  // Where people without the console read it, the same fixes for every case, and nobody's link or settings.
+  const shown = ['asker-unlinked', 'asker-unconfirmed', 'asker-refused', 'asker-no-token', 'asker-switched-off']
+    .map((why) => noClaudeText({ login: 'joel', why, reason: 'cannot start sessions from GitHub' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }));
+  assert.equal(new Set(shown).size, 1, 'one sentence whatever the reason');
+  assert.equal(shown[0], 'this question cannot run on the Claude of the person who asked, and this console has no Anthropic key for it to run on instead. '
+    + 'To fix it, the person who asked can save their Claude token and keep "Also use it for shared sessions I start" on, on [My settings → Claude](https://console.test/settings#claude), and confirm their Slack account on [My settings → Slack](https://console.test/settings#my-slack), '
+    + 'an admin can check their Slack link and Sessions from GitHub on [People](https://console.test/people), or an admin can set `anthropic-api-key` on '
+    + '[Settings → Secrets & webhooks](https://console.test/secrets#secret-anthropic-api-key). The question\'s page says which, for the person who asked: https://console.test/s/abcd1234');
+  assert.doesNotMatch(shown[0], /joel/);
+  assert.equal(noClaudeText({ login: 'joel', why: 'token-unread' }, at, { shown: true, sessionUrl: 'https://console.test/s/abcd1234' }), shown[0],
+    'a token not read just now reads as the others: it would say they saved one');
 });
 
 test('a console that makes no shared databases still runs a session from GitHub on its starter\'s plan', async () => {
@@ -2866,6 +3101,73 @@ function qaSetup(options = {}) {
   t.github.labeledBy = async () => 'joel';
   return t;
 }
+
+const qaLabelEvent = (id) => ({ id, event: 'labeled', created_at: LABELED_AT, label: { name: 'qa' }, actor: { login: 'joel' }, issue: { number: 7, title: 'Add GTM', pull_request: {} } });
+
+test('a QA label whose webhook was lost is started by the poll, and one the webhook started is not started again', async () => {
+  const { fleet, github } = qaSetup();
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1);
+  assert.deepEqual([fleet.sessions()[0].trigger, fleet.sessions()[0].startedBy], ['qa', 'joel']);
+  fleet.sessions()[0].status = 'stopped';
+
+  const hooked = qaSetup();
+  await hooked.fleet.pollGitHub();
+  await hooked.fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  hooked.github.events = [qaLabelEvent(101)];
+  await hooked.fleet.pollGitHub();
+  assert.equal(hooked.fleet.sessions().length, 1, 'already tested at this commit');
+});
+
+test('a QA run with no Claude to run on says so in its QA comment, and never posts it as running', async () => {
+  const { fleet, calls } = qaSetup({ userSettings: ownTokens({ on: [], tokens: {} }), databases: madeDatabases(), teamKey: async () => null });
+  const result = await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  assert.equal(result.outcome, 'ignored', 'not reported as started');
+  assert.match(result.reason, /^it has no Claude to run on\. The console says why and how to fix it: /);
+  const [session] = fleet.sessions();
+  assert.equal(session.status, 'failed');
+  assert.deepEqual(calls.started, []);
+  assert.match(session.error, /@joel has no Claude token saved/);
+  const bodies = calls.comments.map((c) => c.body);
+  assert.equal(bodies.length, 1, 'one QA comment');
+  assert.equal(bodies[0], `## QA\n\n**Did not start**: it has no Claude to run on. The console says why and how to fix it: https://console.test/s/${session.id}\n`);
+  assert.equal(session.qa.commentId != null, true, 'kept as the QA comment, which a later run writes over');
+});
+
+test('a QA label the poll finds before the review approves waits for the review, posting nothing', async () => {
+  const { fleet, github, calls } = qaSetup();
+  github.reviews = async () => reviewOn('b'.repeat(40));
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 0);
+  assert.deepEqual(calls.checks ?? [], [], 'the webhook posted the Waiting check, or the approval starts QA');
+});
+
+test('with no review, a QA label the poll finds starts QA, once for each commit', async () => {
+  const { fleet, github } = qaSetup({ gates: { ...QA_GATES, review: null } });
+  await fleet.pollGitHub();
+  github.events = [qaLabelEvent(101)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1);
+  fleet.sessions()[0].status = 'stopped';
+  github.events = [qaLabelEvent(102)];
+  await fleet.pollGitHub();
+  assert.equal(fleet.sessions().length, 1, 'already tested at this commit');
+});
+
+test('a project file that does not parse leaves the poll reading /woodshed comments', async () => {
+  const { fleet, github, advance, store } = qaSetup({ gates: async () => { throw new Error('.woodshed/project.yaml: pullRequests.qa.lable is not a field'); } });
+  await fleet.pollGitHub();
+  advance(1000);
+  github.events = [qaLabelEvent(101)];
+  const before = store.state.github.commentsSince;
+  await fleet.pollGitHub();
+  assert.equal(store.state.github.lastEventId, 101);
+  assert.notEqual(store.state.github.commentsSince, before, 'the poll went on to read comments');
+});
 
 test('a QA label before the review approves the head posts a waiting check and starts nothing', async () => {
   const { fleet, calls, github } = qaSetup();
@@ -3945,6 +4247,22 @@ test('a QA run that never started releases the held approval too, and one that r
   await reported.fleet.tick();
   assert.equal(ran.status, 'stopped');
   assert.equal(reported.calls.reviews.length, 1, 'released by the report alone');
+});
+
+test('a QA run with no Claude to run on releases the held approval without the starter\'s settings, in the review or the QA comment', async () => {
+  for (const settings of [ownTokens({ on: [], tokens: {} }), ownTokens({ on: [] })]) {
+    const t = heldSetup({ userSettings: settings, databases: madeDatabases(), teamKey: async () => null });
+    const qa = await approveThenQa(t, null);
+    assert.equal(qa.status, 'failed');
+    assert.ok(qa.noClaude);
+    await t.fleet.tick();
+    assert.deepEqual(t.calls.reviews.map((r) => r.event), ['APPROVE']);
+    const qaLink = `https://console.test/s/${qa.id}`;
+    // Refused at its start, so released at once as not started; one that waited in line is released by the tick instead.
+    assert.ok(t.calls.reviews[0].body.endsWith(`QA did not start: it has no Claude to run on. The console says why and how to fix it: ${qaLink}.`), t.calls.reviews[0].body);
+    const published = [...t.calls.reviews.map((r) => r.body), ...t.calls.comments.map((c) => c.body)].join('\n');
+    assert.doesNotMatch(published, /token|switched|My settings|anthropic-api-key/, 'nothing of the starter\'s settings on the pull request');
+  }
 });
 
 test('a QA run that stops without its report leaves the approval held while another QA run tests the same commit', async () => {

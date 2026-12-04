@@ -360,6 +360,15 @@ test('editor is true or false, and off when left out, so a branch from before it
   assert.throws(() => parseProject({ ...EMPTY_PROJECT, editr: true }), /has editr, which is not a field/);
 });
 
+test('githubWorkflows is none or write, and none when left out', () => {
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'write' }).githubWorkflows, 'write');
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'none' }).githubWorkflows, 'none');
+  const { githubWorkflows, ...without } = EMPTY_PROJECT;
+  assert.equal(parseProject(without).githubWorkflows, 'none');
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'read' }), /githubWorkflows must be one of none, write \(it is "read"\)/);
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubWorkflows: true }), /githubWorkflows must be one of none, write/);
+});
+
 test('githubAccess is full or repo, and full when left out', () => {
   assert.equal(parseProject({ ...EMPTY_PROJECT, githubAccess: 'repo' }).githubAccess, 'repo');
   assert.equal(parseProject({ ...EMPTY_PROJECT, githubAccess: 'full' }).githubAccess, 'full');

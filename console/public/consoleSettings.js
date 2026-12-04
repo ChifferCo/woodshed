@@ -1035,7 +1035,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
   function stalledRow(r) {
     return h('div', { class: 'data-row is-stalled' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('b', null, r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, h('b', null, r.question ? 'A question from Slack' : r.title || 'No session'), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-why' }, r.why),
         r.meta.length > 0 && h('div', { class: 'data-meta' }, r.meta.map((m) => h('span', null, m)))),
       h('div', { class: 'data-actions' }, stalledAction(r)));
@@ -1043,17 +1043,19 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
 
   function heldRow(r) {
     const conversation = r.home === null ? 'conversation not listed' : r.home ? 'conversation saved' : 'no conversation';
+    // A question is its asker's alone to open, resume or delete: here it is named, not linked, and it is deleted on its own.
     return h('div', { class: 'data-row' },
       h('div', { style: 'min-width: 0' },
-        h('div', { class: 'data-title' }, h('a', { href: `/s/${r.id}` }, h('b', null, r.title)), refOf(r) && h('span', { class: 'rref' }, refOf(r))),
+        h('div', { class: 'data-title' }, r.question ? h('b', null, 'A question from Slack') : h('a', { href: `/s/${r.id}` }, h('b', null, r.title)),
+          refOf(r) && h('span', { class: 'rref' }, refOf(r))),
         h('div', { class: 'data-meta' },
           h('span', null, `stopped: ${r.stopReason || 'no reason recorded'}`),
           h('span', null, r.database || 'no databases'),
           h('span', null, conversation),
           h('span', null, deletesText(r)))),
       h('div', { class: 'data-actions' },
-        W.resumeSharedButton(r, { small: true, onDone: refreshData }),
-        W.deleteSharedButton(r, refreshData)));
+        !r.question && W.resumeSharedButton(r, { small: true, onDone: refreshData }),
+        !r.question && W.deleteSharedButton(r, refreshData)));
   }
 
   function homesPlace() {

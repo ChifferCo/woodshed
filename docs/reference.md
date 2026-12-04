@@ -164,6 +164,11 @@ sign-in in front, hands both to the console with two settings, each off unless s
 - **Ask a question:** mention the bot in any Slack channel it is in, e.g.
   `@woodshed how does a task decide to retry?`. A session reads the default branch and answers
   in the thread. See "Questions from Slack" in `console/README.md`.
+- **Know its image:** a session runs the copy of Woodshed and the repo's installs its image was built with, so a
+  branch that uses a project file field newer than that image fails at start. Where the console's program builds the
+  session images (a hosted console), `woodshed-session image` in any session says which build it runs, the newest build
+  and its state, and whether a newer image is wanted; `image --wait` waits for that build to be pushed. See "A repo's
+  session image builds" in `console/README.md`.
 - **Stop:** the Stop session button. Work in progress is pushed first, to the session's checkpoint ref once its pull
   request merged or closed.
 - **Who can:** anyone with write access to the repo. Everyone else is ignored.
@@ -192,7 +197,7 @@ the disk) and never shows. The console
 mints installation tokens from it: one hour, this repo only. Sessions ask the
 console for one (`POST /github-token` on port 7691, with their `SESSION_TOKEN`)
 whenever git or `gh` needs it, and get less than the console: contents, pull
-requests and issues, no workflows.
+requests and issues, and no workflows unless the repo's project file says `githubWorkflows: write` (below).
 
 ## What a session can reach
 
@@ -213,8 +218,9 @@ requests and issues, no workflows.
   servers"), each reached through the console's relay, which adds what the server takes: a token the console signs, or
   a header it keeps. The session never holds either.
 - **Production, through the console alone:** where an admin adds a production server (or the installation names one,
-  WOODSHED_PROD_MCP_URL), a My Woodshed session of a person and repo it lists has it, turned off until its person turns
-  it on in `/mcp`. Its first call taints the session, for good: "Production access", below.
+  WOODSHED_PROD_MCP_URL), a My Woodshed session of a person and repo it lists has it, on in `/mcp` with its tools
+  listed, and claude asks its person before any of them runs. That first call taints the session, for good:
+  "Production access", below.
 
 ## Production access
 
@@ -235,9 +241,29 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   woodshed-prod-mcp's `auth.oidc` takes the console's address as `issuer`, `woodshed-prod-mcp` as `audience`, and
   `<console>/.well-known/jwks.json` as `jwks_url`; its `profile_claim` can be `sub` or `login`. Only the console reaches
   the server, so on AWS the customer can allow the base box's Elastic IP alone.
-- **The taint.** The first relayed call of any kind to a production server, `initialize` included, taints the session before it is
-  forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and sends the
-  call on. A lockdown that fails refuses the call (503) and leaves the session untainted. Nothing untaints a session:
+- **The taint.** The first relayed call to a production server that can return production data taints the session
+  before it is forwarded: the console locks its network down, and only once that is in place marks it (`taintedAt`) and
+  sends the call on. Which calls those are is an allowlist of the ones that cannot (`NON_TAINTING` in
+  `console/mcpRelay.mjs`): `initialize`, `server/discover` (what Claude Code sends first), `notifications/initialized`, `notifications/cancelled`,
+  `ping` and `tools/list`. They answer with the server's name, capabilities and instructions, and its tools' names,
+  descriptions and schemas, which it writes once for every caller, so claude connects and lists the tools with the
+  session still free. The lists of what a server holds (`resources/list`, `resources/templates/list`, `prompts/list`)
+  could name records, so the relay never forwards them before the taint: it answers them empty itself, and the reopened
+  claude lists them again through the lockdown. Anything else taints: `tools/call`, `resources/read`, `prompts/get`,
+  `completion/complete`, any other method, a response to the server's own request, a batch with one of those in it,
+  a body over 256 KB or that is not JSON-RPC. The relay forwards a non-tainting call as it read it (re-serialized), so
+  a duplicate key cannot be read one way here and another by the server. Before the taint only the server's own endpoint is reached: a path beneath it (a trailing slash too) or a query of the client's is refused (403), since a route there may answer with records whatever the body says. A GET (the stream a server opens to send what
+  it was not asked for) is answered 405 until the taint. A session that started before it could be locked down
+  (`mayUseProduction`) gets none of it: 503, as for a tainting call. This relies on a production server putting no
+  records in its tools' names and descriptions, and sending no messages of its own on the answer to an allowed call
+  (a streamed answer can carry some), as woodshed-prod-mcp does: one that does is not one to add.
+- **The ask.** Before the taint, claude's settings (`/tmp/woodshed-claude-settings.json`: `claudeHooks.json` and,
+  for each production server, a `permissions.ask` rule `mcp__<name>` and a PreToolUse hook, `session/prodAsk.mjs`)
+  make claude ask the person before any tool of a production server runs, and the prompt says that approving locks
+  the session down for good: no internet, no other MCP servers. An explicit ask rule prompts in every permission
+  mode, auto mode included (Claude Code's permission modes page: "Tools matched by an explicit ask rule" are never
+  auto-approved); the hook only supplies the words. Denying taints nothing. At the taint the file is written again
+  without them, so the reopened claude asks no more. A lockdown that fails refuses the call (503) and leaves the session untainted. Nothing untaints a session:
   Resume starts it locked down. Its other MCP servers are gone from claude's config, and the relay refuses them. Its card says **Production**, its pane bar **Production data**.
 - **The lockdown.** Enforced outside the session's container, by its network. A tainted session reaches only the
   console (its session API, the Anthropic proxy, the MCP relay and the egress proxy), its own databases and the shared
@@ -245,7 +271,7 @@ masks what it returns and audits each call (its own docs), and Woodshed locks do
   read its own project's repo even when that is public (so a resumed session gets its branch), and nothing else: no
   other public repo, no push to a public one, no gist, other organization, new or forked repo, or change of a repo's
   settings. A session on a public repo can push its work nowhere once tainted. No package
-  registry, no other website, no DNS for the internet, no Docker of the machine's, no other MCP server, no web search
+  registry, no other website, no DNS for the internet, no Docker of the machine's (unless the launcher's `lockdownOutsideMachine` says a firewall outside the machine enforces the lockdown: a session already tainted at its start still has none, one that taints while running keeps the socket it had), no other MCP server, no web search
   or fetch (the Anthropic proxy refuses calls that would have Anthropic reach the internet), no Remote Control, no
   editor and no shared app. claude reopens on the console's Anthropic proxy, and is told what changed.
   - Local: the session moves to a docker network of its own with no route out and no address of the machine's
@@ -370,7 +396,8 @@ quote a number (`PORT: '9000'`).
 | `editor` | `stageDeps.sh` (the deploy workflow's session job), statusd | `true` or `false`: VS Code in the browser on the checkout (**Editor ↗**). In the deploy workflow's session job, `stageDeps.sh` writes the built commit's value to `woodshed-deps.editor`, and the `Dockerfile` leaves openvscode-server out of the image when it is `false`. statusd reads the checkout's copy once, at start: `false` refuses the editor and hides the button. Optional: left out, or no project file at all, it is `false` |
 | `consoleLinks` | the console's GitHub comments, from the default branch; `writeRules` | `true` or `false`, default `true`. `false` keeps the installation's console address out of what is posted to the repo: the console's comments on its issues and pull requests (a session started, queued, resumed or failed, a refusal) and the session's link in the pull requests it opens (`{{VIA}}` reads `Woodshed`, unlinked). For a public repo. The console reads it with the project's other gates; when the file cannot be read, a comment on the installation's default project keeps its links and one on another project leaves them out |
 | `workflowLinks[]` | the console's avatar menu, from the default branch of the default project's repo | The menu's links to the repo's GitHub Actions workflows, each opening its page and its **Run workflow** button: a `label` (1 to 40 printable characters, each its own) and its `workflow` file, directly in `.github/workflows/` (`.github/workflows/deploy.yml`), which `check` finds in the checkout or on the default branch. Left out (`null`), the menu keeps the installation's `WOODSHED_ACTIONS_WORKFLOWS` (console/README.md), as it does when the file cannot be read; `[]` is none, whatever that says |
-| `githubAccess` | the session API's `/github-token`, from the default branch | `full` or `repo`, default `full`. A private session acts as its owner, whose connected GitHub token it gets. `full` hands it the token as GitHub issued it, reaching every repo the GitHub App is on that the owner can write to. `repo` has GitHub scope it to this repo and the session permissions (`githubUser.scopedTokenFor`; the App's token when GitHub makes none): for a repo whose content outsiders write, such as public issues, where a prompt injection should reach no other repo. Shared sessions and questions use the App's token either way. When the file cannot be read, a session on the installation's default project gets `full` and one on another project `repo`. On a console behind a host whose App is on other consoles' repos too (`githubConnect`), the token is never handed out as GitHub issued it: `full` scopes it to the console's repos of this repo's owner, and an unreadable file means `repo`. `repo` is only as strong as the protection on the repo's default branch: the setting lives in the repo it guards, so someone who can change that branch's project file can switch it back to `full` |
+| `githubAccess` | the session API's `/github-token`, from the default branch | `full` or `repo`, default `full`. A private session acts as its owner, whose connected GitHub token it gets. `full` hands it the token scoped by GitHub to the console's repos of this repo's owner, with the session permissions (`workflows` only where `githubWorkflows` says so, and then to this repo alone), unless the installation sets `WOODSHED_FULL_OWNER_TOKEN=1`: then it is the token as GitHub issued it, reaching every repo the GitHub App is on that the owner can write to, with every permission the App was granted. A console with no App client secret makes no scoped token, so its `full` sessions push as the App unless it sets that. `repo` has GitHub scope it to this repo and the session permissions (`githubUser.scopedTokenFor`; the App's token when GitHub makes none): for a repo whose content outsiders write, such as public issues, where a prompt injection should reach no other repo. Shared sessions and questions use the App's token either way. When the file cannot be read, a session on the installation's default project gets `full` and one on another project `repo`. On a console behind a host whose App is on other consoles' repos too (`githubConnect`), the token is never handed out as GitHub issued it: `full` scopes it to the console's repos of this repo's owner, and an unreadable file means `repo`. `repo` is only as strong as the protection on the repo's default branch: the setting lives in the repo it guards, so someone who can change that branch's project file can switch it back to `full` |
+| `githubWorkflows` | the session API's `/github-token`, from the default branch | `none` or `write`, default `none`. `write` adds `workflows: write` to the token of each coding session on this repo, private or shared: the owner's token GitHub scopes (`githubAccess: repo`, or any console behind a host) and the App's installation token, so a session can push a change under `.github/workflows/`, which GitHub refuses without it (`refusing to allow a GitHub App to create or update workflow … without workflows permission`). A workflow can read the repo's secrets, so this lets a session change what CI runs with them: leave it `none` on a repo whose sessions start from content outsiders write. Questions, reviews and QA runs stay read-only whatever it says, and a file that cannot be read means `none`. The GitHub App must have Workflows: Read and write (the manifest `/setup/github` makes leaves it out: add it in the App's settings, and accept it on each installation); an installation without it refuses the wider token, and the session gets the one without (`sessionApi: no token with workflows, the session gets one without`). Every token a session gets is gated by it: a private session's owner token is always scoped by GitHub (see `githubAccess`), unless the installation sets `WOODSHED_FULL_OWNER_TOKEN=1`, which hands `githubAccess: full` sessions the owner's token as GitHub issued it. That token carries whatever the App was granted, so once the App has Workflows such a session can change workflows on every repo the owner and the App reach, whatever this says. A refusal of the wider token is not asked for again for 10 minutes, and any other failure (GitHub or the broker not answering) for a minute. The console logs `sessionApi: github workflows for a session` with `workflows` when it decides, and when it changes |
 | `rules`, `setup` | `writeRules` | The project's rules, after `prompt.md`, and its environment notes: inline in a shared session's rules, in `/tmp/woodshed-setup.md` for a private one, which claude reads without asking (a `Read` rule in `session/claudeHooks.json`). Notes that point claude at a file outside the repo other than `/tmp/woodshed-deps` make auto mode ask a person once, at its first read (session/README.md, "Why permissions are off"). The installation's instructions for the repo and a private session's owner's own (repo settings) come after all of it, with a paragraph saying which win; with neither, the rules are byte for byte what they were before them |
 | `pullRequests` | the console's pull request announcer, from the default branch's copy | What a pull request waits for before the console posts it (console/README.md, "Slack"): its `review`, test `suites`, `qa` and `mergeRisk` check, and whether the console then merges it itself (`autoMerge`). Each field is described in `project.reference.yaml`. With none of them, the console posts a pull request once it is out of draft and no check is running or failed. A file with no `review`, or no file at all, still gets every repo's default review in a session on a commit whose message has `[woodshed-review]` (`console/defaultReview.mjs`), which the console tells sessions to add; the post does not wait for it. `runsOn`, for a repo connected to more than one console, names the one that starts sessions from a label or a comment and runs review and QA: the login of the App it acts as (`acme-woodshed[bot]`), or one of that App's consoles by the name it is given (`acme-woodshed[bot]/staging`, `WOODSHED_RUNS_ON_NAME`; console/README.md, "Which console does the automatic work") |
 

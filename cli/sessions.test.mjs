@@ -1146,7 +1146,8 @@ const PULL_RUNS = [
   { id: '7e7e0010', owner: null, kind: 'pr', number: 145, trigger: 'review', startedBy: 'mia-dev', title: 'Review: Fix the login bug', status: 'running', state: 'working', review: { base: 'main', sha: 'f00d145' } },
   { id: '7f7f0011', owner: null, kind: 'pr', number: 144, trigger: 'review', startedBy: 'octocat', title: 'Review: Pin a session', status: 'stopped', stopReason: 'Review finished: APPROVE', review: { base: 'main', sha: 'f00d144', conclusion: 'APPROVE', reported: true } },
   { id: '9a9a0012', owner: null, kind: 'pr', number: 146, trigger: 'qa', startedBy: 'octocat', title: 'QA: Make the App optional', status: 'running', state: 'working', qa: { base: 'main', sha: 'beef146' } },
-  { id: 'a5a50013', owner: null, kind: 'ask', number: null, trigger: 'slack', startedBy: 'octocat', title: 'How do labels work?', status: 'running', state: 'done' },
+  // A question from Slack asked by mia-dev, whose own it is to see (openTo).
+  { id: 'a5a50013', owner: null, kind: 'ask', number: null, trigger: 'slack', startedBy: 'octocat', openTo: 'mia-dev', title: 'How do labels work?', status: 'running', state: 'done' },
 ];
 
 test('session list, get and --json name review and QA runs, and the pull request each is for', async (t) => {
@@ -1155,7 +1156,7 @@ test('session list, get and --json name review and QA runs, and the pull request
   assert.equal(text.code, EXIT.done, text.err);
   assert.match(text.out, /7e7e0010 +working +review #145 +you +in 42m, idle +app +Review: Fix the login bug/, 'a review of your pull request is yours');
   assert.match(text.out, /9a9a0012 +working +qa #146 +@octocat +in 42m, idle +app +QA: Make the App optional/);
-  assert.match(text.out, /a5a50013 +done +ask +shared /, 'a question from Slack is not a plain shared session');
+  assert.match(text.out, /a5a50013 +done +ask +you /, 'a question you asked in Slack is yours, not a plain shared session');
   assert.doesNotMatch(text.out, /7f7f0011/, 'a finished review is not kept, so it has ended: --all lists it');
   assert.match((await c.run(['session', 'list', '--all'])).out, /7f7f0011 +stopped +review #144 +@octocat /);
 

@@ -38,7 +38,8 @@
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
 //   POST /api/my/claude-token/remove
-//   POST /api/my/claude-token/shared {"on": true}   shared sessions you start from GitHub run on your token
+//   POST /api/my/claude-token/shared {"on": true}   shared sessions you start (GitHub or the console) run on your token
+//   POST /api/my/slack/confirm|decline {"slackId": "U01…"}   your Slack link matched by email is you, or is not (slackPeople.mjs)
 //   POST /api/my/remove          {"confirm": "<your login>"}  Remove My Woodshed: stops your sessions, deletes your settings
 //   GET  /api/my/pulls           your open pull requests on every repo you may start on, and those waiting on your review, for the rail
 //   POST /api/my/pulls/<number>/review {"project": "<name>"}   the console's review of your own open pull request, now
@@ -140,6 +141,8 @@
 //                                local provider has no WOODSHED_LOCAL_SECRETS_DIR (providers/local/secretSlot.mjs)
 //   POST /api/secrets/<name>/reveal
 //   POST /api/secrets/<name>     {"value": "...", "confirm": "<name>"}
+//   POST /api/secrets/<name>/remove  {"confirm": "<name>", "store": {"kind", "prefix"}}   the secret deleted, where the store makes it again on its
+//                                next write (`removable` in GET's list); never one of the GitHub App's
 //   GET  /api/console-settings   the limits and retention numbers, the Slack channel, and the sessions holding data
 //   GET  /api/people             who may sign in, and who asks to (members.mjs)
 //   POST /api/people/invite|accept|decline|remove  {"login": "<handle>"}   an admin's change to that list
@@ -147,6 +150,8 @@
 //   POST /api/people/github-sessions  {"login": "<handle>", "on": true|false}   who starts sessions from GitHub and sees shared ones
 //   POST /api/people/assignable  {"login": "<handle>", "on": true|false}   who may be assigned a shared session (needs the above)
 //   POST /api/people/admin      {"login": "<handle>", "admin": true|false}   who is an admin; the last one keeps it
+//   POST /api/people/claude-plan  {"login": "<handle>", "on": true|false}   My settings' Also use it for shared sessions I
+//                                start, set for a member with a Claude token saved; their own next change wins
 //   POST /api/people/access     {"login": "<handle>", "access": "owner"|"member"|"contributor"|"private"}   a role on People,
 //                                which sets the three switches above at once (peopleRoles.mjs); behind a hosting proxy
 //                                Owner is the program's owner role and the rest its member role. Invite and add take
@@ -156,6 +161,7 @@
 //                                takes them off there. Invite, accept, decline and admin are not there
 //   POST /api/sessions/<id>/assign  {"to": "<handle>"|null}   a change of who has a shared session, by someone who can be assigned
 //   POST /api/people/slack       {"login": "<handle>", "slack": "U01ABC2DEF3" | "@handle" | ""}   links a member's Slack user by hand (slackPeople.mjs)
+//   POST /api/people/slack-confirm {"login": "<handle>", "slackId": "U01…"}   an admin confirms a link matched by email
 //   POST /api/access/ask|withdraw  a visitor, signed in but not on the list, asks to join or takes it back
 //   POST /api/console-settings   {"values": {"maxRunning": 6, ...}, "slackChannel": "C..."}   one card's changes, all or none
 //   POST /api/console-settings/webhooks  {"source": "github"|"slack", "off": true|false}   drop that source's webhooks (webhookSwitch.mjs)
@@ -399,7 +405,7 @@ const TERMINAL_PAGE_SCRIPTS = ['vendor/xterm/xterm.js', 'vendor/xterm/addon-fit.
 const MAX_BODY_BYTES = 16 * 1024;
 // A whole .env file, JSON-escaped, under Secrets Manager's 64 KB.
 const MAX_SECRET_BODY_BYTES = 160 * 1024;
-const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|assignable|github-sessions|admin|add|role|access)$/;
+const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|slack-confirm|assignable|github-sessions|admin|add|role|access|claude-plan)$/;
 const SESSION_PAGE_RE = /^\/s\/([0-9a-f]{8})$/;
 // A repo's settings page: its project's name, as Console settings' Repos card links it.
 const REPO_SETTINGS_PAGE_RE = /^\/console-settings\/repos\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -425,6 +431,8 @@ const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 // The tab a session opens on when none was picked for it, on a desktop and on a phone (viewPrefs.mjs).
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
 const MY_TOKEN_RE = /^\/api\/my\/claude-token(?:\/(remove|shared))?$/;
+// The person's own Slack link matched by email: confirm it is them, or turn it down (slackPeople.mjs).
+const MY_SLACK_RE = /^\/api\/my\/slack\/(confirm|decline)$/;
 const PULLS_FRESH_MS = 60_000;
 const MY_FILE_RE = /^\/api\/my\/files\/([a-z-]+)(\/reset)?$/;
 const MY_GITHUB_RE = /^\/api\/my\/github\/(identity|disconnect)$/;
@@ -465,7 +473,7 @@ const MAX_RESUME_MESSAGE_CHARS = 4000;
 const CLAUDE_LOGIN_RE = /^\/api\/sessions\/([0-9a-f]{8})\/claude-login$/;
 const APP_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/app\/(start|stop|setup)$/;
 const REVIEW_RE = /^\/api\/sessions\/([0-9a-f]{8})\/review$/;
-const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(\/reveal)?$/;
+const SECRET_RE = /^\/api\/secrets\/([a-z0-9-]+)(?:\/(reveal|remove))?$/;
 const SETUP_WRITE_RE = /^\/api\/setup\/github\/(manifest|paste|installation|restart)$/;
 const REVIEWER_SETUP_PATH = '/api/setup/github/reviewer';
 const WEBHOOK_RE = /^\/api\/webhook\/(rotate|apply|url)$/;
@@ -1217,7 +1225,9 @@ export function createHandler({
     const view = members.view();
     const logins = [...view.members, ...view.requests].flatMap((p) => [p.login, p.addedBy]).filter(Boolean);
     // Each member's role, named from their switches, and the roles People offers with what each gives.
-    view.members = view.members.map((m) => ({ ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login) }) }));
+    view.members = view.members.map((m) => ({
+      ...m, access: roleOf(m), accessDiffers: roleDiffers(m), ...(userSettings && { signIns: signInsOf(m.login), claudeShared: claudeSharedOf(m.login) }),
+    }));
     return reply(res, 200, {
       ...view, roles: ROLES.map(({ id, label, explain, privateSessions, admin, githubSessions, assignable }) => ({ id, label, explain, privateSessions, admin, githubSessions, assignable })), hosted: Boolean(members.hosted), names: namesFor(logins), slack: slackPeople ? slackPeople.links(view.members.map((m) => m.login)) : null, ...extra,
     });
@@ -1234,6 +1244,28 @@ export function createHandler({
     ].filter(Boolean);
   }
 
+  // My settings' switch for shared sessions on the person's own plan, for a member with a Claude token saved: whether it
+  // is on, and who set it last (null while it has its default). null with no token, where it does nothing.
+  function claudeSharedOf(login) {
+    const v = userSettings.view(login);
+    if (!v.claudeToken.set) return null;
+    return { on: Boolean(v.ownTokenForShared), set: v.ownTokenForSharedSet ?? null };
+  }
+
+  // An admin sets a member's switch for shared sessions on their own plan. The person's own next change wins.
+  function peopleClaudePlan(res, { handle, on, by }) {
+    if (!userSettings) return reply(res, 404, { error: 'this console has no My settings' });
+    if (typeof on !== 'boolean') return reply(res, 400, { error: 'on must be true or false' });
+    if (!members.isMember(handle)) return reply(res, 404, { error: `@${handle} is not a member` });
+    try {
+      userSettings.setOwnTokenForShared(handle, on, { by });
+    } catch (err) {
+      if (err.shown) return reply(res, 409, { error: err.message });
+      throw err;
+    }
+    return peopleReply(res);
+  }
+
   async function slackSearchReply(res, query) {
     if (!members || !slackPeople) return reply(res, 404, { error: 'this console has no Slack' });
     try {
@@ -1243,6 +1275,18 @@ export function createHandler({
       console.error('console: Slack members not searched', { message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 502, { error: 'Slack did not answer; try again' });
     }
+  }
+
+  // Confirming a Slack link matched by email, or turning one down: the store's refusal is said as it is.
+  function slackLinkWrite(res, change, then) {
+    if (!slackPeople) return reply(res, 404, { error: 'this console has no Slack' });
+    try {
+      change();
+    } catch (err) {
+      if (err.shown) return reply(res, 409, { error: err.message });
+      throw err;
+    }
+    return then();
   }
 
   async function peopleSlack(res, { handle, value, by }) {
@@ -1361,9 +1405,11 @@ export function createHandler({
     if (!handle) return reply(res, 400, { error: 'login must be a GitHub handle' });
     const action = pathname.split('/').pop();
     if (action === 'slack') return peopleSlack(res, { handle, value: body?.slack, by: login });
+    if (action === 'slack-confirm') return slackLinkWrite(res, () => slackPeople.confirm({ login: handle, by: login, slackId: body?.slackId ?? null }), () => peopleReply(res));
     if (action === 'access') return peopleAccess(res, { handle, access: body?.access, by: login });
     if (action === 'assignable') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setAssignable });
     if (action === 'github-sessions') return peopleSwitch(res, { handle, on: body?.on, by: login, set: members.setGithubSessions });
+    if (action === 'claude-plan') return peopleClaudePlan(res, { handle, on: body?.on, by: login });
     if (members.hosted && ['add', 'remove', 'role', 'admin', 'invite', 'accept', 'decline'].includes(action)) {
       return hostedPeopleWrite(res, { action, handle, body, by: login });
     }
@@ -1649,11 +1695,14 @@ export function createHandler({
     const name = secretMatch?.[1];
     const expected = secretMatch ? name : action === 'rotate' ? WEBHOOK_SECRET : 'webhook';
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'body must be a JSON object' });
-    const confirmed = Boolean(secretMatch?.[2]) || body.confirm === expected;
+    const secretAction = secretMatch?.[2];
+    // Show needs no typed name; Replace and Remove do.
+    const confirmed = secretAction === 'reveal' || body.confirm === expected;
     if (!confirmed) return reply(res, 400, { error: `type ${expected} to confirm` });
     try {
-      if (secretMatch?.[2]) return reply(res, 200, { value: await settings.reveal(name) });
-      if (secretMatch) await settings.replace(name, body.value);
+      if (secretAction === 'reveal') return reply(res, 200, { value: await settings.reveal(name) });
+      if (secretAction === 'remove') await settings.remove(name, body.store ?? null);
+      else if (secretMatch) await settings.replace(name, body.value);
       else if (action === 'rotate') await settings.rotateWebhookSecret();
       else if (action === 'apply') await settings.applyWebhook();
       else await settings.setWebhookUrl(body.url);
@@ -1843,6 +1892,8 @@ export function createHandler({
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
+      // Their own Slack link (slackPeople.mjs), which they confirm or turn down here: null where the console has no Slack.
+      slack: slackPeople ? { link: slackPeople.linkOf(login) } : null,
       limit: config.maxPrivatePerPerson, limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
       // A console that started with no repo: the setup card sends an admin to add one on Console settings.
       repoNeeded: !hasRepo(config),
@@ -2286,14 +2337,31 @@ export function createHandler({
     req.pipe(upstream);
   }
 
-  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing.
+  // The Chat tab's answer, with only the fields statusd reads: it checks them against the pane before typing. Each
+  // question has one option picked (`pick`), or text of the person's own (`text`); a multi-select one the options
+  // turned on (`picks`), its own text, or both.
   function answerBody(body) {
     const str = (v) => typeof v === 'string' && v.length <= 1000;
     if (body?.kind === 'question' && Array.isArray(body.questions) && body.questions.length >= 1 && body.questions.length <= 4) {
       const descriptionsOf = (q) => (Array.isArray(q.descriptions) && q.descriptions.length === q.options.length
         && q.descriptions.every((d) => typeof d === 'string' && d.length <= 300) ? { descriptions: q.descriptions } : {});
-      const questions = body.questions.map((q) => (str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str)
-        && Number.isInteger(q.pick) && q.pick >= 0 && q.pick < q.options.length ? { question: q.question, options: q.options, ...descriptionsOf(q), pick: q.pick } : null));
+      // One line: it is typed into the picker's row, where an Enter would answer.
+      const own = (v) => str(v) && v.trim() && !/[\u0000-\u001f\u007f]/.test(v);
+      const pickedOf = (q) => {
+        const index = (n) => Number.isInteger(n) && n >= 0 && n < q.options.length;
+        if (q.text !== undefined && !own(q.text)) return null;
+        const text = q.text === undefined ? {} : { text: q.text };
+        if (q.multiSelect === true) {
+          return Array.isArray(q.picks) && q.picks.every(index) && new Set(q.picks).size === q.picks.length && (q.picks.length || text.text)
+            ? { multiSelect: true, picks: q.picks, ...text } : null;
+        }
+        if (text.text) return q.pick === undefined ? text : null;
+        return index(q.pick) ? { pick: q.pick } : null;
+      };
+      const questions = body.questions.map((q) => {
+        const picked = str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str) ? pickedOf(q) : null;
+        return picked && { question: q.question, options: q.options, ...descriptionsOf(q), ...picked };
+      });
       return questions.every(Boolean) ? { kind: 'question', questions } : null;
     }
     if (body?.kind === 'approval' && (body.decision === 'approve' || body.decision === 'deny')
@@ -2553,10 +2621,15 @@ export function createHandler({
     if (action === 'answer') {
       const sent = answerBody(body);
       if (!sent) return reply(res, 400, { error: 'not an answer: a question\'s picks, or approve or deny' });
-      // Which picks, never their text: an answer can say anything.
+      // Which picks, never their text: an answer can say anything. `own` is an answer of the person's own.
+      const picksOf = (q) => {
+        const numbers = (q.multiSelect ? q.picks : q.pick === undefined ? [] : [q.pick]).map((n) => n + 1);
+        const all = q.text ? [...numbers, 'own'] : numbers;
+        return q.multiSelect ? all : all[0];
+      };
       console.log('console: answer typed in from the page', {
         id: session.id, kind: sent.kind,
-        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map((q) => q.pick + 1) } : { decision: sent.decision }),
+        ...(sent.kind === 'question' ? { questions: sent.questions.length, picks: sent.questions.map(picksOf) } : { decision: sent.decision }),
       });
       // Its card changes from what this does: read again in a moment, and often for a while.
       fleet.soon?.(session);
@@ -3123,6 +3196,18 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    const mySlack = MY_SLACK_RE.exec(pathname);
+    if (mySlack) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const slackId = typeof body?.slackId === 'string' ? body.slackId : null;
+      return slackLinkWrite(res, () => (mySlack[1] === 'confirm' ? slackPeople.confirm({ login, by: login, slackId }) : slackPeople.decline({ login, slackId })),
+        () => reply(res, 200, myView(login)));
+    }
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
     if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);
@@ -3213,7 +3298,9 @@ export function createHandler({
       const startedBy = login ?? body.startedBy;
       if (typeof startedBy !== 'string' || !startedBy) return reply(res, 400, { error: 'startedBy is required' });
       try {
-        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? '') });
+        // Only a starter the console signed in may run it on their own Claude: a body's name could be anyone's, and a
+        // console with sign-in off answers its local login for whoever reaches it.
+        const session = await fleet.startManual({ number, startedBy, prompt: String(body.prompt ?? ''), signedIn: signInOn() && Boolean(login) });
         return reply(res, 201, publicSession(session));
       } catch (err) {
         return reply(res, 409, { error: err.message });
@@ -3551,7 +3638,8 @@ function accessList(auth, members) {
 
 /**
  * Someone else's private session is nobody's to open. A shared one is for members with sessions from GitHub (People);
- * a console with no sign-in or no list has nobody to tell apart.
+ * a console with no sign-in or no list has nobody to tell apart. A question from Slack is its asker's alone (canSee),
+ * and as its container is a shared session's, with a checkout and a terminal, its asker needs sessions from GitHub too.
  * @returns {boolean}
  */
 export function canOpen(session, login, members) {
@@ -3686,10 +3774,10 @@ export function createConsoleUpgrade({ config, fleet, auth = null, members = nul
  *   (databases.mjs), `webhooks` hands GitHub and Slack events to webhookDispatch.mjs, and `webhookUrl` is where GitHub
  *   should post them
  *   `config` is loadConfig()'s, read again when left out
- *   `repos` and `projectReadiness` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
+ *   `repos`, `projectReadiness` and `imageBuilds` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
  *   only the dev console's stand-in (scripts/devHostConsole.mjs) passes them here
  */
-export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null }) {
+export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null }) {
   const first = given ?? loadConfig();
   const store = openStore(first.stateDir);
   // An App saved on the setup page is the console's own from the next start.
@@ -3699,7 +3787,7 @@ export async function startConsole({ provider, config: given = null, repos = nul
   const trusted = loaded.trustedIdentitySecret ? createTrustedIdentity({ secret: loaded.trustedIdentitySecret }) : null;
   console.log('console: hosted mode', { githubBroker: Boolean(loaded.githubBroker), trustedIdentity: Boolean(trusted) });
   await checkGh();
-  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources });
+  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds });
   const { config, handle } = installation;
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {

@@ -101,7 +101,7 @@ test('the view lists every secret without a value, and the webhook as GitHub and
   assert.deepEqual(view.secrets.map((s) => [s.name, s.set, s.readable]), [
     ['anthropic-api-key', true, false], ['openai-api-key', false, false], ['gemini-api-key', false, false], ['registry-token', true, true],
     ['github-app-key', true, false], ['github-webhook-secret', false, true], ['github-app-client-secret', false, false],
-    ['github-reviewer-app-key', false, false], ['slack-bot-token', false, false], ['slack-signing-secret', false, false],
+    ['github-reviewer-app-key', false, false], ['slack-bot-token', false, false], ['slack-signing-secret', false, false], ['antigravity-oauth-client-secret', false, false],
   ]);
   assert.ok(!JSON.stringify(view).includes('sk-ant-old'));
   assert.equal(view.webhook.expectedUrl, 'https://abc.lambda-url.us-east-1.on.aws/github');
@@ -159,6 +159,71 @@ test('a missing secret is creatable only on a store that makes it when first wri
   await local.replace('openai-api-key', 'sk-test-1');
   const after = (await local.view()).secrets.find((s) => s.name === 'openai-api-key');
   assert.deepEqual([after.exists, after.set, after.creatable], [true, true, false]);
+});
+
+test('Remove deletes a secret only where the store makes it again, never the GitHub App\'s own', async () => {
+  // AWS: Terraform makes each secret, so a deleted one would have no Set until the next apply.
+  const { settings, store } = setup();
+  assert.ok((await settings.view()).secrets.every((s) => !s.removable));
+  await assert.rejects(settings.remove('registry-token'), (err) => err.shown && /cannot make a secret again/.test(err.message));
+  assert.ok(!store.calls.some(([call]) => call === 'delete-secret'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-remove-'));
+  const local = createSettings({
+    config: { repo: 'o/r', installSecrets: INSTALL_SECRETS, githubApp: { appId: '1', installationId: '2' } },
+    secrets: createLocalStore({ dir, key: crypto.randomBytes(32), specs: SPECS }),
+    appKey: { current: () => null, set() {} },
+    appApi: { async hookConfig() { return {}; }, async app() { return {}; } },
+    webhookUrl: async () => null,
+  });
+  await local.replace('registry-token', 'npm_x');
+  await local.replace('openai-api-key', 'sk-test-1');
+  await local.replace('github-app-client-secret', 'client-secret');
+  await local.replace('github-reviewer-app-key', PEM);
+  await local.replace('slack-bot-token', 'xoxb-1');
+  await local.replace('slack-signing-secret', 'abcdef0123456789');
+  const removable = (await local.view()).secrets.filter((s) => s.removable).map((s) => s.name);
+  assert.deepEqual(removable, ['openai-api-key', 'registry-token'], 'set, and none of the Apps\' or Slack\'s: an unset one has nothing to remove');
+  await assert.rejects(local.remove('github-app-client-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
+  // GitHub shows the reviewer App's key once, and every review it submits reads it.
+  await assert.rejects(local.remove('github-reviewer-app-key'), (err) => err.shown && /reviewer App's key, which GitHub shows only once/.test(err.message));
+  assert.equal(await local.reveal('registry-token'), 'npm_x');
+  for (const name of ['slack-bot-token', 'slack-signing-secret']) {
+    await assert.rejects(local.remove(name), (err) => err.shown && /Disconnect it on Settings, Slack/.test(err.message), name);
+  }
+  const kept = (await local.view()).secrets.filter((s) => ['github-reviewer-app-key', 'slack-bot-token', 'slack-signing-secret'].includes(s.name));
+  assert.deepEqual(kept.map((s) => [s.name, s.set]), [['github-reviewer-app-key', true], ['slack-bot-token', true], ['slack-signing-secret', true]], 'still there');
+  await assert.rejects(local.remove('github-webhook-secret'), (err) => err.shown && /GitHub App's own/.test(err.message));
+  await assert.rejects(local.remove('no-such-secret'), (err) => err.shown && /no secret called/.test(err.message));
+
+  await local.remove('registry-token');
+  const after = (await local.view()).secrets.find((s) => s.name === 'registry-token');
+  assert.deepEqual([after.exists, after.set, after.creatable, after.removable], [false, false, true, false], 'gone, and Set brings it back');
+  await assert.rejects(local.reveal('registry-token'), /no value yet/);
+  await local.replace('registry-token', 'npm_y');
+  assert.equal(await local.reveal('registry-token'), 'npm_y');
+});
+
+test('where the page chooses the store, Remove goes ahead only on the store the page showed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-remove-store-'));
+  const store = createLocalStore({ dir, key: crypto.randomBytes(32), specs: SPECS });
+  // As the dashboard's slot (providers/local/secretSlot.mjs) describes its choice; another tab can switch it.
+  let choice = { kind: 'aws', prefix: 'team-a/' };
+  const slot = { ...store, createsOnWrite: true, describe: () => ({ ...choice, dir: null, defaultPrefix: 'woodshed/' }) };
+  const local = createSettings({
+    config: { repo: 'o/r', installSecrets: INSTALL_SECRETS, githubApp: { appId: '1', installationId: '2' } },
+    secrets: slot, appKey: { current: () => null, set() {} },
+    appApi: { async hookConfig() { return {}; }, async app() { return {}; } }, webhookUrl: async () => null,
+  });
+  await local.replace('registry-token', 'npm_x');
+  const changed = (err) => err.shown && /secrets manager was changed since this page loaded, so nothing was removed/.test(err.message);
+  await assert.rejects(local.remove('registry-token'), changed, 'a request that names no store');
+  choice = { kind: 'aws', prefix: 'team-b/' };
+  await assert.rejects(local.remove('registry-token', { kind: 'aws', prefix: 'team-a/' }), changed, 'switched in another tab');
+  await assert.rejects(local.remove('registry-token', { kind: 'local', prefix: null }), changed);
+  assert.equal(await local.reveal('registry-token'), 'npm_x', 'nothing removed');
+  await local.remove('registry-token', { kind: 'aws', prefix: 'team-b/' });
+  await assert.rejects(local.reveal('registry-token'), /no value yet/);
 });
 
 test('a session secret can be shown; the Anthropic key and the App key cannot', async () => {

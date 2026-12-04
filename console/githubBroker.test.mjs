@@ -180,6 +180,19 @@ test('with a broker, each project\'s console, sessions and ask sessions get thei
   assert.deepEqual([api.project, api.default], ['api', false]);
   await api.sessions.token();
   assert.equal(asked.at(-1).repo, 'acme/api');
+  await api.workflowSessions.token();
+  assert.deepEqual(asked.at(-1), { repo: 'acme/api', permissions: { ...SESSION_PERMISSIONS, workflows: 'write' } }, 'a project that allows workflows asks for them');
+
+  // A broker that answers the workflows ask with the ordinary permissions: that token is not used as one with workflows.
+  const narrow = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const { workflows, ...rest } = body.permissions;
+    return json(200, { token: 'ghs_narrow', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), permissions: rest });
+  };
+  t.mock.method(console, 'warn', () => {});
+  const narrowed = createProjectTokens({ config, fetchImpl: narrow }).forSession({ project: 'api' });
+  await assert.rejects(narrowed.workflowSessions.token(), /may do less than was asked: workflows/);
+  assert.equal((await narrowed.sessions.token()).token, 'ghs_narrow', 'the ordinary token is still fine');
   assert.equal(createProjectTokens({ config: { ...config, githubBroker: null } }), null, 'neither an App nor a broker: no tokens');
 });
 

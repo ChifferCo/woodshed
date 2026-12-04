@@ -520,7 +520,7 @@
     if (oneList()) return (lastRailMine = true);
     if (onMy) lastRailMine = true;
     else if (onShared || !id) lastRailMine = false;
-    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
+    else if (currentSession) lastRailMine = W.isPrivate(currentSession) || myQuestion(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
     return lastRailMine;
   }
 
@@ -1256,8 +1256,15 @@
     return [...list.filter(isPinned), ...list.filter((s) => !isPinned(s))];
   }
 
-  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet.
+  // A question you asked in Slack is on Mine, not Everyone: only you open it (W.inMine).
+  function myQuestion(s) {
+    return W.isQuestion(s) && W.inMine(s, data?.login);
+  }
+
+  // Private is told apart only where it sits beside a shared session, so a rail of one's own stays quiet. A question
+  // always says Slack: it is neither a private session of yours nor shared work.
   function showOwnerTag(s) {
+    if (W.isQuestion(s)) return true;
     // Production data is said on every card that has seen it, whatever else the rail lists.
     if (s.taintedAt) return true;
     if (!W.isPrivate(s)) return Boolean(s.assignee);
@@ -1314,7 +1321,7 @@
   // The name on a card's line two, only where the card does not already say it: on Mine a shared session someone else
   // started, on Everyone one nobody has. Everyone names whoever has a session in its Assigned tag instead.
   function cardPerson(s) {
-    if (W.isPrivate(s)) return null;
+    if (W.isPrivate(s) || myQuestion(s)) return null;
     if (railMine()) return W.sameLogin(s.startedBy, data.login) ? null : ['from ', W.person(s.startedBy)];
     return s.assignee ? null : ['from ', W.person(s.startedBy)];
   }
@@ -1661,7 +1668,7 @@
     // The people filter belongs to Everyone: each person's shared sessions, as the old Shared page's dropdown showed them.
     railFrame.picker.el.hidden = railMine();
     if (!railMine()) {
-      const shared = data.sessions.filter((s) => !W.isPrivate(s));
+      const shared = data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s));
       const counts = { '': shared.length };
       for (const s of shared) if (s.assignee) counts[s.assignee] = (counts[s.assignee] || 0) + 1;
       railFrame.picker.update({ logins, picked, counts });
@@ -1809,7 +1816,7 @@
   function railListing() {
     if (data.onePerson === true) return data.sessions;
     if (railMine()) return data.sessions.filter((s) => W.inMine(s, data.login));
-    return data.sessions.filter((s) => !W.isPrivate(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    return data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
@@ -1863,7 +1870,7 @@
   }
 
   function waitingMine() {
-    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForRetry(s)).length;
+    return data.sessions.filter((s) => s.owner === data.login && s.status === 'queued' && !W.waitsForProvider(s)).length;
   }
 
   // ⌘. hides the rail, as the shed's; this browser remembers it.
@@ -2140,7 +2147,10 @@
       row('Runs on', claude),
       s.kind !== 'ask' && s.runsOn && row('Pauses', limitsLine(s)),
       !W.isPrivate(s) && s.kind !== 'ask' && row('Assigned to', assignedLine(s)),
-      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      // A question opens to its asker alone here (sessions.mjs, canSee); its Slack thread is anyone's there.
+      row('Visible to', W.isPrivate(s) ? 'Only you'
+        : W.isQuestion(s) ? `${myQuestion(s) ? 'Only you' : 'Only the person who asked'} on the console; anyone in its Slack thread follows up there`
+          : 'Everyone on the console'),
       W.isPrivate(s) && s.kind !== 'ask' && s.branch && !['pr', 'branch'].includes(inviteTargetOf(s).state)
         && row('Invite', 'Invite shows in the bar once GitHub has the branch: the session pushes when it commits and when it stops'),
       s.taintedAt && row('Production data', `Since ${W.ago(s.taintedAt)}: it reaches only the console, its databases and your organization's private repos, and all it kept is deleted when it is removed`),
@@ -2657,13 +2667,13 @@
   function terminalBody(s) {
     if (s.status === 'starting' && s.startedAt) return startingBody(s);
     if (W.linePlace(s, data.sessions)) return lineBody(s);
-    if (W.waitsForRetry(s) && s.waitProgress?.steps?.length) return waitingBody(s);
+    if (W.waitsForProvider(s) && s.waitProgress?.steps?.length) return waitingBody(s);
     const waiting = {
-      queued: W.waitsForRetry(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '']
+      queued: W.waitsForProvider(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '', s.error]
         : ['Waiting for a free slot', `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
       stopping: ['Stopping', 'Committing and pushing work in progress, then removing the container.'],
     }[s.status];
-    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]));
+    if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]), waiting[2] && h('p', { class: 'hint' }, `Why: ${waiting[2]}`));
     if (W.isResumable(s)) return keptBody(s);
     const paused = W.isPaused(s);
     const facts = [
@@ -2740,6 +2750,7 @@
     return h('div', { class: 'ended starting' },
       h('div', { class: 'start-head' }, h('h2', null, words.title ?? 'Waiting for room'), since && h('span', { class: 'start-clock' }, W.clock(since))),
       words.detail && h('p', null, words.detail),
+      s.error && h('p', { class: 'hint' }, `Why: ${s.error}`),
       startSteps(steps));
   }
 
@@ -3088,8 +3099,8 @@
     if (!s) return `missing:${id}:${routePending}:${loadError}`;
     if (s.status === 'starting') return `${s.id}:starting:${Date.now()}`;
     // A wait with steps counts its seconds, as a start does.
-    if (W.waitsForRetry(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
-    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}`;
+    if (W.waitsForProvider(s) && s.waitProgress) return `${s.id}:waiting:${Date.now()}`;
+    return s.status === 'running' ? `${agentTermKey(s)}` : `${s.id}:${s.status}:${s.stopReason}:${s.stoppedBy}:${s.head}:${s.prUrl}:${s.kept}:${s.slackPostedAt}:${s.prClosedAt}:${Boolean(s.qa?.hasLog)}:${Boolean(s.review?.hasLog)}:${W.isAdmin()}:${data?.login}:${s.status === 'queued' ? s.error : ''}`;
   }
 
   function setReviewHidden(hidden) {
@@ -3161,7 +3172,7 @@
     }
     if (sharedHome) sharedHome.el.hidden = !onShared;
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
-    if (onShared && !narrow.matches) sharedHome.update({ data, picked });
+    if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });
     const key = bodyKey(s);
     if (slots.bodyKey !== key) {
       slots.bodyKey = key;

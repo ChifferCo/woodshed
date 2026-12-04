@@ -37,6 +37,17 @@ test('Mine holds your private sessions and the shared ones you started or have, 
   assert.equal(W.inMine({ owner: null, startedBy: null, assignee: null }, null), false, 'no login, no shared session is anyone\'s');
 });
 
+test('a question you asked in Slack is on Mine, and someone else\'s is not', () => {
+  const W = common();
+  const ask = { kind: 'ask', owner: null, startedBy: 'slack:U1', assignee: null };
+  assert.equal(W.inMine({ ...ask, openTo: 'Allen' }, 'allen'), true, 'yours, whatever GitHub\'s capitals');
+  assert.equal(W.inMine({ ...ask, openTo: 'mia' }, 'allen'), false);
+  assert.equal(W.inMine({ ...ask, openTo: null, askerLogin: 'allen' }, 'allen'), false, 'an openTo of null is nobody\'s, whoever its plan ran on');
+  assert.equal(W.inMine({ ...ask, askerLogin: 'allen' }, 'allen'), true, 'made before openTo was kept: the asker its plan recorded');
+  assert.equal(W.inMine({ ...ask, openTo: 'allen' }, null), false);
+  assert.equal(W.isQuestion(ask), true);
+});
+
 test('a review or QA the console ran on a pull request is no one\'s to take: it goes to its own zone, never Unassigned', () => {
   const W = common();
   const shared = { owner: null, startedBy: 'allen', assignee: null, kind: 'pr', status: 'running', state: 'working' };

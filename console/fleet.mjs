@@ -9,10 +9,11 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
+import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
-import { finishedComment, runningComment } from './qaSessions.mjs';
+import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
@@ -39,6 +40,8 @@ const HANDOFF_READ_TIMEOUT_MS = 20_000;
 // How long the repos a session's owner may start on are kept, for the pull requests it reports (reportableRepos).
 const STARTABLE_KEEP_MS = 60_000;
 const STATUS_TIMEOUT_MS = 5_000;
+// A picture handed to a running session: up to 10 MB over the session's network.
+const UPLOAD_TIMEOUT_MS = 60_000;
 // The tick reads this many sessions' statusd at once: one that does not answer holds up only its own read.
 const STATUS_READS_AT_ONCE = 8;
 // A session the console just sent something to is read often this long, so its card says Working within a second or
@@ -80,7 +83,9 @@ const FORGET_TIMEOUT_MS = 30_000;
 const NO_ROOM_RE = /limit on the number of vCPUs|LimitExceeded|Capacity is unavailable|RESOURCE:(CPU|MEMORY)/i;
 // A start AWS had no room for waits in the queue this long before it is tried again.
 const NO_ROOM_RETRY_MS = 60_000;
-// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on.
+// The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
+// console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
+// with no sign-in takes the name from the request's body, which could name anyone.
 const GITHUB_TRIGGERS = new Set(['label', 'comment', 'qa', 'review']);
 // The merge risk labels' colours, the Actions review's.
 const MERGE_RISK_COLORS = { Low: '0e8a16', Medium: 'fbca04', High: 'd93f0b' };
@@ -149,10 +154,21 @@ function shown(message) {
   return Object.assign(new Error(message), { shown: true });
 }
 
-/** @returns {string}  why a start failed, said plainly when AWS had no room for it */
-export function startError(err) {
+// A launcher that has no room for now throws `Capacity is unavailable: <why>` (providers/README.md): the reason is its own.
+const PROVIDER_REASON_RE = /Capacity is unavailable: (.+)/i;
+
+/**
+ * @param {unknown} err
+ * @param {{name?: string|null}|null} [provider]  where sessions run
+ * @returns {string}  why a start failed. When there was no room: a launcher's own `Capacity is unavailable: <why>` is
+ *   its `<why>`; ECS's words are put in AWS's (Fargate's quota); on any other provider the raw line stays, the page supplying the provider's words.
+ */
+export function startError(err, provider = null) {
   const line = firstLine(err);
   if (!NO_ROOM_RE.test(line)) return line;
+  const own = PROVIDER_REASON_RE.exec(line);
+  if (own) return own[1].trim();
+  if (provider?.name && provider.name !== 'aws') return line;
   return `AWS has no room for another session: the account's Fargate vCPU quota or the region's capacity is used up. Stop a session and try again, or raise the quota (${line})`;
 }
 
@@ -181,12 +197,13 @@ const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'E
  * @param {string} path
  * @param {{body?: object, timeoutMs?: number}} [opts]
  */
-export async function callStatusd(session, method, path, { body, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
+export async function callStatusd(session, method, path, { body, raw = null, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
   const { host, statusPort } = session.endpoint;
+  // `raw` is a file's bytes, as statusd's /upload takes them.
   const res = await fetch(`http://${host}:${statusPort}${path}`, {
     method,
-    headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { authorization: `Bearer ${session.token}`, 'content-type': raw ? 'application/octet-stream' : 'application/json' },
+    body: raw ?? (body ? JSON.stringify(body) : undefined),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
@@ -273,11 +290,93 @@ export function refusalComment({ login, label, unlabeled, member, publicUrl, con
  * @returns {string}
  */
 export function failedComment({ session, publicUrl, linkQuery = null, consoleName = DEFAULT_CONSOLE_NAME, label = 'woodshed' }) {
+  // No Claude to run on: the reason names the starter's own settings (no token saved, their switch off), which the
+  // issue's readers need not see, a public repo's above all. The card says it, with its fixes; this points there.
+  if (session.noClaude) {
+    return [
+      `The ${consoleName} session for @${session.startedBy} did not start: it has no Claude to run on. ${noClaudeHint(publicUrl, session.id, linkQuery)}`,
+      '',
+      `Then add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
+    ].join('\n');
+  }
   return [
     `The ${consoleName} session for @${session.startedBy} failed to start. The console shows why${publicUrl ? `: ${sessionLink(publicUrl, session.id, linkQuery)}` : '.'}`,
     '',
     `Add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
   ].join('\n');
+}
+
+/**
+ * Where a public comment sends its readers for why a session has no Claude to run on: the session's page, which says it.
+ * @returns {string}
+ */
+export function noClaudeHint(publicUrl, id, linkQuery = null) {
+  return publicUrl ? `The console says why and how to fix it: ${sessionLink(publicUrl, id, linkQuery)}` : 'The console says why and how to fix it.';
+}
+
+/**
+ * Why a session that would run on the console's Anthropic key cannot, and the two ways to fix it: the person's own
+ * Claude token, or the console's key. Links where the console has an address.
+ * @param {{login: string|null, why: 'no-token'|'switched-off'|'token-unread'|'not-vouched'|'slack'|'asker-unlinked'|'asker-unconfirmed'|
+ *   'asker-refused'|'asker-no-token'|'asker-switched-off', reason?: string}} noClaude  whose plan it would have run on,
+ *   and why it does not; `asker-*` are a question from Slack's, whose login is its first asker's on GitHub (fleet.mjs,
+ *   askPlan), and `reason` the check an asker failed (teamKeyReason)
+ * @param {string|null} publicUrl
+ * @param {{markdown?: boolean, shown?: boolean, sessionUrl?: string|null}} [opts]  markdown for a Slack thread; plain for
+ *   the session's card. `shown`: said in a question's Slack thread, which the whole channel reads, so an asker's reason
+ *   names no one's link to GitHub and none of their settings, only every fix and the session's page (`sessionUrl`),
+ *   which says which. A comment on GitHub says none of it (noClaudeHint)
+ * @returns {string}
+ */
+export function noClaudeText({ login, why, reason = null }, publicUrl = null, { markdown = true, shown = false, sessionUrl = null } = {}) {
+  const at = (path, words) => (markdown && publicUrl ? `[${words}](${publicUrl.replace(/\/+$/, '')}${path})` : words);
+  const key = markdown ? '`anthropic-api-key`' : 'anthropic-api-key';
+  const mySettings = at('/settings#claude', 'My settings → Claude');
+  const secrets = at('/secrets#secret-anthropic-api-key', 'Settings → Secrets & webhooks');
+  const peoplePage = at('/people', 'People');
+  const noKey = 'and this console has no Anthropic key for it to run on instead.';
+  const keyFix = `an admin can set ${key} on ${secrets}`;
+  const switchName = '"Also use it for shared sessions I start"';
+  const asker = why?.startsWith('asker-');
+  // A Slack thread: one sentence whatever the asker's reason, naming no one, with the session's page for which. A token
+  // not read just now is said there too: that one would tell the channel they saved one.
+  if (shown && (asker || why === 'token-unread')) {
+    // The page opens only for the person who asked (sessions.mjs, canSee): the rest of the thread is not sent to a
+    // page that refuses them.
+    const which = sessionUrl ? ` The question's page says which, for the person who asked: ${sessionUrl}` : '';
+    return `this question cannot run on the Claude of the person who asked, ${noKey} To fix it, the person who asked can save `
+      + `their Claude token and keep ${switchName} on, on ${mySettings}, and confirm their Slack account on `
+      + `${at('/settings#my-slack', 'My settings → Slack')}, an admin can check their Slack link and Sessions from GitHub on `
+      + `${peoplePage}, or ${keyFix}.${which}`;
+  }
+  // A handle GitHub gave another account since is fixed by linking the person's current account, not by a switch.
+  const otherAccount = /another account/.test(reason ?? '');
+  const person = {
+    'no-token': `@${login} has no Claude token saved, ${noKey}`,
+    'switched-off': `@${login} has their own Claude switched off for shared sessions, ${noKey}`,
+    'token-unread': `@${login}'s Claude token could not be read just now, ${noKey}`,
+    'not-vouched': 'it runs on this console\'s Anthropic key, and none is set.',
+    slack: 'questions from Slack run on this console\'s Anthropic key, and none is set.',
+    // A question runs on its first asker's own Claude, found through their Slack link on People.
+    'asker-unlinked': `the person who asked is not linked to a GitHub account on People, so the question cannot run on their own Claude, ${noKey}`,
+    'asker-unconfirmed': `the person who asked has a Slack link on People that was matched by email and not confirmed yet, so the question cannot run on their own Claude, ${noKey}`,
+    'asker-refused': `@${login}, who asked, may not run it on their own Claude (${reason ?? 'refused'}), ${noKey}`,
+    'asker-no-token': `@${login}, who asked, has no Claude token saved, ${noKey}`,
+    'asker-switched-off': `@${login}, who asked, has their own Claude switched off for shared sessions and questions, ${noKey}`,
+  }[why];
+  if (why === 'token-unread') return `${person} Start it again in a minute, or ${keyFix}.`;
+  const own = {
+    'switched-off': `@${login} can turn on ${switchName} on ${mySettings}`,
+    'asker-switched-off': `@${login} can turn on ${switchName} on ${mySettings}`,
+    'no-token': `@${login} can save their Claude token on ${mySettings}`,
+    'asker-no-token': `@${login} can save their Claude token on ${mySettings}`,
+    'asker-unlinked': `an admin can link their Slack account to their GitHub account on ${peoplePage}`,
+    'asker-unconfirmed': `they can confirm their Slack account on ${at('/settings#my-slack', 'My settings → Slack')}, or an admin can confirm it on ${peoplePage}`,
+    'asker-refused': otherAccount
+      ? `an admin can link their Slack account to their current GitHub account on ${peoplePage}`
+      : `an admin can turn on Sessions from GitHub for @${login} on ${peoplePage}`,
+  }[why] ?? null;
+  return `${person} To fix it, ${own ? `${own}, or ` : ''}${keyFix}.`;
 }
 
 // What Details lists of the messages between a person's sessions (noteMessage): the newest, each cut to a line.
@@ -310,9 +409,11 @@ export function createFleet({
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null,
 }) {
   const { state } = store;
+  // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
+  const runsClaude = (session) => !session.options?.agent || session.options.agent === 'claude';
   // Each repo's label and whether its label and /woodshed comments start anything (repoTriggers.mjs).
   const triggersOf = (project) => repoTriggers?.of(project?.name ?? null) ?? { label: config.label, labels: true, comments: true };
   const nowIso = () => new Date(now()).toISOString();
@@ -483,6 +584,8 @@ export function createFleet({
       // The author's model picks, `claude=sonnet codex=gpt-5`; a reviewer with none runs on its default (session/review.sh).
       const reviewModels = agents.reviewModelsText(session.review.models);
       if (reviewModels) env.REVIEW_MODELS = reviewModels;
+      // Antigravity CLI on its author's own Google login: the console adds it to agy's calls (antigravityLoginProxy.mjs).
+      if (session.review.agents?.includes('antigravity') && session.review.ownSignIns?.antigravity) env.REVIEW_ANTIGRAVITY_AUTH = 'own';
       if (session.review.agents?.includes('opencode') && session.review.ownSignIns?.opencode?.provider) env.REVIEW_OPENCODE_PROVIDER = session.review.ownSignIns.opencode.provider;
     } else if (session.kind === 'pr') env.PR = String(session.number);
     else {
@@ -558,7 +661,7 @@ export function createFleet({
         }
       }
       // Root on the machine could join the session to any network again: only a session without it is locked down.
-      if (session.endpoint.docker === 'host') {
+      if (session.endpoint.docker === 'host' && !session.endpoint.lockdownOutside) {
         throw shown('this session holds the machine\'s Docker socket, which could undo a lockdown: start a new My Woodshed session, which production access starts without it');
       }
       if (typeof launcher.lockDown !== 'function') throw shown(`this console's sessions (${launcher.kind}) cannot be locked down`);
@@ -693,17 +796,96 @@ export function createFleet({
   // Only a label or a /woodshed comment: GitHub says who that was, and checked their write access. Whether or not the
   // console makes the session's databases: the entrypoint asks the session API's /settings for the plan either way, so
   // a console with no db-admin (or a project with no database) is no reason to fall back to a team key it may not have.
+  // `why` says, when it is the team key, why not the starter's plan: what the page and the issue say when the console
+  // has no team key either (noClaudeText).
   async function planFor(session) {
-    if (session.owner || !GITHUB_TRIGGERS.has(session.trigger) || session.review?.teamKey || session.qa?.teamKey) return null;
-    await userSettings?.refresh?.(session.startedBy, { force: true });
-    if (!userSettings?.usesOwnTokenForShared(session.startedBy)) return null;
-    try {
-      if (await userSettings.claudeToken(session.startedBy)) return session.startedBy;
-      console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: session.startedBy });
-    } catch (err) {
-      console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: session.startedBy, message: firstLine(err) });
+    if (isAsk(session)) return askPlan(session);
+    const vouched = GITHUB_TRIGGERS.has(session.trigger) || (session.trigger === 'console' && session.signedIn === true);
+    if (!vouched || session.review?.teamKey || session.qa?.teamKey) return { plan: null, why: 'not-vouched', login: null };
+    return ownPlan(session, session.startedBy);
+  }
+
+  // A question from Slack runs on the Claude of whoever first mentioned the bot in its thread (`slack.user`, which a
+  // follow-up never changes): follow-ups from others run in the same session, so on the same plan. Slack says who they
+  // are, People's Slack link says who that is on GitHub (slackPeople.mjs), and they then pass the checks a GitHub starter
+  // does (teamKeyReason) before their switch and token are read. `login` is what the fleet records as `askerLogin`,
+  // the only name the proxy and the session API accept for an ask's plan (sessions.mjs, planStarter).
+  async function askPlan(session) {
+    if (!slackLogin) return { plan: null, why: 'slack', login: null };
+    const { login, confirmed } = askerLinkOf(session, 'fleet: the asker\'s GitHub login not read, the team key it is');
+    if (!login) return { plan: null, why: 'asker-unlinked', login: null };
+    // A link matched by email that neither its person nor an admin confirmed may point at someone else (a work email
+    // Slack gave to a new person): it spends nobody's plan, and the question is recorded as nobody's.
+    if (!confirmed) {
+      console.log('fleet: the asker\'s Slack link is not confirmed, the team key it is', { id: session.id });
+      return { plan: null, why: 'asker-unconfirmed', login: null };
     }
-    return null;
+    const refused = await teamKeyReason(login);
+    if (refused) {
+      console.log('fleet: the asker may not run it on their own Claude', { id: session.id, login, why: refused });
+      return { plan: null, why: 'asker-refused', login, refused };
+    }
+    return ownPlan(session, login);
+  }
+
+  // The GitHub login People links a question's first asker to (slackPeople.mjs), and whether the link is confirmed: a
+  // login of null when not linked, or not read. A bare login is a link that needs no confirming (a caller with no
+  // confirmations, such as askInImage.mjs).
+  function askerLinkOf(session, warning) {
+    if (!slackLogin || !session.slack?.user) return { login: null, confirmed: false };
+    let found = null;
+    try {
+      found = slackLogin(session.slack.user);
+    } catch (err) {
+      console.warn(warning, { id: session.id, message: firstLine(err) });
+    }
+    const { login = null, confirmed = true } = typeof found === 'string' ? { login: found } : found ?? {};
+    return { login, confirmed };
+  }
+
+  // Who may open a question in the console: its asker through a confirmed link alone, as only that link may spend their
+  // plan. One not confirmed may point at someone else (a work email Slack gave to a new person), so it opens to nobody.
+  function askerLoginOf(session, warning) {
+    const { login, confirmed } = askerLinkOf(session, warning);
+    return confirmed ? login : null;
+  }
+
+  // The person's own plan when their switch for shared sessions is on and a token is saved; otherwise why not.
+  async function ownPlan(session, login) {
+    await userSettings?.refresh?.(login, { force: true });
+    // Off, or no token saved: which of the two is asked only when the reason is shown (offReason), not at every start.
+    if (!userSettings?.usesOwnTokenForShared(login)) return { plan: null, why: 'off', login };
+    try {
+      if (await userSettings.claudeToken(login)) return { plan: login, why: null, login };
+      console.warn('fleet: the starter\'s Claude token is not saved, the team key it is', { id: session.id, startedBy: login });
+    } catch (err) {
+      console.warn('fleet: the starter\'s Claude token could not be read, the team key it is', { id: session.id, startedBy: login, message: firstLine(err) });
+      return { plan: null, why: 'token-unread', login };
+    }
+    return { plan: null, why: 'no-token', login };
+  }
+
+  // The starter's switch off, or no token saved: a token saved means they turned it off.
+  async function offReason(login) {
+    try {
+      return (await userSettings?.claudeToken(login)) ? 'switched-off' : 'no-token';
+    } catch (err) {
+      // Not read is not missing: telling them to save a token they may have would send them the wrong way.
+      console.warn('fleet: the starter\'s Claude token could not be read for the reason', { login, message: firstLine(err) });
+      return 'token-unread';
+    }
+  }
+
+  // Whether the console's Anthropic key is set. Not read (the secret store failing) counts as set: the start goes on,
+  // and the proxy says so at its first call, as before.
+  async function hasTeamKey() {
+    if (!teamKey) return true;
+    try {
+      return Boolean(await teamKey());
+    } catch (err) {
+      console.warn('fleet: the team Anthropic key not read, starting anyway', { message: firstLine(err) });
+      return true;
+    }
   }
 
   async function launch(session) {
@@ -718,12 +900,46 @@ export function createFleet({
   async function launchNow(session) {
     // Two callers can list the same queued session before either has launched it.
     if (session.status !== 'queued') return;
-    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null });
+    update(session, { status: 'starting', startedAt: nowIso(), retryAt: null, waitProgress: null, error: null });
     console.log('fleet: starting session', { id: session.id, number: session.number, launcher: launcher.kind });
     if (!session.owner) {
-      const plan = await planFor(session);
-      update(session, { plan });
-      console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key' });
+      const { plan, why, login, refused } = await planFor(session);
+      // An ask's asker is mapped again at each launch (a Resume too), so a link changed on People since is followed.
+      // `openTo` is set once, at the first confirmed link that names someone: an asker linked only later gets their question,
+      // and one whose link moved to another account keeps it with the account that saw it first.
+      // A question made before `openTo` was kept takes the asker it last ran on (its askerLogin, read before this launch
+      // replaces it), as canSee does, never the link now.
+      let openTo = session.openTo;
+      if (openTo === undefined) openTo = session.askerLogin ?? login;
+      else if (!openTo) openTo = login;
+      update(session, { plan, noClaude: null, ...(isAsk(session) ? { askerLogin: login, openTo: openTo ?? null } : {}) });
+      const relinked = isAsk(session) && Boolean(login && session.openTo && login.toLowerCase() !== session.openTo.toLowerCase());
+      if (relinked) {
+        console.log('fleet: the asker\'s link names another account now, the question stays with the first', { id: session.id, openTo: session.openTo, asker: login });
+      }
+      console.log('fleet: whose Claude the session runs on', { id: session.id, plan: plan ?? 'team key', ...(isAsk(session) ? { asker: login } : {}) });
+      // A claude on the team key with no team key would stop at its first call, in a terminal nobody may be watching:
+      // it fails here instead, saying why and how to fix it, on the card, the issue and the Slack thread. A review
+      // leaves Claude Code out by itself when nothing can run it (reviewAgents.mjs), and Codex runs on OpenAI's.
+      if (!plan && !isReview(session) && runsClaude(session) && !(await hasTeamKey())) {
+        const reason = why === 'off' ? await offReason(login) : why;
+        // A question's reasons say it was its asker's (noClaudeText), all but a token not read just now.
+        const shownWhy = isAsk(session) && (reason === 'no-token' || reason === 'switched-off') ? `asker-${reason}` : reason;
+        const noClaude = { login: login ?? null, why: shownWhy ?? (isAsk(session) ? 'slack' : 'not-vouched'), ...(refused ? { reason: refused } : {}) };
+        console.warn('fleet: session not started, no Claude to run on', { id: session.id, startedBy: session.startedBy, why: noClaude.why, ...(relinked ? { asker: login, openTo: session.openTo } : {}) });
+        // A question its asker's link moved off is still the first account's to open: its card names nothing of the new
+        // account's (its login, or which of its settings is missing), only the fixes the Slack thread is given. The
+        // line above says which, for whoever reads the console's log.
+        const kept = relinked ? { login: null, why: noClaude.why } : noClaude;
+        const error = relinked ? noClaudeText(kept, null, { markdown: false, shown: true }) : noClaudeText(noClaude, null, { markdown: false });
+        update(session, { status: 'failed', stoppedAt: nowIso(), error, noClaude: kept });
+        // A QA run says so in its own comment, which it keeps writing over (postQaComment); the rest as any failure.
+        if (isQa(session)) {
+          const project = projectFor(config, session);
+          await postQaComment(session, githubOf(project), qaNotStartedComment({ heading: session.qa.heading, hint: noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery) }));
+        } else await announceFailure(session);
+        return;
+      }
     }
     // Whether this session may use production is decided at a start, its first or a Resume (a new container either way),
     // once and for good, and only such a session can ever be tainted
@@ -753,11 +969,11 @@ export function createFleet({
       // image, and start it on a new one (keptMachine). A launcher that keeps none has nothing to leave.
       started = await launcher.start(session.id, { ...sessionEnv(session), ...startTokenFor(session) }, ...(session.latestImage ? [{ latestImage: true }] : []));
     } catch (err) {
-      const error = startError(err);
-      // No room is AWS being full for now, not the session failing: it waits in the queue until a task stops.
+      const error = startError(err, provider);
+      // No room is the provider being full for now, not the session failing: it waits in the queue until a task stops.
       if (NO_ROOM_RE.test(firstLine(err))) {
         update(session, { status: 'queued', startedAt: null, error, retryAt: new Date(now() + NO_ROOM_RETRY_MS).toISOString() });
-        console.warn('fleet: AWS has no room, session back in the queue', { id: session.id, retryInMs: NO_ROOM_RETRY_MS });
+        console.warn('fleet: provider has no room, session back in the queue', { id: session.id, retryInMs: NO_ROOM_RETRY_MS });
         // Not waited for: the queue goes on, and checkWaiting reads it again within a couple of seconds.
         readProgress(session).catch((err) => console.error('fleet: wait progress failed', { id: session.id, message: firstLine(err) }));
         return;
@@ -827,7 +1043,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -866,12 +1082,20 @@ export function createFleet({
       ...(owner && startedFrom ? { startedFrom, ...(startedApart ? { startedApart: true } : {}) } : {}),
       ...(qa ? { qa } : {}),
       ...(review ? { review } : {}),
+      // Started from the console by the person signed in, who may then run it on their own Claude (planFor).
+      ...(trigger === 'console' && signedIn ? { signedIn: true } : {}),
       ...(assignTo ? { assignee: assignTo.login, assignedBy: assignTo.login, assignedHow: assignTo.how, assignedAt: nowIso() } : {}),
     };
+    // Who may open a question in the console (`openTo`, sessions.mjs canSee) is its asker, mapped as it is made, so a
+    // question waiting in its line or starting is theirs already. It is kept apart from `askerLogin`, which the launch
+    // maps again for the plan (askPlan): a Slack link changed on People since never hands an earlier conversation to
+    // another account.
+    if (kind === 'ask') session.openTo = askerLoginOf(session, 'fleet: the asker\'s GitHub login not read, nobody opens the question in the console');
     state.sessions.push(session);
     store.save();
     console.log('fleet: session created', {
       id, kind, number, trigger, startedBy, private: Boolean(owner), resumed: Boolean(branch), background, assignee: session.assignee ?? null, qa: Boolean(qa),
+      ...(kind === 'ask' ? { asker: session.openTo } : {}),
       ...(project.default ? {} : { project: project.name, repo: project.repo }),
       ...(session.herdrParent ? { herdrParent: true } : {}),
       ...(session.startedFrom ? { startedFrom: session.startedFrom, ...(session.startedApart ? { startedApart: true } : {}) } : {}),
@@ -992,6 +1216,18 @@ export function createFleet({
     // On its way, or in: an answer to a question the session asked. One left in its box unsent is not, yet.
     if (outcome !== 'in-box') answered(session, 'a message');
     return outcome;
+  }
+
+  /**
+   * A file saved in a running session's uploads folder (statusd's /upload), typed nowhere: the message that names it
+   * follows. A question's pictures from Slack go this way (asks.mjs).
+   * @returns {Promise<string>}  its path in the session
+   * @throws {Error}  when statusd refused it or could not be reached
+   */
+  async function upload(session, name, bytes) {
+    const saved = await statusd(session, 'POST', `/upload?${new URLSearchParams({ name })}`, { raw: bytes, timeoutMs: UPLOAD_TIMEOUT_MS });
+    if (typeof saved?.path !== 'string') throw new Error('statusd /upload named no path');
+    return saved.path;
   }
 
   async function sendNow(session, raw, { id = null } = {}) {
@@ -1659,6 +1895,8 @@ export function createFleet({
     queueForget(session, why);
     prCheckedAt.delete(session.id);
     console.log('fleet: kept session cleaned up', { id: session.id, why });
+    // A question's pictures from Slack (asks.mjs) were kept for its Resume.
+    await dropAttachments(session);
     await deleteHome(session);
     await deleteCheckpointRef(session);
     await attemptForget(session.id);
@@ -2045,7 +2283,7 @@ export function createFleet({
     return run;
   }
 
-  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config) }) {
+  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config), signedIn = false }) {
     const gh = githubOf(project);
     let target = { title, kind };
     if (!title) {
@@ -2058,9 +2296,10 @@ export function createFleet({
     const assignTo = members?.isAssignable(login) ? { login: assignableSpelling(login), how: trigger } : null;
     if (!assignTo) console.log('fleet: session starts unassigned, its starter cannot be assigned', { number, login, trigger });
     const session = await createSession({
-      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project,
+      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project, signedIn,
     });
-    if (session.kind === 'issue') {
+    // A start refused for want of Claude runs nothing: the board and the assignee stay as they were.
+    if (session.kind === 'issue' && !session.noClaude) {
       await safely('issue in progress', () => issueTrackingOf(project).markInProgress(number));
       if (session.assignee) await mirrorAssignee(session);
     }
@@ -2081,15 +2320,16 @@ export function createFleet({
 
   /**
    * A session started from the console's API, by whoever is signed in (server.mjs), with nothing posted to GitHub.
-   * It always runs on the team key: its starter is not one GitHub vouched for.
+   * It runs on the starter's own Claude, as a label's does, only when they are the person signed in (`signedIn`): on a
+   * console with no sign-in the name is the request's word, so it runs on the team key.
    *
-   * @param {{number: number, startedBy: string, prompt?: string}} args
+   * @param {{number: number, startedBy: string, prompt?: string, signedIn?: boolean}} args
    */
-  async function startManual({ number, startedBy, prompt = '' }) {
+  async function startManual({ number, startedBy, prompt = '', signedIn = false }) {
     const route = routeTrigger({ sessions: state.sessions, number, trigger: 'label' });
     if (route.action === 'ignore') throw new Error(`#${number} ${route.reason}`);
     if (route.action === 'resume') return resumeShared(find(route.sessionId), { text: prompt, by: startedBy, why: 'console' });
-    return startFromGitHub({ number, login: startedBy, trigger: 'console', text: prompt, resumeBranch: route.resumeBranch, announce: false });
+    return startFromGitHub({ number, login: startedBy, trigger: 'console', text: prompt, resumeBranch: route.resumeBranch, announce: false, signedIn });
   }
 
   async function targetFor(on, project = defaultProject(config)) {
@@ -2534,10 +2774,10 @@ export function createFleet({
     await attemptForget(session.id);
   }
 
-  // The files attached at its start were kept for each Resume.
+  // The files attached at its start (or a question's pictures) were kept for each Resume.
   async function dropAttachments(session) {
     await attachments?.drop(session.id).catch((err) => {
-      console.warn('fleet: private session\'s attachments not deleted', { id: session.id, message: firstLine(err) });
+      console.warn('fleet: session\'s attachments not deleted', { id: session.id, message: firstLine(err) });
     });
   }
 
@@ -2834,6 +3074,12 @@ export function createFleet({
         ...(qa.recordings === 'public' ? { share: newRecordingSecret() } : {}),
       },
     });
+    // A run refused at its start (no Claude to run on) already wrote its comment saying so.
+    if (session.noClaude) {
+      console.log('fleet: QA not started, no Claude to run on', { id: session.id, number, login, why, reason: session.noClaude.why, ...projectField(project) });
+      // The reason may reach the pull request (a held approval released with it): the link, never the starter's settings.
+      return { outcome: 'ignored', reason: `it has no Claude to run on. ${noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery)}`, sessionId: session.id };
+    }
     await postQaComment(session, gh, runningComment({ heading: qa.heading, sessionUrl: await qaSessionUrl(session, project) }));
     console.log('fleet: QA session started', { id: session.id, number, login, why, base: pull.base.ref, ...projectField(project) });
     return { outcome: 'started', sessionId: session.id };
@@ -3192,6 +3438,7 @@ export function createFleet({
       codex: agents.includes('codex') ? (codexLogin ? `own ${codexVia === 'chatgpt' ? 'ChatGPT login' : 'key'}` : 'team key') : null,
       ...(ownSignIns?.grok ? { grok: `own ${ownSignIns.grok.via === 'login' ? 'login' : 'key'}` } : {}),
       ...(ownSignIns?.opencode ? { opencode: `own ${ownSignIns.opencode.provider} key` } : {}),
+      ...(ownSignIns?.antigravity ? { antigravity: 'own login' } : {}),
       ...projectField(project),
     });
     update(session, { review: { ...session.review, runningPosted: true } });
@@ -3345,7 +3592,10 @@ export function createFleet({
     update(session, { qa: { ...session.qa, endChecked: true } });
     const holding = state.sessions.filter((s) => isReview(s) && s.number === session.number && onProject(s, project) && s.review.held);
     if (!holding.length) return;
-    const reason = firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
+    // No Claude to run on: the card's reason names the starter's own settings, and this goes on the pull request.
+    const reason = session.noClaude
+      ? `it had no Claude to run on. ${noClaudeHint(await consoleUrlOf(project), session.id, config.linkQuery)}`
+      : firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
     if (heldApproval(project, session.number, sha)) {
       console.log('fleet: held approval released, QA stopped without a report', { id: session.id, number: session.number, sha, reason });
       await releaseHeldApproval(project, session.number, { sha, failed: false, qaLine: `QA did not finish: ${reason}.` });
@@ -3608,6 +3858,7 @@ export function createFleet({
 
     const { events, complete } = await gh.issueEventsSince(cursors.lastEventId);
     if (!complete) console.warn('fleet: more issue events than one poll reads, older ones skipped', { count: events.length, ...on });
+    const afterId = cursors.lastEventId;
     const own = triggersOf(project);
     for (const t of labelTriggers(events, { label: own.label, afterId: cursors.lastEventId })) {
       cursors.lastEventId = t.id;
@@ -3620,6 +3871,7 @@ export function createFleet({
       const { at, ...rest } = t;
       await handleTrigger({ ...rest, trigger: 'label', ...on });
     }
+    await pollQaLabels(project, events, afterId, on);
     cursors.lastEventId = Math.max(cursors.lastEventId, ...events.map((e) => e.id));
 
     const comments = (await gh.commentsSince(cursors.commentsSince)) ?? [];
@@ -3637,6 +3889,43 @@ export function createFleet({
       ? comments.at(-1).updated_at
       : new Date(pollStartedAt - COMMENT_OVERLAP_MS).toISOString();
     store.save();
+  }
+
+  // A QA label whose webhook was lost. The poll does what a review approving the pull request does (qaAfterReview): QA
+  // starts on the head commit once the review approves it, as whoever added the label, and never on a commit a QA
+  // session already ran or runs on, which is how a start from the webhook shows. With no review it is the label's own
+  // start, on the same condition.
+  // Failures are logged and skipped: a project file that does not parse, or one pull request GitHub will not read, must
+  // not stop the rest of the poll, which is the only way /woodshed comments arrive with webhooks off.
+  async function pollQaLabels(project, events, afterId, on) {
+    const own = triggersOf(project).label;
+    if (!events.some((e) => e.event === 'labeled' && e.id > afterId && e.issue?.pull_request && !sameLabel(e.label?.name, own))) return;
+    let gates;
+    try {
+      gates = await pullRequests(project.name);
+    } catch (err) {
+      console.warn('fleet: QA labels not polled, the project file could not be read', { message: firstLine(err), ...on });
+      return;
+    }
+    const qa = gates?.qa;
+    if (!qa || qa.runner !== 'woodshed') return;
+    for (const t of labelTriggers(events, { label: qa.label, afterId })) {
+      if (t.kind !== 'pr') continue;
+      try {
+        const result = await pollQaLabel(project, gates, t, on);
+        console.log('fleet: QA label seen by the poll', { number: t.number, login: t.login, outcome: result.outcome ?? 'nothing to start', ...on });
+      } catch (err) {
+        console.warn('fleet: QA label seen by the poll, not handled', { number: t.number, message: firstLine(err), ...on });
+      }
+    }
+  }
+
+  async function pollQaLabel(project, gates, t, on) {
+    if (gates.review) return qaAfterReview({ number: t.number, project: on.project ?? null });
+    const pull = await githubOf(project).pull(t.number);
+    const tested = state.sessions.some((s) => isQa(s) && s.number === t.number && onProject(s, project) && s.qa.sha === pull.head?.sha);
+    if (tested) return { outcome: 'already tested at this commit' };
+    return handleQaLabel({ number: t.number, label: gates.qa.label, login: t.login, project: on.project ?? null });
   }
 
   // The session's statusd runs the project file's `app.start`; the next status check says when the app is up, or down.
@@ -3692,7 +3981,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

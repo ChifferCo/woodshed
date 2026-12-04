@@ -106,6 +106,22 @@ export function projectFor(config, session) {
     ?? defaultProject(config);
 }
 
+/**
+ * The project a session runs on, with no fallback: the one its record names, else the one with its repo, else the
+ * default only for a record that names neither. null when the installation no longer has the project or repo the
+ * session was started on (removed since), so nothing of another repo is handed to it.
+ * @returns {{name: string, repo: string}|null}
+ */
+export function sessionProjectStrict(config, session) {
+  const projects = allProjects(config);
+  const repo = (session?.repo || '').toLowerCase();
+  const byName = session?.project ? projects.find((p) => p.name === session.project) : undefined;
+  if (byName) return !repo || byName.repo.toLowerCase() === repo ? byName : null;
+  if (session?.project) return null;
+  if (repo) return projects.find((p) => p.repo.toLowerCase() === repo) ?? null;
+  return projects[0] ?? null;
+}
+
 /** The GitHub App installation a project's tokens come from: its own, or the installation's. */
 export function installationIdFor(config, project) {
   return project.installationId ?? config.githubApp?.installationId ?? null;

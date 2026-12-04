@@ -70,12 +70,20 @@
     const foot = h('div');
     const el = h('section', { class: 'home' }, head, seg, list, foot);
 
-    /** @param {{data: object, picked: string[]}} args  the page's sessions, and whose (by assignee) the rail's People filter shows */
-    function update({ data, picked }) {
+    /**
+     * @param {{data: object, picked: string[], project?: string|null}} args  the page's sessions, whose (by assignee) the
+     *   rail's People filter shows, and the project its chip picked (null: every project)
+     */
+    function update({ data, picked, project = null }) {
       // From the address each time: a move back to /all in place brings its own ?status=.
       status = askedStatus();
-      last = { data, picked };
-      const shared = data.sessions.filter((s) => !W.isPrivate(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+      last = { data, picked, project };
+      // A question you asked in Slack is on your Mine, as on the rail (W.inMine): never shared work here. An earlier
+      // review or QA run on a pull request is left out of the cards and every tab's count, as the rail leaves it out, and
+      // the rail's project chip picks the project here too.
+      const everyProject = W.latestPullChecks(data.sessions.filter((s) => !W.isPrivate(s) && !(W.isQuestion(s) && W.inMine(s, data.login))
+        && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee)))));
+      const shared = project ? everyProject.filter((s) => s.project === project) : everyProject;
       const tabCounts = Object.fromEntries(STATUS_TABS.map((t) => [t.id, shared.filter((s) => matchesStatus(s, t.id)).length]));
       const visible = shared.filter((s) => matchesStatus(s, status));
       head.replaceChildren(h('header', { class: 'page-head' },
@@ -91,7 +99,8 @@
           h('span', null, 'queued ', h('b', null, data.queued)))));
       seg.replaceChildren(...STATUS_TABS.map((t) =>
         h('button', { type: 'button', 'aria-pressed': String(t.id === status), onclick: () => setStatus(t.id) }, t.label, h('span', { class: 'n' }, tabCounts[t.id]))));
-      const none = shared.length ? 'No sessions match these filters.' : W.sharedEmptyText(picked);
+      const none = shared.length ? 'No sessions match these filters.'
+        : everyProject.length && project ? `No sessions on ${project} here. All shows the other projects'.` : W.sharedEmptyText(picked);
       list.replaceChildren(visible.length ? h('div', { class: 'cards' }, visible.map((s) => card(s, data))) : h('p', { class: 'empty' }, none));
       foot.replaceChildren(h('p', { class: 'foot' }, `At most ${data.maxRunning} run at once and the rest wait in line. A session waiting for input pauses after ${data.idleHours} ${data.idleHours === 1 ? 'hour' : 'hours'}, and one that works stops at ${data.lifetimeHours} hours. Either way its work is pushed first, and Resume picks it up where it was. A finished session is deleted ${data.afterCloseDays} ${data.afterCloseDays === 1 ? 'day' : 'days'} after its pull request merges or closes. Settings has these numbers.`));
     }

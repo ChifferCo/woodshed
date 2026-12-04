@@ -70,7 +70,7 @@ function createTokenBroker({ ask, now = Date.now, kind }) {
   const cached = new Map();
   const pending = new Map();
 
-  async function checked(repo, permissions, label) {
+  async function checked(repo, permissions, label, required) {
     const started = now();
     const answer = await ask(repo, permissions, label);
     const expiresAt = expiryOf(answer?.expiresAt);
@@ -83,18 +83,24 @@ function createTokenBroker({ ask, now = Date.now, kind }) {
       console.warn('githubBroker: token wider than asked, not used', { label, repo, why: wider });
       throw new Error(`the GitHub broker's token was not used (${label}): ${wider}`);
     }
+    // A permission the token is for (a session's workflows) must be granted as asked: narrower would push and be refused.
+    const missing = required.filter((name) => answer.permissions?.[name] !== permissions?.[name]);
+    if (missing.length) {
+      console.warn('githubBroker: token narrower than asked, not used', { label, repo, missing });
+      throw new Error(`the GitHub broker's token was not used (${label}): it may do less than was asked: ${missing.join(', ')}`);
+    }
     console.log('githubBroker: token borrowed', { label, repo, kind, expiresAt: new Date(expiresAt).toISOString(), ms: now() - started });
     return { token: answer.token, expiresAt };
   }
 
-  function tokenSource({ repo, permissions = null, label }) {
-    const key = keyOf(repo, permissions);
+  function tokenSource({ repo, permissions = null, label, required = [] }) {
+    const key = `${keyOf(repo, permissions)}\n${[...required].sort().join(',')}`;
     return {
       async token() {
         const kept = cached.get(key);
         if (kept && kept.expiresAt - now() > REFRESH_MARGIN_MS) return kept;
         // Callers that arrive while a token is being asked for share it rather than each asking the broker.
-        if (!pending.has(key)) pending.set(key, checked(repo, permissions, label).finally(() => pending.delete(key)));
+        if (!pending.has(key)) pending.set(key, checked(repo, permissions, label, required).finally(() => pending.delete(key)));
         const fresh = await pending.get(key);
         cached.set(key, fresh);
         return fresh;
