@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { answerWithView, describeConfigWrite } from './cliConfig.mjs';
+import { answerWithView, describeConfigWrite, hostScopeOf, hostSettingsView, hostValueProblem } from './cliConfig.mjs';
 import { createCliSignIn } from './cliSignIn.mjs';
 import { createConfigConfirm } from './configConfirm.mjs';
 import { createConsoleSettings } from './consoleSettings.mjs';
@@ -18,7 +18,7 @@ const KEYS = ['terminal', 'reviews', 'review-models', 'codex-reviews', 'grok-rev
 
 // A console with the real My settings (userSettings.mjs) over a secret store that keeps nothing: mia-dev has a Claude
 // token saved and GitHub connected, octocat has neither. A command line token for each.
-async function consoleFor(t, { writers = null, rememberSecrets = false, saves = null, secretSaves = null, configConfirm = undefined, trusted = null, members = null, consoleSettings = null } = {}) {
+async function consoleFor(t, { writers = null, rememberSecrets = false, saves = null, secretSaves = null, configConfirm = undefined, trusted = null, members = null, consoleSettings = null, hostSettings = null } = {}) {
   const values = new Map();
   const store = {
     state: {
@@ -59,7 +59,7 @@ async function consoleFor(t, { writers = null, rememberSecrets = false, saves = 
   const fleet = { sessions: () => [], find: () => null };
   const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (cookie ? { login: /woodshed_session=([\w-]+)/.exec(cookie)[1] } : null), canWrite: async () => true };
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, viewPrefs: { view: () => null }, configConfirm, trusted, members, consoleSettings: consoleSettings?.(store, config) ?? null });
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, viewPrefs: { view: () => null }, configConfirm, trusted, members, consoleSettings: consoleSettings?.(store, config) ?? null, hostSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -530,4 +530,61 @@ test('a confirmed change says whether its own Confirm changed anything: another 
   const next = await c.call('/api/console-settings', { method: 'POST', body: { values: { idleHours: 6 } } });
   await c.call(`/api/my/config-confirm/${next.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page });
   assert.equal((await c.call(`/api/cli/config/pending/${next.body.pending.id}`)).body.pending.changed, true);
+});
+
+test('what a program\'s settings hook lists is made safe, and its scope must be one the command line can name', () => {
+  const hook = { scope: 'org', label: 'Organization settings', note: 'All of it.', list() {}, apply() {} };
+  assert.deepEqual(hostScopeOf(hook), { scope: 'org', label: 'Organization settings', note: 'All of it.' });
+  for (const scope of ['my', 'console', 'Org', 'two words', '', null]) assert.equal(hostScopeOf({ ...hook, scope }), null, String(scope));
+  assert.equal(hostScopeOf({ ...hook, apply: null }), null, 'no apply, nothing to offer');
+  const many = Array.from({ length: 60 }, (_, i) => ({ key: `k-${i}`, label: `K ${i}`, value: 'v' }));
+  assert.equal(hostSettingsView(many).length, 50, 'at most fifty');
+  assert.deepEqual(hostSettingsView([
+    { key: 'name', label: 'Name\u0007‮', value: 'Acme\nInc' },
+    { key: 'Bad Key', value: 'x' },
+    { key: 'name', value: 'again' },
+    { key: 'on', kind: 'switch', value: true },
+    { key: 'off', kind: 'switch', value: 'nope' },
+    { key: 'leak', value: `sk-ant-oat01-${'x'.repeat(40)}` },
+    null,
+  ]), [
+    { key: 'name', label: 'Name  ', kind: 'text', value: 'Acme Inc' },
+    { key: 'on', label: 'on', kind: 'switch', value: 'on' },
+    { key: 'off', label: 'off', kind: 'switch', value: 'off' },
+  ], 'control and direction marks out, a bad or repeated key dropped, a key-shaped value never handed on');
+  assert.equal(hostSettingsView('nope').length, 0);
+  assert.match(hostValueProblem({ key: 'name', kind: 'text' }, 'x'.repeat(201)), /at most 200 characters/);
+  assert.match(hostValueProblem({ key: 'name', kind: 'text' }, 'a\nb'), /one line/);
+  assert.equal(hostValueProblem({ key: 'name', kind: 'text' }, 'Acme Widgets'), null);
+});
+
+test('a program\'s settings hook that fails is answered 502 and logged, never thrown; a change it made is said made', async (t) => {
+  let failing = null;
+  const made = [];
+  const hostSettings = {
+    scope: 'org', label: 'Organization settings',
+    list: async () => { if (failing === 'list') throw new Error('the list is down'); return [{ key: 'org-name', label: 'Name', value: made.at(-1) ?? 'Acme' }]; },
+    check: async () => { if (failing === 'check') throw new Error('the check is down'); return null; },
+    apply: async ({ value }) => { if (failing === 'apply') throw new Error('the store is down'); made.push(value); if (failing === 'list-after') failing = 'list'; },
+  };
+  const c = await consoleFor(t, { hostSettings });
+  const page = { token: null, headers: { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1' } };
+  failing = 'list';
+  assert.deepEqual(await c.call('/api/cli/config/host?scope=org'), { status: 502, body: { error: 'Organization settings could not be read: try again' } });
+  failing = 'check';
+  assert.equal((await c.call('/api/cli/config/host', { method: 'POST', body: { scope: 'org', key: 'org-name', value: 'Acme Widgets' } })).status, 502);
+  failing = 'apply';
+  const asked = await c.call('/api/cli/config/host', { method: 'POST', body: { scope: 'org', key: 'org-name', value: 'Acme Widgets' } });
+  assert.equal(asked.status, 202);
+  const refused = await c.call(`/api/my/config-confirm/${asked.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page });
+  assert.deepEqual([refused.body.state, refused.body.status, refused.body.error], ['refused', 502, 'Organization settings could not make the change']);
+  assert.deepEqual(made, []);
+  // Made, though its list fails right after: confirmed, with no value to show.
+  failing = 'list-after';
+  const again = await c.call('/api/cli/config/host', { method: 'POST', body: { scope: 'org', key: 'org-name', value: 'Acme Co' } });
+  assert.equal(again.status, 202);
+  assert.equal((await c.call(`/api/my/config-confirm/${again.body.pending.id}/confirm`, { method: 'POST', body: {}, ...page })).body.state, 'confirmed');
+  const read = await c.call(`/api/cli/config/pending/${again.body.pending.id}`);
+  assert.deepEqual([read.body.pending.state, read.body.config.settings], ['confirmed', []]);
+  assert.deepEqual(made, ['Acme Co']);
 });

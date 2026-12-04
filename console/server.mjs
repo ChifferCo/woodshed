@@ -3623,11 +3623,12 @@ export function createHandler({
       configConfirm.settle(login, id, 'refused', why, status);
       return reply(res, 200, { state: 'refused', error: why, status, waiting: configConfirm.waiting(login) });
     }
-    let after = null;
+    // Made: answered as such, though its settings cannot be read now (the command line then says it cannot tell the value).
+    let after = { scope: hostScope.scope, label: hostScope.label, settings: [] };
     try {
-      after = { scope: hostScope.scope, label: hostScope.label, settings: hostSettingsView(await hostSettings.list({ login })) };
+      after = { ...after, settings: hostSettingsView(await hostSettings.list({ login })) };
     } catch {
-      // Made: answered as such, though its settings cannot be read now.
+      // As above.
     }
     configConfirm.settle(login, id, 'confirmed', null, null, after, true);
     return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });

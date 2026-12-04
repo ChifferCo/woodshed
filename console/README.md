@@ -2628,6 +2628,10 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   may: it throws an error with `shown: true` (and a `status`) to refuse it in its own words. A hook that throws
   otherwise is answered 502 and logged (`cliSessions: the program's settings not read`, `configConfirm: the program's
   settings not changed`); nothing it holds is printed. The dialog names each change `<label> › <its label>`.
+- `configConfirm`: where settings changes asked from the command line wait for their person's yes
+  (`createConfigConfirm()` from `console/configConfirm.mjs`), kept in memory. A program that makes the installation
+  again while it runs (its settings changed) passes the same one each time, so a change waiting, or
+  answered and not yet read by the command line that asked it, outlives the installation it was asked of.
 - `repoPage({name, repo, headers})`: groups of the program's own on a repo's settings page (Console settings → Repos →
   Repo settings), after the console's, for what it keeps about the repo: its session image's project file, the data its
   sessions start from. Async; it answers markup from `settingsMarkup.mjs`, `{markup, scripts}`
