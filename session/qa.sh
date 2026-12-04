@@ -123,8 +123,9 @@ sendVideos() {
 # what is sent.
 # Each page's video also starts blank, until the app first paints (often ten seconds on a dev server's first compile):
 # qaVideoStart.mjs finds that paint, and the copy starts just before it instead. Playwright writes a key frame only
-# every 5 s, so a copy could not start there: that copy is encoded again, as Playwright encoded it. If that fails the
-# whole video is copied as above.
+# every 5 s, so a copy could not start there: that copy is encoded again, as Playwright encoded it. If that fails, or
+# the encode comes out over what the console takes (it can be bigger than the original, which may have fit), the whole
+# video is copied as above.
 # @returns the path to send: the trimmed or remuxed copy, or $1 when none could be made
 finalizeVideo() {
   local out="$DIR/remuxed/$(basename "$1")" start
@@ -132,7 +133,8 @@ finalizeVideo() {
   start=$(node "$QA_VIDEO_START" "$QA_FFMPEG" "$1")
   if [[ "$start" =~ ^[0-9]+(\.[0-9]+)?$ ]] \
     && "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -ss "$start" -i "$1" -an -c:v libvpx -qmin 0 -qmax 50 -crf 8 \
-      -deadline realtime -speed 8 -b:v 1M -threads 1 "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
+      -deadline realtime -speed 8 -b:v 1M -threads 1 "$out" > /dev/null 2>&1 && [ -s "$out" ] \
+    && [ "$(stat -c %s "$out")" -le "$MAX_VIDEO_BYTES" ]; then
     say "Video starts at ${start}s, just before the page first drew, past the blank before it: $1" >&2
     echo "$out"
   elif "$QA_FFMPEG" -nostdin -hide_banner -loglevel error -y -i "$1" -c copy "$out" > /dev/null 2>&1 && [ -s "$out" ]; then
