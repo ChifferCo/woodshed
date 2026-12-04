@@ -728,6 +728,8 @@ dialog.wizard:focus { outline: none; }
 .toggle-row .why-off { grid-column: 2; margin: 0; font-size: 12.5px; color: var(--amber-ink); }
 /* The Share the app dialog: its switch is the toggle row's, its link list sits under it. */
 dialog.confirm .toggle-row { margin-top: 12px; }
+/* A settings change's box when several wait for a yes (configConfirm.js): checkboxes take slate, as on People. */
+dialog.confirm .toggle-row input[type="checkbox"] { accent-color: var(--slate); margin: 2px 0 0; }
 dialog.confirm .share-heading { margin: 16px 0 2px; font-size: 14px; }
 dialog.confirm .share-new, dialog.confirm .share-fresh-row { display: flex; gap: 6px; margin-top: 8px; }
 dialog.confirm .share-fresh-row .field { flex: 1; min-width: 0; }

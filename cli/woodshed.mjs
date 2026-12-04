@@ -290,7 +290,7 @@ export async function main(argv, deps = {}) {
   const say = (text) => { if (!json) stdout.write(`${text}\n`); };
 
   // `deadlineMs` in place of the usual 20 s, for a write the console answers only once it is done (a session's stop).
-  async function call(origin, pathname, { method = 'GET', body, token, timeoutMs = REQUEST_MS, deadlineMs = null } = {}) {
+  async function call(origin, pathname, { method = 'GET', body, token, timeoutMs = REQUEST_MS, deadlineMs = null, headers = {} } = {}) {
     let res;
     try {
       res = await fetchFn(`${origin}${pathname}`, {
@@ -300,6 +300,7 @@ export async function main(argv, deps = {}) {
           'user-agent': `woodshed-cli/${VERSION}`, accept: 'application/json',
           ...(body ? { 'content-type': 'application/json' } : {}),
           ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
         redirect: 'manual',
@@ -638,8 +639,9 @@ export async function main(argv, deps = {}) {
     }
     if (args.command === 'config') {
       // A value may follow `--`, so one that starts with - is never read as an option.
-      return await configCommand({ origin, rest: [...args.args, ...(args.rest ?? [])] }, {
-        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, fail: (message, opts) => new CliError(message, opts),
+      const noWait = args.args.includes('--no-wait');
+      return await configCommand({ origin, rest: [...args.args.filter((a) => a !== '--no-wait'), ...(args.rest ?? [])] }, {
+        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
       });
     }
     if (args.command === 'settings') {

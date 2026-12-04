@@ -20,11 +20,15 @@ function listen(server) {
 
 // A console's real handler, command line sign-in and My settings (userSettings.mjs) over a secret store that keeps
 // nothing. mia-dev has a Claude token saved and GitHub connected unless the test says otherwise; the command line is
-// signed in as her. `asked` is every path the command line called after it signed in.
-async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true } = {}) {
+// signed in as her. `asked` is every path the command line called after it signed in. A set waits for her yes on a page:
+// while it waits, she gives `answer` to every change of hers waiting (confirm or deny) from a page signed in as her, or
+// none. `answered` is each change she was shown, and her answer.
+async function consoleFor(t, { claudeToken = true, codexAuth = false, github = true, answer = 'confirm', previousReviewDefault = false, pendingGone = false, readMs = 0 } = {}) {
   const record = {
     ...(claudeToken ? { claudeTokenAt: '2026-11-01T00:00:00.000Z' } : {}),
     ...(codexAuth ? { codexAuthAt: '2026-11-01T00:00:00.000Z' } : {}),
+    // Still on the review default from before every reviewer was in it (userSettings.mjs, reviewDefault).
+    ...(previousReviewDefault ? { reviewDefault: 'legacy' } : {}),
     ...(github ? { github: { connectedAt: '2026-11-01T00:00:00.000Z', name: 'Mia Dev', email: 'mia@example.com', ...(typeof github === 'object' ? github : {}) } } : {}),
   };
   const store = { state: { people: { 'mia-dev': record } }, save() {} };
@@ -32,7 +36,7 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   const userSettings = createUserSettings({ store, secrets });
   const cli = createCliSignIn({ store: { state: {}, save() {} } });
   const projects = [{ name: 'app', repo: 'acme/app', default: true }, { name: 'tools', repo: 'acme/tools', default: false }];
-  const auth = { enabled: () => true, available: () => true, sessionFor: async () => null, canWrite: async () => true };
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => { const login = /woodshed_session=([\w-]+)/.exec(cookie ?? '')?.[1]; return login ? { login } : null; }, canWrite: async () => true };
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', projects, label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
   const viewPrefs = createViewPrefs(store);
   const projectAccess = createProjectAccess({ config, githubFor: () => auth, viewPrefs });
@@ -47,14 +51,33 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   const asked = [];
+  const answered = [];
+  const page = { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1', 'content-type': 'application/json' };
+  // Her page, between the command line's reads: the dialog's list, then her answer to each.
+  const herPage = async () => {
+    if (!answer) return;
+    const { waiting } = await (await fetch(`${origin}/api/my/config-confirm`, { headers: page })).json();
+    for (const change of waiting) {
+      answered.push({ by: change.by, rows: change.rows, answer });
+      await fetch(`${origin}/api/my/config-confirm/${change.id}/${answer}`, { method: 'POST', headers: page, body: '{}' });
+    }
+  };
+  // The command line's clock: its pauses move it on, and so does each read of a change's answer by `readMs`, a slow
+  // console's.
+  let clock = Date.parse('2026-12-03T12:00:00Z');
   const run = async (args, { signedIn = true } = {}) => {
     let out = '';
     let err = '';
     const code = await main(args, {
       env: { XDG_CONFIG_HOME: signedIn ? dir : path.join(dir, 'nobody') }, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
-      sleep: async () => {}, hostname: 'mia-laptop', platform: 'test', credentials,
+      sleep: async (ms) => { clock += ms; await herPage(); }, now: () => clock, hostname: 'mia-laptop', platform: 'test', credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+        if (new URL(url).pathname.startsWith('/api/cli/config/pending/')) clock += readMs;
+        // A console restarted since the change was asked: it has none of that id (`pendingGone`).
+        if (pendingGone && new URL(url).pathname.startsWith('/api/cli/config/pending/')) {
+          return Promise.resolve(new Response(JSON.stringify({ error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' }), { status: 404, headers: { 'content-type': 'application/json' } }));
+        }
         return fetch(url, init);
       },
       openBrowser: (url) => { cli.decide({ code: new URL(url).searchParams.get('code'), login: 'mia-dev', approve: true }); },
@@ -64,7 +87,7 @@ async function consoleFor(t, { claudeToken = true, codexAuth = false, github = t
   const signed = await run(['login', '--console', origin]);
   assert.equal(signed.code, EXIT.done, signed.err);
   asked.length = 0;
-  return { origin, run, asked, userSettings, projectAccess };
+  return { origin, run, asked, answered, userSettings, projectAccess };
 }
 
 test('config list and get print the person\'s choices, and --json gives every key', async (t) => {
@@ -94,14 +117,15 @@ test('config set changes a choice through the page\'s route, and says when it re
   assert.equal(terminal.code, EXIT.done, terminal.err);
   assert.equal(terminal.out, 'terminal is herdr. Your next private session starts in it; running ones keep theirs.\n');
   assert.equal(c.userSettings.terminal('mia-dev'), 'herdr');
-  assert.deepEqual(c.asked, ['GET /api/cli/config', 'POST /api/my/terminal']);
+  assert.deepEqual(c.asked.map((a) => a.replace(/[0-9a-f]{32}$/, '<id>')), ['GET /api/cli/config', 'POST /api/my/terminal', 'GET /api/cli/config/pending/<id>'], 'asked, then her answer read');
+  assert.deepEqual(c.answered, [{ by: 'mia-laptop', rows: [{ what: 'Agent terminal for new private sessions', now: 'tmux', after: 'herdr' }], answer: 'confirm' }], 'she was shown what the console read of it, and which sign-in asked');
   const again = await c.run(['config', 'set', 'terminal', 'herdr', '--json']);
-  assert.deepEqual([again.lines[0].event, again.lines[0].value, again.lines[0].changed, again.lines[0].note], ['set', 'herdr', false, undefined], 'nothing changed, so nothing to say about new sessions');
+  assert.deepEqual([again.lines.at(-1).event, again.lines.at(-1).value, again.lines.at(-1).changed, again.lines.at(-1).note], ['set', 'herdr', false, undefined], 'nothing changed, so nothing to say about new sessions');
 
   assert.equal((await c.run(['config', 'set', 'reviews', 'codex'])).code, EXIT.done);
   assert.equal(c.userSettings.reviewAgents('mia-dev'), 'codex');
   const reviews = await c.run(['config', 'set', 'reviews', 'default', '--json']);
-  assert.equal(reviews.lines[0].value, 'default');
+  assert.equal(reviews.lines.at(-1).value, 'default');
   assert.equal(c.userSettings.reviewAgents('mia-dev'), null, 'default is the console\'s null: the most there is');
 
   const picked = await c.run(['config', 'set', 'review-models', 'claude=sonnet,codex=gpt-5.5']);
@@ -116,7 +140,7 @@ test('config set changes a choice through the page\'s route, and says when it re
   assert.deepEqual(c.userSettings.reviewModels('mia-dev'), { claude: 'sonnet', codex: 'gpt-5.5' }, 'a typo clears nothing');
   assert.equal((await c.run(['config', 'set', 'review-models', ' , '])).code, EXIT.refused, 'separators alone are no pick');
   assert.deepEqual(c.userSettings.reviewModels('mia-dev'), { claude: 'sonnet', codex: 'gpt-5.5' });
-  assert.equal((await c.run(['config', 'set', 'review-models', 'default', '--json'])).lines[0].value, 'default');
+  assert.equal((await c.run(['config', 'set', 'review-models', 'default', '--json'])).lines.at(-1).value, 'default');
   assert.deepEqual(c.userSettings.reviewModels('mia-dev'), {});
 
   assert.equal((await c.run(['config', 'set', 'claude-token-shared', 'off'])).out, 'claude-token-shared is off. It applies from now on to each shared session and Slack question you started, when it starts or is resumed, by you or anyone else; running ones keep theirs.\n');
@@ -126,7 +150,7 @@ test('config set changes a choice through the page\'s route, and says when it re
 
   const repo = await c.run(['config', 'set', 'default-repo', 'acme/tools', '--json']);
   assert.equal(repo.code, EXIT.done, repo.err);
-  assert.equal(repo.lines[0].value, 'tools', 'owner/name, as session new\'s --repo takes it, saved as the console\'s name');
+  assert.equal(repo.lines.at(-1).value, 'tools', 'owner/name, as session new\'s --repo takes it, saved as the console\'s name');
   assert.equal((await c.projectAccess.view('mia-dev')).saved, true);
   assert.equal((await c.run(['config', 'get', 'default-repo'])).out, 'tools\n');
   assert.equal((await c.run(['config', 'set', 'default-repo', 'app'])).out, 'default-repo is app.\n');
@@ -148,7 +172,7 @@ test('config set reports a change even when the printable value stays the same',
   const after = await c.run(['config', 'set', 'github-name', 'מיה Dev', '--json']);
   assert.equal(after.code, EXIT.done, after.err);
   assert.equal(c.userSettings.gitIdentity('mia-dev').name, 'מיה Dev');
-  assert.deepEqual([after.lines[0].value, after.lines[0].changed, after.lines[0].note], [before.lines[0].value, true, 'Your next session commits with it.']);
+  assert.deepEqual([after.lines.at(-1).value, after.lines.at(-1).changed, after.lines.at(-1).note], [before.lines[0].value, true, 'Your next session commits with it.']);
 });
 
 test('inherited names are usage errors whether signed in or signed out', async (t) => {
@@ -156,7 +180,7 @@ test('inherited names are usage errors whether signed in or signed out', async (
   for (const signedIn of [true, false]) {
     const out = await c.run(['config', 'constructor', '--console', c.origin, '--json'], { signedIn });
     assert.equal(out.code, EXIT.failed);
-    assert.match(out.lines[0].error, /^not a config command: use list, get or set$/);
+    assert.match(out.lines.at(-1).error, /^not a config command: use list, get or set$/);
   }
   assert.deepEqual(c.asked, []);
 });
@@ -169,10 +193,13 @@ test('an unknown key, a bad value or a secret exits 3 and says what is valid, an
 
   const terminal = await c.run(['config', 'set', 'terminal', 'screen', '--json']);
   assert.equal(terminal.code, EXIT.refused);
-  assert.deepEqual(terminal.lines, [{ event: 'error', status: 'refused', error: 'not a value terminal takes: the terminal must be one of tmux, herdr. Valid: tmux, herdr' }], 'the console\'s own check');
+  assert.deepEqual(terminal.lines, [{ event: 'error', status: 'refused', error: 'not a value terminal takes. Valid: tmux, herdr' }], 'a value of a fixed list is refused here, before anyone is asked to confirm it');
+  assert.deepEqual(c.answered, [], 'nobody was asked');
   const reviews = await c.run(['config', 'set', 'reviews', 'everyone']);
   assert.equal(reviews.code, EXIT.refused);
   assert.match(reviews.err, /Valid: none, claude, codex, both, default/);
+  assert.doesNotMatch(reviews.err, /Waiting for your yes/, 'refused before anyone is asked: a kept change is shown on any open page');
+  assert.ok(!reviews.err.includes('everyone'), 'what was typed is not repeated');
   const onOff = await c.run(['config', 'set', 'codex-reviews', 'yes']);
   assert.equal(onOff.code, EXIT.refused);
   assert.match(onOff.err, /not a value codex-reviews takes\. Valid: on, off/);
@@ -194,7 +221,7 @@ test('an unknown key, a bad value or a secret exits 3 and says what is valid, an
   const misplaced = await c.run(['config', 'set', 'terminal', 'sk-ant-oat01-abcdef']);
   assert.equal(misplaced.code, EXIT.refused);
   assert.ok(!misplaced.err.includes('sk-ant'), misplaced.err);
-  assert.match(misplaced.err, /not a value terminal takes: .*Valid: tmux, herdr/);
+  assert.match(misplaced.err, /not a value terminal takes.*Valid: tmux, herdr/);
   const tooMany = await c.run(['config', 'set', 'terminal', 'tmux', 'ghp_abcdef']);
   assert.equal(tooMany.code, EXIT.failed);
   assert.ok(!tooMany.err.includes('ghp_'), tooMany.err);
@@ -217,7 +244,7 @@ test('a change My settings needs first exits 3 and points there; signed out exit
   assert.equal((await c.run(['config', 'get', 'claude-token-shared'])).out, 'off\n', 'a switch with no token saved has no effect');
   const shared = await c.run(['config', 'set', 'claude-token-shared', 'on']);
   assert.equal(shared.code, EXIT.refused);
-  assert.equal(shared.err, `woodshed: save your Claude token first. On My settings: ${c.origin}/settings\n`);
+  assert.equal(shared.err.split('\n').at(-2), `woodshed: save your Claude token first. On My settings: ${c.origin}/settings`, 'the route\'s own refusal, when she confirmed it');
   const codex = await c.run(['config', 'set', 'codex-reviews', 'on']);
   assert.equal(codex.code, EXIT.refused);
   assert.match(codex.err, /save your Codex sign-in first/);
@@ -248,6 +275,89 @@ test('with a Codex sign-in saved, codex-reviews turns off and on again', async (
   assert.equal(c.userSettings.usesOwnCodexForReviews('mia-dev'), false);
   const on = await c.run(['config', 'set', 'codex-reviews', 'on', '--json']);
   assert.equal(on.code, EXIT.done, on.err);
-  assert.deepEqual([on.lines[0].value, on.lines[0].changed, on.lines[0].note], ['on', true, 'It applies to the next review.']);
+  assert.deepEqual([on.lines.at(-1).value, on.lines.at(-1).changed, on.lines.at(-1).note], ['on', true, 'It applies to the next review.']);
   assert.equal(c.userSettings.usesOwnCodexForReviews('mia-dev'), true);
+});
+
+test('config set waits for the person\'s yes: denied exits 3, --no-wait and a wait that runs out exit 2 with the link', async (t) => {
+  const denied = await consoleFor(t, { answer: 'deny' });
+  const no = await denied.run(['config', 'set', 'terminal', 'herdr', '--json']);
+  assert.equal(no.code, EXIT.refused);
+  assert.deepEqual(no.lines.at(-1), { event: 'error', status: 'refused', error: 'You said no on the console: nothing changed.' });
+  assert.equal(denied.userSettings.terminal('mia-dev'), 'tmux');
+
+  const c = await consoleFor(t, { answer: null });
+  const later = await c.run(['config', 'set', 'terminal', 'herdr', '--no-wait', '--json']);
+  assert.equal(later.code, EXIT.waiting);
+  const [pending, waiting] = later.lines;
+  assert.deepEqual([pending.event, pending.key, pending.settings], ['pending', 'terminal', ['Agent terminal for new private sessions']]);
+  assert.match(pending.url, new RegExp(`^${c.origin}/settings\\?confirm=[0-9a-f]{32}$`));
+  assert.deepEqual([waiting.event, waiting.status, waiting.url], ['waiting', 'confirm', pending.url], 'the link again, where an MCP client looks for one');
+  assert.ok(!later.out.includes('herdr'), 'what was typed is not repeated');
+  assert.deepEqual(c.asked, ['GET /api/cli/config', 'POST /api/my/terminal'], '--no-wait reads no answer');
+
+  c.asked.length = 0;
+  const waited = await c.run(['config', 'set', 'terminal', 'herdr']);
+  assert.equal(waited.code, EXIT.waiting);
+  assert.match(waited.err, /Not changed yet: confirm it at .*\/settings\?confirm=/);
+  assert.equal(waited.err.match(/confirm=([0-9a-f]{32})/)[1], pending.url.match(/confirm=([0-9a-f]{32})/)[1], 'asked again, the same change: one yes for both');
+  assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 59, '2 minutes, a read every 2 s: the last pause ends at the deadline, with no time left to read');
+  assert.equal(c.userSettings.terminal('mia-dev'), 'tmux');
+
+  assert.equal((await c.run(['config', 'list', '--no-wait'])).code, EXIT.failed, '--no-wait goes with set');
+});
+
+test('a switch set off with no sign-in saved yet is kept, though it already reads off, and asks for the yes', async (t) => {
+  const c = await consoleFor(t, { claudeToken: false });
+  assert.equal((await c.run(['config', 'get', 'claude-token-shared'])).out, 'off\n', 'reads off: no token saved');
+  const off = await c.run(['config', 'set', 'claude-token-shared', 'off']);
+  assert.equal(off.code, EXIT.done, off.err);
+  assert.deepEqual(c.answered.map((a) => a.rows), [[{ what: 'Shared sessions I start run on my own Claude token', now: 'off', after: 'off' }]], 'asked, as any change: what is stored is not what the switch reads');
+  // Her token, saved later on My settings: her choice stays.
+  await c.userSettings.setClaudeToken?.('mia-dev', 'sk-ant-oat01-made-up');
+  c.userSettings.view('mia-dev');
+  assert.equal(c.userSettings.usesOwnTokenForShared('mia-dev'), false, 'off, as she set it before she had a token');
+});
+
+test('reviews default is asked for once: after it is confirmed, the same set again is done at once, as setup sends it every run', async (t) => {
+  const c = await consoleFor(t, { previousReviewDefault: true });
+  const first = await c.run(['config', 'set', 'reviews', 'default']);
+  assert.equal(first.code, EXIT.done, first.err);
+  assert.equal(c.answered.length, 1, 'asked: saving default accepts the wider one');
+  const again = await c.run(['config', 'set', 'reviews', 'default']);
+  assert.equal(again.code, EXIT.done, again.err);
+  assert.equal(c.answered.length, 1, 'not asked again: it is accepted already');
+});
+
+test('the git name and email asked for apart, then both confirmed, are both kept: neither undoes the other', async (t) => {
+  const c = await consoleFor(t, { answer: null });
+  assert.equal((await c.run(['config', 'set', 'github-name', 'Mia D.', '--no-wait'])).code, EXIT.waiting);
+  assert.equal((await c.run(['config', 'set', 'github-email', 'mia@example.org', '--no-wait'])).code, EXIT.waiting);
+  const page = { cookie: 'woodshed_session=mia-dev', 'x-woodshed': '1', 'content-type': 'application/json' };
+  const { waiting } = await (await fetch(`${c.origin}/api/my/config-confirm`, { headers: page })).json();
+  assert.equal(waiting.length, 2);
+  for (const change of waiting) {
+    const answered = await (await fetch(`${c.origin}/api/my/config-confirm/${change.id}/confirm`, { method: 'POST', headers: page, body: '{}' })).json();
+    assert.equal(answered.state, 'confirmed');
+  }
+  assert.deepEqual(c.userSettings.gitIdentity('mia-dev'), { name: 'Mia D.', email: 'mia@example.org' }, 'the email\'s Confirm sent the name as it was then, not as it was asked');
+});
+
+test('a change the console no longer has (it restarted) says so, and how to see what is saved or ask again', async (t) => {
+  const c = await consoleFor(t, { answer: null, pendingGone: true });
+  const out = await c.run(['config', 'set', 'terminal', 'herdr', '--json']);
+  assert.equal(out.code, EXIT.waiting);
+  const last = out.lines.at(-1);
+  assert.equal(last.status, 'confirm');
+  assert.match(last.error, /no longer has this change/);
+  assert.doesNotMatch(last.error, /from before woodshed config/, 'not taken for an old console');
+});
+
+test('the 2 minute wait is a deadline by the clock: a slow console gets fewer reads, never a longer wait', async (t) => {
+  const c = await consoleFor(t, { answer: null, readMs: 1500 });
+  const out = await c.run(['config', 'set', 'terminal', 'herdr', '--json']);
+  assert.equal(out.code, EXIT.waiting);
+  assert.equal(out.lines.at(-1).event, 'waiting', 'it ends still waiting, with the link');
+  // Each round is a 2 s pause and a 1.5 s read: a read starts while time is left, at 2 s, 5.5 s, … 117.5 s (34 of them).
+  assert.equal(c.asked.filter((a) => a.startsWith('GET /api/cli/config/pending/')).length, 34);
 });

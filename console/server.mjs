@@ -248,6 +248,7 @@ import { beginInteractiveGrok } from './reviewAgentProxy.mjs';
 import { safeHref } from './settingsMarkup.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -264,7 +265,8 @@ import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
 import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, configView, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, configView, configWriteProblem, describeConfigWrite, isConfigWrite } from './cliConfig.mjs';
+import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
 import { MAX_ATTACHMENT_BYTES } from './attachments.mjs';
@@ -346,6 +348,7 @@ const STATIC_FILES = {
   'chat.js': 'text/javascript; charset=utf-8',
   'appShare.js': 'text/javascript; charset=utf-8',
   'notificationBell.js': 'text/javascript; charset=utf-8',
+  'configConfirm.js': 'text/javascript; charset=utf-8',
   'browserNotifications.js': 'text/javascript; charset=utf-8',
   'attention.mjs': 'text/javascript; charset=utf-8',
   'session.js': 'text/javascript; charset=utf-8',
@@ -724,6 +727,7 @@ ${fontFaces()}
 <script src="${staticUrl('browserNotifications.js')}" data-attention="${staticUrl('attention.mjs')}"></script>
 <script src="${staticUrl('notificationBell.js')}"></script>
 <script src="${staticUrl('shell.js')}"></script>
+<script src="${staticUrl('configConfirm.js')}"></script>
 ${[script].flat().map((s) => `<script src="${staticUrl(s)}"></script>`).join('\n')}
 </body>
 </html>
@@ -975,8 +979,10 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null,
 }) {
+  // Settings changes the command line asked for, each waiting for its person's own yes on a page (configConfirm.mjs).
+  const configConfirm = givenConfigConfirm ?? createConfigConfirm();
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
@@ -3162,6 +3168,9 @@ export function createHandler({
   async function write(req, res, pathname, login) {
     if (req.headers['x-woodshed'] !== '1') return reply(res, 403, { error: 'missing x-woodshed header' });
     if (!isSameOrigin(req.headers)) return reply(res, 403, { error: 'cross-origin request refused' });
+    // Here and not in writeRoute, which the command line's writes reach too: only the page answers a change.
+    const answer = CONFIG_CONFIRM_RE.exec(pathname);
+    if (answer) return answerConfigChange(res, answer[1], answer[2], login);
     return writeRoute(req, res, pathname, login);
   }
 
@@ -3344,6 +3353,12 @@ export function createHandler({
     const { pathname } = url;
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
+    const pendingRead = CONFIG_PENDING_RE.exec(pathname);
+    if (pendingRead) {
+      const change = configConfirm.get(login, pendingRead[1]);
+      if (!change) return reply(res, 404, { error: 'no such change: it was answered or expired more than 10 minutes ago, or it is not yours' });
+      return reply(res, 200, { pending: change, ...(change.state === 'confirmed' ? { config: configConfirm.configAfter(login, pendingRead[1]) ?? await configView({ userSettings, projectsView }, login) } : {}) });
+    }
     if (pathname === '/api/my/pulls') return pullsReply(res, login);
     const shareRead = APP_SHARE_RE.exec(pathname);
     if (shareRead && !shareRead[2]) return appShareAction(req, res, shareRead, login);
@@ -3375,7 +3390,7 @@ export function createHandler({
     }
     return reply(res, 200, await projectsView(login));
   }
-  function cliWrite(req, res, pathname, login) {
+  async function cliWrite(req, res, pathname, login, signedIn) {
     // An own sign-in saved from the command line (woodshed sign-in push): the page's own save, answered with whether one
     // is saved now and when, never the page's whole view. A first save leaves that agent's reviews switch off (myWrite).
     const agentAuth = CLI_AGENT_AUTH_RE.exec(pathname);
@@ -3385,7 +3400,94 @@ export function createHandler({
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
     }
     if (!isConfigWrite(pathname)) return writeRoute(req, res, pathname, login);
-    return answerWithView(res, (held) => writeRoute(req, held, pathname, login), () => configView({ userSettings, projectsView }, login), reply);
+    return askConfigChange(req, res, pathname, login, signedIn);
+  }
+
+  // A settings change from the command line's token is never made by it: it waits for its person's Confirm on a page
+  // (configConfirm.mjs, public/configConfirm.js), which runs the page's own route with what was sent. One that would
+  // change nothing is answered as made, as the route would.
+  // The body field of each config key a write may carry unchanged beside the one it changes (configConfirm.mjs, keep).
+  const KEPT_FIELDS = { 'github-name': 'name', 'github-email': 'email' };
+  async function askConfigChange(req, res, pathname, login, signedIn) {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    const view = () => configView({ userSettings, projectsView }, login);
+    // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
+    const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
+    const problem = configWriteProblem(pathname, body, { projects, checkModels: userSettings?.checkReviewModels ?? null });
+    if (problem) {
+      console.log('cliSessions: settings change refused before it was asked', { login, path: pathname });
+      return reply(res, pathname === '/api/my/projects/default' ? 403 : 400, { error: problem });
+    }
+    const rows = describeConfigWrite(pathname, body, await view(), { wideDefaultAccepted: userSettings?.acceptedReviewDefault?.(login) === true });
+    if (!rows) return reply(res, 400, { error: 'not a change the console can show you to confirm: the command line sent something it does not read' });
+    if (rows.every((r) => r.same)) return reply(res, 200, await view());
+    // The keys the body carries only as they were (the git identity's other half): Confirm sends them as they are then.
+    const keep = rows.filter((r) => r.same && KEPT_FIELDS[r.key]).map((r) => r.key);
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep });
+    if (!change) return reply(res, 429, { error });
+    const path = `/settings?confirm=${change.id}`;
+    // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
+    if (req.headers[CONFIRMS_HEADER] !== '1') {
+      const link = config.publicUrl ? `${String(config.publicUrl).replace(/\/$/, '')}${path}` : path;
+      // The link first, and short: an older woodshed prints at most 200 characters of a console's reason.
+      return reply(res, 409, { error: `not changed yet: confirm it at ${link} (this woodshed is too old to wait for it: update it)` });
+    }
+    return reply(res, 202, { pending: { ...change, path } });
+  }
+
+  // The page's answer to a change the command line asked for: its own route, run as the page's write is, with what the
+  // command line sent; or nothing, for Deny. Only the page reaches this (write, with its header and origin checks).
+  async function answerConfigChange(res, id, answer, login) {
+    const taken = configConfirm.take(login, id);
+    if (!taken) return reply(res, 409, { error: 'this change was answered already, or has expired' });
+    if (answer === 'deny') {
+      configConfirm.settle(login, id, 'denied');
+      return reply(res, 200, { state: 'denied', waiting: configConfirm.waiting(login) });
+    }
+    // A half the command line sent only as it was is sent as it is now: the other half's change, confirmed meanwhile, stays.
+    const body = { ...taken.body };
+    if (taken.keep?.length) {
+      let now;
+      try {
+        now = await configView({ userSettings, projectsView }, login);
+      } catch (err) {
+        // Never left being answered: it is answered, refused, and can be asked again.
+        const why = 'the console could not read your settings to make the change';
+        console.warn('configConfirm: settings not read for a confirm', { login, id, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+        configConfirm.settle(login, id, 'refused', why, 500);
+        return reply(res, 500, { error: why });
+      }
+      for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
+    }
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
+    const held = { status: 0, body: '', writeHead(status) { this.status = status; return this; }, setHeader() {}, end(b) { this.body = b === undefined ? '' : String(b); } };
+    try {
+      await writeRoute(req, held, taken.path, login);
+    } catch (err) {
+      configConfirm.settle(login, id, 'refused', 'the console could not make the change', 500);
+      throw err;
+    }
+    if (held.status >= 200 && held.status < 300) {
+      // The config as this change left it: a batch answers several before the command lines read theirs.
+      // Made: answered as such even when the config cannot be read now, which the command line's read then reads itself.
+      const after = await configView({ userSettings, projectsView }, login).catch(() => null);
+      configConfirm.settle(login, id, 'confirmed', null, null, after);
+      return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
+    }
+    let error = null;
+    try {
+      error = JSON.parse(held.body)?.error ?? null;
+    } catch {
+      // Not JSON: said as the status alone.
+    }
+    const why = typeof error === 'string' ? error : `the console answered ${held.status}`;
+    configConfirm.settle(login, id, 'refused', why, held.status);
+    return reply(res, 200, { state: 'refused', error: why, status: held.status, waiting: configConfirm.waiting(login) });
   }
 
   const handle = async function handle(req, res) {
@@ -3409,7 +3511,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -3516,6 +3618,7 @@ export function createHandler({
       return reply(res, 200, myView(user.login));
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));
+    if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });
     if (pathname === MY_SESSION_VIEW_PATH) {
       if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
       return reply(res, 200, viewPrefs.sessionView(user.login));

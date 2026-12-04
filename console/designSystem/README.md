@@ -406,6 +406,13 @@ In Review's Files changed tab, Ask uses an outline Dictate button beside Explain
 
 Analytics (`public/analytics.js`) is the other exception: small 16px line icons (`currentColor`, 1.4 stroke, drawn inline, never loaded) sit beside a figure's label, a chart's label, a person or repo name in a table and the Show more buttons. They are decoration: the words and numbers always say the same, so an icon is `aria-hidden` and never alone.
 
+## Confirming a change the command line asked for
+
+- A settings change from the command line (`woodshed config set`, or an agent through it) is never made by its token:
+  the console asks the person in a dialog over whatever page is open (`components/SettingsConfirm`), with the setting,
+  its value now and after in the console's words, and which sign-in asked. It opens on Deny and holds Confirm back for
+  a second, so a keypress meant for a terminal is never the yes.
+
 ## Asking for one line of text
 
 - A name or an address the person types (Rename…, the payload URL) is asked in the console's own dialog

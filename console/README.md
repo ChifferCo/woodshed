@@ -2231,8 +2231,15 @@ are `GET /api/sessions`, `GET /api/my/projects`,
 while `woodshed review` uses `GET /api/review-readiness` ("The reviewer App"). For `woodshed config`
 (`console/cliConfig.mjs`), `GET /api/cli/config` returns the person's choices on My settings and
 never a secret, and `POST /api/my/terminal`, `/api/my/reviews`, `/api/my/codex-auth/reviews`,
-`/api/my/claude-token/shared`, `/api/my/projects/default` and `/api/my/github/identity`, which answer the token with
-that same view rather than the page's whole My settings answer. `woodshed sign-in push` (and setup) uses
+`/api/my/claude-token/shared`, `/api/my/projects/default` and `/api/my/github/identity`, which the token can only ask
+for: each is kept waiting for its person's own yes (`console/configConfirm.mjs`), answered 202 with the change's id, what
+the console read of it (each setting, its value now and after) and its page, `/settings?confirm=<id>`, and made only
+when the person presses Confirm in the dialog every page of theirs opens for it (`public/configConfirm.js`, which reads
+`GET /api/my/config-confirm` and answers `POST /api/my/config-confirm/<id>/confirm|deny`, page routes the token never
+reaches). Confirm runs the route with what the command line sent, under the browser's sign-in; the token reads the
+answer at `GET /api/cli/config/pending/<id>` (waiting, confirmed with the view, denied, refused with the route's status
+and error, or expired after 10 minutes). One that would change nothing is answered at once with that same view rather
+than the page's whole My settings answer. `woodshed sign-in push` (and setup) uses
 `POST /api/my/agent-auth/grok|opencode`, the own sign-in's save alone (never `…/remove`), answered with whether one is
 saved and when. Each is answered by the page's own code as the token's
 person, so it sees and changes exactly what they could on the page.
