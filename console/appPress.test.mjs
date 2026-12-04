@@ -243,7 +243,8 @@ test('the menu and the phone\'s sheet are held to the screen\'s height and scrol
   assert.match(base, /overscroll-behavior: contain/);
   assert.match(css, /\.card-menu > \* \{ flex: none; \}/, 'its rows keep their height and scroll, never squeezed');
   const phone = css.indexOf('@media (max-width: 720px)', css.indexOf('.card-menu {'));
-  const sheet = rule('  .card-menu', phone);
+  // A tile is never a phone (README.md, "Tiling"): the sheet is a phone's page's alone.
+  const sheet = rule('  :where(html:not(.is-tile)) .card-menu', phone);
   assert.match(sheet, /bottom: 0/);
   assert.match(sheet, /max-height: calc\(100dvh - 40px\)/);
 });

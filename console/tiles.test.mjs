@@ -94,3 +94,16 @@ test('a fifth tile takes the place of the one longest without focus, never the f
   assert.equal(Tiles.stalest(tree, { [A]: 0, [B]: 1, [C]: 9, [D]: 3 }, A), B);
 });
 
+
+test('a tile gets the page\'s list only when the page, the tile and the list are one account\'s', () => {
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'alice', lists: ['alice', 'alice'] }), true);
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'alice', lists: [undefined, null] }), true, 'an answer naming nobody says nothing');
+  // Alice's page still holds her list when the browser is signed in as Bob in another tab: a tile loaded since is Bob's.
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'bob', lists: ['alice'] }), false);
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: null, lists: ['alice'] }), false, 'a tile signed in as nobody');
+  assert.equal(Tiles.sameAccount({ page: null, tile: 'bob' }), false);
+  // The page's own answers already name Bob: nothing of them goes anywhere until it loads again as Bob.
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'alice', lists: ['bob'] }), false);
+  assert.equal(Tiles.sameAccount({ page: 'alice', tile: 'alice', lists: ['alice', 'bob'] }), false);
+  assert.equal(Tiles.sameAccount({ page: null, tile: null, lists: ['local'] }), true, 'a console nobody signs in to');
+});

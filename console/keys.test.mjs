@@ -233,6 +233,9 @@ test('Ctrl+Alt with an arrow or W is the tiles\', in a terminal and a field too,
   assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', ctrlKey: true, altKey: true, shiftKey: true }), null);
   assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', metaKey: true, altKey: true }), null);
   assert.equal(match({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true }), null);
+  const altGr = (key, code) => ({ key, code, ctrlKey: true, altKey: true, getModifierState: (m) => m === 'AltGraph' });
+  assert.equal(match(altGr('ł', 'KeyW'), { typing: true }), null, 'AltGr+W types a character, as AltGr does');
+  assert.equal(match(altGr('ArrowLeft', 'ArrowLeft')), null);
   assert.deepEqual(caps(byId.tileClose.mod, true), ['⌃', '⌥', 'W']);
   assert.deepEqual(caps(byId.tileClose.mod, false), ['Ctrl', 'Alt', 'W']);
   assert.equal(byId.tileMove.page, 'tileKey', 'left alone on a page with no tiles');

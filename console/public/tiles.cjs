@@ -248,5 +248,18 @@
     return list.slice(0, MAX_TILES).map(clampRatio);
   }
 
-  return { MAX_TILES, TABS, parse, serialize, shape, leaves, ids, has, remove, prune, replace, withTab, split, layout, neighbour, dropSide, stalest, sizesFor, clampRatio, leaf };
+  /**
+   * Whether the page around may hand a tile its session list, and a tile take one: the page, the tile and the list are
+   * one account's. Each page names its own login from the console's markup, and the list names whose it is: after an
+   * account switch in another browser tab, a tile loaded since is someone else's, and gets nothing of the page's.
+   * @param {{page: string|null, tile: string|null, lists: (string|null|undefined)[]}} who  `lists`: the logins the
+   *   answers name (the session list's, /api/my's); one that names none says nothing either way
+   * @returns {boolean}
+   */
+  function sameAccount({ page, tile, lists = [] }) {
+    if ((page ?? null) !== (tile ?? null)) return false;
+    return lists.every((login) => !login || !page || login === page);
+  }
+
+  return { sameAccount, MAX_TILES, TABS, parse, serialize, shape, leaves, ids, has, remove, prune, replace, withTab, split, layout, neighbour, dropSide, stalest, sizesFor, clampRatio, leaf };
 });

@@ -374,11 +374,13 @@
     // A form's own key (⌘↵ on New session) is left to the form, which reads it from its fields.
     // A key the page does (K.byId[id].page) is nothing on a page that registered no such thing: no rail, no tabs.
     const pageHook = K.byId[id]?.page;
-    const nothing = !id || K.byId[id]?.where || (pageHook && !page[pageHook]) || (id === 'rail' && !page.toggleRail) || (id === 'notifications' && !notifications().available)
+    // A tile's own page (session.js, tiles) sends the page around's keys on, which says itself whether it has each.
+    const around = W.embeddedPane && TO_PAGE_AROUND.has(id);
+    const nothing = !id || (!around && ( K.byId[id]?.where || (pageHook && !page[pageHook]) || (id === 'rail' && !page.toggleRail) || (id === 'notifications' && !notifications().available)
       // 3 on a session with no third tab is no key of the mode's either.
       || (id === 'tab' && !page.showTab(K.tabOf(e), true))
       // Ctrl+Alt with an arrow on a page showing no tiles is the terminal's, as it was.
-      || ((id === 'tileMove' || id === 'tileClose') && !page.tileKey(id, e, true));
+      || ((id === 'tileMove' || id === 'tileClose') && !page.tileKey(id, e, true))));
     if (nothing) {
       if (movingKey) {
         stopMoving();
@@ -412,7 +414,7 @@
       page.showTab(K.tabOf(e));
     } else if (id === 'tileMove' || id === 'tileClose') page.tileKey(id, e);
     // A tile's page (session.js, tiles): the palette, the sheets and the rail are the page around it.
-    else if (W.embeddedPane && TO_PAGE_AROUND.has(id)) window.parent.postMessage({ type: 'woodshed:tile', what: 'key', id }, window.location.origin);
+    else if (around) window.parent.postMessage({ type: 'woodshed:tile', what: 'key', id }, window.location.origin);
     else act(id);
   }
   // What the page around a tile does for a key pressed in it.
