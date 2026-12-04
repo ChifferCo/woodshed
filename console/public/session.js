@@ -11,6 +11,9 @@
 //
 // As in the shed, a card can be pinned to the top of its group, yours alone and kept by
 // the console, and renamed for everyone who can see it. The palette, shortcuts and settings are shell.js's.
+//
+// On a desktop the pane may hold up to four sessions as tiles (README.md, "Tiling"): each is this page again in a frame,
+// with `?embed=pane` (EMBED), and the page around holds the list, the history and the focus.
 (function () {
   'use strict';
   const W = window.Woodshed;
@@ -22,8 +25,14 @@
   const LIVE_RETRY_MS = 60_000;
   // While the open session starts, so its checklist and clock move and the terminal opens as soon as claude does.
   const STARTING_REFRESH_MS = 1000;
-  // A phone's width, where the rail and the pane are pages of their own and a menu is a sheet from the bottom.
-  const narrow = window.matchMedia('(max-width: 720px)');
+  // A tile of this page's tiling (common.js, embeddedPane): this page again, framed by the one around it, with no rail.
+  // It draws one session's pane from the list the page around passes in, and asks that page for everything else.
+  const EMBED = W.embeddedPane === true;
+  const Tiles = window.WoodshedTiles;
+  const K = window.WoodshedKeys;
+  // A phone's width, where the rail and the pane are pages of their own and a menu is a sheet from the bottom. A tile is
+  // never one, however narrow.
+  const narrow = EMBED ? { matches: false, addEventListener() {} } : window.matchMedia('(max-width: 720px)');
   // Which page: /, /all or a session's. They are one page, so moving between them changes these, not the document
   // (navigate, below). /?new=1 is New session as a screen of its own on a phone, where / is the list alone.
   let id = null;
@@ -35,6 +44,9 @@
   let onNew = false;
   let picked = [];
   let tab = 'chat';
+  // The tiles the address names (?tiles=, tiles.cjs), or null: the page shows one session, as it always did. The
+  // session in the path is the focused tile.
+  let tiles = null;
   function readRoute() {
     const { pathname, search } = window.location;
     const params = new URLSearchParams(search);
@@ -43,6 +55,16 @@
     onShared = pathname === '/all';
     onNew = onMy && params.get('new') === '1';
     picked = W.pickedLogins(search);
+    // Read strictly (tiles.cjs, parse): anything malformed, or tiles without the path's session, is no tiling, and the
+    // address loses it. The ids are checked against the list once it is in (pruneTiles).
+    tiles = null;
+    const tilesText = params.get('tiles');
+    if (tilesText !== null) {
+      const tree = id && !EMBED ? Tiles.parse(tilesText) : null;
+      tiles = tree && Tiles.has(tree, id) && Tiles.leaves(tree).length > 1 ? tree : null;
+      params.delete('tiles');
+    }
+    const tilesFixed = tilesText !== null && (!tiles || Tiles.serialize(tiles) !== tilesText);
     // Chat is the conversation, drawn from the agent's own record of it, and the default; ?tab=tui is the agent's
     // TUI, its live terminal, ?tab=terminal the plain shell, ?tab=review the review, ?tab=diff the plain diff and
     // ?tab=applog the app's logs. A session that is not running has no chat: its page shows the start, or how it
@@ -68,10 +90,12 @@
     heldTab = null;
     // An entry that showed a fallback (a link's tab the session could not show) still does after a reload.
     fellBack = Boolean(id && state?.fellBack && state.login === pageLogin && fromEntry === tab);
-    const query = params.toString();
+    // The tiles go last and as they are written: a tree's ( , and : need no escaping in a query.
+    const query = [params.toString(), tiles && `tiles=${Tiles.serialize(tiles)}`].filter(Boolean).join('&');
     const address = `${pathname}${query ? `?${query}` : ''}`;
     if (id && asked) markEntry(address, arrivedWith);
     else if (id && dropped) window.history.replaceState({ ...state, login: pageLogin, tab: null, linkedTab: arrivedWith }, '', address);
+    else if (tilesFixed) window.history.replaceState(state, '', address);
   }
   // This history entry's address, with the tab it shows in its state (and the ?tab it arrived with, when given).
   function markEntry(address, arrivedWith) {
@@ -401,11 +425,30 @@
   // Moving between /, /all and a session's page draws the new one in place: the rail, its scroll and the pane's bar stay,
   // and nothing flashes while a new document loads. The address changes as a link's would, and Back returns.
   const SHELL_PATH_RE = /^\/(all|s\/[0-9a-f]{8})?$/;
-  function navigate(href) {
+  const SESSION_PATH_RE = /^\/s\/([0-9a-f]{8})$/;
+  // `layout`: the move is a new layout of tiles (setLayout), not a session opened in the focused tile.
+  function navigate(href, { layout = false } = {}) {
     // Any move but the mode's own (moveTo) lets a session take focus again, so a session opened from the palette or a card
     // focuses its Chat field as before.
     if (!keyMove) movingByKey = false;
     const url = new URL(href, window.location.href);
+    // A tile moves nothing itself: another tab of its own session is drawn in place, with no new history entry (a
+    // frame's would be the whole window's, between the layouts), and anything else is the page around's to open.
+    if (EMBED) {
+      if (url.origin === window.location.origin && url.pathname === window.location.pathname) {
+        url.searchParams.set('embed', 'pane');
+        window.history.replaceState(null, '', url.pathname + url.search);
+        moved();
+      } else toPageAround({ what: 'navigate', href: url.href });
+      return;
+    }
+    // With tiles showing, a session opened as always (a card's click, the palette, Resume, Hand off) opens in the
+    // focused tile, or focuses its own tile when it has one: nothing changes for anyone who does not tile.
+    const opened = SESSION_PATH_RE.exec(url.pathname)?.[1];
+    if (!layout && tiled() && opened && url.origin === window.location.origin && !url.searchParams.has('tiles')) {
+      openInTile(opened, url.searchParams.get('tab'));
+      return;
+    }
     if (url.origin !== window.location.origin || !SHELL_PATH_RE.test(url.pathname)) {
       window.location.href = url.href;
       return;
@@ -436,11 +479,14 @@
     // For what follows the page's address without drawing it (notificationBell.js).
     window.dispatchEvent(new Event('woodshed:route'));
   }
-  window.addEventListener('popstate', () => { movingByKey = false; moved(); });
+  // A tile's own entries are replaced, never pushed, so Back and Forward are the page around's.
+  if (!EMBED) window.addEventListener('popstate', () => { movingByKey = false; moved(); });
   // Going away altogether (My settings, another page of the console, a reload, closing the browser tab) puts the tab
   // aside for the next shell page, which keeps it unless that was a reload (sessionTabs.cjs, takeLeaving). After a
   // sign-out or an account change nothing is put aside (W.signingOut).
   window.addEventListener('pagehide', (e) => {
+    // A tile's tab is the page around's to put aside (its tiles say which).
+    if (EMBED) return;
     // Going into the back-forward cache, the whole document is hidden (dialogs under body too, such as Machine), so a
     // restore shows nothing of it until pageshow below has checked who is signed in.
     if (e.persisted) document.documentElement.style.visibility = 'hidden';
@@ -453,7 +499,7 @@
   // and the page loads again (a lost sign-in is sent to sign in by common.js). The same login: the tab put aside as
   // the page went away is taken (the visit was left, not reloaded), and the page is shown and refreshed.
   window.addEventListener('pageshow', async (e) => {
-    if (!e.persisted) return;
+    if (!e.persisted || EMBED) return;
     document.documentElement.style.visibility = 'hidden';
     restoring = true;
     const shownAt = window.location.href;
@@ -487,6 +533,16 @@
   // Every link to one of these pages, the rail's, the bar's ‹ and New session's among them. A new tab, a modifier
   // click or a link to anywhere else is the browser's.
   document.addEventListener('click', (e) => {
+    // ⌘-click (Ctrl-click off a Mac) on a rail card's name opens it beside the session shown, in a tile, where the page
+    // can tile; elsewhere it is the browser's, a new tab.
+    if (!e.defaultPrevented && e.button === 0 && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && canTile() && id) {
+      const card = e.target.closest?.('.rcard[data-session]');
+      if (card && e.target.closest('a.rname')) {
+        e.preventDefault();
+        openBeside(card.dataset.session);
+        return;
+      }
+    }
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const link = e.target.closest?.('a[href]');
     if (!link || link.target || link.hasAttribute('download')) return;
@@ -1088,6 +1144,9 @@
         run: async () => { await W.sharedAction(s, 'resume', { message: '' }).catch((err) => window.alert(`Could not resume: ${err.message}`)); refresh(); },
       },
       s.branch && { label: 'Review work', note: 'Read what this session did as a review, against the default branch', run: open('review') },
+      canTile() && id && s.id !== id && !(tiled() && Tiles.has(tiles, s.id)) && {
+        label: 'Open beside', note: 'Show it next to the session open now, in a tile of its own', run: () => openBeside(s.id),
+      },
       s.prUrl && { label: `Open PR ${W.prNumber(s.prUrl)} ↗`, note: 'Its pull request on GitHub, in a new tab', href: s.prUrl },
       ...assignActions(s),
       W.isPrivate(s) && W.sameLogin(s.owner, data.login) && s.status === 'running' && !s.taintedAt && s.branch && {
@@ -1351,13 +1410,22 @@
           : [word, who && [' · ', who]];
     const href = sessionHref(s);
     return h('div', {
-      class: `rcard is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
+      // A session in a tile other than the focused one (the page's own) is outlined as the open one is, more lightly.
+      class: `rcard is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}${s.id !== id && tiled() && Tiles.has(tiles, s.id) ? ' is-tiled' : ''}`,
       'aria-current': s.id === id ? 'true' : null,
       'data-session': s.id,
       // Where the pointer can rest, the hover card says the project and the whole title (railPeek); a tooltip too would
       // show both.
       title: project && !peekable() ? `Project ${project.name}` : null,
-      onclick: (e) => { if (!e.target.closest('a, button')) navigate(href); },
+      // Dragged onto the pane, a card opens in a tile there (dragCard).
+      draggable: canTile() ? 'true' : null,
+      ondragstart: (e) => dragCard(e, s),
+      ondragend: () => tileHost.endDrag(),
+      onclick: (e) => {
+        if (e.target.closest('a, button')) return;
+        if ((e.metaKey || e.ctrlKey) && canTile() && id) openBeside(s.id);
+        else navigate(href);
+      },
     },
       h('div', { class: 'rtop' },
         live ? h('span', { class: `status is-${st.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' })) : h('span', { class: `dot ring is-${st.key}`, 'aria-hidden': 'true' }),
@@ -1953,7 +2021,8 @@
   }
   // As in Herdr, moving is a mode of its own: the session a key opened takes no focus (Chat's field, its terminal), so
   // the next J moves on rather than typing a j. A tab key, or a click anywhere, ends it.
-  W.movingByKey = () => movingByKey;
+  // A tile without the focus is no place for the keys either: its chat field and terminal take none as they load.
+  W.movingByKey = () => movingByKey || (EMBED && !tileFocused);
   document.addEventListener('pointerdown', () => { movingByKey = false; }, true);
   function moveTo(s) {
     movingByKey = true;
@@ -2003,30 +2072,41 @@
     }
     movingByKey = false;
     button.click();
-    // Into the tab, as Herdr's terminal mode: the chat's field, or the terminal, takes the keys (never on a phone).
-    if (!narrow.matches) {
-      requestAnimationFrame(() => {
-        if (tab === 'chat') chat.focus();
-        else if (tab === 'tui' || tab === 'terminal') shownTerminal()?.contentWindow?.term?.focus();
-        else {
-          // Review is a framed page: the frame takes the keys. Diff and App log are this page's panels: the panel does,
-          // so the arrows and Page Down scroll it.
-          const frame = tab === 'review' ? slots.review.querySelector('iframe') : null;
-          // A stopped session's Review is drawn into the pane itself, with no frame: the pane takes the keys then.
-          const panel = frame ? null : ({ diff: slots.diff, applog: slots.applog, review: slots.review })[tab];
-          if (frame) frame.focus();
-          else if (panel) {
-            panel.tabIndex = -1;
-            panel.focus({ preventScroll: true });
-          }
-        }
-      });
-    }
+    focusTab();
     return true;
   }
+  // Into the tab, as Herdr's terminal mode: the chat's field, or the terminal, takes the keys (never on a phone). A tab
+  // key does it, and so does a tile given the focus by the page around it.
+  function focusTab() {
+    if (narrow.matches) return;
+    requestAnimationFrame(() => {
+      if (tab === 'chat') chat.focus();
+      else if (tab === 'tui' || tab === 'terminal') shownTerminal()?.contentWindow?.term?.focus();
+      else {
+        // Review is a framed page: the frame takes the keys. Diff and App log are this page's panels: the panel does,
+        // so the arrows and Page Down scroll it.
+        const frame = tab === 'review' ? slots.review.querySelector('iframe') : null;
+        // A stopped session's Review is drawn into the pane itself, with no frame: the pane takes the keys then.
+        const panel = frame ? null : ({ diff: slots.diff, applog: slots.applog, review: slots.review })[tab];
+        if (frame) frame.focus();
+        else if (panel) {
+          panel.tabIndex = -1;
+          panel.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
 
-  W.shell.register({
-    sessions: paletteSessions, actions: paletteActions, toggleRail, railShown: () => !railHidden, moveSession, nextNeedsYou, showTab,
+  // A tile has no rail, palette or moves of its own: its tab keys are its own, and the rest is the page around's
+  // (shell.js sends the palette's and the sheets' keys there, and tileKey the tiles').
+  W.shell.register(EMBED ? {
+    showTab,
+    tileKey: (keyId, e, onlyAsk = false) => {
+      if (!onlyAsk) toPageAround({ what: 'key', id: keyId, dir: K.tileDir(e) });
+      return true;
+    },
+  } : {
+    sessions: paletteSessions, actions: paletteActions, toggleRail, railShown: () => !railHidden, moveSession, nextNeedsYou, showTab, tileKey,
     // The mode ended (Esc, another key, a toast): the session shown may take focus again.
     endMoving: () => { movingByKey = false; },
   });
@@ -2545,7 +2625,8 @@
   // free. A frame is only ever mounted visible,
   // never hidden to warm it: with no box to measure, xterm makes ttyd attach tmux at 80x24 and tmux shrinks the
   // window for every other client of the session.
-  const MAX_TERMINALS = 8;
+  // A tile keeps its own terminals, and four of them hold four times as many: a tile keeps the one it shows and one more.
+  const MAX_TERMINALS = EMBED ? 2 : 8;
   // The console's own terminal page (terminalPage.js), named by hash so the browser keeps it, and a frame loads only its
   // websocket. Unversioned for a page made without the meta, which the browser then asks for again each time.
   const TERMINAL_PAGE = document.querySelector('meta[name="woodshed-terminal-page"]')?.content || '/static/term.html';
@@ -3050,6 +3131,281 @@
     render();
   }
 
+  // ---- tiles: several sessions' panes side by side (tiles.cjs lays them out, tileHost.js draws them) ----
+  // Each tile is this page again in a frame, `/s/<id>?embed=pane`, with no rail. The page around keeps the one live
+  // stream and the poll, and passes each list it gets to its tiles; a tile opens no stream and polls nothing. The
+  // focused tile is the session in the path, so a link to /s/<id> still opens it, and a phone, which never tiles, opens
+  // it with the others as chips under its bar.
+  const tileHost = W.createTileHost({
+    src: (l) => `/s/${l.id}?${new URLSearchParams({ embed: 'pane', ...(l.tab ? { tab: l.tab } : {}) })}`,
+    titleOf: (tid) => titleOf(tid),
+    onFocus: (tid) => focusTile(tid, { take: true }),
+    onClose: (tid) => closeTile(tid),
+    onOnly: (tid) => onlyTile(tid),
+  });
+  // When each tile last had the focus: a fifth replaces the one longest without it.
+  const tileFocusedAt = {};
+  // What each tile's frame was last sent, by tile: its window (a frame that loaded again is told all again), the list,
+  // and whether it is the focused one.
+  const tileSent = new Map();
+  function tiled() {
+    return Boolean(tiles) && !narrow.matches && !EMBED;
+  }
+  // Where a session can be opened beside another: a desktop's page, not a tile's own.
+  function canTile() {
+    return !narrow.matches && !EMBED;
+  }
+  function titleOf(sessionId) {
+    return data?.sessions.find((x) => x.id === sessionId)?.title ?? sessionId;
+  }
+  function tilesAddress(tree, focus) {
+    return Tiles.leaves(tree).length > 1 ? `/s/${focus}?tiles=${Tiles.serialize(tree)}` : `/s/${focus}`;
+  }
+  // A new layout is a new history entry, so Back and Forward step through them.
+  function setLayout(tree, focus) {
+    tileFocusedAt[focus] = Date.now();
+    navigate(tilesAddress(tree, focus), { layout: true });
+  }
+  // The page as it is now, as a tree of tiles: the tiles, or the one session the pane shows, on the tab it shows.
+  function currentTree() {
+    return tiles ?? Tiles.leaf(id, tab);
+  }
+  function sideFor(target) {
+    const box = (tiled() ? tileHost.frameOf(target) : slots.main)?.getBoundingClientRect();
+    return box && box.height > box.width ? 'bottom' : 'right';
+  }
+  // Four tiles is the most: a fifth takes the place of the one that went longest without focus (never `keep`), and the
+  // page says which. @returns {string|null}  the tile to give up, or null while there is room
+  function tileToReplace(tree, keep) {
+    if (Tiles.leaves(tree).length < Tiles.MAX_TILES) return null;
+    const gone = Tiles.stalest(tree, tileFocusedAt, keep);
+    W.shell.toast(`Replaced “${titleOf(gone)}”: four tiles is the most, and it went longest without focus`, { ms: 6000 });
+    return gone;
+  }
+  // ⌘-click on a card, or Open beside in its ⋯ menu: the focused tile splits, the new session on its longer side.
+  function openBeside(sessionId) {
+    if (!canTile() || !id) return navigate(`/s/${sessionId}`);
+    if (sessionId === id) return;
+    if (tiled() && Tiles.has(tiles, sessionId)) return focusTile(sessionId, { take: true });
+    const tree = currentTree();
+    const gone = tileToReplace(tree, id);
+    setLayout(gone ? Tiles.replace(tree, gone, { id: sessionId }) : Tiles.split(tree, id, { id: sessionId }, sideFor(id)), sessionId);
+  }
+  // A session opened as always while tiles show: in the focused tile, or its own tile focused.
+  function openInTile(sessionId, tabName) {
+    if (Tiles.has(tiles, sessionId)) return focusTile(sessionId, { take: true });
+    setLayout(Tiles.replace(tiles, id, { id: sessionId, tab: tabName }), sessionId);
+  }
+  // A card dropped on a tile: on an edge it splits that side, in the middle it replaces it. A tile's own card moves it.
+  function dropOnTile(sessionId, target, side) {
+    if (sessionId === target) return;
+    let tree = currentTree();
+    const was = Tiles.leaves(tree).find((l) => l.id === sessionId);
+    const next = { id: sessionId, tab: was?.tab ?? null };
+    if (was) tree = Tiles.remove(tree, sessionId);
+    if (side === 'middle') tree = Tiles.replace(tree, target, next);
+    else {
+      const gone = tileToReplace(tree, target);
+      tree = Tiles.split(gone ? Tiles.remove(tree, gone) : tree, target, next, side);
+    }
+    setLayout(tree, sessionId);
+  }
+  function dragCard(e, s) {
+    if (!canTile() || !id) return;
+    const url = new URL(sessionHref(s), window.location.href).href;
+    e.dataTransfer.setData('text/uri-list', url);
+    e.dataTransfer.setData('text/plain', url);
+    e.dataTransfer.effectAllowed = 'copyMove';
+    // After the drag has begun: a page changed under the pointer in dragstart itself can end the drag at once.
+    setTimeout(() => tileHost.beginDrag({ pane: slots.main, alone: tiled() ? null : currentSession?.id ?? null, onDrop: (target, side) => dropOnTile(s.id, target, side) }), 0);
+  }
+  function closeTile(tid) {
+    if (!tiled() || !Tiles.has(tiles, tid)) return;
+    const rects = tileHost.rects();
+    const next = Tiles.remove(tiles, tid);
+    const focus = tid !== id ? id : ['left', 'up', 'right', 'down'].map((dir) => Tiles.neighbour(rects, tid, dir)).find(Boolean) ?? Tiles.ids(next)[0];
+    setLayout(next, focus);
+  }
+  // ⤢: this session alone, as the page always showed it, on the tab its tile showed.
+  function onlyTile(tid) {
+    const l = Tiles.leaves(tiles).find((x) => x.id === tid);
+    if (l?.tab) tabMemory.remember(tid, l.tab);
+    navigate(`/s/${tid}`, { layout: true });
+  }
+  // The focused tile is the path's session: moving the focus changes the address in place, with no history entry.
+  function focusTile(tid, { take = false } = {}) {
+    if (!tiled() || !Tiles.has(tiles, tid)) return;
+    tileFocusedAt[tid] = Date.now();
+    if (tid !== id) {
+      id = tid;
+      window.history.replaceState(null, '', tilesAddress(tiles, id));
+      render();
+      window.dispatchEvent(new Event('woodshed:route'));
+    }
+    if (take) {
+      const frame = tileHost.frameOf(tid);
+      frame?.focus();
+      sendTile(tid, { what: 'take-focus' });
+    }
+  }
+  function moveTileFocus(dir) {
+    const next = Tiles.neighbour(tileHost.rects(), id, dir);
+    if (next) focusTile(next, { take: true });
+  }
+  // Ctrl+Alt with an arrow or W (keys.cjs): pressed here, or in a tile, which sends it on (tileKey in the tile).
+  function tileKey(keyId, e, onlyAsk = false) {
+    if (!tiled()) return false;
+    if (onlyAsk) return true;
+    if (keyId === 'tileMove') moveTileFocus(K.tileDir(e));
+    else closeTile(id);
+    return true;
+  }
+  function sendTile(tid, message) {
+    tileHost.frameOf(tid)?.contentWindow?.postMessage({ type: 'woodshed:tiles', ...message }, window.location.origin);
+  }
+  // Each tile is sent the list when it changed, and whether it has the focus when that changed.
+  function sendTiles() {
+    if (!data) return;
+    for (const tid of tileHost.ids()) {
+      const win = tileHost.frameOf(tid)?.contentWindow;
+      const sent = tileSent.get(tid);
+      if (!win || !sent?.hello || sent.win !== win) continue;
+      if (sent.data !== data || sent.me !== me) {
+        sendTile(tid, { what: 'data', data, me });
+        sent.data = data;
+        sent.me = me;
+      }
+      const on = tid === id;
+      if (sent.on !== on) {
+        sendTile(tid, { what: 'focused', on });
+        sent.on = on;
+      }
+    }
+  }
+  // What a tile asks of the page around it. Only a frame of this page's own tiles is heard.
+  window.addEventListener('message', (e) => {
+    if (EMBED || e.origin !== window.location.origin || e.data?.type !== 'woodshed:tile') return;
+    const tid = tileHost.idOfWindow(e.source);
+    if (!tid || !tiled()) return;
+    const m = e.data;
+    if (m.what === 'hello') {
+      tileSent.set(tid, { win: e.source, hello: true, data: null, me: null, on: null });
+      sendTiles();
+    } else if (m.what === 'focus') focusTile(tid);
+    else if (m.what === 'tab' && Tiles.TABS.has(m.tab)) {
+      // The tab a tile shows is in the address, for a reload or a link: written in place, as the page's own tab is.
+      tiles = Tiles.withTab(tiles, tid, m.tab);
+      window.history.replaceState(window.history.state, '', tilesAddress(tiles, id));
+    } else if (m.what === 'refresh') refresh();
+    else if (m.what === 'navigate' && typeof m.href === 'string') {
+      const url = new URL(m.href, window.location.href);
+      const opened = url.origin === window.location.origin ? SESSION_PATH_RE.exec(url.pathname)?.[1] : null;
+      // A session a tile opens (Hand off's, a link in its chat) takes that tile's place.
+      if (opened && !Tiles.has(tiles, opened)) setLayout(Tiles.replace(tiles, tid, { id: opened, tab: url.searchParams.get('tab') }), opened);
+      else if (opened) focusTile(opened, { take: true });
+      else navigate(url.href);
+    } else if (m.what === 'key' && typeof m.id === 'string') {
+      focusTile(tid);
+      if (m.id === 'tileMove' && ['left', 'right', 'up', 'down'].includes(m.dir)) moveTileFocus(m.dir);
+      else if (m.id === 'tileClose') closeTile(tid);
+      else W.shell.act(m.id);
+    }
+  });
+  // Ids the list no longer has (a session gone, or one this person cannot open) leave the tiles, once the list is
+  // this route's own answer: the address is put right in place.
+  function pruneTiles() {
+    if (!tiles || !routeConfirmed || !data) return;
+    const known = new Set(data.sessions.map((x) => x.id));
+    const kept = Tiles.prune(tiles, (tid) => known.has(tid));
+    if (kept && Tiles.serialize(kept) === Tiles.serialize(tiles)) return;
+    const focus = kept && Tiles.has(kept, id) ? id : Tiles.ids(kept)[0] ?? id;
+    window.history.replaceState(null, '', kept ? tilesAddress(kept, focus) : `/s/${focus}`);
+    readRoute();
+  }
+  // A phone never tiles: a tiled link opens its focused tile, and the others are chips under its bar, a tap each.
+  function renderTileChips() {
+    const show = Boolean(tiles) && narrow.matches && !EMBED && Boolean(id);
+    slots.tileChips.hidden = !show;
+    if (!show) return slots.tileChips.replaceChildren();
+    slots.tileChips.replaceChildren(...Tiles.ids(tiles).map((tid) => h('a', {
+      class: 'tile-chip', href: tilesAddress(tiles, tid), 'aria-current': tid === id ? 'true' : null,
+    }, titleOf(tid))));
+    // The current one in view, once each time it changes: a row longer than the phone scrolls sideways.
+    if (slots.tileChipsFor !== id) {
+      slots.tileChipsFor = id;
+      slots.tileChips.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+  // The tiles in the pane's place: the page's own pane is emptied (its terminals dropped, each tile has its own).
+  function renderTiles() {
+    currentSession = null;
+    slots.bodyKey = null;
+    slots.head.replaceChildren();
+    renderKeyBar(null);
+    messageBox.show(null);
+    chat.show(null);
+    offerRenameOnce(null);
+    slots.body.hidden = true;
+    slots.plain.hidden = true;
+    setReviewHidden(true);
+    slots.review.replaceChildren();
+    slots.reviewMode = null;
+    slots.applog.hidden = true;
+    slots.diff.hidden = true;
+    watchAppLog(null);
+    watchDiff(null);
+    agentPool.retain([]);
+    shellPool.retain([]);
+    renderTileChips();
+    tileHost.update({ tree: tiles, focused: id });
+    for (const tid of tileSent.keys()) if (!Tiles.has(tiles, tid)) tileSent.delete(tid);
+    sendTiles();
+  }
+
+  // ---- in a tile: the page around holds the list, the focus and the history ----
+  // Whether this tile has the focus, as the page around says: one without it reads its chat less often, and neither
+  // its chat field nor its terminal takes the keys as they load (W.movingByKey, below).
+  let tileFocused = false;
+  W.tileUnfocused = () => EMBED && !tileFocused;
+  function toPageAround(message) {
+    window.parent.postMessage({ type: 'woodshed:tile', ...message }, window.location.origin);
+  }
+  // The tab this tile showed last told, so the page around's address names it.
+  let toldTab = null;
+  function tellTab() {
+    if (!EMBED || !currentSession || toldTab === tab) return;
+    toldTab = tab;
+    toPageAround({ what: 'tab', tab });
+  }
+  if (EMBED) {
+    window.addEventListener('message', (e) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent || e.data?.type !== 'woodshed:tiles') return;
+      const m = e.data;
+      if (m.what === 'data' && m.data?.sessions) {
+        data = W.sessionsAnswer(m.data);
+        if (m.me) me = m.me;
+        routePending = false;
+        routeConfirmed = true;
+        loadError = null;
+        render();
+      } else if (m.what === 'focused') {
+        const was = tileFocused;
+        tileFocused = m.on === true;
+        if (tileFocused && !was) window.dispatchEvent(new Event('woodshed:tile-focus'));
+      } else if (m.what === 'take-focus') {
+        tileFocused = true;
+        window.dispatchEvent(new Event('woodshed:tile-focus'));
+        focusTab();
+      }
+    });
+    // A click or the focus anywhere in the tile, its terminals and review included (shell.js, bindFrame), focuses it.
+    const activity = () => { if (!tileFocused) toPageAround({ what: 'focus' }); };
+    document.addEventListener('pointerdown', activity, true);
+    document.addEventListener('focusin', activity, true);
+    W.tileActivity = activity;
+    toPageAround({ what: 'hello' });
+  }
+
   // Moving an iframe in the DOM reloads it, so the page is laid out once and only the rail and the bar are swapped on
   // each refresh. The terminal stays mounted, hidden, while Review shows, and its body is rebuilt
   // only when what it shows changes, e.g. starting to running.
@@ -3069,8 +3425,10 @@
     slots.launch = launcher.el;
     slots.home = h('div', { style: 'display: contents' });
     slots.railStrip = h('div', { class: 'rail-strip' }, railToggle('rail-show', 'Show the rail'));
-    slots.shell = h('div', { class: 'shell' }, slots.rail, slots.railStrip,
-      h('main', { class: 'pane' }, slots.head, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home));
+    slots.tileChips = h('nav', { class: 'tile-chips', 'aria-label': 'Tiled sessions', hidden: true });
+    slots.tiles = tileHost.el;
+    slots.main = h('main', { class: 'pane' }, slots.head, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home, slots.tiles);
+    slots.shell = h('div', { class: 'shell' }, slots.rail, slots.railStrip, slots.main);
     document.getElementById('app').replaceChildren(slots.shell);
     applyTermScale();
     fitToKeyboard();
@@ -3091,8 +3449,8 @@
     if (short) window.scrollTo(0, 0);
   }
   window.visualViewport?.addEventListener('resize', fitToKeyboard);
-  // A window widened past a phone's shows the Shared page's pane, so it is filled at once.
-  narrow.addEventListener('change', () => { if (onShared || (id && defaulted)) render(); });
+  // A window widened past a phone's shows the Shared page's pane, so it is filled at once, and its tiles.
+  narrow.addEventListener('change', () => { if (onShared || (id && defaulted) || tiles) render(); });
 
   // The session's own id first: moving to another session in place must rebuild its terminal.
   function bodyKey(s) {
@@ -3124,8 +3482,22 @@
       readRoute();
     }
     layout();
+    pruneTiles();
     const s = id ? data.sessions.find((x) => x.id === id) : null;
     currentSession = s || null;
+    if (!EMBED) renderRail();
+    // A tab's own page puts what it is in the pane: Shared's sessions on /all, New session on /.
+    const tabPage = onMy || onShared;
+    slots.shell.classList.toggle('is-launcher', tabPage);
+    slots.shell.classList.toggle('is-new', onNew);
+    slots.shell.classList.toggle('is-railless', railHidden);
+    slots.shell.classList.toggle('is-tiled', tiled());
+    renderPane(s, tabPage);
+    if (EMBED) tellTab();
+  }
+
+  // The rail, drawn again on every refresh. A tile has none.
+  function renderRail() {
     const logins = W.uniqueLogins(data.sessions.filter((x) => !W.isPrivate(x)).map((x) => x.assignee)).sort();
     const top = railHead(logins);
     if (slots.rail.firstChild !== top) {
@@ -3146,11 +3518,6 @@
     slots.railListKey = listKey;
     slots.railBody.replaceChildren(...railBody());
     if (focusedChip !== null) slots.railBody.querySelector(`.rail-projects [data-project="${CSS.escape(focusedChip)}"]`)?.focus();
-    // A tab's own page puts what it is in the pane: Shared's sessions on /all, New session on /.
-    const tabPage = onMy || onShared;
-    slots.shell.classList.toggle('is-launcher', tabPage);
-    slots.shell.classList.toggle('is-new', onNew);
-    slots.shell.classList.toggle('is-railless', railHidden);
     const railList = slots.railBody.querySelector('.rail-list');
     if (railList && slots.railListTop) {
       // The page putting the list back where it was is not someone scrolling: the hover card stays (railPeek).
@@ -3163,6 +3530,10 @@
     // open ⋯ menu the same: placed against its button where the list has been put back.
     syncCardMenu();
     syncPeek();
+  }
+
+  // The pane: New session, Everyone's sessions, one session's pane, or the tiles.
+  function renderPane(s, tabPage) {
     slots.launch.hidden = !onMy;
     if (onMy) launcher.update(me);
     else launcher.stopDictating();
@@ -3173,6 +3544,12 @@
     if (sharedHome) sharedHome.el.hidden = !onShared;
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
     if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });
+    if (tiled()) return renderTiles();
+    if (tileHost.shows()) {
+      tileHost.clear();
+      tileSent.clear();
+    }
+    renderTileChips();
     const key = bodyKey(s);
     if (slots.bodyKey !== key) {
       slots.bodyKey = key;
@@ -3291,7 +3668,7 @@
     }
   }
   function keepLast() {
-    if (W.signingOut() || restoring) return;
+    if (W.signingOut() || restoring || EMBED) return;
     try {
       window.sessionStorage.setItem(LAST_KEY, JSON.stringify({ login: signedInAs, data, me, pulls }));
     } catch {
@@ -3311,6 +3688,8 @@
     return true;
   }
   async function refresh() {
+    // A tile reads nothing itself: the page around reads the list, and passes it in.
+    if (EMBED) return toPageAround({ what: 'refresh' });
     const version = routeVersion;
     const lookup = sessionLookups.start();
     try {
@@ -3367,7 +3746,7 @@
   let liveList = null;
   let liveRefusedAt = -Infinity;
   function openLive() {
-    if (live || typeof window.EventSource !== 'function' || document.hidden || Date.now() - liveRefusedAt < LIVE_RETRY_MS) return;
+    if (EMBED || live || typeof window.EventSource !== 'function' || document.hidden || Date.now() - liveRefusedAt < LIVE_RETRY_MS) return;
     const stream = new window.EventSource('/api/sessions/live');
     live = stream;
     const take = (kind) => (event) => {
@@ -3427,6 +3806,7 @@
     });
   }
   document.addEventListener('visibilitychange', () => {
+    if (EMBED) return;
     if (document.hidden) return closeLive();
     openLive();
     // What changed while it was hidden.
@@ -3436,13 +3816,16 @@
   // One loop for the page's life, whichever of its pages shows; a move refreshes at once besides.
   let loopTimer = null;
   async function loop() {
+    if (EMBED) return;
     clearTimeout(loopTimer);
     await refresh();
     openLive();
-    const waiting = currentSession?.status === 'starting' || currentSession?.status === 'queued';
+    // Any tile starting counts as the session shown would.
+    const shown = tiled() ? Tiles.ids(tiles).map((tid) => data?.sessions.find((x) => x.id === tid)) : [currentSession];
+    const waiting = shown.some((x) => x?.status === 'starting' || x?.status === 'queued');
     loopTimer = setTimeout(loop, waiting ? STARTING_REFRESH_MS : liveOpen ? LIVE_REFRESH_MS : REFRESH_MS);
   }
-  readLast();
+  if (!EMBED) readLast();
   if (data) render();
   loop();
   window.addEventListener('woodshed:me', render);

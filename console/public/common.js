@@ -28,12 +28,26 @@
     }
   }
 
+  // A tile of the session page's tiling (session.js, tileHost.js): a session's page with no rail, `?embed=pane`, in a
+  // frame of the console's own page around it, which holds the session list and passes it in. Anything else asking for
+  // it (a page opened by itself, or framed by another site, which the console's frame-ancestors refuses) is the page.
+  const EMBEDDED = (() => {
+    try {
+      return new URLSearchParams(location.search).get('embed') === 'pane' && window.parent !== window && window.parent.location.origin === location.origin;
+    } catch {
+      return false;
+    }
+  })();
+  // Before the page draws: the phone's styles are the window's width, and a narrow tile is no phone (style.css).
+  if (EMBEDDED) document.documentElement.classList.add('is-tile');
+
   // A sign-in that lapsed (its cookie expired, or a sign-out in another tab) turns every call into the console's 401,
   // which pages only showed as an error until a reload. Any call answered so takes the page to sign in again, and
   // back here after. The login page answers its own visitors' 401s.
   let sendingToSignIn = false;
   function toSignIn() {
-    if (sendingToSignIn || location.pathname === '/login') return;
+    // A tile's page leaves it to the page around it, whose own next call is answered the same.
+    if (sendingToSignIn || location.pathname === '/login' || EMBEDDED) return;
     sendingToSignIn = true;
     console.log('signIn: the console needs a sign-in again, going to the login page');
     // The sign-in is gone, so what this login kept in the browser tab goes now, and nothing still answering writes it
@@ -2227,7 +2241,7 @@
   }
 
   window.Woodshed = {
-    fitField,
+    fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,

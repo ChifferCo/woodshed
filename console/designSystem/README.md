@@ -348,6 +348,18 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   `wait`, **Deny** and **TUI tab** quiet. Neither is ever orange or green, and a refusal is a `bad` line saying
   `Not answered: …` with a way to the TUI tab.
 
+## Tiles
+
+- Up to four sessions' panes side by side on a desktop (`components/Tile`), each the session's own pane, unchanged,
+  under a 24px bar of its name, ⤢ and ✕. The focused one has the open session's `amber` outline, exactly one, and
+  its rail card the open card's; the other tiles' cards have one `amber` line. Never orange: focus is not an action.
+- Dividers (`components/Splitter`) are the 6px gap between tiles, a 3px `slate` line only while pointed at, dragged or
+  focused.
+- A card dragged over the pane shows where it goes as a dashed `slate` box on `slate-tint` with words: `Open on the
+  right`, `Open here`. Never a colour alone.
+- A phone has no tiles: the focused session's pane, and the others as chips under its bar, the shown one in the bar's
+  amber.
+
 ## Find in a terminal
 
 - ⌘F (Ctrl+Shift+F off a Mac) over a terminal opens a find bar at its top right (`components/TerminalFind`), dark like

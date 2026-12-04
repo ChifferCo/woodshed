@@ -218,3 +218,22 @@ test('a double tap is two quick taps of the key alone, by a clock the test holds
   t.down(cmd, 300);
   assert.equal(t.up(cmd, 350), true, '⌘ twice on a Mac is');
 });
+
+test('Ctrl+Alt with an arrow or W is the tiles\', in a terminal and a field too, written ⌃⌥ on a Mac', () => {
+  const { tileDir } = keys;
+  for (const [key, dir] of [['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down']]) {
+    const e = { key, code: key, ctrlKey: true, altKey: true };
+    for (const where of [{}, { inFrame: true }, { typing: true }]) assert.equal(match(e, where), 'tileMove', `${key} ${JSON.stringify(where)}`);
+    assert.equal(tileDir(e), dir);
+  }
+  // On a Mac, ⌥ changes the character a letter types: W is read by its place.
+  assert.equal(match({ key: '∑', code: 'KeyW', ctrlKey: true, altKey: true }, { inFrame: true }), 'tileClose');
+  assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', ctrlKey: true }, { inFrame: true }), null, 'Ctrl and an arrow is the terminal\'s');
+  assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', altKey: true }), null, 'Alt and an arrow is a word back');
+  assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', ctrlKey: true, altKey: true, shiftKey: true }), null);
+  assert.equal(match({ key: 'ArrowLeft', code: 'ArrowLeft', metaKey: true, altKey: true }), null);
+  assert.equal(match({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true }), null);
+  assert.deepEqual(caps(byId.tileClose.mod, true), ['⌃', '⌥', 'W']);
+  assert.deepEqual(caps(byId.tileClose.mod, false), ['Ctrl', 'Alt', 'W']);
+  assert.equal(byId.tileMove.page, 'tileKey', 'left alone on a page with no tiles');
+});

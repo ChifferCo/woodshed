@@ -284,6 +284,45 @@ WOODSHED_STATE_DIR=/tmp/wsc WOODSHED_IMAGE=woodshed-session \
 node woodshed/console/bin/start-session.mjs <issue url> --as <login>
 ```
 
+## Tiling
+
+On a desktop the pane holds up to four sessions side by side, as a tiling terminal manager does. Each **tile** is a
+session's pane, unchanged: the same page, `/s/<id>?embed=pane`, framed with no rail (`public/tileHost.js`, laid out by
+`public/tiles.cjs`). A tile is any session the person can open, mine or shared: it draws from the same list as the rail,
+so a session someone may not see is no tile of theirs. ⌘-click (Ctrl-click off a Mac) on a rail card, or **Open
+beside** in its ⋯ menu, splits the focused tile, the new session on its longer side; a plain click still opens a session
+in the focused tile, so nothing changes for anyone who does not tile. A card dragged onto a tile's left, right, top or
+bottom edge splits that side, and onto its middle replaces it. A tile's bar has ⤢, that session alone as the page always
+showed it, and ✕, which closes it. Layouts are a split in two, side by side or stacked, and splits of those: two side
+by side, two stacked, a main tile beside two, and 2×2. A fifth takes the place of the tile that went longest without
+focus, and a toast names it. Dividers drag, and the browser keeps their sizes for each layout (`woodshed-tile-sizes` in
+localStorage).
+
+The focused tile has the amber outline, gets the keys, and is the session in the address. Ctrl+Alt (⌃⌥ on a Mac) and an
+arrow moves the focus to the tile on that side, and Ctrl+Alt+W closes the focused tile (keys.cjs). They are read from
+the page and from every frame in it, before xterm, claude or codex see them, and only while the page shows tiles:
+otherwise they are the terminal's, as before. ⌘K, ? and ⌘. pressed in a tile are the page around's.
+
+**The address.** The focused session stays in the path, so `/s/<id>` links keep working and open that session alone,
+and `?tiles=` holds the layout: `/s/abc?tiles=h(abc,v(def:tui,ghi:review))`, `h` side by side, `v` stacked, and `:tab`
+the tab a tile shows, written as the tile's tab changes. A new layout is a history entry, so Back and Forward step
+through layouts; moving the focus or a tile's tab changes the address in place. The parameter is read strictly: anything
+malformed, more than four tiles, a split of other than two, or a tree without the path's session is no tiling, and the
+address loses it; an id the list does not have leaves the tiles once the console has answered. It is never put into the
+page's markup.
+
+**One stream.** The page around the tiles keeps the one live stream and the poll ("How the rail keeps up") and passes
+each list it gets to its tiles with `postMessage`, and each tile tells the page what it needs (the focus, its tab, a
+refresh, a session to open); both check the message's origin and which window sent it. A tile opens no stream and polls
+nothing, nor does it push history entries. With four TUI tiles a browser tab holds five long-lived connections to the
+console: the stream and the four terminals' websockets. A tile keeps two terminals loaded where the page alone keeps
+eight (`terminalCache.js`), and the page drops its own while tiles show. Chat in a tile without the focus reads the
+conversation three times less often, and at once when it gets the focus.
+
+**On a phone** (720px wide or less) nothing tiles: a tiled link opens its focused session, and the others are chips
+under the pane bar, one tap each. A tile is never a phone's, however narrow: its page has `html.is-tile`, and the
+phone's rules in `style.css` leave it out.
+
 ## How sessions start
 
 Every 30 seconds it reads the repo's issue events and new comments:
@@ -432,7 +471,7 @@ The console logs `fleet: session tells of its own state changes` once for each s
 reason; a console from before the route answers 404).
 
 The page keeps the stream only while its tab shows: over HTTP/1 a browser allows six connections to the console for
-all its tabs. It polls `GET /api/sessions` every 30 s while the stream is open, and every 5 s as before when it is
+all its tabs. A page of tiles holds one for all its tiles ("Tiling"). It polls `GET /api/sessions` every 30 s while the stream is open, and every 5 s as before when it is
 not (refused by a console from before it, cut by a proxy, or reconnecting: the browser opens it again a second after
 it drops). Before the opening list and each send after it, the stream's own request is signed in again, as every request is (a check that has not answered in 2 s is a no, and holds up no other stream): someone signed out or
 taken off People gets nothing more and the stream ends, and so does a stream opened with no sign-in once the console
