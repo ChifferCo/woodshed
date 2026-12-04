@@ -17,7 +17,7 @@ CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.*
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
 turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions, the questions you asked the bot in Slack (each with a **Slack** tag; a
 stopped one under Stopped), and the shared ones you
-started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (stopped sessions waiting on you; **Move to Stopped** in a card's ⋯ menu marks one stopped by you, which moves it to Stopped and leaves Resume as it was), then **Active** (those waiting on you first), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top, and no question from Slack: a question you asked is on Mine, with its own **Slack** tag ("Questions from Slack"). Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
+started (your label or `/woodshed` comment, on your Claude plan when your switch is on) or that are assigned to you: **Needs you** (sessions asking you something: a question or an approval, live or paused on it), **Running** (working, starting, waiting on a job or in line), **Idle** (done with their turn: the live ones, then those the console paused at its idle or lifetime limit; **Move to Stopped** in a paused card's ⋯ menu marks it stopped by you, which moves it to Stopped and leaves Resume as it was), **Finished** (assigned shared sessions whose pull request is in Slack) and **Stopped**; **Everyone** lists every shared session with **Unassigned** at the top, and no question from Slack: a question you asked is on Mine, with its own **Slack** tag ("Questions from Slack"). Both end with **Reviews and QA**, folded until opened: the review and QA sessions the console starts on pull requests, which run by themselves, so they are never Unassigned and cannot be assigned: no Take it, and no Assign in their ⋯ menu. It lists each one still going and the last ended run of each kind on each pull request; the console takes an ended run off the list once a later run on its pull request replaced it, or its pull request merged or closed (the last QA run stays while the recordings its comment links are kept). A console one person uses has one list of
 every session, with no switch, and its head reads **My sessions** (`/all` opens it): one nobody signs in to (it listens on
 loopback alone), one whose People list has a single member, or one whose `WOODSHED_ONE_PERSON` is `1`. The setting
 decides when set, `0` keeping the two views (the dev console sets it, `DEV_CONSOLE_ONE_PERSON=1` for the one list);
@@ -470,7 +470,7 @@ list as Deleted for 14 days after its delete (the Console settings page's
 its ⋯ menu takes it off at once, for everyone. Its branch and pull request stay
 on GitHub. One whose Claude home is still being deleted stays until it is
 gone, and a question from Slack until its thread was told it went unanswered.
-My Woodshed sessions are unchanged: Active and Stopped, and their own Resume.
+My Woodshed sessions are unchanged: Needs you, Running, Idle and Stopped, and their own Resume.
 
 ## My Woodshed
 
@@ -480,7 +480,7 @@ opens the same card in the pane in place of the form. The card lists Choose your
 that box on My settings, and, once either is saved, the databases (the console starts the copy then, so it is progress; if it failed or never
 started the row has an **Open My settings** button). It goes when both are done. Connect GitHub, which makes your sessions push and review as you, is on My settings and not a
 step: sessions work without it. My Woodshed is the shed's launcher, inside the console. The rail
-lists your own sessions, Active and Stopped, under **+ New session**. The form starts
+lists your own sessions, Needs you, Running, Idle and Stopped, under **+ New session**. The form starts
 with **Project**, the repo the session works on. With one project it only names it; with more, it lists the projects whose repo you
 can write to (`console/projectAccess.mjs`; GitHub is asked once every 10 minutes per person
 and project, so a person just given write access waits up to 10 minutes for it to show), opening on your default, marked **— your default**. **Make my default** beside

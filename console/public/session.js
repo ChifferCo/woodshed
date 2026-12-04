@@ -1022,8 +1022,18 @@
     ].filter(Boolean);
   }
 
-  // A session that stopped by itself (paused when idle or at its lifetime) waits in Needs you until its person resumes
-  // it; stopping it again marks it stopped by them, which moves it to Stopped (fleet.stop).
+  // A session that stopped by itself (paused when idle or at its lifetime) waits in Idle, or in Needs you when it paused
+  // on a question, until its person resumes it; stopping it again marks it stopped by them, which moves it to Stopped
+  // (fleet.stop).
+  // The zone Move to Stopped takes a session out of, as the rail shows it now, or null when it is not offered: on Mine,
+  // Needs you or Idle (W.mineZone; one Mine already has in Stopped gets none); on Everyone, a shared session's Waiting
+  // for input.
+  function moveToStoppedFrom(s) {
+    if (W.isLive(s) || !W.needsYou(s)) return null;
+    if (!railMine()) return 'Waiting for input';
+    return { needs: 'Needs you', idle: 'Idle' }[W.mineZone(s)] ?? null;
+  }
+
   async function moveToStopped(s) {
     try {
       await W.stopSession(s.id);
@@ -1098,8 +1108,8 @@
       live && s.kind !== 'ask' && W.canExtend(s, data) && { label: 'Extend 1 hour', note: `${W.pausesIn(s, data)}: put it off by an hour`, run: async () => { await W.extendSession(s); refresh(); } },
       W.ownsLimits(s, data) && { label: 'Pause and stop…', note: 'How long this session alone waits for input before it pauses, and runs before it stops', run: () => editLimits(s) },
       { label: isPinned(s) ? 'Unpin' : 'Pin', note: 'Keep it at the top of its group. Only you see your pins', run: () => setPinned(s, !isPinned(s)) },
-      !live && W.needsYou(s) && {
-        label: 'Move to Stopped', note: 'Nothing to do on it now: take it out of Needs you. Resume still picks it up', end: true,
+      moveToStoppedFrom(s) && {
+        label: 'Move to Stopped', note: `Nothing to do on it now: take it out of ${moveToStoppedFrom(s)}. Resume still picks it up`, end: true,
         run: () => moveToStopped(s),
       },
       live && {
@@ -1617,7 +1627,7 @@
 
   // Each zone's dot: the colour of what is in it, and a ring for what has stopped.
   const ZONE_DOTS = {
-    active: 'dot zone-dot', working: 'dot zone-dot is-working', waiting: 'dot zone-dot is-waiting', finished: 'dot zone-dot is-finished',
+    running: 'dot zone-dot is-working', idle: 'dot', working: 'dot zone-dot is-working', waiting: 'dot zone-dot is-waiting', finished: 'dot zone-dot is-finished',
     paused: 'dot ring is-paused', needs: 'dot zone-dot is-waiting', unassigned: 'dot zone-dot is-waiting',
   };
 
@@ -1830,9 +1840,9 @@
     // On a phone the rail is the Shared page, so its status filter is chips above the list; a desktop has the
     // filter in the pane beside it and shows every group.
     const status = !railMine() && narrow.matches ? railStatus() : 'all';
-    // Mine: stopped sessions that wait on you (paused at a limit, or stopped mid-wait), then every live session with the
-    // ones waiting on you first (their card says so), then the shared ones whose pull request is in Slack, then the rest
-    // that stopped.
+    // Mine (W.mineZone): the sessions asking you something, live first; then the live ones at work; then the idle ones,
+    // live and done with their turn first, then those the console paused at a limit, newest first; then the shared
+    // ones whose pull request is in Slack, then the rest that stopped.
     // Everyone: what nobody has, then the shed's groups.
     // Reviews and QA the console ran on pull requests come last, in a zone of their own folded until opened.
     const checks = listed.filter(W.isPullCheck);
@@ -1845,11 +1855,15 @@
     const inGroups = groups ? [...groups.parentOf.keys()].map((sid) => work.find((s) => s.id === sid)).filter(W.asksPerson) : [];
     const grouped = (s) => railCardAndGroup(s, groups);
     const needsCard = (s) => (groups?.parentOf.has(s.id) ? railCard(s, { inGroup: groups.parentOf.get(s.id) }) : grouped(s));
+    const inZone = (key) => rest.filter((s) => W.mineZone(s) === key);
+    const stoppedLast = (list) => [...list.filter(W.isLive),
+      ...list.filter((s) => !W.isLive(s)).sort((a, b) => Date.parse(b.stoppedAt ?? b.createdAt) - Date.parse(a.stoppedAt ?? a.createdAt))];
     const zones = railMine()
-      ? [zone('needs', 'Needs you', [...inGroups, ...rest.filter((s) => !W.isLive(s) && W.needsYou(s)).sort((a, b) => Date.parse(b.stoppedAt ?? b.createdAt) - Date.parse(a.stoppedAt ?? a.createdAt))], needsCard),
-        zone('active', 'Active', rest.filter(W.isLive).sort((a, b) => Number(W.needsYou(b)) - Number(W.needsYou(a))), grouped),
-        zone('finished', 'Finished', rest.filter((s) => W.group(s) === 'finished'), grouped),
-        zone('stopped', 'Stopped', rest.filter((s) => !W.isLive(s) && !W.needsYou(s) && W.group(s) !== 'finished'), grouped)]
+      ? [zone('needs', 'Needs you', [...inGroups, ...stoppedLast(inZone('needs'))], needsCard),
+        zone('running', 'Running', inZone('running'), grouped),
+        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped),
+        zone('finished', 'Finished', inZone('finished'), grouped),
+        zone('stopped', 'Stopped', inZone('stopped'), grouped)]
       : [zone('unassigned', 'Unassigned', unassigned),
         ...W.GROUPS.filter((g) => status === 'all' || g.key === status).map((g) => zone(g.key, g.title, rest.filter((s) => W.group(s) === g.key)))];
     return [
@@ -1915,7 +1929,7 @@
       W.ownsLimits(s, data) && { group: 'Session', label: 'Change when it pauses and stops…', run: () => editLimits(s) },
       { group: 'Session', label: isPinned(s) ? 'Unpin it' : 'Pin it', run: () => setPinned(s, !isPinned(s)) },
       s.prUrl && { group: 'Elsewhere', label: 'Open its pull request ↗', run: () => window.open(s.prUrl, '_blank', 'noopener') },
-      !W.isLive(s) && W.needsYou(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
+      moveToStoppedFrom(s) && { group: 'Session', label: 'Move it to Stopped', run: () => moveToStopped(s) },
       (s.status === 'running' || s.status === 'starting' || s.status === 'queued') && {
         group: 'Danger', label: 'Stop it', danger: true,
         run: async () => {

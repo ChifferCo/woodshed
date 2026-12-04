@@ -275,10 +275,35 @@
     return s.openTo === undefined ? s.askerLogin ?? null : s.openTo;
   }
 
-  /** @returns {boolean}  a session waiting on its person, live or stopped; on Mine the Needs you zone lists only the stopped ones and Active sorts the live ones first */
+  /** @returns {boolean}  a session waiting on its person, live or stopped: done with its turn, asking something, or paused; Mine splits these into Needs you and Idle (mineZone) */
   function needsYou(s) {
     if (isLive(s)) return WAITING_KEYS.has(displayStatus(s).key);
     return isPaused(s) || (!s.owner && group(s) === 'waiting');
+  }
+
+  // A live session done with its turn and waiting for the next message: in review, done, or its agent exited.
+  const IDLE_KEYS = new Set(['done', 'review', 'idle']);
+
+  /**
+   * The zone a session sits in on Mine. Needs you is only for one that asks its person something: a question or an
+   * approval on its screen, live or paused on it. Running is one at work: working, starting, waiting on a job or in
+   * line. Idle is one done with its turn: live and waiting for the next message, or paused by the console at its idle
+   * or lifetime limit, which asks nothing either and only waits for Resume. A stopped one that neither asks nor paused
+   * at a limit (a kept shared session that failed, or one the console stopped for another reason) is Stopped, with its
+   * Resume as before. Finished is as before.
+   * @returns {'needs'|'running'|'idle'|'finished'|'stopped'}
+   */
+  function mineZone(s) {
+    if (isLive(s)) {
+      const { key } = displayStatus(s);
+      return key === 'needs-you' ? 'needs' : IDLE_KEYS.has(key) ? 'idle' : 'running';
+    }
+    if (!needsYou(s)) return group(s) === 'finished' ? 'finished' : 'stopped';
+    // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
+    // A failed one asks nothing it can still answer, whatever was on its screen.
+    if (displayStatus(s).key === 'failed') return 'stopped';
+    if (s.state === 'needs-you') return 'needs';
+    return PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
   /**
@@ -1259,13 +1284,14 @@
   }
 
   /**
-   * Whether a session in a group asks its person for something: a question or an approval on its screen, or paused
-   * waiting for Resume. Narrower than needsYou, which counts a live session that is done (waiting for the next message)
-   * too: a finished piece of a group's work is not a call for the person.
+   * Whether a session in a group asks its person for something: a question or an approval on its screen, live or
+   * paused on it, as Mine's Needs you counts it (mineZone). Narrower than needsYou, which counts a session that is done
+   * (waiting for the next message, or paused at a limit) too: a finished piece of a group's work is not a call for the
+   * person.
    * @returns {boolean}
    */
   function asksPerson(s) {
-    return isLive(s) ? displayStatus(s).key === 'needs-you' : needsYou(s);
+    return mineZone(s) === 'needs';
   }
 
   /**
@@ -2231,7 +2257,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();
