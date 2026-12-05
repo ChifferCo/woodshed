@@ -1277,6 +1277,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
       value: [
         v.channel ? `Posted to ${channelName(v)}` : 'Not posted: no channel',
         qty('slackGiveUpDays') && `gives up after ${qty('slackGiveUpDays')}`, qty('qaWaitMinutes') && `waits ${qty('qaWaitMinutes')} for QA`,
+        qty('mergeWaitHours') && `keeps its session up to ${qty('mergeWaitHours')} to merge`,
       ].filter(Boolean).join(' · '),
       pill: unsavedPill('slack') ?? h('span', { class: 'pill' }, v.channel ? channelName(v) : 'No channel'),
     },

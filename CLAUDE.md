@@ -863,11 +863,16 @@ URL on top of each env file's Repo settings values
   be read (tried again each minute). At start the console
   logs `console: Slack posts` with `available: false` when it has no channel,
   and `slack: channel changed` with who set it.
-  Then `slack: pull request waiting for its review and suites`, `slack: pull request older than the session, not posted`, and in the
-  end `slack: pull request no longer waiting` with why: `posted`, `closed`,
+  Then `slack: pull request waiting for its review and suites`, `slack: pull request older than the session, not posted`,
+  `slack: approved and green, the post waits for the rest of CI and the review threads` with what is `pending` (another
+  check not green, a draft, a conflict, an unresolved thread), and in the
+  end `slack: pull request no longer waiting` with why: `closed`,
   `not approved and green in time` (7 days, on the Console settings page), or
-  `Slack did not take it` after the refusal above. After
-  `posted`, the session stops with `posted to Slack`. `slack: pull
+  `Slack did not take it` after the refusal above. A post logs `slack: pull request posted, waiting until it can merge`
+  and keeps the session running; `slack: posted pull request cannot merge yet` gives what is `pending` (console/README.md,
+  "After the post"). It ends with `slack: pull request no longer waiting` and `ready to merge`, `merged`, `closed` or
+  `not ready to merge in time` (the Console settings page's merge wait, 24 hours, after which a note on the pull request
+  says what is pending), and the session stops with `posted to Slack, <why>`. `slack: pull
   request check failed` is GitHub or Slack failing; it is checked again a minute
   later.
 - **A posted pull request conflicts with main and its session did not pick it up.** The console reads each posted

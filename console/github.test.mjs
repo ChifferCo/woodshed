@@ -171,3 +171,37 @@ test('the repo\'s open pull requests are read in one call, each with its branch 
   assert.ok(asked.includes('owner=acme') && asked.includes('name=api'));
   assert.match(asked.find((a) => a.startsWith('query=')), /pullRequests\(states: OPEN, first: 100, orderBy: \{field: UPDATED_AT, direction: DESC\}\)/);
 });
+
+test('review threads and reviews are read across every page, so one past the first hundred still counts', async () => {
+  const run = async (cmd, args) => {
+    if (args[1] === 'graphql') {
+      const after = args.find((a) => a.startsWith('after='));
+      const page = after ? 2 : 1;
+      const nodes = page === 1 ? Array.from({ length: 100 }, (_, i) => ({ id: `T${i}`, isResolved: true })) : [{ id: 'T100', isResolved: false }];
+      return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: page === 1, endCursor: 'c1' }, nodes } } } } }) };
+    }
+    const page = Number(/[?&]page=(\d+)/.exec(args[1])?.[1]);
+    return { stdout: JSON.stringify(page === 1 ? Array.from({ length: 100 }, (_, i) => ({ id: i })) : [{ id: 100 }]) };
+  };
+  const github = createGitHub({ repo: 'o/r', run });
+  const threads = await github.reviewThreads(7);
+  assert.equal(threads.length, 101);
+  assert.deepEqual(threads.at(-1), { id: 'T100', isResolved: false, isOutdated: false, commentId: null, author: '' });
+  const reviews = await github.reviews(7);
+  assert.deepEqual([reviews.length, reviews.at(-1).id], [101, 100]);
+});
+
+test('more check runs than the pages read fails rather than answers with part of them', async () => {
+  const run = async () => ({ stdout: JSON.stringify({ check_runs: Array.from({ length: 100 }, (_, i) => ({ id: i })) }) });
+  const github = createGitHub({ repo: 'o/r', run });
+  await assert.rejects(github.checkRuns('abc'), /more than 500 check runs/);
+});
+
+test('exactly as many check runs or reviews as the pages hold is read whole, and one more fails', async () => {
+  const runsRun = (total) => async () => ({ stdout: JSON.stringify({ total_count: total, check_runs: Array.from({ length: 100 }, (_, i) => ({ id: i })) }) });
+  assert.equal((await createGitHub({ repo: 'o/r', run: runsRun(500) }).checkRuns('abc')).length, 500);
+  await assert.rejects(createGitHub({ repo: 'o/r', run: runsRun(501) }).checkRuns('abc'), /more than 500 check runs/);
+  const reviewsRun = (extra) => async (cmd, args) => ({ stdout: JSON.stringify(/per_page=1&/.test(args[1]) ? Array.from({ length: extra }, () => ({ id: 'x' })) : Array.from({ length: 100 }, (_, i) => ({ id: i }))) });
+  assert.equal((await createGitHub({ repo: 'o/r', run: reviewsRun(0) }).reviews(7)).length, 1000);
+  await assert.rejects(createGitHub({ repo: 'o/r', run: reviewsRun(1) }).reviews(7), /more than 1000 reviews/);
+});

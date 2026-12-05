@@ -14,7 +14,7 @@
 // An event is a move into a phase that matters to the person: `starting` (into pending: new, or resumed), `started`
 // (into running from anything else), `done`, `needs-you`, `failed`, and, into ended from a live phase, one of `paused`
 // (idle), `stopped` (at its lifetime, by a person, or otherwise) or `finished` (a review's or QA's verdict, a pull request
-// merged or closed, posted to Slack), with `why`. A review or QA run works by itself, so its turns are not told: it says
+// merged or closed, posted to Slack and then ready to merge or not in time), with `why`. A review or QA run works by itself, so its turns are not told: it says
 // `starting`, `started`, `needs-you` if it asks, then `finished` with its verdict, or `failed`.
 //
 // `herdrRecord` is the same event as an OSC 7501 record: what a terminal running the watch inside Herdr's hc writes, so
@@ -52,7 +52,10 @@ export function endOf(s, kind) {
   // A review or QA run stopped before it reported (its Stop pressed) ends as any session does.
   if (run && typeof run === 'object' && (run.reported || run.conclusion)) return { event: 'finished', why: 'reported' };
   if (s.prClosedAt) return { event: 'finished', why: s.prMerged ? 'merged' : 'closed' };
-  if (s.stopReason === 'posted to Slack') return { event: 'finished', why: 'posted' };
+  // Posted to Slack, then followed until it could merge (console/fleet.mjs, MERGE_STOP_REASONS); a bare `posted to
+  // Slack` is a console from before that, which stopped it at the post.
+  const posted = /^posted to Slack(?:, (.+))?$/.exec(String(s.stopReason ?? ''));
+  if (posted) return { event: 'finished', why: POSTED_WHY[posted[1] ?? ''] ?? 'posted' };
   if (s.stoppedBy) return { event: 'stopped', why: 'person' };
   const reason = String(s.stopReason ?? '');
   if (/^idle for /.test(reason)) return { event: 'paused', why: 'idle' };
@@ -61,12 +64,17 @@ export function endOf(s, kind) {
   return { event: 'stopped', why: 'other' };
 }
 
+const POSTED_WHY = { '': 'posted', 'ready to merge': 'ready', merged: 'merged', closed: 'closed', 'not ready to merge in time': 'unready' };
+
 // What the console marks on a session after it ended: its pull request merged or closed (a kept shared session's, read
-// by retention), or the session deleted (Delete now, or cleaned up). Each is told once, when it first appears.
+// by retention), the session deleted (Delete now, or cleaned up), or a session paused while its posted pull request
+// waited to merge, whose stop the end of that wait turned into a finish (`posted to Slack, <why>`). Each is told once,
+// when it first appears.
 function markOf(s) {
   if (s.prClosedAt) return s.prMerged ? 'merged' : 'closed';
   if (s.cleanedAt) return 'deleted';
-  return null;
+  const posted = /^posted to Slack, (.+)$/.exec(String(s.stopReason ?? ''));
+  return posted ? POSTED_WHY[posted[1]] ?? null : null;
 }
 
 /**
@@ -143,7 +151,7 @@ export function parseEvery(value, fail) {
 // The words after an event, in a line and in a Herdr record's message.
 const WHY_TEXT = {
   idle: 'idle', lifetime: 'at its lifetime', person: 'by a person', deleted: 'deleted', other: null,
-  merged: 'merged', closed: 'closed', posted: 'posted to Slack', reported: null,
+  merged: 'merged', closed: 'closed', posted: 'posted to Slack', ready: 'ready to merge', unready: 'not ready to merge in time', reported: null,
 };
 
 /**

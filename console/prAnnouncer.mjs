@@ -9,6 +9,13 @@
 // place, which the brief links to. A pull request goes to its project's own channel when the project has one, and
 // otherwise to the console's; where it went is kept with the post (`slackPost` on the session, by the fleet).
 //
+// Once posted, the pull request keeps waiting (`mergeSince` on its item), and its session with it, until it can merge:
+// CI finished and passed on its head commit, the latest review approves that commit, and no review thread is unresolved
+// (pullGates.mjs, mergeBlockers). It is read again on each new commit and review (a webhook marks it due) and on the
+// fallback poll, and the session hears what it can act on (a failed check, changes asked for, threads left open), once for
+// each head commit and set of blockers. Once it can merge, or it closes, the session stops; after the Console settings
+// page's merge wait it gives up, with a note on the pull request saying what is still pending, and the session stops.
+//
 // A My Woodshed session's pull request is watched instead (`watch` on its item): never posted, with or without Slack,
 // it hands the session the same feedback, and once the gates pass on a head commit, the approval's notes, once for each
 // commit. It keeps watching while the session runs, so a fix pushed after an approval is watched to its own verdict, and
@@ -23,9 +30,12 @@
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
 import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
 import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
-import { approvalNotesFor, conflictFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
-import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
+import { approvalNotesFor, conflictFor, feedbackFor, gaveUpComment, mergeBlockedNotesFor, mergeWaitEndedComment, passedNotesFor } from './prMessages.mjs';
+import { checksPass, mergeBlockers, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
+
+/** Why an item saved before items kept their repo is let go: which repo its number is on cannot be told any more. */
+export const UNBOUND_PULL = 'tracked before items kept their repo';
 
 const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
@@ -84,7 +94,8 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          ownApp?: () => {slug: string, login: string}|null,
  *          runsOnName?: () => string|null,
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
- *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
+ *          mergeWaitMs?: () => number,
+ *          events?: {dropped?: (item: object, why: string) => Promise<void>|void, posted?: (item: object) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
  *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    resumable?: (item: object) => boolean,
@@ -95,8 +106,10 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *   pull request a session on that project opened (an item with `project`),
  *   and throws when the file could not be read, which leaves each pull request waiting for its next check;
  *   `giveUpMs` is how long a pull request may wait, and `qaWaitMs` how long an approved, green one waits for its QA
- *   check, both read at each check (the Console settings page's numbers); `events` tells the fleet a pull request stopped
- *   waiting (`why` is `posted` once it is in Slack), hands it what the session should hear, and asks it
+ *   check, and `mergeWaitMs` how long a posted one may wait to be able to merge, each read at each check (the Console
+ *   settings page's numbers); `events` tells the fleet a pull request is in Slack (`posted`, its item still waiting to
+ *   be able to merge, with `mergeSince`) and that one stopped waiting (`dropped`: `why` is `ready to merge`, `merged`,
+ *   `closed` or `not ready to merge in time` for a posted one, whose item has `mergeSince`), hands it what the session should hear, and asks it
  *   whose Slack member ID to mention in the post's thread; `listening` says whether a watched pull request's session
  *   can still be told about it (`yes`), is on another pull request or none for now (`elsewhere`), or ended (`ended`), and `feedback` answers true when it was, and `later` when a watched one's session
  *   could not be typed into just now; `resumable` whether a posted pull request's session can still be told of a
@@ -108,7 +121,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  */
 export function createPrAnnouncer({
   store, github, githubOf = null, defaultProjectName = () => null, slack, gates: gatesOf = async () => null, now = Date.now, giveUpMs = () => DEFAULT_RETENTION.slackGiveUpMs,
-  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
+  qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, mergeWaitMs = () => DEFAULT_RETENTION.mergeWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
   sessionKnown = () => true,
 }) {
   const { state } = store;
@@ -230,9 +243,9 @@ export function createPrAnnouncer({
     if (!known) {
       pending().push({
         number, sessionId: session.id, since: new Date(now()).toISOString(), ...(other ? { project: other } : {}),
-        // A watch keeps its repo: a default project replaced since is another repo, whose pull request it is not.
-        // So is a shared one's, which a post's thread is then bound to.
-        ...(project?.repo ? { repo: project.repo } : {}), ...(watch ? { watch: true } : {}),
+        // Each item keeps its repo: a default project replaced since is another repo, whose pull request it is not.
+        // From its project, else from the pull request read just now on its project's repo.
+        ...((project?.repo ?? pull.base?.repo?.full_name) ? { repo: project?.repo ?? pull.base.repo.full_name } : {}), ...(watch ? { watch: true } : {}),
       });
       store.save();
       console.log(watch ? 'slack: pull request watched for its session, until its review and suites pass' : 'slack: pull request waiting for its review and suites', { id: session.id, number });
@@ -426,9 +439,11 @@ export function createPrAnnouncer({
   }
 
   // The session may be gone by now, so the console speaks for it, and tags whoever started it.
-  async function escalate(item, pull, review, suites, gates) {
+  async function escalate(item, pull, review, suites, gates, blockers = []) {
     const starter = /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
-    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict: Boolean(item.repo) && conflicts(pull), postedBefore: Boolean(item.post) });
+    const conflict = Boolean(item.repo) && conflicts(pull);
+    // A conflict is said apart, with its base branch: it is not listed again with the rest.
+    const body = gaveUpComment({ starter, pull, review, suites, gates: hasNoGates(gates) ? null : gates, conflict, postedBefore: Boolean(item.post), blockers: blockers.filter((b) => b.kind !== 'conflict') });
     // The ticket is read from the PR body's `Closes #N` / `Part of #N` line, so a stuck PR is not lost in the ticket either.
     const ticket = Number(/\b(?:closes|fixes|resolves|part of)\s+#(\d+)/i.exec(pull.body ?? '')?.[1]) || null;
     const targets = ticket && ticket !== item.number ? [item.number, ticket] : [item.number];
@@ -544,18 +559,133 @@ export function createPrAnnouncer({
     const posted = item.post?.channel && item.post.ts && slack.reply ? await postAgain(item, pull, brief) : await slack.postPr({
       title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
     });
+    if (!posted) {
+      await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
+      return drop(item, 'Slack did not take it');
+    }
+    // What is read and done after the post is this repo's pull request alone (onItemRepo).
+    item.repo ??= pull.base?.repo?.full_name ?? null;
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
-    if (posted) follow(item);
+    // In Slack: it keeps waiting, and its session with it, until it can merge; after that it is followed for a conflict.
+    follow(item);
+    item.mergeSince = new Date(now()).toISOString();
+    store.save();
+    console.log('slack: pull request posted, waiting until it can merge', { number: item.number, sessionId: item.sessionId, waitHours: mergeWaitMs() / 3_600_000 });
+    await events.posted?.(item);
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
     // Only checks still running held the merge: the pull request waits for them, and is decided again, not posted again.
-    if (decision?.retry && posted) {
+    if (decision?.retry) {
       item.autoMergeSince = new Date(now()).toISOString();
       store.save();
-      // It is posted: its session is told so, and may stop, as for any other post.
-      await events.dropped?.(item, 'posted');
       return;
     }
-    return drop(item, posted ? 'posted' : 'Slack did not take it');
+    return mergeWatch(item);
+  }
+
+  // A posted pull request: whether it can merge now, read afresh. One that can, or that closed, stops waiting; one past
+  // the merge wait gives up with a note on it; otherwise its session hears what it can act on.
+  async function mergeWatch(item) {
+    let read;
+    try {
+      read = await mergeReads(item);
+    } catch (err) {
+      // GitHub not answering is tried again at the next check, but never past the wait's end: the wait is bounded, so
+      // once it ran out a failed read ends it on what was last read, and the note says GitHub could not be read.
+      if (!item.mergeSince || now() - Date.parse(item.mergeSince) <= mergeWaitMs()) throw err;
+      console.warn('slack: posted pull request not read when its merge wait ran out, ended on what was last read', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
+      await noteMergeWaitEnded(item, null, (item.lastRead?.pending ?? []).map((text) => ({ text, kind: 'unknown' })), { unread: true });
+      return drop(item, 'not ready to merge in time');
+    }
+    // Only what GitHub answered is past here: a stop or a message that fails is no read that failed.
+    return mergeAct(item, read);
+  }
+
+  // GitHub's answers for one check of a posted pull request, read before anything is done with them.
+  async function mergeReads(item) {
+    const gates = await gatesOf(item.project ?? null, item.number);
+    const pull = await gh(item).pull(item.number);
+    // Its project's repo is another now (a default project replaced): the same number there is someone else's pull
+    // request, so nothing more of it is read.
+    if (!onItemRepo(item, pull) || pull.state !== 'open') return { gates, pull };
+    const [runs, reviews, threads] = await Promise.all([gh(item).checkRuns(pull.head.sha), gh(item).reviews(item.number), gh(item).reviewThreads(item.number)]);
+    return { gates, pull, runs, reviews, threads };
+  }
+
+  async function mergeAct(item, { gates, pull, runs, reviews, threads }) {
+    // Nothing of another repo's pull request of that number is told or commented on.
+    if (!onItemRepo(item, pull)) return drop(item, 'its project is on another repo now');
+    if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
+    const sha = pull.head.sha;
+    const blockers = mergeBlockers({ pull, runs, reviews, threads, ignore: [gates?.mergeRisk?.check].filter(Boolean) });
+    if (!blockers.length) return drop(item, 'ready to merge');
+    const said = `${sha}:${blockers.map((b) => b.key ?? b.text).join('|')}`;
+    if (item.mergeSaid !== said) {
+      item.mergeSaid = said;
+      // What a wait that runs out while GitHub does not answer says was pending, and whom it tags.
+      item.lastRead = { sha, pending: blockers.map((b) => b.text), starter: starterOf(pull) };
+      store.save();
+      console.log('slack: posted pull request cannot merge yet', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: blockers.map((b) => b.kind) });
+    }
+    if (now() - Date.parse(item.mergeSince) > mergeWaitMs()) {
+      await noteMergeWaitEnded(item, pull, blockers);
+      return drop(item, 'not ready to merge in time');
+    }
+    // A conflict comes first, with how to merge the base branch in: its checks do not run until it is resolved.
+    if (conflicts(pull)) {
+      const heard = await tellConflict(item, pull, gates);
+      return heard === false ? drop(item, 'its session ended') : undefined;
+    }
+    await tellBlockers(item, pull, blockers, gates, { posted: true });
+  }
+
+  // The session hears what it can act on (a failed check, changes asked for, threads left open, a conflict), once for
+  // each head commit and what is left to act on: a session told already is not told again on every read.
+  async function tellBlockers(item, pull, blockers, gates, { posted }) {
+    const sha = pull.head.sha;
+    const actionable = blockers.filter((b) => b.act);
+    // By each blocker's key: threads by their ids, so one resolved and another opened on the same head is told again.
+    const told = `${sha}:${actionable.map((b) => b.key ?? b.text).join('|')}`;
+    if (!actionable.length || item.mergeTold === told) return;
+    const heard = await events.feedback?.(item, mergeBlockedNotesFor({ number: item.number, sha, repo: pull.base?.repo?.full_name ?? '', blockers, gates, posted }), { sha });
+    // Kept once it was handed over: a delivery that threw, or a session not typed into just now, is told at the next check.
+    if (heard === 'later') return;
+    item.mergeTold = told;
+    store.save();
+    console.log(posted ? 'slack: posted pull request\'s session told what keeps it from merging' : 'slack: session told what holds its approved pull request\'s post',
+      { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7), pending: actionable.map((b) => b.kind) });
+  }
+
+  // What holds the post of a pull request whose review and suites passed: any other check not green, a draft, a
+  // conflict, or a review thread left unresolved. A person's review is what the post asks for, so it comes after; the
+  // QA check is waited for apart (qaFor), and the merge risk check is the review's tier.
+  async function postBlockers(item, pull, runs, gates) {
+    const threads = await gh(item).reviewThreads(item.number);
+    const ignore = [gates?.mergeRisk?.check, gates?.qa?.check].filter(Boolean);
+    return mergeBlockers({ pull, runs, reviews: [], threads, ignore }).filter((b) => b.kind !== 'review' && b.kind !== 'changes');
+  }
+
+  const starterOf = (pull) => /Started by @([A-Za-z0-9-]+)/.exec(pull.body ?? '')?.[1] ?? null;
+
+  // Whether the pull request read is on the repo the item was tracked or posted on (an item with none never gets this
+  // far, checkOne). An answer that names no base repo is taken as its own: GitHub's always names one.
+  function onItemRepo(item, pull) {
+    const repo = pull.base?.repo?.full_name;
+    if (!item.repo || !repo) return Boolean(item.repo);
+    return String(repo).toLowerCase() === String(item.repo).toLowerCase();
+  }
+
+  // The console speaks for the session it is about to stop, and tags whoever started it.
+  // `pull` null when GitHub did not answer: the note is written from what was last read (`lastRead`).
+  async function noteMergeWaitEnded(item, pull, blockers, { unread = false } = {}) {
+    const starter = pull ? starterOf(pull) : item.lastRead?.starter ?? null;
+    const sha = pull?.head?.sha ?? item.lastRead?.sha ?? null;
+    const hours = Math.round(mergeWaitMs() / 3_600_000);
+    try {
+      await gh(item).comment(item.number, mergeWaitEndedComment({ starter, sha, hours, blockers, unread }));
+      console.log('slack: told the pull request why its session stopped waiting for it to merge', { number: item.number, tagged: Boolean(starter), pending: blockers.map((b) => b.kind), unread });
+    } catch (err) {
+      console.warn('slack: could not comment on a thread', { number: item.number, pull: item.number, message: firstLine(err) });
+    }
   }
 
   // A pull request posted before, that went back to wait after a conflict: it is approved and green again, and says so
@@ -688,28 +818,34 @@ export function createPrAnnouncer({
   }
 
   // A pull request posted already, whose merge waited only on checks still running: decided again with each read, and
-  // let go once the decision is final or the wait runs out. It is never posted twice.
+  // let go once the decision is final or the wait runs out, back to waiting until it can merge. It is never posted twice.
   async function decideAgain(item) {
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
-    if (pull.state !== 'open') return drop(item, 'closed');
-    // A conflict ends the wait at once when its post is followed, which finds it on its next read and resumes the
-    // session. A wait saved before posts were followed has nothing to take it over: it waits on as before.
-    const follower = followed().find((e) => e.number === item.number && (e.project ?? null) === (item.project ?? null));
-    if (conflicts(pull) && follower) {
-      postedCheckedAt.delete(keyOf(item.number, item.project));
-      return drop(item, 'conflicts with its base branch');
-    }
-    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
+    if (!onItemRepo(item, pull)) return drop(item, 'its project is on another repo now');
+    if (pull.state !== 'open') return drop(item, pull.merged_at || pull.merged ? 'merged' : 'closed');
+    // A conflict ends the deciding: the wait until it can merge tells the session to merge its base branch in.
+    if (conflicts(pull)) return autoMergeDone(item, 'conflicts with its base branch');
+    if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return autoMergeDone(item, 'checks still running when the wait ran out');
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
-    if (!passed) return drop(item, 'no longer approved and green');
+    if (!passed) return autoMergeDone(item, 'no longer approved and green');
     const qa = qaFor(item, pull, runs, gates?.qa ?? null);
     const comments = (await gh(item).issueComments(item.number)) ?? [];
     const reviewRuns = await reviewRunsFor(item, runs, pull.head.sha, gates);
     const brief = buildBrief({ pull, review, runs, comments, suites, qa, gates, reviewRuns, ownApp: ownApp() });
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });
-    if (!decision?.retry) return drop(item, 'auto-merge decided');
+    if (!decision?.retry) return autoMergeDone(item, 'auto-merge decided');
+  }
+
+  // The auto-merge is decided: the pull request goes on waiting until it can merge (one merged just now is read closed).
+  async function autoMergeDone(item, why) {
+    delete item.autoMergeSince;
+    // One posted before posts waited to merge has none: its wait starts now.
+    item.mergeSince ??= new Date(now()).toISOString();
+    store.save();
+    console.log('auto-merge: no longer deciding, waiting until it can merge', { number: item.number, why });
+    return mergeWatch(item);
   }
 
   // The pull request's Slack post says the console merged it: a reaction on the post, so the channel sees it at a glance,
@@ -747,36 +883,58 @@ export function createPrAnnouncer({
   // Every read and write of one check goes to the repo the check started on: a project removed meanwhile must not move
   // the rest of them to the default project's repo, where the number is another pull request.
   async function checkOne(item) {
-    pinned.set(item, gh(item));
+    // Saved by a console from before items kept their repo: its number may be another repo's pull request now (a default
+    // project replaced), so nothing of it is read or acted on. The fleet tracks an unposted one again, bound this time.
+    if (!watched(item) && !item.repo) return drop(item, UNBOUND_PULL);
+    // Every read and write of this check goes to the item's own repo, on a client no change of the project's repo moves
+    // midway (`forRepo`); a project on another repo by now lets the item go before anything is read.
+    const client = gh(item);
+    if (item.repo && client.repo && String(client.repo).toLowerCase() !== String(item.repo).toLowerCase()) return drop(item, 'its project is on another repo now');
+    pinned.set(item, item.repo && client.repo && client.forRepo ? client.forRepo(client.repo) : client);
     try {
-      return await (watched(item) ? watchOne(item) : checkShared(item));
+      return await checkPinned(item);
     } finally {
       pinned.delete(item);
     }
   }
 
+  async function checkPinned(item) {
+    if (watched(item)) return watchOne(item);
+    return checkShared(item);
+  }
+
   async function checkShared(item) {
     // A shared item keeps its repo: once that is no longer its project's (a default project replaced by another repo),
-    // the number names another repo's pull request, which nothing of this item's session may be told of. Before any
-    // read. An item tracked before items kept their repo has none, and goes on as before.
-    if (item.repo && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
+    // the number names another repo's pull request, which nothing of this item's session may be told of. Before any read.
+    if (!sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
+    // An auto-merge still being decided when the merge wait ran out ends with the wait, as any other.
+    if (item.autoMergeSince && item.mergeSince && now() - Date.parse(item.mergeSince) > mergeWaitMs()) {
+      delete item.autoMergeSince;
+      store.save();
+      return mergeWatch(item);
+    }
     if (item.autoMergeSince) return decideAgain(item);
+    if (item.mergeSince) return mergeWatch(item);
     const gates = await gatesOf(item.project ?? null, item.number);
     const pull = await gh(item).pull(item.number);
+    if (!onItemRepo(item, pull)) return drop(item, 'its project is on another repo now');
     if (pull.state !== 'open') return drop(item, 'closed');
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     const blocked = Boolean(item.repo) && conflicts(pull);
+    // Approved and green by the project file's gates: the rest of CI and the review threads are seen to before the post.
+    // A conflict is held apart (below), with its own message.
+    const blockers = passed && !blocked ? (await postBlockers(item, pull, runs, gates)).filter((b) => b.kind !== 'conflict') : [];
     // The minute's reads for GitHub's answer last only while it is ready and that answer is unknown.
     if (item.unknownSince && !(passed && !blocked && !gaveUp && pull.mergeable_state === 'unknown')) {
       delete item.unknownSince;
       store.save();
     }
-    if (gaveUp && (!passed || blocked)) {
+    if (gaveUp && (!passed || blocked || blockers.length)) {
       // Its project may have left during the reads: nothing is written or told for a repo no longer its own.
-      if (item.repo && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
-      await escalate(item, pull, review, suites, gates);
+      if (!sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
+      await escalate(item, pull, review, suites, gates, blockers);
       const reviewState = gates?.review ? review?.state ?? 'none' : 'not configured';
       await events.gaveUp?.(item, { number: item.number, url: pull.html_url, review: reviewState, suites: suites.map(({ name, outcome }) => ({ name, outcome })) });
       return drop(item, 'not approved and green in time');
@@ -803,6 +961,15 @@ export function createPrAnnouncer({
         if (gaveUp) return drop(item, 'no Slack channel');
         console.log('slack: ready, but its project has no channel now', { number: item.number, project: projectOf(item) });
         return;
+      }
+      if (blockers.length) {
+        const said = `${pull.head.sha}:${blockers.map((b) => b.text).join('|')}`;
+        if (item.postSaid !== said) {
+          item.postSaid = said;
+          store.save();
+          console.log('slack: approved and green, the post waits for the rest of CI and the review threads', { number: item.number, sessionId: item.sessionId, sha: pull.head.sha.slice(0, 7), pending: blockers.map((b) => b.kind) });
+        }
+        return tellBlockers(item, pull, blockers, gates, { posted: false });
       }
       const holding = gates?.review ? await holdForNotes(item, pull, review, gates) : false;
       const qa = qaFor(item, pull, runs, gates?.qa ?? null);
@@ -846,7 +1013,8 @@ export function createPrAnnouncer({
    * the watched ones are read. */
   async function check() {
     forgetGoneSessions();
-    for (const item of pending().filter((p) => (watched(p) || slack?.available) && due(p))) {
+    // A posted pull request is followed to its merge even if Slack was disconnected since.
+    for (const item of pending().filter((p) => (watched(p) || p.mergeSince || slack?.available) && due(p))) {
       checkedAt.set(itemKey(item), now());
       try {
         await checkOne(item);
@@ -871,9 +1039,9 @@ export function createPrAnnouncer({
     }
   }
 
-  /** @returns {Set<string>}  the sessions whose pull request is still waiting to be posted */
+  /** @returns {Set<string>}  the sessions whose pull request is still waiting: to be posted, or posted and to be able to merge */
   function waitingSessions() {
-    return new Set(pending().filter((p) => !watched(p) && !p.autoMergeSince).map((p) => p.sessionId));
+    return new Set(pending().filter((p) => !watched(p)).map((p) => p.sessionId));
   }
 
   // A getter: the channel is a setting, and can be set or cleared while the console runs.

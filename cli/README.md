@@ -529,7 +529,7 @@ Watching your sessions (Mine) on https://console.example.com, kinds: review, qa,
   | `needs-you` | It asks you something | |
   | `paused` | It stopped by itself after its idle hours (`resume` picks it up) | `idle` |
   | `stopped` | At its lifetime, by a person (`session.stoppedBy`), deleted (also when it is deleted after it had stopped), or otherwise | `lifetime`, `person`, `deleted`, `other` |
-  | `finished` | A review or QA run reported (its `verdict`), its pull request merged or closed (also when that is read after it stopped), or this run was stopped for its Slack post | `reported`, `merged`, `closed`, `posted` |
+  | `finished` | A review or QA run reported (its `verdict`), its pull request merged or closed (also when that is read after it stopped), or this run was stopped once its pull request, posted to Slack, could merge (`ready`), closed, or was still not ready to merge when the Console settings page's wait ran out (`unready`); `posted` is a console from before that wait, which stopped a session at the post | `reported`, `merged`, `closed`, `ready`, `unready`, `posted` |
   | `failed` | It failed, or did not start in time (`session.error`) | |
 
   A review or QA run works by itself, so its turns are not told: it says `starting`, `started`, `needs-you` if it

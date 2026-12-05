@@ -12,7 +12,7 @@ import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
 import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
-import { createPrAnnouncer } from './prAnnouncer.mjs';
+import { createPrAnnouncer, UNBOUND_PULL } from './prAnnouncer.mjs';
 import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
@@ -83,6 +83,13 @@ const FORGET_TIMEOUT_MS = 30_000;
 const NO_ROOM_RE = /limit on the number of vCPUs|LimitExceeded|Capacity is unavailable|RESOURCE:(CPU|MEMORY)/i;
 // A start AWS had no room for waits in the queue this long before it is tried again.
 const NO_ROOM_RETRY_MS = 60_000;
+// Why a shared session stopped once its pull request, posted to Slack, stopped waiting (prAnnouncer.mjs, mergeWatch).
+export const MERGE_STOP_REASONS = {
+  'ready to merge': 'posted to Slack, ready to merge',
+  merged: 'posted to Slack, merged',
+  closed: 'posted to Slack, closed',
+  'not ready to merge in time': 'posted to Slack, not ready to merge in time',
+};
 // The triggers whose starter GitHub vouches for, so the only ones a personal Claude plan may run on. A start from the
 // console's page or API (`console`) joins them only when its starter is the person signed in (`signedIn`): a console
 // with no sign-in takes the name from the request's body, which could name anyone.
@@ -421,7 +428,8 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    mergeWaitMs: () => retention().mergeWaitMs ?? DEFAULT_RETENTION.mergeWaitMs,
+    events: { dropped: prDropped, posted: prPosted, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -1563,9 +1571,13 @@ export function createFleet({
       }
       return;
     }
-    // Its pull request is read on its project's repo by number: one on another repo is not that one.
-    if (watch && !onProjectRepo(session.prUrl, project)) {
-      console.log('fleet: pull request on another repo than the session\'s project, not watched', { id: session.id, project: project.name });
+    // Its pull request is read on its project's repo by number: one on another repo is not that one. Nor is one whose
+    // project is another repo now than the session was started on (a default project replaced): the same number there
+    // is someone else's pull request.
+    const startedOn = String(session.repo ?? project.repo ?? '').toLowerCase();
+    if (!onProjectRepo(session.prUrl, project) || startedOn !== String(project.repo ?? '').toLowerCase()) {
+      console.log(watch ? 'fleet: pull request on another repo than the session\'s project, not watched' : 'fleet: pull request on another repo than the session\'s project, not tracked',
+        { id: session.id, project: project.name });
       update(session, { announcedPrUrl: session.prUrl });
       return;
     }
@@ -2036,19 +2048,42 @@ export function createFleet({
     return session;
   }
 
-  // The announcer says a pull request stopped waiting. Once one is in Slack and none of the session's others is
-  // still waiting, its work is done: it stops, keeping what it has, and shows as finished. Only a post stops it: a
-  // pull request that closed or gave up may be about to be replaced by one statusd has not reported yet.
+  // The announcer posted a pull request to Slack. Where the post is stays with it, so its thread is found again after the
+  // project's channel changes. The session goes on until the pull request can merge (prDropped).
+  function prPosted(item) {
+    const session = find(item.sessionId);
+    if (!session) return;
+    update(session, { slackPostedAt: nowIso(), ...(item.post ? { slackPost: item.post } : {}) });
+    console.log('fleet: session kept until its pull request can merge', { id: session.id, number: item.number });
+  }
+
+  // The announcer says a pull request stopped waiting. Once one that was in Slack can merge, closed, or ran out of its
+  // wait to merge, and none of the session's others is still waiting, its work is done: it stops, keeping what it has,
+  // and shows as finished. One never posted does not stop it: a pull request that closed or gave up may be about to be
+  // replaced by one statusd has not reported yet.
   async function prDropped(item, why) {
     const session = find(item.sessionId);
-    if (!session || why !== 'posted') return;
-    // Where the post is stays with it, so its thread is found again after the project's channel changes.
-    update(session, { slackPostedAt: nowIso(), ...(item.post ? { slackPost: item.post } : {}) });
+    if (!session) return;
+    // Saved before items kept their repo, and never posted: its session's pull request is tracked again on the next
+    // status read, bound to its project's repo then. One posted already had its session stopped at the post.
+    if (why === UNBOUND_PULL && !item.mergeSince && !item.autoMergeSince) {
+      update(session, { announcedPrUrl: null });
+      console.log('fleet: pull request tracked again, bound to its project\'s repo', { id: session.id, number: item.number });
+      return;
+    }
+    if (!item.mergeSince) return;
     if (announcer.waitingSessions().has(session.id)) {
       console.log('fleet: session kept, another pull request is still waiting', { id: session.id, number: item.number });
       return;
     }
-    if (session.status === 'queued' || session.status === 'starting' || session.status === 'running') await stop(session, 'posted to Slack');
+    const reason = MERGE_STOP_REASONS[why] ?? 'posted to Slack';
+    if (session.status === 'queued' || session.status === 'starting' || session.status === 'running') await stop(session, reason);
+    // Paused while it waited (idle, or at its lifetime): its work is done now, so it reads as finished, not paused. A
+    // person's stop is theirs.
+    else if (session.status === 'stopped' && !session.stoppedBy && /^(idle|ran) for /.test(session.stopReason ?? '')) {
+      update(session, { stopReason: reason });
+      console.log('fleet: paused session finished, its pull request stopped waiting', { id: session.id, number: item.number, why });
+    }
   }
 
   // The announcer gave up on a pull request: its assignee hears it, besides the GitHub comment the announcer leaves.

@@ -57,6 +57,9 @@ test('endOf tells an idle pause, a stop at its lifetime or by a person, and a fi
   assert.deepEqual(endOf({ ...mine, stopReason: 'idle for 2 h', stoppedBy: 'mia' }, 'private'), { event: 'stopped', why: 'person' },
     'one paused and then stopped by its person is theirs');
   assert.deepEqual(endOf({ ...mine, stopReason: 'posted to Slack' }, 'private'), { event: 'finished', why: 'posted' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, ready to merge' }, 'shared'), { event: 'finished', why: 'ready' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, not ready to merge in time' }, 'shared'), { event: 'finished', why: 'unready' });
+  assert.deepEqual(endOf({ status: 'stopped', kept: true, stopReason: 'posted to Slack, merged' }, 'shared'), { event: 'finished', why: 'merged' });
   assert.deepEqual(endOf({ status: 'stopped', kept: true, prClosedAt: 'x', prMerged: true }, 'shared'), { event: 'finished', why: 'merged' });
   assert.deepEqual(endOf({ status: 'stopped', kept: true, prClosedAt: 'x' }, 'shared'), { event: 'finished', why: 'closed' });
   assert.deepEqual(endOf({ status: 'stopped', stopReason: 'Review finished: APPROVE', review: { conclusion: 'APPROVE', reported: true } }, 'review'), { event: 'finished', why: 'reported' });
@@ -166,4 +169,21 @@ test('back at work after a question or a turn is a quiet event, for Herdr\'s rec
   assert.equal(decode(herdrRecord({ event: 'working', quiet: true }, { id: 'q', kind: 'private', title: 'T', url: 'u' })).state, 'working');
   assert.deepEqual(changes(new Map([['r', 'needs-you']]), [{ id: 'r', trigger: 'review', review: {}, status: 'running', state: 'working' }], { kindOf: () => 'review' }).events.map((e) => e.event), ['working'],
     'a bare phase from an older map is still read');
+});
+
+test('a shared session paused while its posted pull request waited is told finished once that wait ends', () => {
+  const kindOf = () => 'shared';
+  const running = { id: 's1', status: 'running', state: 'done', kept: true, slackPostedAt: 'x' };
+  const first = changes(null, [running], { kindOf });
+  const paused = { ...running, status: 'stopped', state: null, stopReason: 'idle for 1 h' };
+  const second = changes(first.phases, [paused], { kindOf });
+  assert.deepEqual(second.events.map((e) => [e.event, e.why]), [['paused', 'idle']]);
+  const finished = { ...paused, stopReason: 'posted to Slack, ready to merge' };
+  const third = changes(second.phases, [finished], { kindOf });
+  assert.deepEqual(third.events.map((e) => [e.event, e.why]), [['finished', 'ready']]);
+  assert.deepEqual(changes(third.phases, [finished], { kindOf }).events, [], 'told once');
+  // One that ends straight from running is told once, by its end.
+  const direct = changes(first.phases, [{ ...running, status: 'stopped', state: null, stopReason: 'posted to Slack, ready to merge' }], { kindOf });
+  assert.deepEqual(direct.events.map((e) => [e.event, e.why]), [['finished', 'ready']]);
+  assert.deepEqual(changes(direct.phases, [{ ...running, status: 'stopped', state: null, stopReason: 'posted to Slack, ready to merge' }], { kindOf }).events, []);
 });

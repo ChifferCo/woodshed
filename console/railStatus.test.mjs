@@ -170,7 +170,9 @@ test('on Mine, Needs you holds only what asks, Running what works, and Idle what
     [stopped({ state: 'needs-you', stopReason: 'idle for 1 h' }), 'needs'],
     [stopped({ state: 'done', stopReason: 'idle for 1 h', stoppedBy: 'ann' }), 'stopped'],
     [stopped({ status: 'failed', stopReason: 'did not start in time' }), 'stopped'],
-    [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann' }, 'finished'],
+    [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann', stopReason: 'posted to Slack, ready to merge' }, 'finished'],
+    // Posted, then paused while its pull request still waited to merge: idle, not finished.
+    [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
     // A kept shared session: idle once paused at a limit, Stopped when it failed or stopped for another reason.
     [{ status: 'stopped', kept: true, assignee: 'ann', state: 'done', stopReason: 'idle for 1 h' }, 'idle'],
     [{ status: 'stopped', kept: true, assignee: 'ann', state: 'needs-you', stopReason: 'idle for 1 h' }, 'needs'],
@@ -186,4 +188,11 @@ test('a paused piece of a group\'s work asks its person only when it paused on a
   assert.equal(W.needsYou(paused), true);
   assert.equal(W.asksPerson(paused), false);
   assert.equal(W.asksPerson({ ...paused, state: 'needs-you' }), true);
+});
+
+test('a shared session stopped by its post is finished; one paused while its posted pull request still waits to merge is paused', () => {
+  const kept = { status: 'stopped', kept: true, slackPostedAt: '2026-12-03T10:00:00Z' };
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'posted to Slack, ready to merge' }).key, 'finished');
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'posted to Slack' }).key, 'finished', 'a console from before the wait stopped it at the post');
+  assert.equal(W.displayStatus({ ...kept, stopReason: 'idle for 1 h' }).key, 'paused');
 });
