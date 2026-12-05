@@ -831,6 +831,7 @@
           if ([...s.options].some((o) => o.value === v)) s.value = v;
         }
         // A Grok model typed before its list came, and on it now: picked in the menu.
+        if (agent.value === 'antigravity' && was.text && !typedModel() && [...model.options].some((o) => o.value === was.text)) model.value = was.text;
         if (grok && was.text && !typedModel() && [...model.options].some((o) => o.value === was.text)) model.value = was.text;
         if (codex) keepPick(effort, codexEffortOptions());
         if (grok) keepPick(effort, grokEffortOptions());
