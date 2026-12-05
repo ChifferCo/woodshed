@@ -583,7 +583,7 @@
     let grokCatalog = null;
     // A Grok model typed before its list came, and not on it: the text box stays, with what was typed (showGrokCatalog).
     let grokTyped = false;
-    const typedModel = () => ownAgent() && agent.value !== 'antigravity' && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
+    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team') && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
     const modelValue = () => (typedModel() ? modelText.value.trim() : model.value);
     const effort = select('l-effort', EFFORTS);
     const effortField = field('l-effort', 'Effort', effort);
@@ -760,13 +760,20 @@
       const live = antigravityCatalog?.source === 'team' ? antigravityCatalog.models.map((m) => [m.slug, m.slug, m.description || m.name]) : [];
       return live.length ? [ANTIGRAVITY_MODELS[0], ...live] : ANTIGRAVITY_MODELS;
     }
+    // The built-in names go stale as Google ships models, so with no live list the model is typed, not picked.
+    function showAntigravityCatalog() {
+      const typed = typedModel();
+      const was = !modelText.hidden ? modelText.value.trim() : '';
+      model.hidden = typed;
+      modelText.hidden = !typed;
+      if (!typed) { keepPick(model, modelOptions()); if (was) model.value = was; }
+      showPicked();
+    }
     function loadAntigravityCatalog() {
       W.getJson('/api/my/antigravity-models').then((answer) => {
         antigravityCatalog = answer;
-        if (agent.value !== 'antigravity') return;
-        keepPick(model, modelOptions());
-        showPicked();
-      }, () => {});
+        if (agent.value === 'antigravity') showAntigravityCatalog();
+      }, () => { if (agent.value === 'antigravity') showAntigravityCatalog(); });
     }
     function loadGrokCatalog() {
       W.getJson('/api/my/grok-models').then((answer) => {

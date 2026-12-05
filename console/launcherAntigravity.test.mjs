@@ -33,7 +33,7 @@ function element(tag) {
   return el;
 }
 
-function load() {
+function load(catalog = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -48,7 +48,7 @@ function load() {
   };
   const posted = [];
   const W = {
-    h, getJson: async (path) => (path === '/api/my/projects' ? { projects: [{ name: 'main', repo: 'example-org/example-repo' }], default: 'main' } : {}), postJson: async (path, body) => { posted.push(body); return { id: 'aaaa1111' }; },
+    h, getJson: async (path) => (path === '/api/my/projects' ? { projects: [{ name: 'main', repo: 'example-org/example-repo' }], default: 'main' } : path === '/api/my/antigravity-models' ? catalog : {}), postJson: async (path, body) => { posted.push(body); return { id: 'aaaa1111' }; },
     navigate() {}, isAdmin: () => false, ago: () => '', setupDone: () => true, stepsAfterSetup: () => [], anyAgentSignIn: () => true,
     shell: null, dictation: { available: false },
   };
@@ -65,8 +65,8 @@ function load() {
 const all = (el, out = []) => { if (typeof el === 'string') return out; out.push(el); el.children.forEach((c) => all(c, out)); return out; };
 const byId = (root, id) => all(root).find((e) => e.attrs.id === id);
 
-async function pickAntigravity() {
-  const { W, posted } = load();
+async function pickAntigravity(catalog) {
+  const { W, posted } = load(catalog);
   const launcher = W.createLauncher();
   launcher.update({ agents: { claude: true, antigravity: true }, claudeToken: { set: true }, running: 0, limit: 5 });
   const radio = byId(launcher.el, 'l-agent-antigravity');
@@ -75,17 +75,27 @@ async function pickAntigravity() {
   return { launcher, posted };
 }
 
-test('Antigravity CLI gets a Model menu of its models, with the default first, and no typed box', async () => {
-  const { launcher } = await pickAntigravity();
-  const model = byId(launcher.el, 'l-model');
-  const text = byId(launcher.el, 'l-model-text');
-  assert.equal(model.hidden, false);
-  assert.equal(text.hidden, true);
-  assert.deepEqual(model.options.map((o) => o.value), ['', 'gemini-3.1-pro-low', 'gemini-3.1-pro-high', 'gemini-3-flash']);
+const LIVE = { source: 'team', note: null, models: [{ slug: 'gemini-9-pro', name: 'Gemini 9 Pro', description: '' }, { slug: 'gemini-3-flash', name: 'Gemini 3 Flash', description: '' }] };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('with the team key\'s live list, Antigravity CLI gets a Model menu with the default first', async () => {
+  const { launcher } = await pickAntigravity(LIVE);
+  await settle();
+  assert.equal(byId(launcher.el, 'l-model').hidden, false);
+  assert.equal(byId(launcher.el, 'l-model-text').hidden, true);
+  assert.deepEqual(byId(launcher.el, 'l-model').options.map((o) => o.value), ['', 'gemini-9-pro', 'gemini-3-flash']);
+});
+
+test('with no live list, the model is typed, since a built-in list goes stale', async () => {
+  const { launcher } = await pickAntigravity({ source: 'built-in', models: [] });
+  await settle();
+  assert.equal(byId(launcher.el, 'l-model').hidden, true);
+  assert.equal(byId(launcher.el, 'l-model-text').hidden, false);
 });
 
 test('Start sends the default as no model and an explicit pick as its name', async () => {
-  const { launcher, posted } = await pickAntigravity();
+  const { launcher, posted } = await pickAntigravity(LIVE);
+  await settle();
   const form = all(launcher.el).find((e) => e.tag === 'form');
   const prompt = byId(launcher.el, 'l-prompt');
   const model = byId(launcher.el, 'l-model');
@@ -93,7 +103,7 @@ test('Start sends the default as no model and an explicit pick as its name', asy
   await form.listeners.submit[0]({ preventDefault() {} });
   assert.deepEqual([posted[0].agent, posted[0].model], ['antigravity', '']);
   prompt.value = 'again';
-  model.value = 'gemini-3.1-pro-high';
+  model.value = 'gemini-9-pro';
   await form.listeners.submit[0]({ preventDefault() {} });
-  assert.deepEqual([posted[1].agent, posted[1].model], ['antigravity', 'gemini-3.1-pro-high']);
+  assert.deepEqual([posted[1].agent, posted[1].model], ['antigravity', 'gemini-9-pro']);
 });
