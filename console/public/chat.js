@@ -147,6 +147,12 @@
     let answered = null;
     let promptReading = false;
     let recognition = null;
+    // Follow the foot while the reader has not scrolled up from it: layout changes (mobile keyboard, browser bars,
+    // status/composer growth, webfont swap) keep the thread pinned rather than pushing it up out of STICK_PX.
+    let following = true;
+    let lastScrollTop = 0;
+    let updating = false;
+    let threadSigs = [];
 
     const thread = h('div', { class: 'chat-col chat-thread', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' });
     const scroller = h('div', { class: 'chat-scroll' }, thread);
@@ -188,6 +194,46 @@
     const working = () => !ended() && !T.endedByStop(ownRecord()) && !asking()
       && (session?.state === 'working' || (session?.state !== 'needs-you' && T.midTurn(ownRecord(), settledAt)));
 
+    function pinToFoot() {
+      updating = true;
+      try {
+        scroller.scrollTop = scroller.scrollHeight;
+        lastScrollTop = scroller.scrollTop;
+      } finally {
+        updating = false;
+      }
+    }
+
+    function onScroll() {
+      if (updating || !session || el.hidden) return;
+      const top = scroller.scrollTop;
+      if (nearFoot()) following = true;
+      // Only a genuine upward scroll past STICK_PX turns off following; viewport/foot shrinks leave scrollTop unchanged.
+      else if (top < lastScrollTop - 1) following = false;
+      lastScrollTop = top;
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (session && following && !el.hidden) pinToFoot();
+      }).observe(scroller);
+    }
+    const refitFonts = () => { if (session && following && !el.hidden) pinToFoot(); };
+    document.fonts?.ready?.then(refitFonts);
+    document.fonts?.addEventListener?.('loadingdone', refitFonts);
+
+    function toggledDetails(opening) {
+      if (!opening) return;
+      // Opening a long work log or diff pushes the foot away so the reader can inspect it; stop following if it did.
+      const check = () => {
+        if (!session || el.hidden) return;
+        if (!nearFoot()) following = false;
+        lastScrollTop = scroller.scrollTop;
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(check);
+      else setTimeout(check, 0);
+    }
+
     function changed() {
       if (!session) return;
       keepDraft(session.id, field.value);
@@ -196,10 +242,19 @@
     }
 
     function fit() {
-      // A thread at its very foot stays there as the box grows over it, so its last line is not hidden; one the reader scrolled up a little keeps its place.
-      const stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 8;
-      W.fitField(field, 240, [scroller]);
-      if (stick) scroller.scrollTop = scroller.scrollHeight;
+      // Keep the thread pinned to the foot while following; otherwise keep the reader's place as the box grows.
+      const stick = following || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 8;
+      updating = true;
+      try {
+        W.fitField(field, 240, [scroller]);
+        if (stick) {
+          following = true;
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        lastScrollTop = scroller.scrollTop;
+      } finally {
+        updating = false;
+      }
     }
 
     // Enter sends and Shift+Enter makes a new line, on a keyboard; a phone's Return is a new line, and its Send sends.
@@ -235,6 +290,7 @@
       sendButton.disabled = Boolean(T.notReady({ text: field.value, files: mine(), sending: sending.has(id) }));
       micButton.classList.toggle('is-live', Boolean(recognition));
       hint.textContent = narrow.matches ? '' : busy ? `Sent when ${agent()} ends this turn` : 'Enter to send · Shift+Enter for a new line';
+      if (following && !el.hidden) pinToFoot();
     }
 
     async function attach(list) {
@@ -378,7 +434,7 @@
         tool.error && h('span', { class: 'chat-tool-failed' }, 'failed')));
       // A click is the person's choice, kept across redraws; the open the page sets while the log is live is not.
       const details = h('details', { class: `chat-work${live ? ' is-live' : ''}`, open: open || null },
-        h('summary', { onclick: () => folds.set(`${session.id}:${item.key}`, !details.open) },
+        h('summary', { onclick: () => { const opening = !details.open; folds.set(`${session.id}:${item.key}`, opening); toggledDetails(opening); } },
           h('span', { class: 'chat-caret', 'aria-hidden': 'true' }, '▸'),
           live && h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('span', { class: 'chat-work-what' }, T.workSummary(item.tools)),
@@ -410,7 +466,7 @@
         f.cut && 'Cut here to keep the chat light: the Diff tab has the whole change.',
       ].filter(Boolean);
       const details = h('details', { class: 'rv-file chat-diff-file', open: folds.get(key) || null },
-        h('summary', { onclick: () => folds.set(key, !details.open) },
+        h('summary', { onclick: () => { const opening = !details.open; folds.set(key, opening); toggledDetails(opening); } },
           h('span', { class: 'rv-path', title: f.to ? `${f.path} → ${f.to}` : f.path },
             slash >= 0 && h('span', { class: 'rv-dir' }, f.path.slice(0, slash + 1)), h('b', null, f.path.slice(slash + 1)),
             f.to && h('span', { class: 'rv-dir' }, ` → ${f.to}`)),
@@ -425,7 +481,7 @@
       const key = `${session.id}:diff:${changes.turn}`;
       const n = changes.files.length;
       const details = h('details', { class: `chat-diff${live ? ' is-live' : ''}`, open: (folds.has(key) ? folds.get(key) : live) || null },
-        h('summary', { onclick: () => folds.set(key, !details.open) },
+        h('summary', { onclick: () => { const opening = !details.open; folds.set(key, opening); toggledDetails(opening); } },
           h('span', { class: 'chat-caret', 'aria-hidden': 'true' }, '▸'),
           live && h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('span', { class: 'chat-diff-what' }, live ? `Changing ${n} file${n === 1 ? '' : 's'}` : `Changed ${n} file${n === 1 ? '' : 's'}`),
@@ -597,21 +653,27 @@
       }
     }
 
-    function messageNodes() {
-      const nodes = [];
+    function messageSpecs() {
+      const specs = [];
       if (readError && !record) {
-        return [h('p', { class: 'chat-empty' }, ended() ? `Nothing to show: ${readError}.` : `Could not read the conversation: ${readError}`)];
+        const text = ended() ? `Nothing to show: ${readError}.` : `Could not read the conversation: ${readError}`;
+        return [{ sig: `err:${text}`, build: () => h('p', { class: 'chat-empty' }, text) }];
       }
-      if (!record) return [h('p', { class: 'chat-empty' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Reading the conversation…')];
+      if (!record) return [{ sig: 'loading', build: () => h('p', { class: 'chat-empty' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Reading the conversation…') }];
       const waiting = T.stillPending(pendingOf(session.id), record.entries);
       pending.set(session.id, waiting);
       const list = T.items(record.entries);
-      if (record.partial) nodes.push(h('p', { class: 'chat-note' }, 'Older messages are left out: this shows the newest of a long conversation.'));
-      if (!list.length && !waiting.length && ended()) nodes.push(h('p', { class: 'chat-empty' }, 'No messages were saved from this session.'));
+      if (record.partial) specs.push({ sig: 'partial', build: () => h('p', { class: 'chat-note' }, 'Older messages are left out: this shows the newest of a long conversation.') });
+      const who = agent();
+      const isEnded = ended();
+      if (!list.length && !waiting.length && isEnded) specs.push({ sig: 'empty:ended', build: () => h('p', { class: 'chat-empty' }, 'No messages were saved from this session.') });
       else if (!list.length && !waiting.length) {
-        nodes.push(h('div', { class: 'chat-empty' },
-          h('b', null, `No messages with ${agent()} yet`),
-          h('span', null, 'Write one below. What it does shows here as it works; its terminal is on the TUI tab.')));
+        specs.push({
+          sig: `empty:${who}`,
+          build: () => h('div', { class: 'chat-empty' },
+            h('b', null, `No messages with ${who} yet`),
+            h('span', null, 'Write one below. What it does shows here as it works; its terminal is on the TUI tab.')),
+        });
       }
       const live = working();
       const lastAsk = list.findLastIndex((item) => item.kind === 'ask');
@@ -619,44 +681,81 @@
       // The turn still running: everything after the person's last message.
       const lastTurn = list.findLastIndex((item) => item.kind === 'user');
       list.forEach((item, i) => {
-        if (item.kind === 'user') nodes.push(h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)));
-        else if (item.kind === 'assistant') nodes.push(h('div', { class: 'chat-said' }, markdownNodes(item.text)));
-        else if (item.kind === 'note') nodes.push(h('p', { class: 'chat-note' }, item.text));
-        else if (item.kind === 'ask') nodes.push(askCard(item, !ended() && i === lastAsk && i === list.length - 1));
-        else {
-          nodes.push(workLog(item, live && i === list.length - 1));
-          if (changes.has(item.key)) nodes.push(turnDiff(changes.get(item.key), live && i > lastTurn));
+        if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
+        else if (item.kind === 'assistant') specs.push({ sig: `a:${item.text}`, build: () => h('div', { class: 'chat-said' }, markdownNodes(item.text)) });
+        else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
+        else if (item.kind === 'ask') {
+          const open = !isEnded && i === lastAsk && i === list.length - 1;
+          const key = `${session.id}:${item.key}`;
+          const sig = `ask:${key}:${open}:${item.answered}:${item.declined}:${isEnded}:${who}:${JSON.stringify([item.questions, picks.get(key) ?? null, answers.get(key) ?? null])}`;
+          specs.push({ sig, build: () => askCard(item, open) });
+        } else {
+          const liveWork = live && i === list.length - 1;
+          const sig = `w:${session.id}:${item.key}:${liveWork}:${item.failed}:${item.tools.map((t) => `${t.tool}\0${t.text || ''}\0${t.error ? 1 : 0}`).join('\x01')}`;
+          specs.push({ sig, build: () => workLog(item, liveWork) });
+          if (changes.has(item.key)) {
+            const ch = changes.get(item.key);
+            const liveDiff = live && i > lastTurn;
+            specs.push({ sig: `d:${session.id}:${ch.turn}:${liveDiff}:${JSON.stringify(ch)}`, build: () => turnDiff(ch, liveDiff) });
+          }
         }
       });
       for (const p of waiting) {
-        nodes.push(h('div', { class: 'chat-user is-pending' },
-          h('div', { class: 'chat-bubble' }, p.text),
-          h('span', { class: 'chat-sent' }, T.pendingLabel(p.state, agent()))));
+        specs.push({
+          sig: `p:${p.id ?? ''}:${p.state}:${who}:${p.text}`,
+          build: () => h('div', { class: 'chat-user is-pending' },
+            h('div', { class: 'chat-bubble' }, p.text),
+            h('span', { class: 'chat-sent' }, T.pendingLabel(p.state, who))),
+        });
       }
-      return nodes;
+      return specs;
     }
 
     function drawThread(follow) {
       if (!session) return;
-      const stick = follow || nearFoot();
+      if (follow) following = true;
+      const stick = following || nearFoot();
+      if (stick) following = true;
       const top = scroller.scrollTop;
-      // A field of the thread's being typed in (an own answer) is drawn again with the rest: the new one takes the
-      // focus and the caret back, so a read that lands mid-word takes nothing from under the person's fingers.
-      const typing = document.activeElement?.dataset?.keep && thread.contains(document.activeElement) ? document.activeElement : null;
-      const caret = typing && [typing.selectionStart, typing.selectionEnd];
-      thread.replaceChildren(...messageNodes());
-      const again = typing && [...thread.querySelectorAll('[data-keep]')].find((n) => n.dataset.keep === typing.dataset.keep);
-      if (again) {
-        again.focus({ preventScroll: true });
-        if (caret[0] !== null) again.setSelectionRange(caret[0], caret[1]);
+      const specs = messageSpecs();
+      let same = 0;
+      while (same < threadSigs.length && same < specs.length && threadSigs[same] === specs[same].sig) same++;
+      const changed = same !== threadSigs.length || same !== specs.length;
+      updating = true;
+      try {
+        if (changed) {
+          // A field of the thread's being typed in (an own answer) is drawn again with the rest: the new one takes the
+          // focus and the caret back, so a read that lands mid-word takes nothing from under the person's fingers.
+          const typing = document.activeElement?.dataset?.keep && thread.contains(document.activeElement) ? document.activeElement : null;
+          const caret = typing && [typing.selectionStart, typing.selectionEnd];
+          // Keep unchanged leading nodes in place so polling does not collapse scrollHeight to 0 and jolt iOS scroll.
+          if (same > 0 && thread.children.length === threadSigs.length && typeof thread.lastChild?.remove === 'function') {
+            while (thread.children.length > same) thread.lastChild.remove();
+            if (same < specs.length) thread.append(...specs.slice(same).map((s) => s.build()));
+          } else {
+            thread.replaceChildren(...specs.map((s) => s.build()));
+          }
+          threadSigs = specs.map((s) => s.sig);
+          if (typing && !typing.isConnected) {
+            const again = [...thread.querySelectorAll('[data-keep]')].find((n) => n.dataset.keep === typing.dataset.keep);
+            if (again) {
+              again.focus({ preventScroll: true });
+              if (caret[0] !== null) again.setSelectionRange(caret[0], caret[1]);
+            }
+          }
+        }
+        // Size the foot before pinning so a newly shown Working or Needs you bar does not push the foot up after.
+        renderStatus();
+        if (stick) scroller.scrollTop = scroller.scrollHeight;
+        else if (changed && scroller.scrollTop !== top) scroller.scrollTop = top;
+        lastScrollTop = scroller.scrollTop;
+      } finally {
+        updating = false;
       }
-      if (stick) scroller.scrollTop = scroller.scrollHeight;
-      else scroller.scrollTop = top;
-      drawStatus();
     }
 
     // Over the composer: what the agent is doing, as a word. Yellow only when it waits on the person.
-    function drawStatus() {
+    function renderStatus() {
       if (!session) return;
       if (ended()) {
         status.className = 'chat-status is-ended';
@@ -727,6 +826,11 @@
       }
       status.className = 'chat-status';
       status.replaceChildren();
+    }
+
+    function drawStatus() {
+      renderStatus();
+      if (session && following && !el.hidden) pinToFoot();
     }
 
     // While the session needs the person and the record holds no question of claude's: what its pane asks, read from
@@ -808,7 +912,12 @@
       const slower = W.tileUnfocused?.() ? UNFOCUSED_TILE_SLOWER : 1;
       timer = setTimeout(() => (document.hidden ? schedule() : read()), ms ?? (busy ? FAST_MS : SLOW_MS) * slower);
     }
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && session) schedule(0); });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && session) {
+        if (following && !el.hidden) pinToFoot();
+        schedule(0);
+      }
+    });
     // A tile given the focus reads at once, and at the focused pace from there (session.js).
     window.addEventListener?.('woodshed:tile-focus', () => { if (session) schedule(0); });
 
@@ -870,14 +979,16 @@
         if (record) kept.keep(keyOf(s), record);
         current = false;
         readError = null;
+        threadSigs = [];
+        following = true;
         const label = `Message ${agent()}`;
         field.placeholder = label;
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
         field.value = readDraft(s.id);
+        drawComposer();
         fit();
         drawThread(true);
-        drawComposer();
         schedule(0);
         // Not while the double tap's mode moves through the sessions (session.js, movingByKey): the field is not the keys' place.
         if (!narrow.matches && !ended()) setTimeout(() => { if (session?.id === s.id && !el.hidden && !W.movingByKey?.()) field.focus({ preventScroll: true }); }, 0);

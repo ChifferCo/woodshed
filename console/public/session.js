@@ -3642,6 +3642,10 @@
     if (short) window.scrollTo(0, 0);
   }
   window.visualViewport?.addEventListener('resize', fitToKeyboard);
+  // iOS can also scroll the visual viewport after resize when focusing a bottom composer; keep a session pane pinned at the top.
+  window.visualViewport?.addEventListener('scroll', () => {
+    if (slots.shell && !slots.shell.classList.contains('is-launcher')) fitToKeyboard();
+  });
   // A window widened past a phone's shows the Shared page's pane, so it is filled at once, and its tiles.
   narrow.addEventListener('change', () => {
     // Narrowed to a phone's width, tiles become the focused one alone, on the tab its tile showed (readRoute).
