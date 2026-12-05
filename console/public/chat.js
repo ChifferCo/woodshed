@@ -500,6 +500,13 @@
       return details;
     }
 
+    function invalidateAsk(key) {
+      const prefix = `ask:${key}:`;
+      for (let i = 0; i < threadSigs.length; i++) {
+        if (threadSigs[i].startsWith(prefix)) threadSigs[i] = '';
+      }
+    }
+
     // What the agent asked, with its options. The open one takes the person's picks (one a question, or several where
     // it takes several) or an answer of their own typed in the row under them, as claude's Type something takes it, and
     // Send answers has the session type them into the agent's picker.
@@ -549,6 +556,8 @@
         }
         if (send) send.disabled = !body;
         if (note) note.firstChild.textContent = noteText(body);
+        // The DOM was updated in place without drawThread: invalidate its cached signature so a pick back to the prior option redraws it.
+        invalidateAsk(key);
       };
       const optionRow = (q, qi, oi, label) => {
         const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !isOn(q, qi, oi) }, '✓');
@@ -694,7 +703,7 @@
         else if (item.kind === 'ask') {
           const open = !isEnded && i === lastAsk && i === list.length - 1;
           const key = `${session.id}:${item.key}`;
-          const sig = `ask:${key}:${open}:${item.answered}:${item.declined}:${isEnded}:${who}:${JSON.stringify([item.questions, picks.get(key) ?? null, answers.get(key) ?? null])}`;
+          const sig = `ask:${key}:${open}:${item.answered}:${item.declined}:${isEnded}:${who}:${JSON.stringify([item.questions, picks.get(key) ?? null, owns.get(key) ?? null, answers.get(key) ?? null])}`;
           specs.push({ sig, build: () => askCard(item, open) });
         } else {
           const liveWork = live && i === list.length - 1;

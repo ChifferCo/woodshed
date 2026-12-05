@@ -11,7 +11,7 @@ import thread from './public/chatThread.cjs';
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
 
-const asChild = (c) => (c && typeof c === 'object' ? c : String(c));
+const asChild = (c) => (c && typeof c === 'object' ? c : { textContent: String(c) });
 
 function makeDom() {
   const observers = [];
@@ -32,6 +32,7 @@ function makeDom() {
         const max = Math.max(0, this.scrollHeight - this.clientHeight);
         this._scrollTop = Math.max(0, Math.min(v, max));
       },
+      get firstChild() { return this.children[0] ?? null; },
       get lastChild() { return this.children[this.children.length - 1] ?? null; },
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
@@ -71,9 +72,9 @@ function makeDom() {
     return el;
   }
 
-  const textOf = (el) => (typeof el === 'string' ? el : el.children.map(textOf).join(''));
+  const textOf = (el) => (typeof el === 'string' ? el : Array.isArray(el.children) ? el.children.map(textOf).join('') : String(el.textContent ?? ''));
   const find = (el, cls) => {
-    if (typeof el === 'string') return null;
+    if (!el || typeof el !== 'object' || !Array.isArray(el.children)) return null;
     if (String(el.className).split(' ').includes(cls)) return el;
     for (const c of el.children) {
       const got = find(c, cls);
@@ -89,6 +90,7 @@ function makeDom() {
 
   let nextAnswer = { agent: 'claude', writtenAt: 1000, partial: false, entries: [] };
   let promptAnswer = { prompt: null };
+  const posted = [];
   const timeouts = [];
 
   const h = (tag, attrs, ...children) => {
@@ -112,7 +114,7 @@ function makeDom() {
     shell: { toast() {} },
     fitField() {},
     getJson: async (url) => (url.includes('/prompt') ? promptAnswer : nextAnswer),
-    postJson: async () => ({ ok: true }),
+    postJson: async (url, body) => { posted.push({ url, body }); return { ok: true }; },
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
@@ -128,7 +130,7 @@ function makeDom() {
   };
 
   const context = {
-    window, document, navigator: {}, console, ResizeObserver,
+    window, document, navigator: {}, console, ResizeObserver, AbortSignal,
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -149,8 +151,15 @@ function makeDom() {
   const triggerResize = () => { for (const o of observers) o.cb(); };
   const flushRaf = () => { for (const fn of rafQueue.splice(0)) fn(); };
 
+  const findAll = (el, cls, out = []) => {
+    if (!el || typeof el !== 'object' || !Array.isArray(el.children)) return out;
+    if (String(el.className).split(' ').includes(cls)) out.push(el);
+    for (const c of el.children) findAll(c, cls, out);
+    return out;
+  };
+
   return {
-    chat, scroller, threadEl,
+    chat, scroller, threadEl, posted, find, findAll,
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts,
@@ -519,4 +528,60 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
   shell.classList.add('is-launcher');
   visualViewport.dispatch('scroll');
   assert.deepEqual(scrollCalls, []);
+});
+
+test('reselecting a preset after typing or focusing a custom answer updates the highlighted row and submits the preset', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, posted, find, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 800;
+
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [{
+      role: 'tool', tool: 'AskUserQuestion', at: '2026-01-01T00:00:05Z',
+      questions: [{ question: 'Which approach?', options: ['Option A', 'Option B'] }],
+    }],
+  });
+  chat.show({ id: 's8', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+
+  const optionRows = () => findAll(threadEl, 'chat-opt');
+  const ownField = () => find(threadEl, 'chat-opt-own-field');
+  const sendBtn = () => find(threadEl, 'chat-ask-send');
+
+  // 1. Select preset Option A.
+  optionRows()[0].onclick();
+  assert.equal(optionRows()[0].attrs['aria-pressed'], 'true');
+  assert.equal(optionRows()[2].attrs['aria-pressed'], 'false');
+
+  // 2. Type a custom answer in place (updates checkmarks via sync without calling drawThread).
+  const input = ownField();
+  input.value = 'Custom reply';
+  input.oninput({ target: input });
+  assert.equal(optionRows()[0].attrs['aria-pressed'], 'false');
+  assert.equal(optionRows()[2].attrs['aria-pressed'], 'true');
+
+  // 3. Reselect Option A: the card must redraw so Option A is highlighted and custom is not.
+  optionRows()[0].onclick();
+  assert.equal(optionRows()[0].attrs['aria-pressed'], 'true');
+  assert.equal(optionRows()[2].attrs['aria-pressed'], 'false');
+
+  // 4. Focus the custom answer input (which still holds text) so onfocus selects it in place, then reselect Option A again.
+  ownField().onfocus();
+  assert.equal(optionRows()[0].attrs['aria-pressed'], 'false');
+  assert.equal(optionRows()[2].attrs['aria-pressed'], 'true');
+  optionRows()[0].onclick();
+  assert.equal(optionRows()[0].attrs['aria-pressed'], 'true');
+  assert.equal(optionRows()[2].attrs['aria-pressed'], 'false');
+
+  // 5. Submit and verify the payload matches the highlighted preset Option A.
+  sendBtn().onclick();
+  await env.flush();
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, '/api/sessions/s8/answer');
+  assert.deepEqual(posted[0].body, {
+    kind: 'question',
+    questions: [{ question: 'Which approach?', options: ['Option A', 'Option B'], pick: 0 }],
+  });
 });
