@@ -133,3 +133,10 @@ test('a name typed before the live list came, and not on it, stays typed', async
   await form.listeners.submit[0]({ preventDefault() {} });
   assert.equal(posted[0].model, 'gemini-10-ultra');
 });
+
+test('a live list the console could only keep from before (it has a note) still lets a model be typed', async () => {
+  const { launcher } = await pickAntigravity({ ...LIVE, note: 'the list read earlier, since then Google answered 503' });
+  await settle();
+  assert.equal(byId(launcher.el, 'l-model').hidden, true);
+  assert.equal(byId(launcher.el, 'l-model-text').hidden, false);
+});

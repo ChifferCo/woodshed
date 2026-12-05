@@ -583,7 +583,7 @@
     let grokCatalog = null;
     // A Grok model typed before its list came, and not on it: the text box stays, with what was typed (showGrokCatalog).
     let grokTyped = false;
-    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team' || antigravityTyped) && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
+    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team' || antigravityCatalog.note || antigravityTyped) && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
     const modelValue = () => (typedModel() ? modelText.value.trim() : model.value);
     const effort = select('l-effort', EFFORTS);
     const effortField = field('l-effort', 'Effort', effort);
@@ -805,6 +805,7 @@
       const codex = agent.value === 'codex';
       const grok = agent.value === 'grok';
       // A Grok model typed while there was no list stays typed when the list that came since does not have it.
+      if (switched && agent.value === 'antigravity') antigravityTyped = Boolean(modelText.value) && !(antigravityCatalog?.models ?? []).some((m) => m.slug === modelText.value);
       if (switched && grok) grokTyped = Boolean(modelText.value) && !(grokCatalog?.models ?? []).some((m) => m.slug === modelText.value);
       const own = ownAgent();
       const typed = typedModel();
