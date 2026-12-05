@@ -583,7 +583,7 @@
     let grokCatalog = null;
     // A Grok model typed before its list came, and not on it: the text box stays, with what was typed (showGrokCatalog).
     let grokTyped = false;
-    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team') && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
+    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team' || antigravityTyped) && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
     const modelValue = () => (typedModel() ? modelText.value.trim() : model.value);
     const effort = select('l-effort', EFFORTS);
     const effortField = field('l-effort', 'Effort', effort);
@@ -728,6 +728,10 @@
       catalogNote.hidden = !catalog?.note;
     }
     modelText.addEventListener('input', () => {
+      if (agent.value === 'antigravity' && antigravityTyped && !modelText.value.trim()) {
+        antigravityTyped = false;
+        showAntigravityCatalog();
+      }
       if (agent.value === 'grok' && grokTyped && !modelText.value.trim()) {
         grokTyped = false;
         showGrokCatalog();
@@ -756,14 +760,17 @@
     // Antigravity's, the Gemini API's list on the team key (GET /api/my/antigravity-models, antigravityModels.mjs), newest
     // first; the built-in names while it has not come or cannot be read.
     let antigravityCatalog = null;
+    // A model typed before the live list came, and not on it: the box stays, with what was typed.
+    let antigravityTyped = false;
     function antigravityModelOptions() {
       const live = antigravityCatalog?.source === 'team' ? antigravityCatalog.models.map((m) => [m.slug, m.slug, m.description || m.name]) : [];
       return live.length ? [ANTIGRAVITY_MODELS[0], ...live] : ANTIGRAVITY_MODELS;
     }
     // The built-in names go stale as Google ships models, so with no live list the model is typed, not picked.
     function showAntigravityCatalog() {
-      const typed = typedModel();
       const was = !modelText.hidden ? modelText.value.trim() : '';
+      if (was) antigravityTyped = !(antigravityCatalog?.models ?? []).some((m) => m.slug === was);
+      const typed = typedModel();
       model.hidden = typed;
       modelText.hidden = !typed;
       if (!typed) { keepPick(model, modelOptions()); if (was) model.value = was; }
@@ -773,7 +780,7 @@
       W.getJson('/api/my/antigravity-models').then((answer) => {
         antigravityCatalog = answer;
         if (agent.value === 'antigravity') showAntigravityCatalog();
-      }, () => { if (agent.value === 'antigravity') showAntigravityCatalog(); });
+      }, () => { antigravityCatalog = null; if (agent.value === 'antigravity') showAntigravityCatalog(); });
     }
     function loadGrokCatalog() {
       W.getJson('/api/my/grok-models').then((answer) => {

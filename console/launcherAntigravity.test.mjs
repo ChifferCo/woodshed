@@ -107,3 +107,29 @@ test('Start sends the default as no model and an explicit pick as its name', asy
   await form.listeners.submit[0]({ preventDefault() {} });
   assert.deepEqual([posted[1].agent, posted[1].model], ['antigravity', 'gemini-9-pro']);
 });
+
+test('a model typed with no live list is what Start sends', async () => {
+  const { launcher, posted } = await pickAntigravity({ source: 'built-in', models: [] });
+  await settle();
+  const form = all(launcher.el).find((e) => e.tag === 'form');
+  byId(launcher.el, 'l-model-text').value = 'gemini-9-pro';
+  byId(launcher.el, 'l-prompt').value = 'do it';
+  await form.listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual([posted[0].agent, posted[0].model], ['antigravity', 'gemini-9-pro']);
+});
+
+test('a name typed before the live list came, and not on it, stays typed', async () => {
+  const { W, posted } = load(LIVE);
+  const launcher = W.createLauncher();
+  launcher.update({ agents: { claude: true, antigravity: true }, claudeToken: { set: true }, running: 0, limit: 5 });
+  const radio = byId(launcher.el, 'l-agent-antigravity');
+  radio.checked = true;
+  for (const fn of radio.listeners.change ?? []) fn({ target: radio });
+  byId(launcher.el, 'l-model-text').value = 'gemini-10-ultra'; // typed while the list is still on its way
+  await settle();
+  assert.equal(byId(launcher.el, 'l-model-text').hidden, false);
+  const form = all(launcher.el).find((e) => e.tag === 'form');
+  byId(launcher.el, 'l-prompt').value = 'do it';
+  await form.listeners.submit[0]({ preventDefault() {} });
+  assert.equal(posted[0].model, 'gemini-10-ultra');
+});
