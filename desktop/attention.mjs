@@ -25,16 +25,24 @@ export function isMine(session, login, { onePerson = false } = {}) {
 export function waitsFor(session) {
   if (session.status !== 'running') return null;
   if (session.state === 'needs-you') return 'needs-you';
-  // Done with its turn while its pull request waits on the review and suites, or a background job: nobody yet.
-  if (session.state === 'done' && !session.slackWaiting && !(session.shells > 0 && session.prUrl)) return 'done';
-  return null;
+  if (session.state !== 'done') return null;
+  // Done with its turn on a question it asked the session that started it (woodshed-session reply --question): it waits
+  // for its person's answer, as the rail's "asked a question" says.
+  if (session.askedAt) return 'needs-you';
+  // Done with its turn while its pull request waits on the review and suites, or while a background job it waits on still
+  // runs (a CI poll, a deploy, another session), with a pull request or not: claude wakes when the job ends, and the turn
+  // that follows is the one worth a notification. Ringing for each would ring every few minutes for a session that
+  // needs nobody.
+  if (session.slackWaiting || session.shells > 0) return null;
+  return 'done';
 }
 
 /**
  * Every kind of notification, in the order the Notifications menu lists them, with whether it is on until the person
  * says otherwise. `key` is what settings.json keeps.
  *
- * On by default, the moments a person acts on: claude asks (needs-you) or finished its turn (done); a session failed,
+ * On by default, the moments a person acts on: claude asks (needs-you) or finished its turn with nothing left to wait
+ * on (done); a session failed,
  * which nothing else will tell them; a shared session someone else handed them; and a pull request opened, merged or
  * closed.
  *
