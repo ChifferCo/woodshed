@@ -152,6 +152,7 @@
     let following = true;
     let lastScrollTop = 0;
     let updating = false;
+    let pendingDetailsCheck = false;
     let threadSigs = [];
 
     const thread = h('div', { class: 'chat-col chat-thread', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' });
@@ -204,6 +205,19 @@
       }
     }
 
+    function resolveDetailsToggle() {
+      if (!pendingDetailsCheck) return;
+      pendingDetailsCheck = false;
+      if (!session || el.hidden) return;
+      if (!nearFoot()) following = false;
+      lastScrollTop = scroller.scrollTop;
+    }
+
+    function keepAtFoot() {
+      resolveDetailsToggle();
+      if (session && following && !el.hidden) pinToFoot();
+    }
+
     function onScroll() {
       if (updating || !session || el.hidden) return;
       const top = scroller.scrollTop;
@@ -214,24 +228,17 @@
     }
     scroller.addEventListener('scroll', onScroll, { passive: true });
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => {
-        if (session && following && !el.hidden) pinToFoot();
-      }).observe(scroller);
+      new ResizeObserver(keepAtFoot).observe(scroller);
     }
-    const refitFonts = () => { if (session && following && !el.hidden) pinToFoot(); };
-    document.fonts?.ready?.then(refitFonts);
-    document.fonts?.addEventListener?.('loadingdone', refitFonts);
+    document.fonts?.ready?.then(keepAtFoot);
+    document.fonts?.addEventListener?.('loadingdone', keepAtFoot);
 
     function toggledDetails(opening) {
       if (!opening) return;
       // Opening a long work log or diff pushes the foot away so the reader can inspect it; stop following if it did.
-      const check = () => {
-        if (!session || el.hidden) return;
-        if (!nearFoot()) following = false;
-        lastScrollTop = scroller.scrollTop;
-      };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(check);
-      else setTimeout(check, 0);
+      pendingDetailsCheck = true;
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolveDetailsToggle);
+      else setTimeout(resolveDetailsToggle, 0);
     }
 
     function changed() {
@@ -290,7 +297,7 @@
       sendButton.disabled = Boolean(T.notReady({ text: field.value, files: mine(), sending: sending.has(id) }));
       micButton.classList.toggle('is-live', Boolean(recognition));
       hint.textContent = narrow.matches ? '' : busy ? `Sent when ${agent()} ends this turn` : 'Enter to send · Shift+Enter for a new line';
-      if (following && !el.hidden) pinToFoot();
+      keepAtFoot();
     }
 
     async function attach(list) {
@@ -713,7 +720,12 @@
 
     function drawThread(follow) {
       if (!session) return;
-      if (follow) following = true;
+      if (follow) {
+        pendingDetailsCheck = false;
+        following = true;
+      } else {
+        resolveDetailsToggle();
+      }
       const stick = following || nearFoot();
       if (stick) following = true;
       const top = scroller.scrollTop;
@@ -830,7 +842,7 @@
 
     function drawStatus() {
       renderStatus();
-      if (session && following && !el.hidden) pinToFoot();
+      keepAtFoot();
     }
 
     // While the session needs the person and the record holds no question of claude's: what its pane asks, read from
@@ -914,7 +926,7 @@
     }
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && session) {
-        if (following && !el.hidden) pinToFoot();
+        keepAtFoot();
         schedule(0);
       }
     });
@@ -980,6 +992,7 @@
         current = false;
         readError = null;
         threadSigs = [];
+        pendingDetailsCheck = false;
         following = true;
         const label = `Message ${agent()}`;
         field.placeholder = label;

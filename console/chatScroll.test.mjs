@@ -4,9 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
 
+const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
 
 const asChild = (c) => (c && typeof c === 'object' ? c : String(c));
@@ -360,4 +362,161 @@ test('opening a long work log stops following so the next poll does not jump pas
   scroller.scrollHeight = 2000;
   await env.flush();
   assert.equal(scroller.scrollTop, 900);
+});
+
+test('a poll landing after opening a long work log and before the animation frame does not jump past it', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1500;
+
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'tool', tool: 'Bash', text: 'echo 1', at: '2026-01-01T00:00:01Z' },
+      { role: 'assistant', text: 'Done', at: '2026-01-01T00:00:05Z' },
+    ],
+  });
+  chat.show({ id: 's7', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 900);
+
+  // Reader clicks the folded work log summary; details expands immediately, but requestAnimationFrame has not run yet.
+  const details = threadEl.children[0];
+  details.children[0].onclick();
+  details.open = true;
+  scroller.scrollHeight = 1900;
+
+  // A changed transcript poll redraws before the animation frame fires: stays at 900.
+  env.setTranscript({
+    agent: 'claude', writtenAt: 2000, partial: false,
+    entries: [
+      { role: 'tool', tool: 'Bash', text: 'echo 1', at: '2026-01-01T00:00:01Z' },
+      { role: 'assistant', text: 'Done', at: '2026-01-01T00:00:05Z' },
+      { role: 'assistant', text: 'More', at: '2026-01-01T00:00:09Z' },
+    ],
+  });
+  scroller.scrollHeight = 2000;
+  await env.flush();
+  assert.equal(scroller.scrollTop, 900);
+
+  // When the queued frame runs afterward, following stays off and scroll stays at 900.
+  env.flushRaf();
+  assert.equal(scroller.scrollTop, 900);
+});
+
+test('session page resets to the top when iOS scrolls visualViewport while the keyboard is open', async () => {
+  const vvListeners = new Map();
+  const scrollCalls = [];
+  const visualViewport = {
+    scale: 1, height: 844,
+    addEventListener(type, fn) { (vvListeners.get(type) ?? vvListeners.set(type, []).get(type)).push(fn); },
+    dispatch(type) { for (const fn of vvListeners.get(type) ?? []) fn(); },
+  };
+
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.style = { setProperty() {} };
+      this.hidden = false;
+      this.children = [];
+      this.dataset = {};
+      this._cls = new Set();
+      const cls = this._cls;
+      this.classList = {
+        add(...c) { c.forEach((x) => cls.add(x)); },
+        remove(...c) { c.forEach((x) => cls.delete(x)); },
+        toggle(c, f) { if (f === undefined ? !cls.has(c) : f) cls.add(c); else cls.delete(c); },
+        contains(c) { return cls.has(c); },
+      };
+    }
+    get className() { return [...this._cls].join(' '); }
+    set className(v) { this._cls.clear(); for (const c of String(v).split(/\s+/)) if (c) this._cls.add(c); }
+    get firstChild() { return this.children[0] ?? null; }
+    setAttribute() {}
+    addEventListener() {}
+    append(...c) { this.children.push(...c); }
+    prepend(...c) { this.children.unshift(...c); }
+    remove() {}
+    replaceChildren(...c) { this.children = [...c]; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+  }
+
+  const el = (tag) => new FakeNode(tag);
+  const app = el('div');
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+  const window = {
+    WoodshedLogins: require('./public/logins.cjs'),
+    WoodshedAgents: require('../shared/agents.cjs'),
+    WoodshedSetup: require('./public/setupSteps.cjs'),
+    WoodshedTiles: require('./public/tiles.cjs'),
+    WoodshedKeys: require('./public/keys.cjs'),
+    WoodshedSessionTabs: require('./public/sessionTabs.cjs'),
+    WoodshedOpenPulls: require('./public/openPulls.cjs'),
+    WoodshedProjectColors: require('./public/projectColors.cjs'),
+    WoodshedKeptMachine: require('./public/keptMachine.cjs'),
+    matchMedia: () => ({ matches: true, addEventListener() {} }),
+    location: { pathname: '/s/c1a0de00', search: '', href: 'http://localhost:7690/s/c1a0de00', origin: 'http://localhost:7690' },
+    history: { state: null, replaceState() {}, pushState() {} },
+    innerHeight: 844, innerWidth: 390,
+    visualViewport,
+    scrollTo(x, y) { scrollCalls.push([x, y]); },
+    localStorage: storage, sessionStorage: storage,
+    addEventListener() {}, requestAnimationFrame: () => 0,
+  };
+  const document = {
+    hidden: false, body: el('body'), documentElement: el('html'),
+    createElement: (tag) => el(tag),
+    createElementNS: (_ns, tag) => el(tag),
+    createTextNode: (t) => String(t),
+    getElementById: (id) => (id === 'app' ? app : null),
+    querySelector: () => null, addEventListener() {},
+  };
+  const ctx = vm.createContext({
+    window, document, navigator: {}, console, URL, URLSearchParams, Node: FakeNode,
+    fetch: () => new Promise(() => {}), matchMedia: window.matchMedia,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    structuredClone, localStorage: storage, sessionStorage: storage,
+  });
+
+  vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(new URL('./public/terminalCache.js', import.meta.url), 'utf8'), ctx);
+  const session = { id: 'c1a0de00', status: 'running', state: 'working', title: 'Demo', kind: 'task', owner: 'local', repo: 'acme/api' };
+  Object.assign(window.Woodshed, {
+    shell: { register() {}, setNav() {}, setSessions() {}, registerShortcuts() {}, bindFrame() {}, toast() {} },
+    createChat: () => ({ el: el('div'), show() {}, focus() {} }),
+    createMessageBox: () => ({ el: el('div'), show() {} }),
+    createLauncher: () => ({ el: el('div'), update() {}, stopDictating() {} }),
+    createTileHost: () => ({ el: el('div'), shows: () => false, clear() {} }),
+    createNotificationBell: () => ({ el: el('div'), update() {} }),
+    fetchSessions: async () => ({ login: 'local', repo: 'acme/api', sessions: [session], projects: [] }),
+    getJson: async () => ({ login: 'local', projects: [], pulls: [] }),
+  });
+
+  vm.runInContext(fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8'), ctx);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const shell = app.children[0];
+  assert.equal(shell.classList.contains('shell'), true);
+  assert.equal(shell.classList.contains('is-launcher'), false);
+
+  // Keyboard opens via visualViewport resize.
+  visualViewport.height = 500;
+  visualViewport.dispatch('resize');
+  assert.equal(shell.style.height, '500px');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+
+  // iOS pans visualViewport after resize while the keyboard is already open: session pane resets to top.
+  scrollCalls.length = 0;
+  visualViewport.dispatch('scroll');
+  assert.equal(shell.style.height, '500px');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+
+  // On the scrollable launcher page, visualViewport scroll does not yank back to top.
+  scrollCalls.length = 0;
+  shell.classList.add('is-launcher');
+  visualViewport.dispatch('scroll');
+  assert.deepEqual(scrollCalls, []);
 });
