@@ -6103,7 +6103,7 @@ ${DARK_PALETTE}
       box.appendChild(head);
       if (title) box.appendChild(el('div', 'aititle' + (check.missing || check.fromLabel ? ' none' : ''), title));
       // The QA run's recording: its link line in the summary plays here instead (the console serves it on the page's origin).
-      var read = recordingsOf(check.summary, window.location.origin);
+      var read = label === 'QA' ? recordingsOf(check.summary, window.location.origin) : { summary: check.summary || '', recordings: [] };
       var summary = read.summary;
       var recs = read.recordings;
       for (var v = 0; v < recs.length; v++) {
