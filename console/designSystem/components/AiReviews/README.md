@@ -17,7 +17,9 @@ is `amber`.
   check the project file asks for and the commit lacks), the time and **Open on GitHub**. Under it the check's title
   in `ink` (`meta` for a sentence saying why there is none), then a native **Details** disclosure in `meta` holding
   the check's summary as markdown. Either box is left out when there is no such check and the project file asks for
-  none. The head wraps whole words onto a second line rather than breaking them.
+  none. The head wraps whole words onto a second line rather than breaking them. A QA run's recording (the `Recording`
+  line in the check's summary) plays in the box as a native `video` with controls, on `#000`, radius 5, between the title
+  and **Details**, one for each page the run opened, only for the console's own recording paths on the page's origin (no other host is ever loaded); the line is left out of Details only when it gave a player.
 - A sentence in `meta` opens the tab: what it holds, and that a follow-up is checked against the code. Then one box per
   review, newest first, the Discussion tab's `saidbox`, its left edge `green` for an approval, `bad` for changes
   requested, `line` otherwise.

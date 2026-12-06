@@ -3276,6 +3276,12 @@ test('a QA session\'s videos and still are kept by the console, and its comment 
   assert.ok(body.includes(`[page 1](${base}/1)`) && body.includes(`[page 2](${base}/2)`));
   assert.doesNotMatch(body, /github\.com\/.*\.webm|refs\/woodshed-qa/, 'nothing in the repo');
   assert.equal(session.qa.videos.length, 2, 'kept past the report');
+  // The check's summary carries the same links, which the AI reviews tab plays: with no still, before the report.
+  const summary = calls.checks.at(-1).summary;
+  assert.ok(summary.includes(`[page 1](${base}/1)`) && summary.includes(`[page 2](${base}/2)`), summary);
+  assert.doesNotMatch(summary, /qa-poster/);
+  assert.ok(summary.includes('**Recording**'), 'the player parser needs the marker');
+  assert.ok(summary.indexOf('**Recording**') < summary.indexOf('## TC-1'), summary);
 });
 
 test('a public repo\'s QA run links its videos with no sign-in, while its comments still name no console otherwise', async () => {

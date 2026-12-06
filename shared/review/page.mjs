@@ -33,6 +33,7 @@ import { createAskState } from './askState.mjs';
 import { settleLivePr } from './livePr.mjs';
 import { layoutDiagram } from './diagram.mjs';
 import { layoutCodebaseMap } from './codebaseMapLayout.mjs';
+import { recordingsOf } from './prChecks.mjs';
 import { MAX_ASK_DEPTH, MAX_USER_QUESTION } from './qa.mjs';
 
 const DICTATION_SCRIPT = readFileSync(new URL('../dictation.mjs', import.meta.url), 'utf8');
@@ -674,6 +675,7 @@ ${DARK_PALETTE}
     .aicheck .saidhead > * { white-space: nowrap; }
     .aicheck .aititle { padding: 0.5rem 0.7rem; font-size: 13.5px; line-height: 1.55; color: var(--ink); }
     .aicheck .aititle.none { color: var(--muted); }
+    .aicheck .aivideo { display: block; width: calc(100% - 1.4rem); margin: 0.3rem 0.7rem 0.5rem; border-radius: 5px; background: #000; max-height: 24rem; }
     .aicheck details { border-top: 1px solid var(--rule); padding: 0.35rem 0.7rem 0.5rem; }
     .aicheck summary { cursor: pointer; font: 600 12px/1.6 "Red Hat Display", -apple-system, system-ui, sans-serif; color: var(--muted); }
     .aicheck details .prose { font-size: 13px; line-height: 1.55; margin-top: 0.3rem; max-height: 28rem; overflow: auto; }
@@ -2253,6 +2255,7 @@ ${DARK_PALETTE}
     // tested there, and this page is the only thing that runs it.
     ${createAskState.toString()}
     ${settleLivePr.toString()}
+    ${recordingsOf.toString()}
 
     // Inlined from review/diagram.mjs, same contract: where the architecture's
     // before and after draw each piece, tested there.
@@ -6099,14 +6102,27 @@ ${DARK_PALETTE}
       if (check.url) head.appendChild(openOnGitHub(check.url, 'Open on GitHub'));
       box.appendChild(head);
       if (title) box.appendChild(el('div', 'aititle' + (check.missing || check.fromLabel ? ' none' : ''), title));
-      if (check.summary) {
+      // The QA run's recording: its link line in the summary plays here instead (the console serves it on the page's origin).
+      var read = label === 'QA' ? recordingsOf(check.summary, window.location.origin) : { summary: check.summary || '', recordings: [] };
+      var summary = read.summary;
+      var recs = read.recordings;
+      for (var v = 0; v < recs.length; v++) {
+        var vid = document.createElement('video');
+        vid.className = 'aivideo';
+        vid.controls = true;
+        vid.preload = 'metadata';
+        vid.src = recs[v].url;
+        vid.setAttribute('aria-label', 'QA recording' + (recs.length > 1 ? ', ' + recs[v].label : ''));
+        box.appendChild(vid);
+      }
+      if (summary) {
         // Kept open across a redraw, which an answer arriving below causes.
         var more = document.createElement('details');
         more.open = !!aiView.checkOpen[label];
         more.addEventListener('toggle', function onToggle() { aiView.checkOpen[label] = more.open; });
         more.appendChild(el('summary', null, 'Details'));
         var prose = el('div', 'prose');
-        renderMarkdown(prose, check.summary);
+        renderMarkdown(prose, summary);
         more.appendChild(prose);
         box.appendChild(more);
       }

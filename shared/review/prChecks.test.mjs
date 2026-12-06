@@ -75,3 +75,21 @@ test('a read past one page of check suites does not call an asked-for check miss
   assert.deepEqual(prChecksOf({ runs: [], headSha: HEAD, names, partial: true }), { mergeRisk: null, qa: null });
   assert.equal(prChecksOf({ runs: [], headSha: HEAD, names }).qa.missing, true);
 });
+
+test('recordingsOf takes the console\'s own recording links out of a summary, and no other host\'s', async () => {
+  const { recordingsOf } = await import('./prChecks.mjs');
+  const origin = 'https://console.test';
+  const own = `🎥 **Recording** of the browser, on the console for 14 days (sign in to watch): [page 1](${origin}/qa/0badcafe/video/1) (1.0 MB) · [page 2](${origin}/qa/0badcafe/video/2) (1.0 MB)`;
+  const got = recordingsOf(`Passed\n\n${own}\n\n## TC-1`, origin);
+  assert.deepEqual(got.recordings.map((r) => r.url), [`${origin}/qa/0badcafe/video/1`, `${origin}/qa/0badcafe/video/2`]);
+  assert.equal(got.summary, 'Passed\n\n\n\n## TC-1');
+  const pub = recordingsOf(`**Recording** [watch](${origin}/qa-video/0badcafe/${'a'.repeat(32)}/1.webm)`, origin);
+  assert.equal(pub.recordings.length, 1);
+  // Another host, another path, a query: nothing loads, and the line stays.
+  for (const url of ['https://evil.test/qa/0badcafe/video/1', `${origin}/other/video/1`, `${origin}/qa/0badcafe/video/1?x=1`, 'http://console.test/qa/0badcafe/video/1']) {
+    const line = `**Recording** [watch](${url})`;
+    const r = recordingsOf(line, origin);
+    assert.deepEqual([r.recordings.length, r.summary], [0, line], url);
+  }
+  assert.deepEqual(recordingsOf('**Recording** said the report', origin), { summary: '**Recording** said the report', recordings: [] });
+});
