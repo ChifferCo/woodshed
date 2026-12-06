@@ -37,6 +37,7 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/planning             {"step"?, "review"?, "pool"?}   plan first, and who evaluates the plan (shared/agents.cjs, planPoolOf)
 //   POST /api/my/arrange-page         {"on": true|false}   Let my sessions arrange my page: whether woodshed-session show
 //                                     and woodshed session show open tiles on my open page (pageLayout.mjs, viewPrefs.mjs)
 //   POST /api/layout/ack              {"request", "shown"}   this page's answer to a `layout` event on its live stream:
@@ -3001,6 +3002,25 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
+  /** My settings' Plan first row: whether the person's private sessions plan a new task, and who evaluates the plan (userSettings.setPlanning). */
+  async function myPlanningWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setPlanning(login, body);
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { planning: userSettings.planning(login) });
+  }
+
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
   async function mySessionViewWrite(req, res, login) {
     if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
@@ -3248,6 +3268,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/planning') return myPlanningWrite(req, res, login);
     const mySlack = MY_SLACK_RE.exec(pathname);
     if (mySlack) {
       let body;

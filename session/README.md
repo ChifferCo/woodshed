@@ -107,7 +107,7 @@ change to the stage by the workflow's run, about the time the build takes.
    the ones its environment names, and statusd reports whose (`viewers`, the engines), so Open ▾ offers those.
 4. Starts `claude --permission-mode auto` in tmux, through `session/bin/claude`, inline (never Claude Code's full-screen
    renderer, nor codex's alternate screen, so the conversation stays in tmux's history and the browser's scrollback), with the task as its first message and the rules
-   in `prompt.md` with `appAddress.md` (the app's `https://<SESSION_ID>.<SESSION_APP_DOMAIN>/` address, since the person
+   in `prompt.md` (a private session's plan-first line is `planFirst.md`, with `planReview.md` while its owner wants the plan evaluated, filled in by `planFirstRule` from the `/settings` answer's `planFirst`) with `appAddress.md` (the app's `https://<SESSION_ID>.<SESSION_APP_DOMAIN>/` address, since the person
    cannot reach the session's localhost) and, for a repo whose project file has no app or that has none, `noApp.md`
    (what Set up app does, for claude to offer it in a private session, and in a shared one to run the app for its proof without committing the file;
    `appRules`), then the project's own (`.woodshed/rules.md` here), then the installation's instructions for the

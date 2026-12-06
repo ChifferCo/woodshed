@@ -89,7 +89,7 @@ test('a private session gets its own owner\'s settings and Claude token, and a s
       files: { 'tmux-conf': 'set -g mouse on # octocat' },
       ownFiles: { 'app/.env.production': 'NOTION_TOKEN=x # octocat bbbbbbbb' },
       git: { name: 'Mona Octocat', email: '1+octocat@users.noreply.github.com' }, database: null, claudeToken: 'sk-ant-joel',
-      terminal: 'tmux',
+      terminal: 'tmux', planFirst: { step: true, review: true, pool: null },
     },
   });
   assert.equal((await settings('Bearer shared-token')).status, 404, 'a shared session has no owner to ask for');
@@ -114,6 +114,27 @@ test('a private session gets the terminal its own owner picked on My settings, a
   const { port } = server.address();
   assert.equal((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.terminal, 'herdr');
   assert.equal((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.terminal, 'tmux');
+});
+
+test('a private session gets its owner\'s plan first choice, and the default (on, no pool) when they made none', async (t) => {
+  const sessions = [
+    { id: 'bbbbbbbb', status: 'running', token: 'joel-token', owner: 'octocat' },
+    { id: 'cccccccc', status: 'running', token: 'mia-token', owner: 'mia-dev' },
+    { id: 'dddddddd', status: 'running', token: 'old-token', owner: 'old-dev' },
+  ];
+  const own = { step: true, review: true, pool: ['codex', 'antigravity'] };
+  const userSettings = {
+    claudeToken: async () => 'sk-ant-x', ownFiles: async () => ({}), gitIdentity: () => null,
+    planning: (login) => (login === 'octocat' ? own : login === 'mia-dev' ? { step: false, review: true, pool: null } : undefined),
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  assert.deepEqual((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.planFirst, own);
+  assert.deepEqual((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.planFirst, { step: false, review: true, pool: null });
+  assert.deepEqual((await request(port, { path: '/settings', authorization: 'Bearer old-token' })).body.planFirst, { step: true, review: true, pool: null });
 });
 
 test('a private session gets its owner\'s own databases, and none until they are ready', async (t) => {

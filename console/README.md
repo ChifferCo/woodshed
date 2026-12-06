@@ -587,6 +587,21 @@ with Enter, as the title's own rename does. `POST /api/my/sessions` still takes 
   listing their paths under the prompt as the shed does. They go with the
   session's Remove.
 
+The **Plan first** row beside it sets how your private sessions start a new task, saved as it is picked (`POST /api/my/planning
+{"step"?, "review"?, "pool"?}`, kept per person, `userSettings: plan first changed` in the log, and `sessionApi: plan first decided`
+when a session asks). It is on by default: the session writes a plan to `/tmp/woodshed-plan.md` before it builds anything bigger
+than a small, obvious edit (a question or a look into something needs none), then has it evaluated by another agent as a helper
+beside it (`woodshed-session agent new`, session/README.md), up to 3 rounds, and builds. Two switches turn the plan and its
+evaluation off. By default one agent of a **different provider** than the session's own evaluates it (a Claude session tries
+Codex, then Antigravity; a Codex one Claude, then Antigravity), and a sub-agent of the session's own kind when none can start or
+answer. The **pool** puts claude, codex and antigravity (the agents a session can start: Grok Build and OpenCode cannot) in a
+grid like Reviews': with agents in it, each of them that can start evaluates the plan, except the agent the session runs, so a
+Claude session with Codex and Antigravity in the pool has both read it; a pool of the session's own kind alone is a sub-agent.
+The console decides none of it: the session's rules say it (`session/planFirst.md`, `session/planReview.md`, filled in by
+`planFirstRule` in `session/entrypoint.sh` from the `/settings` answer's `planFirst`), and the same checks as the page's
++ Another agent apply to each helper. It reaches your next private session; running ones keep theirs. Shared sessions, questions,
+reviews and QA runs never plan first. A console from before the setting sends none, and the session plans as the default does.
+
 **Dictate**, beside Attach files, speaks the prompt with the browser's speech recognition (`shared/dictation.mjs`,
 shared with the phone's message box): settled words go after what is typed, the line under the prompt shows the ones
 still settling, and **Stop**, or Start, keeps them. It is hidden where the browser has none (Firefox). Chrome and Edge

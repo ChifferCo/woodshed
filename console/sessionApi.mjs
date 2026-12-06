@@ -10,7 +10,7 @@
 //   POST /settings       Authorization: Bearer <SESSION_TOKEN>  ->  {"files": {"tmux-conf": "..."|null},
 //                        "ownFiles": {"<path>": "<text>"} (the owner's whole files for the session's repo, written
 //                        where git ignores them),
-//                        "database": {"user", "password", "name"}|null, "claudeToken", "terminal": "tmux"|"herdr"}
+//                        "database": {"user", "password", "name"}|null, "claudeToken", "terminal": "tmux"|"herdr", "planFirst": {"step", "review", "pool"}}
 //                        terminal: what the owner picked on My settings for their agent; database null only where the
 //                        console makes no databases; claudeToken is the owner's own, for claude in their session;
 //                        a shared session gets {"database"}, its own, and 503 while they are still being copied, with
@@ -602,11 +602,15 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   if (codex) console.log('sessionApi: Codex sign-in decided', { sessionId: session.id, owner: session.owner, own: Boolean(codexAuth) });
   // What the owner picked on My settings for their agent's terminal (session/agentPane.mjs): a private session's alone.
   const terminal = userSettings.terminal?.(session.owner) ?? 'tmux';
+  // Plan first (session/prompt.md): whether the owner's private sessions plan a new task, have it evaluated, and by whom.
+  // The session reads it into its rules as it starts; a running session keeps what it got.
+  const planFirst = userSettings.planning?.(session.owner) ?? { step: true, review: true, pool: null };
+  console.log('sessionApi: plan first decided', { sessionId: session.id, owner: session.owner, ...planFirst });
   if (own && agentAuth) console.log(`sessionApi: ${own.product} sign-in handed out`, { sessionId: session.id, owner: session.owner, agent: own.id, apiKey: !agentAuth.startsWith('{') });
   else if (own) console.log(`sessionApi: ${own.product} runs on the team key, the owner saved no sign-in`, { sessionId: session.id, owner: session.owner, agent: own.id });
   // What this answer hands out is what the run holds from now on (fleet.rememberCredentials: the first one stands).
   fleet?.rememberCredentials?.(session, { claude: Boolean(claudeToken), codex: Boolean(codexAuth), agent: Boolean(agentAuth) });
-  return reply(res, 200, { files, ownFiles, git: userSettings.gitIdentity(session.owner), database, claudeToken, terminal, ...(codex ? { codexAuth } : {}), ...(agentAuth ? { agentAuth } : {}) });
+  return reply(res, 200, { files, ownFiles, git: userSettings.gitIdentity(session.owner), database, claudeToken, terminal, planFirst, ...(codex ? { codexAuth } : {}), ...(agentAuth ? { agentAuth } : {}) });
 }
 
 // Whether the login a session sends back was refreshed before the saved one: a refresh token rotates, so the older is dead.

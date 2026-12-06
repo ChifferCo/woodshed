@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null }) {
+function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null, plan = {} }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -50,6 +50,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
     fn('leaveOutConsoleLinks'),
     fn('readProjectFrom'),
     fn('appRules'),
+    fn('planFirstRule'),
     'tainted() { [ "${WOODSHED_TAINTED:-}" = 1 ]; }',
     fn('writeRules').replaceAll('/tmp/', `${tmp}/`),
     'writePrompt',
@@ -60,7 +61,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   try {
     const out = execFileSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {})  }),
+      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {}), ...plan }),
     });
     return {
       out,
@@ -73,14 +74,16 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   }
 }
 
-test('a private session is told to plan first and have other agents review the plan, up to 3 rounds, and a shared one is not', () => {
+const planLine = (options) => writePrompt({ kind: 'private', ...options }).rules.split('\n').find((line) => line.includes('/tmp/woodshed-plan.md'));
+
+test('a private session is told to plan first and have another agent of a different provider review the plan, up to 3 rounds, and a shared one is not', () => {
   const rules = writePrompt({ kind: 'private' }).rules;
-  const plan = rules.split('\n').find((line) => line.includes('/tmp/woodshed-plan.md'));
+  const plan = planLine();
   assert.ok(plan, 'the plan-first rule is in a private session\'s rules');
-  assert.ok(!plan.includes('{{'), 'its marker is filled in');
+  assert.ok(!plan.includes('{{'), 'its markers are filled in');
   assert.match(plan, /woodshed-session agent new --agent <name>/, 'it shows how to pick the reviewer\'s agent');
-  for (const agent of ['claude', 'codex', 'antigravity']) assert.ok(plan.includes(`\`${agent}\``), `it names ${agent}`);
-  assert.ok(!plan.includes('`grok`'), 'Grok is not offered: a session cannot start it');
+  assert.match(plan, /one agent of a different provider than yours.*the first of `codex`, then `antigravity` that can start/, 'by default one reviewer of another provider, tried in order');
+  assert.ok(!plan.includes('`grok`, then') && !plan.includes('then `grok`'), 'Grok is not offered: a session cannot start it');
   assert.match(plan, /at most 3 times/);
   assert.ok(plan.indexOf('agent send') < plan.indexOf('Stop each reviewer once the rounds are over'), 'reviewers are stopped after the revised plan is sent, not before');
   assert.match(plan, /sub-agent/, 'it falls back to a sub-agent when no other agent can start');
@@ -88,6 +91,38 @@ test('a private session is told to plan first and have other agents review the p
   assert.match(plan, /change no file/, 'a reviewer is told to change nothing: it shares the checkout');
   assert.ok(rules.indexOf('/tmp/woodshed-plan.md') < rules.indexOf('prove it does what the request asked'), 'the plan comes before the proof');
   assert.ok(!writePrompt({ kind: 'shared' }).rules.includes('woodshed-plan.md'), 'a shared session has no agents beside it, so no plan review');
+  assert.ok(!writePrompt({ kind: 'shared', plan: { OWNER_PLAN_STEP: 'yes' } }).rules.includes('{{PLAN_FIRST}}'), 'and no marker is left');
+});
+
+test('the default reviewer is of another provider than the session\'s own agent', () => {
+  assert.match(planLine({ agent: 'claude' }), /the first of `codex`, then `antigravity`/);
+  assert.match(planLine({ agent: 'codex' }), /the first of `claude`, then `antigravity`/);
+  assert.match(planLine({ agent: 'antigravity' }), /the first of `claude`, then `codex`/);
+  assert.match(planLine({ agent: 'grok' }), /the first of `claude`, then `codex`, then `antigravity`/);
+});
+
+test('a pool names who may evaluate the plan, all of them, without the agent the session runs', () => {
+  const both = planLine({ agent: 'claude', plan: { OWNER_PLAN_POOL: 'claude codex antigravity' } });
+  assert.match(both, /each of these that can start: `codex`, `antigravity` \(/, 'a Claude session has Codex and Antigravity both evaluate it');
+  assert.ok(!both.includes('first of'), 'not the one-of default');
+  assert.match(planLine({ agent: 'codex', plan: { OWNER_PLAN_POOL: 'claude antigravity' } }), /each of these that can start: `claude`, `antigravity` \(/);
+  assert.match(planLine({ agent: 'claude', plan: { OWNER_PLAN_POOL: 'claude' } }), /a sub-agent of your own kind, since your person's pool holds only the agent you are/, 'a pool of the session\'s own kind alone is a sub-agent');
+});
+
+test('plan first can be turned off, or kept without anyone evaluating the plan', () => {
+  assert.ok(!writePrompt({ kind: 'private', plan: { OWNER_PLAN_STEP: 'no' } }).rules.includes('woodshed-plan.md'), 'off: no plan rule, and its marker is gone');
+  assert.ok(!writePrompt({ kind: 'private', plan: { OWNER_PLAN_STEP: 'no' } }).rules.includes('{{PLAN_FIRST}}'));
+  const solo = planLine({ plan: { OWNER_PLAN_REVIEW: 'no' } });
+  assert.match(solo, /plan before you build/, 'the plan stays');
+  assert.ok(!solo.includes('evaluate it') && !solo.includes('woodshed-session agent new'), 'but nobody evaluates it');
+  assert.ok(!solo.includes('{{'));
+});
+
+test('the session reads plan first from the owner\'s settings, on when the console sends none', () => {
+  const body = fn('fetchOwnerSettings');
+  assert.match(body, /\.planFirst\.step == false then "no" else "yes"/);
+  assert.match(body, /\.planFirst\.review == false then "no" else "yes"/);
+  assert.match(body, /OWNER_PLAN_POOL=/);
 });
 
 test('a session with no files attached still gets its prompt written, under the entrypoint\'s set -e', () => {
@@ -353,7 +388,7 @@ test('every file outside the repo that Woodshed points claude at is one claude r
   // What claude is told: Woodshed's rules for each kind of session, the notes' pointer, and the dependencies' status,
   // which the project's notes have claude wait for.
   const told = [
-    ...['prompt.md', 'ask.md', 'prodMcp.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
+    ...['prompt.md', 'planFirst.md', 'planReview.md', 'ask.md', 'prodMcp.md', 'hostDocker.md', 'ownDocker.md', 'appAddress.md', 'noApp.md'].map((f) => fs.readFileSync(path.join(SESSION_DIR, f), 'utf8')),
     fn('writeRules').split('\n').find((line) => line.includes('Environment notes (')),
   ].join('\n');
   const paths = [...new Set([...told.matchAll(/\/tmp\/[\w.\-/]+/g)].map((m) => m[0]))];
