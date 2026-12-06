@@ -188,3 +188,55 @@ test('the settings pull at start tries again while the console is away, and not 
   await assert.rejects(withRetries(async () => { gone += 1; throw new Error('socket hang up'); }, { tries: 3, delayMs: 1 }), /hang up/);
   assert.equal(gone, 3);
 });
+
+// The start as a session runs it: its owner's saved Plan first choice comes in the /settings answer, is read by the
+// entrypoint's own jq, and decides the plan line in the rules. A default would pass a start that ignored the choice.
+function planRuleFor(consoleUrl, agent = 'claude') {
+  const home = fs.mkdtempSync(path.join(TMP, 'home-'));
+  const script = [
+    'set -euo pipefail',
+    'log() { echo "[woodshed] $*"; }',
+    'die() { log "ERROR: $*"; exit 1; }',
+    `SETTINGS_ANSWER=${home}/settings.json`,
+    `OWN_CLAUDE_TOKEN_FILE=${home}/claude-token OWN_FILES_JSON=${home}/own-files.json OWN_CODEX_AUTH_FILE=${home}/codex-auth`,
+    fast(fn('consoleCall')),
+    fn('useDatabaseFrom'),
+    fn('writeOwnDotfiles'),
+    fn('fetchOwnerSettings'),
+    fn('planFirstRule'),
+    'fetchOwnerSettings',
+    'echo "RULE<<$(planFirstRule)>>"',
+  ].join('\n');
+  return bash(script, { HOME: home, SESSION_KIND: 'private', SESSION_TOKEN: 'session-token', WOODSHED_CONSOLE_URL: consoleUrl, STARTED_BY: 'octocat', AGENT: agent, SESSION_DIR: path.resolve(path.dirname(fileURLToPath(import.meta.url))) });
+}
+
+for (const [name, planFirst, check] of [
+  ['a pool', { step: true, review: true, pool: ['codex', 'antigravity'] }, (out) => {
+    assert.match(out, /plan first: yes, plan review: codex antigravity/);
+    assert.match(out, /RULE<<.*each of these that can start: `codex`, `antigravity` \(/s);
+  }],
+  ['plan first off', { step: false, review: true, pool: null }, (out) => {
+    assert.match(out, /plan first: no/);
+    assert.match(out, /RULE<<>>/, 'no plan rule at all');
+  }],
+  ['review off', { step: true, review: false, pool: null }, (out) => {
+    assert.match(out, /plan first: yes, plan review: no/);
+    assert.match(out, /RULE<<.*plan before you build/s);
+    assert.doesNotMatch(out, /woodshed-session agent new/);
+  }],
+  ['the default', { step: true, review: true, pool: null }, (out) => {
+    assert.match(out, /plan first: yes, plan review: default/);
+    assert.match(out, /the first of `codex`, then `antigravity`/);
+  }],
+  ['nothing sent (a console from before the setting)', undefined, (out) => {
+    assert.match(out, /plan first: yes, plan review: default/);
+    assert.match(out, /the first of `codex`, then `antigravity`/);
+  }],
+]) {
+  test(`the start reads its owner's Plan first choice from /settings: ${name}`, async () => {
+    const fake = await fakeConsole({ awayMs: 0, answer: () => ({ json: { ...SETTINGS, ...(planFirst ? { planFirst } : {}) } }) });
+    const run = await planRuleFor(fake.url);
+    assert.equal(run.status, 0, run.out);
+    check(run.out);
+  });
+}

@@ -3958,3 +3958,30 @@ test('My settings says a saved Grok login has expired for reviews, and gives the
   assert.equal(saved.status, 200);
   assert.ok(asked.includes('forget mia-dev'));
 });
+
+test('POST /api/my/planning saves the signed-in person\'s Plan first choice, refuses a bad one, and acts for no one else', async (t) => {
+  const store = { state: {}, save() {} };
+  const userSettings = createUserSettings({ store, secrets: null });
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => { const m = /woodshed_session=([\w-]+)/.exec(cookie ?? ''); return m ? { login: m[1] } : null; } };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const mia = { cookie: 'woodshed_session=mia-dev' };
+  const sam = { cookie: 'woodshed_session=sam-dev' };
+
+  const saved = await post(port, '/api/my/planning', { pool: ['codex', 'antigravity'], review: false }, mia);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body, { planning: { step: true, review: false, pool: ['codex', 'antigravity'] } });
+  assert.deepEqual(userSettings.planning('mia-dev'), { step: true, review: false, pool: ['codex', 'antigravity'] }, 'kept under the signed-in login');
+  assert.deepEqual(userSettings.planning('sam-dev'), { step: true, review: true, pool: null }, 'and no one else\'s');
+  const bad = await post(port, '/api/my/planning', { pool: ['grok'] }, mia);
+  assert.deepEqual(bad, { status: 400, body: { error: 'the pool is a list of claude, codex, antigravity, or null' } });
+  assert.equal((await post(port, '/api/my/planning', { step: 'no' }, mia)).status, 400);
+  assert.deepEqual(userSettings.planning('mia-dev'), { step: true, review: false, pool: ['codex', 'antigravity'] }, 'a refused change keeps what was saved');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, sam)).body.planning.step, false);
+  assert.equal(userSettings.planning('mia-dev').step, true, 'sam\'s change is sam\'s');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, { ...mia, 'x-woodshed': '' })).status, 403, 'no x-woodshed header');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, { cookie: '' })).status, 401, 'nobody signed in');
+});
