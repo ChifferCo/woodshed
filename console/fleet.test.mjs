@@ -3280,6 +3280,7 @@ test('a QA session\'s videos and still are kept by the console, and its comment 
   const summary = calls.checks.at(-1).summary;
   assert.ok(summary.includes(`[page 1](${base}/1)`) && summary.includes(`[page 2](${base}/2)`), summary);
   assert.doesNotMatch(summary, /qa-poster/);
+  assert.ok(summary.includes('**Recording**'), 'the player parser needs the marker');
   assert.ok(summary.indexOf('**Recording**') < summary.indexOf('## TC-1'), summary);
 });
 
