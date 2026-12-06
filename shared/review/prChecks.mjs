@@ -105,3 +105,33 @@ export function prChecksOf({ runs = [], labels = [], headSha = null, names = che
   else if (names.asks.qa && !partial) qa = { name: names.qa, missing: true };
   return { mergeRisk, qa };
 }
+
+/**
+ * The QA recordings a check's summary links, for the AI reviews tab to play. Only the console's own recording paths on
+ * `origin` count (the page's own origin): a link to any other host is never loaded, since a video that preloads tells
+ * its host who opened the tab. The line is taken out of the summary only when it gave at least one recording.
+ * Inlined into the review page (page.mjs), so it must stay self-contained.
+ *
+ * @param {string} summary
+ * @param {string} origin  `location.origin`
+ * @returns {{summary: string, recordings: {label: string, url: string}[]}}
+ */
+export function recordingsOf(summary, origin) {
+  const recordings = [];
+  const link = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  const path = /^\/(?:qa\/[0-9a-f]{8}\/video\/[1-9][0-9]?|qa-video\/[0-9a-f]{8}\/[0-9a-f]{32}\/[1-9][0-9]?\.webm)$/;
+  const rest = String(summary || '').replace(/^.*\*\*Recording\*\*.*$/gm, (line) => {
+    const found = [];
+    let m;
+    link.lastIndex = 0;
+    while ((m = link.exec(line))) {
+      let u = null;
+      try { u = new URL(m[2]); } catch { u = null; }
+      if (u && u.origin === origin && path.test(u.pathname) && !u.search && !u.hash) found.push({ label: m[1], url: u.href });
+    }
+    if (!found.length) return line;
+    for (const f of found) recordings.push(f);
+    return '';
+  }).trim();
+  return { summary: rest, recordings };
+}

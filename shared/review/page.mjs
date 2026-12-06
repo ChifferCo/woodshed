@@ -33,6 +33,7 @@ import { createAskState } from './askState.mjs';
 import { settleLivePr } from './livePr.mjs';
 import { layoutDiagram } from './diagram.mjs';
 import { layoutCodebaseMap } from './codebaseMapLayout.mjs';
+import { recordingsOf } from './prChecks.mjs';
 import { MAX_ASK_DEPTH, MAX_USER_QUESTION } from './qa.mjs';
 
 const DICTATION_SCRIPT = readFileSync(new URL('../dictation.mjs', import.meta.url), 'utf8');
@@ -2254,6 +2255,7 @@ ${DARK_PALETTE}
     // tested there, and this page is the only thing that runs it.
     ${createAskState.toString()}
     ${settleLivePr.toString()}
+    ${recordingsOf.toString()}
 
     // Inlined from review/diagram.mjs, same contract: where the architecture's
     // before and after draw each piece, tested there.
@@ -6101,13 +6103,9 @@ ${DARK_PALETTE}
       box.appendChild(head);
       if (title) box.appendChild(el('div', 'aititle' + (check.missing || check.fromLabel ? ' none' : ''), title));
       // The QA run's recording: its link line in the summary plays here instead (the console serves it on the page's origin).
-      var summary = check.summary || '';
-      var recs = [];
-      summary = summary.replace(/^.*\\*\\*Recording\\*\\*.*$/gm, function (line) {
-        var re = /\\[([^\\]]+)\\]\\((https?:\\/\\/[^)\\s]+\\/(?:qa\\/[0-9a-f]{8}\\/video\\/\\d+|qa-video\\/[0-9a-f]{8}\\/[0-9a-f]{32}\\/\\d+\\.webm))\\)/g, m;
-        while ((m = re.exec(line))) recs.push({ label: m[1], url: m[2] });
-        return '';
-      }).trim();
+      var read = recordingsOf(check.summary, window.location.origin);
+      var summary = read.summary;
+      var recs = read.recordings;
       for (var v = 0; v < recs.length; v++) {
         var vid = document.createElement('video');
         vid.className = 'aivideo';
