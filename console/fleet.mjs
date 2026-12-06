@@ -13,7 +13,7 @@ import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
-import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
+import { finishedComment, qaNotStartedComment, runningComment, videoLine } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
@@ -3170,7 +3170,7 @@ export function createFleet({
     if (!ours) console.warn('fleet: QA check skipped, not the pull request\'s commit', { id: session.id, number: session.number, reported: sha, started: session.qa.sha });
     const checkUrl = ours ? await safely('QA check', () => gh.createCheckRun({
       sha, name: session.qa.check ?? 'QA', conclusion: verdict.conclusion, title: verdict.title,
-      summary: `${verdict.status}\n\n${report}`.trim(), detailsUrl: sessionUrl, externalId: session.id,
+      summary: `${verdict.status}\n\n${videos.length ? `${videoLine(videos, null, open)}\n\n` : ''}${report}`.trim(), detailsUrl: sessionUrl, externalId: session.id,
     })) : null;
     update(session, { qa: { ...session.qa, conclusion: verdict.conclusion, title: verdict.title, testedSha: sha, costUsd } });
     console.log('fleet: QA finished', { id: session.id, number: session.number, conclusion: verdict.conclusion, total: verdict.total, costUsd, checkPosted: Boolean(checkUrl) });

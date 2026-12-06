@@ -216,7 +216,7 @@ export function writeDevReviewGh(dir, { repo, branch, base, slug, number, title,
       { name: 'Merge risk', conclusion: 'NEUTRAL', title: 'Medium: retries change how every webhook is delivered',
         summary: 'Every delivery now goes through the retry loop, so a bug in it reaches every subscriber. The policy is small and tested, and nothing outside \`src/webhooks/\` changes.\n\nSet by the AI review. It does not block merging.' },
       { name: 'QA', conclusion: 'SUCCESS', title: '3 of 3 test cases passed',
-        summary: 'Passed\n\n| Test case | Result |\n| --- | --- |\n| A 503 is retried, then delivered | passed |\n| A 404 is not retried | passed |\n| Retry-After is honoured | passed |' },
+        summary: 'Passed\n\n🎥 **Recording** of the browser during the tests, on the console for 14 days (sign in to watch): [watch](http://localhost:7690/qa/0badcafe/video/1) (0.1 MB)\n\n| Test case | Result |\n| --- | --- |\n| A 503 is retried, then delivered | passed |\n| A 404 is not retried | passed |\n| Retry-After is honoured | passed |' },
     ],
     // As the reviewer App posts a review by both (console/fleet.mjs submitReview, codeReview.mjs mergeVerdicts).
     verdicts: [{
