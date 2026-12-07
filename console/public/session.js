@@ -3637,9 +3637,26 @@
       slots.shell.style.height = '';
       return;
     }
-    const short = visual.scale <= 1 && visual.height < window.innerHeight - 60;
+    // Only while something takes typing: the keyboard shows for nothing else. Without one, a visual viewport shorter
+    // than the window (a browser's bars over the page) is no keyboard, and pinning the page to the top would pull it
+    // back up each time the reader scrolls.
+    const short = visual.scale <= 1 && visual.height < window.innerHeight - 60 && typing();
     slots.shell.style.height = short ? `${visual.height}px` : '';
     if (short) window.scrollTo(0, 0);
+  }
+  /** @returns {boolean}  whether a field that raises the keyboard has the focus: this page's, or a terminal frame's */
+  function typing() {
+    let el = document.activeElement;
+    try {
+      while (el?.contentDocument?.activeElement) el = el.contentDocument.activeElement;
+    } catch {
+      // A frame of another origin: its focus is not this page's to read, and a session's are this page's own.
+    }
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === 'TEXTAREA') return !el.readOnly;
+    if (el.tagName !== 'INPUT') return false;
+    return !el.readOnly && !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image', 'hidden'].includes(el.type);
   }
   window.visualViewport?.addEventListener('resize', fitToKeyboard);
   // iOS can also scroll the visual viewport after resize when focusing a bottom composer; keep a session pane pinned at the top.

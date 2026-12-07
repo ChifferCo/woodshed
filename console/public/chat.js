@@ -221,9 +221,13 @@
     function onScroll() {
       if (updating || !session || el.hidden) return;
       const top = scroller.scrollTop;
-      if (nearFoot()) following = true;
-      // Only a genuine upward scroll past STICK_PX turns off following; viewport/foot shrinks leave scrollTop unchanged.
-      else if (top < lastScrollTop - 1) following = false;
+      const atFoot = scroller.scrollHeight - top - scroller.clientHeight < 8;
+      // Any move up by the reader stops following, however close to the foot: a phone's finger moves a few pixels at a
+      // time, and a poll or the browser's bar showing while it was still within STICK_PX pulled it back down. Viewport
+      // and foot changes leave scrollTop alone, and the bounce at the very foot ends at it, so neither counts.
+      if (top < lastScrollTop - 1 && !atFoot) following = false;
+      // Following comes back on the way down, once near the foot again.
+      else if (atFoot || (top > lastScrollTop + 1 && nearFoot())) following = true;
       lastScrollTop = top;
     }
     scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -735,8 +739,8 @@
       } else {
         resolveDetailsToggle();
       }
-      const stick = following || nearFoot();
-      if (stick) following = true;
+      // Following alone says it (onScroll keeps it): a reader who moved up a little is reading, not at the foot.
+      const stick = following;
       const top = scroller.scrollTop;
       const specs = messageSpecs();
       let same = 0;

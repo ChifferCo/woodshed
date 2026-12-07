@@ -282,6 +282,42 @@ test('stops following when the reader scrolls up past STICK_PX, and resumes near
   assert.equal(scroller.scrollTop, 2150);
 });
 
+test('a reader who moves up a little from the foot stays there through polls and the browser bar showing', async () => {
+  const env = makeDom();
+  const { chat, scroller } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 2000;
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 's9', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1400);
+
+  // A finger drags up 70px, a few pixels at a time: still within STICK_PX of the foot.
+  for (let top = 1390; top >= 1330; top -= 10) {
+    scroller.scrollTop = top;
+    scroller.dispatch('scroll');
+  }
+  // The browser's bar shows as the page scrolls up, and the thread is read again: the reader keeps their place.
+  scroller.clientHeight = 550;
+  env.triggerResize();
+  assert.equal(scroller.scrollTop, 1330);
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1330);
+
+  // Back down to the foot: following again.
+  scroller.scrollTop = 1450;
+  scroller.dispatch('scroll');
+  scroller.scrollHeight = 2200;
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:10Z' }] });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1650);
+});
+
 test('preserves unchanged leading message nodes across transcript updates', async () => {
   const env = makeDom();
   const { chat, scroller, threadEl } = env;
@@ -414,7 +450,7 @@ test('a poll landing after opening a long work log and before the animation fram
   assert.equal(scroller.scrollTop, 900);
 });
 
-test('session page resets to the top when iOS scrolls visualViewport while the keyboard is open', async () => {
+test('session page resets to the top when iOS scrolls visualViewport while the keyboard is open, and only then', async () => {
   const vvListeners = new Map();
   const scrollCalls = [];
   const visualViewport = {
@@ -475,7 +511,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
     addEventListener() {}, requestAnimationFrame: () => 0,
   };
   const document = {
-    hidden: false, body: el('body'), documentElement: el('html'),
+    hidden: false, body: el('body'), documentElement: el('html'), activeElement: null,
     createElement: (tag) => el(tag),
     createElementNS: (_ns, tag) => el(tag),
     createTextNode: (t) => String(t),
@@ -511,7 +547,16 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
   assert.equal(shell.classList.contains('shell'), true);
   assert.equal(shell.classList.contains('is-launcher'), false);
 
-  // Keyboard opens via visualViewport resize.
+  // With no field focused, a visual viewport shorter than the window is the browser's bars, not a keyboard: reading
+  // and scrolling leave the page where it is.
+  visualViewport.height = 700;
+  visualViewport.dispatch('resize');
+  visualViewport.dispatch('scroll');
+  assert.equal(shell.style.height, '');
+  assert.deepEqual(scrollCalls, []);
+
+  // Keyboard opens via visualViewport resize, for the field that took the focus.
+  document.activeElement = { tagName: 'TEXTAREA', readOnly: false };
   visualViewport.height = 500;
   visualViewport.dispatch('resize');
   assert.equal(shell.style.height, '500px');
