@@ -2699,7 +2699,8 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   view, `[{key, label, kind, value, help?}]` (`kind` `switch`, its value `on`/`off` or a boolean, or `text`, one line),
   or null when they may not read them (403); up to fifty, a key `^[a-z][a-z0-9-]{0,63}$`, and a text value that looks
   like a key or token is left out. A set is checked by the console (one line of at most 200 characters, never a
-  credential's shape, a switch `on` or `off`) and by `check`, which answers a reason to refuse it or null, and is then
+  credential's shape, a switch `on` or `off`) and by `check`, which answers a reason to refuse it (a 400) or null, or throws an error with `shown: true` and a
+  `status` to refuse it so (a 403 for someone who may not change it, before any dialog), and is then
   kept for the person's yes as any config set; on Confirm, `apply` makes it, as that person, and checks again that they
   may: it throws an error with `shown: true` (and a `status`) to refuse it in its own words. A hook that throws
   otherwise is answered 502 and logged (`cliSessions: the program's settings not read`, `configConfirm: the program's
