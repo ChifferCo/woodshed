@@ -10,7 +10,8 @@
   const W = window.Woodshed;
   const { h } = W;
   const bridge = window.woodshedNotifications ?? W.browserNotifications;
-  const available = Boolean(bridge && typeof bridge.list === 'function');
+  // A tile's page (session.js, tiles) leaves them to the page around it, or each card would show twice.
+  const available = Boolean(bridge && typeof bridge.list === 'function') && !W.embeddedPane;
   const BELL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>';
   // Each kind's dot, in the rail's colours: yellow only for what needs the person, as on a card.
   const DOTS = { 'needs-you': 'is-needs', failed: 'is-failed', done: 'is-done', merged: 'is-done', review: 'is-done', qa: 'is-done' };

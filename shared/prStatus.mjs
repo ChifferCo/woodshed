@@ -277,6 +277,19 @@ export function pullRequestsFor(branches) {
 }
 
 /**
+ * One pull request by its number, out of what the cache holds for these branches, in any state. The list above drops a
+ * closed one when a newer is live, which suits a card and not a page that holds this very number.
+ * @returns {object|null}
+ */
+export function pullRequestByNumber(branches, number) {
+  for (const branch of branches || []) {
+    const found = cache.get(branch)?.prs?.find((pr) => pr.number === number);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
  * Which of a session's pull requests are worth drawing, and in what order.
  *
  * Still in flight first, then settled, each newest-first within its group.

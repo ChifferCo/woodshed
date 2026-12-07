@@ -254,6 +254,41 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .is-review .rsub b, .is-job .rsub b { color: var(--slate); } .is-paused .rsub b { color: var(--wait); } .is-finished .rsub b { color: var(--green); }
 .is-failed .rsub b { color: var(--bad); } .is-queued .rsub b { color: var(--wait); }
 .rcard.is-stopped { padding: 6px 9px 6px 10px; }
+/* Rows, picked with Cards | Rows at the rail's foot: one line a session, flush, a hairline between, as a phone lists
+   them. The open session has an amber edge and tint in place of the card's outline. */
+.rail.is-rows .zone { padding: 0; }
+.rail.is-rows .zone-head { padding: 8px 12px 5px; }
+.rail.is-rows .zone-cards, .rail.is-rows .rgroup { gap: 0; }
+.rail.is-rows .zone-cards { border-top: 1px solid var(--line-soft); }
+.rail.is-rows .rgroup { margin-left: 12px; padding-left: 0; }
+.rcard.is-row, .rcard.is-row.is-stopped { gap: 0; padding: 0 6px 0 12px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--ground); }
+.rcard.is-row.is-stopped { background: var(--stopped); }
+.rcard.is-row:hover { background: var(--chip-count); }
+.rcard.is-row[aria-current="true"] { background: var(--amber-tint); box-shadow: inset 3px 0 0 var(--amber); }
+.rcard.is-row.has-project, .rcard.is-row.has-project:hover, .rcard.is-row.has-project[aria-current="true"] { border-left: 3px solid var(--project, var(--line)); padding-left: 9px; }
+.rcard.is-row .rtop { gap: 6px; min-height: 28px; }
+.rcard.is-row .rname { font-size: 12.5px; }
+.rcard.is-row.is-stopped .rname { font-size: 12.5px; font-weight: 500; color: var(--sub); }
+.rcard.is-row .otag.is-named { max-width: 28%; padding: 0; border: 0; box-shadow: none; background: none; color: var(--slate); font: 500 10.5px var(--mono); }
+.rword { flex: none; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; color: var(--meta); }
+.rword b { font-weight: 600; }
+.is-needs-you .rword b, .is-paused .rword b, .is-queued .rword b { color: var(--wait); }
+.is-working .rword b, .is-review .rword b, .is-job .rword b { color: var(--slate); }
+.is-done .rword b, .is-finished .rword b { color: var(--green); }
+.is-failed .rword b { color: var(--bad); }
+.rcard.is-row .rmarks { margin-left: 0; gap: 0; }
+.rcard.is-row .favstar[aria-pressed="false"] { display: none; }
+.rcard.is-row:hover .favstar, .rcard.is-row:focus-within .favstar { display: inline-grid; }
+.rcard.is-row .rin, .rcard.is-row .rkids { margin-bottom: 5px; }
+.rcard.is-row .rin { margin-top: -3px; }
+/* Cards | Rows, at the rail's foot beside the bell: quiet, the pick on the count chip's ground. */
+.rail-layout { flex: none; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+.rail-layout button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--meta); cursor: pointer; }
+.rail-layout button:hover { color: var(--ink); }
+.rail-layout button[aria-pressed="true"] { background: var(--chip-count); color: var(--ink); }
+.rail-layout svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+/* A touch screen keeps the cards: nothing opens the hover card that rows leave the rest to. */
+@media (hover: none) { .rail-layout { display: none; } }
 .rcard.is-stopped .rname { font-size: 12px; font-weight: 500; }
 .rcard.is-stopped .rsub { min-height: 0; }
 /* A project's colour, on a console with more than one: its cards' left edge, through hover and the open session's
@@ -265,13 +300,21 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .proj-violet { --project: var(--proj-violet); --project-tint: var(--proj-violet-tint); }
 .proj-moss { --project: var(--proj-moss); --project-tint: var(--proj-moss-tint); }
 .rcard.has-project, .rcard.has-project:hover, .rcard.has-project[aria-current="true"] { border-left: 3px solid var(--project, var(--line)); padding-left: 8px; }
-.rail-projects { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
-.proj-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--sub); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.proj-chip:hover { color: var(--ink); }
-.proj-chip .proj-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--project, var(--idle-dot)); flex: none; }
-.proj-chip .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
-.proj-chip[aria-pressed="true"] { border-color: var(--ink); background: var(--project-tint, var(--chip-count)); color: var(--ink); }
-.proj-chip[aria-pressed="true"] .n { color: var(--sub); }
+.rail-projects { display: flex; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.proj-menu { position: relative; min-width: 0; }
+.proj-sum { list-style: none; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--ink); font-size: 12px; cursor: pointer; }
+.proj-sum::-webkit-details-marker { display: none; }
+.proj-menu[open] .proj-sum, .proj-sum:hover { border-color: var(--amber); }
+.proj-what { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-sum .caret { color: var(--meta); font-size: 10px; }
+.proj-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--project, var(--idle-dot)); flex: none; }
+.proj-sum .n, .proj-row .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
+.proj-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
+.proj-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--sub); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.proj-row:first-child { border-bottom: 1px solid var(--line-soft); border-radius: 5px 5px 0 0; margin-bottom: 2px; }
+.proj-row:hover { background: var(--stopped); color: var(--ink); }
+.proj-row[aria-pressed="true"] { background: var(--project-tint, var(--chip-count)); color: var(--ink); }
+.proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The app's button, on the rail, the header and the Shared page. */
 .btn-sm { min-height: 24px; padding: 0 8px; font-size: 11.5px; font-family: inherit; }
 .rsub .btn { flex: none; font-family: "Red Hat Display", system-ui, sans-serif; }
@@ -630,65 +673,108 @@ dialog.wizard:focus { outline: none; }
 @media (max-width: 700px) { .review { padding: 16px; } .rv-title { font-size: 20px; } }
 
 /* On a phone, as in the shed, the rail is the Shared page and a session's page is its pane alone. */
+/* A phone's session page. Never a tile's (html.is-tile, session.js's tiling): a tile is narrow, but it is a desktop's,
+   so each rule here is for a page that is not one. :where() adds nothing to a rule's weight. */
 @media (max-width: 720px) {
-  .shell { flex-wrap: nowrap; height: 100dvh; min-height: 0; }
+  :where(html:not(.is-tile)) .shell { flex-wrap: nowrap; height: 100dvh; min-height: 0; }
   /* A session's page never scrolls as a whole, so a swipe down on its bar or its message box is no pull to refresh. */
-  html:has(.pane-view.is-terminal:not([hidden])) { overscroll-behavior-y: none; }
-  .shell .rail { display: none; }
-  .pane { flex: 1 1 auto; height: 100%; min-height: 0; }
+  html:not(.is-tile):has(.pane-view.is-terminal:not([hidden])) { overscroll-behavior-y: none; }
+  :where(html:not(.is-tile)) .shell .rail { display: none; }
+  :where(html:not(.is-tile)) .pane { flex: 1 1 auto; height: 100%; min-height: 0; }
   /* Two rows: back, the name over one line of its state, its PR and its usage, and ⋯; then the tabs, the full width,
      where a thumb can hit them. The app, Stop, Rename and the key bar's switch are in ⋯. */
-  .pane-bar { flex-wrap: wrap; row-gap: 7px; column-gap: 10px; padding: 6px 8px 8px; }
-  .pane-bar .pback { display: flex; order: 0; align-items: center; justify-content: center; width: 24px; height: 36px; font-size: 24px; line-height: 1; color: var(--bar-ink); text-decoration: none; }
-  .pane-bar .pphone { display: flex; order: 1; flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; }
-  .pphone-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Red Hat Display", system-ui, sans-serif; font-size: 14px; font-weight: 600; color: var(--bar-strong); }
-  .pphone-meta { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--bar-sub); }
-  .pphone-meta > * { flex: none; }
-  .pphone-meta .papp { display: inline-flex; align-items: center; gap: 5px; }
-  .pane-bar .pmore { display: grid; place-items: center; order: 3; flex: none; width: 38px; height: 34px; margin: 0; padding: 0; font: inherit; font-size: 17px; letter-spacing: 1px; color: var(--bar-ink); background: none; border: 1px solid var(--bar-well-line); border-radius: 6px; cursor: pointer; }
-  .pane-bar .pmore[aria-expanded="true"] { background: var(--bar-on); }
-  .pane-bar .ptabs { order: 4; flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .pane-bar .ptab { justify-content: center; padding: 6px 0; font-size: 13px; }
-  .pane-bar .psubtabs { order: 5; flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
-  .pane-bar .psubtab { padding: 5px 0; font-size: 12.5px; }
-  .pane-bar > .ptitle, .pane-bar > .status, .pane-bar > .prchip, .pane-bar .pright, .pane-bar .pkeys,
-  .pane-bar .pref, .pane-bar .pmark, .pane-bar .pbtn { display: none; }
-  .pane-bar .pbtn.pagent { display: inline-flex; order: 2; max-width: 42%; min-height: 34px; font-size: 12.5px; }
-  .pagent .pagent-label { overflow: hidden; text-overflow: ellipsis; }
-  .pagent .pagent-count { display: none; }
+  :where(html:not(.is-tile)) .pane-bar { flex-wrap: wrap; row-gap: 7px; column-gap: 10px; padding: 6px 8px 8px; }
+  :where(html:not(.is-tile)) .pane-bar .pback { display: flex; order: 0; align-items: center; justify-content: center; width: 24px; height: 36px; font-size: 24px; line-height: 1; color: var(--bar-ink); text-decoration: none; }
+  :where(html:not(.is-tile)) .pane-bar .pphone { display: flex; order: 1; flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; }
+  :where(html:not(.is-tile)) .pphone-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Red Hat Display", system-ui, sans-serif; font-size: 14px; font-weight: 600; color: var(--bar-strong); }
+  :where(html:not(.is-tile)) .pphone-meta { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--bar-sub); }
+  :where(html:not(.is-tile)) .pphone-meta > * { flex: none; }
+  :where(html:not(.is-tile)) .pphone-meta .papp { display: inline-flex; align-items: center; gap: 5px; }
+  :where(html:not(.is-tile)) .pane-bar .pmore { display: grid; place-items: center; order: 3; flex: none; width: 38px; height: 34px; margin: 0; padding: 0; font: inherit; font-size: 17px; letter-spacing: 1px; color: var(--bar-ink); background: none; border: 1px solid var(--bar-well-line); border-radius: 6px; cursor: pointer; }
+  :where(html:not(.is-tile)) .pane-bar .pmore[aria-expanded="true"] { background: var(--bar-on); }
+  :where(html:not(.is-tile)) .pane-bar .ptabs { order: 4; flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  :where(html:not(.is-tile)) .pane-bar .ptab { justify-content: center; padding: 6px 0; font-size: 13px; }
+  :where(html:not(.is-tile)) .pane-bar .psubtabs { order: 5; flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+  :where(html:not(.is-tile)) .pane-bar .psubtab { padding: 5px 0; font-size: 12.5px; }
+  :where(html:not(.is-tile)) .pane-bar > .ptitle, :where(html:not(.is-tile)) .pane-bar > .status, :where(html:not(.is-tile)) .pane-bar > .prchip, :where(html:not(.is-tile)) .pane-bar .pright, :where(html:not(.is-tile)) .pane-bar .pkeys,
+  :where(html:not(.is-tile)) .pane-bar .pref, :where(html:not(.is-tile)) .pane-bar .pmark, :where(html:not(.is-tile)) .pane-bar .pbtn { display: none; }
+  :where(html:not(.is-tile)) .pane-bar .pbtn.pagent { display: inline-flex; order: 2; max-width: 42%; min-height: 34px; font-size: 12.5px; }
+  :where(html:not(.is-tile)) .pagent .pagent-label { overflow: hidden; text-overflow: ellipsis; }
+  :where(html:not(.is-tile)) .pagent .pagent-count { display: none; }
 
   /* The message box under claude's terminal (messageBox.js): 📎, the field, and the mic or Send. */
-  .msgbox:not([hidden]) { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 7px 8px 8px; background: var(--bar); border-top: 1px solid var(--bar-line); }
-  .mb-line { display: flex; align-items: flex-end; gap: 6px; }
-  .mb-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--bar-on); color: var(--bar-ink); cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  .mb-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .mb-icon.is-live { background: var(--bad); color: #fff; }
+  :where(html:not(.is-tile)) .msgbox:not([hidden]) { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 7px 8px 8px; background: var(--bar); border-top: 1px solid var(--bar-line); }
+  :where(html:not(.is-tile)) .mb-line { display: flex; align-items: flex-end; gap: 6px; }
+  :where(html:not(.is-tile)) .mb-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--bar-on); color: var(--bar-ink); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  :where(html:not(.is-tile)) .mb-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  :where(html:not(.is-tile)) .mb-icon.is-live { background: var(--bad); color: #fff; }
   /* 16px: iOS zooms the page in on a field it focuses with smaller type. */
-  .mb-field { flex: 1; min-width: 0; min-height: 38px; margin: 0; padding: 7px 14px; resize: none; border: 1px solid var(--bar-well-line); border-radius: 19px; background: var(--bar-well); color: var(--bar-ink); font: 16px/22px "Red Hat Display", system-ui, sans-serif; }
-  .mb-field::placeholder { color: var(--bar-sub); }
-  .mb-field:focus { outline: none; border-color: var(--amber); }
-  .mb-send { flex: none; height: 38px; margin: 0; padding: 0 16px; border: 0; border-radius: 19px; background: var(--amber); color: var(--bar); font: 600 14px "Red Hat Display", system-ui, sans-serif; cursor: pointer; }
-  .mb-send:disabled { background: var(--bar-on); color: var(--bar-off); cursor: default; }
-  .mb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .mb-chip { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 2px 2px 9px; border-radius: 8px; background: var(--bar-on); color: var(--bar-ink); font-family: var(--mono); font-size: 12px; }
-  .mb-chip.is-busy { color: var(--bar-sub); }
-  .mb-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mb-chip button { flex: none; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; background: none; color: var(--bar-sub); font-size: 16px; cursor: pointer; }
-  .mb-listening:not([hidden]) { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; padding: 0 4px; font-family: var(--mono); font-size: 11.5px; color: var(--bad); }
-  .mb-heard { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--bar-sub); }
-  .mb-wave { display: flex; align-items: center; gap: 2px; height: 14px; }
-  .mb-wave i { display: block; width: 2px; height: 6px; border-radius: 1px; background: var(--bad); animation: mb-wave 0.9s ease-in-out infinite alternate; }
-  .mb-wave i:nth-child(2) { animation-delay: 0.15s; } .mb-wave i:nth-child(3) { animation-delay: 0.3s; } .mb-wave i:nth-child(4) { animation-delay: 0.45s; }
-  .keybar:not([hidden]) { display: flex; }
+  :where(html:not(.is-tile)) .mb-field { flex: 1; min-width: 0; min-height: 38px; margin: 0; padding: 7px 14px; resize: none; border: 1px solid var(--bar-well-line); border-radius: 19px; background: var(--bar-well); color: var(--bar-ink); font: 16px/22px "Red Hat Display", system-ui, sans-serif; }
+  :where(html:not(.is-tile)) .mb-field::placeholder { color: var(--bar-sub); }
+  :where(html:not(.is-tile)) .mb-field:focus { outline: none; border-color: var(--amber); }
+  :where(html:not(.is-tile)) .mb-send { flex: none; height: 38px; margin: 0; padding: 0 16px; border: 0; border-radius: 19px; background: var(--amber); color: var(--bar); font: 600 14px "Red Hat Display", system-ui, sans-serif; cursor: pointer; }
+  :where(html:not(.is-tile)) .mb-send:disabled { background: var(--bar-on); color: var(--bar-off); cursor: default; }
+  :where(html:not(.is-tile)) .mb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  :where(html:not(.is-tile)) .mb-chip { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 2px 2px 9px; border-radius: 8px; background: var(--bar-on); color: var(--bar-ink); font-family: var(--mono); font-size: 12px; }
+  :where(html:not(.is-tile)) .mb-chip.is-busy { color: var(--bar-sub); }
+  :where(html:not(.is-tile)) .mb-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :where(html:not(.is-tile)) .mb-chip button { flex: none; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; background: none; color: var(--bar-sub); font-size: 16px; cursor: pointer; }
+  :where(html:not(.is-tile)) .mb-listening:not([hidden]) { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; padding: 0 4px; font-family: var(--mono); font-size: 11.5px; color: var(--bad); }
+  :where(html:not(.is-tile)) .mb-heard { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--bar-sub); }
+  :where(html:not(.is-tile)) .mb-wave { display: flex; align-items: center; gap: 2px; height: 14px; }
+  :where(html:not(.is-tile)) .mb-wave i { display: block; width: 2px; height: 6px; border-radius: 1px; background: var(--bad); animation: mb-wave 0.9s ease-in-out infinite alternate; }
+  :where(html:not(.is-tile)) .mb-wave i:nth-child(2) { animation-delay: 0.15s; } :where(html:not(.is-tile)) .mb-wave i:nth-child(3) { animation-delay: 0.3s; } :where(html:not(.is-tile)) .mb-wave i:nth-child(4) { animation-delay: 0.45s; }
+  :where(html:not(.is-tile)) .keybar:not([hidden]) { display: flex; }
   /* The terminal is laid out wider than the phone and scaled down to fit: xterm fits itself to the frame's layout
      width, so at 0.7 a 390px phone holds about 70 columns instead of 48. A− and A+ on the key bar move it. */
-  .pane-view.is-terminal { overflow: hidden; }
-  .pane-view.is-terminal .term {
+  :where(html:not(.is-tile)) .pane-view.is-terminal { overflow: hidden; }
+  :where(html:not(.is-tile)) .pane-view.is-terminal .term {
     flex: none; min-height: 0;
     width: calc(100% / var(--term-scale, 0.7)); height: calc(100% / var(--term-scale, 0.7));
     transform: scale(var(--term-scale, 0.7)); transform-origin: 0 0;
   }
 }
+
+/* ---- tiles: several sessions' panes side by side (tileHost.js; designSystem/components/Tile and Splitter) ---- */
+/* The page around: the tiles take the pane's place, each a bar over a frame of the session's own pane. */
+.shell.is-tiled .pane { height: 100vh; }
+.tiles { position: relative; flex: 1 1 auto; min-height: 0; background: var(--stopped); }
+.tile { position: absolute; box-sizing: border-box; display: flex; min-width: 0; min-height: 0; padding: 3px; }
+.tile-box { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+/* The focused tile, which gets the keys: the open session's amber outline, as its rail card has. */
+.tile.is-focused .tile-box { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+.tile-bar { flex: none; display: flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px 0 3px; background: var(--bar); border-bottom: 1px solid var(--bar-line); }
+.tile-name { flex: 1 1 auto; min-width: 0; margin: 0; padding: 2px 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; border-radius: 4px; background: none; color: var(--bar-sub); font: 600 11.5px "Red Hat Display", system-ui, sans-serif; cursor: pointer; }
+.tile.is-focused .tile-name { color: var(--bar-strong); }
+.tile-btn { flex: none; display: grid; place-items: center; width: 24px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--bar-sub); font-size: 12px; cursor: pointer; }
+.tile-name:hover, .tile-btn:hover { background: var(--bar-hover); color: var(--bar-strong); }
+.tile-name:focus-visible, .tile-btn:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.tile-frame { flex: 1 1 auto; display: block; width: 100%; min-height: 0; border: 0; background: var(--ground); }
+/* A divider: 9px to grab, a 3px slate line while the pointer or the keyboard is on it. */
+.tile-split { position: absolute; z-index: 2; box-sizing: border-box; }
+.tile-split.is-h { width: 9px; margin-left: -4.5px; cursor: col-resize; }
+.tile-split.is-v { height: 9px; margin-top: -4.5px; cursor: row-resize; }
+.tile-split::after { content: ""; position: absolute; border-radius: 2px; background: transparent; }
+.tile-split.is-h::after { top: 8px; bottom: 8px; left: 3px; width: 3px; }
+.tile-split.is-v::after { left: 8px; right: 8px; top: 3px; height: 3px; }
+.tile-split:hover::after, .tile-split:focus-visible::after, .tile-split:active::after { background: var(--slate); }
+.tile-split:focus-visible { outline: none; }
+/* While a divider moves, no frame takes the pointer: the first one it crossed would keep the move. */
+.tiles.is-resizing .tile-frame { pointer-events: none; }
+.tiles.is-resizing-h { cursor: col-resize; } .tiles.is-resizing-v { cursor: row-resize; }
+/* Where a card dragged from the rail would go: an edge's half splits the tile there, the middle replaces it. */
+.tile-drop { position: fixed; z-index: 40; }
+.tile-drop-mark { position: absolute; box-sizing: border-box; display: grid; place-items: center; padding: 8px; border: 2px dashed var(--slate); border-radius: 6px; background: var(--slate-tint); color: var(--slate); font: 600 13px "Red Hat Display", system-ui, sans-serif; text-align: center; pointer-events: none; }
+/* A session in a tile other than the focused one: its card outlined in amber, one line where the focused has two. */
+.rcard.is-tiled { border-color: var(--amber); }
+/* A phone's tiled link: the other tiles as chips under the pane bar, a tap each. */
+.tile-chips { display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; background: var(--bar); border-bottom: 1px solid var(--bar-line); scrollbar-width: none; }
+.tile-chip { flex: none; max-width: 60vw; padding: 6px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--bar-well-line); border-radius: 999px; color: var(--bar-ink); font: 600 12.5px "Red Hat Display", system-ui, sans-serif; text-decoration: none; }
+.tile-chip[aria-current="true"] { border-color: var(--bar-amber-line); background: var(--bar-amber-well); color: var(--bar-amber); }
+/* A tile's own page: the session's pane alone, the frame's whole height, however narrow. */
+html.is-tile .shell { flex-wrap: nowrap; height: 100vh; min-height: 0; }
+html.is-tile .rail, html.is-tile .rail-strip { display: none; }
+html.is-tile .pane { height: 100vh; min-height: 0; }
 
 .rail-only { font-size: 13px; padding: 0 4px; white-space: nowrap; }
 .rail-only[hidden], .rail-seg[hidden] { display: none; }
@@ -1175,9 +1261,9 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
   .rcard, .rcard.is-stopped { gap: 3px; padding: 10px 6px 10px 14px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--ground); }
   .rcard[aria-current="true"] { box-shadow: inset 3px 0 0 var(--amber); }
   .rcard.has-project, .rcard.has-project.is-stopped, .rcard.has-project:hover { border-left: 3px solid var(--project, var(--line-soft)); padding-left: 11px; }
-  .rail-projects { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .proj-chip { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; }
-  .proj-chip .n { font-size: 11px; }
+  .proj-sum { min-height: 32px; padding: 0 12px; font-size: 13px; }
+  .proj-row { min-height: 40px; }
+  .proj-sum .n, .proj-row .n { font-size: 11px; }
   .rname, .rcard.is-stopped .rname { font-size: 14.5px; font-weight: 600; }
   .rsub { font-size: 12px; padding-left: 15px; }
   .favstar, .rmenu { width: 34px; height: 34px; border-radius: 8px; }
@@ -1189,19 +1275,19 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
   /* The ⋯ menu as a sheet from the bottom, its rows tall enough to tap, over a shade of the page. It scrolls inside itself
      when it holds more than the screen: taller, its top rows sat above the screen, out of reach of a finger, since a
      fixed sheet does not scroll with the page. */
-  .card-menu {
+  :where(html:not(.is-tile)) .card-menu {
     top: auto !important; left: 0 !important; right: 0; bottom: 0; width: auto; max-width: none;
     max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); -webkit-overflow-scrolling: touch;
     padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; border-bottom: 0;
     box-shadow: 0 0 0 100vmax rgba(10, 12, 17, 0.5);
   }
-  .card-menu::before { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--idle-dot); }
-  .card-menu-head { display: flex; flex-direction: column; padding: 0 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
-  .card-menu-head b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-menu-head span { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
-  .card-menu-item { padding: 11px 10px; }
-  .card-menu-item b { font-size: 15px; }
-  .card-menu-item span { font-size: 12.5px; }
+  :where(html:not(.is-tile)) .card-menu::before { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--idle-dot); }
+  :where(html:not(.is-tile)) .card-menu-head { display: flex; flex-direction: column; padding: 0 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
+  :where(html:not(.is-tile)) .card-menu-head b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :where(html:not(.is-tile)) .card-menu-head span { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+  :where(html:not(.is-tile)) .card-menu-item { padding: 11px 10px; }
+  :where(html:not(.is-tile)) .card-menu-item b { font-size: 15px; }
+  :where(html:not(.is-tile)) .card-menu-item span { font-size: 12.5px; }
 
   /* / is the list; New session is a screen of its own, /?new=1, with a way back. */
   .shell.is-launcher:not(.is-new) .launch { display: none; }
@@ -1218,7 +1304,7 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
 .rail-strip { display: none; }
 .shell.is-railless .rail-strip { flex: none; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 8px 5px; border-right: 1px solid var(--line); background: var(--ground); }
 @media (min-width: 900px) { .shell.is-railless .rail-strip { height: 100vh; position: sticky; top: 0; } }
-@media (max-width: 720px) { .rail-hide, .shell.is-railless .rail-strip { display: none; } }
+@media (max-width: 720px) { .rail-hide, .rail-layout, .shell.is-railless .rail-strip { display: none; } }
 
 kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--ground); color: var(--ink); font: 500 10.5px/1.5 var(--mono); text-align: center; }
 /* ---- the palette, the shortcuts and settings sheets ---- */
@@ -1264,6 +1350,9 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .theme-opt:disabled { cursor: default; opacity: 0.6; }
 .theme-opt:disabled:hover { background: none; color: var(--meta); }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 50; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 6px; background: var(--ink); color: var(--ground); font-size: 13px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.2); }
+/* A tile a session opened on the page, with Undo (session.js noteLayout, designSystem/components/LayoutNote). */
+.layout-note-undo { padding: 0; border: 0; background: none; color: var(--ground); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.layout-note-undo:focus-visible { outline: 2px solid var(--ground); outline-offset: 2px; border-radius: 2px; }
 
 /* ---- the terminal's pictures: a thumbnail on hover, a viewer on click (terminal.js) ---- */
 .imgpeek { position: fixed; z-index: 44; width: 320px; height: 240px; display: flex; flex-direction: column; padding: 6px; pointer-events: none; background: var(--bar); border: 1px solid var(--bar-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
@@ -1706,7 +1795,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-status .chat-answer:disabled, .chat-status .btn-plain:disabled { opacity: 0.6; cursor: wait; }
 .chat-status.is-approval { flex-wrap: wrap; }
 .chat-needs-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.chat-approval { flex: 1 1 100%; order: 3; max-height: 8.5em; margin: 0; padding: 6px 10px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--stopped); color: var(--ink); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-approval { flex: 1 1 100%; order: 3; max-height: min(24em, 45vh); margin: 0; padding: 6px 10px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--stopped); color: var(--ink); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-needs-error { flex: 1 1 100%; order: 4; margin: 0; color: var(--bad); }
 .chat-needs-actions { flex: none; display: flex; gap: 6px; margin-left: auto; }
 .chat-needs-actions .chat-answer { margin-left: 0; }
@@ -1738,14 +1827,14 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
 @media (max-width: 720px) {
-  html:has(.pane-view.is-chat:not([hidden])) { overscroll-behavior-y: none; }
-  .chat-col { padding: 0 12px; }
-  .chat-thread { padding-top: 16px; gap: 14px; }
-  .chat-foot { padding: 2px 0 8px; }
-  .chat-hint { display: none; }
+  html:not(.is-tile):has(.pane-view.is-chat:not([hidden])) { overscroll-behavior-y: none; }
+  :where(html:not(.is-tile)) .chat-col { padding: 0 12px; }
+  :where(html:not(.is-tile)) .chat-thread { padding-top: 16px; gap: 14px; }
+  :where(html:not(.is-tile)) .chat-foot { padding: 2px 0 8px; }
+  :where(html:not(.is-tile)) .chat-hint { display: none; }
   /* 16px, since iOS zooms in on a smaller field it focuses. */
-  .chat-field { min-height: 22px; font-size: 16px; }
-  .chat-user { max-width: 90%; }
+  :where(html:not(.is-tile)) .chat-field { min-height: 22px; font-size: 16px; }
+  :where(html:not(.is-tile)) .chat-user { max-width: 90%; }
 }
 
 /* ---- the rail's hover card (session.js railPeek, components/RailPeek) ---- */

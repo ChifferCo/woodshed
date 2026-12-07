@@ -1,0 +1,11 @@
+<!-- @dsCard group="Panes" height=200 subtitle="A divider between tiles: at rest, and under the pointer or the keyboard" -->
+<style>
+ body{margin:0;padding:16px;background:var(--ground);display:flex;gap:24px}
+ .room{position:relative;flex:1;height:160px;background:var(--stopped)}
+ .t{position:absolute;top:3px;bottom:3px;border:1px solid var(--line);border-radius:6px;background:var(--ground)}
+ .split{position:absolute;top:0;bottom:0;left:50%;width:9px;margin-left:-4.5px;cursor:col-resize}
+ .split::after{content:"";position:absolute;top:8px;bottom:8px;left:3px;width:3px;border-radius:2px}
+ .split.on::after{background:var(--slate)}
+</style>
+<div class="room"><div class="t" style="left:3px;right:calc(50% + 3px)"></div><div class="t" style="left:calc(50% + 3px);right:3px"></div><div class="split"></div></div>
+<div class="room"><div class="t" style="left:3px;right:calc(50% + 3px)"></div><div class="t" style="left:calc(50% + 3px);right:3px"></div><div class="split on"></div></div>

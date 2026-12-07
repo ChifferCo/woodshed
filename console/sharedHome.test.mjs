@@ -68,7 +68,7 @@ test('the page\'s tabs leave out an earlier review or QA run on a pull request, 
   assert.equal(tabCounts(home).All, 0, 'the People pick still filters the page');
 });
 
-test('the page follows the rail\'s project chip', () => {
+test('the page follows the rail\'s project dropdown', () => {
   const W = load('?status=merged');
   const run = (id, project) => ({ id, project, number: 1, trigger: 'label', status: 'stopped', state: 'done', createdAt: '2026-11-20T10:00:00Z', owner: null, kind: 'pr', startedBy: 'mia' });
   const data = { sessions: [run('a', 'main'), run('b', 'main'), run('c', 'tools')], login: 'allen', running: 0, maxRunning: 5, queued: 0, idleHours: 1, lifetimeHours: 8, afterCloseDays: 3, label: 'woodshed' };

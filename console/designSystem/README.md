@@ -24,13 +24,14 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 ## The rail
 
 - The rail head is one row: the Mine | Everyone switch, the People filter on Everyone only, and + New session on the right. The rail is 360px wide on a desktop, and 412px in the desktop app on macOS, where its head also holds the window's traffic lights (`desktop/windowChrome.mjs`, below). On a console one person uses there is no switch: the head reads My sessions, over one list of every session in Mine's groups.
-- The user menu sits in a footer and opens upward. In the desktop app a bell follows it there (`components/NotificationBell`), its list opening upward too. Beside them, a square quiet button with a sidebar icon hides the rail (⌘.); while it is hidden, a strip down the left edge, on `ground` with a `line` border, holds the same button at the foot to show it again. Neither shows on a phone, where the rail is its own page.
+- The user menu sits in a footer and opens upward. In the desktop app a bell follows it there (`components/NotificationBell`), its list opening upward too. Between the menu and the bell, **Cards | Rows** (`rail-layout`): two quiet icon buttons in a `line` box, the pick on `chip-count` with `ink`, never orange, picking the rail's layout for this browser (`woodshed-rail-layout`), cards by default. Beside them, a square quiet button with a sidebar icon hides the rail (⌘.); while it is hidden, a strip down the left edge, on `ground` with a `line` border, holds the same button at the foot to show it again. None of these shows on a phone, where the rail is its own page and keeps its own list whatever the pick; nor does Cards | Rows on a touch screen of any size, which keeps the cards, since nothing opens the hover card there.
 - With more than one project, a row of filter chips sits under the head: All with its count, then one per project with its `proj-*` swatch, name and count. They are the legend of the cards' edges, and picking one shows only that project's sessions (the zone counts follow); the pick is kept in the browser.
 - A card has two lines. Line one: the title, an ownership tag, then the star and ⋯ marks. Line two: the status word first, then a name only when the card does not already say it, with the PR chips (at most two, older ones folded into a grey `+N` chip; RailCard) or the issue number and Resume or Take it at the right end. Resume is the only filled button on a card. How long a session ran is under its Details, not on the card. With more than one project, the card's left edge is 3px of its project's `proj-*` colour, and the project's name is in its hover card (or its tooltip without hover) and its link's accessible name.
+- **Rows**, the other layout (RailCard): one line a session, flush with a `line-soft` hairline between, as a phone lists them: the dot, the title, the ownership tag (an assignee's name as plain `slate` mono), the status word (and `12m` in `amber-ink` in its last 15 minutes before it pauses or stops), then the newest PR chip by its number alone (older ones in `+N`), the issue, or Take it or Resume, and ⋯ (the star only when pinned or hovered). What a card's line two says besides is in the hover card, and Extend in ⋯. The open session is `amber-tint` with a 3px `amber` inset edge.
 - A whole card is the click target. A button on it must stop the click from also opening the session.
 - Resting the pointer on a card, or focusing its name, shows its hover card beside it (`components/RailPeek`): the whole
   title, the status word and when it next pauses or stops, the agent's last line, each pull request with its checks in
-  words, then the branch, agent, last activity, who started it and who has it. It replaces the card's tooltip, holds no
+  words, then the branch, agent, whose Claude plan a shared session runs on, last activity, who started it and who has it. It replaces the card's tooltip, holds no
   action, and never shows on a phone.
 - With several apps, Start app is **Start app ▾**, a menu of the apps' labels, and while one runs the button beside
   Open app carries its label (`Admin ▾`), which says which app runs and opens the same menu (`components/AppPicker`).
@@ -348,6 +349,18 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   `wait`, **Deny** and **TUI tab** quiet. Neither is ever orange or green, and a refusal is a `bad` line saying
   `Not answered: …` with a way to the TUI tab.
 
+## Tiles
+
+- Up to four sessions' panes side by side on a desktop (`components/Tile`), each the session's own pane, unchanged,
+  under a 24px bar of its name, ⤢ and ✕. The focused one has the open session's `amber` outline, exactly one, and
+  its rail card the open card's; the other tiles' cards have one `amber` line. Never orange: focus is not an action.
+- Dividers (`components/Splitter`) are the 6px gap between tiles, a 3px `slate` line only while pointed at, dragged or
+  focused.
+- A card dragged over the pane shows where it goes as a dashed `slate` box on `slate-tint` with words: `Open on the
+  right`, `Open here`. Never a colour alone.
+- A phone has no tiles: the focused session's pane, and the others as chips under its bar, the shown one in the bar's
+  amber.
+
 ## Find in a terminal
 
 - ⌘F (Ctrl+Shift+F off a Mac) over a terminal opens a find bar at its top right (`components/TerminalFind`), dark like
@@ -391,6 +404,10 @@ checks sit as two smaller `saidbox`es, the tier or the QA verdict as a `verdictw
 A session with more than one pull request has a review of each: the review switch (`components/ReviewSwitch`), a quiet
 row above the title, only with two or more, lists them as mono pills, the one on screen in `ink` with no link and the
 others links in `slate`, never orange.
+
+The note above the review content has quiet **Refresh review context** and, for an open pull request in the console,
+**Run Woodshed review again** buttons. The first updates the reader’s diff and analysis. The second requests a
+review that posts its verdict on GitHub and shows the result in the page’s status banner.
 
 Its tab bar ends with **Submit review**, then, for an approved pull request, either **Squash and merge** or the merge
 hint (`components/MergeHint`): an Octicons info icon whose tip says why merging waits. The bar holds controls, never a

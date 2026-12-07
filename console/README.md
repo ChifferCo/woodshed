@@ -11,7 +11,7 @@ look. Every session page is one shell: the rail on the left, and a pane on the r
 one row: a **Mine | Everyone** switch, **+ New session**, and on Everyone a **People** filter. Each side is a page
 of its own: `/all` (Everyone) shows the shared sessions in the pane, with a status filter, and `/` (Mine) shows New
 session. **People** filters Everyone by who started a session (it takes several people; `?by=<login>,<login>` in
-the URL). Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward.
+the URL). Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
 A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
@@ -284,6 +284,77 @@ WOODSHED_STATE_DIR=/tmp/wsc WOODSHED_IMAGE=woodshed-session \
 node woodshed/console/bin/start-session.mjs <issue url> --as <login>
 ```
 
+## Tiling
+
+On a desktop the pane holds up to four sessions side by side, as a tiling terminal manager does. Each **tile** is a
+session's pane, unchanged: the same page, `/s/<id>?embed=pane`, framed with no rail (`public/tileHost.js`, laid out by
+`public/tiles.cjs`). A tile is any session the person can open, mine or shared: it draws from the same list as the rail,
+so a session someone may not see is no tile of theirs. ⌘-click (Ctrl-click off a Mac) on a rail card, or **Open
+beside** in its ⋯ menu, splits the focused tile, the new session on its longer side. A plain click opens a session alone,
+as it always did, so nothing changes for anyone who does not tile: a session that is a tile takes the focus instead, and
+one in a group of tiles the browser remembers shows that group again, focused on it. The browser keeps each layout shown
+as a group (`woodshed-tile-groups` in localStorage, the person's own), a session in one group at most; a group closed
+down to one tile is forgotten, while ⤢ keeps it. A card dragged onto a tile's left, right, top or
+bottom edge splits that side, and onto its middle replaces it. A tile's bar has ⤢, that session alone as the page always
+showed it, and ✕, which closes it. Layouts are a split in two, side by side or stacked, and splits of those: two side
+by side, two stacked, a main tile beside two, and 2×2. A fifth takes the place of the tile that went longest without
+focus, and a toast names it. Dividers drag, and the browser keeps their sizes for each layout (`woodshed-tile-sizes` in
+localStorage).
+
+The focused tile has the amber outline, gets the keys, and is the session in the address. Ctrl+Alt (⌃⌥ on a Mac) and an
+arrow moves the focus to the tile on that side, and Ctrl+Alt+W closes the focused tile (keys.cjs). They are read from
+the page and from every frame in it, before xterm, claude or codex see them, and only while the page shows tiles:
+otherwise they are the terminal's, as before. ⌘K, ? and ⌘. pressed in a tile are the page around's.
+
+**The address.** The focused session stays in the path, so `/s/<id>` links keep working and open that session alone,
+and `?tiles=` holds the layout: `/s/abc?tiles=h(abc,v(def:tui,ghi:review))`, `h` side by side, `v` stacked, and `:tab`
+the tab a tile shows, written as the tile's tab changes. A new layout is a history entry, so Back and Forward step
+through layouts; moving the focus or a tile's tab changes the address in place. The parameter is read strictly: anything
+malformed, more than four tiles, a split of other than two, or a tree without the path's session is no tiling, and the
+address loses it; an id the list does not have leaves the tiles once the console has answered. It is never put into the
+page's markup.
+
+**One stream.** The page around the tiles keeps the one live stream and the poll ("How the rail keeps up") and passes
+each list it gets to its tiles with `postMessage`, and each tile tells the page what it needs (the focus, its tab, a
+refresh, a session to open); both check the message's origin and which window sent it. A tile opens no stream and polls
+nothing, nor does it push history entries. With four TUI tiles a browser tab holds five long-lived connections to the
+console: the stream and the four terminals' websockets. A tile keeps two terminals loaded where the page alone keeps
+eight (`terminalCache.js`), and the page drops its own while tiles show. Chat in a tile without the focus reads the
+conversation three times less often, and at once when it gets the focus.
+
+**On a phone** (720px wide or less) nothing tiles: a tiled link opens its focused session, and the others are chips
+under the pane bar, one tap each. A tile is never a phone's, however narrow: its page has `html.is-tile`, and the
+phone's rules in `style.css` leave it out.
+
+### A session opening a tile
+
+A session, or the person's own command line, opens a session beside another on the person's open console page:
+`woodshed-session show <id> [--beside | --below | --replace] [--tab chat|tui|terminal|review]` from a session (asked
+"open the review next to this one"), and `woodshed session show <id> …` from the command line (`pageLayout.mjs`).
+
+- **The routes.** `POST /sessions/show` on the session API, with the session's start token alone, as the other
+  `/sessions` routes take it ("Sessions that start sessions"): never its `SESSION_TOKEN`, a page's cookie, or a call
+  with an Origin. A session with no start token cannot call it: a shared session, a question, a review, a QA run, one
+  that has seen production data. `POST /api/cli/show` takes the command line's token alone (`wsc_`), which a page's
+  cookie never reaches. Both act as the person (the session's owner, or the token's), and `{"id", "where"?, "tab"?}`
+  names a session that person can open, by the check `/s/<id>` makes (`findFor`); `where` is `beside` unless said.
+- **The push.** The console sends a `layout` event, `{request, caller, open, where, tab}`, on that person's own
+  `/api/sessions/live` streams alone (`liveSessions.sendTo`), each signed in again before it goes, as every send is: no
+  other person's page, and no connection of its own. `caller` is the calling session, `null` from the command line.
+- **The page.** A page that shows `caller` in a tile opens `open` beside, below or in place of that tile, on `tab`
+  (with none, the tab the person picked on My settings), keeping the person's focus where it was, and says so in a short note with Undo (`designSystem/components/LayoutNote`): "<caller> opened <open>
+  beside it · Undo". A page that does not show the caller does nothing. With no caller, the page uses its focused tile.
+  Each page answers `POST /api/layout/ack {"request", "shown"}` with its cookie, and the verb waits for those answers,
+  3 s at most, to say `shown on 1 page` or `not shown: no open page has this session` (exit 1). A page in a
+  background tab holds no stream ("How the rail keeps up"), and a page that went away lets go of its own (`pagehide`),
+  so neither is counted: with none in front the verb says the person has no console page open.
+- **The setting.** **Let my sessions arrange my page**, under Display on My settings, kept per person with their pins
+  (`viewPrefs.mjs`, `POST /api/my/arrange-page {"on"}`), is on by default. Off, nothing is pushed, and the verb answers
+  409 `turned off Let my sessions arrange my page`.
+
+The console logs `pageLayout: show` with `login`, `by`, `caller`, `open`, `where`, `tab`, how many `pages` it went to and
+how many `shown`, `pageLayout: not shown, the person turned it off`, and `viewPrefs: arrange my page changed` with `on`.
+
 ## How sessions start
 
 Every 30 seconds it reads the repo's issue events and new comments:
@@ -392,7 +463,7 @@ page has a tab for each:
 
 | State | Container | Moves on when |
 | --- | --- | --- |
-| **Working** | running (or queued, starting, stopping) | claude's turn ends, or it asks something. Paused at 8 hours. *Waiting on a job* is here too: claude's turn ended on an open pull request with a background shell still waiting on something that ends (a poll loop or `sleep`, a `gh`, `curl` or `aws … wait` check, a test or build run; a dev server does not count), and it wakes itself when the shell ends |
+| **Working** | running (or queued, starting, stopping) | claude's turn ends, or it asks something. Paused at 8 hours. *Waiting on a job* is here too: claude's turn ended on an open pull request with a background shell still waiting on something that ends (a poll loop or `sleep`, a `gh`, `curl` or `aws … wait` check, a test or build run, another session it waits on with `woodshed-session wait` or `--wait`; a dev server does not count), and it wakes itself when the shell ends |
 | **Waiting for input**: *needs you*, *done*, *in review* | running | someone answers, review feedback comes in, the PR posted to Slack can merge, or an hour passes |
 | **Waiting for input**: *paused* | stopped | it is resumed. With no pull request it is deleted 7 days after it stopped |
 | **Stopped** (folded) | stopped | it is resumed. Someone pressed Stop on the console; otherwise the same as *paused*. A question from Slack goes to Ended instead |
@@ -432,7 +503,7 @@ The console logs `fleet: session tells of its own state changes` once for each s
 reason; a console from before the route answers 404).
 
 The page keeps the stream only while its tab shows: over HTTP/1 a browser allows six connections to the console for
-all its tabs. It polls `GET /api/sessions` every 30 s while the stream is open, and every 5 s as before when it is
+all its tabs. A page of tiles holds one for all its tiles ("Tiling"). It polls `GET /api/sessions` every 30 s while the stream is open, and every 5 s as before when it is
 not (refused by a console from before it, cut by a proxy, or reconnecting: the browser opens it again a second after
 it drops). Before the opening list and each send after it, the stream's own request is signed in again, as every request is (a check that has not answered in 2 s is a no, and holds up no other stream): someone signed out or
 taken off People gets nothing more and the stream ends, and so does a stream opened with no sign-in once the console
@@ -1487,6 +1558,11 @@ and submits the review at the reviewed commit. It logs `fleet: review verdict su
 requests.
 
 ### The review in a session
+
+In a running session’s Review tab, **Refresh review context** updates the diff and analysis used by the reader.
+On an open pull request, **Run Woodshed review again** lets the PR author request a Woodshed review of the latest
+GitHub commit, including one with a posted verdict. The request uses the same project and reviewer settings as
+`woodshed review start` and reuses a review already running on that commit.
 
 The session and the reusable Actions workflow share the common review instructions. The session prompt
 (`shared/codeReview/prompt.txt`) has its own verdict and merge-risk criteria. The session writes files for the
@@ -2615,6 +2691,24 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
   first of them; with no tabs, nothing changes for them. It draws its part with the console's own components, made on
   its server by `settingsMarkup.mjs` (designSystem/components/SettingsRows, "From a program's server"), so it looks
   like the console's pages and follows the design system as it changes; their rows open in place (`public/hostRows.js`).
+- `hostSettings`: settings of the program's own on the command line, `woodshed config list|get|set --scope <scope>`,
+  and so on an MCP server that runs its commands (cliConfig.mjs, `GET /api/cli/config/host?scope=` and `POST
+  /api/cli/config/host`): `{scope, label, note?, list({login}), check?({login, key, value}), apply({login, key, value})}`.
+  `scope` is a lowercase word other than `my` and `console` (such as `org`), `label` how the confirm dialog names them
+  (`Organization settings`), `note` a line it adds (`They apply to everyone in Acme.`). `list` answers the person's
+  view, `[{key, label, kind, value, help?}]` (`kind` `switch`, its value `on`/`off` or a boolean, or `text`, one line),
+  or null when they may not read them (403); up to fifty, a key `^[a-z][a-z0-9-]{0,63}$`, and a text value that looks
+  like a key or token is left out. A set is checked by the console (one line of at most 200 characters, never a
+  credential's shape, a switch `on` or `off`) and by `check`, which answers a reason to refuse it (a 400) or null, or throws an error with `shown: true` and a
+  `status` to refuse it so (a 403 for someone who may not change it, before any dialog), and is then
+  kept for the person's yes as any config set; on Confirm, `apply` makes it, as that person, and checks again that they
+  may: it throws an error with `shown: true` (and a `status`) to refuse it in its own words. A hook that throws
+  otherwise is answered 502 and logged (`cliSessions: the program's settings not read`, `configConfirm: the program's
+  settings not changed`); nothing it holds is printed. The dialog names each change `<label> › <its label>`.
+- `configConfirm`: where settings changes asked from the command line wait for their person's yes
+  (`createConfigConfirm()` from `console/configConfirm.mjs`), kept in memory. A program that makes the installation
+  again while it runs (its settings changed) passes the same one each time, so a change waiting, or
+  answered and not yet read by the command line that asked it, outlives the installation it was asked of.
 - `repoPage({name, repo, headers})`: groups of the program's own on a repo's settings page (Console settings → Repos →
   Repo settings), after the console's, for what it keeps about the repo: its session image's project file, the data its
   sessions start from. Async; it answers markup from `settingsMarkup.mjs`, `{markup, scripts}`

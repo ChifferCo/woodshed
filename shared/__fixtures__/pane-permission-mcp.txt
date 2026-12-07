@@ -1,0 +1,40 @@
+node@6f101f316baf:/tmp/repo$ claude --mcp-config /tmp/repo/mcp.json --permission-mode default
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Sonnet 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/repo
+
+
+❯ Call the demo lookup tool with q=hello, nothing else
+
+  Calling demo… (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ demo — Lookup Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ q: "hello"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the demo — Lookup Tool:
+ │ Look a thing up
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for demo — Lookup commands in /tmp/repo
+   3. No
+
+ Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

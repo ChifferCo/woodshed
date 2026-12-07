@@ -1,0 +1,43 @@
+<!-- @dsCard group="Panes" height=470 subtitle="Three tiles, the focused one outlined; a card dragged onto a tile's right edge; a phone's chips" -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600&family=Red+Hat+Mono:wght@400;500&display=swap">
+<style>
+ body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif}
+ .tiles{position:relative;height:300px;background:var(--stopped)}
+ .tile{position:absolute;box-sizing:border-box;display:flex;padding:3px}
+ .box{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--ground)}
+ .tile.on .box{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
+ .tbar{display:flex;align-items:center;gap:2px;height:24px;padding:0 2px 0 3px;background:#0b0e14;border-bottom:1px solid #262b36}
+ .tname{flex:1;min-width:0;padding:2px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7f8698;font:600 11.5px "Red Hat Display",system-ui,sans-serif}
+ .tile.on .tname{color:#e8ecf5}
+ .tbtn{display:grid;place-items:center;width:24px;height:20px;border-radius:4px;color:#7f8698;font-size:12px}
+ .pbar{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;background:#0b0e14;border-bottom:1px solid #262b36;color:#d6d3cd;font:11px "Red Hat Mono",monospace}
+ .pbar b{font:600 12px "Red Hat Display",system-ui,sans-serif;color:#e8ecf5}
+ .tabs{display:flex;gap:2px;padding:2px;border:1px solid #333a48;border-radius:6px}
+ .tabs span{padding:2px 7px;border-radius:4px;color:#7f8698;font-family:"Red Hat Display",system-ui,sans-serif}
+ .tabs span.on{background:#262b36;color:#e8ecf5}
+ .body{flex:1;padding:10px;font-size:12.5px;color:var(--sub)}
+ .term{flex:1;background:#14171d;color:#d6d3cd;padding:8px;font:11px/1.5 "Red Hat Mono",monospace}
+ .mark{position:absolute;box-sizing:border-box;display:grid;place-items:center;border:2px dashed var(--slate);border-radius:6px;background:var(--slate-tint);color:var(--slate);font:600 13px "Red Hat Display",system-ui,sans-serif}
+ .chips{display:flex;gap:6px;width:360px;margin-top:14px;padding:6px 8px;overflow:hidden;background:#0b0e14;border-radius:6px}
+ .chip{flex:none;padding:6px 12px;border:1px solid #333a48;border-radius:999px;color:#d6d3cd;font:600 12.5px "Red Hat Display",system-ui,sans-serif;white-space:nowrap}
+ .chip.on{border-color:#6b4a17;background:#2c2013;color:#f0b45f}
+</style>
+<div class="tiles">
+ <div class="tile on" style="left:0;top:0;width:50%;height:100%"><div class="box">
+  <div class="tbar"><span class="tname">Retry webhook deliveries with backoff</span><span class="tbtn">⤢</span><span class="tbtn">✕</span></div>
+  <div class="pbar"><span class="tabs"><span>Chat</span><span class="on">TUI</span><span>Terminal</span><span>Review</span></span><b>Retry webhook deliveries</b><span style="color:#57c785">● done</span></div>
+  <div class="term">⏺ Read(console/webhookDispatch.mjs)<br>⏺ The retry waits 2 s, then 4 s, then 8 s.<br>&gt; Make it back off for longer<br>$ ▌</div>
+ </div></div>
+ <div class="tile" style="left:50%;top:0;width:50%;height:50%"><div class="box">
+  <div class="tbar"><span class="tname">Rate limit the public API</span><span class="tbtn">⤢</span><span class="tbtn">✕</span></div>
+  <div class="pbar"><span class="tabs"><span class="on">Chat</span><span>TUI</span><span>Terminal</span><span>Review</span></span><b>Rate limit the public API</b><span style="color:#9fb2dd">● working</span></div>
+  <div class="body">Adding a token bucket per key in the API's middleware…</div>
+ </div></div>
+ <div class="tile" style="left:50%;top:50%;width:50%;height:50%"><div class="box">
+  <div class="tbar"><span class="tname">Fix CSV upload for large files</span><span class="tbtn">⤢</span><span class="tbtn">✕</span></div>
+  <div class="pbar"><span class="tabs"><span class="on">Chat</span><span>TUI</span><span>Terminal</span><span>Review</span></span><b>Fix CSV upload</b><span style="color:#f0b45f">● needs you</span></div>
+  <div class="body">Stream the file instead of reading it whole?</div>
+ </div></div>
+ <div class="mark" style="left:75%;top:50%;width:25%;height:50%">Open on the right</div>
+</div>
+<div class="chips"><span class="chip">Retry webhook deliveries</span><span class="chip on">Rate limit the public API</span><span class="chip">Fix CSV upload</span></div>

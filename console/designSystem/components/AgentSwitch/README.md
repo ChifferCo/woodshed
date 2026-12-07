@@ -9,8 +9,7 @@ sign-in. The dialog offers OpenCode in an OpenCode session, where the extra pane
   picked (`Claude · opus`), then in `bar-sub` how many agents the session has (`3 agents`) once it has more than one, and
   ▾. When another agent than the one shown needs you, `1 needs you` in `bar-amber`, the bar's needs-you colour, and the
   border turns `bar-amber-line`. A status is a word here too: never the colour alone.
-- **Its menu** is the page's one menu (MenuGroups): under **Agents**, a row each, the session's own first (`Codex (the
-  session's own)`), the one shown with ✓, each with its state word and, for one started beside it, its permission mode
+- **Its menu** is the page's one menu (MenuGroups): under **Agents**, a row each, the primary agent first (`Codex (primary agent)`), the one shown with ✓, each with its state word and, for one started beside it, its permission mode
   and effort in the note. Under **Start**, **+ Another agent** (while fewer than three run beside it) and, for an agent
   started beside it that is shown, **Stop Codex** in `bad`, last.
 - **+ Another agent** opens the `confirm` dialog in TextDialog's style. It explains that the agent works in the same

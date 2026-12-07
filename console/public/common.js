@@ -28,12 +28,26 @@
     }
   }
 
+  // A tile of the session page's tiling (session.js, tileHost.js): a session's page with no rail, `?embed=pane`, in a
+  // frame of the console's own page around it, which holds the session list and passes it in. Anything else asking for
+  // it (a page opened by itself, or framed by another site, which the console's frame-ancestors refuses) is the page.
+  const EMBEDDED = (() => {
+    try {
+      return new URLSearchParams(location.search).get('embed') === 'pane' && window.parent !== window && window.parent.location.origin === location.origin;
+    } catch {
+      return false;
+    }
+  })();
+  // Before the page draws: the phone's styles are the window's width, and a narrow tile is no phone (style.css).
+  if (EMBEDDED) document.documentElement.classList.add('is-tile');
+
   // A sign-in that lapsed (its cookie expired, or a sign-out in another tab) turns every call into the console's 401,
   // which pages only showed as an error until a reload. Any call answered so takes the page to sign in again, and
   // back here after. The login page answers its own visitors' 401s.
   let sendingToSignIn = false;
   function toSignIn() {
-    if (sendingToSignIn || location.pathname === '/login') return;
+    // A tile's page leaves it to the page around it, whose own next call is answered the same.
+    if (sendingToSignIn || location.pathname === '/login' || EMBEDDED) return;
     sendingToSignIn = true;
     console.log('signIn: the console needs a sign-in again, going to the login page');
     // The sign-in is gone, so what this login kept in the browser tab goes now, and nothing still answering writes it
@@ -466,6 +480,19 @@
     const end = pauseLeft(s, data);
     if (!end || end.left > PAUSE_WARN_MS) return null;
     return `${end.why === 'lifetime' ? 'stops' : 'pauses'} in ${span(end.left)}`;
+  }
+
+  /**
+   * The countdown as the rail's one-line rows say it, after the status word: `12m` or `1h`, with the whole sentence
+   * for its tooltip. Null while the pause is not close (pausesIn).
+   * @returns {{short: string, full: string}|null}
+   */
+  function pausesInShort(s, data) {
+    const full = pausesIn(s, data);
+    if (!full) return null;
+    const left = pauseLeft(s, data).left;
+    const min = Math.max(1, Math.round(left / 60000));
+    return { short: min < 60 ? `${min}m` : `${Math.round(min / 60)}h`, full };
   }
 
   /**
@@ -1187,11 +1214,12 @@
    * @param {object} s  the session, with `pr` from the console (prChips.mjs) or only its prUrl
    * @returns {HTMLElement|null}
    */
-  function prChip(s, { asLink = false } = {}) {
+  // `bare`: the number alone, as the rail's one-line rows have room for.
+  function prChip(s, { asLink = false, bare = false } = {}) {
     const number = prNumber(s.prUrl, s.repo);
     if (!number) return null;
     // Another repo's names its repo, which is label enough: `woodshed-cloud #151`.
-    const label = number.startsWith('#') ? `PR ${number}` : number;
+    const label = number.startsWith('#') && !bare ? `PR ${number}` : number;
     const pr = s.pr;
     const running = runsWord(s.runs);
     const link = { href: asLink ? s.prUrl : null, target: asLink ? '_blank' : null, rel: asLink ? 'noopener' : null };
@@ -1412,6 +1440,8 @@
       ['Works on', s.number && !(s.kind === 'pr' && prs.some((p) => p.number === `#${s.number}`)) ? ref(s) : null],
       ['Branch', s.branch],
       ['Agent', `${agentTitle(s)}${model ? ` · ${model}` : ''}`],
+      // A shared session on its starter's own Claude plan says whose, as the card's `◆ own plan` does: a row has no room.
+      ['Runs on', !isPrivate(s) && s.plan ? `${personText(s.plan)}'s own Claude plan` : null],
       ['Last activity', activity],
       ['Started', s.startedAt ? [startedBy, ago(s.startedAt)].filter(Boolean).join(', ') : null],
       ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
@@ -2254,11 +2284,11 @@
   }
 
   window.Woodshed = {
-    fitField,
+    fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

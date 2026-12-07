@@ -727,8 +727,8 @@ test('copies a restart left behind are swept at the next copy, and a live one is
 });
 
 // A tree that could not be recorded when the review was taken is said as that, with git's reason, not taken for a
-// review from before trees were recorded, whose advice (press Re-review) would meet the same failure again.
-test('a review whose tree could not be recorded says why, not to press Re-review', async () => {
+// review from before trees were recorded, whose advice (press Refresh review context) would meet the same failure again.
+test('a review whose tree could not be recorded says why, not to press Refresh review context', async () => {
   const session = 'claude-f6f6f6f6';
   makeReview(session, path.join(DIR, 'no-tree'), '2026-11-19T17:00:00.000Z');
   const review = JSON.parse(fs.readFileSync(path.join(process.env.WOODSHED_REVIEWS, session, 'session.json'), 'utf8'));
@@ -736,7 +736,7 @@ test('a review whose tree could not be recorded says why, not to press Re-review
   await call('POST', `/reviews/${session}/qa`);
   const qa = await until(() => (readQa(session)?.status === 'failed' ? readQa(session) : null));
   assert.match(qa.error, /was not recorded when this review was taken \(git write-tree failed: error: invalid object\)/);
-  assert.doesNotMatch(qa.error, /press Re-review/);
+  assert.doesNotMatch(qa.error, /press Refresh review context/);
 });
 
 // Through the real route: a review taken when git would not write the tree records why and logs it, and a Re-review
@@ -1022,7 +1022,7 @@ test('a worktree review with no snapshot fails before anything is asked', async 
   writeSessionReview({ session, review });
   await call('POST', `/reviews/${session}/qa`);
   const qa = await until(() => (readQa(session)?.status === 'failed' ? readQa(session) : null));
-  assert.match(qa.error, /press Re-review/);
+  assert.match(qa.error, /press Refresh review context/);
   assert.deepEqual(qa.items, []);
 });
 

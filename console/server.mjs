@@ -37,6 +37,10 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/arrange-page         {"on": true|false}   Let my sessions arrange my page: whether woodshed-session show
+//                                     and woodshed session show open tiles on my open page (pageLayout.mjs, viewPrefs.mjs)
+//   POST /api/layout/ack              {"request", "shown"}   this page's answer to a `layout` event on its live stream:
+//                                     whether it opened the tile (pageLayout.mjs)
 //   POST /api/my/claude-token/remove
 //   POST /api/my/claude-token/shared {"on": true}   shared sessions you start (GitHub or the console) run on your token
 //   POST /api/my/slack/confirm|decline {"slackId": "U01…"}   your Slack link matched by email is you, or is not (slackPeople.mjs)
@@ -263,9 +267,9 @@ import { safeNext, signInFailure } from './auth.mjs';
 import { handleDesktopSignIn } from './desktopSignIn.mjs';
 import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
-import { carriesCliToken, CLI_AGENT_AUTH_RE, handleCliCall } from './cliSessions.mjs';
+import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
-import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, isConfigWrite } from './cliConfig.mjs';
+import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, HOST_CONFIG_PATH, hostScopeOf, hostSettingsView, hostValueProblem, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
 import { handleCliSettings } from './cliSettings.mjs';
 import { DEFAULT_CONSOLE_NAME, loadConfig } from './config.mjs';
@@ -296,6 +300,7 @@ import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
+import { createPageLayout } from './pageLayout.mjs';
 import { DISCOVERY_PATH, JWKS_PATH } from './oidcIssuer.mjs';
 import { createMcpTester } from './mcpTest.mjs';
 import { ROLES, roleById, roleDiffers, roleOf } from './peopleRoles.mjs';
@@ -319,7 +324,7 @@ const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, fil
 // The most one message to an agent may be: statusd's own limit (session/statusd.mjs, MAX_SEND_CHARS).
 export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'session.js'];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -351,6 +356,8 @@ const STATIC_FILES = {
   'configConfirm.js': 'text/javascript; charset=utf-8',
   'browserNotifications.js': 'text/javascript; charset=utf-8',
   'attention.mjs': 'text/javascript; charset=utf-8',
+  'tiles.cjs': 'text/javascript; charset=utf-8',
+  'tileHost.js': 'text/javascript; charset=utf-8',
   'session.js': 'text/javascript; charset=utf-8',
   'events.js': 'text/javascript; charset=utf-8',
   'analytics.js': 'text/javascript; charset=utf-8',
@@ -433,6 +440,9 @@ const MCP_SERVERS_WRITES = new Set([MCP_SERVERS_PATH, `${MCP_SERVERS_PATH}/remov
 const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 // The tab a session opens on when none was picked for it, on a desktop and on a phone (viewPrefs.mjs).
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
+// Let my sessions arrange my page, and each page's answer to a `layout` event (pageLayout.mjs).
+const MY_ARRANGE_PAGE_PATH = '/api/my/arrange-page';
+const LAYOUT_ACK_PATH = '/api/layout/ack';
 const MY_TOKEN_RE = /^\/api\/my\/claude-token(?:\/(remove|shared))?$/;
 // The person's own Slack link matched by email: confirm it is them, or turn it down (slackPeople.mjs).
 const MY_SLACK_RE = /^\/api\/my\/slack\/(confirm|decline)$/;
@@ -870,11 +880,13 @@ function reply(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
-function html(res, body) {
+// `framed`: a page the console frames in its own pages, a tile's session pane (`/s/<id>?embed=pane`, session.js), which
+// only the console's own name may frame. Every other page may be framed by nothing.
+function html(res, body, { framed = false } = {}) {
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
-    'content-security-policy': "frame-ancestors 'none'",
+    'content-security-policy': framed ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   });
   res.end(body);
 }
@@ -982,8 +994,10 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null,
 }) {
+  // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
+  const hostScope = hostScopeOf(hostSettings);
   // Settings changes the command line asked for, each waiting for its person's own yes on a page (configConfirm.mjs).
   const configConfirm = givenConfigConfirm ?? createConfigConfirm();
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
@@ -1601,6 +1615,11 @@ export function createHandler({
   // Each open page's list, pushed as it changes (liveSessions.mjs). An embedding's fleet with no onChange pushes only
   // what the sweep finds.
   const liveSessions = createLiveSessions({ bodyFor: sessionsBody, onChange: fleet.onChange ? (fn) => fleet.onChange(fn) : null });
+  // A tile opened on the person's open page by one of their sessions or their command line, pushed on those same streams.
+  const pageLayout = createPageLayout({
+    send: (login, event, data) => liveSessions.sendTo(login, event, data), find: findFor,
+    arrangeOn: (login) => viewPrefs?.arrangePage(login) ?? true,
+  });
 
   function sessionsBody(login) {
     const all = fleet.sessions();
@@ -2933,7 +2952,11 @@ export function createHandler({
     if (body?.project != null && typeof body.project !== 'string') return reply(res, 400, { error: 'project must be a project\'s name' });
     const project = projectAccess ? await projectAccess.forStart(login, body?.project) : defaultProject(config);
     if (!project) return reply(res, 403, { error: `you cannot start sessions on a project named ${String(body?.project ?? '').slice(0, 40)}: it is not one of this console's, or you have no write access to its repo` });
-    const result = await fleet.reviewOnDemand({ project, number, login });
+    if (body?.rerun != null && typeof body.rerun !== 'boolean') return reply(res, 400, { error: 'rerun must be a boolean' });
+    if (body?.rerun && (typeof body.repo !== 'string' || body.repo.toLowerCase() !== project.repo?.toLowerCase())) {
+      return reply(res, 400, { error: 'the pull request is not on the selected project’s repo' });
+    }
+    const result = await fleet.reviewOnDemand({ project, number, login, rerun: body?.rerun === true });
     if (result.outcome === 'refused') return reply(res, result.status, { error: result.reason });
     return reply(res, result.outcome === 'started' ? 201 : 200, { outcome: result.outcome, sessionId: result.sessionId, project: project.name, repo: project.repo, number });
   }
@@ -2991,6 +3014,23 @@ export function createHandler({
     }
     try {
       return reply(res, 200, viewPrefs.setSessionView(login, body));
+    } catch (err) {
+      if (err.shown) return reply(res, 400, { error: err.message });
+      throw err;
+    }
+  }
+
+  // Let my sessions arrange my page (pageLayout.mjs): kept with the person's pins, as the tab a session opens on is.
+  async function myArrangePageWrite(req, res, login) {
+    if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      return reply(res, 200, { arrangePage: viewPrefs.setArrangePage(login, body?.on) });
     } catch (err) {
       if (err.shown) return reply(res, 400, { error: err.message });
       throw err;
@@ -3223,6 +3263,17 @@ export function createHandler({
         () => reply(res, 200, myView(login)));
     }
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
+    if (pathname === MY_ARRANGE_PAGE_PATH) return myArrangePageWrite(req, res, login);
+    if (pathname === LAYOUT_ACK_PATH) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const answer = pageLayout.ack(login, body);
+      return reply(res, answer.status, answer.body);
+    }
     if (pathname === '/api/console-settings' || pathname === '/api/console-settings/clean' || pathname === PROJECTS_PATH || pathname === `${PROJECTS_PATH}/remove` || pathname === PROJECT_COLOR_PATH || pathname === PROJECT_CHANNEL_PATH || pathname === PROJECT_TRIGGERS_PATH) return consoleSettingsWrite(req, res, pathname, login);
     if (PEOPLE_RE.test(pathname)) return peopleWrite(req, res, pathname, login);
     if (pathname === '/api/my/sessions' || pathname === '/api/my/remove' || pathname === MY_DEFAULT_PROJECT_PATH || MY_TOKEN_RE.test(pathname) || pathname === MY_LIMITS_PATH || MY_CODEX_AUTH_RE.test(pathname) || MY_AGENT_AUTH_RE.test(pathname) || MY_FILE_RE.test(pathname)
@@ -3358,6 +3409,10 @@ export function createHandler({
     const { pathname } = url;
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
+    if (pathname === HOST_CONFIG_PATH) {
+      const listed = await hostList(res, url.searchParams.get('scope'), login);
+      return listed && reply(res, 200, { scope: hostScope.scope, label: hostScope.label, settings: listed });
+    }
     if (pathname === CLI_CONSOLE_CONFIG_PATH) {
       if (!consoleSettings) return reply(res, 404, { error: 'this console has no settings page' });
       if (!(await cliAdminOr(res, login))) return undefined;
@@ -3401,6 +3456,17 @@ export function createHandler({
     return reply(res, 200, await projectsView(login));
   }
   async function cliWrite(req, res, pathname, login, signedIn) {
+    // woodshed session show: a tile on the person's open page, focused tile's side, as their command line has no caller.
+    if (pathname === CLI_SHOW_PATH) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      const answer = await pageLayout.show({ login, caller: null, body, by: 'command line' });
+      return reply(res, answer.status, answer.body);
+    }
     // An own sign-in saved from the command line (woodshed sign-in push): the page's own save, answered with whether one
     // is saved now and when, never the page's whole view. A first save leaves that agent's reviews switch off (myWrite).
     const agentAuth = CLI_AGENT_AUTH_RE.exec(pathname);
@@ -3449,6 +3515,7 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     if (pathname === CONSOLE_SETTINGS_PATH) return askConsoleSettingsChange(req, res, body, login, signedIn);
+    if (pathname === HOST_CONFIG_PATH) return askHostSettingsChange(req, res, body, login, signedIn);
     const view = () => configView({ userSettings, projectsView }, login);
     // Checked before it is kept: a kept change is shown, unasked, on any page of theirs that is open.
     const projects = pathname === '/api/my/projects/default' ? ((await projectsView(login)).projects ?? []).map((p) => p.name) : [];
@@ -3481,9 +3548,59 @@ export function createHandler({
     return keepForConfirm(req, res, { login, signedIn, pathname: CONSOLE_SETTINGS_PATH, body, rows, keep: [], scope: 'console' });
   }
 
+  // The program's settings for `login`, made safe (hostSettingsView), or null with the reply given: no such scope, not
+  // theirs to read (the hook's null), or the hook failing, which is the program's and is answered, never thrown.
+  async function hostList(res, scope, login) {
+    if (!hostScope || scope !== hostScope.scope) {
+      reply(res, 404, { error: hostScope ? `this console's settings scopes are my, console and ${hostScope.scope}` : 'this console has no settings of the program it runs in: the scopes are my and console' });
+      return null;
+    }
+    let listed;
+    try {
+      listed = await hostSettings.list({ login });
+    } catch (err) {
+      console.warn('cliSessions: the program\'s settings not read', { login, scope, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      reply(res, 502, { error: `${hostScope.label} could not be read: try again` });
+      return null;
+    }
+    if (listed === null) {
+      reply(res, 403, { error: `${hostScope.label} are not yours to read` });
+      return null;
+    }
+    return hostSettingsView(listed);
+  }
+
+  // One of an embedding program's settings, asked from the command line: listed for the person, its value checked here
+  // and by the program's `check`, then kept for the same yes; the program's `apply` makes it on Confirm.
+  async function askHostSettingsChange(req, res, body, login, signedIn) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['scope', 'key', 'value'].includes(k))) {
+      return reply(res, 400, { error: 'a change of the program\'s settings is {scope, key, value} and nothing else' });
+    }
+    const listed = await hostList(res, body.scope, login);
+    if (!listed) return undefined;
+    const setting = listed.find((s) => s.key === body.key);
+    if (!setting) return reply(res, 400, { error: `not one of ${hostScope.label}: ${listed.map((s) => s.key).join(', ') || 'none'}` });
+    const problem = hostValueProblem(setting, body.value);
+    if (problem) return reply(res, 400, { error: problem });
+    let refused = null;
+    try {
+      refused = (await hostSettings.check?.({ login, key: setting.key, value: body.value })) ?? null;
+    } catch (err) {
+      // A refusal the program words for the person, with its status (a 403 for someone who may not change it), as its
+      // apply's: answered before anything is kept, so nobody is shown a dialog that could only fail on Confirm.
+      if (err?.shown) return reply(res, refusalStatus(err.status), { error: String(err.message).slice(0, 200) });
+      console.warn('cliSessions: the program\'s settings check failed', { login, key: setting.key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      return reply(res, 502, { error: `${hostScope.label} could not check it: try again` });
+    }
+    if (typeof refused === 'string' && refused) return reply(res, 400, { error: refused.slice(0, 200) });
+    if (setting.value === body.value) return reply(res, 200, { scope: hostScope.scope, label: hostScope.label, settings: listed });
+    const rows = [{ what: `${hostScope.label} › ${setting.label}`, now: setting.value || '(none)', after: body.value }];
+    return keepForConfirm(req, res, { login, signedIn, pathname: HOST_CONFIG_PATH, body: { scope: hostScope.scope, key: setting.key, value: body.value }, rows, keep: [], scope: hostScope.scope, scopeLabel: hostScope.label, scopeNote: hostScope.note });
+  }
+
   // A change kept for its person's yes, and the command line told where it waits.
-  function keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep, scope = 'my' }) {
-    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep, scope });
+  function keepForConfirm(req, res, { login, signedIn, pathname, body, rows, keep, scope = 'my', scopeLabel = null, scopeNote = null }) {
+    const { change, error } = configConfirm.ask({ login, by: signedIn?.record?.name ?? 'the command line', path: pathname, body, rows: rows.map(({ what, now, after }) => ({ what, now, after })), keep, scope, scopeLabel, scopeNote });
     if (!change) return reply(res, 429, { error });
     const path = `/settings?confirm=${change.id}`;
     // An older woodshed takes any success for the change made: it is told otherwise, with where to confirm it.
@@ -3527,6 +3644,15 @@ export function createHandler({
       }
       for (const key of taken.keep) body[KEPT_FIELDS[key]] = now[key];
     }
+    // The program's own setting: its `apply` makes it, and checks again that the person may (it was asked earlier).
+    if (taken.path === HOST_CONFIG_PATH) {
+      // Asked of the program's scope as it was: one it no longer offers is not made.
+      if (!hostScope || taken.body?.scope !== hostScope.scope) {
+        configConfirm.settle(login, id, 'refused', 'the console no longer offers those settings', 404);
+        return reply(res, 200, { state: 'refused', error: 'the console no longer offers those settings', status: 404, waiting: configConfirm.waiting(login) });
+      }
+      return answerHostChange(res, id, login, taken.body);
+    }
     // What it is before, to tell whether this Confirm changed anything: another may have saved the same meanwhile.
     const before = await viewAfter(taken.path, login).catch(() => null);
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' } });
@@ -3556,6 +3682,35 @@ export function createHandler({
     return reply(res, 200, { state: 'refused', error: why, status: held.status, waiting: configConfirm.waiting(login) });
   }
 
+  // A program's refusal's status as the command line reads it: a 4xx, never 401 (which says its own sign-in ended) nor
+  // a success; anything else is a 400.
+  const refusalStatus = (status) => {
+    const n = Number(status);
+    return Number.isInteger(n) && n >= 400 && n < 500 && n !== 401 ? n : 400;
+  };
+
+  async function answerHostChange(res, id, login, { key, value }) {
+    try {
+      await hostSettings.apply({ login, key, value });
+    } catch (err) {
+      // A refusal the program words for the person (`shown`), or its failure, said as such and logged.
+      const why = err?.shown ? String(err.message).slice(0, 200) : `${hostScope?.label ?? 'The program'} could not make the change`;
+      const status = err?.shown ? refusalStatus(err.status) : 502;
+      if (!err?.shown) console.warn('configConfirm: the program\'s settings not changed', { login, id, key, message: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+      configConfirm.settle(login, id, 'refused', why, status);
+      return reply(res, 200, { state: 'refused', error: why, status, waiting: configConfirm.waiting(login) });
+    }
+    // Made: answered as such, though its settings cannot be read now (the command line then says it cannot tell the value).
+    let after = { scope: hostScope.scope, label: hostScope.label, settings: [] };
+    try {
+      after = { ...after, settings: hostSettingsView(await hostSettings.list({ login })) };
+    } catch {
+      // As above.
+    }
+    configConfirm.settle(login, id, 'confirmed', null, null, after, true);
+    return reply(res, 200, { state: 'confirmed', waiting: configConfirm.waiting(login) });
+  }
+
   const handle = async function handle(req, res) {
     // An app port answers its session's app and nothing else: the console's own pages there would share the app's origin.
     if (appPorts?.owns(req.socket?.localPort)) return appPortRequest(req, res, req.socket.localPort);
@@ -3577,7 +3732,7 @@ export function createHandler({
     const cliCall = () => handleCliCall({ req, res, url, cli, reply, read: cliRead, write: cliWrite });
     if (url.pathname.startsWith('/api/cli/')) {
       if (!cli) return reply(res, 404, { error: 'this console has no command line sign-in' });
-      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_CONSOLE_CONFIG_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
+      if (url.pathname === CLI_CONFIG_PATH || url.pathname === CLI_CONSOLE_CONFIG_PATH || url.pathname === HOST_CONFIG_PATH || url.pathname === CLI_SHOW_PATH || CONFIG_PENDING_RE.test(url.pathname)) return cliCall();
       if (url.pathname === CLI_REPOS_PATH || url.pathname === `${CLI_REPOS_PATH}/remove`) {
         return handleCliRepos({ req, res, url, cli, reply, readJson, addedProjects, nextSteps: repoNextSteps, roleFor: cliRepoRole, projectsView, removeRepo });
       }
@@ -3634,7 +3789,11 @@ export function createHandler({
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });
     // One page for the three: session.js moves between them in place, so each loads what any of them needs.
-    if (pathname === '/' || pathname === '/all' || SESSION_PAGE_RE.test(pathname)) return html(res, pageShell({ title: consoleName, script: SHELL_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }));
+    if (pathname === '/' || pathname === '/all' || SESSION_PAGE_RE.test(pathname)) {
+      // A tile of the page's tiling is this same page, framed by it (tileHost.js).
+      const framed = SESSION_PAGE_RE.test(pathname) && url.searchParams.get('embed') === 'pane';
+      return html(res, pageShell({ title: consoleName, script: SHELL_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }), { framed });
+    }
     if (pathname === '/settings' || SETTINGS_PAGE_RE.test(pathname)) return html(res, pageShell({ title: consoleName, script: SETTINGS_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }));
     if (pathname === '/setup/github') return html(res, pageShell({ title: consoleName, script: 'githubSetup.js' }));
     if (pathname === '/setup/github/created') return githubSetupCreated(res, url);
@@ -3687,7 +3846,8 @@ export function createHandler({
     if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });
     if (pathname === MY_SESSION_VIEW_PATH) {
       if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
-      return reply(res, 200, viewPrefs.sessionView(user.login));
+      // With Let my sessions arrange my page, which My settings shows beside it.
+      return reply(res, 200, { ...viewPrefs.sessionView(user.login), arrangePage: viewPrefs.arrangePage(user.login) });
     }
     if (pathname === '/api/my/pulls') return pullsReply(res, user.login);
     const machineMatch = MY_SESSION_MACHINE_RE.exec(pathname);
@@ -3783,6 +3943,8 @@ export function createHandler({
   handle.resumeMine = resumeMine;
   handle.agentAction = agentAction;
   handle.liveSessions = liveSessions;
+  // A session's woodshed-session show, through the session API (sessionStarts.mjs): its owner's page, beside it.
+  handle.showOnPage = (login, caller, body) => pageLayout.show({ login, caller, body, by: `session ${caller.id}` });
   return handle;
 }
 
@@ -3946,7 +4108,7 @@ export function createConsoleUpgrade({ config, fleet, auth = null, members = nul
  *   `repos`, `projectReadiness` and `imageBuilds` are an embedding program's hooks, passed on to createInstallation (installation.mjs):
  *   only the dev console's stand-in (scripts/devHostConsole.mjs) passes them here
  */
-export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null }) {
+export async function startConsole({ provider, config: given = null, repos = null, projectReadiness = null, hostApp = null, repoPage = null, envSources = null, imageBuilds = null, hostSettings = null }) {
   const first = given ?? loadConfig();
   const store = openStore(first.stateDir);
   // An App saved on the setup page is the console's own from the next start.
@@ -3956,7 +4118,7 @@ export async function startConsole({ provider, config: given = null, repos = nul
   const trusted = loaded.trustedIdentitySecret ? createTrustedIdentity({ secret: loaded.trustedIdentitySecret }) : null;
   console.log('console: hosted mode', { githubBroker: Boolean(loaded.githubBroker), trustedIdentity: Boolean(trusted) });
   await checkGh();
-  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds });
+  const installation = await createInstallation({ config: loaded, store, provider, trusted, githubSetup, repos, projectReadiness, hostApp, repoPage, envSources, imageBuilds, hostSettings });
   const { config, handle } = installation;
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {

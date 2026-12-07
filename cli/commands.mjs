@@ -44,7 +44,7 @@ const HERDR_WHY = 'it works on Herdr\'s hc on the person\'s own computer';
 
 // Whose settings `config` reads or sets: the person's own My settings, or Console settings' limits and retention, an
 // admin's (console/cliConfig.mjs). The same yes on the console for either.
-const scopeOption = { name: 'scope', value: 'scope', values: ['my', 'console'], about: 'my (default): your My settings; console: Console settings\' limits and retention, for everyone (an admin\'s)' };
+const scopeOption = { name: 'scope', value: 'scope', check: /^[a-z][a-z-]{0,19}$/, about: 'my (default): your My settings; console: Console settings\' limits and retention, for everyone (an admin\'s); or the scope of the program the console runs in, such as org, for its own settings' };
 
 export const COMMANDS = [
   {
@@ -131,6 +131,17 @@ export const COMMANDS = [
     path: ['session', 'rename'], effect: 'change',
     about: 'rename one of your sessions, as its title on the page does: the name every page shows',
     args: [{ ...id(), text: true }, { name: 'name', about: 'its new name', text: true }],
+  },
+  {
+    path: ['session', 'show', '<id>'], effect: 'change',
+    about: 'open one of your sessions as a tile on your open console page, beside its focused tile; exits 1 when no page showed it',
+    args: [id()],
+    options: [
+      { name: 'beside', about: 'beside the focused tile (the default)' },
+      { name: 'below', about: 'below it' },
+      { name: 'replace', about: 'in its place' },
+      { name: 'tab', value: 'tab', values: ['chat', 'tui', 'terminal', 'review'], about: 'the tab it opens on (default the one you picked on My settings)' },
+    ],
   },
   { path: ['session', 'wait', '<id>'], effect: 'read', waits: 'turn', about: 'until one of your sessions is done with its turn, needs you, or stops', args: [id()] },
   {

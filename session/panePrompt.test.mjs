@@ -44,6 +44,29 @@ test('a picker the person moved in: the highlight on the second row, its pick ma
   assert.deepEqual(planMoves({ ...screen, highlighted: null }, 0), null, 'with no highlight on an option, no count is safe');
 });
 
+// Claude Code 2.1.337, captured: two questions longer than the pane, each drawn behind a `│` gutter, in the picker and
+// on the review.
+const SCOPE = {
+  question: 'Scope: the issue asks for a garden shed painted in one colour that lasts through every season of the year. Should this change also paint the *fence* around the garden (the old wooden one, not the new metal gate) in the same colour?',
+  options: ['Shed only (Recommended)', 'Shed and fence'],
+  descriptions: ['Paint the shed alone and leave the fence as it is.', 'Paint the wooden fence in the same colour as the shed.'],
+};
+const PREP = {
+  question: 'The paint will peel until the old varnish is sanded off and each plank is primed again (the primer does not stick to varnish that is still glossy). That\'s work outside this change. How should I handle it?',
+  options: ['Note it, you sand (Recommended)', 'Already sanded'],
+  descriptions: ['Write the sanding steps down and leave them to you.', 'The planks are sanded and primed already.'],
+};
+
+test('a long question behind the gutter is read whole, in the picker and on the review', () => {
+  const first = readQuestionPicker(pane('pane-ask-gutter-first.txt'));
+  assert.equal(first.question, SCOPE.question);
+  assert.ok(matchQuestion(first, SCOPE).ok);
+  const review = readQuestionPicker(pane('pane-ask-gutter-review.txt'));
+  assert.equal(review.step, 'review');
+  assert.deepEqual(review.answers, [{ question: SCOPE.question, answer: 'Shed and fence' }, { question: PREP.question, answer: 'Note it, you sand (Recommended)' }]);
+  assert.ok(matchReview(review, [{ ...SCOPE, pick: 1 }, { ...PREP, pick: 0 }]).ok);
+});
+
 test('the review of several answers, a multi-select question and a wrapped label', () => {
   const review = readQuestionPicker(pane('pane-ask-two-review.txt'));
   assert.equal(review.step, 'review');
@@ -118,6 +141,18 @@ test('an approval: claude\'s permission dialogs, old and new, with what is asked
   assert.equal(writeNarrow.options[writeNarrow.approve].label, 'Yes', 'not the wrapped "Yes, and switch to accept edits" row');
   assert.equal(writeNarrow.options[writeNarrow.deny].label, 'No');
   assert.equal(writeNarrow.deny, 2);
+
+  // Captured live from claude 2.1.336: an MCP tool's prompt, its arguments and description under the server's name, and
+  // with an ask rule (a production server's) the rule's note over the options. Longer than a command's, still shown whole.
+  const mcp = readApproval(pane('pane-permission-mcp.txt'), 'claude');
+  assert.equal(mcp.what, 'Tool use');
+  assert.equal(mcp.complete, true);
+  assert.equal(mcp.options[mcp.approve].label, 'Yes');
+  assert.equal(mcp.options[mcp.deny].label, 'No');
+  const mcpAsk = readApproval(pane('pane-permission-mcp-auto.txt'), 'claude');
+  assert.equal(mcpAsk.complete, true, 'seven lines of detail are not too many to answer from the page');
+  assert.ok(mcpAsk.detail.some((l) => /overrides auto mode/.test(l)));
+  assert.ok(mcpAsk.detail.some((l) => /let auto mode decide/.test(l)));
 
   const noOnce = pane('pane-permission-bash.txt').replace('❯ 1. Yes\n', '❯ 1. Yes, and don\'t ask again for date\n');
   assert.notEqual(noOnce, pane('pane-permission-bash.txt'));
@@ -201,6 +236,16 @@ test('answering two questions: each pick, then Submit answers on the review, che
   assert.equal(done.moves, 3);
 });
 
+test('two long questions behind the gutter are answered and submitted', async () => {
+  // The stand-in draws its own description under each label.
+  const own = (q) => ({ ...q, descriptions: q.options.map((o) => `${o} is one of the options`) });
+  const scope = own(SCOPE);
+  const prep = own(PREP);
+  const { io, picker } = paneOf({ gutter: 100, questions: [{ ...scope, header: 'Scope' }, { ...prep, header: 'Prep' }] });
+  await answerQuestions(io, [{ ...scope, pick: 1 }, { ...prep, pick: 0 }]);
+  assert.deepEqual(picker.state.done, { answers: ['Shed and fence', 'Note it, you sand (Recommended)'] });
+});
+
 test('a highlight left on another row is counted from, not from the first', async () => {
   const { io, picker, pressed } = paneOf(TWO);
   picker.press('Down');
@@ -269,7 +314,7 @@ test('approving and denying claude\'s permission dialog, and refusing a differen
 test('an approval too long for the page to show in full is answered in the TUI tab alone, and a clipped part counts', async () => {
   const codex = (command) => [
     'Would you like to run the following command?', '',
-    ...Array.from({ length: 7 }, (_, i) => `  Reason line ${i + 1}`),
+    ...Array.from({ length: 31 }, (_, i) => `  Reason line ${i + 1}`),
     `  $ ${command}`, '',
     '› 1. Yes, proceed (y)',
     '  3. No, and tell Codex what to do differently (esc)', '',
@@ -277,11 +322,11 @@ test('an approval too long for the page to show in full is answered in the TUI t
   ].join('\n');
   const long = readApproval(codex('npm test'));
   assert.equal(long.complete, false, 'more lines than the page shows');
-  assert.equal(long.detail.length, 6, 'the command, the 8th line, is not among them');
+  assert.equal(long.detail.length, 30, 'the command, the 33rd line, is not among them');
   assert.equal(matchApproval(long, { key: long.key }).why, 'incomplete');
   // The part the page never showed still tells two approvals apart.
   assert.notEqual(readApproval(codex('rm -rf /')).key, long.key);
-  const wide = readApproval(codex(`echo ${'x'.repeat(400)}`).replace(/ {2}Reason line [2-7]\n/g, ''));
+  const wide = readApproval(codex(`echo ${'x'.repeat(400)}`).replace(/ {2}Reason line (?:[2-9]|[12][0-9]|3[01])\n/g, ''));
   assert.equal(wide.complete, false, 'a line longer than the page keeps');
 });
 

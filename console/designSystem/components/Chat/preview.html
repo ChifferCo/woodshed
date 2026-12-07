@@ -1,4 +1,4 @@
-<!-- @dsCard group="Panes" height=620 subtitle="A turn: a message, a folded work log, the turn's changes, a reply with code, the live log, a question to answer, an approval, Working, the composer, and a stopped session's foot in its place" -->
+<!-- @dsCard group="Panes" height=720 subtitle="A turn: a message, a folded work log, the turn's changes, a reply with code, the live log, a question to answer, an approval, Working, the composer, and a stopped session's foot in its place" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font:15px/1.5 "Red Hat Display",system-ui,sans-serif}
@@ -38,7 +38,7 @@
  .ask-err{margin:8px 0 0;font-size:12.5px;color:var(--bad)}
  .needs.appr{flex-wrap:wrap}
  .appr .what{flex:1 1 260px}
- .appr pre{flex:1 1 100%;order:3;margin:0;padding:6px 10px;border:1px solid var(--line-soft);border-radius:6px;background:var(--stopped);font:12px/1.5 "Red Hat Mono",monospace;color:var(--ink)}
+ .appr pre{flex:1 1 100%;order:3;margin:0;max-height:min(24em,45vh);overflow:auto;white-space:pre-wrap;padding:6px 10px;border:1px solid var(--line-soft);border-radius:6px;background:var(--stopped);font:12px/1.5 "Red Hat Mono",monospace;color:var(--ink)}
  .appr .acts{display:flex;gap:6px;margin-left:auto} .appr .acts .btn{margin-left:0}
  .diff{border:1px solid var(--line);border-radius:8px;background:var(--ground);font-size:13px}
  .diff .what{color:var(--ink)}
@@ -95,6 +95,13 @@
   <div class="ask-foot"><span class="plain">Send answers</span><span>claude gets them in its terminal · or answer in the <span class="link">TUI tab</span></span></div></div>
  <div class="status needs appr"><span class="what"><b>Needs you</b> · codex asks: Would you like to run the following command?</span><pre>$ npm run migrate
 Reason: the tests need the new column</pre><span class="acts"><span class="plain">TUI tab</span><span class="plain">Deny</span><span class="btn">Approve</span></span></div>
+ <div class="status needs appr"><span class="what"><b>Needs you</b> · claude asks: Tool use: Do you want to proceed?</span><pre>demo — Lookup Tool: (MCP)
+q: "hello"
+About the demo — Lookup Tool:
+│ Look a thing up
+
+Rule mcp__demo from command line arguments overrides auto mode.
+/permissions to let auto mode decide</pre><span class="acts"><span class="plain">TUI tab</span><span class="plain">Deny</span><span class="btn">Approve</span></span></div>
  <p class="note">Denied: npm run migrate</p>
  <div class="status needs"><span><b>Needs you</b> · Reading what codex asks…</span></div>
  <div class="status done"><span><b>Denied</b> · waiting for codex</span></div>

@@ -3376,6 +3376,12 @@ test('a QA session\'s videos and still are kept by the console, and its comment 
   assert.ok(body.includes(`[page 1](${base}/1)`) && body.includes(`[page 2](${base}/2)`));
   assert.doesNotMatch(body, /github\.com\/.*\.webm|refs\/woodshed-qa/, 'nothing in the repo');
   assert.equal(session.qa.videos.length, 2, 'kept past the report');
+  // The check's summary carries the same links, which the AI reviews tab plays: with no still, before the report.
+  const summary = calls.checks.at(-1).summary;
+  assert.ok(summary.includes(`[page 1](${base}/1)`) && summary.includes(`[page 2](${base}/2)`), summary);
+  assert.doesNotMatch(summary, /qa-poster/);
+  assert.ok(summary.includes('**Recording**'), 'the player parser needs the marker');
+  assert.ok(summary.indexOf('**Recording**') < summary.indexOf('## TC-1'), summary);
 });
 
 test('a public repo\'s QA run links its videos with no sign-in, while its comments still name no console otherwise', async () => {
@@ -3687,6 +3693,25 @@ test('a review asked for again after one stopped with no verdict starts anew, an
   const s1 = unposted.fleet.sessions().find((x) => x.id === firstAsk.sessionId);
   Object.assign(s1, { status: 'stopped', review: { ...s1.review, conclusion: 'APPROVE', posted: false } });
   assert.equal((await unposted.fleet.reviewOnDemand({ project, number: 7, login: 'joel' })).outcome, 'started');
+});
+
+test('an explicit rerun starts a new review on the same head and reuses it while active', async () => {
+  const project = { name: 'r', repo: 'o/r', default: true };
+  const { fleet } = reviewSetup();
+  const ask = { project, number: 7, login: 'joel' };
+  const first = await fleet.reviewOnDemand(ask);
+  const [session] = fleet.sessions();
+  Object.assign(session, { status: 'stopped', review: { ...session.review, conclusion: 'APPROVE', posted: true } });
+
+  const rerun = { ...ask, rerun: true };
+  assert.equal((await fleet.reviewOnDemand({ ...rerun, login: 'mia' })).status, 403);
+  assert.deepEqual(await fleet.reviewOnDemand(ask), { outcome: 'reviewed', sessionId: first.sessionId });
+  const second = await fleet.reviewOnDemand(rerun);
+  assert.equal(second.outcome, 'started');
+  assert.notEqual(second.sessionId, first.sessionId);
+  assert.equal(fleet.find(second.sessionId).review.sha, session.review.sha);
+  assert.deepEqual(await fleet.reviewOnDemand(rerun), { outcome: 'running', sessionId: second.sessionId });
+  assert.equal(fleet.sessions().length, 2);
 });
 
 test('a review runs whom its author chose, and says so on the pull request', async () => {
@@ -4211,6 +4236,39 @@ test('a review\'s APPROVE waits for QA when the pull request carries the QA labe
   assert.equal(t.fleet.sessions()[0].review.held, null, 'released once');
 });
 
+test('a same-head rerun waits for a held approval to finish posting before it can request changes', async () => {
+  const t = heldSetup();
+  const qa = await approveThenQa(t, null);
+  await settle();
+  const ask = { project: { name: 'r', repo: 'o/r', default: true }, number: 7, login: 'joel', rerun: true };
+  const blocked = { outcome: 'refused', status: 409, reason: 'a review of #7 is waiting for its QA verdict to be posted: try again once it finishes' };
+  assert.deepEqual(await t.fleet.reviewOnDemand(ask), blocked);
+
+  const createReview = t.github.createReview;
+  let startedPosting;
+  const posting = new Promise((resolve) => { startedPosting = resolve; });
+  let resumePosting;
+  const paused = new Promise((resolve) => { resumePosting = resolve; });
+  t.github.createReview = async (...args) => {
+    startedPosting();
+    await paused;
+    return createReview(...args);
+  };
+  const finishing = t.fleet.qaFinished(qa, { verdict: QA_VERDICT, report: '## TC-1: passed', sha: qa.qa.sha, costUsd: 1 });
+  await Promise.race([posting, finishing.then(() => assert.fail('QA finished without posting the held verdict'))]);
+  try {
+    assert.deepEqual(await t.fleet.reviewOnDemand(ask), blocked);
+  } finally {
+    resumePosting();
+    await finishing;
+  }
+
+  const rerun = await t.fleet.reviewOnDemand(ask);
+  assert.equal(rerun.outcome, 'started');
+  await t.fleet.reviewFinished(t.fleet.find(rerun.sessionId), { ...REVIEW_RESULT, conclusion: 'REQUEST_CHANGES' });
+  assert.deepEqual(t.calls.reviews.map(({ event }) => event), ['APPROVE', 'REQUEST_CHANGES']);
+});
+
 test('a held approval keeps its reviewers in the heading when QA releases it', async () => {
   const review = { ...HELD_GATES.review, heading: '## Claude review' };
   const t = heldSetup({
@@ -4234,6 +4292,27 @@ test('QA that fails turns the held approval into REQUEST_CHANGES; QA with nothin
   await approveThenQa(skipped, { conclusion: 'neutral', title: 'Not covered: nothing to test', status: '⏭️', total: 0 });
   assert.deepEqual(skipped.calls.reviews.map((r) => r.event), ['APPROVE']);
   assert.match(skipped.calls.reviews[0].body, /QA: Not covered: nothing to test\.$/);
+});
+
+test('an approving rerun preserves completed QA on the same head', async () => {
+  for (const verdict of [
+    { ...QA_VERDICT, conclusion: 'failure', title: 'Fail: 1 test case failed' },
+    QA_VERDICT,
+  ]) {
+    const t = heldSetup();
+    const qa = await approveThenQa(t, verdict);
+    await settle();
+    const rerun = await t.fleet.reviewOnDemand({
+      project: { name: 'r', repo: 'o/r', default: true }, number: 7, login: 'joel', rerun: true,
+    });
+    assert.equal(rerun.outcome, 'started');
+    await t.fleet.reviewFinished(t.fleet.find(rerun.sessionId), REVIEW_RESULT);
+    const expected = verdict.conclusion === 'failure' ? 'REQUEST_CHANGES' : 'APPROVE';
+    assert.deepEqual(t.calls.reviews.map(({ event, sha }) => [event, sha]), [[expected, qa.qa.sha], [expected, qa.qa.sha]]);
+    assert.ok(t.calls.reviews[1].body.includes(verdict.title));
+    assert.doesNotMatch(t.calls.reviews[1].body, /QA did not start/);
+    assert.equal(t.fleet.sessions().filter((s) => s.trigger === 'qa').length, 1);
+  }
 });
 
 test('without the QA label the approval goes out at once, and a held one is dropped when the head moved during QA', async () => {

@@ -13,7 +13,7 @@ import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer, UNBOUND_PULL } from './prAnnouncer.mjs';
-import { finishedComment, qaNotStartedComment, runningComment } from './qaSessions.mjs';
+import { finishedComment, qaNotStartedComment, runningComment, videoLine } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
@@ -3205,15 +3205,13 @@ export function createFleet({
     if (!ours) console.warn('fleet: QA check skipped, not the pull request\'s commit', { id: session.id, number: session.number, reported: sha, started: session.qa.sha });
     const checkUrl = ours ? await safely('QA check', () => gh.createCheckRun({
       sha, name: session.qa.check ?? 'QA', conclusion: verdict.conclusion, title: verdict.title,
-      summary: `${verdict.status}\n\n${report}`.trim(), detailsUrl: sessionUrl, externalId: session.id,
+      summary: `${verdict.status}\n\n${videos.length ? `${videoLine(videos, null, open)}\n\n` : ''}${report}`.trim(), detailsUrl: sessionUrl, externalId: session.id,
     })) : null;
     update(session, { qa: { ...session.qa, conclusion: verdict.conclusion, title: verdict.title, testedSha: sha, costUsd } });
     console.log('fleet: QA finished', { id: session.id, number: session.number, conclusion: verdict.conclusion, total: verdict.total, costUsd, checkPosted: Boolean(checkUrl) });
     // Only the commit this session was started on: a report naming another sha did not test what that approval waits for.
     if (sha === session.qa.sha) {
-      const failed = verdict.conclusion === 'failure';
-      const qaLine = failed ? `The review approved this commit, but QA failed (${verdict.title}): see the QA comment.` : `QA: ${verdict.title}.`;
-      await safely('held approval after QA', () => releaseHeldApproval(project, session.number, { sha, failed, qaLine }));
+      await releaseApprovalWithQaResult(project, session.number, sha, verdict);
     }
     // In the background: the session waits on this reply, and the stop saves its home through it first.
     stop(session, `QA finished: ${verdict.title}`)
@@ -3267,12 +3265,13 @@ export function createFleet({
    * session a tagged commit starts (reviewOnTag), on the pull request's head as it is now, tag or not. Only the author
    * may ask, since it runs on their own sign-ins and their choice on My settings, and only where the project's review
    * runs in a session. A head a review session gave its verdict on, or is reviewing, answers with that session; one whose
-   * review failed, was stopped with no verdict, or whose verdict GitHub did not take may be asked again. One ask at a
+   * review failed, was stopped with no verdict, or whose verdict GitHub did not take may be asked again. An explicit
+   * rerun can also review a head with a posted verdict. One ask at a
    * time for each pull request, and one start (startReview), so two at once cannot both start a session.
-   * @param {{project: object, number: number, login: string}} args
+   * @param {{project: object, number: number, login: string, rerun?: boolean}} args
    * @returns {Promise<{outcome: 'started'|'running'|'reviewed', sessionId: string}|{outcome: 'refused', status: number, reason: string}>}
    */
-  async function reviewOnDemand({ project, number, login }) {
+  async function reviewOnDemand({ project, number, login, rerun = false }) {
     const key = `${project.name}#${number}`;
     if (askingReview.has(key) || startingReview.has(key)) {
       console.log('fleet: review asked for, refused', { number, login, reason: 'already being asked for', ...projectField(project) });
@@ -3280,13 +3279,13 @@ export function createFleet({
     }
     askingReview.add(key);
     try {
-      return await askReview({ project, number, login });
+      return await askReview({ project, number, login, rerun });
     } finally {
       askingReview.delete(key);
     }
   }
 
-  async function askReview({ project, number, login }) {
+  async function askReview({ project, number, login, rerun }) {
     const refused = (status, reason) => {
       console.log('fleet: review asked for, refused', { number, login, reason, ...projectField(project) });
       return { outcome: 'refused', status, reason };
@@ -3313,14 +3312,19 @@ export function createFleet({
     }
     if (pull.state !== 'open') return refused(409, `#${number} is not open`);
     if (pull.draft) return refused(409, `#${number} is a draft: mark it ready for review first`);
+    // The held approval can still submit a verdict after its review session stopped.
+    const releaseKey = heldApprovalKey(project, number, pull.head.sha);
+    if (rerun && (publishingHeldApprovals.has(releaseKey) || heldApproval(project, number, pull.head.sha))) {
+      return refused(409, `a review of #${number} is waiting for its QA verdict to be posted: try again once it finishes`);
+    }
     const done = state.sessions.filter((s) => isReview(s) && s.number === number && onProject(s, project) && s.review.sha === pull.head.sha
-      && (ACTIVE_STATUSES.has(s.status) || (s.review.conclusion && s.review.posted !== false))).at(-1);
+      && (ACTIVE_STATUSES.has(s.status) || (!rerun && s.review.conclusion && s.review.posted !== false))).at(-1);
     if (done) {
       const outcome = ACTIVE_STATUSES.has(done.status) ? 'running' : 'reviewed';
       console.log('fleet: review asked for', { number, login, outcome, id: done.id, ...projectField(project) });
       return { outcome, sessionId: done.id };
     }
-    const started = await startReview({ project, gates, number, login, owner, pull, asked: true });
+    const started = await startReview({ project, gates, number, login, owner, pull });
     if (started.outcome !== 'started') return refused(409, started.reason);
     console.log('fleet: review asked for', { number, login, outcome: 'started', id: started.sessionId, ...projectField(project) });
     return started;
@@ -3532,6 +3536,13 @@ export function createFleet({
     const qa = await safely('QA after a held approval', () => qaAfterReview({ number: session.number, project: project.name }));
     const pending = qa?.outcome === 'started' || (qa?.outcome === 'ignored' && qa.reason === QA_ALREADY_RUNNING);
     if (pending) return;
+    // QA runs once per commit after approval. A code review of that commit again must carry its existing QA result.
+    const completed = state.sessions.findLast((s) => isQa(s) && s.number === session.number && onProject(s, project)
+      && s.qa.sha === sha && s.qa.testedSha === sha && s.qa.conclusion);
+    if (completed) {
+      await releaseApprovalWithQaResult(project, session.number, sha, completed.qa);
+      return;
+    }
     const reason = qa?.reason ?? 'no QA session could start';
     console.warn('fleet: held approval released, QA did not start', { id: session.id, number: session.number, reason });
     await safely('held approval without QA', () => releaseHeldApproval(project, session.number, { sha, failed: false, qaLine: `QA did not start: ${reason}.` }));
@@ -3591,21 +3602,37 @@ export function createFleet({
     if (holding.some((s) => s.review.held?.sha !== sha)) await qaAfterReview({ number: session.number, project: project.name });
   }
 
+  async function releaseApprovalWithQaResult(project, number, sha, { conclusion, title }) {
+    const failed = conclusion === 'failure';
+    const qaLine = failed ? `The review approved this commit, but QA failed (${title}): see the QA comment.` : `QA: ${title}.`;
+    await safely('held approval after QA', () => releaseHeldApproval(project, number, { sha, failed, qaLine }));
+  }
+
+  // Claiming a release clears the held record before GitHub answers. Keep reruns blocked through that window too.
+  const publishingHeldApprovals = new Set();
+  const heldApprovalKey = (project, number, sha) => `${skipKey(project, number)}@${sha}`;
+
   async function releaseHeldApproval(project, number, { sha, failed, qaLine }) {
     const review = heldApproval(project, number, sha);
     if (!review) return;
     const gh = githubOf(project);
     const { heading = review.review.heading, summary, inlineComments, resolved } = review.review.held;
-    update(review, { review: { ...review.review, held: null } });
-    const head = (await safely('pull request for a held approval', () => gh.pull(number)))?.head?.sha;
-    if (head !== sha) {
-      console.log('fleet: held approval dropped, the head moved since', { id: review.id, number, sha, head: head ?? null });
-      return;
+    const key = heldApprovalKey(project, number, sha);
+    publishingHeldApprovals.add(key);
+    try {
+      update(review, { review: { ...review.review, held: null } });
+      const head = (await safely('pull request for a held approval', () => gh.pull(number)))?.head?.sha;
+      if (head !== sha) {
+        console.log('fleet: held approval dropped, the head moved since', { id: review.id, number, sha, head: head ?? null });
+        return;
+      }
+      const verdict = failed ? 'REQUEST_CHANGES' : 'APPROVE';
+      const ok = await sendVerdict(review, gh, { conclusion: verdict, body: `${heading} — ${verdict}\n\n${summary}\n\n${qaLine}`.trim(), inlineComments, sha });
+      if (ok && !failed) await resolveFixedThreads(review, gh, resolved);
+      console.log('fleet: held approval released', { id: review.id, number, verdict, ok });
+    } finally {
+      publishingHeldApprovals.delete(key);
     }
-    const verdict = failed ? 'REQUEST_CHANGES' : 'APPROVE';
-    const ok = await sendVerdict(review, gh, { conclusion: verdict, body: `${heading} — ${verdict}\n\n${summary}\n\n${qaLine}`.trim(), inlineComments, sha });
-    if (ok && !failed) await resolveFixedThreads(review, gh, resolved);
-    console.log('fleet: held approval released', { id: review.id, number, verdict, ok });
   }
 
   // Only submits when the reviewed commit is still the head: a push since makes the review stale, so it is dropped

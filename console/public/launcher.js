@@ -583,7 +583,7 @@
     let grokCatalog = null;
     // A Grok model typed before its list came, and not on it: the text box stays, with what was typed (showGrokCatalog).
     let grokTyped = false;
-    const typedModel = () => ownAgent() && agent.value !== 'antigravity' && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
+    const typedModel = () => ownAgent() && (agent.value !== 'antigravity' || antigravityCatalog?.source !== 'team' || antigravityCatalog.note || antigravityTyped) && !(agent.value === 'grok' && grokCatalog?.models?.length && !grokTyped);
     const modelValue = () => (typedModel() ? modelText.value.trim() : model.value);
     const effort = select('l-effort', EFFORTS);
     const effortField = field('l-effort', 'Effort', effort);
@@ -728,6 +728,10 @@
       catalogNote.hidden = !catalog?.note;
     }
     modelText.addEventListener('input', () => {
+      if (agent.value === 'antigravity' && antigravityTyped && !modelText.value.trim()) {
+        antigravityTyped = false;
+        showAntigravityCatalog();
+      }
       if (agent.value === 'grok' && grokTyped && !modelText.value.trim()) {
         grokTyped = false;
         showGrokCatalog();
@@ -756,17 +760,27 @@
     // Antigravity's, the Gemini API's list on the team key (GET /api/my/antigravity-models, antigravityModels.mjs), newest
     // first; the built-in names while it has not come or cannot be read.
     let antigravityCatalog = null;
+    // A model typed before the live list came, and not on it: the box stays, with what was typed.
+    let antigravityTyped = false;
     function antigravityModelOptions() {
       const live = antigravityCatalog?.source === 'team' ? antigravityCatalog.models.map((m) => [m.slug, m.slug, m.description || m.name]) : [];
       return live.length ? [ANTIGRAVITY_MODELS[0], ...live] : ANTIGRAVITY_MODELS;
     }
+    // The built-in names go stale as Google ships models, so with no live list the model is typed, not picked.
+    function showAntigravityCatalog() {
+      const was = !modelText.hidden ? modelText.value.trim() : '';
+      if (was) antigravityTyped = !(antigravityCatalog?.models ?? []).some((m) => m.slug === was);
+      const typed = typedModel();
+      model.hidden = typed;
+      modelText.hidden = !typed;
+      if (!typed) { keepPick(model, modelOptions()); if (was) model.value = was; }
+      showPicked();
+    }
     function loadAntigravityCatalog() {
       W.getJson('/api/my/antigravity-models').then((answer) => {
         antigravityCatalog = answer;
-        if (agent.value !== 'antigravity') return;
-        keepPick(model, modelOptions());
-        showPicked();
-      }, () => {});
+        if (agent.value === 'antigravity') showAntigravityCatalog();
+      }, () => { antigravityCatalog = null; if (agent.value === 'antigravity') showAntigravityCatalog(); });
     }
     function loadGrokCatalog() {
       W.getJson('/api/my/grok-models').then((answer) => {
@@ -791,6 +805,7 @@
       const codex = agent.value === 'codex';
       const grok = agent.value === 'grok';
       // A Grok model typed while there was no list stays typed when the list that came since does not have it.
+      if (switched && agent.value === 'antigravity') antigravityTyped = Boolean(modelText.value) && !(antigravityCatalog?.models ?? []).some((m) => m.slug === modelText.value);
       if (switched && grok) grokTyped = Boolean(modelText.value) && !(grokCatalog?.models ?? []).some((m) => m.slug === modelText.value);
       const own = ownAgent();
       const typed = typedModel();
@@ -816,6 +831,7 @@
           if ([...s.options].some((o) => o.value === v)) s.value = v;
         }
         // A Grok model typed before its list came, and on it now: picked in the menu.
+        if (agent.value === 'antigravity' && was.text && !typedModel() && [...model.options].some((o) => o.value === was.text)) model.value = was.text;
         if (grok && was.text && !typedModel() && [...model.options].some((o) => o.value === was.text)) model.value = was.text;
         if (codex) keepPick(effort, codexEffortOptions());
         if (grok) keepPick(effort, grokEffortOptions());

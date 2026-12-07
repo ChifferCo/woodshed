@@ -274,7 +274,7 @@ Verdict: APPROVE
   // one. Mine needs a signed-in octocat, which a stub of the page's data call gives.
   session('abcd7777', 26627, 'Merge Shared and My Woodshed tabs', { status: 'running', state: 'done', stoppedAt: null, stopReason: null, assignee: 'octocat' }),
   session('bcde8888', 26590, 'Fix CSV upload for large files', { kind: 'issue', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, startedBy: 'ana-dev', assignee: 'octocat' }),
-  // On a second and a third project: the rail marks each in its colour, with a filter chip per project, when the
+  // On a second and a third project: the rail marks each in its colour, with a project dropdown to filter by, when the
   // console has more than one, as with WOODSHED_PROJECTS='[{"name":"example-repo","repo":"example-org/example-repo","default":true},
   // {"name":"example-api","repo":"example-org/example-api"},{"name":"example-web","repo":"example-org/example-web"}]'.
   session('beef4242', 26631, 'Rate limit the public API', { project: 'example-api', repo: 'example-org/example-api', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat' }),
@@ -587,6 +587,9 @@ function serveSessionApp(consolePort) {
       res.end('the dev console is not up yet\n');
     });
     req.pipe(upstream);
+    // A browser that went away ends its request to the console too: a live stream left open behind it would be counted
+    // as an open page (console/pageLayout.mjs), and held until its five minutes are up.
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
   });
   front.on('upgrade', (req, socket, head) => {
     if (!isSessionAppHost(req.headers.host)) return socket.end('HTTP/1.1 421 Misdirected Request\r\n\r\n');

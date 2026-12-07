@@ -8,9 +8,12 @@ test('what a running session waits on its person for', () => {
   assert.equal(waitsFor(running('a', 'needs-you')), 'needs-you');
   assert.equal(waitsFor(running('a', 'done')), 'done');
   assert.equal(waitsFor(running('a', 'working')), null);
-  // In review, or waiting on a background job on its pull request: nobody yet.
+  // In review, or waiting on a background job, with a pull request or before one: nobody yet.
   assert.equal(waitsFor(running('a', 'done', { slackWaiting: true })), null);
   assert.equal(waitsFor(running('a', 'done', { shells: 1, prUrl: 'https://github.com/o/r/pull/1' })), null);
+  assert.equal(waitsFor(running('a', 'done', { shells: 1 })), null);
+  // A question asked of the session that started it waits on its person.
+  assert.equal(waitsFor(running('a', 'done', { askedAt: 1 })), 'needs-you');
   assert.equal(waitsFor({ id: 'a', status: 'stopped', state: 'needs-you' }), null);
 });
 
@@ -198,4 +201,24 @@ test('an answer with a field of an odd shape is read, not thrown on', () => {
   assert.equal(pausedFor({ status: 'stopped', stopReason: 7 }), null);
   const odd = { login: 'octocat', sessions: [{ id: 'a', owner: 'octocat', status: 'stopped', stopReason: ['idle for 2 h'], title: 'T' }] };
   assert.doesNotThrow(() => attention(odd, attention(odd, null, { first: true }).now));
+});
+
+test('a turn that ends on a background job rings only once the job is over and claude stops again', () => {
+  const body = (more) => ({ login: 'octocat', sessions: [running('a', 'done', { owner: 'octocat', ...more })] });
+  let { now } = attention({ login: 'octocat', sessions: [running('a', 'working', { owner: 'octocat' })] }, null, { first: true });
+  // Its turn ends while a CI poll runs in the background, before any pull request: nothing yet.
+  let read = attention(body({ shells: 1 }), now);
+  assert.deepEqual(read.notify, []);
+  // The poll ends, claude wakes, works on what it found, and stops with nothing left to wait on.
+  read = attention({ login: 'octocat', sessions: [running('a', 'working', { owner: 'octocat' })] }, read.now);
+  assert.deepEqual(read.notify, []);
+  read = attention(body({}), read.now);
+  assert.deepEqual(read.notify.map((n) => [n.kind, n.body]), [['done', 'Done: claude finished its turn.']]);
+});
+
+test('a question asked of the session that started it rings as needing you, and counts on the badge', () => {
+  const { now } = attention({ login: 'octocat', sessions: [running('a', 'working', { owner: 'octocat' })] }, null, { first: true });
+  const read = attention({ login: 'octocat', sessions: [running('a', 'done', { owner: 'octocat', askedAt: 1 })] }, now);
+  assert.equal(read.badge, 1);
+  assert.deepEqual(read.notify.map((n) => n.kind), ['needs-you']);
 });
