@@ -463,7 +463,7 @@ page has a tab for each:
 
 | State | Container | Moves on when |
 | --- | --- | --- |
-| **Working** | running (or queued, starting, stopping) | claude's turn ends, or it asks something. Paused at 8 hours. *Waiting on a job* is here too: claude's turn ended on an open pull request with a background shell still waiting on something that ends (a poll loop or `sleep`, a `gh`, `curl` or `aws … wait` check, a test or build run; a dev server does not count), and it wakes itself when the shell ends |
+| **Working** | running (or queued, starting, stopping) | claude's turn ends, or it asks something. Paused at 8 hours. *Waiting on a job* is here too: claude's turn ended on an open pull request with a background shell still waiting on something that ends (a poll loop or `sleep`, a `gh`, `curl` or `aws … wait` check, a test or build run, another session it waits on with `woodshed-session wait` or `--wait`; a dev server does not count), and it wakes itself when the shell ends |
 | **Waiting for input**: *needs you*, *done*, *in review* | running | someone answers, review feedback comes in, the PR is posted to Slack, or an hour passes |
 | **Waiting for input**: *paused* | stopped | it is resumed. With no pull request it is deleted 7 days after it stopped |
 | **Stopped** (folded) | stopped | it is resumed. Someone pressed Stop on the console; otherwise the same as *paused*. A question from Slack goes to Ended instead |
