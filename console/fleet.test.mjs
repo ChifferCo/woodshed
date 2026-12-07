@@ -4194,6 +4194,27 @@ test('QA that fails turns the held approval into REQUEST_CHANGES; QA with nothin
   assert.match(skipped.calls.reviews[0].body, /QA: Not covered: nothing to test\.$/);
 });
 
+test('an approving rerun preserves completed QA on the same head', async () => {
+  for (const verdict of [
+    { ...QA_VERDICT, conclusion: 'failure', title: 'Fail: 1 test case failed' },
+    QA_VERDICT,
+  ]) {
+    const t = heldSetup();
+    const qa = await approveThenQa(t, verdict);
+    await settle();
+    const rerun = await t.fleet.reviewOnDemand({
+      project: { name: 'r', repo: 'o/r', default: true }, number: 7, login: 'joel', rerun: true,
+    });
+    assert.equal(rerun.outcome, 'started');
+    await t.fleet.reviewFinished(t.fleet.find(rerun.sessionId), REVIEW_RESULT);
+    const expected = verdict.conclusion === 'failure' ? 'REQUEST_CHANGES' : 'APPROVE';
+    assert.deepEqual(t.calls.reviews.map(({ event, sha }) => [event, sha]), [[expected, qa.qa.sha], [expected, qa.qa.sha]]);
+    assert.ok(t.calls.reviews[1].body.includes(verdict.title));
+    assert.doesNotMatch(t.calls.reviews[1].body, /QA did not start/);
+    assert.equal(t.fleet.sessions().filter((s) => s.trigger === 'qa').length, 1);
+  }
+});
+
 test('without the QA label the approval goes out at once, and a held one is dropped when the head moved during QA', async () => {
   const unlabeled = heldSetup();
   unlabeled.github.pull = async () => ({ ...HELD_PULL, labels: [] });

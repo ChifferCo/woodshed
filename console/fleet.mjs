@@ -3176,9 +3176,7 @@ export function createFleet({
     console.log('fleet: QA finished', { id: session.id, number: session.number, conclusion: verdict.conclusion, total: verdict.total, costUsd, checkPosted: Boolean(checkUrl) });
     // Only the commit this session was started on: a report naming another sha did not test what that approval waits for.
     if (sha === session.qa.sha) {
-      const failed = verdict.conclusion === 'failure';
-      const qaLine = failed ? `The review approved this commit, but QA failed (${verdict.title}): see the QA comment.` : `QA: ${verdict.title}.`;
-      await safely('held approval after QA', () => releaseHeldApproval(project, session.number, { sha, failed, qaLine }));
+      await releaseApprovalWithQaResult(project, session.number, sha, verdict);
     }
     // In the background: the session waits on this reply, and the stop saves its home through it first.
     stop(session, `QA finished: ${verdict.title}`)
@@ -3503,6 +3501,13 @@ export function createFleet({
     const qa = await safely('QA after a held approval', () => qaAfterReview({ number: session.number, project: project.name }));
     const pending = qa?.outcome === 'started' || (qa?.outcome === 'ignored' && qa.reason === QA_ALREADY_RUNNING);
     if (pending) return;
+    // QA runs once per commit after approval. A code review of that commit again must carry its existing QA result.
+    const completed = state.sessions.findLast((s) => isQa(s) && s.number === session.number && onProject(s, project)
+      && s.qa.sha === sha && s.qa.testedSha === sha && s.qa.conclusion);
+    if (completed) {
+      await releaseApprovalWithQaResult(project, session.number, sha, completed.qa);
+      return;
+    }
     const reason = qa?.reason ?? 'no QA session could start';
     console.warn('fleet: held approval released, QA did not start', { id: session.id, number: session.number, reason });
     await safely('held approval without QA', () => releaseHeldApproval(project, session.number, { sha, failed: false, qaLine: `QA did not start: ${reason}.` }));
@@ -3560,6 +3565,12 @@ export function createFleet({
       await releaseHeldApproval(project, session.number, { sha, failed: false, qaLine: `QA did not finish: ${reason}.` });
     }
     if (holding.some((s) => s.review.held?.sha !== sha)) await qaAfterReview({ number: session.number, project: project.name });
+  }
+
+  async function releaseApprovalWithQaResult(project, number, sha, { conclusion, title }) {
+    const failed = conclusion === 'failure';
+    const qaLine = failed ? `The review approved this commit, but QA failed (${title}): see the QA comment.` : `QA: ${title}.`;
+    await safely('held approval after QA', () => releaseHeldApproval(project, number, { sha, failed, qaLine }));
   }
 
   // Claiming a release clears the held record before GitHub answers. Keep reruns blocked through that window too.
