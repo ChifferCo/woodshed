@@ -942,6 +942,21 @@ test('POST /answer answers a long question whose top scrolled off a short tmux p
   assert.deepEqual(done.body, { ok: true });
   assert.deepEqual(await answers(), { answers: ['Approve as revised (Recommended)'] });
   assert.deepEqual((await call('GET', '/prompt')).body, { prompt: null });
+
+  // Four valid max-size questions whose serialized JSON exceeds 64 KB still pass body-size checks (409 no-picker, not 400 body too large).
+  const hugePayload = JSON.stringify({
+    kind: 'question',
+    questions: Array.from({ length: 4 }, (_, i) => ({
+      question: `Q${i + 1}: ${'a"b\n'.repeat(1990)}`,
+      options: Array.from({ length: 8 }, (_, k) => `Option ${k + 1}: ${'o'.repeat(900)}`),
+      descriptions: Array.from({ length: 8 }, (_, k) => `Desc ${k + 1}: ${'d'.repeat(280)}`),
+      pick: 0,
+    })),
+  });
+  assert.ok(Buffer.byteLength(hugePayload) > 72_000);
+  const hugeRes = await call('POST', '/answer', 'sess', hugePayload);
+  assert.equal(hugeRes.status, 409);
+  assert.equal(hugeRes.body.why, 'no-picker');
 });
 
 test('POST /answer approves or denies the approval on screen, and refuses one the page did not show', async (t) => {

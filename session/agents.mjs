@@ -610,7 +610,7 @@ export function createAgents({
       if (a.answering) return { status: 409, body: { error: 'another answer is being typed: wait a moment' } };
       a.answering = true;
       const io = {
-        capture: () => capturePrompt((opts) => a.io.capture(opts), a.agent), keys: async (...keys) => { await a.io.keys(...keys); },
+        capture: () => capturePrompt((opts) => a.io.capture(opts), a.agent, { kind: body.kind }), keys: async (...keys) => { await a.io.keys(...keys); },
         agent: a.agent,
         ...(a.io.colours && { colored: () => a.io.capture({ ansi: true }) }),
         ...(a.io.typesText && { literal: (value) => a.io.literal(value) }),

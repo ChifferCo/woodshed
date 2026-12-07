@@ -241,7 +241,7 @@ export function readQuestionPicker(pane) {
   const walk = [...answers, ...(own ? [{ ...own, own: true }] : []), ...(next ? [{ ...next, next: true }] : [])];
   const at = walk.findIndex((o) => o.highlighted);
   return {
-    step: 'question', question: question.slice(0, MAX_QUESTION), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
+    step: 'question', question: question.slice(0, MAX_QUESTION + 1), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
     rows: walk, highlighted: at === -1 ? null : at,
   };
 }
@@ -271,7 +271,7 @@ function readReview(lines, head, end) {
   const at = options.findIndex((o) => o.highlighted);
   return {
     step: 'review',
-    answers: answers.map((a) => ({ question: squash(a.question).slice(0, MAX_QUESTION), answer: squash(a.answer) })),
+    answers: answers.map((a) => ({ question: squash(a.question).slice(0, MAX_QUESTION + 1), answer: squash(a.answer) })),
     options,
     highlighted: at === -1 ? null : at,
   };
@@ -316,11 +316,15 @@ function dropTips(raw, width) {
  */
 export function readApproval(pane, agent) {
   const lines = linesOf(pane);
+  const end = lastNonEmpty(lines);
+  if (end === -1) return null;
+  const footStart = bottomBlock(lines, end).start;
   const shapes = [['claude', CLAUDE_TITLE, CLAUDE_APPROVAL_FOOT], ['codex', CODEX_TITLE, CODEX_APPROVAL_FOOT]];
   for (const [who, titleRe, footRe] of shapes) {
     if (agent && agent !== who) continue;
-    const foot = lastIndex(lines, footRe);
-    if (foot === -1) continue;
+    const foot = lastIndex(lines, footRe, end + 1);
+    // A live approval's key hint sits at the bottom of the pane, never in scrollback above another prompt or turn.
+    if (foot === -1 || foot < footStart) continue;
     const title = lastIndex(lines, titleRe, foot);
     if (title === -1) continue;
     const rows = rowsOf(lines, title + 1, foot);
@@ -346,14 +350,14 @@ export function readApproval(pane, agent) {
     if (read) return read;
   }
   if (!agent || agent === 'grok') {
-    const read = grokApproval(lines);
+    const read = grokApproval(lines, end);
     if (read) return read;
   }
   if (!agent || agent === 'antigravity') {
-    const read = antigravityApproval(lines);
+    const read = antigravityApproval(lines, end);
     if (read) return read;
   }
-  if (!agent || agent === 'opencode') return opencodeApproval(lines);
+  if (!agent || agent === 'opencode') return opencodeApproval(lines, end);
   return null;
 }
 
@@ -385,23 +389,27 @@ function numberedApproval(agent, lines, title, from, rows, what, detail, extra =
 
 // Grok Build's: a title, what it asks under it, then numbered options down to a blank line or the end of the screen,
 // with no key hint of its own known under them. The last such title on screen is the live one.
-function grokApproval(lines) {
-  const title = lastIndex(lines, GROK_TITLE);
+function grokApproval(lines, paneEnd) {
+  const title = lastIndex(lines, GROK_TITLE, paneEnd + 1);
   if (title === -1) return null;
   const first = lines.findIndex((l, i) => i > title && ROW.test(l));
   if (first === -1) return null;
   let end = first + 1;
-  while (end < lines.length && lines[end].trim() && !RULE.test(lines[end])) end++;
+  while (end <= paneEnd && lines[end].trim() && !RULE.test(lines[end])) end++;
   const rows = rowsOf(lines, first, end);
   // Options numbered from 1, each once: anything else is a list the agent printed, not a prompt.
   if (!rows.length || rows.some((r, i) => r.n !== i + 1)) return null;
+  // At most Grok's one-line status bar sits under a live approval.
+  if (lines.slice(rows.at(-1).line + 1, paneEnd + 1).filter((l) => l.trim()).length > 1) return null;
   return numberedApproval('grok', lines, title, title, rows, null, asDrawn(lines.slice(title + 1, first)), { digits: true });
 }
 
 // Antigravity CLI's: found from its key hint up, to the rows (numbered from 1, each once) and the title over them.
-function antigravityApproval(lines) {
-  const foot = lastIndex(lines, AGY_FOOT);
+function antigravityApproval(lines, paneEnd) {
+  const foot = lastIndex(lines, AGY_FOOT, paneEnd + 1);
   if (foot === -1 || /\benter Select\b/.test(lines[foot])) return null;
+  // At most agy's `esc to cancel` footer line sits under its navigation hint.
+  if (lines.slice(foot + 1, paneEnd + 1).filter((l) => l.trim()).length > 1) return null;
   let first = -1;
   for (let i = foot - 1; i >= Math.max(0, foot - 30); i--) {
     if (/^\s*[>❯›]?\s*1\.\s/.test(lines[i])) {
@@ -424,11 +432,13 @@ function antigravityApproval(lines) {
 // wrap round the three (tui/src/routes/session/permission.tsx in 1.19.6), so no fixed keys reach Allow once from
 // wherever the TUI tab left it: answerApproval reads the pick from the colours (opencodeHighlight) and moves from there.
 // Esc rejects, whatever is picked.
-function opencodeApproval(raw) {
+function opencodeApproval(raw, paneEnd) {
   // Its panel is drawn inside a left border (`┃`), as its input box is.
   const lines = raw.map((l) => l.replace(/^\s*┃ ?/, ''));
-  const choices = lastIndex(lines, OPENCODE_CHOICES);
+  const choices = lastIndex(lines, OPENCODE_CHOICES, paneEnd + 1);
   if (choices === -1) return null;
+  // At most the panel's closing border / status line sits under the choices row.
+  if (raw.slice(choices + 1, paneEnd + 1).filter((l) => l.trim()).length > 1) return null;
   const title = lastIndex(lines, OPENCODE_TITLE, choices);
   if (title === -1) return null;
   const body = asDrawn(lines.slice(title + 1, choices));
@@ -521,38 +531,49 @@ export function readPrompt(pane, agent) {
 /**
  * Whether the visible pane ends on a prompt's bottom: a live prompt whose top scrolled off the screen needs scrollback
  * to be read whole, while a pane showing no prompt at its bottom never reads scrollback (where an answered prompt may
- * still sit).
+ * still sit). `kind` narrows to `'question'` or `'approval'` so answering one never expands scrollback for the other.
  * @param {string} pane
  * @param {string} [agent]
+ * @param {'question'|'approval'} [kind]
  */
-export function hasPromptBottom(pane, agent) {
+export function hasPromptBottom(pane, agent, kind) {
   const lines = linesOf(pane);
   const end = lastNonEmpty(lines);
   if (end === -1) return false;
   const foot = bottomBlock(lines, end);
-  if (!agent || agent === 'claude') {
+  const wantQuestion = !kind || kind === 'question';
+  const wantApproval = !kind || kind === 'approval';
+  if (wantQuestion && (!agent || agent === 'claude')) {
     if (PICKER_FOOT.test(foot.text)) return true;
     const reviewRows = rowsOf(lines, Math.max(0, end - 10), end + 1);
     if (reviewRows.some((r) => r.text === 'Submit answers')) return true;
-    if (CLAUDE_APPROVAL_FOOT.test(foot.text)) return true;
   }
-  if ((!agent || agent === 'codex') && CODEX_APPROVAL_FOOT.test(foot.text)) return true;
-  if ((!agent || agent === 'antigravity') && AGY_FOOT.test(foot.text) && !/\benter Select\b/.test(foot.text)) return true;
-  if (!agent || agent === 'opencode') {
-    if (lines.slice(Math.max(0, end - 5), end + 1).some((l) => OPENCODE_CHOICES.test(l.replace(/^\s*┃ ?/, '')))) return true;
+  if (wantApproval) {
+    if ((!agent || agent === 'claude') && CLAUDE_APPROVAL_FOOT.test(foot.text)) return true;
+    if ((!agent || agent === 'codex') && CODEX_APPROVAL_FOOT.test(foot.text)) return true;
+    if (!agent || agent === 'antigravity') {
+      const agyFoot = lastIndex(lines, AGY_FOOT, end + 1);
+      if (agyFoot !== -1 && !/\benter Select\b/.test(lines[agyFoot]) && lines.slice(agyFoot + 1, end + 1).filter((l) => l.trim()).length <= 1) return true;
+    }
+    if (!agent || agent === 'opencode') {
+      const choices = lastIndex(lines.map((l) => l.replace(/^\s*┃ ?/, '')), OPENCODE_CHOICES, end + 1);
+      if (choices !== -1 && lines.slice(choices + 1, end + 1).filter((l) => l.trim()).length <= 1) return true;
+    }
   }
   return false;
 }
 
 /**
  * Reads the pane for a live prompt: the visible screen first, and scrollback over it only when the visible screen ends
- * on a prompt whose top scrolled off.
+ * on a prompt (of `kind`, when given) whose top scrolled off.
  * @param {(opts?: {back?: number}) => Promise<string>} capture
  * @param {string} [agent]
+ * @param {{kind?: 'question'|'approval'}} [opts]
  */
-export async function capturePrompt(capture, agent) {
+export async function capturePrompt(capture, agent, { kind } = {}) {
   const visible = await capture();
-  if (readPrompt(visible, agent) || !hasPromptBottom(visible, agent)) return visible;
+  const found = readPrompt(visible, agent);
+  if ((found && (!kind || found.kind === kind)) || !hasPromptBottom(visible, agent, kind)) return visible;
   return capture({ back: PROMPT_SCROLLBACK });
 }
 

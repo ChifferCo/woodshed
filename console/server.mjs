@@ -413,6 +413,8 @@ const TERMINAL_PAGE = 'term.html';
 const TERMINAL_PAGE_SCRIPTS = ['vendor/xterm/xterm.js', 'vendor/xterm/addon-fit.js', 'vendor/xterm/addon-web-links.js',
   'vendor/xterm/addon-unicode11.js', 'vendor/xterm/addon-webgl.js', 'vendor/xterm/addon-canvas.js', 'terminalPage.js'];
 const MAX_BODY_BYTES = 16 * 1024;
+// Four max-size questions with options, descriptions and JSON escaping can pass 64 KB (matches session/statusd.mjs).
+const MAX_ANSWER_BODY_BYTES = 256 * 1024;
 // A whole .env file, JSON-escaped, under Secrets Manager's 64 KB.
 const MAX_SECRET_BODY_BYTES = 160 * 1024;
 const PEOPLE_RE = /^\/api\/people\/(invite|accept|decline|remove|slack|slack-confirm|assignable|github-sessions|admin|add|role|access|claude-plan)$/;
@@ -2599,7 +2601,7 @@ export function createHandler({
     if (req.method !== 'POST' || action === 'transcript' || action === 'prompt') return reply(res, 405, { error: 'not that method' });
     let body;
     try {
-      body = preset !== undefined ? preset : await readJson(req, action === 'answer' ? 64 * 1024 : MAX_BODY_BYTES);
+      body = preset !== undefined ? preset : await readJson(req, action === 'answer' ? MAX_ANSWER_BODY_BYTES : MAX_BODY_BYTES);
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }
@@ -2638,7 +2640,7 @@ export function createHandler({
     }
     let body;
     try {
-      body = await readJson(req, action === 'answer' ? 64 * 1024 : MAX_BODY_BYTES);
+      body = await readJson(req, action === 'answer' ? MAX_ANSWER_BODY_BYTES : MAX_BODY_BYTES);
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }

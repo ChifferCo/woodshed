@@ -843,3 +843,54 @@ test('a wrapped picker footer, checklist marks, and numbered lines inside the qu
   assert.equal(parsedPlain?.question, 'Approve the changes? ☐ Add approval gate 1. First blocking item 2. Second blocking item');
   assert.deepEqual(parsedPlain.options.map((o) => o.label), ['Approve', 'Revise']);
 });
+
+test('a stale approval in scrollback above a live long question never matches or receives Enter', async () => {
+  const approvalScreen = createPicker({ approval: { title: 'Do you want to proceed?', what: 'Run it', command: 'date > now.txt' } }).render();
+  const staleKey = readApproval(approvalScreen, 'claude').key;
+  const longText = `Approve the revised plan below? ${'Detailed step covering endpoints, schema, runtime, sandbox and tests. '.repeat(35)}End.`;
+  const questionScreen = createPicker({ gutter: 76, questions: [{ question: longText, header: 'Plan', options: ['Approve', 'Revise'] }] }).render();
+  const combined = `${approvalScreen}\n\n${questionScreen}`;
+  const visible = questionScreen.split('\n').slice(-20).join('\n');
+
+  assert.equal(readApproval(combined, 'claude'), null, 'an approval left in scrollback above a live question is not live');
+  assert.equal(hasPromptBottom(visible, 'claude', 'approval'), false, 'a question bottom does not trigger scrollback for an approval');
+
+  const backs = [];
+  const pressed = [];
+  const capture = async ({ back = 0 } = {}) => {
+    backs.push(back);
+    return back > 0 ? combined : visible;
+  };
+  await assert.rejects(
+    answerApproval({
+      capture: () => capturePrompt(capture, 'claude', { kind: 'approval' }),
+      keys: async (...keys) => { pressed.push(...keys); },
+      agent: 'claude',
+      sleep: async () => {},
+      waitMs: 50,
+    }, { decision: 'approve', key: staleKey }),
+    { why: 'no-approval' },
+  );
+  assert.deepEqual(backs, [0], 'no scrollback read when answering an approval over a question');
+  assert.deepEqual(pressed, [], 'never presses Enter onto the live question picker');
+});
+
+test('a screen question past MAX_QUESTION never matches a truncated 8000-character transcript entry', () => {
+  const full = `${'word '.repeat(1700)}tail`;
+  assert.ok(full.length > MAX_QUESTION);
+  const screen = readQuestionPicker([
+    '─'.repeat(60),
+    ' ☐ Plan',
+    '',
+    `│ ${full}`,
+    '',
+    '❯ 1. Approve',
+    '  2. Revise',
+    '  3. Type something.',
+    '─'.repeat(60),
+    '  4. Chat about this',
+    '',
+    'Enter to select · ↑/↓ to navigate · Esc to cancel',
+  ].join('\n'));
+  assert.equal(matchQuestion(screen, { question: full.slice(0, MAX_QUESTION), options: ['Approve', 'Revise'] }).why, 'other-question');
+});
