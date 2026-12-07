@@ -4136,6 +4136,39 @@ test('a review\'s APPROVE waits for QA when the pull request carries the QA labe
   assert.equal(t.fleet.sessions()[0].review.held, null, 'released once');
 });
 
+test('a same-head rerun waits for a held approval to finish posting before it can request changes', async () => {
+  const t = heldSetup();
+  const qa = await approveThenQa(t, null);
+  await settle();
+  const ask = { project: { name: 'r', repo: 'o/r', default: true }, number: 7, login: 'joel', rerun: true };
+  const blocked = { outcome: 'refused', status: 409, reason: 'a review of #7 is waiting for its QA verdict to be posted: try again once it finishes' };
+  assert.deepEqual(await t.fleet.reviewOnDemand(ask), blocked);
+
+  const createReview = t.github.createReview;
+  let startedPosting;
+  const posting = new Promise((resolve) => { startedPosting = resolve; });
+  let resumePosting;
+  const paused = new Promise((resolve) => { resumePosting = resolve; });
+  t.github.createReview = async (...args) => {
+    startedPosting();
+    await paused;
+    return createReview(...args);
+  };
+  const finishing = t.fleet.qaFinished(qa, { verdict: QA_VERDICT, report: '## TC-1: passed', sha: qa.qa.sha, costUsd: 1 });
+  await Promise.race([posting, finishing.then(() => assert.fail('QA finished without posting the held verdict'))]);
+  try {
+    assert.deepEqual(await t.fleet.reviewOnDemand(ask), blocked);
+  } finally {
+    resumePosting();
+    await finishing;
+  }
+
+  const rerun = await t.fleet.reviewOnDemand(ask);
+  assert.equal(rerun.outcome, 'started');
+  await t.fleet.reviewFinished(t.fleet.find(rerun.sessionId), { ...REVIEW_RESULT, conclusion: 'REQUEST_CHANGES' });
+  assert.deepEqual(t.calls.reviews.map(({ event }) => event), ['APPROVE', 'REQUEST_CHANGES']);
+});
+
 test('a held approval keeps its reviewers in the heading when QA releases it', async () => {
   const review = { ...HELD_GATES.review, heading: '## Claude review' };
   const t = heldSetup({

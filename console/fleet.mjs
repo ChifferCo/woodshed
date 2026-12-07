@@ -3279,6 +3279,11 @@ export function createFleet({
     }
     if (pull.state !== 'open') return refused(409, `#${number} is not open`);
     if (pull.draft) return refused(409, `#${number} is a draft: mark it ready for review first`);
+    // The held approval can still submit a verdict after its review session stopped.
+    const releaseKey = heldApprovalKey(project, number, pull.head.sha);
+    if (rerun && (publishingHeldApprovals.has(releaseKey) || heldApproval(project, number, pull.head.sha))) {
+      return refused(409, `a review of #${number} is waiting for its QA verdict to be posted: try again once it finishes`);
+    }
     const done = state.sessions.filter((s) => isReview(s) && s.number === number && onProject(s, project) && s.review.sha === pull.head.sha
       && (ACTIVE_STATUSES.has(s.status) || (!rerun && s.review.conclusion && s.review.posted !== false))).at(-1);
     if (done) {
@@ -3557,21 +3562,31 @@ export function createFleet({
     if (holding.some((s) => s.review.held?.sha !== sha)) await qaAfterReview({ number: session.number, project: project.name });
   }
 
+  // Claiming a release clears the held record before GitHub answers. Keep reruns blocked through that window too.
+  const publishingHeldApprovals = new Set();
+  const heldApprovalKey = (project, number, sha) => `${skipKey(project, number)}@${sha}`;
+
   async function releaseHeldApproval(project, number, { sha, failed, qaLine }) {
     const review = heldApproval(project, number, sha);
     if (!review) return;
     const gh = githubOf(project);
     const { heading = review.review.heading, summary, inlineComments, resolved } = review.review.held;
-    update(review, { review: { ...review.review, held: null } });
-    const head = (await safely('pull request for a held approval', () => gh.pull(number)))?.head?.sha;
-    if (head !== sha) {
-      console.log('fleet: held approval dropped, the head moved since', { id: review.id, number, sha, head: head ?? null });
-      return;
+    const key = heldApprovalKey(project, number, sha);
+    publishingHeldApprovals.add(key);
+    try {
+      update(review, { review: { ...review.review, held: null } });
+      const head = (await safely('pull request for a held approval', () => gh.pull(number)))?.head?.sha;
+      if (head !== sha) {
+        console.log('fleet: held approval dropped, the head moved since', { id: review.id, number, sha, head: head ?? null });
+        return;
+      }
+      const verdict = failed ? 'REQUEST_CHANGES' : 'APPROVE';
+      const ok = await sendVerdict(review, gh, { conclusion: verdict, body: `${heading} — ${verdict}\n\n${summary}\n\n${qaLine}`.trim(), inlineComments, sha });
+      if (ok && !failed) await resolveFixedThreads(review, gh, resolved);
+      console.log('fleet: held approval released', { id: review.id, number, verdict, ok });
+    } finally {
+      publishingHeldApprovals.delete(key);
     }
-    const verdict = failed ? 'REQUEST_CHANGES' : 'APPROVE';
-    const ok = await sendVerdict(review, gh, { conclusion: verdict, body: `${heading} — ${verdict}\n\n${summary}\n\n${qaLine}`.trim(), inlineComments, sha });
-    if (ok && !failed) await resolveFixedThreads(review, gh, resolved);
-    console.log('fleet: held approval released', { id: review.id, number, verdict, ok });
   }
 
   // Only submits when the reviewed commit is still the head: a push since makes the review stale, so it is dropped
