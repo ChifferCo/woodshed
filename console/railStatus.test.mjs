@@ -118,8 +118,35 @@ test('a pull request Woodshed is reviewing or testing says so on its chip, never
   assert.equal(chip({ ...green, checks: { pass: 3, fail: 1, pending: 0, total: 4 } }, ['qa']).text, 'PR #9QA✗', 'a failing check keeps its mark');
   const unread = chip(null, ['qa']);
   assert.equal(unread.text, 'PR #9QA');
-  assert.equal(unread.attrs.title, 'Woodshed QA running');
+  assert.equal(unread.attrs.title, '#9 · state not read from GitHub yet\nWoodshed QA running');
   assert.equal(chip(null, undefined).text, 'PR #9', 'a console from before runs');
+});
+
+test('only a pull request the console read as open is green: a draft, or one not read yet, is grey', () => {
+  const W2 = loadCommonWithElements();
+  const chip = (pr) => W2.prChip({ prUrl: 'https://github.com/o/r/pull/9', pr, runs: [] });
+  const base = { title: 'Fix', review: null, checks: null };
+  assert.equal(chip({ ...base, state: 'open' }).className, 'prchip is-open');
+  assert.equal(chip({ ...base, state: 'draft' }).className, 'prchip is-draft');
+  const unread = chip(null);
+  assert.equal(unread.className, 'prchip', 'no state class: it may be a draft');
+  assert.match(unread.attrs.title, /state not read from GitHub yet/);
+  // The look: the base chip (no state, a draft, +N) is the neutral grey, and green is is-open's alone, in each theme.
+  const css = read('style.css');
+  const rule = (selector) => {
+    const found = css.split('\n').find((line) => line.trim().startsWith(`${selector} {`));
+    assert.ok(found, `${selector} has a rule`);
+    return found;
+  };
+  const GREEN = /#1a7f4b|#57c785|--bar-green/;
+  assert.doesNotMatch(rule('.prchip'), GREEN);
+  assert.match(rule('.prchip.is-open'), GREEN);
+  assert.doesNotMatch(rule('.pane-bar .prchip'), GREEN);
+  assert.match(rule('.pane-bar .prchip.is-open'), GREEN);
+  assert.doesNotMatch(rule(':root[data-theme="dark"] .prchip'), GREEN);
+  assert.match(rule(':root[data-theme="dark"] .prchip.is-open'), GREEN);
+  assert.doesNotMatch(rule(':root:not([data-theme="light"]) .prchip'), GREEN);
+  assert.match(rule(':root:not([data-theme="light"]) .prchip.is-open'), GREEN);
 });
 
 test('Start app offers a pick only with more than one app, and each line says what picking it does', () => {
