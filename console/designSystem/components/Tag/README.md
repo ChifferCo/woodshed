@@ -10,5 +10,5 @@ A tag is a small uppercase label on a card's first line, to the right of the tit
   word. Its title says since when, what the session still reaches and that all it kept is deleted when it is removed.
 - Filled means private, outlined means assigned.
 - Tags and status words never share a color. Status is `wait`, `slate`, `green` or `bad`; ownership is `slate` outline, `private`, `prod` or grey.
-- PR chips share the row's look (`chip` type): green when open, `bad` with ✗, and a grey `+N` chip, first, for the older pull requests a card has no room for (RailCard).
+- PR chips share the row's look (`chip` type): green only when the console read it as open, `bad` with ✗, and grey (`stopped` ground, `sub` text) for a draft, for one whose state the console has not read (GitHub failed, or another repo's pull request; its tooltip says so), and for the `+N` chip, first, for the older pull requests a card has no room for (RailCard). Grey is the chip's base look and green its `is-open` state, so a chip with no state never looks open.
 - The consumer provides the tag word. Keep it one word, except where the Assigned tag is the assignee's name in sentence case: on Everyone, and on Mine for a session you started that someone else has.

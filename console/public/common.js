@@ -1223,8 +1223,12 @@
     const running = runsWord(s.runs);
     const link = { href: asLink ? s.prUrl : null, target: asLink ? '_blank' : null, rel: asLink ? 'noopener' : null };
     const runningParts = (ring) => running && [h('span', { class: 'prchip-word' }, running.word), ring && h('span', { class: 'prchip-mark is-pending', 'aria-hidden': 'true' })];
-    // One the console has not read yet still says Woodshed is at work on it.
-    if (!pr) return h(asLink ? 'a' : 'span', { class: 'prchip', title: running?.tip ?? null, ...link }, label, runningParts(true));
+    // One the console has not read yet (GitHub failed, or it is not this console's repo) has no state class, so it is
+    // grey rather than an open pull request's green: it may be a draft. It still says Woodshed is at work on it.
+    if (!pr) {
+      const tip = [`${number} · state not read from GitHub yet`, running?.tip, s.branch].filter(Boolean).join('\n');
+      return h(asLink ? 'a' : 'span', { class: 'prchip', title: tip, ...link }, label, runningParts(true));
+    }
     const queued = pr.state === 'queued';
     const level = queued ? null : prMarkLevel(pr, Boolean(running));
     const glyph = { fail: '✗', changes: '✗', pending: '', pass: '✓' }[level];
