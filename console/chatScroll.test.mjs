@@ -236,7 +236,7 @@ test('keeps following even if a poll arrives before ResizeObserver runs after a 
   assert.equal(scroller.scrollTop, 1725);
 });
 
-test('stops following when the reader scrolls up past STICK_PX, and resumes near the bottom', async () => {
+test('stops following when the reader scrolls up past STICK_PX, and resumes at the bottom', async () => {
   const env = makeDom();
   const { chat, scroller } = env;
   scroller.clientHeight = 600;
@@ -274,12 +274,54 @@ test('stops following when the reader scrolls up past STICK_PX, and resumes near
   await env.flush();
   assert.equal(scroller.scrollTop, 400);
 
-  // Reader scrolls back within STICK_PX of the bottom: following resumes.
+  // Reader scrolls back within STICK_PX of the bottom, but not to it: still reading, so a resize leaves them there.
   scroller.scrollTop = 2050;
   scroller.dispatch('scroll');
   scroller.clientHeight = 250;
   env.triggerResize();
-  assert.equal(scroller.scrollTop, 2150);
+  assert.equal(scroller.scrollTop, 2050);
+
+  // Reader reaches the bottom: following resumes.
+  scroller.scrollTop = 2150;
+  scroller.dispatch('scroll');
+  scroller.clientHeight = 200;
+  env.triggerResize();
+  assert.equal(scroller.scrollTop, 2200);
+});
+
+test('a reader who scrolls back down near the foot, but not to it, keeps their place through a resize and a poll', async () => {
+  const env = makeDom();
+  const { chat, scroller } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 2000;
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 's10', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1400);
+
+  // Up to the start of the last answer, then reading down it: 90px from the foot and moving down, still reading.
+  scroller.scrollTop = 1300;
+  scroller.dispatch('scroll');
+  scroller.scrollTop = 1310;
+  scroller.dispatch('scroll');
+  // The pane resizes (the bar redrawn, the keyboard, the browser's bars), and the thread is read again.
+  scroller.clientHeight = 590;
+  env.triggerResize();
+  assert.equal(scroller.scrollTop, 1310);
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1310);
+
+  // Down to the foot itself: following again.
+  scroller.scrollTop = 1410;
+  scroller.dispatch('scroll');
+  scroller.clientHeight = 580;
+  env.triggerResize();
+  assert.equal(scroller.scrollTop, 1420);
 });
 
 test('a reader who moves up a little from the foot stays there through polls and the browser bar showing', async () => {
