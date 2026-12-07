@@ -1559,6 +1559,11 @@ requests.
 
 ### The review in a session
 
+In a running session’s Review tab, **Refresh review context** updates the diff and analysis used by the reader.
+On an open pull request, **Run Woodshed review again** lets the PR author request a Woodshed review of the latest
+GitHub commit, including one with a posted verdict. The request uses the same project and reviewer settings as
+`woodshed review start` and reuses a review already running on that commit.
+
 The session and the reusable Actions workflow share the common review instructions. The session prompt
 (`shared/codeReview/prompt.txt`) has its own verdict and merge-risk criteria. The session writes files for the
 console to post to GitHub:

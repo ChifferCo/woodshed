@@ -697,7 +697,7 @@ async function refreshTargetReview({ ctx, sessionName }) {
     return {
       ok: false,
       status: 409,
-      error: 'this is a review of the session’s own working tree — re-take it with Re-review',
+      error: 'this is a review of the session’s own working tree — re-take it with Refresh review context',
     };
   }
 
@@ -2543,7 +2543,7 @@ async function answerUserQuestion({ ctx, session, review, item }) {
   const live = () => qaAskIsLive(session, item.attempt);
   const treeish = snapshotTreeish(review);
   if (!treeish) {
-    return settleUserQuestion({ session, review, item, error: 'this review was taken before the Q&A could pin its code: press Re-review' });
+    return settleUserQuestion({ session, review, item, error: 'this review was taken before the Q&A could pin its code: press Refresh review context' });
   }
   const snapshot = await makeSnapshot({ repoDir: review.worktree, treeish, session });
   try {
@@ -2778,7 +2778,7 @@ async function runQaRounds({ ctx, session, review, gen, pin }) {
   if (!treeish && review.snapshotError) {
     return fail(`the reviewed code was not recorded when this review was taken (${review.snapshotError})`);
   }
-  if (!treeish) return fail('this review was taken before the Q&A could pin its code: press Re-review, then ask again');
+  if (!treeish) return fail('this review was taken before the Q&A could pin its code: press Refresh review context, then ask again');
   const snapshot = await makeSnapshot({ repoDir: review.worktree, treeish, session });
   // Handed to runQa's finally before anything else, cancelled or not: one place
   // removes the copy, and says so when it could not.

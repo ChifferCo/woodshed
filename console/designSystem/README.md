@@ -405,6 +405,10 @@ A session with more than one pull request has a review of each: the review switc
 row above the title, only with two or more, lists them as mono pills, the one on screen in `ink` with no link and the
 others links in `slate`, never orange.
 
+The note above the review content has quiet **Refresh review context** and, for an open pull request in the console,
+**Run Woodshed review again** buttons. The first updates the reader’s diff and analysis. The second requests a
+review that posts its verdict on GitHub and shows the result in the page’s status banner.
+
 Its tab bar ends with **Submit review**, then, for an approved pull request, either **Squash and merge** or the merge
 hint (`components/MergeHint`): an Octicons info icon whose tip says why merging waits. The bar holds controls, never a
 sentence, and no tab or button wraps its label: when they do not all fit on one row, the controls move to a row of

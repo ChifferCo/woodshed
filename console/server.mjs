@@ -2952,7 +2952,11 @@ export function createHandler({
     if (body?.project != null && typeof body.project !== 'string') return reply(res, 400, { error: 'project must be a project\'s name' });
     const project = projectAccess ? await projectAccess.forStart(login, body?.project) : defaultProject(config);
     if (!project) return reply(res, 403, { error: `you cannot start sessions on a project named ${String(body?.project ?? '').slice(0, 40)}: it is not one of this console's, or you have no write access to its repo` });
-    const result = await fleet.reviewOnDemand({ project, number, login });
+    if (body?.rerun != null && typeof body.rerun !== 'boolean') return reply(res, 400, { error: 'rerun must be a boolean' });
+    if (body?.rerun && (typeof body.repo !== 'string' || body.repo.toLowerCase() !== project.repo?.toLowerCase())) {
+      return reply(res, 400, { error: 'the pull request is not on the selected project’s repo' });
+    }
+    const result = await fleet.reviewOnDemand({ project, number, login, rerun: body?.rerun === true });
     if (result.outcome === 'refused') return reply(res, result.status, { error: result.reason });
     return reply(res, result.outcome === 'started' ? 201 : 200, { outcome: result.outcome, sessionId: result.sessionId, project: project.name, repo: project.repo, number });
   }

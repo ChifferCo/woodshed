@@ -3826,7 +3826,7 @@
       if (s.status === 'running') {
         // Made once: a refresh would drop the chat, the open asks and the scroll.
         if (!slots.review.firstChild) slots.review.append(h('iframe', {
-          class: 'review-frame', src: `/review?session=claude-${s.id}&embed=1`, title: `Review of ${s.title}`,
+          class: 'review-frame', src: `/review?session=claude-${s.id}&embed=1&woodshedProject=${encodeURIComponent(s.project || '')}`, title: `Review of ${s.title}`,
           // ⌘. and the palette's keys still work once a click put the focus in the review.
           onload: (e) => W.shell.bindFrame(e.target, { terminal: false }),
         }));
