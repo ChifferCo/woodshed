@@ -1,7 +1,7 @@
 A tile is one session's pane among up to four side by side on the session page (`public/tileHost.js`, laid out by
 `public/tiles.cjs`). Each holds the session's own pane, unchanged: its pane bar, tabs and buttons, framed from
-`/s/<id>?embed=pane`. ⌘-click (Ctrl-click off a Mac) on a rail card, **Open beside** in its ⋯ menu, or a card dragged
-onto the pane makes one. A plain click opens a session alone, or brings back the group of tiles it was last in. On a phone there are no tiles: the others are chips under the pane bar.
+`/s/<id>?embed=pane`. ⌘-click (Ctrl-click off a Mac) on a rail card or row, **Open beside** in its ⋯ menu, or a card
+or row dragged onto the pane makes one. A plain click opens a session alone, or brings back the group of tiles it was last in. On a phone there are no tiles: the others are chips under the pane bar.
 
 - **The tile**: the pane in a `line` box, 6px radius, 3px inside its room on `stopped`, so tiles sit apart by 6px with
   the ground of a rail group between them.

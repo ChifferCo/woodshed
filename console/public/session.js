@@ -1434,15 +1434,7 @@
       // Where the pointer can rest, the hover card says the project and the whole title (railPeek); a tooltip too would
       // show both.
       title: project && !peekable() ? `Project ${project.name}` : null,
-      // Dragged onto the pane, a card opens in a tile there (dragCard).
-      draggable: canTile() ? 'true' : null,
-      ondragstart: (e) => dragCard(e, s),
-      ondragend: () => tileHost.endDrag(),
-      onclick: (e) => {
-        if (e.target.closest('a, button')) return;
-        if ((e.metaKey || e.ctrlKey) && canTile() && id) openBeside(s.id);
-        else navigate(href);
-      },
+      ...tileable(s, href),
     },
       h('div', { class: 'rtop' },
         live ? h('span', { class: `status is-${st.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' })) : h('span', { class: `dot ring is-${st.key}`, 'aria-hidden': 'true' }),
@@ -1459,6 +1451,22 @@
         W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh })),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       group && group.count > 0 && groupToggle(s, group));
+  }
+
+  // What makes a rail entry open in a tile, a card's and a row's alike, so Rows tiles as Cards does: dragged onto the
+  // pane, it opens in a tile there (dragCard); ⌘-click (Ctrl-click) opens it beside the focused tile, and a plain click
+  // opens it alone. A click on its link or a button is theirs.
+  function tileable(s, href) {
+    return {
+      draggable: canTile() ? 'true' : null,
+      ondragstart: (e) => dragCard(e, s),
+      ondragend: () => tileHost.endDrag(),
+      onclick: (e) => {
+        if (e.target.closest('a, button')) return;
+        if ((e.metaKey || e.ctrlKey) && canTile() && id) openBeside(s.id);
+        else navigate(href);
+      },
+    };
   }
 
   // The rail's one-line layout, picked with Cards | Rows at its foot: the dot, the title, the ownership tag, the status
@@ -1480,7 +1488,7 @@
       'aria-current': s.id === id ? 'true' : null,
       'data-session': s.id,
       title: project && !peekable() ? `Project ${project.name}` : null,
-      onclick: (e) => { if (!e.target.closest('a, button')) navigate(href); },
+      ...tileable(s, href),
     },
       h('div', { class: 'rtop' },
         live ? h('span', { class: `status is-${st.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' })) : h('span', { class: `dot ring is-${st.key}`, 'aria-hidden': 'true' }),
