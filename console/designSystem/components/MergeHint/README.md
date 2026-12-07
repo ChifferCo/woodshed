@@ -11,7 +11,7 @@ it uses the page's variables; the preview shows it in the console's nearest toke
   help cursor.
 - The reason is its tooltip, the page's own `data-tip` (dark, 12px, opening above and anchored right since it ends the
   row), on hover and on keyboard focus: the icon is in the tab order. The reason is a whole sentence that says what to
-  do ("New commits since this review. Re-review to merge."), never a code or a bare count.
+  do ("New commits since this review. Refresh review context to merge."), never a code or a bare count.
 - The same sentence is inside the element, hidden but read by a screen reader, so the icon is never announced alone.
 - On a touch screen up to 720px, where the page turns tips off because a tap leaves them stuck, the sentence shows
   beside the icon in `meta` at 12px, wrapping, with the controls on their own row under the tabs.

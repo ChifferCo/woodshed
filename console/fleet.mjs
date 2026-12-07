@@ -3232,12 +3232,13 @@ export function createFleet({
    * session a tagged commit starts (reviewOnTag), on the pull request's head as it is now, tag or not. Only the author
    * may ask, since it runs on their own sign-ins and their choice on My settings, and only where the project's review
    * runs in a session. A head a review session gave its verdict on, or is reviewing, answers with that session; one whose
-   * review failed, was stopped with no verdict, or whose verdict GitHub did not take may be asked again. One ask at a
+   * review failed, was stopped with no verdict, or whose verdict GitHub did not take may be asked again. An explicit
+   * rerun can also review a head with a posted verdict. One ask at a
    * time for each pull request, and one start (startReview), so two at once cannot both start a session.
-   * @param {{project: object, number: number, login: string}} args
+   * @param {{project: object, number: number, login: string, rerun?: boolean}} args
    * @returns {Promise<{outcome: 'started'|'running'|'reviewed', sessionId: string}|{outcome: 'refused', status: number, reason: string}>}
    */
-  async function reviewOnDemand({ project, number, login }) {
+  async function reviewOnDemand({ project, number, login, rerun = false }) {
     const key = `${project.name}#${number}`;
     if (askingReview.has(key) || startingReview.has(key)) {
       console.log('fleet: review asked for, refused', { number, login, reason: 'already being asked for', ...projectField(project) });
@@ -3245,13 +3246,13 @@ export function createFleet({
     }
     askingReview.add(key);
     try {
-      return await askReview({ project, number, login });
+      return await askReview({ project, number, login, rerun });
     } finally {
       askingReview.delete(key);
     }
   }
 
-  async function askReview({ project, number, login }) {
+  async function askReview({ project, number, login, rerun }) {
     const refused = (status, reason) => {
       console.log('fleet: review asked for, refused', { number, login, reason, ...projectField(project) });
       return { outcome: 'refused', status, reason };
@@ -3279,13 +3280,13 @@ export function createFleet({
     if (pull.state !== 'open') return refused(409, `#${number} is not open`);
     if (pull.draft) return refused(409, `#${number} is a draft: mark it ready for review first`);
     const done = state.sessions.filter((s) => isReview(s) && s.number === number && onProject(s, project) && s.review.sha === pull.head.sha
-      && (ACTIVE_STATUSES.has(s.status) || (s.review.conclusion && s.review.posted !== false))).at(-1);
+      && (ACTIVE_STATUSES.has(s.status) || (!rerun && s.review.conclusion && s.review.posted !== false))).at(-1);
     if (done) {
       const outcome = ACTIVE_STATUSES.has(done.status) ? 'running' : 'reviewed';
       console.log('fleet: review asked for', { number, login, outcome, id: done.id, ...projectField(project) });
       return { outcome, sessionId: done.id };
     }
-    const started = await startReview({ project, gates, number, login, owner, pull, asked: true });
+    const started = await startReview({ project, gates, number, login, owner, pull });
     if (started.outcome !== 'started') return refused(409, started.reason);
     console.log('fleet: review asked for', { number, login, outcome: 'started', id: started.sessionId, ...projectField(project) });
     return started;

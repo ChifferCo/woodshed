@@ -3595,6 +3595,25 @@ test('a review asked for again after one stopped with no verdict starts anew, an
   assert.equal((await unposted.fleet.reviewOnDemand({ project, number: 7, login: 'joel' })).outcome, 'started');
 });
 
+test('an explicit rerun starts a new review on the same head and reuses it while active', async () => {
+  const project = { name: 'r', repo: 'o/r', default: true };
+  const { fleet } = reviewSetup();
+  const ask = { project, number: 7, login: 'joel' };
+  const first = await fleet.reviewOnDemand(ask);
+  const [session] = fleet.sessions();
+  Object.assign(session, { status: 'stopped', review: { ...session.review, conclusion: 'APPROVE', posted: true } });
+
+  const rerun = { ...ask, rerun: true };
+  assert.equal((await fleet.reviewOnDemand({ ...rerun, login: 'mia' })).status, 403);
+  assert.deepEqual(await fleet.reviewOnDemand(ask), { outcome: 'reviewed', sessionId: first.sessionId });
+  const second = await fleet.reviewOnDemand(rerun);
+  assert.equal(second.outcome, 'started');
+  assert.notEqual(second.sessionId, first.sessionId);
+  assert.equal(fleet.find(second.sessionId).review.sha, session.review.sha);
+  assert.deepEqual(await fleet.reviewOnDemand(rerun), { outcome: 'running', sessionId: second.sessionId });
+  assert.equal(fleet.sessions().length, 2);
+});
+
 test('a review runs whom its author chose, and says so on the pull request', async () => {
   const both = { forReview: async () => ({ agents: ['claude', 'codex'], why: null }) };
   const { fleet, calls } = reviewSetup({ reviewAgents: both });

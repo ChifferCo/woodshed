@@ -2126,7 +2126,7 @@ ${DARK_PALETTE}
        it is already in. See the embed check in the script below. -->
   <a class="backlink" id="backlink" href="/">&larr; Woodshed</a>
   <div id="error" class="err" hidden></div>
-  <div id="flash" class="flash" hidden></div>
+  <div id="flash" class="flash" role="status" hidden></div>
   <dialog class="sheet" id="discardSheet" aria-labelledby="discardTitle">
     <div class="sheet-head">
       <b id="discardTitle">Discard this review?</b>
@@ -2694,7 +2694,7 @@ ${DARK_PALETTE}
     async function api(method, url, body) {
       var opts = { method: method };
       if (body) {
-        opts.headers = { 'content-type': 'application/json' };
+        opts.headers = { 'content-type': 'application/json', 'x-woodshed': '1' };
         opts.body = JSON.stringify(body);
       }
       var res = await fetch(url, opts);
@@ -3146,12 +3146,12 @@ ${DARK_PALETTE}
       if (!pr || pr.state !== 'open' || pr.review !== 'approved') return null;
       if (pr.queued) return mergeHint('In the merge queue.');
       if (draft.headSha && state.headSha && draft.headSha !== state.headSha) {
-        return mergeHint('New commits since this review. Re-review to merge.');
+        return mergeHint('New commits since this review. Refresh review context to merge.');
       }
       // The same rule the server applies: a worktree review read files that
       // are not in any commit, and unknown counts as some.
       if (state.kind === 'worktree' && (state.meta && state.meta.dirtyFiles) !== 0) {
-        return mergeHint('This review read uncommitted changes. Commit, push and re-review to merge.');
+        return mergeHint('This review read uncommitted changes. Commit, push and refresh review context to merge.');
       }
       var c = pr.checks;
       if (c && c.fail) return mergeHint('Merge when checks pass: ' + c.fail + ' failing');
@@ -3342,8 +3342,8 @@ ${DARK_PALETTE}
     }
 
     var MERGE_NEXT = {
-      moved: ' Use Re-review at the top of the page to read the new commits first.',
-      uncommitted: ' Commit and push them, then Re-review.',
+      moved: ' Use Refresh review context at the top of the page to read the new commits first.',
+      uncommitted: ' Commit and push them, then refresh review context.',
       'checks-failing': ' Fix them on the branch, then merge.',
       'checks-running': ' Merge once they have finished.',
       queued: ' GitHub merges it once the queue\\u2019s checks pass.',
@@ -6346,11 +6346,57 @@ ${DARK_PALETTE}
       return '';
     }
 
+    var woodshedReviewPending = new Set();
+
+    function woodshedReviewButton() {
+      var project = initialUrl.searchParams.get('woodshedProject');
+      var pr = state.livePr;
+      if (project === null || !pr || pr.state !== 'open') return null;
+      var url = new URL(pr.url || '', window.location.origin);
+      var repo = url.hostname === 'github.com' && /^[/]([^/]+[/][^/]+)[/]pull[/][0-9]+$/.exec(url.pathname);
+      if (!repo) return null;
+
+      var button = el('button', 'quiet', 'Run Woodshed review again');
+      button.dataset.tip = 'Start a Woodshed review of the latest commit and post its verdict on GitHub. Only the pull request author can request it.';
+      button.disabled = woodshedReviewPending.has(pr.url);
+      if (button.disabled) button.textContent = 'Requesting review…';
+      button.addEventListener('click', async function requestReview() {
+        if (woodshedReviewPending.has(pr.url)) return;
+        woodshedReviewPending.add(pr.url);
+        button.disabled = true;
+        button.textContent = 'Requesting review…';
+        try {
+          var result = await api('POST', '/api/my/pulls/' + pr.number + '/review', {
+            project: project || null, repo: repo[1], rerun: true,
+          });
+          showFlash(result.outcome === 'running'
+            ? 'A Woodshed review is already running for #' + pr.number + '.'
+            : 'Woodshed review requested for #' + pr.number + '.', {
+            label: 'Open review session',
+            onClick: function () { window.top.location.href = '/s/' + encodeURIComponent(result.sessionId); },
+          });
+        } catch (err) {
+          showFlash('Could not request a Woodshed review for #' + pr.number + '. ' + err.message);
+        } finally {
+          woodshedReviewPending.delete(pr.url);
+          var current = document.querySelector('.livenote .woodshed-review-again');
+          if (current && state.livePr?.url === pr.url) {
+            current.disabled = false;
+            current.textContent = 'Run Woodshed review again';
+          }
+        }
+      });
+      button.classList.add('woodshed-review-again');
+      return button;
+    }
+
     // The strip under the header, and the button that takes the review again.
     // One function for both kinds: they differ in what they say and in which
     // route they POST to, and in nothing else.
     // Takes pieces rather than one string, so a number can be set apart from
     // the sentence carrying it.
+    var REFRESH_CONTEXT = 'Refresh review context';
+
     function reviewNote(parts, opts) {
       var live = el('div', 'livenote');
       var line = el('span', null);
@@ -6362,14 +6408,14 @@ ${DARK_PALETTE}
       live.appendChild(el('span', 'grow'));
       var note = null;
       var offer = null;
-      var again = el('button', 'quiet', 'Re-review');
+      var again = el('button', 'quiet', REFRESH_CONTEXT);
       again.dataset.tip = opts.tip;
       // Before the button rather than after it, so a long refusal \\u2014 the
       // worktree has uncommitted changes, say \\u2014 pushes the button right
       // instead of wrapping underneath where it is easy to miss.
       function say(cls, message) {
         again.disabled = false;
-        again.textContent = 'Re-review';
+        again.textContent = REFRESH_CONTEXT;
         if (note) note.remove();
         note = el('span', cls, message);
         live.insertBefore(note, again);
@@ -6406,7 +6452,7 @@ ${DARK_PALETTE}
           .then(function (data) {
             if (data && data.unchanged && auto) {
               again.disabled = false;
-              again.textContent = 'Re-review';
+              again.textContent = REFRESH_CONTEXT;
               return;
             }
             // No new commits: nothing was rebuilt and no run was paid for, so
@@ -6431,6 +6477,8 @@ ${DARK_PALETTE}
       again.addEventListener('click', function onAgain() { takeAgain(false); });
       reReviewNow = takeAgain;
       live.appendChild(again);
+      var woodshedReview = woodshedReviewButton();
+      if (woodshedReview) live.appendChild(woodshedReview);
 
       var discard = el('button', 'quiet', 'Discard');
       discard.dataset.tip = 'Throw away the analysis and the conversation. The diff, the branch, the worktree and your viewed ticks stay.';
@@ -6522,7 +6570,7 @@ ${DARK_PALETTE}
       return reviewNote(parts, {
         path: '',
         tip: 'Pull the branch from origin when it is behind, take the diff again from the worktree as it is now, '
-          + 'and re-run the analysis',
+          + 'and refresh the analysis that helps you review the changes',
       });
     }
 
@@ -6542,7 +6590,7 @@ ${DARK_PALETTE}
       parts.push('. Anything pushed since is not in it.');
       return reviewNote(parts, {
         path: '/refresh',
-        tip: 'Fetch what origin has now, move this session worktree onto it, and re-run the analysis',
+        tip: 'Fetch what origin has now, move this session worktree onto it, and refresh the analysis that helps you review the changes',
       });
     }
 
