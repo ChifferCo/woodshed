@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const Tiles = require('./public/tiles.cjs');
@@ -123,4 +124,18 @@ test('the browser remembers each group of tiles, a session in one at most, and f
   // Read strictly, as the address is: whatever else storage holds is dropped.
   assert.deepEqual(Tiles.readGroups([`h(${A},${B})`, 'h(<img>,x)', A, 42, null]).map(Tiles.serialize), [`h(${A},${B})`]);
   assert.deepEqual(Tiles.readGroups('junk'), []);
+});
+
+// Rows (the rail's one-line layout) once drew its entries with none of a card's drag: a row dragged onto the pane did
+// nothing. Both layouts take their drag and ⌘-click from the one helper (public/session.js).
+test('a rail row opens in a tile as a card does: both are tileable', () => {
+  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
+  for (const fn of ['railCard', 'railRow']) {
+    const body = source.slice(source.indexOf(`function ${fn}(`), source.indexOf('\n  }\n', source.indexOf(`function ${fn}(`)));
+    assert.match(body, /\.\.\.tileable\(s, href\)/, `${fn} takes the tile's drag and click`);
+  }
+  const helper = source.slice(source.indexOf('function tileable('), source.indexOf('\n  }\n', source.indexOf('function tileable(')));
+  assert.match(helper, /draggable: canTile\(\)/);
+  assert.match(helper, /ondragstart: \(e\) => dragCard\(e, s\)/);
+  assert.match(helper, /openBeside\(s\.id\)/);
 });
