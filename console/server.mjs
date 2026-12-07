@@ -2371,6 +2371,7 @@ export function createHandler({
   // turned on (`picks`), its own text, or both.
   function answerBody(body) {
     const str = (v) => typeof v === 'string' && v.length <= 1000;
+    const questionStr = (v) => typeof v === 'string' && v.length <= 8000;
     if (body?.kind === 'question' && Array.isArray(body.questions) && body.questions.length >= 1 && body.questions.length <= 4) {
       const descriptionsOf = (q) => (Array.isArray(q.descriptions) && q.descriptions.length === q.options.length
         && q.descriptions.every((d) => typeof d === 'string' && d.length <= 300) ? { descriptions: q.descriptions } : {});
@@ -2388,7 +2389,7 @@ export function createHandler({
         return index(q.pick) ? { pick: q.pick } : null;
       };
       const questions = body.questions.map((q) => {
-        const picked = str(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str) ? pickedOf(q) : null;
+        const picked = questionStr(q?.question) && Array.isArray(q.options) && q.options.length <= 8 && q.options.every(str) ? pickedOf(q) : null;
         return picked && { question: q.question, options: q.options, ...descriptionsOf(q), ...picked };
       });
       return questions.every(Boolean) ? { kind: 'question', questions } : null;
@@ -2598,7 +2599,7 @@ export function createHandler({
     if (req.method !== 'POST' || action === 'transcript' || action === 'prompt') return reply(res, 405, { error: 'not that method' });
     let body;
     try {
-      body = preset !== undefined ? preset : await readJson(req);
+      body = preset !== undefined ? preset : await readJson(req, action === 'answer' ? 64 * 1024 : MAX_BODY_BYTES);
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }
@@ -2637,7 +2638,7 @@ export function createHandler({
     }
     let body;
     try {
-      body = await readJson(req);
+      body = await readJson(req, action === 'answer' ? 64 * 1024 : MAX_BODY_BYTES);
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }

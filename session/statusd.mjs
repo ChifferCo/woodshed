@@ -91,7 +91,7 @@ import { TAINTED_CLAUDE_FLAGS, applyTaint, isTaintSetUp, isTainted, markTaintSet
 import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
-import { Refusal, answerApproval, answerQuestions, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
+import { MAX_QUESTION, Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
 import { createReviewHost } from './reviewShed/host.mjs';
 import { createCodeEditor } from './codeEditor.mjs';
 import { readSessionDiff } from './sessionDiff.mjs';
@@ -322,7 +322,7 @@ export function parseAnswerBody(raw) {
     if (!Array.isArray(list) || !list.length || list.length > MAX_QUESTIONS) throw new Error(`questions must be 1 to ${MAX_QUESTIONS} questions`);
     const questions = list.map((q) => {
       const options = q?.options;
-      if (!filled(q?.question, MAX_ANSWER_TEXT) || !Array.isArray(options) || !options.length || options.length > MAX_OPTIONS
+      if (!filled(q?.question, MAX_QUESTION) || !Array.isArray(options) || !options.length || options.length > MAX_OPTIONS
         || !options.every((o) => filled(o, MAX_ANSWER_TEXT))) {
         throw new Error('each question needs its text, its options and the index of the one picked');
       }
@@ -1448,6 +1448,10 @@ async function capturePane() {
   return agentIo().capture();
 }
 
+async function capturePromptPane() {
+  return capturePrompt((opts) => agentIo().capture(opts), AGENT);
+}
+
 // One answer at a time: two typed into one picker would each check a screen the other is changing.
 let answering = false;
 
@@ -1460,7 +1464,7 @@ async function answer(body) {
   if (answering) return { status: 409, body: { error: 'another answer is being typed: wait a moment' } };
   answering = true;
   const io = {
-    capture: capturePane,
+    capture: capturePromptPane,
     keys: async (...keys) => { await agentIo().keys(...keys); },
     agent: AGENT,
     // OpenCode's pick shows only as a colour (panePrompt.mjs, opencodeHighlight): a read with them, where the pane has them.
@@ -2252,7 +2256,7 @@ async function handle(req, res) {
     // A pane that could not be read is not one that asks nothing: said so, for the page to send the person to the TUI tab.
     let pane;
     try {
-      pane = await capturePane();
+      pane = await capturePromptPane();
     } catch (err) {
       console.warn('statusd: prompt not read, the pane could not be read', { message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 503, { why: 'pane-unread', error: `${AGENTS.agent(AGENT).command}'s terminal could not be read` });

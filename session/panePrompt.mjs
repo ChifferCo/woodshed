@@ -36,6 +36,7 @@ const RULE = /^\s*─{10,}\s*$/;
 const DASHED = /^\s*╌{10,}\s*$/;
 const ROW = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*?)\s*$/;
 const TABS = /[☐☒]/;
+const TAB_LINE = /^\s*(?:←\s+)?[☐☒]/;
 const PICKER_FOOT = /Enter to select\b.*Esc to cancel/;
 const REVIEW_HEAD = /^\s*Review your answers\s*$/;
 const CLAUDE_TITLE = /^\s*Do you want to .+\?\s*$/;
@@ -71,6 +72,11 @@ const SHORTCUT = /\s+\((?:[a-z]|esc|enter)\)$/i;
 // The most a field read from the screen keeps.
 const MAX_LINE = 300;
 const MAX_DETAIL = 6;
+// Long questions (a plan summary in AskUserQuestion) run past 1000 characters: matches sessionTranscript.mjs MAX_TEXT.
+export const MAX_QUESTION = 8000;
+// Scrollback read when a live prompt's bottom is on screen but its top scrolled off: a long wrapped question in a
+// narrow pane can run to a few hundred lines.
+export const PROMPT_SCROLLBACK = 400;
 // An approval's own limit: an MCP tool's prompt draws its arguments, the tool's description and the rule that made it ask, so
 // it runs longer than a command's. Past it the page still refuses to answer one it cannot show whole (`complete`).
 const MAX_APPROVAL_DETAIL = 30;
@@ -94,6 +100,44 @@ function linesOf(pane) {
 function lastIndex(lines, re, before = lines.length) {
   for (let i = Math.min(before, lines.length) - 1; i >= 0; i--) if (re.test(lines[i])) return i;
   return -1;
+}
+
+function lastNonEmpty(lines, before = lines.length) {
+  for (let i = Math.min(before, lines.length) - 1; i >= 0; i--) if (lines[i].trim()) return i;
+  return -1;
+}
+
+// The last contiguous non-empty block at the bottom of the pane (up to 3 wrapped lines, stopping at a rule or option row).
+function bottomBlock(lines, end) {
+  let start = end;
+  while (start > 0 && end - start < 2 && lines[start - 1].trim() && !RULE.test(lines[start - 1]) && !ROW.test(lines[start - 1])) start--;
+  return { start, text: squash(lines.slice(start, end + 1).join(' ')) };
+}
+
+// The picker's key hint sits at the bottom of the pane (wrapped onto 2-3 lines in a narrow pane); reading from the
+// bottom also keeps an answered picker left in scrollback from matching.
+function pickerFoot(lines, end) {
+  const block = bottomBlock(lines, end);
+  return PICKER_FOOT.test(block.text) ? block.start : -1;
+}
+
+// The picker's tab bar sits right under a horizontal rule, never behind a `│` gutter or mid-question.
+function findTabLine(lines, before) {
+  for (let i = Math.min(before, lines.length) - 1; i >= 1; i--) {
+    if (!TAB_LINE.test(lines[i])) continue;
+    const above = lastNonEmpty(lines, i);
+    if (above !== -1 && RULE.test(lines[above])) return i;
+  }
+  return -1;
+}
+
+// The picker's options are numbered 1..N at the bottom; a numbered list inside the question text above them is not.
+function trailingOptions(rows) {
+  if (!rows.length || rows.every((r, i) => r.n === i + 1)) return rows;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].n === 1 && rows.slice(i).every((r, k) => r.n === k + 1)) return rows.slice(i);
+  }
+  return rows;
 }
 
 // The numbered rows from `from` to `to`, each with the lines under it (a description, or the rest of a wrapped label).
@@ -137,18 +181,20 @@ export function readTabs(line) {
  */
 export function readQuestionPicker(pane) {
   const lines = linesOf(pane);
-  const review = lastIndex(lines, REVIEW_HEAD);
-  const foot = lastIndex(lines, PICKER_FOOT);
-  if (review !== -1 && review > foot) return readReview(lines, review);
-  if (foot === -1) return null;
-  const tabLine = lastIndex(lines, TABS, foot);
+  const end = lastNonEmpty(lines);
+  if (end === -1) return null;
+  const foot = pickerFoot(lines, end);
+  const review = lastIndex(lines, REVIEW_HEAD, end + 1);
+  if (foot === -1) return review !== -1 ? readReview(lines, review, end) : null;
+  if (review !== -1 && review > foot) return readReview(lines, review, end);
+  const tabLine = findTabLine(lines, foot);
   // The picker sits under the rule that ends the conversation above it.
-  if (tabLine === -1 || lastIndex(lines, RULE, tabLine) === -1) return null;
+  if (tabLine === -1) return null;
   // Chat about this sits under a rule of its own, and the row right above that rule is the one an answer is typed
   // into: once typed, it shows the text in place of `Type something.`, so only where it is tells it from an option.
   const ownRule = lastIndex(lines, RULE, foot);
   const ownBlock = ownRule > tabLine && rowsOf(lines, ownRule + 1, foot).some((r) => /^Chat about this$/.test(r.text));
-  const rows = rowsOf(lines, tabLine + 1, ownBlock ? ownRule : foot);
+  const rows = trailingOptions(rowsOf(lines, tabLine + 1, ownBlock ? ownRule : foot));
   if (!rows.length) return null;
   const question = squash(lines.slice(tabLine + 1, rows[0].line).map((l) => l.replace(/^\s*│\s?/, '')).join(' '));
   if (!question) return null;
@@ -195,14 +241,19 @@ export function readQuestionPicker(pane) {
   const walk = [...answers, ...(own ? [{ ...own, own: true }] : []), ...(next ? [{ ...next, next: true }] : [])];
   const at = walk.findIndex((o) => o.highlighted);
   return {
-    step: 'question', question: question.slice(0, 1000), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
+    step: 'question', question: question.slice(0, MAX_QUESTION), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
     rows: walk, highlighted: at === -1 ? null : at,
   };
 }
 
-function readReview(lines, head) {
-  const rows = rowsOf(lines, head + 1, lines.length);
-  const firstRow = rows[0]?.line ?? lines.length;
+function readReview(lines, head, end) {
+  const rows = trailingOptions(rowsOf(lines, head + 1, end + 1));
+  if (!rows.length) return null;
+  // A live review sits at the bottom of the pane (with at most a key hint under its options), never in scrollback
+  // above a finished turn.
+  const trailing = lines.slice(rows[rows.length - 1].line + 1, end + 1).filter((l) => l.trim());
+  if (trailing.length && (trailing.length > 2 || !MENU_HINT.test(squash(trailing.join(' '))))) return null;
+  const firstRow = rows[0].line;
   const answers = [];
   for (let i = head + 1; i < firstRow; i++) {
     // Claude Code 2.1.337 draws a long question behind a `│` gutter, on each line it wraps onto.
@@ -220,7 +271,7 @@ function readReview(lines, head) {
   const at = options.findIndex((o) => o.highlighted);
   return {
     step: 'review',
-    answers: answers.map((a) => ({ question: squash(a.question), answer: squash(a.answer) })),
+    answers: answers.map((a) => ({ question: squash(a.question).slice(0, MAX_QUESTION), answer: squash(a.answer) })),
     options,
     highlighted: at === -1 ? null : at,
   };
@@ -465,6 +516,44 @@ export function readPrompt(pane, agent) {
   if (picker) return { kind: 'question', ...picker };
   const approval = readApproval(pane, agent);
   return approval ? { kind: 'approval', ...approval } : null;
+}
+
+/**
+ * Whether the visible pane ends on a prompt's bottom: a live prompt whose top scrolled off the screen needs scrollback
+ * to be read whole, while a pane showing no prompt at its bottom never reads scrollback (where an answered prompt may
+ * still sit).
+ * @param {string} pane
+ * @param {string} [agent]
+ */
+export function hasPromptBottom(pane, agent) {
+  const lines = linesOf(pane);
+  const end = lastNonEmpty(lines);
+  if (end === -1) return false;
+  const foot = bottomBlock(lines, end);
+  if (!agent || agent === 'claude') {
+    if (PICKER_FOOT.test(foot.text)) return true;
+    const reviewRows = rowsOf(lines, Math.max(0, end - 10), end + 1);
+    if (reviewRows.some((r) => r.text === 'Submit answers')) return true;
+    if (CLAUDE_APPROVAL_FOOT.test(foot.text)) return true;
+  }
+  if ((!agent || agent === 'codex') && CODEX_APPROVAL_FOOT.test(foot.text)) return true;
+  if ((!agent || agent === 'antigravity') && AGY_FOOT.test(foot.text) && !/\benter Select\b/.test(foot.text)) return true;
+  if (!agent || agent === 'opencode') {
+    if (lines.slice(Math.max(0, end - 5), end + 1).some((l) => OPENCODE_CHOICES.test(l.replace(/^\s*┃ ?/, '')))) return true;
+  }
+  return false;
+}
+
+/**
+ * Reads the pane for a live prompt: the visible screen first, and scrollback over it only when the visible screen ends
+ * on a prompt whose top scrolled off.
+ * @param {(opts?: {back?: number}) => Promise<string>} capture
+ * @param {string} [agent]
+ */
+export async function capturePrompt(capture, agent) {
+  const visible = await capture();
+  if (readPrompt(visible, agent) || !hasPromptBottom(visible, agent)) return visible;
+  return capture({ back: PROMPT_SCROLLBACK });
 }
 
 // An option on screen against the label claude was given: its first line, alone or with the lines it wrapped onto under

@@ -524,6 +524,14 @@ test('the Chat tab\'s answer goes to the running session\'s statusd with only th
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/prompt`)).status, 409);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/prompt`)).status, 404);
   assert.equal(asked.length, 5);
+
+  // Long questions (up to 8000 characters each, even past the default 16 KB JSON limit) reach statusd intact.
+  const longQuestions = Array.from({ length: 3 }, (_, i) => ({
+    question: `Plan ${i + 1}: ${'x'.repeat(6000)}`, options: ['Approve', 'Revise'], pick: 0,
+  }));
+  assert.equal((await post('0a1b2c3d', { kind: 'question', questions: longQuestions })).status, 200);
+  assert.equal(JSON.parse(asked.at(-1).body).questions[0].question.length, longQuestions[0].question.length);
+  assert.equal((await post('0a1b2c3d', { kind: 'question', questions: [{ question: 'q'.repeat(8001), options: ['a'], pick: 0 }] })).status, 400);
 });
 
 test('with sign-in on, everything but the sign-in pages needs a session', async (t) => {

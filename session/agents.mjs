@@ -26,7 +26,7 @@ import path from 'node:path';
 import registry from '../shared/agents.cjs';
 import { hcPane, tmuxPane } from './agentPane.mjs';
 import { antigravityState, claudeState, codexState, grokState, opencodeState, herdrState, lastInterruptAt, openToolCalls, paneState, withHerdr } from './agentState.mjs';
-import { Refusal, answerApproval, answerQuestions, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
+import { Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
 import { createPaneLock } from './paneLock.mjs';
 import { modeFlags, runSettings } from './antigravitySettings.mjs';
 import { antigravityRecord, readSessionTranscript } from './sessionTranscript.mjs';
@@ -601,7 +601,7 @@ export function createAgents({
     /** What its pane asks now (panePrompt.mjs readPrompt), or null. */
     async prompt(id) {
       const a = find(id);
-      return readPrompt(await a.io.capture(), a.agent);
+      return readPrompt(await capturePrompt((opts) => a.io.capture(opts), a.agent), a.agent);
     },
 
     /** Chat's answer to it, typed only once its pane shows the same prompt. */
@@ -610,7 +610,7 @@ export function createAgents({
       if (a.answering) return { status: 409, body: { error: 'another answer is being typed: wait a moment' } };
       a.answering = true;
       const io = {
-        capture: () => a.io.capture(), keys: async (...keys) => { await a.io.keys(...keys); },
+        capture: () => capturePrompt((opts) => a.io.capture(opts), a.agent), keys: async (...keys) => { await a.io.keys(...keys); },
         agent: a.agent,
         ...(a.io.colours && { colored: () => a.io.capture({ ansi: true }) }),
         ...(a.io.typesText && { literal: (value) => a.io.literal(value) }),
