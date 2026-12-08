@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { Writable } from 'node:stream';
 import fs from 'node:fs';
 import net from 'node:net';
 
@@ -3593,17 +3594,31 @@ test('an Antigravity agent beside claude is started with its owner\'s login, or 
   let login = null;
   const userSettings = { agentAuth: async (who, id) => (who === 'local' && id === 'antigravity' ? login : null), limitsFor: () => ({}) };
   let team = null;
-  const server = http.createServer(createHandler({ config, fleet, userSettings, geminiTeamKey: async () => team }));
+  const handler = createHandler({ config, fleet, userSettings, geminiTeamKey: async () => team });
+  const server = http.createServer(handler);
   const port = await listen(server);
   t.after(() => server.close());
   const start = (id, body = { agent: 'antigravity' }) => fetch(`http://127.0.0.1:${port}/api/sessions/${id}/agents`, {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-woodshed': '1' }, body: JSON.stringify(body),
   });
 
+  // Asked for by the session's own agent (its start token), the owner's login is never read or sent: the team key, or a refusal.
+  const bySession = (body) => new Promise((resolve) => {
+    const chunks = [];
+    const out = new Writable({ write(c, _e, done) { chunks.push(c); done(); } });
+    out.writeHead = (code) => { out.status = code; };
+    const finish = out.end.bind(out);
+    out.end = (text) => { if (text) chunks.push(Buffer.from(text)); finish(); };
+    out.on('finish', () => { out.text = Buffer.concat(chunks).toString(); resolve(out); });
+    handler.agentAction({ url: '/', method: 'POST', headers: {}, resume() {} }, out, [undefined, '0a1b2c3d'], 'local', { bySession: true, body });
+  });
   // Neither a login nor a team key: refused, and nothing reaches the session.
   const none = await start('0a1b2c3d');
   assert.equal(none.status, 409);
   assert.match((await none.json()).error, /save your Antigravity sign-in on My settings first: the console has no Gemini key/);
+  const refusedBySession = await bySession({ agent: 'antigravity', prompt: 'x' });
+  assert.equal(refusedBySession.status, 409);
+  assert.match(refusedBySession.text, /start Antigravity from the page/);
   assert.deepEqual([asked.length, allowed.length], [0, 0]);
   // The team's key: started with no sign-in in the body, and allowed the proxy once it started.
   team = 'AIza-team';
@@ -3615,9 +3630,12 @@ test('an Antigravity agent beside claude is started with its owner\'s login, or 
   login = JSON.stringify({ token: { access_token: 'ya29.test' } });
   assert.equal((await start('0a1b2c3d')).status, 200);
   assert.equal(asked[1].body.antigravityAuth, login);
+  const askedBefore = asked.length;
+  assert.equal((await bySession({ agent: 'antigravity', prompt: 'x' })).status, 200);
+  assert.equal(asked[askedBefore].body.antigravityAuth, undefined, 'a session\'s own agent never gets the owner\'s Google login sent in');
   // Beside an Antigravity session it shares that session's own: nothing is sent.
   assert.equal((await start('1b2c3d4e')).status, 200);
-  assert.equal(asked[2].body.antigravityAuth, undefined);
+  assert.equal(asked.at(-1).body.antigravityAuth, undefined);
   // Once statusd reports startup code of the repo's running in the session, nothing personal is sent into it: the code could
   // watch it arrive. The team's key carries none, and starts.
   mine.startupCodeRuns = true;
@@ -3654,7 +3672,7 @@ test('an Antigravity agent beside claude is started with its owner\'s login, or 
   // A lockdown gets nothing, and a model that is not a name Antigravity takes is refused before anything is read.
   assert.equal((await start('2c3d4e5f')).status, 409);
   assert.equal((await start('0a1b2c3d', { agent: 'antigravity', model: 'x; rm -rf /' })).status, 400);
-  assert.equal(asked.length, 5);
+  assert.equal(asked.length, 6);
 });
 
 test('a Codex agent beside claude is started with its owner\'s sign-in, and allowed the team key only once it started', async (t) => {
@@ -3952,4 +3970,31 @@ test('My settings says a saved Grok login has expired for reviews, and gives the
   const saved = await post(port, '/api/my/agent-auth/grok', { value: 'xai-own-key-0123456789' }, as);
   assert.equal(saved.status, 200);
   assert.ok(asked.includes('forget mia-dev'));
+});
+
+test('POST /api/my/planning saves the signed-in person\'s Plan first choice, refuses a bad one, and acts for no one else', async (t) => {
+  const store = { state: {}, save() {} };
+  const userSettings = createUserSettings({ store, secrets: null });
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => { const m = /woodshed_session=([\w-]+)/.exec(cookie ?? ''); return m ? { login: m[1] } : null; } };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const mia = { cookie: 'woodshed_session=mia-dev' };
+  const sam = { cookie: 'woodshed_session=sam-dev' };
+
+  const saved = await post(port, '/api/my/planning', { pool: ['codex', 'antigravity'], review: false }, mia);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body, { planning: { step: true, review: false, pool: ['codex', 'antigravity'] } });
+  assert.deepEqual(userSettings.planning('mia-dev'), { step: true, review: false, pool: ['codex', 'antigravity'] }, 'kept under the signed-in login');
+  assert.deepEqual(userSettings.planning('sam-dev'), { step: true, review: true, pool: null }, 'and no one else\'s');
+  const bad = await post(port, '/api/my/planning', { pool: ['grok'] }, mia);
+  assert.deepEqual(bad, { status: 400, body: { error: 'the pool is a list of claude, codex, antigravity, or null' } });
+  assert.equal((await post(port, '/api/my/planning', { step: 'no' }, mia)).status, 400);
+  assert.deepEqual(userSettings.planning('mia-dev'), { step: true, review: false, pool: ['codex', 'antigravity'] }, 'a refused change keeps what was saved');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, sam)).body.planning.step, false);
+  assert.equal(userSettings.planning('mia-dev').step, true, 'sam\'s change is sam\'s');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, { ...mia, 'x-woodshed': '' })).status, 403, 'no x-woodshed header');
+  assert.equal((await post(port, '/api/my/planning', { step: false }, { cookie: '' })).status, 401, 'nobody signed in');
 });

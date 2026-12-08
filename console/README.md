@@ -587,6 +587,21 @@ with Enter, as the title's own rename does. `POST /api/my/sessions` still takes 
   listing their paths under the prompt as the shed does. They go with the
   session's Remove.
 
+The **Plan first** row beside it sets how your private sessions start a new task, saved as it is picked (`POST /api/my/planning
+{"step"?, "review"?, "pool"?}`, kept per person, `userSettings: plan first changed` in the log, and `sessionApi: plan first decided`
+when a session asks). It is on by default: the session writes a plan to `/tmp/woodshed-plan.md` before it builds anything bigger
+than a small, obvious edit (a question or a look into something needs none), then has it evaluated by another agent as a helper
+beside it (`woodshed-session agent new`, session/README.md), up to 3 rounds, and builds. Two switches turn the plan and its
+evaluation off. By default one agent of a **different provider** than the session's own evaluates it (a Claude session tries
+Codex, then Antigravity; a Codex one Claude, then Antigravity), and a sub-agent of the session's own kind when none can start or
+answer. The **pool** puts claude, codex and antigravity (the agents a session can start: Grok Build and OpenCode cannot) in a
+grid like Reviews': with agents in it, each of them that can start evaluates the plan, except the agent the session runs, so a
+Claude session with Codex and Antigravity in the pool has both read it; a pool of the session's own kind alone is a sub-agent.
+The console decides none of it: the session's rules say it (`session/planFirst.md`, `session/planReview.md`, filled in by
+`planFirstRule` in `session/entrypoint.sh` from the `/settings` answer's `planFirst`), and the same checks as the page's
++ Another agent apply to each helper. It reaches your next private session; running ones keep theirs. Shared sessions, questions,
+reviews and QA runs never plan first. A console from before the setting sends none, and the session plans as the default does.
+
 **Dictate**, beside Attach files, speaks the prompt with the browser's speech recognition (`shared/dictation.mjs`,
 shared with the phone's message box): settled words go after what is typed, the line under the prompt shows the ones
 still settling, and **Stop**, or Start, keeps them. It is hidden where the browser has none (Firefox). Chrome and Edge
@@ -1271,10 +1286,10 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
 
 **Helpers beside a session's own agent.** For a side task of the same work, in the same checkout and branch, a session
 starts an agent beside its own, as **+ Another agent** does, instead of a session: `woodshed-session agent new
-"<prompt>" [--agent claude|codex] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
+"<prompt>" [--agent claude|codex|antigravity|grok|opencode] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read
 <agent-N>` and `agent stop <agent-N>`. These are the session API's `/agents` routes, which reach only the calling
 session's own agents and go through the page's own route (`agentAction` in `server.mjs`, `handle.agentAction`), with its
-checks: a private session, never a tainted one, three at most, an agent the console allows (a Codex one's sign-in). The
+checks: a private session, never a tainted one, three at most, an agent the console allows (a Codex one's sign-in). Beside an agent of another kind, a session can start claude, codex or antigravity (an Antigravity one on the team's Gemini key, never the owner's Google login; the console's proxy then lets the whole session make Gemini calls on the team account for the rest of the run, not only while the helper lives); Grok is refused beside a different primary (it opens paid access on the owner's key, so only the page starts it), and an OpenCode or Grok helper needs a primary of the same kind. The
 agent runs in the calling session's permission mode, never a looser one, and what it is sent is headed `[From this
 session's own agent]` or `[Message from this session's own agent]`, as its Chat tab shows. `--wait` reads the agents'
 state every 3 s until it worked and is back at its prompt (`it did not take it up` after 90 s with nothing held for it).

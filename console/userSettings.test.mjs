@@ -642,3 +642,26 @@ test('a credential pasted into a review model box is refused and never logged', 
   assert.ok(lines.some((l) => l.includes('review models') && l.includes('"reviewers":["codex"]')));
   assert.ok(!lines.join('').includes('gpt-5.5') && !lines.join('').includes(pat), 'the log names reviewers, never a model');
 });
+
+test('plan first is on with no pool until the person changes it, and each change is checked and kept alone', () => {
+  const store = { state: {}, save() {} };
+  const settings = createUserSettings({ store, secrets: null });
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: true, pool: null }, 'the default');
+  assert.deepEqual(settings.view('octocat').planning, { step: true, review: true, pool: null });
+  settings.setPlanning('octocat', { review: false });
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: false, pool: null }, 'only the key given changes');
+  settings.setPlanning('octocat', { step: false, review: true });
+  settings.setPlanning('octocat', { pool: ['antigravity', 'codex'] });
+  assert.deepEqual(settings.planning('octocat'), { step: false, review: true, pool: ['codex', 'antigravity'] }, 'a pool is kept in the pickers\' order');
+  settings.setPlanning('octocat', { step: true });
+  settings.setPlanning('octocat', { pool: [] });
+  assert.equal(settings.planning('octocat').pool, null, 'an empty pool is the default');
+  settings.setPlanning('octocat', { pool: ['claude'] });
+  settings.setPlanning('octocat', { pool: null });
+  assert.equal(settings.planning('octocat').pool, null);
+  assert.deepEqual(settings.planning('mia-dev'), { step: true, review: true, pool: null }, 'one person\'s pick is not another\'s');
+  for (const bad of [{ step: 'yes' }, { review: 1 }, { pool: ['grok'] }, { pool: ['opencode'] }, { pool: 'codex' }, [], null, 'x']) {
+    assert.throws(() => settings.setPlanning('octocat', bad), (err) => err.shown && err.status === 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(settings.planning('octocat'), { step: true, review: true, pool: null }, 'a refused change keeps what was saved');
+});

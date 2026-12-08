@@ -774,6 +774,53 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
   }
 
+  // Plan first (session/prompt.md): a private session writes a plan before it builds a new task, and other agents evaluate
+  // it. The two switches and the pool of agents that may evaluate are saved as they are picked. The session's own agent is
+  // left out of the pool for that session, so another one reviews; with no pool the session picks one agent of another
+  // provider than its own, and a sub-agent of its own when none can run.
+  const planStatus = h('p', { class: 'form-note', role: 'status' });
+  function planningCard() {
+    const plan = me.planning ?? { step: true, review: true, pool: null };
+    const save = (change, done) => act({ card: 'planning', note: planStatus, done, call: async () => { me = { ...me, ...(await W.postJson('/api/my/planning', change)) }; } });
+    const lock = busy.has('planning') || !me.available;
+    const toggle = (labelId, label, on, change, doneOn, doneOff, sub) => h('div', { class: `toggle-row${on ? '' : ' is-off'}` },
+      h('button', { type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': labelId, disabled: lock, onclick: () => save(change(!on), on ? doneOff : doneOn) }),
+      h('span', { class: 'toggle-label', id: labelId }, label),
+      h('p', { class: 'sub' }, sub));
+    const pool = new Set(plan.pool ?? []);
+    const pick = (id, value) => {
+      const next = new Set(pool);
+      if (value) next.add(id); else next.delete(id);
+      return save({ pool: next.size ? A.PLAN_REVIEWER_IDS.filter((a) => next.has(a)) : null }, next.size ? 'Saved. Your next private session uses it.' : 'Back to the default.');
+    };
+    const radio = (id, value) => h('input', {
+      type: 'radio', name: `plan-pool-${id}`, value: value ? 'on' : 'off', checked: pool.has(id) === value, disabled: lock,
+      'aria-label': `${A.agent(id).product} ${value ? 'in the pool' : 'off'}`, onchange: () => pick(id, value),
+    });
+    const names = A.PLAN_REVIEWER_IDS.filter((id) => pool.has(id)).map((id) => A.agent(id).product);
+    const value = !plan.step ? 'A new task starts without a written plan'
+      : !plan.review ? 'A new task starts with a written plan that nobody evaluates'
+        : plan.pool ? `A new task starts with a plan, evaluated by ${names.join(', ')}, except the agent your session runs`
+          : 'A new task starts with a plan, evaluated by an agent of another provider';
+    const own = plan.step && plan.review && Boolean(plan.pool);
+    return row({ id: 'my-planning', title: 'Plan first', pill: h('span', { class: !plan.step || !plan.review || own ? 'pill is-ok' : 'pill' }, !plan.step || !plan.review || own ? 'Your own' : 'Default'), value },
+      h('p', { class: 'sub' }, 'Your private sessions write a plan before they build a new task, and have another agent evaluate it. Your next private session reads this; running ones keep theirs. Shared sessions, questions, reviews and QA do not plan first.'),
+      toggle('plan-step-label', 'Plan before building a new task', plan.step, (on) => ({ step: on }), 'On: your next session writes a plan before it builds.', 'Off: your next session builds without a written plan.',
+        plan.step ? 'On: the agent writes down what the request asks for, the files and the approach, and the risks. A question or a small, obvious edit needs no plan.' : 'Off: the agent builds as it did before.'),
+      plan.step && toggle('plan-review-label', 'Have another agent evaluate the plan', plan.review, (on) => ({ review: on }), 'On: your next session has its plan evaluated.', 'Off: your next session’s plan is built as it stands.',
+        plan.review ? 'On: the evaluating agents read the plan and the code, change no file, and say what is missing or wrong. The agent revises up to 3 times, then builds.' : 'Off: the plan is written and built without anyone evaluating it.'),
+      plan.step && plan.review && h('table', { class: 'onoff-grid' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Agent')), h('th', { scope: 'col' }, 'Off'), h('th', { scope: 'col' }, 'In the pool'))),
+        h('tbody', null, A.PLAN_REVIEWER_IDS.map((id) => h('tr', null,
+          h('th', { scope: 'row' }, h('span', { class: 'onoff-name' }, A.agent(id).product)),
+          h('td', null, radio(id, false)), h('td', null, radio(id, true)))))),
+      plan.step && plan.review && h('p', { class: 'form-note' }, plan.pool
+        ? 'Your own pool: each agent in it that can run evaluates the plan, except the agent your session runs. An agent with no sign-in or key is skipped, and with none left the session asks a sub-agent of its own.'
+        : 'Default: one agent of another provider than your session’s, such as Codex or Antigravity for a Claude session, and a sub-agent of the session’s own when none can run. Put agents in the pool to have several evaluate it.',
+        plan.pool ? [' ', h('button', { type: 'button', class: 'btn-link', disabled: lock, onclick: () => save({ pool: null }, 'Back to the default.') }, 'Back to the default')] : null),
+      planStatus);
+  }
+
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
   // browser's (localStorage, as theme.js and the shed's review page read them); the tab a session opens on is yours on
   // every device (viewPrefs.mjs), one for a desktop and one for a phone, since a phone's narrow screen is where TUI and
@@ -1082,7 +1129,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
-      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
+      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), planningCard(), reviewsCard(), limitsCard()),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({
         id: 'repo-settings', label: 'Repos and files',

@@ -2,6 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(gh pr:*)",
+      "Read(//tmp/woodshed-plan.md)",
       "Read(//tmp/woodshed-setup.md)",
       "Read(//tmp/woodshed-deps)",
       "Read(//tmp/woodshed-docker-ports.log)",

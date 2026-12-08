@@ -349,5 +349,24 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  /**
+   * The agents a private session may start to evaluate its plan (session/prompt.md, Plan first): `woodshed-session agent new`
+   * starts these. Grok Build opens paid access on the owner's key beside another agent, and OpenCode runs beside its own
+   * kind alone, so neither is offered.
+   */
+  const PLAN_REVIEWER_IDS = Object.freeze(['claude', 'codex', 'antigravity']);
+
+  /**
+   * The pool a person picked for evaluating a plan, in the order the pickers list it: null (the default: one agent of
+   * another provider than the session's own) for anything that is no list of plan reviewers, or an empty one.
+   * @param {unknown} pool
+   * @returns {string[]|null}
+   */
+  function planPoolOf(pool) {
+    if (!Array.isArray(pool) || pool.some((id) => !PLAN_REVIEWER_IDS.includes(id))) return null;
+    const ids = PLAN_REVIEWER_IDS.filter((id) => pool.includes(id));
+    return ids.length ? ids : null;
+  }
+
+  return { AGENTS, AGENT_IDS, RANKS, PLAN_REVIEWER_IDS, planPoolOf, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

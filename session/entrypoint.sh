@@ -566,8 +566,42 @@ appRules() {
   rules+=$'\n'"${address//"{{WHAT_IS_MISSING}}"/"$missing"}"
 }
 
+# The plan-first rule a private session's owner turned on (My settings, Plan first; on until they turn it off): planFirst.md,
+# and planReview.md when they want the plan evaluated. Who evaluates is their pool, less the agent this session runs; with
+# no pool, one agent of another provider than this one's, in the order tried. A pool of this session's own kind alone, or
+# no answer from a console from before the setting (the default: on), reads as it says. Prints nothing when it is off.
+planFirstRule() {
+  local text review who own=${AGENT:-claude} id list= order
+  [ "${OWNER_PLAN_STEP:-yes}" != no ] || return 0
+  text=$(cat "$SESSION_DIR/planFirst.md")
+  if [ "${OWNER_PLAN_REVIEW:-yes}" != no ]; then
+    review=$(cat "$SESSION_DIR/planReview.md")
+    if [ -n "${OWNER_PLAN_POOL:-}" ]; then
+      for id in $OWNER_PLAN_POOL; do [ "$id" = "$own" ] || list+="${list:+, }\`$id\`"; done
+      if [ -n "$list" ]; then
+        who="each of these that can start: $list (the agents your person put in their pool, without the agent you are)"
+      else
+        who="a sub-agent of your own kind, since your person's pool holds only the agent you are"
+      fi
+    else
+      case "$own" in
+        claude) order='`codex`, then `antigravity`' ;;
+        codex) order='`claude`, then `antigravity`' ;;
+        antigravity) order='`claude`, then `codex`' ;;
+        *) order='`claude`, then `codex`, then `antigravity`' ;;
+      esac
+      who="one agent of a different provider than yours, so it does not share your blind spots: the first of $order that can start and gives a verdict"
+    fi
+    review=${review//"{{PLAN_WHO}}"/"$who"}
+    text=${text//"{{PLAN_REVIEW}}"/"$review"}
+  else
+    text=${text//"{{PLAN_REVIEW}}"/}
+  fi
+  printf '%s' "$text"
+}
+
 writeRules() {
-  local rules setup notes tag qaLabel apps added
+  local rules setup notes tag qaLabel apps added plan
   leaveOutConsoleLinks
   # Woodshed's own rules, then the project's: its skills, checks and review workflow.
   rules=$(cat "$SESSION_DIR/prompt.md"; printf '\n'; project file rules) || die "the project's rules could not be read"
@@ -614,6 +648,13 @@ writeRules() {
     rules=${rules//"{{ORIGIN}}"/"from their My Woodshed, private to them"}
     rules=$(grep -vF '{{SHARED_ONLY}}' <<< "$rules" || true)
     rules=${rules//"{{PRIVATE_ONLY}}"/}
+    # Plain substitution again: the rule holds backticks and a quoted prompt. Off, the line goes.
+    plan=$(planFirstRule)
+    if [ -n "$plan" ]; then
+      rules=${rules//"{{PLAN_FIRST}}"/"$plan"}
+    else
+      rules=$(grep -vF '{{PLAN_FIRST}}' <<< "$rules" || true)
+    fi
   else
     # Drops the notes' title line and the blank line after it, so keep that header exactly two lines.
     setup=$(tail -n +3 <<< "$notes")
@@ -852,7 +893,11 @@ fetchOwnerSettings() {
   OWNER_GIT_EMAIL=$(jq -r '.git.email // empty' <<< "$answer")
   # What the owner picked on My settings for the agent's terminal (agentTerminal); a console from before it sends none.
   OWNER_TERMINAL=$(jq -r '.terminal // empty' <<< "$answer")
-  log "Owner's settings fetched" "(started_by: ${STARTED_BY:-unknown}, database: ${WOODSHED_DB_NAME:-none}, own lines in: ${owned:-none}, commits as owner: $([ -n "$OWNER_GIT_EMAIL" ] && echo yes || echo no), terminal: ${OWNER_TERMINAL:-tmux})"
+  # Plan first (planFirstRule): on unless the console says it is off, so a console from before the setting plans as the default.
+  OWNER_PLAN_STEP=$(jq -r 'if .planFirst.step == false then "no" else "yes" end' <<< "$answer")
+  OWNER_PLAN_REVIEW=$(jq -r 'if .planFirst.review == false then "no" else "yes" end' <<< "$answer")
+  OWNER_PLAN_POOL=$(jq -r '(.planFirst.pool // []) | map(select(. == "claude" or . == "codex" or . == "antigravity")) | join(" ")' <<< "$answer")
+  log "Owner's settings fetched" "(started_by: ${STARTED_BY:-unknown}, database: ${WOODSHED_DB_NAME:-none}, own lines in: ${owned:-none}, commits as owner: $([ -n "$OWNER_GIT_EMAIL" ] && echo yes || echo no), terminal: ${OWNER_TERMINAL:-tmux}, plan first: ${OWNER_PLAN_STEP}, plan review: $([ "$OWNER_PLAN_REVIEW" = yes ] && echo "${OWNER_PLAN_POOL:-default}" || echo no))"
 }
 
 # The owner's own lines for a few dotfiles from My settings (shared/dotfiles.mjs, which the console checks them with):

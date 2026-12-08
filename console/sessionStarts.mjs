@@ -294,12 +294,16 @@ export function createSessionStarts({
     if (!agentId) {
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt) return reply(res, 400, { error: 'give the agent its first prompt: what to do, and what to answer with' });
-      // A helper is claude or codex, as + Another agent offers. As loose as the calling session, never looser, by the
-      // rule a session it starts gets (shared/agents.cjs, modeForStartedSession).
-      const agent = body.agent === 'codex' ? 'codex' : 'claude';
+      // A helper is any agent + Another agent offers (Plan first's reviewers are the pool's), claude when none is named. As
+      // loose as the calling session, never looser, by the rule a session it starts gets (shared/agents.cjs, modeForStartedSession).
+      if (body.agent !== undefined && !agents.AGENT_IDS.includes(body.agent)) return reply(res, 400, { error: `agent must be ${agents.AGENT_IDS.join(', ')}` });
+      const agent = body.agent ?? 'claude';
+      // Grok beside another agent opens a grant on the owner's xAI key for the rest of the run, so only the owner's own click
+      // (the page's + Another agent) starts it: a session's own agent never does.
+      if (agent === 'grok' && agents.agentOfSession(session) !== 'grok') return reply(res, 409, { error: 'a session cannot start Grok for itself, since that opens paid access: your person starts it from + Another agent' });
       const permissionMode = agents.modeForStartedSession(agents.agentOfSession(session), session.options?.permissionMode || 'auto', agent);
       console.log('sessionStarts: agent asked for', { from: session.id, agent, permissionMode });
-      return agentAction(req, res, route, login, { body: {
+      return agentAction(req, res, route, login, { bySession: true, body: {
         agent, model: typeof body.model === 'string' ? body.model : '', effort: typeof body.effort === 'string' ? body.effort : '',
         permissionMode, prompt: `[From this session's own agent]\n\n${prompt}`,
       } });
