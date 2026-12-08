@@ -324,7 +324,7 @@ const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, fil
 // The most one message to an agent may be: statusd's own limit (session/statusd.mjs, MAX_SEND_CHARS).
 export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -347,6 +347,8 @@ const STATIC_FILES = {
   'keptMachine.cjs': 'text/javascript; charset=utf-8',
   'terminal.js': 'text/javascript; charset=utf-8',
   'sharedHome.js': 'text/javascript; charset=utf-8',
+  'home.cjs': 'text/javascript; charset=utf-8',
+  'home.js': 'text/javascript; charset=utf-8',
   'dictation.js': 'text/javascript; charset=utf-8',
   'messageBox.js': 'text/javascript; charset=utf-8',
   'chatThread.cjs': 'text/javascript; charset=utf-8',
@@ -3791,8 +3793,8 @@ export function createHandler({
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'method not allowed' });
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });
-    // One page for the three: session.js moves between them in place, so each loads what any of them needs.
-    if (pathname === '/' || pathname === '/all' || SESSION_PAGE_RE.test(pathname)) {
+    // One page for the four: session.js moves between them in place, so each loads what any of them needs.
+    if (pathname === '/' || pathname === '/all' || pathname === '/home' || SESSION_PAGE_RE.test(pathname)) {
       // A tile of the page's tiling is this same page, framed by it (tileHost.js).
       const framed = SESSION_PAGE_RE.test(pathname) && url.searchParams.get('embed') === 'pane';
       return html(res, pageShell({ title: consoleName, script: SHELL_SCRIPTS, login: user.login, provider, linkQuery: config.linkQuery }), { framed });

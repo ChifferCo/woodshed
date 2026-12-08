@@ -41,6 +41,8 @@
   let keyMove = false;
   let onMy = false;
   let onShared = false;
+  // Home (/home): what needs the person, beside the rail (home.js).
+  let onHome = false;
   let onNew = false;
   let picked = [];
   let tab = 'chat';
@@ -53,6 +55,7 @@
     id = pathname.startsWith('/s/') ? pathname.split('/').pop() : null;
     onMy = pathname === '/';
     onShared = pathname === '/all';
+    onHome = pathname === '/home';
     onNew = onMy && params.get('new') === '1';
     picked = W.pickedLogins(search);
     // Read strictly (tiles.cjs, parse): anything malformed, or tiles without the path's session, is no tiling, and the
@@ -424,10 +427,32 @@
   }
   // Made the first time /all shows, which may be after a move from another of these pages.
   let sharedHome = null;
+  // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
+  // pages is open (noteChanges). A tile has none.
+  const home = EMBED ? null : W.createHome();
+  // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
+  // news: what changed since then happened while nobody watched, and would all be stamped now.
+  let notedList = null;
+  let notedFromLast = false;
+  const homeOpts = () => ({ W, login: data.login, onePerson: data.onePerson === true });
+  function noteChanges() {
+    if (!home || data.sessions === notedList) return;
+    if (notedList && !notedFromLast) home.note(notedList, data.sessions, homeOpts());
+    notedList = data.sessions;
+    notedFromLast = fromLast;
+  }
+  // Home's entry, first on the rail under its head: the count of what needs the person, or all clear, and outlined as
+  // the open item while Home shows.
+  function railHome() {
+    const badge = window.WoodshedHome.badge(window.WoodshedHome.summarize(data.sessions, homeOpts()));
+    return h('a', { class: 'rail-home', href: '/home', 'aria-current': onHome ? 'page' : null },
+      h('span', { class: 'rail-home-name' }, 'Home'),
+      badge && h('span', { class: `rail-home-count is-${badge.tone}` }, badge.text));
+  }
 
   // Moving between /, /all and a session's page draws the new one in place: the rail, its scroll and the pane's bar stay,
   // and nothing flashes while a new document loads. The address changes as a link's would, and Back returns.
-  const SHELL_PATH_RE = /^\/(all|s\/[0-9a-f]{8})?$/;
+  const SHELL_PATH_RE = /^\/(all|home|s\/[0-9a-f]{8})?$/;
   const SESSION_PATH_RE = /^\/s\/([0-9a-f]{8})$/;
   // `layout`: the move is a new layout of tiles (setLayout), not a session opened in the focused tile.
   function navigate(href, { layout = false } = {}) {
@@ -580,7 +605,8 @@
 
   function railMine() {
     if (oneList()) return (lastRailMine = true);
-    if (onMy) lastRailMine = true;
+    // Home is about the person's own sessions, Mine's.
+    if (onMy || onHome) lastRailMine = true;
     else if (onShared || !id) lastRailMine = false;
     else if (currentSession) lastRailMine = W.isPrivate(currentSession) || myQuestion(currentSession) || (lastRailMine && W.inMine(currentSession, data?.login));
     return lastRailMine;
@@ -2054,6 +2080,7 @@
       : [zone('unassigned', 'Unassigned', unassigned),
         ...W.GROUPS.filter((g) => status === 'all' || g.key === status).map((g) => zone(g.key, g.title, rest.filter((s) => W.group(s) === g.key)))];
     return [
+      railHome(),
       projectPicker(all),
       !railMine() && statusChips(listed, status),
       h('div', { class: 'rail-list' },
@@ -3624,7 +3651,7 @@
     slots.applog = h('div', { class: 'pane-view is-applog', role: 'tabpanel', hidden: true });
     slots.diff = h('div', { class: 'pane-view is-diff', role: 'tabpanel', hidden: true });
     slots.launch = launcher.el;
-    slots.home = h('div', { style: 'display: contents' });
+    slots.home = h('div', { style: 'display: contents' }, home?.el);
     slots.railStrip = h('div', { class: 'rail-strip' }, railToggle('rail-show', 'Show the rail'));
     slots.tileChips = h('nav', { class: 'tile-chips', 'aria-label': 'Tiled sessions', hidden: true });
     slots.tiles = tileHost.el;
@@ -3711,10 +3738,13 @@
     pruneTiles();
     const s = id ? data.sessions.find((x) => x.id === id) : null;
     currentSession = s || null;
+    noteChanges();
     if (!EMBED) renderRail();
-    // A tab's own page puts what it is in the pane: Shared's sessions on /all, New session on /.
-    const tabPage = onMy || onShared;
-    slots.shell.classList.toggle('is-launcher', tabPage);
+    // A tab's own page puts what it is in the pane: Shared's sessions on /all, New session on /, Home on /home.
+    const tabPage = onMy || onShared || onHome;
+    // A phone shows the rail as the page on / and /all; Home is a page of its own there, as a session's is.
+    slots.shell.classList.toggle('is-launcher', onMy || onShared);
+    slots.shell.classList.toggle('is-home', onHome);
     slots.shell.classList.toggle('is-new', onNew);
     slots.shell.classList.toggle('is-railless', railHidden);
     slots.shell.classList.toggle('is-tiled', tiled());
@@ -3771,6 +3801,10 @@
       slots.home.append(sharedHome.el);
     }
     if (sharedHome) sharedHome.el.hidden = !onShared;
+    if (home) {
+      home.show(onHome);
+      home.update({ data });
+    }
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
     if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });
     if (tiled()) return renderTiles();

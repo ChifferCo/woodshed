@@ -25,6 +25,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 
 - The rail head is one row: the Mine | Everyone switch, the People filter on Everyone only, and + New session on the right. The rail is 360px wide on a desktop, and 412px in the desktop app on macOS, where its head also holds the window's traffic lights (`desktop/windowChrome.mjs`, below). On a console one person uses there is no switch: the head reads My sessions, over one list of every session in Mine's groups.
 - The user menu sits in a footer and opens upward. In the desktop app a bell follows it there (`components/NotificationBell`), its list opening upward too. Between the menu and the bell, **Cards | Rows** (`rail-layout`): two quiet icon buttons in a `line` box, the pick on `chip-count` with `ink`, never orange, picking the rail's layout for this browser (`woodshed-rail-layout`), cards by default. Beside them, a square quiet button with a sidebar icon hides the rail (⌘.); while it is hidden, a strip down the left edge, on `ground` with a `line` border, holds the same button at the foot to show it again. None of these shows on a phone, where the rail is its own page and keeps its own list whatever the pick; nor does Cards | Rows on a touch screen of any size, which keeps the cards, since nothing opens the hover card there.
+- **Home** is the rail's first entry, under its head and above the project chips and the groups (`components/Home`):
+  `Home` and its word at the right end, `2 need you` in `wait`, `1 to merge` in `green`, `1 to fix` in `bad` or `all
+  clear` in `green`, outlined in `amber` as the open card is while Home shows. It opens Home (`/home`) in the pane.
 - With more than one project, a row of filter chips sits under the head: All with its count, then one per project with its `proj-*` swatch, name and count. They are the legend of the cards' edges, and picking one shows only that project's sessions (the zone counts follow); the pick is kept in the browser.
 - A card has two lines. Line one: the title, an ownership tag, then the star and ⋯ marks. Line two: the status word first, then a name only when the card does not already say it, with the PR chips (at most two, older ones folded into a grey `+N` chip; RailCard) or the issue number and Resume or Take it at the right end. Resume is the only filled button on a card. How long a session ran is under its Details, not on the card. With more than one project, the card's left edge is 3px of its project's `proj-*` colour, and the project's name is in its hover card (or its tooltip without hover) and its link's accessible name.
 - **Rows**, the other layout (RailCard): one line a session, flush with a `line-soft` hairline between, as a phone lists them: the dot, the title, the ownership tag (an assignee's name as plain `slate` mono), the status word (and `12m` in `amber-ink` in its last 15 minutes before it pauses or stops), then the newest PR chip by its number alone (older ones in `+N`), the issue, or Take it or Resume, and ⋯ (the star only when pinned or hovered). What a card's line two says besides is in the hover card, and Extend in ⋯. The open session is `amber-tint` with a 3px `amber` inset edge.
@@ -44,6 +47,18 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   of Private, on every rail, and **Production data** on its pane bar after the status word. Its pane has no Share, Editor ↗ or Sign in for Remote Control, and its Details say since when. Never a status color: it is still
   Working, Needs you or Paused like any other.
 - A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you, and the questions you asked the bot in Slack, each with its Slack tag. **People** on Everyone filters by assignee. A resume keeps the assignee.
+
+## Home
+
+- Home (`/home`, `components/Home`) answers what needs the person at a glance, from the session list alone: no model
+  call, and no action but **Open**. One box of groups, most urgent first, each session in one: Needs you, Needs a fix,
+  Ready to merge, In progress · nothing for you yet; an empty group is left out. With nothing in the first three, a
+  `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
+- The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest
+  first, said in words with its tone (`wait`, `bad`, `green`), the last minute's on `amber-tint`. A row that moved group
+  says `moved from …` on `amber-tint` for two minutes. Neither is ever orange: nothing there is an action.
+- `/` stays New session: Home is a place to look, and New session the console's one primary action, so a person lands
+  where they land today and the rail's entry is one click away.
 
 ## Settings pages
 

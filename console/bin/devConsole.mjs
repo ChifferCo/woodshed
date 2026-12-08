@@ -32,6 +32,7 @@ import { startDevAppsSession } from './devAppsSession.mjs';
 import { startDevChatSession } from './devChatSession.mjs';
 import { devAnalytics } from './devAnalytics.mjs';
 import { writeDevGh } from './devGh.mjs';
+import { DEV_PRS, startDevPrStates } from './devPrStates.mjs';
 import { enableReview } from '../../cli/projectReview.mjs';
 import { startDevReview } from './devReviewSession.mjs';
 import { startDevTerminal } from './devTerminalSession.mjs';
@@ -519,6 +520,17 @@ if (execPort) {
     endpoint: { host: '127.0.0.1', statusPort: execPort, termPort: execPort },
   }));
 }
+// DEV_CONSOLE_PR_STATES=1: pull request chips with a state (devPrStates.mjs), and @local's sessions a pull request of each
+// kind Home sorts: approved and passing, changes requested, a failing check and a draft (DEV_PRS, by title).
+const prStates = process.env.DEV_CONSOLE_PR_STATES === '1' ? await startDevPrStates(stateDir) : null;
+if (prStates) {
+  const byTitle = new Map(Object.entries(DEV_PRS).map(([number, pr]) => [pr.title, Number(number)]));
+  for (const s of sessions) {
+    const number = byTitle.get(s.title);
+    if (number) s.prUrl = `https://github.com/example-org/example-repo/pull/${number}`;
+  }
+  console.log('dev console: made-up pull request states, change one with devPrStates.mjs', { file: prStates.statesFile });
+}
 // The Analytics page's made-up history: sessions taken off the list over 90 days, and the pull requests GitHub's search
 // answers with (devAnalytics.mjs).
 const analytics = devAnalytics(Date.now());
@@ -642,6 +654,7 @@ const devGhDir = writeDevGh(path.join(stateDir, 'dev-gh'), {
   },
   mine: reviewOn ? { repo: 'example-org/example-repo', login: 'local' } : null,
   recentPulls: analytics.pulls,
+  prStates,
 });
 
 // A local secret store, as the local provider keeps one.
@@ -725,6 +738,7 @@ function startConsole() {
         : projects ? { WOODSHED_PROJECTS: projects } : { WOODSHED_REPO: 'example-org/example-repo' }),
       ...repoSettingsDev?.env,
       ...teamGeminiDev?.env,
+      ...prStates?.env,
       // DEV_CONSOLE_HOMES_DIR keeps saved Claude homes in that folder (providers/local/homeStore.mjs), as the console's
       // own at `_sessions/<id>/claude-home.tar.gz`, for Console settings' Sessions holding data. Without it, in the state
       // folder, which goes with the run.
@@ -751,6 +765,7 @@ function startConsole() {
     }
     review.close();
     twoApps.close();
+    prStates?.close();
     liveTerminal?.close();
     codexChat?.close();
     claudeChat?.close();
