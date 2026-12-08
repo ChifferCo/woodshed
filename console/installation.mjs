@@ -636,6 +636,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     fleet, userSettings,
     start: (login) => handle.startMine(login, { prompt: ORCHESTRATOR_PROMPT, name: ORCHESTRATOR_TITLE, agent: 'claude' }, { orchestrator: true }),
     resume: (login, id) => handle.resumeMine(login, id),
+    allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
   }) : null;
   const handle = createHandler({
     config, fleet, orchestrators, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,

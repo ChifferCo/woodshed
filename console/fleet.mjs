@@ -2534,10 +2534,10 @@ export function createFleet({
    * @param {{owner: string, prompt: string, name?: string, workOn?: string, model?: string, effort?: string,
    *          permissionMode?: string, background?: boolean}} args  `workOn` is the form's optional issue, pull request or branch
    */
-  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, orchestrator = false, ...picked }) {
+  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, orchestrator = false, replacing = null, ...picked }) {
     refuseWithoutRepo(project, { kind: 'task', trigger: 'my-woodshed' });
-    // One per person: the schedule resumes the one there is (orchestrator.mjs).
-    if (orchestrator && state.sessions.some((s) => s.orchestrator && s.owner === owner)) throw shown('you have an orchestrator already: resume it');
+    // One per person: the schedule resumes the one there is (orchestrator.mjs). A hand-off's new session replaces it.
+    if (orchestrator && state.sessions.some((s) => s.orchestrator && s.owner === owner && s.id !== replacing)) throw shown('you have an orchestrator already: resume it');
     const on = parseWorkOn(workOn, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
     const reviewOnly = !String(prompt ?? '').trim() && on.kind !== 'task';
     const text = String(prompt ?? '').trim();
@@ -2637,6 +2637,8 @@ export function createFleet({
         next = await startPrivate({
           owner, prompt: handoffPrompt({ from: source, to: options, note: text, conversation }), name: from.title, workOn: from.branch,
           files, background: true, project, ...options,
+          // An orchestrator's work goes on as its person's orchestrator: the new session is it now.
+          ...(from.orchestrator ? { orchestrator: true, replacing: from.id } : {}),
         });
       } catch (err) {
         console.warn('fleet: hand-off stopped the session, the new one did not start', { id, agent: options.agent, message: firstLine(err) });
@@ -2644,6 +2646,11 @@ export function createFleet({
       }
       update(from, { handedOffTo: next.id });
       update(next, { handedOffFrom: id });
+      // Its hold for the hours goes with it, and the old one is an ordinary stopped session from now on.
+      if (from.orchestrator) {
+        update(next, { scheduledUntil: from.scheduledUntil ?? null, orchestratorStretch: from.orchestratorStretch ?? null });
+        update(from, { orchestrator: null, scheduledUntil: null });
+      }
       console.log('fleet: session handed off', {
         id, to: next.id, owner, from: source.agent, agent: options.agent, model: options.model || null, conversation, entries: entries.length, note: Boolean(text),
       });

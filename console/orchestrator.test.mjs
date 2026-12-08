@@ -167,7 +167,7 @@ test('an orchestrator takes no place in its person\'s line, and waits on none', 
 });
 
 // The real fleet and the schedule on a clock the test moves, with a launcher and statusd that stand in for a session.
-function scheduleOnClock(start) {
+function scheduleOnClock(start, { allowed = () => true, mcpServers = null } = {}) {
   let clock = at(start);
   const now = () => clock;
   const agent = { state: 'done' };
@@ -194,9 +194,9 @@ function scheduleOnClock(start) {
     limits: { idleMs: 3_600_000, lifetimeMs: 2 * 3_600_000, startTimeoutMs: 900_000 }, sessionEnv: {}, ghToken: 'gh', pollMs: 30_000, fallbackPollMs: 300_000,
   };
   const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets: null, now });
-  const fleet = createFleet({ config, store, launcher, github: { defaultBranch: async () => 'main' }, statusd, userSettings, now, later: () => {} });
+  const fleet = createFleet({ config, store, launcher, github: { defaultBranch: async () => 'main' }, statusd, userSettings, mcpServers, now, later: () => {} });
   const orchestrators = createOrchestrators({
-    fleet, userSettings, now,
+    fleet, userSettings, now, allowed,
     // New session's and Resume's own checks are server.mjs's: here, the fleet's start and resume alone.
     start: async (login) => ({ status: 201, body: await fleet.startPrivate({ owner: login, prompt: 'p', name: 'Orchestrator', orchestrator: true }) }),
     resume: async (login, id) => ({ status: 201, body: await fleet.resumePrivate({ owner: login, id }) }),
@@ -269,4 +269,50 @@ test('the orchestrator is never tainted, and gets no production MCP server', asy
   await assert.rejects(run.fleet.taint(session, { why: 'test' }), { shown: true, message: /never uses production data/ });
   assert.equal(session.taintedAt, undefined);
   assert.equal(run.launcher.started[0].env.WOODSHED_PROD_MCP, undefined);
+});
+
+test('the orchestrator gets an ordinary MCP server but never a production one', async () => {
+  const mcpServers = { forSession: () => [{ name: 'docs', production: false }, { name: 'woodshed-prod-mcp', production: true }] };
+  const run = scheduleOnClock('2026-12-09T10:00:00Z', { mcpServers });
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon' });
+  await run.orchestrators.tick();
+  await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  await run.fleet.checkStarting();
+  const [orchestrator, other] = run.launcher.started.map(({ env }) => env);
+  assert.deepEqual(JSON.parse(orchestrator.WOODSHED_MCP_SERVERS), [{ name: 'docs', production: false }]);
+  assert.equal(orchestrator.WOODSHED_PROD_MCP, undefined);
+  assert.deepEqual(JSON.parse(other.WOODSHED_MCP_SERVERS).map((x) => x.name), ['docs', 'woodshed-prod-mcp'], 'any other session of theirs still gets it');
+  assert.equal(other.WOODSHED_PROD_MCP, '1');
+});
+
+test('someone no longer a member gets no orchestrator started, and one running is let go to their limits', async () => {
+  let member = false;
+  const run = scheduleOnClock('2026-12-09T10:00:00Z', { allowed: () => member });
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon' });
+  await run.orchestrators.tick();
+  assert.equal(run.fleet.sessions().length, 0, 'their setting outlives their removal, and starts nothing');
+  member = true;
+  await run.orchestrators.tick();
+  const [session] = run.fleet.sessions();
+  assert.equal(session.scheduledUntil, '2026-12-09T18:00:00.000Z');
+  member = false;
+  await run.orchestrators.tick();
+  assert.equal(session.scheduledUntil, null);
+});
+
+test('a hand-off keeps the orchestrator: the new session is it, with its hours, and the old one is ordinary', async () => {
+  const run = scheduleOnClock('2026-12-09T10:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon' });
+  await run.orchestrators.tick();
+  const [from] = run.fleet.sessions();
+  await run.fleet.checkStarting();
+  await run.fleet.tick();
+  assert.equal(from.status, 'running');
+  const next = await run.fleet.handOffPrivate({ owner: 'joel', id: from.id, conversation: false, agent: 'codex' });
+  assert.equal(next.orchestrator, true);
+  assert.equal(next.scheduledUntil, '2026-12-09T18:00:00.000Z');
+  assert.equal(from.orchestrator, null);
+  assert.equal(run.orchestrators.sessionOf('joel').id, next.id);
+  await run.orchestrators.tick();
+  assert.equal(run.fleet.sessions().filter((s) => s.orchestrator).length, 1, 'no second one started');
 });

@@ -241,10 +241,13 @@ export function statusOf({ settings, session, now, refused = null }) {
 
 /**
  * @param {{fleet: object, userSettings: object, start: (login: string) => Promise<{status: number, body: object}>,
- *   resume: (login: string, id: string) => Promise<{status: number, body: object}>, now?: () => number}} deps
- *   start and resume are New session's and Resume's own, with their checks (server.mjs startMine, resumeMine)
+ *   resume: (login: string, id: string) => Promise<{status: number, body: object}>, allowed?: (login: string) => boolean,
+ *   now?: () => number}} deps
+ *   start and resume are New session's and Resume's own, with their checks (server.mjs startMine, resumeMine). `allowed`
+ *   says whether the person may still use the console (a member): their setting outlives their removal from People, and
+ *   neither they nor an admin could see or stop a private session started for them after it
  */
-export function createOrchestrators({ fleet, userSettings, start, resume, now = Date.now }) {
+export function createOrchestrators({ fleet, userSettings, start, resume, allowed = () => true, now = Date.now }) {
   // By login key: when a start was last refused, and why, so it is not asked again every tick.
   const refused = new Map();
   // Once per stretch, by session: that it waits for its turn to end.
@@ -319,6 +322,11 @@ export function createOrchestrators({ fleet, userSettings, start, resume, now = 
       for (const login of people.values()) {
         try {
           const session = sessionOf(login);
+          // Someone no longer on People: nothing is started for them, and one running goes back on their limits.
+          if (!allowed(login)) {
+            if (session?.scheduledUntil) await carryOut(login, { do: 'release', why: 'its person is no longer a member' }, session);
+            continue;
+          }
           const plan = planFor({ settings: userSettings.orchestrator(login), session, now: now(), refusedAt: refused.get(loginKey(login))?.at ?? null });
           if (plan.do) await carryOut(login, plan, session);
         } catch (err) {
