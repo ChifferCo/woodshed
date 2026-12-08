@@ -30,6 +30,12 @@
     const moved = new Map();
     let last = null;
     let timer = 0;
+    // Each Live line's element, kept once drawn: a new line is put in above them, never the list drawn again, so a
+    // screen reader reads out only the new line, not the whole column at every tick.
+    const drawn = new Map();
+    // What the summary showed last: it is drawn again only when that changes, so the keyboard's place on an Open or a
+    // name is not lost at every tick and every list.
+    let shownKey = null;
 
     const live = h('ol', { class: 'home-lines', 'aria-live': 'polite' });
     const quiet = h('p', { class: 'home-quiet' }, 'Nothing has changed since this page opened. A line shows here each time one of your sessions moves.');
@@ -90,7 +96,18 @@
         h('a', { class: 'btn btn-plain home-open', href, 'aria-label': `Open ${row.s.title}` }, 'Open'));
     }
 
+    // Everything the summary shows, as one string, to tell whether it changed since it was drawn.
+    function summaryKey(sum) {
+      const now = Date.now();
+      return JSON.stringify([sum.total, sum.counts, sum.sections.map((section) => [section.key, section.rows.map((row) => [
+        row.s.id, row.s.title, row.text, row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
+        moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
+    }
+
     function drawSummary(sum) {
+      const key = summaryKey(sum);
+      if (key === shownKey) return;
+      shownKey = key;
       const badge = Home.badge(sum);
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
@@ -119,14 +136,31 @@
       summary.replaceChildren(...parts);
     }
 
-    function drawLines() {
-      const now = Date.now();
-      quiet.hidden = lines.length > 0;
-      live.replaceChildren(...lines.map((line) => h('li', { class: `home-line${now - line.at < FRESH_MS ? ' is-fresh' : ''}` },
+    function lineOf(line) {
+      return h('li', { class: 'home-line' },
         h('time', { class: 'home-line-at', datetime: new Date(line.at).toISOString() }, clock(line.at)),
         h('span', { class: 'home-line-body' },
           h('a', { class: 'home-line-who', href: `/s/${line.id}` }, line.title), ' ',
-          h('span', { class: `home-line-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text)))));
+          h('span', { class: `home-line-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text)));
+    }
+
+    function drawLines() {
+      const now = Date.now();
+      quiet.hidden = lines.length > 0;
+      const kept = new Set(lines);
+      for (const [line, li] of drawn) {
+        if (kept.has(line)) continue;
+        li.remove();
+        drawn.delete(line);
+      }
+      // The lines not drawn yet are the newest, at the top: put in above the rest, in their order.
+      const fresh = lines.filter((line) => !drawn.has(line));
+      for (const line of [...fresh].reverse()) {
+        const li = lineOf(line);
+        drawn.set(line, li);
+        live.prepend(li);
+      }
+      for (const [line, li] of drawn) li.classList.toggle('is-fresh', now - line.at < FRESH_MS);
     }
 
     /**

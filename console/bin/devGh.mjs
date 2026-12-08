@@ -60,9 +60,10 @@ export function writeDevGh(dir, { projectFiles = {}, mongoRepo = process.env.DEV
   const mongoCase = /^[\w.-]+\/[\w.-]+$/.test(mongoRepo) && !(mongoRepo in projectFiles)
     ? `    "repos/${mongoRepo}/contents/.woodshed/project.yaml") cat '${path.join(dir, 'mongo-project.json')}'; exit 0 ;;\n`
     : '';
-  // The pull request chips' read (github.mjs pullStatuses), answered from the made-up states (devPrStates.mjs).
+  // The pull request chips' read (github.mjs pullStatuses), answered from the made-up states (devPrStates.mjs). Matched
+  // by its fields, PR_STATUS_FIELDS's, since checkTiers asks for pull requests by number in the same shape.
   const prStatesCase = prStates
-    ? `    *": pullRequest(number: "[0-9]*) exec '${process.execPath}' '${prStates.answer}' '${prStates.statesFile}' answer "$arg" ;;\n` : '';
+    ? `    *"isDraft reviewDecision mergeQueueEntry"*) exec '${process.execPath}' '${prStates.answer}' '${prStates.statesFile}' answer "$arg" ;;\n` : '';
   const mineCases = mine && /^[\w.-]+\/[\w.-]+$/.test(mine.repo) && /^[\w-]+$/.test(mine.login) ? writeMine(dir, now, mine) : '';
   fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh
 case " $* " in *"query=query RecentPulls"*) ${searchCases ? '' : ':'}

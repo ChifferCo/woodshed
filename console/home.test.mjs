@@ -153,3 +153,64 @@ test('a row that changed group is told apart from one that only came onto Home',
   assert.deepEqual(Home.moves(now, later).moved, [{ id: 'a', from: 'fix', to: 'ready' }]);
   assert.deepEqual(Home.moves(null, later).moved, [], 'nothing moved before there was a summary to move from');
 });
+
+// home.js, the pane, on a tiny DOM over the real common.js and home.cjs: what it keeps drawn between lists.
+function pane() {
+  function element(tag) {
+    const node = {
+      tag, attrs: {}, children: [], className: '', hidden: false, parent: null,
+      classList: { toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); } },
+      setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }, addEventListener() {},
+      append(...c) { for (const x of c) { if (typeof x === 'object') x.parent = this; this.children.push(x); } },
+      prepend(x) { x.parent = this; this.children.unshift(x); },
+      remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
+      replaceChildren(...c) { this.children = []; this.append(...c); },
+      get textContent() { return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); },
+      set textContent(t) { this.children = [String(t)]; },
+    };
+    return node;
+  }
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'), WoodshedHome: Home };
+  class Node { static [Symbol.hasInstance](x) { return typeof x === 'object' && x !== null && 'tag' in x; } }
+  const context = vm.createContext({
+    window, console, Node, URL, URLSearchParams, fetch: () => new Promise(() => {}), setInterval: () => 0, clearInterval() {},
+    document: { addEventListener() {}, querySelector() {}, createElement: element, createTextNode: (t) => t },
+    matchMedia: () => ({}),
+  });
+  vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(new URL('./public/home.js', import.meta.url), 'utf8'), context);
+  const find = (node, cls) => (typeof node === 'object' && node.className.split(' ').includes(cls) ? node
+    : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
+  return { home: window.Woodshed.createHome(), find };
+}
+
+test('Live puts a new line in above the ones it drew, and keeps their elements', () => {
+  const { home, find } = pane();
+  const data = (sessions) => ({ login: 'allen', sessions });
+  const a = [mine('a')];
+  const b = [mine('a', { state: 'needs-you' })];
+  home.show(true);
+  home.update({ data: data(a) });
+  home.note(a, b, { login: 'allen' });
+  const lines = find(home.el, 'home-lines');
+  const first = lines.children[0];
+  assert.match(first.textContent, /asks you something/);
+  assert.match(first.className, /is-fresh/);
+  home.note([mine('a', { state: 'needs-you', head: 'h1' })], [mine('a', { state: 'needs-you', head: 'h2' })], { login: 'allen' });
+  assert.equal(lines.children.length, 2);
+  assert.match(lines.children[0].textContent, /pushed to its branch/, 'the newest on top');
+  assert.equal(lines.children[1], first, 'the line drawn before is the same element, not drawn again');
+});
+
+test('the summary is drawn again only when what it shows changed', () => {
+  const { home, find } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you' })] } });
+  const card = find(home.el, 'home-card');
+  assert.ok(card);
+  // A list with only a reading the summary does not show (the machine's usage) leaves it as it was.
+  home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you', usage: { cpu: 3 } })] } });
+  assert.equal(find(home.el, 'home-card'), card, 'the same element: the keyboard keeps its place');
+  home.update({ data: { login: 'allen', sessions: [mine('a'), mine('b', { state: 'needs-you' })] } });
+  assert.notEqual(find(home.el, 'home-card'), card, 'a session that moved group is drawn');
+});
