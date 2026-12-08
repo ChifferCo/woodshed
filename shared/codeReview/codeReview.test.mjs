@@ -122,7 +122,13 @@ test('the session and Actions prompts share the common review instructions', () 
     .replace(/7\. Rate the .*?risk.*?8\. Write/, '7. MERGE RISK 8. Write')
     .replace(/the tier from step 7 alone on the first line.*?(?= - `\/tmp\/claude-resolved\.txt`)/, 'MERGE RISK FORMAT')
     .replace(/list each blocking issue as `path\/to\/file\.mjs:123 — [^`]*`/, 'list each blocking issue as BLOCKER');
-  assert.equal(bar(session), bar(actions));
+  // The legacy Actions workflow still asks for branch commit formatting. Compare the rest of the common prompt
+  // until the workflow can adopt the session's review policy.
+  const withoutCommitPolicy = (text) => text.replace(
+    /- (?:The pull request title and commit messages, in the form the rules ask for\.|Check the pull request title against the target repository's review policy\..*?Still check commit messages for exposed secrets and private data\.) 5\. INLINE/,
+    '5. INLINE',
+  );
+  assert.equal(withoutCommitPolicy(bar(session)), withoutCommitPolicy(bar(actions)));
 });
 
 const highRiskCheck = '- Verify before merging: Try to open the terminal with an unrelated account.';
