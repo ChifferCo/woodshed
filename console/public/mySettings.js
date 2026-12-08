@@ -1033,6 +1033,122 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       limitStatus);
   }
 
+  // Home orchestrator (console/orchestrator.mjs): one private session of yours that follows your other sessions and
+  // tells you what needs you. Off by default; on, it runs in your working hours or only when needed. Its own answer
+  // (GET /api/my/orchestrator), read again every half minute for Right now while the page is shown.
+  const DAY_NAMES = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+  const browserZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
+  let orch = null;
+  // A change typed in Working hours and not saved yet: the half-minute read leaves the boxes as they are.
+  let orchTyped = false;
+  const orchStatus = h('p', { class: 'form-note', role: 'status' });
+  const hoursStatus = h('p', { class: 'form-note', role: 'status' });
+  const typed = () => { orchTyped = true; };
+  const orchInputs = {
+    days: Object.fromEntries(DAY_NAMES.map(([d]) => [d, h('input', { type: 'checkbox', id: `orch-day-${d}`, onchange: typed })])),
+    from: h('input', { id: 'orch-from', class: 'field mono', type: 'time', oninput: typed }),
+    to: h('input', { id: 'orch-to', class: 'field mono', type: 'time', oninput: typed }),
+    timeZone: h('select', { id: 'orch-zone', class: 'field', onchange: typed }),
+  };
+  const zones = (() => {
+    let all = [];
+    try { all = Intl.supportedValuesOf('timeZone'); } catch { /* an older browser lists the browser's own alone */ }
+    return [...new Set([browserZone, ...all])];
+  })();
+  orchInputs.timeZone.replaceChildren(...zones.map((z) => h('option', { value: z }, z === browserZone ? `${z} (this browser)` : z)));
+  function loadOrchestrator() {
+    return W.getJson('/api/my/orchestrator').then((answer) => { orch = answer; render(); }, () => {}).finally(() => life.timeout(loadOrchestrator, 30_000));
+  }
+  function saveOrchestrator(values, done, note = orchStatus) {
+    return act({ card: 'orchestrator', note, done, call: async () => {
+      // Hours need a zone: the browser's, until one is picked.
+      const zone = orch?.settings?.timeZone ? {} : { timeZone: browserZone };
+      orch = await W.postJson('/api/my/orchestrator', { ...zone, ...values });
+      orchTyped = false;
+    } });
+  }
+  function dayRange(days) {
+    const on = DAY_NAMES.map(([d], i) => (days.includes(d) ? i : -1)).filter((i) => i >= 0);
+    if (!on.length) return 'no days';
+    const runs = [];
+    for (const i of on) {
+      const last = runs[runs.length - 1];
+      if (last && last[1] === i - 1) last[1] = i; else runs.push([i, i]);
+    }
+    return runs.map(([a, b]) => (a === b ? DAY_NAMES[a][1] : `${DAY_NAMES[a][1]}–${DAY_NAMES[b][1]}`)).join(', ');
+  }
+  const sentence = (text) => `${text.replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(text) ? '' : '.'}`;
+  function nowWord(now, o) {
+    if (!now || now.state === 'off') return { word: 'Off', cls: 'pill', help: 'Home still shows what needs you and the Live feed, worked out by the console, with no conversation.' };
+    if (now.state === 'running') {
+      if (now.finishing) return { word: 'Running · finishing its turn', cls: 'pill is-work', help: 'Your hours are over: it stops once this turn is done.' };
+      return { word: now.until ? `Running · until ${now.until}` : 'Running', cls: 'pill is-work', help: 'It runs on your Claude plan, like your other private sessions, and uses it only while it works.' };
+    }
+    if (now.state === 'starting') return { word: 'Starting', cls: 'pill is-work', help: 'It is starting, as any of your sessions does.' };
+    if (now.state === 'failed') return { word: 'Did not start', cls: 'pill is-bad', help: `${sentence(now.why)} It is tried again when your hours next begin, or Resume it from its page.` };
+    if (now.state === 'refused') return { word: 'Not started', cls: 'pill is-warn', help: `${sentence(now.why)} It is tried again in a few minutes.` };
+    if (now.state === 'outside') {
+      const next = now.next ? new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: o.timeZone }).format(now.next) : null;
+      return { word: 'Outside your hours', cls: 'pill', help: next ? `It starts ${next}.` : 'It starts when your hours begin.' };
+    }
+    return { word: 'Paused', cls: 'pill', help: 'Resume it from its page when you want it.' };
+  }
+  function orchestratorGroup() {
+    if (!orch) return null;
+    const o = orch.settings;
+    const disabled = busy.has('orchestrator') || !me.available;
+    const zone = o.timeZone ?? browserZone;
+    const rows = [line('Orchestrator', [
+      o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It runs when you resume it, and pauses as your other sessions do.')
+        : 'Off. Home still shows what needs you and the Live feed, worked out by the console, with no conversation.',
+      ' ', orchStatus,
+    ], seg('Orchestrator', [['on', 'on', 'Turn your orchestrator on'], ['off', 'off', 'Turn your orchestrator off']], o.on ? 'on' : 'off',
+      (v) => saveOrchestrator({ on: v === 'on' }, v === 'on' ? 'Saved. It is on.' : 'Saved. It starts no more; one running pauses as your other sessions do.'), disabled), { id: 'my-orchestrator' })];
+    if (o.on) {
+      rows.push(line('When it runs', o.when === 'hours'
+        ? 'Always running in your hours, so it answers in seconds. Outside them, as you choose below.'
+        : 'Nothing starts it by itself: resume it when you want it. Waking it when something needs you is not built yet.',
+      seg('When it runs', [['hours', 'working hours', 'Always running in your working hours'], ['needed', 'only when needed', 'Running only when you resume it']], o.when,
+        (v) => saveOrchestrator({ when: v }, 'Saved.'), disabled), { id: 'my-orchestrator-when' }));
+      if (o.when === 'hours') {
+        if (!orchTyped) {
+          for (const [d] of DAY_NAMES) orchInputs.days[d].checked = o.days.includes(d);
+          if (document.activeElement !== orchInputs.from) orchInputs.from.value = o.from;
+          if (document.activeElement !== orchInputs.to) orchInputs.to.value = o.to;
+          orchInputs.timeZone.value = zone;
+        }
+        rows.push(row({ id: 'my-orchestrator-hours', title: 'Working hours', value: `${dayRange(o.days)}, ${o.from}–${o.to} (${zone})`,
+          pill: h('span', { class: orchTyped ? 'pill is-warn' : 'pill' }, orchTyped ? 'Not saved' : (o.outside === 'off' ? 'Stays off outside' : 'Wakes outside')) },
+          h('p', { class: 'sub' }, 'During these hours it never pauses for being idle, whatever My session timeouts say. It stops at the end of the day once it has finished what it is doing, never in the middle.'),
+          h('div', { class: 'set-actions', role: 'group', 'aria-label': 'Days' }, DAY_NAMES.map(([d, name]) => h('label', { class: 'check-line', for: `orch-day-${d}` }, orchInputs.days[d], name))),
+          h('div', { class: 'lgrid3' },
+            h('label', { class: 'field-label', for: 'orch-from' }, h('span', null, 'From'), orchInputs.from),
+            h('label', { class: 'field-label', for: 'orch-to' }, h('span', null, 'To'), orchInputs.to),
+            h('label', { class: 'field-label', for: 'orch-zone' }, h('span', null, 'Time zone'), orchInputs.timeZone)),
+          h('div', { class: 'set-actions' },
+            h('button', { type: 'button', class: 'btn btn-open', disabled, onclick: () => saveOrchestrator({
+              days: DAY_NAMES.map(([d]) => d).filter((d) => orchInputs.days[d].checked),
+              from: orchInputs.from.value, to: orchInputs.to.value, timeZone: orchInputs.timeZone.value,
+            }, 'Saved.', hoursStatus) }, 'Save')),
+          hoursStatus));
+        rows.push(line('Outside those hours', o.outside === 'off'
+          ? 'Nothing wakes it. Home still lists what happened, and it catches you up when your hours start.'
+          : 'Kept for waking it when something needs you, which is not built yet: until then it stays off outside your hours.',
+        seg('Outside those hours', [['wake', 'wake when something needs me', 'Wake it outside your hours when something needs you'], ['off', 'stay off', 'Keep it off outside your hours']], o.outside,
+          (v) => saveOrchestrator({ outside: v }, 'Saved.'), disabled), { id: 'my-orchestrator-outside' }));
+      }
+      rows.push(line('Answering your sessions', o.answering === 'send'
+        ? 'Kept for answering the questions it is sure of and telling you what it said, which is not built yet: until then it drafts.'
+        : 'It writes an answer to each question and waits for you to send it.',
+      seg('Answering your sessions', [['draft', 'draft, I send', 'It drafts answers and you send them'], ['send', 'send for me', 'It sends answers it is sure of']], o.answering,
+        (v) => saveOrchestrator({ answering: v }, 'Saved.'), disabled), { id: 'my-orchestrator-answering' }));
+      const now = nowWord(orch.now, o);
+      rows.push(line('Right now', [now.help, orch.now?.sessionId ? [' ', h('a', { href: `/s/${orch.now.sessionId}` }, 'Open it')] : null],
+        h('span', { class: now.cls }, now.word), { id: 'my-orchestrator-now' }));
+    }
+    return group({ id: 'set-orchestrator', label: 'Home orchestrator', note: 'A session of yours that follows your other sessions, tells you what needs you, and does what you ask from Home.' }, rows);
+  }
+
   // Remove My Woodshed, confirmed by typing your login: every private session stops and leaves the list, and
   // everything saved here is deleted. What is on GitHub stays, and so do shared sessions.
   const removeStatus = h('p', { class: 'form-note', role: 'status' });
@@ -1083,6 +1199,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
       group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
+      orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({
         id: 'repo-settings', label: 'Repos and files',
@@ -1136,6 +1253,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   W.getJson('/api/my/projects').then((answer) => { projects = answer; }, () => {}).finally(() => { projectsLoaded = true; if (me) render(); });
   loadReviews();
   loadSessionView();
+  loadOrchestrator();
   render();
   life.on(window, 'woodshed:me', render);
 });

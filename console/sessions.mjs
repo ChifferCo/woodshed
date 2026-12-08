@@ -191,7 +191,8 @@ function sameLogin(a, b) {
  * @returns {number}  the owner's private sessions with a Fargate task: a session waiting in line has none yet
  */
 export function activePrivateCount(sessions, owner) {
-  return sessions.filter((s) => s.owner === owner && SLOT_STATUSES.has(s.status)).length;
+  // An orchestrator (orchestrator.mjs) is one per person and runs all day: it takes none of their places.
+  return sessions.filter((s) => s.owner === owner && !s.orchestrator && SLOT_STATUSES.has(s.status)).length;
 }
 
 /**
@@ -286,6 +287,8 @@ export function sessionsToStart(sessions, { maxRunning, maxPrivate, maxAsks = AS
     [ASK_LINE, maxAsks - sessions.filter((s) => isAsk(s) && SLOT_STATUSES.has(s.status)).length],
   ]);
   return queued.filter((s) => {
+    // Its person's one orchestrator waits on nobody's place, nor holds one (activePrivateCount).
+    if (s.owner && s.orchestrator) return true;
     const key = isAsk(s) ? ASK_LINE : s.owner ?? null;
     if (!free.has(key)) free.set(key, maxPrivate - activePrivateCount(sessions, key));
     if (free.get(key) <= 0) return false;

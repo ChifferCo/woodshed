@@ -5,6 +5,7 @@
 // console").
 
 import { createAnalytics, warmAtStart } from './analytics.mjs';
+import { createOrchestrators, ORCHESTRATOR_PROMPT, ORCHESTRATOR_TITLE } from './orchestrator.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -629,8 +630,15 @@ export async function createInstallation({ config: loaded, store, provider, trus
   }) : null;
   // Behind a hosting proxy nobody's write access is asked: the host says who is in.
   projectAccess = createProjectAccess({ config, githubFor, viewPrefs, signIn: () => !trusted && Boolean(auth?.enabled()), hosted: () => Boolean(trusted) });
+  // Each person's orchestrator, on their working hours (orchestrator.mjs): started and resumed with New session's and
+  // Resume's own checks, by the handler made just below, which it is first called through on a tick.
+  const orchestrators = userSettings ? createOrchestrators({
+    fleet, userSettings,
+    start: (login) => handle.startMine(login, { prompt: ORCHESTRATOR_PROMPT, name: ORCHESTRATOR_TITLE, agent: 'claude' }, { orchestrator: true }),
+    resume: (login, id) => handle.resumeMine(login, id),
+  }) : null;
   const handle = createHandler({
-    config, fleet, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
+    config, fleet, orchestrators, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
     prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
     databaseGate, addedProjects, projectColors, repoSettings, repoTriggers,
@@ -737,6 +745,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // Every 10 seconds, so a chip a webhook marked due changes soon; only due pull requests are asked for.
     if (tokens) loops.every(10_000, 'pull request chips', () => prChips.refresh(fleet.sessions().filter((s) => prUrlsOf(s).length)));
     loops.every(config.tickMs, 'tick', () => fleet.tick());
+    if (orchestrators) loops.every(config.tickMs, 'orchestrators', () => orchestrators.tick());
     loops.every(config.tickMs, 'app shares sweep', () => appShares.sweep(fleet.sessions().filter((s) => ACTIVE_STATUSES.has(s.status)).map((s) => s.id)));
     if (asks) loops.every(config.tickMs, 'asks', () => asks.tick());
     loops.every(config.startingCheckMs, 'starting check', () => fleet.checkStarting());

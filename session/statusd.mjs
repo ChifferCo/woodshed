@@ -204,6 +204,9 @@ const ASK = process.env.SESSION_MODE === 'ask';
 // A QA session (session/qa.sh) tests a pull request's branch and changes nothing on it: it pushes nothing, and the
 // pull request it tests is not one it opened. Its run is working while QA_RUNNING is there, and done after.
 const QA = process.env.SESSION_MODE === 'qa';
+// A person's orchestrator (console/orchestrator.mjs): it follows their sessions and changes no repo, so its stop pushes
+// nothing, and its branch never reaches GitHub.
+const ORCHESTRATOR = process.env.WOODSHED_ORCHESTRATOR === '1';
 const QA_RUNNING = '/tmp/qa-running';
 // The entrypoint starts Redis and its viewer only for a project whose env mentions REDIS_URL (startRedisIfUsed), so
 // Open ▾ offers Redis only then.
@@ -1858,8 +1861,8 @@ async function checkpointNow() {
   // it is what the stopped session's Chat shows.
   await saveConversationInTurn('stop');
   const home = CONSOLE_URL ? await saveHomeInTurn('stop') : { saved: false };
-  if (ASK || QA) {
-    console.log('statusd: a session that changes no branch pushes nothing', { mode: process.env.SESSION_MODE });
+  if (ASK || QA || ORCHESTRATOR) {
+    console.log('statusd: a session that changes no branch pushes nothing', { mode: ORCHESTRATOR ? 'orchestrator' : process.env.SESSION_MODE });
     return { committed: false, head: await git('rev-parse', '--short', 'HEAD'), homeSaved: home.saved };
   }
   await git('add', '-A');

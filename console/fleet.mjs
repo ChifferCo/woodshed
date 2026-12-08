@@ -534,6 +534,8 @@ export function createFleet({
     };
     // A private session fetches its owner's settings from the console's session API at start (sessionApi.mjs).
     if (session.owner) env.SESSION_KIND = 'private';
+    // Its person's orchestrator: its rules (session/orchestrator.md), and a checkout it never pushes (statusd).
+    if (session.owner && session.orchestrator) env.WOODSHED_ORCHESTRATOR = '1';
     // The session's app answers at `<id>.<appDomain>`; Woodshed's own app (console/bin/devConsole.mjs) lets in that name alone.
     if (config.appDomain) env.SESSION_APP_DOMAIN = config.appDomain;
     // Every project runs in the default project's image for now, so a session on another one clones its repo at start.
@@ -604,7 +606,8 @@ export function createFleet({
     // whose sessions cannot be moved onto a locked network later (AWS) starts a session that may use one on a guarded
     // network at once, whose only way out is the console's egress proxy. A tainted session starts locked down, whatever
     // it is resumed as, with its production servers alone.
-    const servers = mcpServers?.forSession(session, project.repo ?? null) ?? [];
+    // An orchestrator reads every session of its person's: it never holds production data, so it gets no server of it.
+    const servers = (mcpServers?.forSession(session, project.repo ?? null) ?? []).filter((s) => !(session.orchestrator && s.production));
     if (servers.length) env.WOODSHED_MCP_SERVERS = JSON.stringify(servers);
     const production = Boolean(session.taintedAt) || servers.some((s) => s.production);
     if (production) env.WOODSHED_PROD_MCP = '1';
@@ -639,6 +642,8 @@ export function createFleet({
       // A hand-off reads the conversation into a session that outlives this one (handoff.mjs): never both at once.
       if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
       if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
+      // An orchestrator follows every session of its person's, and is kept for good: production data never reaches it.
+      if (session.orchestrator) throw shown('an orchestrator never uses production data: ask it to start a session for that');
       // One started before it could use production holds what an untainted session does (its owner's databases, maybe
       // the machine's Docker): it is never tainted, whatever the servers say now.
       if (!session.mayUseProduction) {
@@ -1042,7 +1047,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -1075,6 +1080,8 @@ export function createFleet({
       ...(attached ? { attachments: attached } : {}),
       ...(reviewOnly ? { reviewOnly: true } : {}),
       ...(owner && herdrParent ? { herdrParent: true } : {}),
+      // Its person's orchestrator (orchestrator.mjs): its own rules, no production server, never tainted.
+      ...(owner && orchestrator ? { orchestrator: true } : {}),
       // The session of the same person's that started this one (sessionStarts.mjs), for the pages to link both ways.
       // `startedApart`: started on its own (woodshed-session new --separate), not as a piece of the starting session's
       // work: the rail shows it at the top level, and the starting session's own list leaves it out.
@@ -1097,6 +1104,7 @@ export function createFleet({
       ...(kind === 'ask' ? { asker: session.openTo } : {}),
       ...(project.default ? {} : { project: project.name, repo: project.repo }),
       ...(session.herdrParent ? { herdrParent: true } : {}),
+      ...(session.orchestrator ? { orchestrator: true } : {}),
       ...(session.startedFrom ? { startedFrom: session.startedFrom, ...(session.startedApart ? { startedApart: true } : {}) } : {}),
     });
     await runStartQueued({ background });
@@ -1762,7 +1770,10 @@ export function createFleet({
           if (session.status === 'stopping' && !stopsInFlight.has(session.id)) await finishInterruptedStop(session);
           if (session.status !== 'starting' && session.status !== 'running') continue;
           await refresh(session, taskStates, ahead.get(session.id));
-          const reason = stopReason(session, now(), limitsOf(session));
+          // An orchestrator its working hours hold never pauses nor stops by itself; a start that hangs still fails.
+          const reason = heldForHours(session)
+            ? stopReason({ ...session, status: session.status === 'running' ? 'held' : session.status }, now(), limitsOf(session))
+            : stopReason(session, now(), limitsOf(session));
           if (reason) await stop(session, reason);
         } catch (err) {
           console.error('fleet: session check failed', { id: session.id, message: firstLine(err) });
@@ -2354,8 +2365,30 @@ export function createFleet({
     return withSessionLimits(own ? { ...config.limits, ...own } : config.limits, session.limits);
   }
 
+  /**
+   * @returns {boolean}  an orchestrator its working hours keep running (orchestrator.mjs): no idle pause, no lifetime.
+   *   Past their end too, until the schedule stops it once its turn is over, or lets it go.
+   */
+  function heldForHours(session) {
+    return Boolean(session.orchestrator && session.scheduledUntil);
+  }
+
+  /**
+   * The schedule's hold on an orchestrator: running until `until` whatever its limits, or with null back on them.
+   * `stretch` is when the hours it runs for began, so a stop in them is not undone until the next (orchestrator.mjs).
+   */
+  function holdForHours(session, until, { stretch = undefined, restarts = undefined } = {}) {
+    if (!session.orchestrator) return;
+    update(session, {
+      scheduledUntil: until ?? null,
+      ...(stretch !== undefined ? { orchestratorStretch: stretch } : {}),
+      ...(restarts !== undefined ? { orchestratorRestarts: restarts } : {}),
+    });
+  }
+
   /** @returns {{at: string, why: 'idle'|'lifetime'}|null}  when a running session pauses or stops by itself */
   function pauseOf(session) {
+    if (heldForHours(session)) return null;
     const end = pauseAt(session, limitsOf(session));
     return end ? { at: new Date(end.at).toISOString(), why: end.why } : null;
   }
@@ -2501,8 +2534,10 @@ export function createFleet({
    * @param {{owner: string, prompt: string, name?: string, workOn?: string, model?: string, effort?: string,
    *          permissionMode?: string, background?: boolean}} args  `workOn` is the form's optional issue, pull request or branch
    */
-  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, ...picked }) {
+  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, orchestrator = false, ...picked }) {
     refuseWithoutRepo(project, { kind: 'task', trigger: 'my-woodshed' });
+    // One per person: the schedule resumes the one there is (orchestrator.mjs).
+    if (orchestrator && state.sessions.some((s) => s.orchestrator && s.owner === owner)) throw shown('you have an orchestrator already: resume it');
     const on = parseWorkOn(workOn, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
     const reviewOnly = !String(prompt ?? '').trim() && on.kind !== 'task';
     const text = String(prompt ?? '').trim();
@@ -2524,7 +2559,7 @@ export function createFleet({
     } : null;
     const session = await createSession({
       ...target, title: given || titleFrom(text), startedBy: owner, owner, trigger: 'my-woodshed', prompt: text, options, attach, background, reviewOnly, project,
-      herdrParent, startedFrom, startedApart,
+      herdrParent, startedFrom, startedApart, orchestrator,
     });
     if (naming) renameWhenNamed(session, naming);
     return session;
@@ -3961,7 +3996,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
