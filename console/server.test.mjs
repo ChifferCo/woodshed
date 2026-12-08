@@ -1379,13 +1379,13 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
   assert.equal((await post(port, '/api/sessions/0a1b2c3d/extend', {})).status, 401, 'signed out');
   assert.equal((await post(port, '/api/sessions/0a1b2c3d/extend', {}, as('sam-ops'))).status, 403, 'the fleet\'s refusal of someone who does not have it');
 
-  // Shared and My Woodshed are the rail's two tabs, each its own page of the same shell as a session's.
-  for (const page of ['/', '/all', '/s/0a1b2c3d']) {
+  // Shared and My Woodshed are the rail's two tabs, each its own page of the same shell as a session's, and Home too.
+  for (const page of ['/', '/all', '/home', '/s/0a1b2c3d']) {
     const scripts = [...(await getBody(port, page, as('octocat'))).matchAll(/<script src="\/static\/([\w.]+)\?v=[0-9a-f]{12}"/g)].map((m) => m[1]);
     // Whose page it is, so the rail draws from what it kept only for the same person.
     assert.match(await getBody(port, page, as('octocat')), /<meta name="woodshed-login" content="octocat">/, `${page} names who it is for`);
     // The same scripts on each, since session.js moves between them in place.
-    assert.deepEqual(scripts.slice(-11), ['dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'], `${page} is the shell`);
+    assert.deepEqual(scripts.slice(-13), ['dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'], `${page} is the shell`);
     // The notifications on every page, ahead of the shell that opens them on ⌘J: the browser's own list, then the bell.
     assert.deepEqual(scripts.slice(scripts.indexOf('keys.cjs'), scripts.indexOf('keys.cjs') + 4), ['keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js'], `${page} has the notifications`);
   }
