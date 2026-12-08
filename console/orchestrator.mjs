@@ -48,6 +48,14 @@ const DAY_MS = 86_400_000;
 const STUCK_TURN_MS = 4 * 3_600_000;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+// A reason's first line, cut at a word to fit the row.
+const WHY_CHARS = 160;
+function shortWhy(text) {
+  const line = String(text).split('\n')[0].trim();
+  if (line.length <= WHY_CHARS) return line;
+  return `${line.slice(0, WHY_CHARS).replace(/[\s,;:]+\S*$/, '')}…`;
+}
+
 function shown(message) {
   return Object.assign(new Error(message), { shown: true, status: 400 });
 }
@@ -224,7 +232,7 @@ export function statusOf({ settings, session, now, refused = null }) {
   }
   if (['queued', 'starting'].includes(status)) return { state: 'starting', sessionId };
   // A start that failed in these hours is left until the next (planFor): its reason is the session's.
-  if (status === 'failed' && hours?.inHours) return { state: 'failed', why: String(session.error ?? 'it did not start').split('\n')[0].slice(0, 200), sessionId };
+  if (status === 'failed' && hours?.inHours) return { state: 'failed', why: shortWhy(session.error ?? 'it did not start'), sessionId };
   if (hours?.inHours && refused) return { state: 'refused', why: refused, sessionId };
   if (settings.when === 'needed') return { state: 'paused', sessionId };
   if (hours && !hours.inHours) return { state: 'outside', next: hours.nextStart, sessionId };

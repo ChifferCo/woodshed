@@ -479,6 +479,12 @@ URL on top of each env file's Repo settings values
   for`, then the + Another agent lines below, with the same refusals. A session that reads **asked a question** sent
   `reply --question` (`fleet: session asked a question`) and is not answered yet: a message to it, or its working again,
   clears it (`fleet: question answered` with `why`).
+- **A person's orchestrator did not start in their hours, or did not stop at their end.** My settings' Home orchestrator
+  says why in Right now (console/README.md, "The orchestrator"). The console logs `orchestrator: not started` with
+  `why` (New session's own refusal, tried again after 10 minutes), `started for working hours` or `resumed for working
+  hours` with `until`, then at the end `working hours ended, stopping once its turn is over` while it works and
+  `stopping, its working hours ended`. One its person stopped, or that failed to start, is left until their next hours.
+  `userSettings: orchestrator changed` gives what was saved, its time zone among it.
 - **A private session starts without its MCP logins, or Resume opens a blank
   claude.** The session's log says `Claude home restored`, `No Claude home
   saved yet` or `WARNING: Claude home not restored` with the status. Every 5

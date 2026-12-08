@@ -136,6 +136,8 @@ test('Right now says what it is doing in words', () => {
   assert.deepEqual(statusOf({ settings: LISBON, session: null, now, refused: 'save your Claude token on My settings first' }),
     { state: 'refused', why: 'save your Claude token on My settings first', sessionId: null });
   assert.deepEqual(statusOf({ settings: LISBON, session: running({ status: 'failed', error: 'no room\nmore' }), now }), { state: 'failed', why: 'no room', sessionId: 'a1b2c3d4' });
+  const long = statusOf({ settings: LISBON, session: running({ status: 'failed', error: `the launcher said ${'word '.repeat(60)}` }), now }).why;
+  assert.ok(long.length <= 161 && long.endsWith('word…'), 'a long reason is cut at a word');
   assert.equal(statusOf({ settings: { ...LISBON, when: 'needed' }, session: null, now }).state, 'paused');
 });
 

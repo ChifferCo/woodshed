@@ -1077,7 +1077,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     }
     return runs.map(([a, b]) => (a === b ? DAY_NAMES[a][1] : `${DAY_NAMES[a][1]}–${DAY_NAMES[b][1]}`)).join(', ');
   }
-  const sentence = (text) => `${text.replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(text) ? '' : '.'}`;
+  const sentence = (text) => `${text.replace(/^./, (c) => c.toUpperCase())}${/[.!?\u2026]$/.test(text) ? '' : '.'}`;
   function nowWord(now, o) {
     if (!now || now.state === 'off') return { word: 'Off', cls: 'pill', help: 'Home still shows what needs you and the Live feed, worked out by the console, with no conversation.' };
     if (now.state === 'running') {
