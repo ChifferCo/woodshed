@@ -226,8 +226,9 @@
       // time, and a poll or the browser's bar showing while it was still within STICK_PX pulled it back down. Viewport
       // and foot changes leave scrollTop alone, and the bounce at the very foot ends at it, so neither counts.
       if (top < lastScrollTop - 1 && !atFoot) following = false;
-      // Following comes back on the way down, once near the foot again.
-      else if (atFoot || (top > lastScrollTop + 1 && nearFoot())) following = true;
+      // Following comes back only at the foot itself. Near it is where a phone's reader reads the last answer, moving
+      // down it: following again there let the next resize or poll pull them the rest of the way down.
+      else if (atFoot) following = true;
       lastScrollTop = top;
     }
     scroller.addEventListener('scroll', onScroll, { passive: true });
