@@ -412,3 +412,28 @@ test('a change the console pushed replaces the sessions it carries, keeps the re
   assert.deepEqual(tabs.withPatch(list, { sessions: [c], ids: ['c', 'b'] }).sessions, [c, b], 'one came, one went');
   assert.deepEqual(tabs.withPatch(list, { sessions: [c] }).sessions, [a, b, c], 'one new with no order goes last');
 });
+
+test('a page a deploy changed loads again once it is hidden, once for each version, and never in a tile', () => {
+  const kept = storage();
+  const now = (over) => ({ embed: false, hidden: true, page: 'aaaaaaaaaaaa', served: 'bbbbbbbbbbbb', ...over });
+  // The same version as the console's, or one not known yet (a console from before versions, or no list read): stays.
+  assert.equal(tabs.reloadFor(kept, now({ served: 'aaaaaaaaaaaa' })), false, 'same version');
+  assert.equal(tabs.reloadFor(kept, now({ served: null })), false, 'no list read yet');
+  assert.equal(tabs.reloadFor(kept, now({ page: null })), false, 'a page from before versions');
+  // Someone looking at it: nothing goes from under them, however old the page.
+  assert.equal(tabs.reloadFor(kept, now({ hidden: false })), false, 'visible');
+  // A tile: the page around it loads again, and its tiles with it.
+  assert.equal(tabs.reloadFor(kept, now({ embed: true })), false, 'a tile');
+  assert.deepEqual(kept.items, {}, 'nothing kept while it stayed');
+  // Hidden: it loads again, and keeps the version it did it for.
+  assert.equal(tabs.reloadFor(kept, now()), true, 'hidden, once');
+  assert.equal(kept.items[tabs.RELOADED_FOR_KEY], 'bbbbbbbbbbbb');
+  // Hidden again with the console still answering that version (the load got the old page from a server mid-deploy):
+  // it stays, and never loads over and over.
+  assert.equal(tabs.reloadFor(kept, now()), false, 'hidden again, same version');
+  // The next deploy is a new version: it loads again for that one.
+  assert.equal(tabs.reloadFor(kept, now({ served: 'cccccccccccc' })), true, 'a later deploy');
+  // A storage that refuses: it stays, since with nothing kept it could load over and over.
+  const refusing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  assert.equal(tabs.reloadFor(refusing, now()), false, 'no storage');
+});

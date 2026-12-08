@@ -320,6 +320,30 @@
     return { ...list, ...patch.top, sessions };
   }
 
-  return { KEY, LEAVING_KEY, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
+  // The version the page last loaded again for (reloadFor), in the browser tab's sessionStorage.
+  const RELOADED_FOR_KEY = 'woodshed:page-reloaded-for';
+
+  /**
+   * Whether the page loads again now, because a deploy changed the console under it (server.mjs, shellVersion). Only
+   * while hidden, so nothing read or typed goes from under anyone; never in a tile (the page around loads, and its
+   * tiles with it); and once for each version, kept in `storage` as it says yes, so a console whose servers answer two
+   * versions mid-deploy never has it load over and over. A storage that throws says no: with nothing kept, it could.
+   * @param {{getItem: Function, setItem: Function}} storage  sessionStorage
+   * @param {{embed: boolean, hidden: boolean, page: string|null, served: string|null}} now  `page` is the version the
+   *   page was loaded as (its woodshed-page meta), `served` the console's, as its last list said (x-woodshed-page)
+   * @returns {boolean}
+   */
+  function reloadFor(storage, { embed, hidden, page, served }) {
+    if (embed || !hidden || !page || !served || served === page) return false;
+    try {
+      if (storage.getItem(RELOADED_FOR_KEY) === served) return false;
+      storage.setItem(RELOADED_FOR_KEY, served);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  return { KEY, LEAVING_KEY, RELOADED_FOR_KEY, reloadFor, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
     leaving, correctsMemory, otherLogin, lookups, memory, withPatch };
 });

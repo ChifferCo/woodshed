@@ -4115,18 +4115,17 @@
   // loads again the moment no one looks at it, hidden behind another browser tab or app, so nothing read or typed goes
   // from under anyone. It comes back as it was left: the address and its history entry keep the session and its tab,
   // sessionStorage the drafts. Once for each version, so a console answering two (two servers mid-deploy) never has it
-  // load over and over.
+  // load over and over (sessionTabs.cjs, reloadFor).
   const PAGE_VERSION = document.querySelector('meta[name="woodshed-page"]')?.content || null;
-  const RELOADED_FOR_KEY = 'woodshed:page-reloaded-for';
   function reloadOutdated() {
-    const served = W.servedPage();
-    if (EMBED || !document.hidden || !PAGE_VERSION || !served || served === PAGE_VERSION) return false;
+    let storage;
     try {
-      if (window.sessionStorage.getItem(RELOADED_FOR_KEY) === served) return false;
-      window.sessionStorage.setItem(RELOADED_FOR_KEY, served);
+      storage = window.sessionStorage;
     } catch {
       return false;
     }
+    const now = { embed: EMBED, hidden: document.hidden, page: PAGE_VERSION, served: W.servedPage() };
+    if (!SessionTabs.reloadFor(storage, now)) return false;
     console.info('woodshed: the console was updated, loading the page again');
     window.location.reload();
     return true;

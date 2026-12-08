@@ -39,3 +39,11 @@ test('the session page reads its tab through sessionTab and puts an old name rig
   assert.doesNotMatch(source, /tabButton\('agent'/);
   assert.doesNotMatch(source, /\?tab=agent`/, 'the page makes no new ?tab=agent link');
 });
+
+test('the session page asks whether to load again as it is hidden and after each poll, and outside a tile', () => {
+  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
+  assert.match(source, /SessionTabs\.reloadFor\(storage, now\)/);
+  assert.match(source, /const now = \{ embed: EMBED, hidden: document\.hidden, page: PAGE_VERSION, served: W\.servedPage\(\) \}/);
+  assert.match(source, /if \(document\.hidden\) \{\s+closeLive\(\);\s+reloadOutdated\(\);/, 'as it is hidden');
+  assert.match(source, /await refresh\(\);\s+if \(reloadOutdated\(\)\) return;/, 'after each poll');
+});
