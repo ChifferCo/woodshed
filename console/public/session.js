@@ -4111,9 +4111,34 @@
       render();
     });
   }
+  // A deploy changed the console under this page, which still runs the scripts it loaded (server.mjs, shellVersion): it
+  // loads again the moment no one looks at it, hidden behind another browser tab or app, so nothing read or typed goes
+  // from under anyone. It comes back as it was left: the address and its history entry keep the session and its tab,
+  // sessionStorage the drafts. Once for each version, so a console answering two (two servers mid-deploy) never has it
+  // load over and over.
+  const PAGE_VERSION = document.querySelector('meta[name="woodshed-page"]')?.content || null;
+  const RELOADED_FOR_KEY = 'woodshed:page-reloaded-for';
+  function reloadOutdated() {
+    const served = W.servedPage();
+    if (EMBED || !document.hidden || !PAGE_VERSION || !served || served === PAGE_VERSION) return false;
+    try {
+      if (window.sessionStorage.getItem(RELOADED_FOR_KEY) === served) return false;
+      window.sessionStorage.setItem(RELOADED_FOR_KEY, served);
+    } catch {
+      return false;
+    }
+    console.info('woodshed: the console was updated, loading the page again');
+    window.location.reload();
+    return true;
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (EMBED) return;
-    if (document.hidden) return closeLive();
+    if (document.hidden) {
+      closeLive();
+      reloadOutdated();
+      return;
+    }
     openLive();
     // What changed while it was hidden.
     loop();
@@ -4125,6 +4150,7 @@
     if (EMBED) return;
     clearTimeout(loopTimer);
     await refresh();
+    if (reloadOutdated()) return;
     openLive();
     // Any tile starting counts as the session shown would.
     const shown = tiled() ? Tiles.ids(tiles).map((tid) => data?.sessions.find((x) => x.id === tid)) : [currentSession];

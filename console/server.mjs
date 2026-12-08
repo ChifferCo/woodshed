@@ -324,6 +324,8 @@ const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, fil
 // The most one message to an agent may be: statusd's own limit (session/statusd.mjs, MAX_SEND_CHARS).
 export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
+// What every page of the console loads, in order, before its own scripts.
+const PAGE_SCRIPTS = ['logins.cjs', 'agents.cjs', 'setupSteps.cjs', 'inviteLink.cjs', 'openPulls.cjs', 'projectColors.cjs', 'settingsIndex.cjs', 'common.js', 'settingsSearch.js', 'keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js', 'configConfirm.js'];
 const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
@@ -633,6 +635,19 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/**
+ * The session page's version: a hash of every file it loads, the terminal page's included. A page stays open for days,
+ * running the scripts it loaded, while a deploy changes the console under it (its API, what its agent's terminal does):
+ * the page reads the console's version on each poll of the list (GET /api/sessions, `x-woodshed-page`), and loads again
+ * when it differs (session.js, reloadOutdated). Never the person's or the console's settings: a change of those is no
+ * reason to reload.
+ * @returns {string}
+ */
+export function shellVersion() {
+  const files = ['theme.js', 'style.css', ...PAGE_SCRIPTS, 'attention.mjs', ...SHELL_SCRIPTS];
+  return createHash('sha256').update([...files.map((f) => `${f}:${staticHash(f)}`), terminalPageUrl()].join('\n')).digest('hex').slice(0, 12);
+}
+
 /** @returns {string}  the file's URL, versioned */
 function staticUrl(file) {
   return `/static/${file}?v=${staticHash(file)}`;
@@ -703,6 +718,8 @@ export function pageShell({ title, script, login = null, provider = null, linkQu
   const query = linkQueryString(linkQuery);
   const queryMeta = query ? `\n<meta name="woodshed-link-query" content="${query}">` : '';
   const name = escapeHtml(title);
+  // The session page's own version, which its poll compares with the console's (shellVersion).
+  const version = script === SHELL_SCRIPTS ? `\n<meta name="woodshed-page" content="${shellVersion()}">` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -710,7 +727,7 @@ export function pageShell({ title, script, login = null, provider = null, linkQu
 <meta name="viewport" content="width=device-width, initial-scale=1">${who}${queryMeta}
 <meta name="woodshed-provider" content="${providerMetaContent(provider)}">
 <meta name="woodshed-console-name" content="${name}">
-<meta name="woodshed-terminal-page" content="${terminalPageUrl()}">
+<meta name="woodshed-terminal-page" content="${terminalPageUrl()}">${version}
 <title>${name}</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#1b2232">
@@ -726,20 +743,7 @@ ${fontFaces()}
 </head>
 <body>
 <div id="app"></div>${hostPage}
-<script src="${staticUrl('logins.cjs')}"></script>
-<script src="${staticUrl('agents.cjs')}"></script>
-<script src="${staticUrl('setupSteps.cjs')}"></script>
-<script src="${staticUrl('inviteLink.cjs')}"></script>
-<script src="${staticUrl('openPulls.cjs')}"></script>
-<script src="${staticUrl('projectColors.cjs')}"></script>
-<script src="${staticUrl('settingsIndex.cjs')}"></script>
-<script src="${staticUrl('common.js')}"></script>
-<script src="${staticUrl('settingsSearch.js')}"></script>
-<script src="${staticUrl('keys.cjs')}"></script>
-<script src="${staticUrl('browserNotifications.js')}" data-attention="${staticUrl('attention.mjs')}"></script>
-<script src="${staticUrl('notificationBell.js')}"></script>
-<script src="${staticUrl('shell.js')}"></script>
-<script src="${staticUrl('configConfirm.js')}"></script>
+${PAGE_SCRIPTS.map((s) => `<script src="${staticUrl(s)}"${s === 'browserNotifications.js' ? ` data-attention="${staticUrl('attention.mjs')}"` : ''}></script>`).join('\n')}
 ${[script].flat().map((s) => `<script src="${staticUrl(s)}"></script>`).join('\n')}
 </body>
 </html>
@@ -877,8 +881,8 @@ export function servePublic(req, res, url, consoleName = DEFAULT_CONSOLE_NAME) {
 /** @returns {number|null}  a limit on sessions at once as a page is sent it: null for none (consoleSettings.mjs, NO_LIMIT) */
 const shownLimit = (n) => (Number.isFinite(n) ? n : null);
 
-function reply(res, code, body) {
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+function reply(res, code, body, headers = {}) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
 }
 
@@ -3813,7 +3817,7 @@ export function createHandler({
     if (pathname === '/api/people') return peopleReply(res);
     if (pathname === '/api/analytics') return analyticsReply(res, url.searchParams.get('days'), user.login);
     if (pathname === '/api/people/slack-search') return slackSearchReply(res, url.searchParams.get('q'));
-    if (pathname === '/api/sessions') return reply(res, 200, sessionsBody(user.login));
+    if (pathname === '/api/sessions') return reply(res, 200, sessionsBody(user.login), { 'x-woodshed-page': shellVersion() });
     if (pathname === '/api/sessions/live') {
       // Behind a hosting proxy, the identity the stream opened with is good for a minute after the person was taken
       // out: only the program can say they are gone, so a hosted console pushes the list only when it is asked
