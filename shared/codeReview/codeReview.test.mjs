@@ -34,6 +34,17 @@ test('the comment folds the review under the name of the reviewer that wrote it'
   assert.doesNotMatch(codex, /Claude review/);
 });
 
+test('the session prompt follows the target review policy for branch commit formatting and screens commit messages', () => {
+  const prompt = reviewPrompt({
+    dir: '/D', pr: 7, head: 'abc123', server: 'https://github.com', repo: 'acme/app', agent: 'Codex',
+  }).replace(/\s+/g, ' ');
+  assert.match(prompt, /Check the pull request title against the target repository's review policy/);
+  assert.match(prompt, /Only enforce branch commit message formatting when that policy explicitly requires it for review/);
+  assert.match(prompt, /skip branch commit formatting unless the policy explicitly says to enforce it anyway/);
+  assert.match(prompt, /This includes empty CI trigger commits/);
+  assert.match(prompt, /Still check commit messages for exposed secrets and private data/);
+});
+
 test('the prompt blocks only on likely, harmful bugs, security, rules and missing tests, and settles on re-reviews', () => {
   const p = reviewPrompt({ dir: '/D', pr: 7, head: 'abc123', server: 'https://github.com', repo: 'acme/app' }).replace(/\s+/g, ' ');
   assert.match(p, /A bug blocks when all of these hold: it happens on a path people actually take/);
