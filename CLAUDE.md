@@ -1333,6 +1333,10 @@ FAILED. `IN_IMAGE_TERMINAL=herdr` runs it with the owner's Agent terminal set to
 terminal, which a terminal in this computer's Herdr makes once the machine is added with `--via 'docker exec -i
 woodshed-herdr-parent-in-image sh -c'` (cli/hc.mjs, `startAgentTerminal`).
 `providers/aws/bin/antigravityInImage.mjs <image> [pull request number]` is the copy for a review whose reviewer is Antigravity CLI on its author's own Google login: the whole entrypoint under the ECS-shaped environment, the real session API with the real `antigravityLoginProxy.mjs` holding a real personal login (`IN_IMAGE_AGY_LOGIN_FILE`, and `IN_IMAGE_AGY_CLIENT_SECRET_FILE` when its access token has ended), this checkout's `session/` and `shared/` copied over the image's. It spends a little of that login's plan, never prints it and never hands it to the container, and passes when agy reviewed on the login, wrote a verdict, every call reached the proxy on the session's token alone, and no part of the login is anywhere in the session.
+`providers/aws/bin/orchestratorInImage.mjs <image>` is the copy for a person's orchestrator (console/orchestrator.mjs): a
+private claude start marked `orchestrator`, which passes when its log says `Rules written`, `/tmp/woodshed-rules.md` holds
+`session/orchestrator.md`'s section, and statusd's checkpoint says `pushes nothing { mode: 'orchestrator' }` with the
+session's branch not on the remote.
 `providers/aws/bin/sharedPlanInImage.mjs <image>` is the copy for a shared session started from the console by the person
 signed in, on a console with no team key: the real fleet starts it (`startManual` with `signedIn`) on that person's
 made-up token, and it passes when the session's log says `Runs on the starter's Claude plan` and `claude runs on a Claude
