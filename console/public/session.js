@@ -435,6 +435,16 @@
   let notedList = null;
   let notedFromLast = false;
   const homeOpts = () => ({ W, login: data.login, onePerson: data.onePerson === true });
+  // Home's summary of the list the page has, worked out once per list for the rail's entry and the pane alike.
+  let summaryOf = null;
+  let summary = null;
+  function homeSummary() {
+    if (summaryOf !== data) {
+      summary = window.WoodshedHome.summarize(data.sessions, homeOpts());
+      summaryOf = data;
+    }
+    return summary;
+  }
   function noteChanges() {
     if (!home || data.sessions === notedList) return;
     if (notedList && !notedFromLast) home.note(notedList, data.sessions, homeOpts());
@@ -444,7 +454,7 @@
   // Home's entry, first on the rail under its head: the count of what needs the person, or all clear, and outlined as
   // the open item while Home shows.
   function railHome() {
-    const badge = window.WoodshedHome.badge(window.WoodshedHome.summarize(data.sessions, homeOpts()));
+    const badge = window.WoodshedHome.badge(homeSummary());
     return h('a', { class: 'rail-home', href: '/home', 'aria-current': onHome ? 'page' : null },
       h('span', { class: 'rail-home-name' }, 'Home'),
       badge && h('span', { class: `rail-home-count is-${badge.tone}` }, badge.text));
@@ -3803,7 +3813,7 @@
     if (sharedHome) sharedHome.el.hidden = !onShared;
     if (home) {
       home.show(onHome);
-      home.update({ data });
+      home.update({ data, summary: homeSummary() });
     }
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
     if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });

@@ -166,14 +166,16 @@
     /**
      * Takes the list the page has now, and draws it while Home shows. Called on every list, shown or not: it keeps each
      * row's group between lists, so a row that moved group while another page was open is marked too.
-     * @param {{data: object}} args
+     * @param {{data: object, summary?: object}} args  `summary`: home.cjs's for this list, when the page has it already
      */
-    function update({ data }) {
+    function update({ data, summary = null }) {
       last = data;
-      const sum = Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
+      const sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
       const { now, moved: found } = Home.moves(groups, sum);
       groups = now;
       for (const move of found) moved.set(move.id, { from: move.from, at: Date.now() });
+      // A mark whose time is up, or whose session left Home, is forgotten.
+      for (const [id, mark] of moved) if (!now.has(id) || Date.now() - mark.at >= MOVED_MS) moved.delete(id);
       if (el.hidden) return;
       drawSummary(sum);
       drawLines();
