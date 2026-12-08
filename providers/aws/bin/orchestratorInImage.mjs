@@ -144,15 +144,18 @@ try {
   const rules = docker('exec', CONTAINER, 'cat', '/tmp/woodshed-rules.md');
   const heading = rules.lastIndexOf(RULES_HEADING);
   console.log(`--- /tmp/woodshed-rules.md: ${rules.length} bytes, the orchestrator's section ${heading >= 0 ? `at byte ${heading}` : 'missing'}`);
-  // `docker exec` starts in the image's WORKDIR, its checkout (REPO_DIR, which each build names).
-  const branch = docker('exec', CONTAINER, 'git', 'branch', '--show-current').trim();
+  // The session's checkout: the image's own (its WORKDIR, where `docker exec` starts), or, in an image built with no
+  // repo, the clone its start made and logged (entrypoint.sh, useProjectRepo).
+  const cloned = /Project repo cloned \(dir: ([^,)]+)/.exec(log)?.[1] ?? null;
+  const inRepo = cloned ? ['-w', cloned] : [];
+  const branch = docker('exec', ...inRepo, CONTAINER, 'git', 'branch', '--show-current').trim();
   // Not execFileSync: the session API here answers the session while the checkpoint runs (its home save).
   const checkpoint = (await promisify(execFile)('docker', ['exec', CONTAINER, 'node', '--input-type=module', '-e', CHECKPOINT], { encoding: 'utf8' })).stdout.trim();
   console.log(`--- statusd's checkpoint\n${checkpoint}`);
   await new Promise((resolve) => setTimeout(resolve, 2000));
   log = printNew();
   // The branch is the session's own, made at start: it is on the remote only if something pushed it.
-  const remote = docker('exec', CONTAINER, 'git', 'ls-remote', '--heads', 'origin', branch).trim();
+  const remote = docker('exec', ...inRepo, CONTAINER, 'git', 'ls-remote', '--heads', 'origin', branch).trim();
   console.log(`--- the session's branch ${branch} on the remote: ${remote ? 'there' : 'not there'}`);
   const answer = JSON.parse(checkpoint.split('\n').at(-1));
   const ok = /Rules written/.test(log) && /Claude started/.test(log)
