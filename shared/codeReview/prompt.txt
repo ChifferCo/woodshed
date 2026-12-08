@@ -17,7 +17,11 @@ careful, and fair.
      that could reach a log, a page or a pull request.
    - The repository's rules, and everything `{{DIR}}/instructions.md` asks you to check.
    - Tests: new behaviour without a test, or a test that would pass without the change.
-   - The pull request title and commit messages, in the form the rules ask for.
+   - Check the pull request title against the target repository's review policy. Only enforce branch commit message
+     formatting when that policy explicitly requires it for review. If the policy says pull requests are squash-merged
+     under their title, skip branch commit formatting unless the policy explicitly says to enforce it anyway. This
+     includes empty CI trigger commits. Authoring guidance alone does not make a branch commit subject, body, or
+     trailer a review finding. Still check commit messages for exposed secrets and private data.
 5. Inline comments, written to `{{DIR}}/inline-comments.json` with the Write tool: a JSON list of
    `{"path": "console/a.mjs", "line": 42, "body": "..."}`, the path from the repository's root and the line as it is
    in the head commit, on a line the diff adds or changes. The console posts them on those lines with the verdict. Only
