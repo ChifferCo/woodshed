@@ -3,6 +3,8 @@
 !woodshed/shared/**
 !woodshed/providers/**/*.mjs
 !woodshed/session/tmux.conf
+!woodshed/session/prompt.md
+!woodshed/session/ask.md
 !woodshed/desktop/attention.mjs
 woodshed/console/**/*.test.mjs
 woodshed/shared/**/*.test.mjs

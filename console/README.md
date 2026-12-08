@@ -3769,6 +3769,37 @@ My Woodshed sessions never show there, nor the homes they keep under
 `<login>/sessions/`: those go only with the session's Remove, Forget it or
 Remove My Woodshed.
 
+### Prompts
+
+Woodshed's own prompts (`shared/prompts.mjs` lists them) can be replaced, whole, from the Prompts page: the coding
+session rules (`session/prompt.md`), the Slack question rules (`session/ask.md`), the code review's prompt
+(`shared/codeReview/prompt.txt`) and QA's plan, test and rubric (`shared/qa/*.txt`). `console/promptOverrides.mjs`
+keeps two layers in `state.json`, which the person's own wins over:
+
+| Where | Holds |
+| --- | --- |
+| `promptOverrides.<id>` | the installation's text for a prompt, with who saved it and when; an admin's, for every session that reads it |
+| `people.<login>.prompts.<id>` | one person's own text, for their private coding sessions, and only for the coding rules |
+
+A review's prompt and QA's decide an approval and a check on the pull request, so only an admin replaces those, for
+everyone; a person's own layer never reaches a review, a QA run or a question from Slack. A replacement replaces the
+whole built-in text and keeps the `{{NAME}}` placeholders it wants filled in, the same ones the built-in has and no
+others; a text over 48 KB, with an unknown placeholder or that looks like a credential is refused. Saving nothing puts
+the built-in back. The repo's own review instructions (`.woodshed/review.md`) and QA notes (`.woodshed/qa.md`), and
+the instructions of Repo settings, are still staged for the session as before, but a replacement is what points the
+agent at them: keep the built-in's lines that tell it to read `{{DIR}}/instructions.md`, or they go unread. What
+a prompt does not cover, because it is built in code with an output the console reads, stays Woodshed's: the Review
+tab's analysis, chat and explain prompts, the hand-off prompt and Set up app's.
+
+`GET /api/prompts` answers each person the built-in text, the installation's override and their own layer, never
+another person's. `POST /api/console-settings/prompts/<id>` (admins) and `POST /api/my/prompts/<id>` take `{"text"}`;
+`""` clears. A session asks `POST /prompts` (session API) for the ids its kind reads: its start writes each to
+`/tmp/woodshed-prompts/<id>.txt` (`fetchPrompts` in `session/entrypoint.sh`), and the entrypoint's `promptText` and
+`readPrompt` (`shared/prompts.mjs`, which `review.sh` and `qa.sh` reach through `codeReview.mjs` and `qa.mjs`) read it
+before the built-in file. The QA and review workflows that run in a repo's own CI have no console and keep the built-in
+prompts. The console logs `promptOverrides: team prompt saved` or `cleared` with the id and who, and `own prompt saved`
+or `cleared` with the id and the login, never a text.
+
 ## Analytics
 
 Console → **Analytics** (`/analytics`, `public/analytics.js`, `analytics.mjs`) is how the team uses Woodshed, for

@@ -7,6 +7,9 @@
 //                        "personalFor": "<login>"|null}: the session's own project's repo settings (repoSettings.mjs),
 //                        the owner's own in a private session alone; 404 for an ask session, 503 while the store does
 //                        not answer
+//   POST /prompts        Authorization: Bearer <SESSION_TOKEN>  ->  {"prompts": {"<id>": "<text>"}, "sources": {"<id>":
+//                        "team"|"personal"}}: the built-in prompts an admin replaced (and a private coding session's
+//                        owner, for the coding rules), only those this kind of session reads (promptOverrides.mjs)
 //   POST /settings       Authorization: Bearer <SESSION_TOKEN>  ->  {"files": {"tmux-conf": "..."|null},
 //                        "ownFiles": {"<path>": "<text>"} (the owner's whole files for the session's repo, written
 //                        where git ignores them),
@@ -210,7 +213,7 @@ export function sessionForToken(given, sessions) {
  */
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
-  reviewAgentProxy = null, antigravityLogin = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
+  reviewAgentProxy = null, antigravityLogin = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, promptOverrides = null, sessionStarts = null,
   ownerTokenRepos = null, mcpRelay = null, egress = null, imageBuilds = null, projectOf = null, imageBuildsTimeoutMs = IMAGE_BUILDS_TIMEOUT_MS,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
@@ -299,7 +302,7 @@ export function createSessionApi({
     }
     // Its own token, not the session token (sessionStarts.mjs).
     if (sessionStarts?.isPath(pathname)) return sessionStarts.handle(req, res);
-    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/review-report', '/egress', '/state-changed'];
+    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/prompts', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/review-report', '/egress', '/state-changed'];
     const read = req.method === 'GET' && pathname === '/image-builds';
     if (!read && (req.method !== 'POST' || !routes.includes(pathname))) return reply(res, 404, { error: 'not found' });
     const session = sessionForAuthorization(req.headers.authorization, fleet.sessions());
@@ -310,6 +313,7 @@ export function createSessionApi({
     if (read) return imageBuildsReply(req, res, session, { imageBuilds, projectOf, timeoutMs: imageBuildsTimeoutMs });
     if (pathname === '/settings') return settingsReply(res, session, userSettings, databases, repoSettings, { planOnly: req.headers[PLAN_ONLY_HEADER] === '1', fleet });
     if (pathname === '/repo-settings') return repoSettingsReply(req, res, session, repoSettings);
+    if (pathname === '/prompts') return promptsReply(req, res, session, promptOverrides);
     if (pathname === '/codex-auth') return codexAuthReply(req, res, session, userSettings, fleet);
     if (pathname === '/agent-auth') return agentAuthReply(req, res, session, userSettings, fleet);
     if (pathname === '/progress') return progressReply(req, res, session, fleet);
@@ -462,6 +466,14 @@ async function starterToken(session, userSettings) {
   });
   if (!token) console.warn('sessionApi: the starter\'s Claude token is gone, the session uses the team key', { sessionId: session.id, plan: session.plan });
   return token;
+}
+
+// The prompts its team (or, in a private coding session, its owner) replaced, for the ids its kind of session reads
+// (promptOverrides.mjs): none is an empty answer, and the session runs on the built-in texts.
+async function promptsReply(req, res, session, promptOverrides) {
+  req.resume();
+  if (!promptOverrides) return reply(res, 404, { error: 'this console replaces no prompts' });
+  return reply(res, 200, promptOverrides.forSession(session));
 }
 
 // The session's own project's repo settings, which it never names: a session cannot ask for another repo's.
