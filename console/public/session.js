@@ -3813,7 +3813,7 @@
     if (sharedHome) sharedHome.el.hidden = !onShared;
     if (home) {
       home.show(onHome);
-      home.update({ data, summary: homeSummary() });
+      home.update({ data, summary: homeSummary(), kept: fromLast });
     }
     // On a phone the rail is the Shared page and the pane is hidden, so its cards are not built.
     if (onShared && !narrow.matches) sharedHome.update({ data, picked, project: railProject() });

@@ -36,6 +36,8 @@
     // What the summary showed last: it is drawn again only when that changes, so the keyboard's place on an Open or a
     // name is not lost at every tick and every list.
     let shownKey = null;
+    // Whether the groups compared with came from the list kept from the last visit.
+    let baseKept = false;
 
     const live = h('ol', { class: 'home-lines', 'aria-live': 'polite' });
     const quiet = h('p', { class: 'home-quiet' }, 'Nothing has changed since this page opened. A line shows here each time one of your sessions moves.');
@@ -133,7 +135,11 @@
           h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
           h('ol', { class: 'home-rows' }, section.rows.map((row) => rowOf(row, section.key)))))));
       }
+      // The keyboard's place, an Open or a name, is put back on the same session's, where it still is.
+      const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
+      const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className };
       summary.replaceChildren(...parts);
+      if (place?.id) summary.querySelector(`[data-session="${place.id}"] [class="${place.cls}"]`)?.focus();
     }
 
     function lineOf(line) {
@@ -166,12 +172,16 @@
     /**
      * Takes the list the page has now, and draws it while Home shows. Called on every list, shown or not: it keeps each
      * row's group between lists, so a row that moved group while another page was open is marked too.
-     * @param {{data: object, summary?: object}} args  `summary`: home.cjs's for this list, when the page has it already
+     * @param {{data: object, summary?: object, kept?: boolean}} args  `summary`: home.cjs's for this list, when the page
+     *   has it already; `kept`: the list is the one kept from the last visit (session.js readLast), so what changed
+     *   between it and the next is no move to mark, as the Live column says nothing of it either
      */
-    function update({ data, summary = null }) {
-      last = data;
+    function update({ data, summary = null, kept = false }) {
       const sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
-      const { now, moved: found } = Home.moves(groups, sum);
+      const sameList = data === last;
+      last = data;
+      const { now, moved: found } = Home.moves(baseKept && !sameList ? null : groups, sum);
+      if (!sameList) baseKept = kept;
       groups = now;
       for (const move of found) moved.set(move.id, { from: move.from, at: Date.now() });
       // A mark whose time is up, or whose session left Home, is forgotten.

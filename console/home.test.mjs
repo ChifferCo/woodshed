@@ -214,3 +214,16 @@ test('the summary is drawn again only when what it shows changed', () => {
   home.update({ data: { login: 'allen', sessions: [mine('a'), mine('b', { state: 'needs-you' })] } });
   assert.notEqual(find(home.el, 'home-card'), card, 'a session that moved group is drawn');
 });
+
+test('a row is not marked moved for what changed since the list kept from the last visit, only after', () => {
+  const { home, find } = pane();
+  home.show(true);
+  const fixing = { login: 'allen', sessions: [mine('a', { state: 'done', prs: [pr(1, { review: 'changes' })] })] };
+  const ready = { login: 'allen', sessions: [mine('a', { state: 'done', prs: [pr(1, { review: 'approved' })] })] };
+  home.update({ data: fixing, kept: true });
+  home.update({ data: ready });
+  assert.ok(!find(home.el, 'home-moved'), 'the reload\'s first list against the kept one: no mark');
+  home.update({ data: { ...fixing } });
+  home.update({ data: { ...ready } });
+  assert.match(find(home.el, 'home-moved')?.textContent ?? '', /moved from Needs a fix/, 'a move after that is marked');
+});
