@@ -1,0 +1,51 @@
+<!-- @dsCard group="Pages" height=560 subtitle="Home: the rail's entry, the summary grouped by what needs you, and Live" -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
+<style>
+ body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5}
+ .frame{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+ .rail{width:220px;flex:none;border-right:1px solid var(--line);padding:10px}
+ .entry{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--amber);box-shadow:inset 0 0 0 1px var(--amber);border-radius:7px;font-size:13px;font-weight:600}
+ .mono{font-family:"Red Hat Mono",monospace}
+ .count{margin-left:auto;font:600 11px "Red Hat Mono",monospace;color:var(--wait)}
+ .main{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
+ h1{margin:0;font-size:26px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+ .box{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+ .head{display:flex;padding:7px 12px;background:var(--stopped);font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
+ .head span{margin-left:auto;padding:0 7px;border-radius:999px;background:var(--chip-count);color:var(--sub);font:500 11px/1.6 "Red Hat Mono",monospace;letter-spacing:0}
+ .row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-top:1px solid var(--line-soft)}
+ .row.moved{background:var(--amber-tint)}
+ .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+ .name{font-size:14px;font-weight:600} .text{font-size:13px;color:var(--sub)}
+ .mark{font:400 11px "Red Hat Mono",monospace;color:var(--amber-ink)}
+ .open{flex:none;border:1px solid var(--line);background:var(--ground);color:var(--ink);border-radius:4px;padding:5px 12px;font:600 12.5px "Red Hat Display",sans-serif}
+ .chip{padding:0 5px;border:1px solid #a8ddc0;border-radius:4px;background:#e8f6ee;color:#1a7f4b;font:600 10.5px/1.6 "Red Hat Mono",monospace;margin-right:6px}
+ .chip.draft{border-color:#d8d3ca;background:#f1f0ed;color:#6e7681}
+ .fail{color:#b3261e}
+ .live{width:240px;flex:none;padding:18px 14px;background:var(--stopped);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;gap:4px}
+ .live .h{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label);margin-bottom:4px}
+ .line{display:flex;gap:8px;padding:3px 6px;margin:0 -6px;border-radius:4px;font-size:12.5px;line-height:1.4}
+ .line.fresh{background:var(--amber-tint)}
+ .line time{flex:none;width:36px;font:400 11px/1.7 "Red Hat Mono",monospace;color:var(--meta)}
+ .line b{font-weight:600} .w{color:var(--wait)} .g{color:var(--green)} .s{color:var(--sub)}
+</style>
+<div class="frame">
+ <div class="rail"><div class="entry">Home<span class="count">1 needs you</span></div></div>
+ <div class="main">
+  <h1>Home <span class="count" style="margin-left:0">1 needs you</span></h1>
+  <div class="box">
+   <div class="head">Needs you<span>1</span></div>
+   <div class="row"><div class="body"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome the app already has?</span></div><button class="open">Open</button></div>
+   <div class="head">Ready to merge<span>2</span></div>
+   <div class="row"><div class="body"><span class="name"><span class="chip">PR #26329 ✓</span>Move invoice totals to the server</span><span class="text">Approved, 46 checks passed</span></div><button class="open">Open</button></div>
+   <div class="row moved"><div class="body"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer when the queue drains</span><span class="text">Approved, 46 checks passed</span><span class="mark">moved from Needs a fix · 15:41</span></div><button class="open">Open</button></div>
+   <div class="head">In progress · nothing for you yet<span>1</span></div>
+   <div class="row" style="padding:7px 12px"><span class="chip draft">PR #26700</span><span class="name" style="font-size:13px">Crowded pane bar</span><span class="text" style="font-size:12.5px">Draft, 31 of 46 checks passed, 15 running</span></div>
+  </div>
+ </div>
+ <div class="live">
+  <div class="h">Live</div>
+  <div class="line fresh"><time>15:41</time><span><b>Pause the importer</b> <span class="g">PR #26340 approved</span></span></div>
+  <div class="line"><time>15:31</time><span><b>Invoice PDF export</b> <span class="w">asks you something</span></span></div>
+  <div class="line"><time>15:09</time><span><b>Crowded pane bar</b> <span class="s">opened draft PR #26700</span></span></div>
+ </div>
+</div>

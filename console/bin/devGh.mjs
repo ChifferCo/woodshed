@@ -5,7 +5,8 @@
 // with DEV_CONSOLE_MONGO_REPO=<owner/name>, that repo's project file as one that asks for a Mongo database, which the
 // dev console does not run (databaseGate.mjs's Needs setup card); and, with `mine`, that person's own open pull requests
 // on a repo (github.mjs's search for My Woodshed's group) with each one's read, its head commit's and the review's
-// comment, for `woodshed review pulls|start` and `woodshed setup`'s reviews (DEV_CONSOLE_REVIEW_ON=1). Every other call
+// comment, for `woodshed review pulls|start` and `woodshed setup`'s reviews (DEV_CONSOLE_REVIEW_ON=1); and, with
+// `prStates`, the pull request chips' read, from devPrStates.mjs's made-up states (DEV_CONSOLE_PR_STATES=1). Every other call
 // goes to the real gh, if there is one, which fails as before on the dev console's made-up token.
 
 import fs from 'node:fs';
@@ -30,7 +31,7 @@ const PULLS = [
  *   which repo the search finds (MINE below)
  * @returns {string} dir
  */
-export function writeDevGh(dir, { projectFiles = {}, mongoRepo = process.env.DEV_CONSOLE_MONGO_REPO || '', mine = null, recentPulls = [] } = {}) {
+export function writeDevGh(dir, { projectFiles = {}, mongoRepo = process.env.DEV_CONSOLE_MONGO_REPO || '', mine = null, recentPulls = [], prStates = null } = {}) {
   const now = Date.now();
   const nodes = PULLS.map(([number, title, headRefName, login, isDraft, hoursAgo]) => ({
     number, title, headRefName, isDraft, author: { login }, updatedAt: new Date(now - hoursAgo * HOUR).toISOString(),
@@ -59,6 +60,10 @@ export function writeDevGh(dir, { projectFiles = {}, mongoRepo = process.env.DEV
   const mongoCase = /^[\w.-]+\/[\w.-]+$/.test(mongoRepo) && !(mongoRepo in projectFiles)
     ? `    "repos/${mongoRepo}/contents/.woodshed/project.yaml") cat '${path.join(dir, 'mongo-project.json')}'; exit 0 ;;\n`
     : '';
+  // The pull request chips' read (github.mjs pullStatuses), answered from the made-up states (devPrStates.mjs). Matched
+  // by its fields, PR_STATUS_FIELDS's, since checkTiers asks for pull requests by number in the same shape.
+  const prStatesCase = prStates
+    ? `    *"isDraft reviewDecision mergeQueueEntry"*) exec '${process.execPath}' '${prStates.answer}' '${prStates.statesFile}' answer "$arg" ;;\n` : '';
   const mineCases = mine && /^[\w.-]+\/[\w.-]+$/.test(mine.repo) && /^[\w-]+$/.test(mine.login) ? writeMine(dir, now, mine) : '';
   fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh
 case " $* " in *"query=query RecentPulls"*) ${searchCases ? '' : ':'}
@@ -67,7 +72,7 @@ for arg in "$@"; do
   case "$arg" in
     "query=query OpenPulls"*) cat '${path.join(dir, 'open-pulls.json')}'; exit 0 ;;
     "query=query RecentPulls"*) cat '${path.join(dir, 'recent-pulls.json')}'; exit 0 ;;
-${projectCases}${mongoCase}${mineCases}    repos/*) if printf '%s' "$arg" | grep -Eq '^repos/[^/]+/[^/]+$'; then echo '{"default_branch":"main"}'; exit 0; fi ;;
+${prStatesCase}${projectCases}${mongoCase}${mineCases}    repos/*) if printf '%s' "$arg" | grep -Eq '^repos/[^/]+/[^/]+$'; then echo '{"default_branch":"main"}'; exit 0; fi ;;
   esac
 done
 self=$(cd "$(dirname "$0")" && pwd)
