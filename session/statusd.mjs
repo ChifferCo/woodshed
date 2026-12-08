@@ -91,7 +91,7 @@ import { TAINTED_CLAUDE_FLAGS, applyTaint, isTaintSetUp, isTainted, markTaintSet
 import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
-import { Refusal, answerApproval, answerQuestions, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
+import { MAX_QUESTION, Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
 import { createReviewHost } from './reviewShed/host.mjs';
 import { createCodeEditor } from './codeEditor.mjs';
 import { readSessionDiff } from './sessionDiff.mjs';
@@ -193,6 +193,8 @@ const APP_PROBE_MS = 500;
 const TOKEN = process.env.SESSION_TOKEN || '';
 const PR_CACHE_MS = 60_000;
 const MAX_BODY_BYTES = 64 * 1024;
+// Four max-size questions with options, descriptions and JSON escaping can pass 64 KB (matches console/server.mjs).
+const MAX_ANSWER_BODY_BYTES = 256 * 1024;
 const MAX_SEND_CHARS = 8000;
 const TRANSCRIPT_TAIL_BYTES = 64 * 1024;
 // The container's start too: the entrypoint execs statusd, and the task ends when it does, so it never restarts.
@@ -322,7 +324,7 @@ export function parseAnswerBody(raw) {
     if (!Array.isArray(list) || !list.length || list.length > MAX_QUESTIONS) throw new Error(`questions must be 1 to ${MAX_QUESTIONS} questions`);
     const questions = list.map((q) => {
       const options = q?.options;
-      if (!filled(q?.question, MAX_ANSWER_TEXT) || !Array.isArray(options) || !options.length || options.length > MAX_OPTIONS
+      if (!filled(q?.question, MAX_QUESTION) || !Array.isArray(options) || !options.length || options.length > MAX_OPTIONS
         || !options.every((o) => filled(o, MAX_ANSWER_TEXT))) {
         throw new Error('each question needs its text, its options and the index of the one picked');
       }
@@ -383,7 +385,7 @@ export function promptReply(prompt) {
   if (prompt.step === 'review') return { prompt: { kind: 'question', step: 'review' } };
   return {
     prompt: {
-      kind: 'question', step: 'question', question: prompt.question, multiSelect: prompt.multiSelect,
+      kind: 'question', step: 'question', question: prompt.question.slice(0, MAX_QUESTION), multiSelect: prompt.multiSelect,
       options: prompt.options.map((o) => o.label), questions: prompt.tabs.questions.length,
     },
   };
@@ -1448,6 +1450,10 @@ async function capturePane() {
   return agentIo().capture();
 }
 
+async function capturePromptPane(kind) {
+  return capturePrompt((opts) => agentIo().capture(opts), AGENT, { kind });
+}
+
 // One answer at a time: two typed into one picker would each check a screen the other is changing.
 let answering = false;
 
@@ -1460,7 +1466,7 @@ async function answer(body) {
   if (answering) return { status: 409, body: { error: 'another answer is being typed: wait a moment' } };
   answering = true;
   const io = {
-    capture: capturePane,
+    capture: () => capturePromptPane(body.kind),
     keys: async (...keys) => { await agentIo().keys(...keys); },
     agent: AGENT,
     // OpenCode's pick shows only as a colour (panePrompt.mjs, opencodeHighlight): a read with them, where the pane has them.
@@ -1938,12 +1944,12 @@ async function restartClaude() {
   console.log('statusd: claude reopened on the console\'s proxy, tainted', { conversation: Boolean(resume), stopped: claude.length });
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > MAX_BODY_BYTES) reject(new Error('body too large'));
+      if (raw.length > maxBytes) reject(new Error('body too large'));
     });
     req.on('end', () => resolve(raw));
     req.on('error', reject);
@@ -2252,7 +2258,7 @@ async function handle(req, res) {
     // A pane that could not be read is not one that asks nothing: said so, for the page to send the person to the TUI tab.
     let pane;
     try {
-      pane = await capturePane();
+      pane = await capturePromptPane();
     } catch (err) {
       console.warn('statusd: prompt not read, the pane could not be read', { message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 503, { why: 'pane-unread', error: `${AGENTS.agent(AGENT).command}'s terminal could not be read` });
@@ -2262,7 +2268,7 @@ async function handle(req, res) {
   if (route === 'POST /answer') {
     let body;
     try {
-      body = parseAnswerBody(await readBody(req));
+      body = parseAnswerBody(await readBody(req, MAX_ANSWER_BODY_BYTES));
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }
@@ -2399,7 +2405,7 @@ async function agentsReply(req, res, route, pathname) {
     if (op === 'POST answer') {
       let body;
       try {
-        body = parseAnswerBody(await readBody(req));
+        body = parseAnswerBody(await readBody(req, MAX_ANSWER_BODY_BYTES));
       } catch (err) {
         return reply(res, 400, { error: err.message });
       }

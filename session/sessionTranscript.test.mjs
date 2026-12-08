@@ -237,6 +237,14 @@ test("claude's AskUserQuestion keeps each question and its options, and whether 
     input: { questions: [{ question: 'Which toppings?', header: 'Toppings', multiSelect: true, options: [{ label: 'Cheese' }, { label: 'Olives' }] }] },
   }] } }));
   assert.deepEqual(several[0].questions, [{ question: 'Which toppings?', options: ['Cheese', 'Olives'], descriptions: ['', ''], multiSelect: true }], 'a multi-select question says so');
+
+  // A long plan-approval question (well past 500 and 1000 characters) stays intact up to MAX_TEXT so Chat can show and match it.
+  const longQuestion = `Approve the revised plan? ${'Step details. '.repeat(120)}Done.`;
+  assert.ok(longQuestion.length > 1500 && longQuestion.length < MAX_TEXT);
+  const longAsk = parseClaudeTranscript(ask('q5', longQuestion));
+  assert.equal(longAsk[0].questions[0].question, longQuestion);
+  const overMax = parseClaudeTranscript(ask('q6', 'q'.repeat(MAX_TEXT + 50)));
+  assert.equal(overMax[0].questions[0].question.length, MAX_TEXT);
 });
 
 test("codex's exec script reads as the tools it calls, each failing by its own exit code", () => {

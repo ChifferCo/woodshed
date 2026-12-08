@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  Refusal, answerApproval, answerQuestions, answerText, matchApproval, matchQuestion, matchReview, planMoves, readApproval, readPrompt,
+  MAX_QUESTION, Refusal, answerApproval, answerQuestions, answerText, capturePrompt, hasPromptBottom, matchApproval, matchQuestion, matchReview, planMoves, readApproval, readPrompt,
   readQuestionPicker, readTabs, typeMessage, composerEmpty, composerText,
 } from './panePrompt.mjs';
 import { createPicker } from '../shared/__fixtures__/claudePicker.mjs';
@@ -755,4 +755,142 @@ test('an answer that reads like the picker\'s own words is text once typed, and 
   await assert.rejects(answerQuestions(failing.io, [{ ...COLOUR, text: 'secret-marker answer' }]),
     (err) => err instanceof Refusal && err.why === 'not-typed' && !/secret-marker/.test(err.message));
   assert.ok(!failing.pressed.includes('Enter'), 'no Enter after text that did not go in');
+});
+
+test('a long question whose top scrolled off the visible pane is read from scrollback, and answered ones in scrollback are not', async () => {
+  const longText = `Approve the revised plan below? ${'Detailed step covering endpoints, schema, runtime, sandbox and tests. '.repeat(35)}End of plan.`;
+  assert.ok(longText.length > 2000 && longText.length < MAX_QUESTION);
+  const spec = {
+    gutter: 76,
+    questions: [{
+      question: longText,
+      header: 'Plan',
+      options: ['Approve as revised (Recommended)', 'Revise'],
+    }],
+  };
+  const picker = createPicker(spec);
+  const full = picker.render();
+  const visible = full.split('\n').slice(-20).join('\n');
+  assert.equal(readQuestionPicker(visible), null, 'the visible slice alone lost the rule and tab line');
+  assert.equal(hasPromptBottom(visible, 'claude'), true, 'the visible slice still ends on the picker footer');
+
+  const backs = [];
+  const capture = async ({ back = 0 } = {}) => {
+    backs.push(back);
+    const screen = picker.render();
+    return back > 0 ? screen : screen.split('\n').slice(-20).join('\n');
+  };
+  const captured = await capturePrompt(capture, 'claude');
+  const read = readQuestionPicker(captured);
+  assert.equal(read.question, longText);
+  assert.deepEqual(backs, [0, 400], 'read scrollback only after the visible screen showed the picker bottom');
+
+  const io = {
+    capture: () => capturePrompt(capture, 'claude'),
+    keys: async (...keys) => { for (const k of keys) picker.press(k); },
+    sleep: async () => {},
+    waitMs: 50,
+  };
+  const want = { question: longText, options: spec.questions[0].options, descriptions: spec.questions[0].options.map((o) => `${o} is one of the options`), pick: 0 };
+  await answerQuestions(io, [want]);
+  assert.deepEqual(picker.state.done, { answers: ['Approve as revised (Recommended)'] });
+
+  // An answered picker left in scrollback above a finished turn never matches again, nor triggers a scrollback read.
+  const stale = `${full}\n\n${pane('pane-ask-answered.txt')}`;
+  assert.equal(readQuestionPicker(stale), null);
+  assert.equal(hasPromptBottom(pane('pane-ask-answered.txt'), 'claude'), false);
+  const staleReview = `${pane('pane-ask-two-review.txt')}\n\n${pane('pane-ask-answered.txt')}`;
+  assert.equal(readQuestionPicker(staleReview), null);
+});
+
+test('a wrapped picker footer, checklist marks, and numbered lines inside the question still parse cleanly', () => {
+  const narrow = pane('pane-ask-wrapped.txt').replace(
+    'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+    'Enter to select · Tab/Arrow keys to navigate ·\nEsc to cancel',
+  );
+  const wrapped = readQuestionPicker(narrow);
+  assert.equal(wrapped?.step, 'question');
+  assert.equal(wrapped.question, 'Which deployment strategy should we use for the console?');
+  assert.deepEqual(wrapped.options.map((o) => o.label), [
+    'Blue-green deployment behind the load balancer with an automatic',
+    'Rolling update',
+  ]);
+
+  const withMarks = [
+    '─'.repeat(60),
+    ' ☐ Plan',
+    '',
+    '│ Approve the changes?',
+    '│ ☐ Add approval gate',
+    '│ 1. First blocking item',
+    '│ 2. Second blocking item',
+    '',
+    '❯ 1. Approve',
+    '  2. Revise',
+    '  3. Type something.',
+    '─'.repeat(60),
+    '  4. Chat about this',
+    '',
+    'Enter to select · ↑/↓ to navigate · Esc to cancel',
+  ].join('\n');
+  const parsed = readQuestionPicker(withMarks);
+  assert.equal(parsed?.question, 'Approve the changes? ☐ Add approval gate 1. First blocking item 2. Second blocking item');
+  assert.deepEqual(parsed.options.map((o) => o.label), ['Approve', 'Revise']);
+
+  // Numbered list items in an un-guttered question still stay part of the question, not the picker's options.
+  const unguttered = withMarks.replace(/^│ /gm, '');
+  const parsedPlain = readQuestionPicker(unguttered);
+  assert.equal(parsedPlain?.question, 'Approve the changes? ☐ Add approval gate 1. First blocking item 2. Second blocking item');
+  assert.deepEqual(parsedPlain.options.map((o) => o.label), ['Approve', 'Revise']);
+});
+
+test('a stale approval in scrollback above a live long question never matches or receives Enter', async () => {
+  const approvalScreen = createPicker({ approval: { title: 'Do you want to proceed?', what: 'Run it', command: 'date > now.txt' } }).render();
+  const staleKey = readApproval(approvalScreen, 'claude').key;
+  const longText = `Approve the revised plan below? ${'Detailed step covering endpoints, schema, runtime, sandbox and tests. '.repeat(35)}End.`;
+  const questionScreen = createPicker({ gutter: 76, questions: [{ question: longText, header: 'Plan', options: ['Approve', 'Revise'] }] }).render();
+  const combined = `${approvalScreen}\n\n${questionScreen}`;
+  const visible = questionScreen.split('\n').slice(-20).join('\n');
+
+  assert.equal(readApproval(combined, 'claude'), null, 'an approval left in scrollback above a live question is not live');
+  assert.equal(hasPromptBottom(visible, 'claude', 'approval'), false, 'a question bottom does not trigger scrollback for an approval');
+
+  const backs = [];
+  const pressed = [];
+  const capture = async ({ back = 0 } = {}) => {
+    backs.push(back);
+    return back > 0 ? combined : visible;
+  };
+  await assert.rejects(
+    answerApproval({
+      capture: () => capturePrompt(capture, 'claude', { kind: 'approval' }),
+      keys: async (...keys) => { pressed.push(...keys); },
+      agent: 'claude',
+      sleep: async () => {},
+      waitMs: 50,
+    }, { decision: 'approve', key: staleKey }),
+    { why: 'no-approval' },
+  );
+  assert.deepEqual(backs, [0], 'no scrollback read when answering an approval over a question');
+  assert.deepEqual(pressed, [], 'never presses Enter onto the live question picker');
+});
+
+test('a screen question past MAX_QUESTION never matches a truncated 8000-character transcript entry', () => {
+  const full = `${'word '.repeat(1700)}tail`;
+  assert.ok(full.length > MAX_QUESTION);
+  const screen = readQuestionPicker([
+    '─'.repeat(60),
+    ' ☐ Plan',
+    '',
+    `│ ${full}`,
+    '',
+    '❯ 1. Approve',
+    '  2. Revise',
+    '  3. Type something.',
+    '─'.repeat(60),
+    '  4. Chat about this',
+    '',
+    'Enter to select · ↑/↓ to navigate · Esc to cancel',
+  ].join('\n'));
+  assert.equal(matchQuestion(screen, { question: full.slice(0, MAX_QUESTION), options: ['Approve', 'Revise'] }).why, 'other-question');
 });

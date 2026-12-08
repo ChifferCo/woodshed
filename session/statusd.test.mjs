@@ -828,7 +828,7 @@ test('parseAnswerBody takes an answer of the person\'s own, and a multi-select q
 
 // The stand-in picker (shared/__fixtures__/claudePicker.mjs) in a tmux pane of the test's own, where statusd reads
 // and types as in a session: what it picked is written to a file once the picker closes.
-async function pickerPane(t, spec) {
+async function pickerPane(t, spec, { cols = 120, rows = 40 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-answer-'));
   const tmuxEnv = { ...isolatedEnv(), TMUX: '', TMUX_TMPDIR: dir };
   const tmux = (...args) => promisify(execFile)('tmux', args, { env: tmuxEnv });
@@ -838,7 +838,7 @@ async function pickerPane(t, spec) {
   });
   await fs.writeFile(path.join(dir, 'spec.json'), JSON.stringify(spec));
   const picker = fileURLToPath(new URL('../shared/__fixtures__/claudePicker.mjs', import.meta.url));
-  await tmux('new-session', '-d', '-s', 'claude', '-x', '120', '-y', '40', `${process.execPath} ${picker} ${dir}/spec.json ${dir}/answers.json`);
+  await tmux('new-session', '-d', '-s', 'claude', '-x', String(cols), '-y', String(rows), `${process.execPath} ${picker} ${dir}/spec.json ${dir}/answers.json`);
   const shown = async () => (await tmux('capture-pane', '-p', '-t', 'claude')).stdout;
   for (let i = 0; i < 50 && !/Esc to cancel/.test(await shown()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   // claude's hooks say it asks, in a state file of the test's own: the default one is the machine's own claude's.
@@ -917,6 +917,46 @@ test('POST /answer types an answer that starts with a dash, which tmux would rea
   ] }));
   assert.deepEqual(done.body, { ok: true });
   assert.deepEqual(await answers(), { answers: ['-5 degrees, or -l -- lower'] });
+});
+
+test('POST /answer answers a long question whose top scrolled off a short tmux pane', async (t) => {
+  const longQuestion = `Approve the revised plan below? ${'Detailed summary covering endpoints, auth, runtime, sandbox, and tests. '.repeat(28)}Ready to proceed?`;
+  const spec = {
+    gutter: 76,
+    questions: [{
+      question: longQuestion,
+      header: 'Plan',
+      options: ['Approve as revised (Recommended)', 'Revise'],
+    }],
+  };
+  const { call, tmux, answers } = await pickerPane(t, spec, { cols: 80, rows: 24 });
+  const visible = (await tmux('capture-pane', '-p', '-t', 'claude')).stdout;
+  assert.doesNotMatch(visible, /[☐☒]/, 'the tab line scrolled above the 24-row viewport');
+  const prompt = (await call('GET', '/prompt')).body.prompt;
+  assert.equal(prompt?.kind, 'question');
+  assert.equal(prompt.question, longQuestion);
+  const q = spec.questions[0];
+  const done = await call('POST', '/answer', 'sess', JSON.stringify({ kind: 'question', questions: [
+    { question: q.question, options: q.options, descriptions: q.options.map((o) => `${o} is one of the options`), pick: 0 },
+  ] }));
+  assert.deepEqual(done.body, { ok: true });
+  assert.deepEqual(await answers(), { answers: ['Approve as revised (Recommended)'] });
+  assert.deepEqual((await call('GET', '/prompt')).body, { prompt: null });
+
+  // Four valid max-size questions whose serialized JSON exceeds 64 KB still pass body-size checks (409 no-picker, not 400 body too large).
+  const hugePayload = JSON.stringify({
+    kind: 'question',
+    questions: Array.from({ length: 4 }, (_, i) => ({
+      question: `Q${i + 1}: ${'a"b\n'.repeat(1990)}`,
+      options: Array.from({ length: 8 }, (_, k) => `Option ${k + 1}: ${'o'.repeat(900)}`),
+      descriptions: Array.from({ length: 8 }, (_, k) => `Desc ${k + 1}: ${'d'.repeat(280)}`),
+      pick: 0,
+    })),
+  });
+  assert.ok(Buffer.byteLength(hugePayload) > 72_000);
+  const hugeRes = await call('POST', '/answer', 'sess', hugePayload);
+  assert.equal(hugeRes.status, 409);
+  assert.equal(hugeRes.body.why, 'no-picker');
 });
 
 test('POST /answer approves or denies the approval on screen, and refuses one the page did not show', async (t) => {

@@ -524,6 +524,19 @@ test('the Chat tab\'s answer goes to the running session\'s statusd with only th
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/prompt`)).status, 409);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/prompt`)).status, 404);
   assert.equal(asked.length, 5);
+
+  // Long questions (up to 8000 characters each, even past 64 KB with options, descriptions and JSON escaping) reach statusd intact.
+  const longQuestions = Array.from({ length: 4 }, (_, i) => ({
+    question: `Plan ${i + 1}: ${'a"b\n'.repeat(1990)}`,
+    options: Array.from({ length: 8 }, (_, k) => `Option ${k + 1}: ${'o'.repeat(900)}`),
+    descriptions: Array.from({ length: 8 }, (_, k) => `Desc ${k + 1}: ${'d'.repeat(280)}`),
+    pick: 0,
+  }));
+  const longBody = { kind: 'question', questions: longQuestions };
+  assert.ok(Buffer.byteLength(JSON.stringify(longBody)) > 72_000, 'past the old 64 KB cap after escaping');
+  assert.equal((await post('0a1b2c3d', longBody)).status, 200);
+  assert.equal(JSON.parse(asked.at(-1).body).questions[0].question.length, longQuestions[0].question.length);
+  assert.equal((await post('0a1b2c3d', { kind: 'question', questions: [{ question: 'q'.repeat(8001), options: ['a'], pick: 0 }] })).status, 400);
 });
 
 test('with sign-in on, everything but the sign-in pages needs a session', async (t) => {

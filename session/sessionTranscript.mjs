@@ -75,7 +75,7 @@ function toolLine(input) {
 function askedQuestions(block) {
   const list = block.name === 'AskUserQuestion' && Array.isArray(block.input?.questions) ? block.input.questions : [];
   const questions = list.filter((q) => typeof q?.question === 'string' && q.question.trim()).slice(0, 4).map((q) => ({
-    question: q.question.trim().slice(0, 500),
+    question: q.question.trim().slice(0, MAX_TEXT),
     options: (Array.isArray(q.options) ? q.options : []).map((o) => String(o?.label ?? '').trim().slice(0, 200)).filter(Boolean).slice(0, 8),
     // Each option's description, as claude draws it under the label: what tells a wrapped label from its description.
     descriptions: (Array.isArray(q.options) ? q.options : []).filter((o) => String(o?.label ?? '').trim())
