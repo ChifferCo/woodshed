@@ -1389,6 +1389,14 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
     // The notifications on every page, ahead of the shell that opens them on ⌘J: the browser's own list, then the bell.
     assert.deepEqual(scripts.slice(scripts.indexOf('keys.cjs'), scripts.indexOf('keys.cjs') + 4), ['keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js'], `${page} has the notifications`);
   }
+  // The session page's version, which its every poll of the list is told the console's of: they are the same until a
+  // deploy changes a file the page loads, and then the page loads again (session.js, reloadOutdated).
+  const pageVersion = /<meta name="woodshed-page" content="([0-9a-f]{12})">/.exec(await getBody(port, '/s/0a1b2c3d', as('octocat')))?.[1];
+  assert.ok(pageVersion, 'the session page says which version it is');
+  const listed = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: as('octocat') });
+  assert.equal(listed.status, 200);
+  assert.equal(listed.headers.get('x-woodshed-page'), pageVersion, 'the list names the console\'s version of the page');
+  assert.doesNotMatch(await getBody(port, '/settings', as('octocat')), /woodshed-page/, 'a settings page polls no list, and has none');
   // The browser's bell runs the desktop app's own rule for what notifies, served from desktop/ under the page's version.
   const attentionUrl = /data-attention="(\/static\/attention\.mjs\?v=[0-9a-f]{12})"/.exec(await getBody(port, '/', as('octocat')))?.[1];
   assert.ok(attentionUrl, 'the page names the rule');

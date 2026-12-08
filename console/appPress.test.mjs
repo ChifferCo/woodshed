@@ -68,7 +68,7 @@ function load({ shell = true } = {}) {
   const respond = (status, body, url = null) => {
     const at = waiting.findIndex((w) => url === null || w.url === url);
     const [{ resolve }] = waiting.splice(at, 1);
-    resolve({ ok: status < 400, status, json: async () => body });
+    resolve({ ok: status < 400, status, headers: new Headers(), json: async () => body });
   };
   const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'), alert: (text) => alerts.push(text) };
   const context = vm.createContext({
