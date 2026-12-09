@@ -4,11 +4,10 @@
 // areas from the review's workflow, the QA check and its comment, and the PR body's own sections. Nothing here works
 // out a tier, a QA result or a risk area itself: a signal that is missing, or not configured, is said to be.
 
+import agents from '../shared/agents.cjs';
 import { reviewSummaryOf } from './pullGates.mjs';
 import { plainText } from './slack.mjs';
 
-// A review run in a session folds its comment under the reviewer's name (shared/codeReview/prompt.txt), whatever the heading.
-const SESSION_SUMMARIES = ['<summary>Claude review</summary>', '<summary>Codex review</summary>'];
 
 export const BRIEF_HEADING = '## 🧭 Decision brief';
 // The review's own (review.yml) lists what merging accepts and what is untested; a repo whose review is its own may
@@ -132,7 +131,8 @@ export function qaCommentIn(comments, qa) {
  */
 export function riskAreasFrom({ comments, review, gate }) {
   if (!gate?.commentAuthor) return { found: false, items: [] };
-  const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? SESSION_SUMMARIES : [])];
+  // A review run in a session folds its comment under the reviewer's name, whatever the project's heading.
+  const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? agents.REVIEW_FOLDS : [])];
   const reviews = (comments ?? []).filter((c) => c.user?.login === gate.commentAuthor && summaries.some((s) => (c.body ?? '').includes(s)));
   const runId = runIdIn(review?.body);
   // Else the one edited last: each run edits the same comment, which may sit above older ones from before it did.

@@ -273,6 +273,10 @@ test('risk areas are quoted from the review comment of the run that approved', (
   const headed = { ...gate, runner: 'woodshed', heading: '## Claude Code Review' };
   assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).found, true, 'a session\'s fold is the reviewer\'s name, not the heading');
   assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).items.length, 2);
+  for (const name of ['Codex', 'Grok Build', 'OpenCode', 'Antigravity CLI']) {
+    const fold = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', `<summary>${name} review</summary>`) };
+    assert.equal(riskAreasFrom({ comments: [fold], review, gate: headed }).items.length, 2, `${name}'s fold`);
+  }
   assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: { ...headed, runner: 'workflow' } }).found, false, 'only a session\'s review');
   assert.equal(after(brief({ comments: [reviewComment('No breaking or hard-to-undo changes.')] }), 'Risks'), '**Risks:** none listed');
   assert.equal(after(brief({ comments: [] }), 'Risks'), '**Risks:** the AI review comment was not found');

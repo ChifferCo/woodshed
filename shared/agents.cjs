@@ -146,6 +146,13 @@
   /** The agents that may review a pull request, in the order a review's comment names them. */
   const REVIEW_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => AGENTS[id].reviews));
   /**
+   * What a review session's comment folds under, `<summary>{{AGENT}} review</summary>` (shared/codeReview/prompt.txt): the
+   * name session/review.sh gives each reviewer, Claude's own `name` and the others' `product`.
+   */
+  const reviewFoldName = (id) => (id === 'claude' ? AGENTS[id].name : AGENTS[id].product);
+  /** Every fold a session's review can write, from the one list of reviewers. */
+  const REVIEW_FOLDS = Object.freeze(REVIEW_AGENT_IDS.map((id) => `<summary>${reviewFoldName(id)} review</summary>`));
+  /**
    * The agents whose review runs on their owner's own sign-in alone, with a switch for it on My settings: those that review
    * and have no team credential (Grok Build, OpenCode).
    */
@@ -349,5 +356,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, REVIEW_FOLDS, reviewFoldName, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });
