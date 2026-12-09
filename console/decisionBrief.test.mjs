@@ -269,6 +269,11 @@ test('risk areas are quoted from the review comment of the run that approved', (
   const codexOnly = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', '<summary>Codex review</summary>') };
   assert.equal(riskAreasFrom({ comments: [codexOnly], review, gate: { ...gate, runner: 'woodshed' } }).items.length, 2, 'a session\'s review by Codex alone');
   assert.equal(riskAreasFrom({ comments: [codexOnly], review, gate }).found, false, 'only a session\'s review is Codex\'s');
+  const claudeFold = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', '<summary>Claude review</summary>') };
+  const headed = { ...gate, runner: 'woodshed', heading: '## Claude Code Review' };
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).found, true, 'a session\'s fold is the reviewer\'s name, not the heading');
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).items.length, 2);
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: { ...headed, runner: 'workflow' } }).found, false, 'only a session\'s review');
   assert.equal(after(brief({ comments: [reviewComment('No breaking or hard-to-undo changes.')] }), 'Risks'), '**Risks:** none listed');
   assert.equal(after(brief({ comments: [] }), 'Risks'), '**Risks:** the AI review comment was not found');
 });

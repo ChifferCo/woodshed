@@ -7,7 +7,8 @@
 import { reviewSummaryOf } from './pullGates.mjs';
 import { plainText } from './slack.mjs';
 
-const CODEX_SUMMARY = '<summary>Codex review</summary>';
+// A review run in a session folds its comment under the reviewer's name (shared/codeReview/prompt.txt), whatever the heading.
+const SESSION_SUMMARIES = ['<summary>Claude review</summary>', '<summary>Codex review</summary>'];
 
 export const BRIEF_HEADING = '## 🧭 Decision brief';
 // The review's own (review.yml) lists what merging accepts and what is untested; a repo whose review is its own may
@@ -131,8 +132,7 @@ export function qaCommentIn(comments, qa) {
  */
 export function riskAreasFrom({ comments, review, gate }) {
   if (!gate?.commentAuthor) return { found: false, items: [] };
-  // A review run in a session by Codex alone folds its comment under Codex's name (shared/codeReview/prompt.txt).
-  const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? [CODEX_SUMMARY] : [])];
+    const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? SESSION_SUMMARIES : [])];
   const reviews = (comments ?? []).filter((c) => c.user?.login === gate.commentAuthor && summaries.some((s) => (c.body ?? '').includes(s)));
   const runId = runIdIn(review?.body);
   // Else the one edited last: each run edits the same comment, which may sit above older ones from before it did.
