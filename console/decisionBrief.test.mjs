@@ -278,6 +278,8 @@ test('risk areas are quoted from the review comment of the run that approved', (
     assert.equal(riskAreasFrom({ comments: [fold], review, gate: headed }).items.length, 2, `${name}'s fold`);
   }
   assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: { ...headed, runner: 'workflow' } }).found, false, 'only a session\'s review');
+  const itemOnly = { ...RISKY, body: '> [!WARNING]\n> <details><summary>The login change needs a security review</summary>\n>\n> </details>' };
+  assert.equal(riskAreasFrom({ comments: [itemOnly], review, gate: headed }).found, false, 'an item\'s fold is not the review\'s');
   assert.equal(after(brief({ comments: [reviewComment('No breaking or hard-to-undo changes.')] }), 'Risks'), '**Risks:** none listed');
   assert.equal(after(brief({ comments: [] }), 'Risks'), '**Risks:** the AI review comment was not found');
 });

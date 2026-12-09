@@ -8,7 +8,7 @@ import { reviewSummaryOf } from './pullGates.mjs';
 import { plainText } from './slack.mjs';
 
 // A review run in a session folds its comment under the reviewer's name (`Claude review`), whatever the project's heading.
-const SESSION_FOLD = /<summary>[^<]+ review<\/summary>/;
+const SESSION_FOLD = /^<summary>[^<]+ review<\/summary>\r?$/m;
 
 export const BRIEF_HEADING = '## 🧭 Decision brief';
 // The review's own (review.yml) lists what merging accepts and what is untested; a repo whose review is its own may
