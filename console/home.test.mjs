@@ -171,7 +171,27 @@ function pane({ answer = () => null } = {}) {
       setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(k, f) { this.listeners[k] = f; },
-      append(...c) { for (const x of c) { if (typeof x === 'object') x.parent = this; this.children.push(x); } },
+      // Focus as a browser keeps it: on one element, lost when that element is moved (into a row not on the page yet).
+      focus() { doc.activeElement = this; },
+      setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+      contains(x) { for (let n = x; n; n = n.parent) if (n === this) return true; return false; },
+      closest(sel) { const attr = /^\[([\w-]+)\]$/.exec(sel)?.[1]; for (let n = this; n; n = n.parent) if (n.attrs?.[attr] !== undefined) return { dataset: { session: n.attrs[attr] } }; return null; },
+      querySelector(sel) {
+        const [, id, cls] = /^\[data-session="([^"]+)"\] \[class="([^"]*)"\]$/.exec(sel) ?? [];
+        const all = (n) => (typeof n === 'object' ? [n, ...n.children.flatMap(all)] : []);
+        const row = all(this).find((n) => n.attrs['data-session'] === id);
+        return row ? all(row).find((n) => n !== row && n.className === cls) ?? null : null;
+      },
+      append(...c) {
+        for (const x of c) {
+          if (typeof x === 'object') {
+            if (x.contains(doc.activeElement)) doc.activeElement = null;
+            x.parent?.children && (x.parent.children = x.parent.children.filter((k) => k !== x));
+            x.parent = this;
+          }
+          this.children.push(x);
+        }
+      },
       prepend(x) { x.parent = this; this.children.unshift(x); },
       remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
       replaceChildren(...c) { this.children = []; this.append(...c); },
@@ -191,9 +211,10 @@ function pane({ answer = () => null } = {}) {
     if (!reply) return new Promise(() => {});
     return Promise.resolve({ status: reply.status ?? 200, ok: (reply.status ?? 200) < 300, json: async () => reply.body ?? {} });
   };
+  const doc = { activeElement: null, addEventListener() {}, querySelector() {}, createElement: element, createTextNode: (t) => t };
   const context = vm.createContext({
     window, console, Node, URL, URLSearchParams, AbortSignal, fetch, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
-    document: { addEventListener() {}, querySelector() {}, createElement: element, createTextNode: (t) => t },
+    document: doc,
     matchMedia: () => ({}),
   });
   vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), context);
@@ -207,7 +228,7 @@ function pane({ answer = () => null } = {}) {
   const find = (node, cls) => (typeof node === 'object' && node.className.split(' ').includes(cls) ? node
     : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
   const refreshed = [];
-  return { home: window.Woodshed.createHome({ refresh: () => refreshed.push(true) }), find, calls, chats, toasts, refreshed };
+  return { home: window.Woodshed.createHome({ refresh: () => refreshed.push(true) }), find, calls, chats, toasts, refreshed, doc };
 }
 
 // The promises a click starts settle in a few turns of the microtask queue.
@@ -449,4 +470,20 @@ test('Home\'s head links the orchestrator\'s own Chat, TUI and Terminal while it
   const links = find(home.el, 'home-orch-tabs').children.filter((c) => typeof c === 'object' && c.tag === 'a');
   assert.deepEqual(links.map((a) => [a.textContent, a.attrs.href]), [['Chat', `/s/${o.id}?tab=chat`], ['TUI', `/s/${o.id}?tab=tui`], ['Terminal', `/s/${o.id}?tab=terminal`]]);
   assert.deepEqual(home.orchestratorMark(), { word: 'running', tone: 'done' }, 'the rail\'s mark, from the same read');
+});
+
+test('someone typing an answer keeps the box and the caret when the summary is drawn again around it', () => {
+  const asks = (fields) => mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z', ...fields });
+  const { home, find, doc } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks(), mine('b')] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it queued';
+  field.focus();
+  field.setSelectionRange(4, 4);
+  // Another row's state changes: the summary is drawn again, and the box moves into its row's new element.
+  home.update({ data: { login: 'allen', sessions: [asks(), mine('b', { state: 'needs-you' })] } });
+  assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
+  assert.equal(doc.activeElement, field, 'still where the person types');
+  assert.deepEqual([field.selectionStart, field.selectionEnd], [4, 4], 'the caret where it was');
 });

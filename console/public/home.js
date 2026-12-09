@@ -249,6 +249,11 @@
       const key = summaryKey(sum);
       if (key === shownKey) return;
       shownKey = key;
+      // The keyboard's place, an Open, a name or an Answer box, is put back on the same session's, where it still is: an
+      // Answer box is the same element, so where its caret was too. Read before any row is built: building one moves its
+      // Answer box into the new row, out of the page, which takes the focus with it.
+      const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
+      const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
       const badge = Home.badge(sum);
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
@@ -274,10 +279,6 @@
           h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
           h('ol', { class: 'home-rows' }, section.rows.map((row) => rowOf(row, section.key)))))));
       }
-      // The keyboard's place, an Open, a name or an Answer box, is put back on the same session's, where it still is: an
-      // Answer box is the same element, so where its caret was too.
-      const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
-      const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
       summary.replaceChildren(...parts);
       // A box whose row left Needs you is forgotten, its draft kept for its session's own box.
       const shown = new Set(sum.sections.find((x) => x.key === 'needs')?.rows.map((row) => row.s.id) ?? []);
