@@ -37,6 +37,9 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   GET  /api/my/orchestrator         my orchestrator's settings and what it is doing now (orchestrator.mjs)
+//   POST /api/my/orchestrator         {"on"?, "when"?, "days"?, "from"?, "to"?, "timeZone"?, "outside"?, "answering"?}
+//                                     any of them; the rest kept
 //   POST /api/my/arrange-page         {"on": true|false}   Let my sessions arrange my page: whether woodshed-session show
 //                                     and woodshed session show open tiles on my open page (pageLayout.mjs, viewPrefs.mjs)
 //   POST /api/layout/ack              {"request", "shown"}   this page's answer to a `layout` event on its live stream:
@@ -1002,7 +1005,7 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null,
 }) {
   // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
   const hostScope = hostScopeOf(hostSettings);
@@ -2041,7 +2044,7 @@ export function createHandler({
    * their sessions (sessionStarts.mjs, which gives `startedFrom` and its own permission mode).
    * @returns {Promise<{status: number, body: object}>}  201 and the session, or the refusal the caller answers with
    */
-  async function startMine(login, body, { startedFrom = null, startedApart = false } = {}) {
+  async function startMine(login, body, { startedFrom = null, startedApart = false, orchestrator = false } = {}) {
     const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds } = body;
     const herdrParent = body.herdrParent === true;
     const refused = await startRefusal(login, { agent, model, effort });
@@ -2052,7 +2055,7 @@ export function createHandler({
       return { status: 403, body: { error: `you cannot start sessions on a project named ${String(body.project ?? '').slice(0, 40)}: it is not one of this console's, or you have no write access to its repo` } };
     }
     try {
-      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart });
+      const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart, orchestrator });
       return { status: 201, body: publicSession(session) };
     } catch (err) {
       // The page's own refusals (a branch name git would refuse, a project not ready), as myWrite answers them.
@@ -2993,6 +2996,33 @@ export function createHandler({
     return reply(res, 200, await myReviewsView(login));
   }
 
+  // My settings' Home orchestrator group (orchestrator.mjs): what is saved, and what it is doing now.
+  function orchestratorView(login) {
+    return { settings: userSettings.orchestrator(login), now: orchestrators?.status(login) ?? null };
+  }
+
+  /** My settings' Home orchestrator group: any of its settings, the rest kept (userSettings.setOrchestrator). */
+  async function myOrchestratorWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setOrchestrator(login, body ?? {});
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    orchestrators?.changed(login);
+    // Turned on in its hours, it starts now rather than at the next tick.
+    await orchestrators?.tick();
+    return reply(res, 200, orchestratorView(login));
+  }
+
   /** My settings' Terminal row: what the person's private sessions run claude or codex in (userSettings.setTerminal). */
   async function myTerminalWrite(req, res, login) {
     if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
@@ -3259,6 +3289,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);
     const mySlack = MY_SLACK_RE.exec(pathname);
     if (mySlack) {
       let body;
@@ -3869,6 +3900,10 @@ export function createHandler({
       }
     }
     if (pathname === '/api/my/projects') return reply(res, 200, await projectsView(user.login));
+    if (pathname === '/api/my/orchestrator') {
+      if (!userSettings) return reply(res, 404, { error: 'this console has no secret store, so there is no orchestrator' });
+      return reply(res, 200, orchestratorView(user.login));
+    }
     if (pathname === '/api/my/codex-models') return reply(res, 200, codexModels ? await codexModels.list(user.login) : { models: BUILT_IN_CODEX_MODELS, source: 'built-in', note: null });
     if (pathname === '/api/my/antigravity-models') return reply(res, 200, antigravityModels ? await antigravityModels.list() : { models: [], source: null, note: null });
     if (pathname === '/api/my/grok-models') return reply(res, 200, grokModels ? await grokModels.list(user.login) : { models: [], source: null, note: 'type a model name, since this console reads no Grok Build models' });

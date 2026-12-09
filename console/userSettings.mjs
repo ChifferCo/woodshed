@@ -27,6 +27,7 @@ import { DOTFILES, dotfileProblem } from '../shared/dotfiles.mjs';
 import { SETTINGS, settingProblem } from './consoleSettings.mjs';
 import agents from '../shared/agents.cjs';
 import { secretContent } from '../shared/secretLike.mjs';
+import { checkOrchestrator, ORCHESTRATOR_DEFAULTS } from './orchestrator.mjs';
 const { loginKey } = logins;
 
 // Who may review a person's pull requests, as reviewAgents.mjs reads it: a preset's name, or reviewers joined with `+`
@@ -715,6 +716,30 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     };
   }
 
+  /**
+   * The person's orchestrator (orchestrator.mjs), changed by the keys given: off by default. Kept in state.json with the
+   * rest of their record, as their limits are: none of it is a secret. Their login is kept with it, in the spelling
+   * they signed in with, for the schedule, which starts their sessions by it.
+   * @throws {Error}  shown on the page, for a value out of its choices
+   */
+  function setOrchestrator(login, values) {
+    const next = checkOrchestrator(values, orchestrator(login));
+    touch(login, { orchestrator: { ...next, login } });
+    console.log('userSettings: orchestrator changed', { login, on: next.on, when: next.when, days: next.days.join(','), from: next.from, to: next.to, timeZone: next.timeZone, outside: next.outside, answering: next.answering });
+    return orchestrator(login);
+  }
+
+  /** @returns {object}  what the person set for their orchestrator, its defaults where they set nothing */
+  function orchestrator(login) {
+    const { login: _, ...saved } = recordFor(login)?.orchestrator ?? {};
+    return { ...ORCHESTRATOR_DEFAULTS, days: [...ORCHESTRATOR_DEFAULTS.days], ...saved };
+  }
+
+  /** @returns {string[]}  everyone whose orchestrator is on */
+  function orchestratorLogins() {
+    return Object.values(people()).filter((r) => r?.orchestrator?.on && r.orchestrator.login).map((r) => r.orchestrator.login);
+  }
+
   /** @returns {Promise<string|null>}  the person's token: their private session's, or a shared one's they started; null when none is saved */
   async function claudeToken(login) {
     await refresh(login);
@@ -736,7 +761,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLimits, limitsFor, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

@@ -27,6 +27,8 @@ const PER_SESSION_ENV = [
   'WOODSHED_REVIEW_TAG',
   // A private session whose agent's terminal comes from its person's Herdr, as a child of theirs (cli/hc.mjs).
   'WOODSHED_HERDR_PARENT',
+  // A person's orchestrator (console/orchestrator.mjs): its rules, and a stop that pushes nothing.
+  'WOODSHED_ORCHESTRATOR',
   // A private session's token for starting sessions of its person's (console/sessionStarts.mjs): of the session's
   // run, like SESSION_TOKEN, and dead once it stops.
   'WOODSHED_START_TOKEN',

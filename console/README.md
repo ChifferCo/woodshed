@@ -1188,6 +1188,39 @@ that it fetches no managed settings or organization policy with a custom base
 URL (`/status` says so). The docker launcher's sessions, which get the team key
 in their env file, use it directly.
 
+### The orchestrator
+
+A person's orchestrator is one private session of theirs that follows their other sessions, tells them only what needs
+them, and does what they ask (`console/orchestrator.mjs`). It is off until they turn it on in My settings' **Home
+orchestrator** group (`GET` and `POST /api/my/orchestrator`), which keeps it with the rest of their record in
+`state.json`, never a secret: on or off, **When it runs** (`hours` or `needed`), the days, From, To and a time zone (the
+browser's until one is picked), **Outside those hours** (`wake` or `off`) and **Answering your sessions** (`draft` or
+`send`).
+
+- It is an ordinary private session marked `orchestrator`: its conversation kept across stops, Chat, Resume and hand-off
+  as any. It starts with New session's own checks (a Claude token, databases), on the person's default project, named
+  **Orchestrator**, on claude. It needs no repo work, and a session always has a checkout, so it gets the lightest one: a
+  task branch of its own that it never pushes (statusd's stop pushes nothing for it, as for a question or QA), so
+  nothing of it reaches GitHub. One per person: `startPrivate` refuses a second, and the schedule resumes the one there is.
+- Its rules are `session/orchestrator.md` (`WOODSHED_ORCHESTRATOR=1`): it follows the person's sessions with
+  `woodshed-session` (`list --all`, `read`, `wait`), speaks only when something needs them, drafts answers for them to
+  send, starts sessions for work, and changes no file itself.
+- It never holds production data: the fleet gives it no production MCP server, and `taint` refuses it. A question that
+  needs production is a session of its own, and `read` of a tainted session is refused as for any.
+- It takes no place in its person's line (`activePrivateCount`) and waits on none (`sessionsToStart`).
+- **Working hours.** The console's tick runs the schedule (`createOrchestrators`): in the hours it starts the
+  orchestrator, or resumes yesterday's, and holds it (`scheduledUntil`), so it never pauses for being idle nor stops at
+  its lifetime. At the end it is stopped once its turn is over (not while it works or a message is going in), as its
+  person would stop it, with `its working hours ended`; a turn still going 4 hours on is stopped all the same. It is
+  started once per stretch of hours: one its person stopped, or one that failed to start, waits for the next; one that
+  stopped by itself starts again, three times at most. A start the console refused is tried again after 10 minutes,
+  and Right now says why. Turned off, it starts no more, and one running goes back on its person's own limits.
+- Not built yet, and kept for it: waking it when something needs its person (outside the hours with `wake`, or with
+  `needed`), and `send`, sending the answers it is sure of. Its rules say to draft.
+- The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,
+  `working hours ended, stopping once its turn is over`, `stopping, its working hours ended` and `back on its person's
+  session limits`, and `userSettings: orchestrator changed` with what was saved.
+
 ### Sessions that start sessions
 
 Claude in a My Woodshed session can hand a piece of work to a new session of the same person's: asked to "open a

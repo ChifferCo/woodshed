@@ -81,6 +81,8 @@
 #                        (console/mcpServers.mjs): claude gets each at the console's relay. A production one is on in /mcp,
 #                        asked about before a tool runs, and a call that can return production data taints the session
 #   WOODSHED_PROD_MCP=1  a private session that may use a production server: the launcher keeps it lockable
+#   WOODSHED_ORCHESTRATOR=1  a private session that is its person's orchestrator (console/orchestrator.mjs):
+#                        orchestrator.md in its rules, and its stop pushes nothing (statusd)
 #   WOODSHED_TAINTED=1   a tainted session, resumed: the launcher started it locked down, and it starts as one (taint.mjs):
 #                        its egress through the console's proxy, claude on the console's Anthropic proxy with web search
 #                        and fetch off, woodshed-prod on, no plugin or dependency installs, tainted.md in its rules
@@ -633,6 +635,8 @@ writeRules() {
     own) docker=$(cat "$SESSION_DIR/ownDocker.md") ;;
   esac
   [ -z "$docker" ] || rules+=$'\n'"$docker"
+  # A person's orchestrator (console/orchestrator.mjs) follows their other sessions and changes no repo.
+  [ "${WOODSHED_ORCHESTRATOR:-}" != 1 ] || rules+=$'\n'"$(cat "$SESSION_DIR/orchestrator.md")"
   if tainted; then
     rules+=$'\n'"$(cat "$SESSION_DIR/tainted.md")"
   elif [ "${AGENT:-claude}" = claude ] && [ -n "${WOODSHED_MCP_SERVERS:-}" ] && [ -n "${WOODSHED_CONSOLE_URL:-}" ]; then

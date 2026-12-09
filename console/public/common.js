@@ -1661,7 +1661,7 @@
   // which only an admin sees (the console refuses their calls to anyone else).
   const MY_LINKS = [{ href: '/settings', label: 'My settings' }];
   // My settings' groups (mySettings.js), which open under it in the settings list while it is the page shown.
-  const MY_GROUPS = [['set-signins', 'Sign-ins'], ['set-sessions', 'Sessions'], ['set-kept', 'Kept for you'], ['repo-settings', 'Repos and files'], ['my-display', 'Display']];
+  const MY_GROUPS = [['set-signins', 'Sign-ins'], ['set-sessions', 'Sessions'], ['set-orchestrator', 'Home orchestrator'], ['set-kept', 'Kept for you'], ['repo-settings', 'Repos and files'], ['my-display', 'Display']];
   // Settings comes first and holds the console's own tabs (settingsTabs), so it stays current on each of them. Webhook
   // events is a log, reached from Secrets & webhooks, not an entry: Settings stays current on it too.
   const CONSOLE_LINKS = [
