@@ -132,7 +132,7 @@ export function qaCommentIn(comments, qa) {
  */
 export function riskAreasFrom({ comments, review, gate }) {
   if (!gate?.commentAuthor) return { found: false, items: [] };
-    const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? SESSION_SUMMARIES : [])];
+  const summaries = [reviewSummaryOf(gate), ...(gate.runner === 'woodshed' ? SESSION_SUMMARIES : [])];
   const reviews = (comments ?? []).filter((c) => c.user?.login === gate.commentAuthor && summaries.some((s) => (c.body ?? '').includes(s)));
   const runId = runIdIn(review?.body);
   // Else the one edited last: each run edits the same comment, which may sit above older ones from before it did.
