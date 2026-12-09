@@ -269,6 +269,17 @@ test('risk areas are quoted from the review comment of the run that approved', (
   const codexOnly = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', '<summary>Codex review</summary>') };
   assert.equal(riskAreasFrom({ comments: [codexOnly], review, gate: { ...gate, runner: 'woodshed' } }).items.length, 2, 'a session\'s review by Codex alone');
   assert.equal(riskAreasFrom({ comments: [codexOnly], review, gate }).found, false, 'only a session\'s review is Codex\'s');
+  const claudeFold = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', '<summary>Claude review</summary>') };
+  const headed = { ...gate, runner: 'woodshed', heading: '## Claude Code Review' };
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).found, true, 'a session\'s fold is the reviewer\'s name, not the heading');
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: headed }).items.length, 2);
+  for (const name of ['Codex', 'Grok Build', 'OpenCode', 'Antigravity CLI']) {
+    const fold = { ...RISKY, body: RISKY.body.replace('<summary>Code review</summary>', `<summary>${name} review</summary>`) };
+    assert.equal(riskAreasFrom({ comments: [fold], review, gate: headed }).items.length, 2, `${name}'s fold`);
+  }
+  assert.equal(riskAreasFrom({ comments: [claudeFold], review, gate: { ...headed, runner: 'workflow' } }).found, false, 'only a session\'s review');
+  const itemOnly = { ...RISKY, body: '> [!WARNING]\n> <details><summary>The login change needs a security review</summary>\n>\n> </details>' };
+  assert.equal(riskAreasFrom({ comments: [itemOnly], review, gate: headed }).found, false, 'an item\'s fold is not the review\'s');
   assert.equal(after(brief({ comments: [reviewComment('No breaking or hard-to-undo changes.')] }), 'Risks'), '**Risks:** none listed');
   assert.equal(after(brief({ comments: [] }), 'Risks'), '**Risks:** the AI review comment was not found');
 });
