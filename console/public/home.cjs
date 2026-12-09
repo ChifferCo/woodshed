@@ -5,6 +5,8 @@
 //   once, in the first of those that holds it. The rail's Home entry counts the same summary.
 // - changes: what moved between two lists, as one line each for Home's Live column (asks you something, checks passed,
 //   opened draft PR #26700). The console keeps no log of them: the page writes them down as the lists come in.
+// - What a person does from a row (canAnswer, fixMessage), and the words for their orchestrator's state (orchestratorWords),
+//   whose conversation Home holds under the summary.
 //
 // One file for the page (a script that sets `WoodshedHome`) and the tests (required), as openPulls.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -24,9 +26,13 @@
   ];
   const TITLES = Object.fromEntries(SECTIONS.map((s) => [s.key, s.title]));
 
-  /** @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs */
+  /**
+   * @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs, nor
+   *   their orchestrator (console/orchestrator.mjs), whose conversation Home holds itself: a row and Live lines for it
+   *   would say again what it says there
+   */
   function mine(sessions, { W, login, onePerson = false }) {
-    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && (onePerson || W.inMine(s, login)));
+    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && !s.orchestrator && (onePerson || W.inMine(s, login)));
   }
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -229,5 +235,53 @@
     return { now, moved };
   }
 
-  return { SECTIONS, TITLES, summarize, badge, changes, moves, checksText, prStanding };
+  /**
+   * Whether a Needs you row gets an Answer box: its session runs, so a message reaches it as its own message box sends
+   * one (POST /api/sessions/<id>/send). One paused on its question is resumed first, on its page.
+   * @returns {{screen: boolean}|null}  `screen`: what it waits on is on its screen (a choice or an approval), which a
+   *   message does not answer: the console holds one until that is dealt with on its page
+   */
+  function canAnswer(s, W) {
+    if (s.status !== 'running' || !W.asksPerson(s)) return null;
+    return { screen: s.state === 'needs-you' };
+  }
+
+  /**
+   * What Tell it to fix sends a Needs a fix row's session: what is wrong with its pull request, and where to read why.
+   * Fixed words, no model: the session works out the fix itself.
+   * @param {{url: string, pr: object|null}} entry  the row's pull request (shownPrs's)
+   * @param {string} label  how the page names it: `PR #26340`, or another repo's `acme/api#12`
+   * @returns {string|null}  null when it has nothing to fix
+   */
+  function fixMessage({ url, pr }, label) {
+    const changes = pr?.review === 'changes';
+    const failing = pr?.checks?.fail > 0;
+    if (!changes && !failing) return null;
+    const what = [changes && 'changes were requested on it', failing && checksText(pr.checks)].filter(Boolean).join(', and ');
+    const read = [changes && `the review (gh pr view ${url} --comments)`, failing && `the failed checks (gh pr checks ${url}, then the failed runs' logs)`].filter(Boolean).join(' and ');
+    return `${label} needs a fix: ${what}. Read ${read}, fix it on this branch, and push.`;
+  }
+
+  /**
+   * The words for the person's orchestrator on Home's head, from GET /api/my/orchestrator's `now` (orchestrator.mjs
+   * statusOf), as My settings' Right now says them.
+   * @param {{state: string, until?: string, finishing?: boolean}|null} now
+   * @returns {{text: string, tone: 'work'|'bad'|'warn'|null}}
+   */
+  function orchestratorWords(now) {
+    const state = now?.state ?? 'off';
+    if (state === 'running') {
+      if (now.finishing) return { text: 'Running · finishing its turn', tone: 'work' };
+      return { text: now.until ? `Running · until ${now.until}, your working hours` : 'Running', tone: 'work' };
+    }
+    return {
+      starting: { text: 'Starting', tone: 'work' },
+      outside: { text: 'Outside your hours', tone: null },
+      paused: { text: 'Paused', tone: null },
+      failed: { text: 'Did not start', tone: 'bad' },
+      refused: { text: 'Not started', tone: 'warn' },
+    }[state] ?? { text: 'Off', tone: null };
+  }
+
+  return { SECTIONS, TITLES, summarize, badge, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords };
 });

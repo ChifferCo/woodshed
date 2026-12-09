@@ -1374,7 +1374,7 @@ runs is: its Chat stays empty until it is sent a message. The stand-in claude fi
 its own, and with `DEV_CONSOLE_SESSION_API_PORT=<port>` its statusd reaches the session API there and tells the console
 of each state change, as a session does (session/stateAnnounce.mjs): typed into its tmux, its card turns at once. `/s/62000c0d` (Grok Build) and `/s/0c0de0c0` (OpenCode) open
 on a Chat tab that works the same way: the real statusd over a stand-in agent (`devChatAgent.mjs`) writing Grok Build's
-`updates.jsonl` and OpenCode's SQLite database. `/s/a6e1a6e1` is @local's own session on the stand-in codex, whose
+`updates.jsonl` and OpenCode's SQLite database. `/home` holds @local's orchestrator's conversation, a stand-in claude at `/s/c1a0de0c` (on in working hours that cover the whole day; `DEV_CONSOLE_ORCHESTRATOR=off` leaves it off), and acts on two more stand-in claudes: `/s/c1a0de0a` asked a question, for a Needs you row's Answer, and `/s/c1a0de0f` fails a check with `DEV_CONSOLE_PR_STATES=1`, for Tell it to fix. `/s/a6e1a6e1` is @local's own session on the stand-in codex, whose
 agent switch starts stand-in claudes and codexes beside it (`session/agents.mjs`), each with a Chat and a TUI tab that
 work. `/s/c1a0dea1` runs the
 real `claude` instead, in a clone of this checkout with no remote and with its TUI tab live, on this machine's Claude

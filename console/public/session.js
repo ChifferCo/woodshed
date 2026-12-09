@@ -429,7 +429,9 @@
   let sharedHome = null;
   // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
   // pages is open (noteChanges). A tile has none.
-  const home = EMBED ? null : W.createHome();
+  // Its rows act on their sessions and its orchestrator's Resume reads the list again; its conversation's links to the
+  // orchestrator's TUI or Diff move within the page.
+  const home = EMBED ? null : W.createHome({ navigate: (href) => navigate(href), refresh: () => refresh() });
   // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
   // news: what changed since then happened while nobody watched, and would all be stamped now.
   let notedList = null;

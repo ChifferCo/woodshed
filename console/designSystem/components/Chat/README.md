@@ -1,5 +1,7 @@
 The Chat tab (`public/chat.js`): a running session's conversation, read from the agent's own record of it, in place of
 its terminal; and a stopped session's, as it kept it at its last save, read-only. One column, at most 800px wide and centred in the pane, on `ground`, over a composer pinned to the foot.
+Home holds a second one, of the person's orchestrator (components/Home): the same thread and composer in Home's column,
+the thread in a box of its own, its box saying what it is for, and the focus left where it was when it shows.
 
 - **The person's message**: on the right, at most 85% of the column, a bubble on `slate-tint` with a `line` border and
   `radius 14 14 4 14`, `ink` text as typed (line breaks kept). One sent from the page that the record does not hold yet

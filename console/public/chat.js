@@ -109,7 +109,10 @@
 
   // ended(s): what the foot shows in place of the composer for a session that is not running, whose Chat reads the
   // conversation it kept at its last save (shared/savedConversation.mjs): how it ended and its Resume.
-  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null }) {
+  // A Chat that is not a session page's own (Home's, of the person's orchestrator: home.js) says what its box is for
+  // (`placeholder(agent)`), and leaves the focus where it is when it shows (`focusOnShow: false`): the page it is on
+  // has more than the conversation.
+  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.
     let record = null;
@@ -1008,7 +1011,7 @@
         threadSigs = [];
         pendingDetailsCheck = false;
         following = true;
-        const label = `Message ${agent()}`;
+        const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
@@ -1018,7 +1021,7 @@
         drawThread(true);
         schedule(0);
         // Not while the double tap's mode moves through the sessions (session.js, movingByKey): the field is not the keys' place.
-        if (!narrow.matches && !ended()) setTimeout(() => { if (session?.id === s.id && !el.hidden && !W.movingByKey?.()) field.focus({ preventScroll: true }); }, 0);
+        if (focusOnShow && !narrow.matches && !ended()) setTimeout(() => { if (session?.id === s.id && !el.hidden && !W.movingByKey?.()) field.focus({ preventScroll: true }); }, 0);
       } else if (wasEnded !== ended()) {
         // Stopped while shown, or the record of a stopped one running again: read as the other kind now.
         drawThread(false);

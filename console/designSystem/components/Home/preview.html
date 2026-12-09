@@ -1,4 +1,4 @@
-<!-- @dsCard group="Pages" height=560 subtitle="Home: the rail's entry, the summary grouped by what needs you, and Live" -->
+<!-- @dsCard group="Pages" height=820 subtitle="Home: the rail's entry, the summary grouped by what needs you with its actions, the orchestrator's conversation, and Live" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5}
@@ -27,20 +27,44 @@
  .line.fresh{background:var(--amber-tint)}
  .line time{flex:none;width:36px;font:400 11px/1.7 "Red Hat Mono",monospace;color:var(--meta)}
  .line b{font-weight:600} .w{color:var(--wait)} .g{color:var(--green)} .s{color:var(--sub)}
+ .orch{margin:0;font:400 11px/1.6 "Red Hat Mono",monospace;color:var(--meta);display:flex;align-items:center;gap:6px}
+ .orch a{color:var(--slate)}
+ .resume{border:0;border-radius:4px;background:var(--action);color:var(--action-ink);padding:2px 8px;font:600 11.5px "Red Hat Display",sans-serif}
+ .answer{flex:1 1 100%;display:flex;gap:6px;align-items:flex-end}
+ .answer textarea{flex:1;min-height:34px;border:1px solid var(--line);border-radius:4px;padding:6px 10px;font:14px/20px "Red Hat Display",sans-serif;color:var(--ink);background:var(--ground);resize:none}
+ .fixing{font:400 11.5px "Red Hat Mono",monospace;color:var(--slate)}
+ .talk{border-top:1px solid var(--line-soft);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+ .bubble{align-self:flex-end;padding:8px 14px;border:1px solid var(--line);border-radius:14px 14px 4px 14px;background:var(--slate-tint);font-size:14px}
+ .work{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--stopped);font-size:13px}
+ .composer{border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--meta);font-size:15px}
+ .quiet{margin:0;font-size:13px;color:var(--sub)}
 </style>
 <div class="frame">
  <div class="rail"><div class="entry">Home<span class="count">1 needs you</span></div></div>
  <div class="main">
   <h1>Home <span class="count" style="margin-left:0">1 needs you</span></h1>
+  <p class="orch">Your orchestrator · <a href="#">Running · until 18:00, your working hours</a></p>
+  <p class="orch">Your orchestrator · <a href="#">Paused</a> <button class="resume">Resume</button></p>
   <div class="box">
    <div class="head">Needs you<span>1</span></div>
-   <div class="row"><div class="body"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome the app already has?</span></div><button class="open">Open</button></div>
+   <div class="row" style="flex-wrap:wrap"><div class="body"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome the app already has?</span></div><button class="open">Open</button>
+    <div class="answer"><textarea rows="1" placeholder="Answer claude"></textarea><button class="open" style="padding:3px 8px;font-size:11.5px">Send</button></div></div>
+   <div class="head">Needs a fix<span>2</span></div>
+   <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26343 ✗</span>Keep the time zone on recurring invoices</span><span class="text">2 of 46 checks failing</span></div><button class="open">Tell it to fix</button><button class="open">Open</button></div>
+   <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26352 ✗</span>Session names on Codex</span><span class="text">Changes requested</span></div><span class="fixing">fixing…</span><button class="open">Open</button></div>
    <div class="head">Ready to merge<span>2</span></div>
    <div class="row"><div class="body"><span class="name"><span class="chip">PR #26329 ✓</span>Move invoice totals to the server</span><span class="text">Approved, 46 checks passed</span></div><button class="open">Open</button></div>
    <div class="row moved"><div class="body"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer when the queue drains</span><span class="text">Approved, 46 checks passed</span><span class="mark">moved from Needs a fix · 15:41</span></div><button class="open">Open</button></div>
    <div class="head">In progress · nothing for you yet<span>1</span></div>
    <div class="row" style="padding:7px 12px"><span class="chip draft">PR #26700</span><span class="name" style="font-size:13px">Crowded pane bar</span><span class="text" style="font-size:12.5px">Draft, 31 of 46 checks passed, 15 running</span></div>
   </div>
+  <div class="talk">
+   <span class="bubble">What needs me right now?</span>
+   <div class="work">▸ Ran 2 commands</div>
+   <span style="font-size:14px">Invoice PDF export asks which PDF library to use. Two pull requests need a fix; I'd tell both.</span>
+   <div class="composer">Ask about your sessions, answer for you, start one…</div>
+  </div>
+  <p class="quiet">Off: <span class="s">Turn on the orchestrator in <a href="#" style="color:var(--slate)">My settings</a> to talk to your sessions from here.</span></p>
  </div>
  <div class="live">
   <div class="h">Live</div>

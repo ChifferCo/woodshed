@@ -1372,6 +1372,32 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-first-steps b { color: var(--ink); font-weight: 600; }
 .home-first-steps li::marker { font: 600 11px var(--mono); color: var(--meta); }
 .home-first-start { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
+/* Acting from a row: Tell it to fix beside Open, and a Needs you row's Answer box under its line. */
+.home-head { flex-wrap: wrap; }
+.home-row.is-answer { flex-wrap: wrap; }
+.home-row-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.home-fixing { font: 400 11.5px/1.4 var(--mono); color: var(--slate); }
+.home-answer { flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; }
+.home-answer-line { display: flex; align-items: flex-end; gap: 6px; }
+.home-answer .home-answer-field { flex: 1 1 auto; min-width: 0; min-height: 34px; resize: none; font: 14px/20px "Red Hat Display", system-ui, sans-serif; }
+.home-answer-send { flex: none; }
+.home-answer-note { margin: 0; font-size: 12.5px; color: var(--sub); }
+/* The orchestrator: its word on the head, a link to its settings, and its conversation under the summary. */
+.home-orch { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; font: 400 11px/1.6 var(--mono); color: var(--meta); }
+.home-orch-word { color: var(--sub); }
+.home-orch-word.is-work { color: var(--slate); }
+.home-orch-word.is-bad { color: var(--bad); }
+.home-orch-word.is-warn { color: var(--amber-ink); }
+.home-orch-resume { margin-left: 4px; font-family: "Red Hat Display", system-ui, sans-serif; }
+.home-talk { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.home-talk-note { margin: 0; font-size: 13px; color: var(--sub); }
+/* Its Chat in Home's column: the thread scrolls in a box of its own, newest at the foot, the composer under it. */
+.home-chat.pane-view.is-chat { flex: none; min-height: 0; }
+.home-chat .chat-scroll { flex: none; max-height: min(62vh, 640px); }
+.home-chat .chat-col { max-width: none; padding: 0; }
+.home-chat .chat-thread { padding-top: 4px; }
+.home-chat .chat-empty { padding: 24px 0; }
+.home-chat .chat-foot { padding-bottom: 0; }
 @container panebar (max-width: 860px) {
   .home-page { flex-direction: column; }
   .home-live { flex: none; margin-left: 0; border-left: 0; border-top: 1px solid var(--line-soft); }
@@ -1382,6 +1408,11 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-head .title { font-size: 24px; }
   .home-row:not(.is-compact) { flex-wrap: wrap; }
   .home-open { flex: 1 1 100%; min-height: 44px; justify-content: center; font-size: 14px; }
+  .home-row-actions { flex: 1 1 100%; }
+  .home-fix { flex: 1 1 50%; min-height: 44px; justify-content: center; font-size: 14px; }
+  .home-answer .home-answer-field { min-height: 44px; font-size: 16px; }
+  .home-answer-send { min-height: 44px; }
+  .home-chat .chat-scroll { max-height: 70vh; }
   .home-live { padding: 16px 14px 24px; }
 }
 
