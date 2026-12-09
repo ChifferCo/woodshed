@@ -7,15 +7,19 @@ its own session (Answer, Tell it to fix, Open), and under the summary the person
   something, as Mine's Needs you counts them), else `1 to merge` in `green`, `1 to fix` in `bad`, else `all clear` in
   `green`; nothing for someone with no session yet. A `line` border and 7px radius, as a card; while Home shows it has
   the open card's `amber` outline (`aria-current="page"`). It shows on Mine and Everyone alike: Home is always the
-  person's own sessions.
+  person's own sessions. It stands for the person's orchestrator, which has no card on any list: after `Home`, a 7px
+  dot and its word in mono 11px, `working` in `slate`, `running` in `green`, `paused`, `outside hours` or `not started`
+  as an empty `meta` ring, nothing while it is off. The word gives way (ellipsis) before the count. Its asking the
+  person something counts in the word (`2 need you`) with no row: its question is the conversation's latest message.
 - **The pane**: the `title` `Home` with the same word beside it, the orchestrator's line under them, then the summary,
   then the orchestrator's conversation (`home-talk`). The **Live** column is on the right, 320px, on `stopped` with a
   `line-soft` rule on its left.
 - **The orchestrator's line** (`home-orch`), in `meta` mono 11px: `Your orchestrator · ` and its word, a link to My
   settings' Home orchestrator group: `Running · until 18:00, your working hours` (or `Running`, `Starting`) in `slate`,
   `Outside your hours`, `Paused` and `Off` in `sub`, `Did not start` in `bad`, `Not started` in `amber-ink`. A stopped
-  one has **Resume** after it (`btn-primary btn-sm`, in Red Hat Display), which resumes it in place. A console with no
-  orchestrator has no line.
+  one has **Resume** after it (`btn-primary btn-sm`, in Red Hat Display), which resumes it in place. Then `· Open its
+  Chat · TUI · Terminal`, `slate` links to its own page's tabs (TUI and Terminal while it runs): its own address with
+  no tab opens Home. A console with no orchestrator has no line.
 - **The orchestrator's conversation** (`home-talk`), under a `line-soft` rule: its own Chat (components/Chat), the
   thread in a box of its own up to 62% of the window's height, newest at the foot and followed there, and the composer
   under it, `Ask about your sessions, answer for you, start one…`. Its tool calls are Chat's work logs. A stopped one

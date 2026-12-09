@@ -1213,7 +1213,10 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
 - It takes no place in its person's line (`activePrivateCount`) and waits on none (`sessionsToStart`).
 - **On Home.** Its conversation is under Home's summary: its own Chat (`public/chat.js`), so what is sent there goes to
   it as from its page, and its status (`now`) is the word on Home's head, read again when its session moves on the list.
-  Home lists it nowhere else: it is no row of the summary and has no Live line.
+  Home lists it nowhere else: it is no row of the summary and has no Live line. It has no card on the rail either, on
+  Mine or Everyone, nor a place in their counts: Home's entry carries its state (a dot and `working`, `running`,
+  `paused`, `outside hours`), and its asking the person something counts in Home's word. `/s/<its id>` opens Home;
+  Home's head links its own page's Chat, TUI and Terminal (`?tab=`), which stay its page whichever tab is picked.
 - **Working hours.** The console's tick runs the schedule (`createOrchestrators`): in the hours it starts the
   orchestrator, or resumes yesterday's, and holds it (`scheduledUntil`), so it never pauses for being idle nor stops at
   its lifetime. At the end it is stopped once its turn is over (not while it works or a message is going in), as its

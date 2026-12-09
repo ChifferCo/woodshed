@@ -306,7 +306,7 @@ test('Home holds the orchestrator\'s own Chat while it runs, its box saying what
   home.update({ data: { login: 'allen', sessions: [o, mine('a')] } });
   home.show(true);
   await settle();
-  assert.equal(find(home.el, 'home-orch').textContent, 'Your orchestrator · Running · until 18:00, your working hours');
+  assert.equal(find(home.el, 'home-orch').textContent, 'Your orchestrator · Running · until 18:00, your working hours · Open its Chat · TUI · Terminal');
   assert.equal(find(home.el, 'home-orch-word').attrs.href, '/settings#my-orchestrator', 'the words open its group on My settings');
   assert.equal(chats.length, 1, 'one Chat, made once');
   assert.equal(chats[0].shown.at(-1).id, o.id, 'showing the orchestrator session');
@@ -402,4 +402,51 @@ test('Tell it to fix sends its fixed words, then says fixing… until the row le
   // A stopped session has nothing to take a message: Open only.
   home.update({ data: { login: 'allen', sessions: [mine('f', { status: 'stopped', state: null, stopReason: 'idle for 1 h', prs: [failing] })] } });
   assert.ok(!find(home.el, 'home-fix'));
+});
+
+test('the orchestrator has no rail card, and its own address opens Home unless it asks for a tab', () => {
+  const o = mine('o', { orchestrator: true });
+  assert.equal(Home.onRail(o), false);
+  assert.equal(Home.onRail(mine('a')), true);
+  assert.equal(Home.opensHome(o, { W, login: 'allen', tab: null }), true);
+  assert.equal(Home.opensHome(o, { W, login: 'allen', tab: 'tui' }), false, 'its TUI, from Home\'s head');
+  assert.equal(Home.opensHome({ ...o, owner: 'mia' }, { W, login: 'allen', tab: null }), false, 'someone else\'s is theirs to open');
+  assert.equal(Home.opensHome(mine('a'), { W, login: 'allen', tab: null }), false);
+  // session.js asks these: the rail's listing, Mine's and Everyone's alike, and the route before it draws a session.
+  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
+  assert.match(source, /function railListing\(\) \{\n[^}]*data\.sessions\.filter\(window\.WoodshedHome\.onRail\)/);
+  assert.match(source, /window\.WoodshedHome\.opensHome\(named, [^\n]*\n\s*window\.history\.replaceState\(null, '', '\/home'\);/);
+});
+
+test('the rail\'s Home entry marks the orchestrator: working, running, a ring while paused or outside hours, nothing off', () => {
+  const mark = (state, s) => Home.orchestratorMark(state && { state }, s);
+  assert.deepEqual(mark('running', mine('o', { state: 'working' })), { word: 'working', tone: 'work' });
+  assert.deepEqual(mark('running', mine('o', { state: 'done' })), { word: 'running', tone: 'done' });
+  assert.deepEqual(mark('starting', null), { word: 'starting', tone: 'work' });
+  assert.deepEqual(mark('outside', null), { word: 'outside hours', tone: 'ring' });
+  assert.deepEqual(mark('paused', null), { word: 'paused', tone: 'ring' });
+  assert.deepEqual(mark('failed', null), { word: 'not started', tone: 'ring' });
+  assert.equal(mark('off', null), null);
+  assert.equal(mark(null, null), null);
+});
+
+test('the orchestrator asking the person counts in Home\'s word, with no row', () => {
+  const asking = mine('o', { orchestrator: true, state: 'needs-you' });
+  const summary = Home.summarize([asking, mine('a', { state: 'needs-you' })], opts);
+  assert.equal(summary.orchestratorAsks, true);
+  assert.equal(summary.counts.needs, 1, 'one row: the other session');
+  assert.deepEqual(Home.badge(summary), { text: '2 need you', tone: 'wait' });
+  assert.equal(Home.summarize([{ ...asking, status: 'stopped', stopReason: 'idle for 1 h' }], opts).orchestratorAsks, false, 'one stopped asks nothing now');
+  assert.equal(Home.summarize([{ ...asking, owner: 'mia', startedBy: 'mia' }], opts).orchestratorAsks, false, 'someone else\'s');
+});
+
+test('Home\'s head links the orchestrator\'s own Chat, TUI and Terminal while it runs', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, find } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  home.update({ data: { login: 'allen', sessions: [o] } });
+  home.show(true);
+  await settle();
+  const links = find(home.el, 'home-orch-tabs').children.filter((c) => typeof c === 'object' && c.tag === 'a');
+  assert.deepEqual(links.map((a) => [a.textContent, a.attrs.href]), [['Chat', `/s/${o.id}?tab=chat`], ['TUI', `/s/${o.id}?tab=tui`], ['Terminal', `/s/${o.id}?tab=terminal`]]);
+  assert.deepEqual(home.orchestratorMark(), { word: 'running', tone: 'done' }, 'the rail\'s mark, from the same read');
 });

@@ -53,10 +53,11 @@
   const groupName = (key) => Home.TITLES[key].split(' ·')[0];
 
   /**
-   * @param {{navigate?: (href: string) => void, refresh?: () => void}} [opts]  session.js's: a move within the page, and a
-   *   new read of the list (after a Resume)
+   * @param {{navigate?: (href: string) => void, refresh?: () => void, orchestratorChanged?: () => void}} [opts]
+   *   session.js's: a move within the page, a new read of the list (after a Resume), and a redraw of the rail, whose Home
+   *   entry carries the orchestrator's mark (orchestratorMark), once its status is read
    */
-  function createHome({ navigate = (href) => { window.location.href = href; }, refresh = () => {} } = {}) {
+  function createHome({ navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {} } = {}) {
     const lines = [];
     let groups = null;
     const moved = new Map();
@@ -239,7 +240,7 @@
     // Everything the summary shows, as one string, to tell whether it changed since it was drawn.
     function summaryKey(sum) {
       const now = Date.now();
-      return JSON.stringify([sum.total, sum.counts, sum.sections.map((section) => [section.key, section.rows.map((row) => [
+      return JSON.stringify([sum.total, sum.counts, sum.orchestratorAsks, sum.sections.map((section) => [section.key, section.rows.map((row) => [
         row.s.id, row.s.title, row.text, row.s.status, row.s.state, fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
     }
@@ -262,7 +263,7 @@
         return;
       }
       const parts = [];
-      if (!sum.counts.needs && !sum.counts.fix && !sum.counts.ready) {
+      if (!sum.counts.needs && !sum.orchestratorAsks && !sum.counts.fix && !sum.counts.ready) {
         const working = sum.counts.progress;
         parts.push(h('div', { class: 'home-clear' },
           h('p', { class: 'home-clear-head' }, h('span', { class: 'home-ok', 'aria-hidden': 'true' }, '✓'), ' Nothing needs you'),
@@ -333,6 +334,14 @@
       // Told to fix: done telling once its row left Needs a fix, or once the wait is up and it can be told again.
       for (const [id, telling] of fixing) if (now.get(id) !== 'fix' || Date.now() - telling.at >= FIXING_MS) fixing.delete(id);
       orchSession = orchestratorOf(data);
+      // Its session moved on the list (started, stopped, began or ended a turn): its status is read again, shown or not,
+      // so the head and the rail's mark follow without waiting for the next half minute.
+      const asked = orchSession ? `${orchSession.id}|${orchSession.status}|${orchSession.state}` : '';
+      if (asked !== orchAsked) {
+        const first = orchAsked === null;
+        orchAsked = asked;
+        if (!first) readOrchestrator();
+      }
       drawOrchestrator();
       // A mark whose time is up, or whose session left Home, is forgotten.
       for (const [id, mark] of moved) if (!now.has(id) || Date.now() - mark.at >= MOVED_MS) moved.delete(id);
@@ -369,10 +378,17 @@
       } catch {
         // Kept as it was: the next read may answer.
       }
+      orchestratorChanged();
       if (!el.hidden) {
         drawOrchestrator();
         orchTimer = setTimeout(readOrchestrator, ORCH_MS);
       }
+    }
+
+    /** @returns {{word: string, tone: string}|null}  the rail's Home entry's mark for the orchestrator (home.cjs) */
+    function orchestratorMark() {
+      if (!orch || orch.none || orch.settings?.on !== true) return null;
+      return Home.orchestratorMark(orch.now, orchSession);
     }
 
     function resumeButton(s) {
@@ -436,20 +452,18 @@
       const resumable = on && s && W.canResumePrivate(s) && !['running', 'starting'].includes(orch.now?.state);
       orchLine.hidden = false;
       // Drawn again only when it changed, so the keyboard keeps its place on the link or Resume between lists.
-      const lineKey = JSON.stringify([words, resumable && s.id]);
+      // Its own page's tabs, which Home does not show: its rail card is gone, and /s/<its id> alone opens Home.
+      const tabs = s ? [['chat', 'Chat'], ...(s.status === 'running' ? [['tui', 'TUI'], ['terminal', 'Terminal']] : [])] : [];
+      const lineKey = JSON.stringify([words, resumable && s.id, s?.id, tabs.length]);
       if (lineKey !== orchLineKey) {
         orchLineKey = lineKey;
         orchLine.replaceChildren('Your orchestrator · ',
           h('a', { class: `home-orch-word${words.tone ? ` is-${words.tone}` : ''}`, href: MY_SETTINGS, title: 'Its settings, in My settings' }, words.text),
-          ...(resumable ? [resumeButton(s)] : []));
+          ...(resumable ? [resumeButton(s)] : []),
+          ...(on && tabs.length ? [h('span', { class: 'home-orch-tabs' }, ' · Open its ', tabs.flatMap(([tab, label], i) => [
+            i ? ' · ' : '', h('a', { href: `/s/${s.id}?tab=${tab}`, 'aria-label': `Open your orchestrator's ${label}` }, label)]))] : []));
       }
       talk.hidden = false;
-      const asked = s ? `${s.id}|${s.status}|${s.state}` : '';
-      if (asked !== orchAsked) {
-        const first = orchAsked === null;
-        orchAsked = asked;
-        if (!first) readOrchestrator();
-      }
       if (!on) {
         chat?.show(null);
         talkNote.hidden = false;
@@ -484,7 +498,10 @@
       if (on && last) update({ data: last });
     }
 
-    return { el, note, update, show };
+    // Read once now, shown or not: the rail's Home entry carries its mark on every page.
+    readOrchestrator();
+
+    return { el, note, update, show, orchestratorMark };
   }
 
   W.createHome = createHome;

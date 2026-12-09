@@ -577,7 +577,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
     createMessageBox: () => ({ el: el('div'), show() {} }),
     createLauncher: () => ({ el: el('div'), update() {}, stopDictating() {} }),
     createTileHost: () => ({ el: el('div'), shows: () => false, clear() {} }),
-    createHome: () => ({ el: el('div'), note() {}, update() {}, show() {} }),
+    createHome: () => ({ el: el('div'), note() {}, update() {}, show() {}, orchestratorMark: () => null }),
     createNotificationBell: () => ({ el: el('div'), update() {} }),
     fetchSessions: async () => ({ login: 'local', repo: 'acme/api', sessions: [session], projects: [] }),
     getJson: async () => ({ login: 'local', projects: [], pulls: [] }),
