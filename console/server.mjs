@@ -1932,7 +1932,7 @@ export function createHandler({
       // Each project the person may start on that is not ready, by name (databaseGate.mjs), as last read.
       // What each agent's default model and effort is, per agent (readSavedChoices): null before the first look.
       agentDefaults: choicesSeen.get(login) ?? null,
-      slackChannel: slackPostChannel(),
+      slackChannels: slackPostChannels(),
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
@@ -3071,12 +3071,18 @@ export function createHandler({
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       throw err;
     }
-    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannel: slackPostChannel() });
+    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannels: slackPostChannels() });
   }
 
-  /** The channel a session's post goes to, for the row to show: the project's own, else the console's PR channel. */
-  function slackPostChannel() {
-    return slack?.channelFor?.(defaultProject(config).name)?.channel || null;
+  /**
+   * Where each project's pull requests are posted by the console's bot, and so by a private session as its owner: the
+   * project's own channel, else the console's (slack.channelFor). My settings shows each, so turning posting On is
+   * consent to those destinations.
+   * @returns {{project: string, channel: string}[]}  only projects that have a channel
+   */
+  function slackPostChannels() {
+    if (!slack?.channelFor) return [];
+    return allProjects(config).map((p) => ({ project: p.name, channel: slack.channelFor(p.name)?.channel || '' })).filter((d) => d.channel);
   }
 
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.

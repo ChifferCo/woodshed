@@ -75,13 +75,14 @@ test('Slack refusing the code connects nothing, and the answer never echoes a to
 });
 
 test('disconnect takes the sign-in out and turns posting off; check marks an ended one', async () => {
-  const { login, claudeSettings, userSettings, advance } = setup({ token: { ok: true, access_token: 'a', expires_in: 60 } });
+  const { login, claudeSettings, userSettings, advance, calls } = setup({ token: { ok: true, access_token: 'a', expires_in: 60 } });
   await login.complete('joel', landed(stateOf(login.begin('joel').url)));
   userSettings.setSlackPost('joel', { on: true });
   assert.equal((await login.check('joel')).expired, false);
   advance(120_000);
   assert.equal((await login.check('joel')).expired, true, 'no refresh token and the access token ran out');
   await login.disconnect('joel');
+  assert.ok(calls.some((c) => c.url.includes('auth.revoke') && c.auth === 'Bearer a'), 'revoked at Slack, so a copy left in a home is dead');
   assert.deepEqual((await claudeSettings.peek('joel')).items, {});
   assert.deepEqual(userSettings.slackPost('joel'), { on: false, connected: null, expired: false });
 });

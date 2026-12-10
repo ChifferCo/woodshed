@@ -502,3 +502,35 @@ test('a plugin named with a key\'s shape never reaches the shared copy, and the 
   await assert.rejects(c.settings.sync({ login: 'octocat', sessionId: 'old', version: 1, removed: [], changed: { [`.claude/plugins/installed_plugins.json#plugins/p@${token}`]: '{"marketplace":{"source":"directory","path":"/x"}}' } }),
     (err) => err.status === 400 && !err.message.includes(token));
 });
+
+const SLACK_ID = '.claude/.credentials.json#mcpOAuth/plugin:slack:slack|0123456789abcdef';
+const SLACK_ENTRY = JSON.stringify({ serverName: 'plugin:slack:slack', accessToken: 'xoxp-test' });
+
+test('a Slack sign-in made before any session synced does not make the shared copy only itself: a restored home keeps its files', async () => {
+  const c = fakeConsole();
+  await c.settings.setManaged({ login: 'octocat', id: SLACK_ID, value: SLACK_ENTRY });
+  const a = session(await makeHome({ '.claude/CLAUDE.md': '# my rules', '.claude/skills/review/SKILL.md': '# Review' }), c.send('aaaaaaaa'));
+  await a.round({ live: false });
+  assert.equal(await read(a.home, '.claude/CLAUDE.md'), '# my rules', 'the restored instructions stay');
+  assert.equal(await read(a.home, '.claude/skills/review/SKILL.md'), '# Review');
+  assert.equal((await readJson(a.home, '.claude/.credentials.json')).mcpOAuth['plugin:slack:slack|0123456789abcdef'].accessToken, 'xoxp-test', 'and it starts signed in');
+  const b = session(await makeHome({}), c.send('bbbbbbbb'));
+  await b.round({ live: false });
+  assert.equal(await read(b.home, '.claude/CLAUDE.md'), '# my rules', 'the shared copy has the first home\'s files too');
+});
+
+test('after Disconnect a session that still holds the sign-in does not put it back, and a reconnect does', async () => {
+  const c = fakeConsole();
+  const a = session(await makeHome({ '.claude/settings.json': '{}' }), c.send('aaaaaaaa'));
+  await a.round({ live: false });
+  await c.settings.setManaged({ login: 'octocat', id: SLACK_ID, value: SLACK_ENTRY });
+  await a.round();
+  assert.ok((await readJson(a.home, '.claude/.credentials.json')).mcpOAuth, 'the running session got it');
+  await c.settings.setManaged({ login: 'octocat', id: SLACK_ID, value: null });
+  await a.round();
+  await a.round();
+  await a.round();
+  assert.equal(SLACK_ID in (await c.settings.peek('octocat')).items, false, 'the session\'s copy is not sent back');
+  await c.settings.setManaged({ login: 'octocat', id: SLACK_ID, value: SLACK_ENTRY });
+  assert.equal(SLACK_ID in (await c.settings.peek('octocat')).items, true, 'a new sign-in is kept again');
+});

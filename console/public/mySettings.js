@@ -835,7 +835,12 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const note = [];
     if (who) {
       note.push(h('span', { class: 'mono' }, `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`));
-      note.push(' \u00b7 ', me.slackChannel ? ['posts to ', h('span', { class: 'mono' }, me.slackChannel), ', the channel the console\u2019s bot posts pull requests to'] : 'no channel is set on Console settings, so nothing posts');
+      const places = me.slackChannels ?? [];
+      const same = places.length > 0 && places.every((d) => d.channel === places[0].channel);
+      // Each project's pull requests go where the console's bot posts them: turning this On agrees to every one shown.
+      note.push(' \u00b7 ', !places.length ? 'no channel is set on Console settings, so nothing posts'
+        : same ? ['posts to ', h('span', { class: 'mono' }, places[0].channel), ', where the console\u2019s bot posts pull requests']
+          : ['posts to ', places.map((d, i) => [i ? ', ' : '', h('span', { class: 'mono' }, d.channel), ` (${d.project})`]), ', where the console\u2019s bot posts each project\u2019s pull requests']);
     }
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
@@ -844,7 +849,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
     if (who) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => post('/api/my/slack-post/disconnect', {}, 'Slack disconnected.') }, 'Disconnect Slack'));
-    const paste = slackPostPasting ? h('div', { class: 'form-row' }, [
+    const paste = slackPostPasting ? h('div', { style: 'display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem' }, [
       h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl,
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),

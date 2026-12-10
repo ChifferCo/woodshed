@@ -134,17 +134,33 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
     } catch {
       // The sign-in stands without a name.
     }
-    await claudeSettings.sync({ login, sessionId: 'console', version: null, changed: { [credentialItemId()]: JSON.stringify(entry) }, removed: [] });
+    await claudeSettings.setManaged({ login, id: credentialItemId(), value: JSON.stringify(entry) });
     userSettings.setSlackConnection(login, who);
     console.log('slackMcp: signed in', { login, refresh: Boolean(entry.refreshToken), named: Boolean(who.name) });
     return who;
   }
 
-  /** Takes the sign-in out of the person's shared settings; their sessions drop it as they sync. */
+  /**
+   * Revokes the sign-in at Slack, so a copy a session or saved home still holds is dead, then takes it out of the person's
+   * shared settings and keeps sessions from putting it back (claudeSettings.setManaged).
+   */
   async function disconnect(login) {
-    if (claudeSettings) await claudeSettings.sync({ login, sessionId: 'console', version: null, changed: {}, removed: [credentialItemId()] });
+    let revoked = false;
+    if (claudeSettings) {
+      try {
+        const item = (await claudeSettings.peek(login)).items[credentialItemId()];
+        const token = item ? JSON.parse(item).accessToken : null;
+        if (token) {
+          const answer = await slackJson('https://slack.com/api/auth.revoke', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+          revoked = Boolean(answer?.ok);
+        }
+      } catch {
+        // Not reached or not read: the sign-in is still taken out of the shared settings.
+      }
+      await claudeSettings.setManaged({ login, id: credentialItemId(), value: null });
+    }
     userSettings.setSlackConnection(login, null);
-    console.log('slackMcp: signed out', { login });
+    console.log('slackMcp: signed out', { login, revokedAtSlack: revoked });
   }
 
   /**

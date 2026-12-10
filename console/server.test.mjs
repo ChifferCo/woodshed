@@ -3961,3 +3961,54 @@ test('My settings says a saved Grok login has expired for reviews, and gives the
   assert.equal(saved.status, 200);
   assert.ok(asked.includes('forget mia-dev'));
 });
+
+test('Post my sessions\' PRs to Slack: connect, finish with the address Slack sent, turn on, and disconnect, as the signed-in person', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createMembers } = await import('./members.mjs');
+  const store = {
+    state: { members: { 'sam-ops': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true } }, people: {}, settings: { slackChannel: 'C0CONSOLE01', projectSlackChannels: {} } },
+    save() {},
+  };
+  const kept = new Map();
+  const homes = { getText: async (k) => kept.get(k) ?? null, putText: async (k, v) => { kept.set(k, v); }, removeKey: async (k) => { kept.delete(k); } };
+  const claudeSettings = createClaudeSettings({ store: homes });
+  const userSettings = createUserSettings({ store, secrets: null });
+  const slackCalls = [];
+  const { createSlackMcpLogin } = await import('./slackMcpLogin.mjs');
+  const slackMcpLogin = createSlackMcpLogin({
+    claudeSettings, userSettings,
+    fetchImpl: async (url) => {
+      slackCalls.push(String(url));
+      const body = String(url).includes('auth.test') ? { ok: true, user: 'sam' } : String(url).includes('revoke') ? { ok: true } : { ok: true, access_token: 'xoxp-test', refresh_token: 'xoxe-test', expires_in: 43200, team: { name: 'Acme' } };
+      return { json: async () => body };
+    },
+  });
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, projects: [{ name: 'app', repo: 'o/r', default: true }] };
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (cookie.includes('sam-ops') ? { login: 'sam-ops' } : null), visitorFor: async () => null };
+  const slack = { channelFor: () => ({ channel: 'C0CONSOLE01', from: 'console' }) };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, claudeSettings, slackMcpLogin, slack });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const sam = { cookie: 'woodshed_session=sam-ops' };
+  const my = async () => (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: sam })).json();
+
+  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).status, 409, 'On needs Slack connected first');
+  const begun = await post(port, '/api/my/slack-post/connect', {}, sam);
+  assert.equal(begun.status, 200);
+  const state = new URL(begun.body.url).searchParams.get('state');
+  assert.equal((await post(port, '/api/my/slack-post/complete', { url: 'http://localhost:3118/callback?code=x&state=wrong' }, sam)).status, 400);
+  assert.equal((await my()).slackPost.connected, null, 'a wrong address connects nothing');
+  const done = await post(port, '/api/my/slack-post/complete', { url: `http://localhost:3118/callback?code=x&state=${state}` }, sam);
+  assert.equal(done.status, 200);
+  assert.deepEqual(done.body.slackPost.connected, { name: 'sam', team: 'Acme' });
+  assert.deepEqual(done.body.slackChannels, [{ project: 'app', channel: 'C0CONSOLE01' }]);
+  assert.doesNotMatch(JSON.stringify(done.body), /xox/, 'no token in any answer');
+  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).body.slackPost.on, true);
+  assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 1, 'the sign-in is in their shared Claude settings');
+  const off = await post(port, '/api/my/slack-post/disconnect', {}, sam);
+  assert.deepEqual([off.status, off.body.slackPost.connected, off.body.slackPost.on], [200, null, false]);
+  assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 0);
+  assert.ok(slackCalls.some((u) => u.includes('auth.revoke')));
+  assert.equal((await post(port, '/api/my/slack-post/connect', {}, { cookie: 'woodshed_session=nobody' })).status === 200, false, 'signed in only');
+});
