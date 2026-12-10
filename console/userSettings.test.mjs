@@ -642,3 +642,22 @@ test('a credential pasted into a review model box is refused and never logged', 
   assert.ok(lines.some((l) => l.includes('review models') && l.includes('"reviewers":["codex"]')));
   assert.ok(!lines.join('').includes('gpt-5.5') && !lines.join('').includes(pat), 'the log names reviewers, never a model');
 });
+
+test('posting a session\'s PR to Slack as its owner is off by default, keeps a channel, and checks it', () => {
+  const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets() });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, channel: null });
+  settings.setSlackPost('joel', { on: true, channel: 'C0123ABCDEF' });
+  assert.deepEqual(settings.view('joel').slackPost, { on: true, channel: 'C0123ABCDEF' });
+  assert.throws(() => settings.setSlackPost('joel', { on: true, channel: 'eng-prs' }), /its ID/, 'a name could resolve in another workspace');
+  assert.throws(() => settings.setSlackPost('joel', { on: true, channel: 'two words' }), /its ID/);
+  const logged = [];
+  const log = console.log;
+  console.log = (...a) => logged.push(JSON.stringify(a));
+  try {
+    assert.throws(() => settings.setSlackPost('joel', { on: true, channel: ['xoxb', '1234567890', 'abcdefghijklmnop'].join('-') }), /looks like a key/);
+    settings.setSlackPost('joel', { on: true, channel: 'C0123ABCDEF' });
+  } finally { console.log = log; }
+  assert.doesNotMatch(logged.join(), /xoxb|C0123ABCDEF/, 'a channel is never logged');
+  settings.setSlackPost('joel', { on: false, channel: 'two words' });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, channel: null });
+});

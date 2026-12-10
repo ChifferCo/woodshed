@@ -86,6 +86,8 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
+ *                    ownerPostAsked?: (item: object) => boolean, ownerPostMark?: (item: object) => void,
+ *                    ownerPost?: (item: object) => {channel: string|null}|null,
  *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    resumable?: (item: object) => boolean,
  *                    sameRepo?: (item: object) => boolean,
@@ -308,9 +310,19 @@ export function createPrAnnouncer({
     item.passedSha = sha;
     store.save();
     console.log('slack: watched pull request passed its review and suites', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7) });
-    const heard = await events.feedback?.(item, passedNotesFor({ number: item.number, sha, review, suites, gates }), { stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now() });
+    // The owner's own Slack post is asked of the session once for the pull request, not again for a fix pushed after.
+    const post = item.ownPostAsked || events.ownerPostAsked?.(item) ? null : events.ownerPost?.(item) ?? null;
+    const heard = await events.feedback?.(item, passedNotesFor({ number: item.number, sha, review, suites, gates, post }), { stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now() });
     if (heard === 'later') untold(item, before);
-    else if (heard === true) told(item);
+    else if (heard === true) {
+      told(item);
+      if (post) {
+        item.ownPostAsked = true;
+        events.ownerPostMark?.(item);
+        store.save();
+        console.log('slack: session asked to post its pull request as its owner', { number: item.number, sessionId: item.sessionId, channel: Boolean(post.channel) });
+      }
+    }
     return heard;
   }
 

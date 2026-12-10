@@ -293,6 +293,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // False while a Grok Build or OpenCode sign-in saved before the wider default is still kept out of it.
       expandedReviewDefault: usesExpandedReviewDefault(login),
       terminal: terminal(login),
+      slackPost: slackPost(login),
       limits: { ...record?.limits },
       github: { connected: Boolean(github?.connectedAt), connectedAt: github?.connectedAt ?? null, name: github?.name ?? null, email: github?.email ?? null },
       home: { saved: Boolean(record?.home?.savedAt), savedAt: record?.home?.savedAt ?? null, bytes: record?.home?.bytes ?? 0 },
@@ -694,6 +695,30 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     console.log('userSettings: terminal changed', { login, terminal: choice });
   }
 
+  /**
+   * Whether the person's private sessions post their pull request to Slack as them, with the Slack MCP, once it passed
+   * its review and suites (prAnnouncer.mjs), and to which channel. Off by default; no channel means the project's own.
+   * @param {{on?: boolean, channel?: string|null}} values
+   * @throws {Error}  shown on the page, for a channel that is no name or ID
+   */
+  function setSlackPost(login, values) {
+    const on = values?.on === true;
+    const channel = String(values?.channel ?? '').trim();
+    // Only the ID: a name could resolve in another workspace under the person's own sign-in. Checked only when on.
+    if (on && channel) {
+      if (secretContent(channel)) throw Object.assign(new Error('that holds what looks like a key: it is never saved. Give a channel ID such as C0123ABCDEF'), { shown: true, status: 400 });
+      if (!/^[CG][A-Z0-9]{8,20}$/.test(channel)) throw Object.assign(new Error('the channel is its ID, such as C0123ABCDEF (in Slack: the channel\'s details, at the bottom)'), { shown: true, status: 400 });
+    }
+    touch(login, { slackPost: on ? { on: true, channel: channel || null } : null });
+    console.log('userSettings: Slack post changed', { login, on, channel: Boolean(channel) });
+  }
+
+  /** @returns {{on: boolean, channel: string|null}} */
+  function slackPost(login) {
+    const saved = recordFor(login)?.slackPost;
+    return saved?.on ? { on: true, channel: saved.channel ?? null } : { on: false, channel: null };
+  }
+
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */
   function terminal(login) {
     const saved = recordFor(login)?.terminal;
@@ -761,7 +786,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, slackPost, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

@@ -19,7 +19,7 @@ import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
-import { GAVE_UP_TEXT } from './prMessages.mjs';
+import { GAVE_UP_TEXT, ownerPostChannel } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
@@ -421,7 +421,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, ownerPostAsked: prOwnerPostAsked, ownerPostMark: prOwnerPostMark, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2066,6 +2066,29 @@ export function createFleet({
   async function prGaveUp(item, pull) {
     const session = find(item.sessionId);
     if (session && pings) await safely('assignee message', () => pings.gaveUp(session, pull));
+  }
+
+  // The session's own record of the pull requests it was asked to post, by repo and number: it outlives a watch, which
+  // a stop ends and a resume starts again, so a pull request already posted is not asked for twice.
+  function ownerPostKey(item) { return `${item.repo ?? ''}#${item.number}`; }
+  function prOwnerPostAsked(item) { return Boolean(find(item.sessionId)?.ownerPostAsked?.includes(ownerPostKey(item))); }
+  function prOwnerPostMark(item) {
+    const session = find(item.sessionId);
+    if (session && !prOwnerPostAsked(item)) update(session, { ownerPostAsked: [...(session.ownerPostAsked ?? []), ownerPostKey(item)] });
+  }
+
+  // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: their own
+  // channel, else the project's (null when neither is set, and the session asks).
+  function prOwnerPost(item) {
+    const session = find(item.sessionId);
+    const owner = session?.owner;
+    // Only claude's sessions have the Slack plugin to post with.
+    const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner);
+    if (!own?.on) return null;
+    // A watch keeps null for the default project, which has a channel of its own to resolve.
+    const project = item.project ?? defaultProject(config).name;
+    // Only the project's own channel: the console-wide one is the bot's, and not a place the owner chose for their post.
+    return { channel: ownerPostChannel(own.channel, slack?.channelFor?.(project)) };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.

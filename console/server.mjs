@@ -37,6 +37,7 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/slack-post           {"on": bool, "channel"?: string}  whether my sessions post their PR to Slack as me
 //   GET  /api/my/orchestrator         my orchestrator's settings and what it is doing now (orchestrator.mjs)
 //   POST /api/my/orchestrator         {"on"?, "when"?, "days"?, "from"?, "to"?, "timeZone"?, "outside"?, "answering"?}
 //                                     any of them; the rest kept
@@ -3042,6 +3043,25 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
+  /** My settings' Slack row: whether their sessions post their pull request as them (userSettings.setSlackPost). */
+  async function mySlackPostWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setSlackPost(login, body);
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { slackPost: userSettings.slackPost(login) });
+  }
+
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
   async function mySessionViewWrite(req, res, login) {
     if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
@@ -3289,6 +3309,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/slack-post') return mySlackPostWrite(req, res, login);
     if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);
     const mySlack = MY_SLACK_RE.exec(pathname);
     if (mySlack) {
