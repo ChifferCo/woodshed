@@ -421,7 +421,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, ownerPostAsked: prOwnerPostAsked, ownerPostMark: prOwnerPostMark, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2066,6 +2066,15 @@ export function createFleet({
   async function prGaveUp(item, pull) {
     const session = find(item.sessionId);
     if (session && pings) await safely('assignee message', () => pings.gaveUp(session, pull));
+  }
+
+  // The session's own record of the pull requests it was asked to post, by repo and number: it outlives a watch, which
+  // a stop ends and a resume starts again, so a pull request already posted is not asked for twice.
+  function ownerPostKey(item) { return `${item.repo ?? ''}#${item.number}`; }
+  function prOwnerPostAsked(item) { return Boolean(find(item.sessionId)?.ownerPostAsked?.includes(ownerPostKey(item))); }
+  function prOwnerPostMark(item) {
+    const session = find(item.sessionId);
+    if (session && !prOwnerPostAsked(item)) update(session, { ownerPostAsked: [...(session.ownerPostAsked ?? []), ownerPostKey(item)] });
   }
 
   // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: their own

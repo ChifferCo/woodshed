@@ -1765,6 +1765,33 @@ test('a watched private session\'s pass note names the owner\'s channel, else th
   }
 });
 
+test('a session asked to post its pull request as its owner is not asked again once stopped and resumed on it', async () => {
+  const slack = { available: true, posts: [], async postPr() { return true; }, channelFor: () => ({ channel: 'CPRJ0000001', from: 'project' }) };
+  const userSettings = { slackPost: () => ({ on: true, channel: null }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+  const { fleet, github, statuses, calls, store, advance } = setup({ slack, userSettings });
+  const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-21T10:05:00Z', state: 'open', head: { sha: 'abc' }, user: { login: 'joel' } });
+  github.reviews = async () => [{ ...approvedReview()[0], commit_id: 'abc' }];
+  github.checkRuns = async () => e2eRuns();
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/9' };
+  await fleet.tick();
+  await fleet.tick();
+  const notes = () => calls.statusd.filter((c) => c.path === '/send' && c.id === session.id).map((c) => c.body.text).filter((t) => /passed its review/.test(t));
+  assert.equal(notes().length, 1);
+  assert.match(notes()[0], /post it now to channel ID CPRJ0000001/);
+  assert.deepEqual(session.ownerPostAsked.length, 1, 'kept on the session, keyed by repo and number');
+
+  await fleet.stop(session, 'idle for 1 h');
+  store.state.slackPending = [];
+  await fleet.resumePrivate({ owner: 'joel', id: session.id });
+  statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/9' };
+  advance(60_000);
+  await fleet.tick();
+  await fleet.tick();
+  assert.equal(notes().length, 2, 'the new watch tells the resumed session it passed');
+  assert.doesNotMatch(notes()[1], /Slack MCP/, 'but does not ask for a second post');
+});
+
 test('a My Woodshed session\'s pull request is watched on a console with no Slack, and again once resumed', async () => {
   const { fleet, github, statuses, calls, store, advance, launcher } = setup();
   const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
