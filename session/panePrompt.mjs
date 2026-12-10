@@ -41,7 +41,17 @@ const PICKER_FOOT = /Enter to select\b.*Esc to cancel/;
 const REVIEW_HEAD = /^\s*Review your answers\s*$/;
 const CLAUDE_TITLE = /^\s*Do you want to .+\?\s*$/;
 const CODEX_TITLE = /^\s*Would you like to .+\?\s*$/;
-const CLAUDE_APPROVAL_FOOT = /^\s*Esc to cancel\b/;
+// Its key hint, `Esc to cancel · Tab to amend` up to 2.1.328, `tab to amend · ctrl+x r to report unwanted prompt · esc to
+// cancel` from 2.1.341 on (shared/__fixtures__/pane-permission-bash-2.1.341.txt): Esc to cancel first, or last after a `·`.
+// Never the question picker's (`Enter to select · … · Esc to cancel`).
+const CLAUDE_APPROVAL_FOOT = /^(?![^\n]*\benter to select\b)\s*(?:[^\n]*·\s*)?esc to cancel\b/i;
+// claude's plan approval (ExitPlanMode, 2.1.341: shared/__fixtures__/pane-plan-approval.txt): the plan between dashed
+// rules, a rule, `Would you like to proceed?` over its numbered options, and `esc to cancel` alone under them. Esc leaves
+// the plan unapproved and claude waits for the person, who says what to change.
+const CLAUDE_PLAN_TITLE = /^\s*Would you like to proceed\?\s*$/;
+const CLAUDE_PLAN_FOOT = /^\s*esc to cancel\s*$/i;
+// The plan's own lines that go into its key: what tells this plan from another drawn the same way.
+const PLAN_KEY_LINES = 12;
 const CODEX_APPROVAL_FOOT = /Press enter to confirm/i;
 // Grok Build's approval (its source, xai-grok-pager's permissions.rs and prompter.rs at 1.0.45, and the 1.0.92 binary's
 // strings; not captured from a pane): `Allow \`git\`?`, `Allow Edit to src/a.ts?`, `Allow Execute?`, over numbered options,
@@ -349,6 +359,10 @@ export function readApproval(pane, agent) {
     const read = numberedApproval(who, lines, title, from, rows, what, detail);
     if (read) return read;
   }
+  if (!agent || agent === 'claude') {
+    const read = claudePlanApproval(lines, end);
+    if (read) return read;
+  }
   if (!agent || agent === 'grok') {
     const read = grokApproval(lines, end);
     if (read) return read;
@@ -384,6 +398,44 @@ function numberedApproval(agent, lines, title, from, rows, what, detail, extra =
     approve,
     deny,
     ...extra,
+  };
+}
+
+// claude's plan approval: the page shows the plan itself from claude's record (the ExitPlanMode call's `plan`), so the
+// Needs you line asks only whether to go ahead. Approve picks `Yes, manually approve edits`, which leaves each edit to
+// ask as before (never the row that switches the mode); Deny is Esc, which keeps claude planning (`escDenies`). With no
+// such row it is not one the page answers.
+function claudePlanApproval(lines, paneEnd) {
+  const foot = lastIndex(lines, CLAUDE_PLAN_FOOT, paneEnd + 1);
+  // At most one line (the pane's bottom rule) under it.
+  if (foot === -1 || lines.slice(foot + 1, paneEnd + 1).filter((l) => l.trim()).length > 1) return null;
+  const title = lastIndex(lines, CLAUDE_PLAN_TITLE, foot);
+  if (title === -1) return null;
+  // The plan's closing dashed rule, then a rule, right over the title.
+  const rule = lastNonEmpty(lines, title);
+  const dashed = rule === -1 ? -1 : lastNonEmpty(lines, rule);
+  if (rule === -1 || dashed === -1 || !RULE.test(lines[rule]) || !DASHED.test(lines[dashed])) return null;
+  const rows = rowsOf(lines, title + 1, foot);
+  if (!rows.length || rows.some((r, i) => r.n !== i + 1)) return null;
+  const options = rows.map((r) => ({ n: r.n, label: r.text.replace(SHORTCUT, '').slice(0, MAX_LINE), highlighted: r.highlighted }));
+  const approve = options.findIndex((o) => /^Yes\b.*\bmanually approve\b/i.test(o.label));
+  if (approve === -1) return null;
+  const at = options.findIndex((o) => o.highlighted);
+  const from = Math.max(0, dashed - PLAN_KEY_LINES);
+  return {
+    agent: 'claude',
+    plan: true,
+    key: approvalKey('claude-plan', lines.slice(from, rows[0].line)),
+    complete: true,
+    what: null,
+    title: 'Go ahead with the plan above?',
+    detail: [],
+    // Deny's own row: Esc, which no row on screen is.
+    options: [...options, { n: 0, label: 'Keep planning', highlighted: false }],
+    highlighted: at === -1 ? null : at,
+    approve,
+    deny: options.length,
+    escDenies: true,
   };
 }
 
@@ -549,7 +601,7 @@ export function hasPromptBottom(pane, agent, kind) {
     if (reviewRows.some((r) => r.text === 'Submit answers')) return true;
   }
   if (wantApproval) {
-    if ((!agent || agent === 'claude') && CLAUDE_APPROVAL_FOOT.test(foot.text)) return true;
+    if ((!agent || agent === 'claude') && (CLAUDE_APPROVAL_FOOT.test(foot.text) || CLAUDE_PLAN_FOOT.test(foot.text))) return true;
     if ((!agent || agent === 'codex') && CODEX_APPROVAL_FOOT.test(foot.text)) return true;
     if (!agent || agent === 'antigravity') {
       const agyFoot = lastIndex(lines, AGY_FOOT, end + 1);
@@ -838,7 +890,10 @@ export async function answerApproval(io, want) {
   if (!same.ok) throw new Refusal(same.why);
   const index = want.decision === 'approve' ? screen.approve : screen.deny;
   let moves = 0;
-  if (screen.keys && want.decision === 'approve') {
+  if (screen.escDenies && want.decision === 'deny') {
+    // claude's plan: Esc, whatever is highlighted.
+    await io.keys('Escape');
+  } else if (screen.keys && want.decision === 'approve') {
     // OpenCode's: Left as many times as Allow once is from the pick its colours show, then Enter once they show it
     // picked. A pane read without colours (Herdr's) cannot say, so the answer is left to the TUI tab.
     if (!io.colored) throw new Refusal('no-highlight');

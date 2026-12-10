@@ -151,6 +151,10 @@
 
   // ---- The thread.
 
+  // A compaction (session/sessionTranscript.mjs, the `compacted` event): the agent goes on, from a summary of what came
+  // before.
+  const COMPACTED = 'Conversation compacted: the agent carries on from a summary of what came before';
+
   // What claude writes in the person's turn when Esc cut the agent's short, and statusd writes for codex's turn_aborted
   // (session/sessionTranscript.mjs).
   const INTERRUPTED = /^\[Request interrupted by user[^\]]*\]$/;
@@ -197,7 +201,8 @@
   /**
    * The entries as the thread shows them.
    * @param {{role: string, text: string, tool?: string, error?: boolean, at: string|null}[]} entries
-   * @returns {object[]}  {kind: 'user'|'assistant'|'note', text, at} and {kind: 'work', key, tools, failed, at}; a work
+   * @returns {object[]}  {kind: 'user'|'assistant'|'note', text, at}, {kind: 'plan', key, text, answered, declined, at}
+   *   and {kind: 'work', key, tools, failed, at}; a work
    *   log's key is its first entry's place in the list, which stays put as entries come after it
    */
   function items(entries) {
@@ -205,6 +210,11 @@
     entries.forEach((entry, index) => {
       if (entry.role === 'tool' && entry.questions) {
         out.push({ kind: 'ask', key: index, questions: entry.questions, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+      } else if (entry.role === 'tool' && typeof entry.plan === 'string') {
+        // claude's plan, for the person to approve: shown whole, apart from the work around it.
+        out.push({ kind: 'plan', key: index, text: entry.plan, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+      } else if (entry.role === 'event') {
+        if (entry.event === 'compacted') out.push({ kind: 'note', text: COMPACTED, at: entry.at });
       } else if (entry.role === 'tool') {
         const last = out[out.length - 1];
         if (last?.kind === 'work') {
@@ -387,7 +397,8 @@
     const last = record?.entries?.[record.entries.length - 1];
     if (!last || !record.writtenAt || record.writtenAt <= settledAt || now - record.writtenAt > MID_TURN_MS) return false;
     if (last.role === 'user' && INTERRUPTED.test(String(last.text ?? '').trim())) return false;
-    return last.role === 'user' || last.role === 'tool';
+    // A compaction comes mid-turn, or from /compact, after which the agent still has to settle.
+    return last.role === 'user' || last.role === 'tool' || last.role === 'event';
   }
 
   /**
@@ -483,6 +494,21 @@
       },
       keys: () => [...kept.keys()],
     };
+  }
+
+  /**
+   * What a read of the thread that threw says to the person, and whether to read again at once.
+   * @param {Error} err  getJson's: the console's refusal, a network failure, or an abort (the read's own timeout, a
+   *   TimeoutError; the page coming back into view, an AbortError)
+   * @param {number} timeoutMs
+   * @returns {{error: string|null, again: boolean}}  error null: nothing to say, the next read settles it
+   */
+  function readFailure(err, timeoutMs) {
+    if (err?.name === 'TimeoutError') return { error: `no answer in ${Math.round(timeoutMs / 1000)} s`, again: true };
+    if (err?.name === 'AbortError') return { error: null, again: true };
+    // fetch's own words for a connection that failed say nothing to a person ("Failed to fetch", "Load failed").
+    if (err instanceof TypeError || !err?.message) return { error: 'the console could not be reached', again: false };
+    return { error: err.message, again: false };
   }
 
   /**
@@ -658,5 +684,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

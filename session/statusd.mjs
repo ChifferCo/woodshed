@@ -53,7 +53,7 @@
 //                     its own record of its conversation, a message typed into its pane (held while it works, and typed
 //                     once it is back at its prompt), Esc, what it asks and the answer; stop ends it
 //   GET  /prompt      what the agent's pane asks now, read from the screen (panePrompt.mjs): claude's AskUserQuestion
-//                     picker, or an approval (claude's permission dialog, codex's approval), or {prompt: null}
+//                     picker, or an approval (claude's permission dialog or plan approval, codex's approval), or {prompt: null}
 //   POST /answer      the Chat tab's answer to it, typed as keys only once the pane shows that same prompt, and checked
 //                     again after each key (panePrompt.mjs); 409 with the reason when the pane is not what was answered:
 //                     {"kind": "question", "questions": [{"question", "options": [...], "descriptions": [...], "pick": <index>}]}
@@ -382,8 +382,9 @@ export function answerPicks(questions) {
 export function promptReply(prompt) {
   if (!prompt) return { prompt: null };
   if (prompt.kind === 'approval') {
-    const { agent, key, complete, what, title, detail, options, approve, deny } = prompt;
-    return { prompt: { kind: 'approval', agent, key, complete, what, title, detail, approve: options[approve].label, deny: options[deny].label } };
+    const { agent, key, complete, what, title, detail, options, approve, deny, plan } = prompt;
+    // plan: claude's plan approval, whose plan the page shows from the record (panePrompt.mjs, claudePlanApproval).
+    return { prompt: { kind: 'approval', agent, key, complete, what, title, detail, approve: options[approve].label, deny: options[deny].label, ...(plan && { plan: true }) } };
   }
   if (prompt.step === 'review') return { prompt: { kind: 'question', step: 'review' } };
   return {

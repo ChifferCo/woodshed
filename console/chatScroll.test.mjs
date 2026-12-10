@@ -130,7 +130,7 @@ function makeDom() {
   };
 
   const context = {
-    window, document, navigator: {}, console, ResizeObserver, AbortSignal,
+    window, document, navigator: {}, console, ResizeObserver, AbortSignal, AbortController, DOMException,
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -562,7 +562,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
     querySelector: () => null, addEventListener() {},
   };
   const ctx = vm.createContext({
-    window, document, navigator: {}, console, URL, URLSearchParams, Node: FakeNode,
+    window, document, navigator: {}, console, URL, URLSearchParams, Node: FakeNode, AbortController, AbortSignal, DOMException,
     fetch: () => new Promise(() => {}), matchMedia: window.matchMedia,
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     structuredClone, localStorage: storage, sessionStorage: storage,

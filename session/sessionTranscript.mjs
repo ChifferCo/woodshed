@@ -31,10 +31,12 @@ const MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
 export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
- * @typedef {{role: 'user'|'assistant'|'tool', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   at: string|null}} Entry
+ * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
+ *   plan?: string, answered?: true, event?: 'compacted', at: string|null}} Entry
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
- *   file (transcriptDiff.mjs); an edit that failed has none.
+ *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
+ *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
+ *   summed up what came before to go on (a console from before events leaves them out).
  */
 
 const cut = (text) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
@@ -134,7 +136,14 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
   // Each tool run by its id, for the result claude files in the next turn: is_error says it failed.
   const tools = new Map();
   for (const r of records(text, partial)) {
-    if ((r.type !== 'user' && r.type !== 'assistant') || r.isSidechain || r.isMeta || !r.message) continue;
+    // A compaction: claude goes on from a summary of what came before, in the same transcript (measured on Claude Code
+    // 2.1.341, auto and /compact alike). The summary is filed as the person's message; it is claude's own, and the Chat
+    // shows a line for the compaction instead.
+    if (r.type === 'system' && r.subtype === 'compact_boundary' && !r.isSidechain) {
+      entries.push({ role: 'event', event: 'compacted', text: '', at: typeof r.timestamp === 'string' ? r.timestamp : null });
+      continue;
+    }
+    if ((r.type !== 'user' && r.type !== 'assistant') || r.isSidechain || r.isMeta || r.isCompactSummary || !r.message) continue;
     const at = typeof r.timestamp === 'string' ? r.timestamp : null;
     const content = typeof r.message.content === 'string' ? [{ type: 'text', text: r.message.content }] : r.message.content;
     if (!Array.isArray(content)) continue;
@@ -153,6 +162,9 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
         const entry = { role: 'tool', tool: String(block.name || 'tool'), text: toolLine(block.input), at };
         const questions = askedQuestions(block);
         if (questions) Object.assign(entry, { text: questions[0].question, questions });
+        // The plan claude asks the person to approve (plan mode's ExitPlanMode): the Chat shows it whole, over the
+        // approval it answers.
+        if (block.name === 'ExitPlanMode' && typeof block.input?.plan === 'string' && block.input.plan.trim()) entry.plan = cut(block.input.plan.trim());
         const diffs = claudeInputDiffs(entry.tool, block.input, { root });
         if (diffs) entry.diffs = diffs;
         if (typeof block.id === 'string') tools.set(block.id, entry);
@@ -163,7 +175,7 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
           entry.error = true;
           // An edit that failed changed nothing.
           delete entry.diffs;
-        } else if (entry?.questions) entry.answered = true;
+        } else if (entry?.questions || entry?.plan) entry.answered = true;
         else if (entry?.diffs) {
           // The result's own hunks, when it is this edit's: a record holds one result's toolUseResult.
           const single = content.filter((b) => b?.type === 'tool_result').length === 1;

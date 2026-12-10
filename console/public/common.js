@@ -2026,8 +2026,9 @@
     });
   }
 
-  async function getJson(path) {
-    const res = await fetch(path, { cache: 'no-store' });
+  /** @param {{ signal?: AbortSignal }} [opts]  a signal that gives up on the call */
+  async function getJson(path, { signal } = {}) {
+    const res = await fetch(path, { cache: 'no-store', signal });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(body.error || `GET ${path} answered ${res.status}`), { status: res.status });
     return learnNames(body);

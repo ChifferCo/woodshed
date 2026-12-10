@@ -54,6 +54,7 @@
  .dfoot{margin:0;padding:8px 12px 9px;font-size:12.5px;color:var(--sub)}
  .status{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--sub)} .status b{color:var(--slate);font-weight:600}
  .status.done b{color:var(--ink)}
+ .stale{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 8px 6px 12px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;color:var(--sub)} .stale b{color:var(--ink);font-weight:600} .stale .plain{margin-left:auto}
  .note{margin:0;text-align:center;font:11.5px "Red Hat Mono",monospace;color:var(--meta)}
  .clock{font:11.5px "Red Hat Mono",monospace;color:var(--meta)}
  .needs{border:1px solid var(--wait);border-radius:8px;padding:8px 8px 8px 12px} .needs b{color:var(--wait)}
@@ -102,6 +103,10 @@ About the demo — Lookup Tool:
 
 Rule mcp__demo from command line arguments overrides auto mode.
 /permissions to let auto mode decide</pre><span class="acts"><span class="plain">TUI tab</span><span class="plain">Deny</span><span class="btn">Approve</span></span></div>
+ <p class="note">Conversation compacted: the agent carries on from a summary of what came before</p>
+ <div class="ask"><div class="ask-head"><b>claude's plan</b><span>Waiting for your approval</span></div><div class="said"><p><b>Plan: a test for the 45 s step</b></p><ol><li>Add the case to <code>webhookDispatch.test.mjs</code>.</li><li>Run the tests.</li></ol></div></div>
+ <div class="status needs appr"><span class="what"><b>Needs you</b> · claude asks: Go ahead with the plan above?</span><span class="acts"><span class="plain">TUI tab</span><span class="plain">Keep planning</span><span class="btn">Approve plan</span></span></div>
+ <div class="stale"><span><b>Not up to date</b> · not read since 14:02:11: no answer in 30 s. Trying again; the TUI tab shows claude live</span><span class="plain">TUI tab</span></div>
  <p class="note">Denied: npm run migrate</p>
  <div class="status needs"><span><b>Needs you</b> · Reading what codex asks…</span></div>
  <div class="status done"><span><b>Denied</b> · waiting for codex</span></div>

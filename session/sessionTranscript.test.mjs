@@ -598,3 +598,32 @@ test('the transcript a hook names is read only from agy\'s own brain folder, and
   }
   assert.equal(antigravityRecord(null, home), null);
 });
+
+// A compaction, as Claude Code 2.1.341 writes it in the same transcript (auto or /compact): the boundary, then the
+// summary filed as the person's message. The Chat shows the compaction, never the summary as something the person said.
+test('claude\'s compaction is an event in the conversation, and its summary is not the person\'s message', () => {
+  const entries = parseClaudeTranscript([
+    line({ type: 'user', timestamp: at, message: { role: 'user', content: 'Fix the login bug' } }),
+    line({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', isMeta: false, timestamp: at, compactMetadata: { trigger: 'auto', preTokens: 259120 } }),
+    line({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: at, message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Fix the login bug' } }),
+    line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Carrying on with the fix.' }] } }),
+  ].join('\n'));
+  assert.deepEqual(entries, [
+    { role: 'user', text: 'Fix the login bug', at },
+    { role: 'event', event: 'compacted', text: '', at },
+    { role: 'assistant', text: 'Carrying on with the fix.', at },
+  ]);
+});
+
+test('claude\'s plan (ExitPlanMode) is kept whole on its entry, answered once approved and failed once refused', () => {
+  const plan = '# Plan\n\n1. Read a.txt\n2. Append world';
+  const call = (id) => line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'ExitPlanMode', input: { plan } }] } });
+  const result = (id, isError) => line({ type: 'user', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: isError ? 'The user doesn\'t want to proceed' : 'User has approved your plan.' }] } });
+  const [waiting] = parseClaudeTranscript(call('p1'));
+  assert.equal(waiting.plan, plan);
+  assert.equal(waiting.answered, undefined);
+  const [approved] = parseClaudeTranscript([call('p1'), result('p1', false)].join('\n'));
+  assert.equal(approved.answered, true);
+  const [refused] = parseClaudeTranscript([call('p1'), result('p1', true)].join('\n'));
+  assert.equal(refused.error, true);
+});

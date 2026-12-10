@@ -47,9 +47,16 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
     send again.
   - **Closed** (answered or declined): the options as a numbered list in `sub`, the picks sent from here in `ink` 600,
     and an answer of the person's own sent from here after them, in `ink` 600.
+- **claude's plan** (plan mode's ExitPlanMode): the question's box (`line` border on `ground`, `radius 8`), its head
+  `claude's plan` in `ink` 600 and, at the right, `Waiting for your approval`, `Approved` or `Not approved` in `meta`
+  mono, then the plan itself as the agent's reply is drawn (Markdown), at 14px. Its approval is on the Needs you line.
 - **A note**, such as `Interrupted` or older messages being left out: centred `meta` mono, 11.5px. A turn Esc or ■ Stop
   cut short says `Interrupted` (claude's and codex's alike); codex's turn ended by No at its approval says `Denied: <the
-  command>`.
+  command>`. A compaction says `Conversation compacted: the agent carries on from a summary of what came before`, in
+  place of the summary, which claude files as the person's message and never is.
+- **No record yet**: a running agent at work whose record Chat cannot read shows, in the empty thread's place,
+  `claude is at work, and Chat cannot read its conversation yet` in `ink` and a `sub` line that it continues in the
+  TUI tab, a `slate` link. Never an empty thread that says nothing.
 - **The status line**, over the composer: a word, never a colour alone. `Working` in `slate` 600 with the `slate` ring
   and the turn's clock in `meta` mono. `Needs you` is the only `wait`: a `wait` border round the line, the word in
   `wait`, what is asked in `sub`, and an outlined `wait` button. For a question above it reads `claude asks above: pick
@@ -58,6 +65,11 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
   message a prompt cut off), with a plain **TUI tab** button: neutral, not `wait`, since nothing asks for the person.
   Nothing when the agent is done, or once the record ends on an interrupt. A record that ends on an open question is
   Needs you, not Working, whatever the agent's hooks said last.
+- **Not up to date**, over the status line, while a read of the thread failed or has not answered for 15 s: a `line`
+  box (`radius 8`), `Not up to date` in `ink` 600, then in `sub` since when and why (`not read since 14:02:11: no answer
+  in 30 s. Trying again; the TUI tab shows claude live`), and a quiet `btn-plain` **TUI tab** at the right. Neutral,
+  never `wait`: nothing asks for the person. A read given up on (30 s, or the page coming back into view) is asked
+  again at once; the line goes with the next read that answers.
 - **An approval** (claude's permission dialog, codex's approval, read from the pane): until the pane has been read, the
   Needs you line says `Reading what codex asks…`, with no button; then, with no approval on it, the line to the TUI tab
   above. With one, the line says `codex asks: <its own question>` (claude's with what it is, `Bash command: Do you want
@@ -67,7 +79,10 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
   `wait`, the line's own colour. While one is on its way it says `Approving…` or `Denying…` and both are off; a refusal
   is a `bad` line in the box, `Not answered: <reason>. Answer in the TUI tab.` Once answered, until the agent's state
   moves, the line is `Approved` or `Denied` in `ink` 600 and `· waiting for codex` in `sub`, with no border. Approve is
-  never orange or green: it answers the agent, and the session's state is still the one that is coloured.
+  never orange or green: it answers the agent, and the session's state is still the one that is coloured. claude's
+  plan approval is the same line, `claude asks: Go ahead with the plan above?` with no box (the plan is in the thread),
+  and its buttons say **Keep planning** (Esc: claude stays in plan mode, and the person says what to change in the
+  composer) and **Approve plan** (claude's `Yes, manually approve edits`, so each edit still asks).
 - **The composer**: a `line` box on `ground`, `radius 12`, `amber` border while focused (the focus ring). The field has
   no border of its own, 15px (16px on a phone, which iOS will not zoom). Under it: the agent's name in a mono `line`
   pill, a `meta` hint (`Enter to send · Shift+Enter for a new line`, none on a phone), then quiet 32px icon buttons (the paperclip for files,

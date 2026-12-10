@@ -894,3 +894,75 @@ test('a screen question past MAX_QUESTION never matches a truncated 8000-charact
   ].join('\n'));
   assert.equal(matchQuestion(screen, { question: full.slice(0, MAX_QUESTION), options: ['Approve', 'Revise'] }).why, 'other-question');
 });
+
+// Claude Code 2.1.341's permission dialog: its key hint is `tab to amend · ctrl+x r to report unwanted prompt · esc to
+// cancel`, and a rule with the session's name closes it. Read as before; a question picker's `Enter to select · … · Esc to
+// cancel` is still no approval's.
+test('claude 2.1.341\'s permission dialog is read, its key hint now last and in lower case', () => {
+  const screen = readApproval(pane('pane-permission-bash-2.1.341.txt'), 'claude');
+  assert.equal(screen.what, 'Bash command');
+  assert.equal(screen.title, 'Do you want to proceed?');
+  assert.equal(screen.complete, true);
+  assert.deepEqual(screen.options.map((o) => o.label), ['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No']);
+  assert.equal(screen.options[screen.approve].label, 'Yes');
+  assert.equal(screen.options[screen.deny].label, 'No');
+  assert.equal(hasPromptBottom(pane('pane-permission-bash-2.1.341.txt'), 'claude', 'approval'), true);
+  assert.equal(readPrompt(pane('pane-ask-two-first.txt'), 'claude').kind, 'question');
+});
+
+// The pane after claude's ExitPlanMode in plan mode (2.1.341): the plan between dashed rules, then `Would you like to
+// proceed?` and its rows. Approve is `Yes, manually approve edits` (never the row that switches the mode); Deny is Esc.
+const PLAN_PANE = pane('pane-plan-approval.txt');
+
+// A pane that takes keys as claude does: ↑/↓ move the highlight, Enter picks it, Esc leaves the approval.
+function planPane() {
+  const lines = PLAN_PANE.split('\n');
+  const rows = lines.map((l, i) => (/^\s*(❯\s*)?\d\.\s/.test(l) && i > lines.findIndex((x) => /Would you like to proceed\?/.test(x)) ? i : -1)).filter((i) => i !== -1);
+  let at = 0;
+  let picked = null;
+  const draw = () => (picked !== null ? 'done\n' : lines.map((l, i) => {
+    const k = rows.indexOf(i);
+    return k === -1 ? l : `${k === at ? ' ❯ ' : '   '}${l.replace(/^\s*(❯\s*)?/, '')}`;
+  }).join('\n'));
+  return {
+    pressed: [],
+    get picked() { return picked; },
+    capture: async () => draw(),
+    async keys(...keys) {
+      this.pressed.push(...keys);
+      for (const k of keys) {
+        if (k === 'Down') at = Math.min(rows.length - 1, at + 1);
+        else if (k === 'Up') at = Math.max(0, at - 1);
+        else if (k === 'Enter') picked = at;
+        else if (k === 'Escape') picked = 'esc';
+      }
+    },
+  };
+}
+
+test('claude\'s plan approval is read as one the page answers: Approve plan, or Keep planning with Esc', async () => {
+  const screen = readApproval(PLAN_PANE, 'claude');
+  assert.equal(screen.plan, true);
+  assert.equal(screen.complete, true);
+  assert.equal(screen.options[screen.approve].label, 'Yes, manually approve edits');
+  assert.equal(screen.escDenies, true);
+  assert.equal(readPrompt(PLAN_PANE, 'claude').kind, 'approval');
+  assert.equal(hasPromptBottom(PLAN_PANE, 'claude', 'approval'), true);
+  // A numbered list in the plan itself is never taken for its options.
+  assert.deepEqual(screen.options.slice(0, 3).map((o) => o.n), [1, 2, 3]);
+
+  const approving = planPane();
+  const io = { capture: approving.capture, keys: (...k) => approving.keys(...k), agent: 'claude', sleep: async () => {}, waitMs: 50 };
+  assert.deepEqual(await answerApproval(io, { decision: 'approve', key: screen.key }), { moves: 1, agent: 'claude' });
+  assert.deepEqual(approving.pressed, ['Down', 'Enter']);
+  assert.equal(approving.picked, 1, 'Yes, manually approve edits');
+
+  const keeping = planPane();
+  await answerApproval({ ...io, capture: keeping.capture, keys: (...k) => keeping.keys(...k) }, { decision: 'deny', key: screen.key });
+  assert.deepEqual(keeping.pressed, ['Escape']);
+});
+
+test('a plan approval with no row that leaves edits to ask is not one the page answers', () => {
+  const autoOnly = PLAN_PANE.replace('Yes, manually approve edits', 'Yes, and bypass permissions');
+  assert.equal(readApproval(autoOnly, 'claude'), null);
+});

@@ -39,3 +39,8 @@ test('the console takes only the shape the Chat reads', () => {
     assert.equal(parseSavedConversation(bad), null, bad.slice(0, 60));
   }
 });
+
+test('a kept conversation may hold a compaction', () => {
+  const body = { agent: 'claude', entries: [{ role: 'user', text: 'hi', at: null }, { role: 'event', event: 'compacted', text: '', at: null }], partial: false, writtenAt: 5 };
+  assert.deepEqual(parseSavedConversation(JSON.stringify(body)).entries, body.entries);
+});
