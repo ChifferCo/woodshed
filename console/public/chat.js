@@ -860,7 +860,8 @@
         // Not read yet: the pane is being asked what it shows, which takes one call; the TUI tab's words wait for its answer.
         // A plan approval is answered from the plan in the thread: until the record is read, it is still being read (a
         // record that cannot be read leaves it to the TUI tab, below).
-        if (!asking() && (prompt?.id !== session.id || (prompt.prompt?.plan && !ownRecord() && !readError))) {
+        // A copy kept from an earlier look (not `current` yet) may not hold the plan either.
+        if (!asking() && (prompt?.id !== session.id || (prompt.prompt?.plan && (!ownRecord() || !current) && !readError))) {
           status.replaceChildren(h('span', null, h('b', null, 'Needs you'), ` · Reading what ${agent()} asks…`));
           return;
         }

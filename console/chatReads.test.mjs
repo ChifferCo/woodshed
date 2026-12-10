@@ -233,3 +233,24 @@ test('a plan approval before the thread is read says it is being read, not that 
   await settle();
   assert.match(textOf(chat.el), /Approve plan/);
 });
+
+test('a plan approval over a conversation kept from an earlier look waits for the read, not saying it is too long', async () => {
+  const { chat, reads, fire } = load({ promptAnswer: PLAN_PROMPT });
+  // Read once while it worked, before the plan, then another session shown and this one again: the kept copy is drawn.
+  chat.show(session);
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Plan it')], partial: false, writtenAt: 1 });
+  await settle();
+  chat.show({ ...session, id: 'dddd4444' });
+  await settle();
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  const before = textOf(chat.el);
+  assert.match(before, /Needs you · Reading what claude asks…/);
+  assert.doesNotMatch(before, /Too long to show/);
+  await fire(0);
+  const last = reads.findLast((r) => r.path.includes('c1a0de00'));
+  last.answer({ agent: 'claude', entries: [entry('user', 'Plan it'), planEntry({})], partial: false, writtenAt: 2 });
+  await settle();
+  assert.match(textOf(chat.el), /Approve plan/);
+});
