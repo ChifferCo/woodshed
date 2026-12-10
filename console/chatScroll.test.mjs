@@ -15,6 +15,7 @@ const asChild = (c) => (c && typeof c === 'object' ? c : { textContent: String(c
 
 function makeDom() {
   const observers = [];
+  const clock = { now: 1_000_000 };
   const docListeners = new Map();
   const fontListeners = new Map();
   let resolveFonts;
@@ -131,6 +132,7 @@ function makeDom() {
 
   const context = {
     window, document, navigator: {}, console, ResizeObserver, AbortSignal,
+    Date: { now: () => clock.now },
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -159,7 +161,7 @@ function makeDom() {
   };
 
   return {
-    chat, scroller, threadEl, posted, find, findAll,
+    chat, scroller, threadEl, posted, find, findAll, clock,
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts,
@@ -416,6 +418,36 @@ test('a flick down to the foot whose bounce iOS ends short of a grown thread kee
   scroller.scrollHeight = 2300;
   env.triggerResize();
   assert.equal(scroller.scrollTop, 1580);
+});
+
+test('an upward move long after a move to the foot, or after a press or focus in the thread, is the reader\'s', async () => {
+  for (const after of ['time', 'pointerdown', 'focusin']) {
+    const env = makeDom();
+    const { chat, scroller } = env;
+    scroller.clientHeight = 600;
+    scroller.scrollHeight = 2000;
+    const entries = [
+      { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+      { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+    ];
+    env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+    chat.show({ id: `s12${after}`, status: 'running', state: 'working', kind: 'task', owner: 'local' });
+    await env.flush();
+    assert.equal(scroller.scrollTop, 1400);
+
+    // Wheeled down to the foot.
+    scroller.dispatch('wheel', { deltaY: 100 });
+    scroller.dispatch('scroll');
+    // Then find in page, a selection or Tab moves the thread up, with no wheel, finger or key.
+    if (after === 'time') env.clock.now += 3500;
+    else scroller.dispatch(after);
+    scroller.scrollTop = 1100;
+    scroller.dispatch('scroll');
+    assert.equal(scroller.scrollTop, 1100, after);
+    scroller.scrollHeight = 2100;
+    env.triggerResize();
+    assert.equal(scroller.scrollTop, 1100, after);
+  }
 });
 
 test('preserves unchanged leading message nodes across transcript updates', async () => {
