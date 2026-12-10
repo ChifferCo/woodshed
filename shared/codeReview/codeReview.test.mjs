@@ -343,6 +343,12 @@ test('counts.json is read as whole numbers, and merged reviews add findings and 
   assert.deepEqual(countsIn(a), { blocking: 2, optional: 3, round: 2 });
   fs.writeFileSync(path.join(b, 'counts.json'), '{"blocking": "x", "optional": 1.5, "round": 3}');
   assert.deepEqual(countsIn(b), { round: 3 });
+  const c = dir(t);
+  fs.writeFileSync(path.join(c, 'counts.json'), '{"blocking": 1, "optional": 4, "round": 3}');
+  fs.writeFileSync(path.join(c, 'verdict.txt'), 'APPROVE');
+  fs.writeFileSync(path.join(a, 'verdict.txt'), 'APPROVE');
+  const both = mergeVerdicts([{ name: 'Claude', verdict: verdictIn(a) }, { name: 'Codex', verdict: verdictIn(c) }]);
+  assert.deepEqual(both.counts, { blocking: 3, optional: 7, round: 3 }, 'findings of both reviewers add up');
   fs.writeFileSync(path.join(a, 'verdict.txt'), 'APPROVE');
   fs.writeFileSync(path.join(b, 'verdict.txt'), 'APPROVE');
   assert.deepEqual(verdictIn(a).counts, { blocking: 2, optional: 3, round: 2 });

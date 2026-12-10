@@ -200,7 +200,7 @@ careful, and fair.
      a `- Verify before merging: <specific check>` bullet. Include at most three bullets total.
    - `{{DIR}}/counts.json`: `{"blocking": N, "optional": N, "round": N}`, whole numbers: the blocking and the
      optional findings in this review (after the verification above, pre-existing ones counted as optional), and
-     the round, which is 1 plus the number of earlier reviews of this pull request by `{{REVIEWER}}` in
+     the round, which is 1 plus the number of `[review <id>]` lines by `{{REVIEWER}}` under `# Earlier reviews` in
      `{{DIR}}/context.md` (1 when there is none). The console records them so a repo can follow rounds per pull request.
    - `{{DIR}}/resolved.txt`: the id of each of your earlier inline comments from step 5 that the
      current head fixes, one a line, digits only. Leave out one you are not sure of, and any comment by

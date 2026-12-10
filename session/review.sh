@@ -402,6 +402,11 @@ gatherContext() {
     echo "# Inline comments"
     gh api "repos/{owner}/{repo}/pulls/$PR/comments" --paginate \
       --jq '.[] | "[comment \(.id)] \(.user.login) on \(.path):\(.line // .original_line): \(.body)\n"'
+    # Formal reviews, which the review's own PR comment and its inline comments do not show: a review with no inline
+    # comments is otherwise no trace, and the round it counts (counts.json) would read 1 again.
+    echo "# Earlier reviews"
+    gh api "repos/{owner}/{repo}/pulls/$PR/reviews" --paginate \
+      --jq '.[] | "[review \(.id)] \(.user.login) \(.state) at \(.commit_id[0:7])"'
     echo "# Linked issues"
     for issue in $(gh pr view "$PR" --json closingIssuesReferences --jq '.closingIssuesReferences[].number' 2>/dev/null); do
       gh issue view "$issue" --comments; echo
