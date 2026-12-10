@@ -429,7 +429,8 @@
   let sharedHome = null;
   // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
   // pages is open (noteChanges). A tile has none.
-  const home = EMBED ? null : W.createHome();
+  // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is.
+  const home = EMBED ? null : W.createHome({ resume: (s, { small }) => resumeAction(s, { quiet: true, small }) });
   // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
   // news: what changed since then happened while nobody watched, and would all be stamped now.
   let notedList = null;
@@ -769,10 +770,11 @@
     return W.agentOf(s) !== 'claude' ? `Start it again on its branch, in a new ${W.agentTitle(s)} conversation` : 'Start it again on its branch, with claude\'s conversation';
   }
 
-  // Resume, as the shed has it: a stopped private session again, on its branch, with claude's conversation.
-  function resumeButton(s, small) {
+  // Resume, as the shed has it: a stopped private session again, on its branch, with claude's conversation. `quiet`:
+  // outlined, where orange is not this view's one primary action (Home).
+  function resumeButton(s, small, { quiet = false } = {}) {
     const button = h('button', {
-      type: 'button', class: `btn btn-primary${small ? ' btn-sm' : ''}`, title: resumeNote(s),
+      type: 'button', class: `btn ${quiet ? 'btn-plain' : 'btn-primary'}${small ? ' btn-sm' : ''}`, title: resumeNote(s),
       onclick: async (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1483,8 +1485,7 @@
         W.hasPrs(s) ? W.prChips(s, { asLink: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, W.ref(s)),
         W.isUnassigned(s) && data.assignable && takeButton(s),
         live && W.canExtend(s, data) && extendButton(s),
-        !live && W.canResumePrivate(s) && resumeButton(s, true),
-        W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh })),
+        resumeAction(s)),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       group && group.count > 0 && groupToggle(s, group));
   }
@@ -1505,6 +1506,14 @@
     };
   }
 
+  // Resume on a rail card, a row or Home: a stopped private session, or a shared one that can still pick up where it was.
+  // `quiet` on Home, whose buttons are never orange.
+  function resumeAction(s, { quiet = false, small = true } = {}) {
+    return (!W.isLive(s) && W.canResumePrivate(s) && resumeButton(s, small, { quiet }))
+      || (W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small, quiet, onDone: refresh }))
+      || null;
+  }
+
   // The rail's one-line layout, picked with Cards | Rows at its foot: the dot, the title, the ownership tag, the status
   // word (with the countdown in its last 15 minutes), then the newest pull request (older ones fold into +N), the issue,
   // or Take it or Resume, and the star and ⋯. What a card's line two says besides (who started it, how far its start
@@ -1517,8 +1526,7 @@
     const project = projectsShown() && s.project ? projectList().find((p) => p.name === s.project) ?? { name: s.project, color: null } : null;
     const href = sessionHref(s);
     const action = (W.isUnassigned(s) && data.assignable && takeButton(s))
-      || (!live && W.canResumePrivate(s) && resumeButton(s, true))
-      || (W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh }));
+      || resumeAction(s);
     return h('div', {
       class: `rcard is-row is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
       'aria-current': s.id === id ? 'true' : null,
