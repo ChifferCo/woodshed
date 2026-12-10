@@ -778,16 +778,20 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
   const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
   const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'Channel ID, e.g. C0123ABCDEF', style: 'width: 14rem' });
+  // What was typed while a save has not been taken: kept through a refusal, so it can be corrected.
+  let slackPostDraft = null;
+  slackPostChannel.addEventListener('input', () => { slackPostDraft = slackPostChannel.value; });
   function slackPostCard() {
     const current = me.slackPost ?? { on: false, channel: null };
-    if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
+    if (slackPostDraft !== null) slackPostChannel.value = slackPostDraft;
+    else if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
     slackPostChannel.disabled = busy.has('slackPost');
     // The box is read before act() draws the page again, which puts the saved value back in it.
     const save = (on) => {
       const channel = slackPostChannel.value;
       return act({
         card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
-        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; },
+        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; slackPostDraft = null; },
       });
     };
     return line('Post my sessions\u2019 PRs to Slack', [

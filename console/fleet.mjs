@@ -19,7 +19,7 @@ import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
-import { GAVE_UP_TEXT } from './prMessages.mjs';
+import { GAVE_UP_TEXT, ownerPostChannel } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
@@ -2078,7 +2078,8 @@ export function createFleet({
     if (!own?.on) return null;
     // A watch keeps null for the default project, which has a channel of its own to resolve.
     const project = item.project ?? defaultProject(config).name;
-    return { channel: own.channel ?? slack?.channelFor?.(project)?.channel ?? null };
+    // Only the project's own channel: the console-wide one is the bot's, and not a place the owner chose for their post.
+    return { channel: ownerPostChannel(own.channel, slack?.channelFor?.(project)) };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.

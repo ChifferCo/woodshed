@@ -144,3 +144,13 @@ export function slackPostFor({ number, channel }) {
     + 'If Slack is not signed in, ask your owner here to run `/mcp`, pick `slack` and sign in, and post once they have: do not use any other way to post. '
     + `Post it once: a fix you push for PR #${number} after this is not posted again. Then carry on, this session keeps running.`;
 }
+
+/**
+ * @param {string|null} own  the owner's own channel ID, if they set one
+ * @param {{channel: string, from: 'project'|'console'}|undefined} found  what the bot's settings give the project
+ * @returns {string|null}  where the owner's post goes: theirs, else the project's own channel, never the console-wide one
+ *   (the bot's), so the session asks when there is neither
+ */
+export function ownerPostChannel(own, found) {
+  return own ?? (found?.from === 'project' && found.channel ? found.channel : null);
+}

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createPrAnnouncer } from './prAnnouncer.mjs';
-import { feedbackFor, passedNotesFor } from './prMessages.mjs';
+import { feedbackFor, ownerPostChannel, passedNotesFor } from './prMessages.mjs';
 import { reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
@@ -1819,4 +1819,11 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
 test('the pass note names no channel for the session to ask for when none is set', () => {
   const text = passedNotesFor({ number: 7, sha: 'abcdef1', review: null, suites: [], gates: GATES, post: { channel: null } });
   assert.match(text, /ask them here which one/);
+});
+
+test('the owner\'s post goes to their channel, else the project\'s own, never the console-wide one', () => {
+  assert.equal(ownerPostChannel('CMINE000001', { channel: 'CPROJ000001', from: 'project' }), 'CMINE000001');
+  assert.equal(ownerPostChannel(null, { channel: 'CPROJ000001', from: 'project' }), 'CPROJ000001');
+  assert.equal(ownerPostChannel(null, { channel: 'CWIDE000001', from: 'console' }), null, 'the session asks instead');
+  assert.equal(ownerPostChannel(null, undefined), null);
 });
