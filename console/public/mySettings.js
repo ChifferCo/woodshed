@@ -837,11 +837,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       note.push(h('span', { class: 'mono' }, `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`));
       note.push(' \u00b7 ', me.slackChannel ? ['posts to ', h('span', { class: 'mono' }, me.slackChannel), ', the channel the console\u2019s bot posts pull requests to'] : 'no channel is set on Console settings, so nothing posts');
     }
-    const text = current.expired
-      ? 'Your Slack sign-in ended. Your sessions skip the post until you reconnect.'
-      : current.on
-        ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread.'
-        : 'Off: a private Claude session\u2019s pull request is not posted to Slack as you. Turning it On connects your Slack.';
+    const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
         (v) => (v === 'on' && (!who || current.expired) ? connect(true) : post('/api/my/slack-post', { on: v === 'on' }, v === 'on' ? 'Saved. A session that passes its review from now on is asked to post.' : 'Saved.')), disabled),
