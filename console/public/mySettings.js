@@ -524,7 +524,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return [
       h('p', { class: 'sub' }, current.on
         ? 'Posting on: when a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
-        : 'Posting off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot. This uses the Slack sign-in of the session\u2019s own /mcp, not the link above.'),
+        : 'Posting off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot. This uses the Slack sign-in of the session\u2019s own /mcp, not your Slack account link on People.'),
       slackPostStatus,
       h('div', { class: 'set-actions' },
         seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
