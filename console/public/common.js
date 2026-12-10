@@ -2029,7 +2029,11 @@
   /** @param {{ signal?: AbortSignal }} [opts]  a signal that gives up on the call */
   async function getJson(path, { signal } = {}) {
     const res = await fetch(path, { cache: 'no-store', signal });
-    const body = await res.json().catch(() => ({}));
+    // A body given up on mid-read is no answer: the caller's abort, never an empty one.
+    const body = await res.json().catch((err) => {
+      if (signal?.aborted) throw signal.reason ?? err;
+      return {};
+    });
     if (!res.ok) throw Object.assign(new Error(body.error || `GET ${path} answered ${res.status}`), { status: res.status });
     return learnNames(body);
   }

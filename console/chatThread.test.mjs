@@ -523,8 +523,13 @@ test('a compaction is a note, and claude\'s plan is an item of its own, out of t
   assert.equal(list[2].text, '# Plan\n\n1. Do it');
   assert.equal(list[2].answered, true);
   assert.match(list[3].text, /^Conversation compacted/);
-  // A compaction ends the record mid-turn: the agent still has to settle.
-  assert.equal(chat.midTurn({ entries: [{ role: 'event', event: 'compacted', text: '' }], writtenAt: Date.now() }), true);
+  // A compaction, and the /compact typed for it, start no turn: Chat does not say Working for them (the console's state,
+  // from claude's hooks, says so when a command does start one).
+  assert.equal(chat.midTurn({ entries: [{ role: 'event', event: 'compacted', text: '' }], writtenAt: Date.now() }), false);
+  assert.equal(chat.midTurn({ entries: [{ role: 'event', event: 'compacted', text: '' }, { role: 'user', text: '/compact' }], writtenAt: Date.now() }), false);
+  assert.equal(chat.midTurn({ entries: [{ role: 'user', text: '/model opus' }], writtenAt: Date.now() }), false);
+  // A message that starts with a path is still the person's message.
+  assert.equal(chat.midTurn({ entries: [{ role: 'user', text: '/tmp/uploads/shot.png what is this?' }], writtenAt: Date.now() }), true);
 });
 
 test('a read that threw: given up on is read again at once, and a failure says why in words', () => {

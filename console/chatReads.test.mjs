@@ -5,9 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
 
+const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
 
 const asChild = (c) => (c && typeof c === 'object' ? c : String(c));
@@ -147,4 +149,32 @@ test('an agent at work with no record of its conversation says the conversation 
   await settle();
   assert.match(textOf(chat.el), /claude is at work, and Chat cannot read its conversation yet/);
   assert.match(textOf(chat.el), /This conversation continues in the TUI tab/);
+});
+
+// common.js's getJson, which the reads go through: a body cut off by the read's own abort, after the headers came, is
+// the abort, never an empty answer that would replace the thread with a record holding no entries.
+test('getJson passes on an abort that cut the body off, and still reads a body that is not JSON as {}', async () => {
+  const window = {
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
+    location: { pathname: '/s/c1a0de00', search: '' }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+  };
+  const node = () => ({ style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, appendChild() {}, append() {}, addEventListener() {} });
+  const document = { addEventListener() {}, querySelector: () => null, getElementById: () => null, createElement: node, head: node(), documentElement: node(), body: node() };
+  const controller = new AbortController();
+  let bodyRead;
+  const fetch = async () => ({ ok: true, status: 200, json: () => new Promise((resolve, reject) => { bodyRead = { resolve, reject }; }) });
+  const ctx = vm.createContext({ window, document, navigator: {}, console, URL, URLSearchParams, AbortController, AbortSignal, DOMException, fetch, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {} });
+  vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), ctx);
+  const { getJson } = window.Woodshed;
+
+  const cut = getJson('/api/sessions/c1a0de00/transcript', { signal: controller.signal });
+  await settle();
+  controller.abort(new DOMException('timed out', 'TimeoutError'));
+  bodyRead.reject(new DOMException('aborted', 'AbortError'));
+  await assert.rejects(cut, (err) => err.name === 'TimeoutError');
+
+  const notJson = getJson('/api/sessions/c1a0de00/transcript', { signal: new AbortController().signal });
+  await settle();
+  bodyRead.reject(new SyntaxError('Unexpected token <'));
+  assert.equal(JSON.stringify(await notJson), '{}');
 });

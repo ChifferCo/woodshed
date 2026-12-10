@@ -386,6 +386,8 @@
   // console reads the agent's state every few seconds, the record says it sooner. One left like that for longer is an
   // agent that stopped mid-turn, which the console's state says.
   const MID_TURN_MS = 90_000;
+  // A slash command as session/sessionTranscript.mjs gives it (typedCommand): the command, then its arguments.
+  const SLASH_COMMAND = /^\/[\w:.-]+(\s|$)/;
 
   /**
    * @param {{entries: {role: string, text?: string}[], writtenAt: number|null}|null} record  the last answer
@@ -397,8 +399,10 @@
     const last = record?.entries?.[record.entries.length - 1];
     if (!last || !record.writtenAt || record.writtenAt <= settledAt || now - record.writtenAt > MID_TURN_MS) return false;
     if (last.role === 'user' && INTERRUPTED.test(String(last.text ?? '').trim())) return false;
-    // A compaction comes mid-turn, or from /compact, after which the agent still has to settle.
-    return last.role === 'user' || last.role === 'tool' || last.role === 'event';
+    // A slash command the person typed (`/compact`, `/model`), as the record keeps it: claude runs it itself, and one
+    // that does start a turn (a skill) says so through the console's state. A compaction is no turn of its own either.
+    if (last.role === 'user' && SLASH_COMMAND.test(String(last.text ?? '').trim())) return false;
+    return last.role === 'user' || last.role === 'tool';
   }
 
   /**
