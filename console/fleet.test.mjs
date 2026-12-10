@@ -5742,3 +5742,31 @@ test('a long message from another session is saved in the session as it goes in,
   assert.equal(await fleet.send(session, short, { whole, fileName: 'message-from-c0c0c0c0.md' }), 'sent');
   assert.equal(calls.statusd.filter((c) => c.path === '/send').at(-1).body.text, whole);
 });
+
+test('a long message refused as busy after its file was saved stays held whole, and a new run of the session saves it again', async () => {
+  const { fleet, statuses, fail, calls } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  statuses[session.id] = { state: 'working', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  const short = `[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in ${MESSAGE_FILE_MARK}.)`;
+  const whole = '[Message from session c0c0c0c0 "x"]\n\nDone, and much more.';
+  const uploads = () => calls.statusd.filter((c) => c.path.startsWith('/upload?')).length;
+  fail.sendBusy = true;
+  assert.equal(await fleet.send(session, short, { whole, fileName: 'message-from-c0c0c0c0.md' }), 'queued');
+  assert.equal(uploads(), 1, 'saved as it was typed');
+  const [held] = session.pendingMessages;
+  assert.equal(held.whole, whole, 'held whole, not only the short text naming the file');
+  assert.deepEqual(held.saved, { path: '/tmp/uploads/message-from-c0c0c0c0.md', run: session.startedAt });
+  // Busy on the next tick too: the file this run has is used again, not saved once a tick.
+  await fleet.tick();
+  assert.equal(uploads(), 1);
+  // A Resume's new container has none of the old one's uploads: saved again there, then typed.
+  session.startedAt = new Date(Date.parse(session.startedAt) + 60_000).toISOString();
+  fail.sendBusy = false;
+  statuses[session.id] = { state: 'done', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  assert.equal(uploads(), 2);
+  assert.deepEqual(session.pendingMessages, []);
+  assert.equal(calls.statusd.filter((c) => c.path === '/send').at(-1).body.text, '[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in /tmp/uploads/message-from-c0c0c0c0.md.)');
+});

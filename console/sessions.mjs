@@ -62,6 +62,12 @@ export function newSessionId() {
 }
 
 /**
+ * Where the path of a file the console saved in a session goes in the text it types there (fleet.mjs, `whole`): a long
+ * message from another session of the person's (sessionStarts.mjs) is typed short, naming the file that holds all of it.
+ */
+export const MESSAGE_FILE_MARK = '<<the file the console saves>>';
+
+/**
  * A session's page, as a link that leaves the console: a GitHub comment, a Slack post, the session's own SESSION_URL.
  * @param {string} publicUrl
  * @param {string} id
@@ -69,12 +75,6 @@ export function newSessionId() {
  *   it needs on its links to route them, carried as query parameters
  * @returns {string}
  */
-/**
- * Where the path of a file the console saved in a session goes in the text it types there (fleet.mjs, `whole`): a long
- * message from another session of the person's (sessionStarts.mjs) is typed short, naming the file that holds all of it.
- */
-export const MESSAGE_FILE_MARK = '<<the file the console saves>>';
-
 export function sessionLink(publicUrl, id, linkQuery = null) {
   const query = linkQueryString(linkQuery);
   return `${publicUrl}/s/${id}${query ? `?${query}` : ''}`;
