@@ -143,17 +143,21 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
   /**
    * Revokes the sign-in at Slack, so a copy a session or saved home still holds is dead, then takes it out of the person's
    * shared settings and keeps sessions from putting it back (claudeSettings.setManaged).
+   * @returns {Promise<{revoked: boolean}>}  false when Slack did not confirm both tokens revoked
    */
   async function disconnect(login) {
     let revoked = false;
     if (claudeSettings) {
       try {
         const item = (await claudeSettings.peek(login)).items[credentialItemId()];
-        const token = item ? JSON.parse(item).accessToken : null;
-        if (token) {
+        const saved = item ? JSON.parse(item) : {};
+        // Both tokens: a rotating sign-in's refresh token would otherwise renew it in a session that still holds it.
+        const results = [];
+        for (const token of [saved.accessToken, saved.refreshToken].filter(Boolean)) {
           const answer = await slackJson('https://slack.com/api/auth.revoke', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
-          revoked = Boolean(answer?.ok);
+          results.push(Boolean(answer?.ok));
         }
+        revoked = results.length > 0 && results.every(Boolean);
       } catch {
         // Not reached or not read: the sign-in is still taken out of the shared settings.
       }
@@ -161,6 +165,7 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
     }
     userSettings.setSlackConnection(login, null);
     console.log('slackMcp: signed out', { login, revokedAtSlack: revoked });
+    return { revoked };
   }
 
   /**

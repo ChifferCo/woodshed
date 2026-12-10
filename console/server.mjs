@@ -1932,7 +1932,7 @@ export function createHandler({
       // Each project the person may start on that is not ready, by name (databaseGate.mjs), as last read.
       // What each agent's default model and effort is, per agent (readSavedChoices): null before the first look.
       agentDefaults: choicesSeen.get(login) ?? null,
-      slackChannels: slackPostChannels(),
+      slackChannels: slackPostChannels(login),
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
@@ -3060,30 +3060,33 @@ export function createHandler({
     } catch (err) {
       return reply(res, 400, { error: err.message });
     }
+    let revoked = null;
     try {
       if (action && !slackMcpLogin) return reply(res, 409, { error: 'this console cannot connect Slack for your sessions' });
       if (action === 'connect') return reply(res, 200, slackMcpLogin.begin(login));
       if (action === 'complete') await slackMcpLogin.complete(login, body?.url);
-      else if (action === 'disconnect') await slackMcpLogin.disconnect(login);
+      else if (action === 'disconnect') revoked = (await slackMcpLogin.disconnect(login)).revoked;
       else if (action === '') userSettings.setSlackPost(login, body);
       else return reply(res, 404, { error: 'not found' });
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       throw err;
     }
-    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannels: slackPostChannels() });
+    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannels: await readSlackPlaces(login).then(() => slackPostChannels(login)), ...(revoked === null ? {} : { slackRevoked: revoked }) });
   }
 
-  /**
-   * Where each project's pull requests are posted by the console's bot, and so by a private session as its owner: the
-   * project's own channel, else the console's (slack.channelFor). My settings shows each, so turning posting On is
-   * consent to those destinations.
-   * @returns {{project: string, channel: string}[]}  only projects that have a channel
-   */
-  function slackPostChannels() {
+  // Where each project the person may use has its pull requests posted (by the console's bot, and so by a private
+  // session as its owner: the project's own channel, else the console's), as of their last look. My settings shows
+  // each, so turning posting On is agreeing to those. Only projects they may use: another's name and channel stay hidden.
+  const slackPlaces = new Map();
+  async function readSlackPlaces(login) {
     if (!slack?.channelFor) return [];
-    return allProjects(config).map((p) => ({ project: p.name, channel: slack.channelFor(p.name)?.channel || '' })).filter((d) => d.channel);
+    const { projects } = await projectsView(login);
+    const places = projects.map((p) => ({ project: p.name, channel: slack.channelFor(p.name)?.channel || '' })).filter((d) => d.channel);
+    slackPlaces.set(login, places);
+    return places;
   }
+  const slackPostChannels = (login) => slackPlaces.get(login) ?? [];
 
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
   async function mySessionViewWrite(req, res, login) {
@@ -3920,7 +3923,7 @@ export function createHandler({
       const looking = userSettings?.refresh?.(user.login)?.catch((err) => {
         console.warn('userSettings: stored sign-ins not followed', { message: String(err?.message ?? err).split('\n')[0] });
       });
-      await Promise.all([readProjectBlockers(user.login), first ? looking : null, readTeamOpenAiKey(), readTeamGeminiKey(), readSavedChoices(user.login)]);
+      await Promise.all([readProjectBlockers(user.login), readSlackPlaces(user.login), first ? looking : null, readTeamOpenAiKey(), readTeamGeminiKey(), readSavedChoices(user.login)]);
       // The Grok login's state, which refreshes one that has ended when it can: after the first look, which says whether one is saved.
       if (grokLogin && userSettings?.view(user.login).agentAuth?.grok?.set) {
         await grokLogin.status(user.login).catch((err) => console.warn('grokLogin: state not read', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));

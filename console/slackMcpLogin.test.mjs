@@ -81,7 +81,7 @@ test('disconnect takes the sign-in out and turns posting off; check marks an end
   assert.equal((await login.check('joel')).expired, false);
   advance(120_000);
   assert.equal((await login.check('joel')).expired, true, 'no refresh token and the access token ran out');
-  await login.disconnect('joel');
+  assert.deepEqual(await login.disconnect('joel'), { revoked: true });
   assert.ok(calls.some((c) => c.url.includes('auth.revoke') && c.auth === 'Bearer a'), 'revoked at Slack, so a copy left in a home is dead');
   assert.deepEqual((await claudeSettings.peek('joel')).items, {});
   assert.deepEqual(userSettings.slackPost('joel'), { on: false, connected: null, expired: false });
@@ -89,4 +89,13 @@ test('disconnect takes the sign-in out and turns posting off; check marks an end
 
 test('claude\'s key for the server is its name and a hash of its config', () => {
   assert.match(credentialKey(), /^plugin:slack:slack\|[0-9a-f]{16}$/);
+});
+
+test('disconnect revokes the refresh token too, and says when Slack did not confirm', async () => {
+  const { login, calls, claudeSettings } = setup();
+  await login.complete('joel', landed(stateOf(login.begin('joel').url)));
+  const before = calls.length;
+  assert.deepEqual(await login.disconnect('joel'), { revoked: true });
+  assert.deepEqual(calls.slice(before).filter((c) => c.url.includes('revoke')).map((c) => c.auth), ['Bearer xoxp-ACCESS', 'Bearer xoxe-REFRESH']);
+  assert.deepEqual((await claudeSettings.peek('joel')).items, {});
 });

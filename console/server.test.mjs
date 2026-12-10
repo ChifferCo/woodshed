@@ -3985,8 +3985,11 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   });
   const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, projects: [{ name: 'app', repo: 'o/r', default: true }] };
   const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (cookie.includes('sam-ops') ? { login: 'sam-ops' } : null), visitorFor: async () => null };
-  const slack = { channelFor: () => ({ channel: 'C0CONSOLE01', from: 'console' }) };
-  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, claudeSettings, slackMcpLogin, slack });
+  // A second project the person may not use: its name and channel stay out of every answer.
+  const projectAccess = { view: async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false }) };
+  const slackBoth = { channelFor: (project) => ({ channel: project === 'secret' ? 'C0SECRET001' : 'C0CONSOLE01', from: 'console' }) };
+  config.projects = [{ name: 'app', repo: 'o/r', default: true }, { name: 'secret', repo: 'o/secret' }];
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, claudeSettings, slackMcpLogin, slack: slackBoth, projectAccess });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -4003,7 +4006,8 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.equal(done.status, 200);
   assert.deepEqual(done.body.slackPost.connected, { name: 'sam', team: 'Acme' });
   assert.deepEqual(done.body.slackChannels, [{ project: 'app', channel: 'C0CONSOLE01' }]);
-  assert.doesNotMatch(JSON.stringify(done.body), /xox/, 'no token in any answer');
+  assert.doesNotMatch(JSON.stringify(done.body), /xox|secret|SECRET/, 'no token, and no project the person may not use, in any answer');
+  assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/);
   assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).body.slackPost.on, true);
   assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 1, 'the sign-in is in their shared Claude settings');
   const off = await post(port, '/api/my/slack-post/disconnect', {}, sam);
