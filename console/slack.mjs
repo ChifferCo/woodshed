@@ -107,11 +107,13 @@ const TIER_TAGS = { Low: '🟢 Low risk', Medium: '🟡 Medium risk', High: '�
 /**
  * @param {{title: string, url: string, tier?: 'Low'|'Medium'|'High'|null}} args  `tier` is the AI review's Merge
  *   risk; without the argument there is no tag, and null says none was posted
- * @returns {string}  `PR title - PR link - 🟢 Low risk`
+ * @returns {string}  `PR title #123 🟢 Low risk`, the number linking to the pull request (Slack's `<url|text>`)
  */
 export function prMessage({ title, url, tier }) {
-  const tag = tier === undefined ? '' : ` - ${TIER_TAGS[tier] ?? '⚪ Risk not posted'}`;
-  return `${escapeText(title)} - ${escapeText(url)}${tag}`;
+  const tag = tier === undefined ? '' : ` ${TIER_TAGS[tier] ?? '⚪ Risk not posted'}`;
+  const number = /\/pull\/(\d+)/.exec(String(url))?.[1];
+  const link = number ? `<${escapeText(url)}|#${number}>` : `<${escapeText(url)}>`;
+  return `${escapeText(title)} ${link}${tag}`;
 }
 
 /**
@@ -317,7 +319,7 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
   }
 
   /**
-   * The pull request's one line, `PR title - PR link`, then its decision brief as a reply in that post's thread. The
+   * The pull request's one line, `PR title #number` (the number linked to the PR), then its decision brief as a reply in that post's thread. The
    * reply is best effort: once the post is in, a brief Slack refuses or rate limits must not post the line again.
    * The channel is chosen once, before the post, so the brief and the mention land in the post's thread even when
    * the setting changes meanwhile.

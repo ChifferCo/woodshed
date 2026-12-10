@@ -890,7 +890,7 @@ URL on top of each env file's Repo settings values
   No `qa.label` on the pull request means no wait (`not run (no <label> label)`), and no `qa` in the project file
   `not run (not configured)`. `slack: decision brief written on the pull request`
   gives the comment's id, whether it was `updated` in place, and what the brief said (`mergeRisk`, `qa`, `riskAreas`,
-  `decisions`, `notGreen`, `canMerge`). The brief is a reply in the thread of the `PR title - PR link` post:
+  `decisions`, `notGreen`, `canMerge`). The brief is a reply in the thread of the `PR title #number` post:
   `slack: decision brief replied in the thread` with `replied`, or `slack: decision brief not replied` with the error. The assignee's mention after it logs `slack: assignee mentioned in the thread` with `tagged`. `<check> not posted` with that `mergeRisk` check on the commit means it was not the
   review's: another app, an older commit, or a run that is not `review.workflow` on this commit (`slack: a merge risk check not
   from the review's workflow, ignored` with the run's `path` and `sameCommit`).

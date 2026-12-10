@@ -653,7 +653,7 @@ test('a project with its own channel has its pull request posted there, and the 
   const { announcer, posts, dropped } = await twoProjects({ toolsChannel: 'C0TOOLS001' });
   await announcer.check();
   const lines = posts.filter((p) => !p.thread_ts);
-  assert.deepEqual(lines.map((p) => [p.channel, p.text.split(' - ')[1]]), [
+  assert.deepEqual(lines.map((p) => [p.channel, /<([^|>]+)\|#\d+>/.exec(p.text)[1]]), [
     ['C0CONSOLE01', 'https://github.com/acme/app/pull/7'],
     ['C0TOOLS001', 'https://github.com/acme/app/pull/8'],
   ]);
@@ -1803,8 +1803,8 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   await watcher.check();
   assert.equal(told.length, 1);
   assert.match(told[0], /post it now to channel ID C0123ABCDEF with the Slack MCP/);
-  assert.match(told[0], /<PR title> \[#\d+\]\(<PR link>\)/, 'the title, then the number as a link');
-  assert.match(told[0], /no merge risk/);
+  assert.match(told[0], /<PR title> \[#\d+\]\(<PR link>\) <risk>/, 'the title, the number as a link, then the risk');
+  assert.match(told[0], /🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted/);
   assert.match(told[0], /reply in that message's thread with the decision brief/);
   assert.doesNotMatch(told[0], /\/mcp/, 'the session never asks for a sign-in');
   assert.match(told[0], /already saved/);

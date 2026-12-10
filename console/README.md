@@ -1199,7 +1199,7 @@ their private sessions starts signed in; it is never handed to a shared session,
 sign-in, **Disconnect Slack** (`/disconnect`) removes it and turns posting off, and a sign-in whose access token ran out
 with no refresh token shows **Reconnect Slack** (`slackMcp: …` log lines, never a token). A passing pull request asks the
 session to post only while the sign-in works, to the channel the console's bot posts that project's pull requests to
-(the project's own, else Console settings'), never one typed here. The session's own post is one line, `<PR title> #<number>` with the number linked to the pull request and no merge risk; the decision brief goes in its thread. The bot's post for shared sessions is unchanged, merge risk included.
+(the project's own, else Console settings'), never one typed here. The session's own post is one line, `<PR title> #<number> 🟢 Low risk`, the number linked to the pull request and the risk the review's Merge risk tier, the same as the bot's post for shared sessions; the decision brief goes in its thread. It differs only in who posts it: the owner.
 
 ### The orchestrator
 
@@ -2997,7 +2997,7 @@ A Claude token, Codex sign-in or own sign-in for another agent written straight 
 ## Slack
 
 When a shared session opens a pull request, the console posts it to its
-project's Slack channel (below) as `PR title - PR link - 🟢 Low risk` (🟡 Medium, 🔴 High, or
+project's Slack channel (below) as `PR title #number 🟢 Low risk` (the number linked to the pull request) (🟡 Medium, 🔴 High, or
 `⚪ Risk not posted` without a trusted merge risk check), with its decision
 brief (below) as a reply in that post's thread, once, and only after it has earned it by the
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
