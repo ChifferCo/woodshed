@@ -385,6 +385,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A terminal whose connection dropped says so in words, centred over it (`public/terminalPage.js`): `Reconnecting…`,
   `Reconnected`, `Connection closed. Press ⏎ to reconnect`. Dark like the terminal in both themes: light `ink` at 92%
   as its ground and dark `ink` as its text, in the system sans. Never orange or red, and no spinner.
+- A key drawn before the session echoed it (the TUI tab's local echo, `public/terminalEcho.cjs`) is the terminal's own
+  type and colours, underlined, with a block in the terminal's cursor colour after it: no colour of its own, and nothing
+  that says so in words, since the echo takes its place a moment later.
 
 ## The review page's Q&A
 

@@ -14,6 +14,9 @@
 // The session page (terminal.js) reaches into this frame as it does into ttyd's: `window.term` is the xterm, and the
 // document's title is the pane's own then ttyd's (`claude (main screen) | …`, terminalScroll.cjs). A closed socket is
 // opened again by itself while the page is in front, a few times a minute; past that, Enter opens it.
+//
+// On the TUI tab, while echoes are slow, a key typed is drawn at the cursor before the session echoes it
+// (terminalEcho.cjs decides what, this page draws it over xterm's screen): it still goes to the session as it did.
 (function () {
   'use strict';
   const ROUTE_RE = /^#(term|shell)\/([0-9a-f]{8})(?:\?arg=(agent-[2-9]))?$/;
@@ -71,6 +74,15 @@
 
   const term = new window.Terminal(OPTIONS);
   window.term = term;
+  // Local echo, on the agent's terminal alone: the plain shell's keys are its own, and a shell echoes what it likes.
+  const ECHO = window.WoodshedTerminalEcho;
+  const SCROLL = window.WoodshedTerminalScroll;
+  const echo = kind === 'term' && ECHO && SCROLL ? ECHO.create() : null;
+  window.termEcho = echo;
+  // Whether the program shows its cursor (DECTCEM): xterm keeps it to itself.
+  let cursorShown = true;
+  let echoLayer = null;
+  let echoTimer = null;
   // Whether what is typed reaches the session now: stdin is on while Enter waits to reconnect, with the socket closed
   // (waitForEnter), so terminalPaste.cjs asks this before it says a path was typed.
   window.termConnected = () => socket?.readyState === WebSocket.OPEN;
@@ -86,10 +98,29 @@
   term.onTitleChange((title) => {
     if (title) document.title = `${title} | ${ttydTitle}`;
   });
-  term.onData((data) => send('0', data));
+  term.onData((data) => {
+    send('0', data);
+    if (!echo) return;
+    echo.key(data, echoScreen());
+    paintEcho();
+  });
+  if (echo) {
+    const cursorMode = (shown) => (params) => {
+      if (params.includes(25)) cursorShown = shown;
+      return false;
+    };
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, cursorMode(true));
+    term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, cursorMode(false));
+    term.onWriteParsed(checkEcho);
+    term.onScroll(paintEcho);
+  }
   term.attachCustomKeyEventHandler(editorKeys);
   term.onBinary((data) => send('0', Uint8Array.from(data, (c) => c.charCodeAt(0))));
-  term.onResize(({ cols, rows }) => send('1', JSON.stringify({ columns: cols, rows })));
+  term.onResize(({ cols, rows }) => {
+    send('1', JSON.stringify({ columns: cols, rows }));
+    echo?.reset();
+    paintEcho();
+  });
   // As ttyd's page does: a selection is copied as it is made.
   term.onSelectionChange(() => {
     if (term.getSelection() === '') return;
@@ -141,6 +172,71 @@
     return false;
   }
 
+  // What terminalEcho.cjs reads of the screen: rows count from the top of xterm's scrollback, as its cursor's do.
+  // Predicting makes sense only on the main screen as tmux titles it (terminalScroll.cjs): not a full-screen program,
+  // nor tmux's copy mode, nor an image whose tmux says neither.
+  function echoScreen() {
+    const buf = term.buffer.active;
+    return {
+      cursor: { row: buf.baseY + buf.cursorY, col: buf.cursorX },
+      cols: term.cols,
+      visible: cursorShown,
+      cell: (row, col) => buf.getLine(row)?.getCell(col)?.getChars() ?? '',
+      eligible: buf.type === 'normal' && SCROLL.scrollsItself(document.title),
+    };
+  }
+
+  function checkEcho() {
+    echoTimer = null;
+    echo.check(echoScreen());
+    paintEcho();
+  }
+
+  // Each predicted key over its cell, in the terminal's own type and colours, underlined as mosh draws them, and a
+  // block cursor after the last. Nothing is drawn while echoes are fast, nor anything out of view.
+  function paintEcho() {
+    if (!echo) return;
+    const due = echo.nextCheck();
+    clearTimeout(echoTimer);
+    echoTimer = due === null ? null : setTimeout(checkEcho, Math.max(0, due - Date.now()));
+    const { cells, cursor } = echo.drawn();
+    if (!echoLayer && !cells.length) return;
+    const screen = term.element?.querySelector('.xterm-screen');
+    if (!screen) return;
+    if (!echoLayer || !echoLayer.isConnected) {
+      echoLayer = document.createElement('div');
+      echoLayer.className = 'echo-layer';
+      screen.append(echoLayer);
+    }
+    const width = screen.clientWidth / term.cols;
+    const height = screen.clientHeight / term.rows;
+    const top = term.buffer.active.viewportY;
+    const theme = term.options.theme || {};
+    const box = (row, col, cls) => {
+      const el = document.createElement('span');
+      el.className = cls;
+      el.dataset.row = String(row);
+      el.dataset.col = String(col);
+      el.style.cssText = `left:${col * width}px;top:${(row - top) * height}px;width:${width}px;height:${height}px;`
+        + `line-height:${height}px;font-family:${term.options.fontFamily};font-size:${term.options.fontSize}px;`;
+      return el;
+    };
+    const inView = ({ row }) => row >= top && row < top + term.rows;
+    const drawnCells = cells.filter(inView).map(({ row, col, ch }) => {
+      const el = box(row, col, 'echo-cell');
+      el.textContent = ch;
+      el.style.color = theme.foreground || '';
+      el.style.background = theme.background || '';
+      return el;
+    });
+    if (cursor && inView(cursor) && cursor.col < term.cols) {
+      const el = box(cursor.row, cursor.col, 'echo-cursor');
+      el.style.background = theme.cursor || '';
+      drawnCells.push(el);
+    }
+    echoLayer.replaceChildren(...drawnCells);
+  }
+
   function isOpen() {
     return socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING;
   }
@@ -156,7 +252,10 @@
       ws.send(encoder.encode(JSON.stringify({ columns: term.cols, rows: term.rows })));
       written = 0;
       pending = 0;
+      echo?.reset();
+      paintEcho();
       if (opened) {
+        cursorShown = true;
         // tmux draws the whole screen again for a new client, so what was on it goes first.
         term.reset();
         term.options.disableStdin = false;

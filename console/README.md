@@ -109,6 +109,18 @@ screen: one not displayed (a phone on its list, another tab) never takes the win
 minimum, tmux would draw every device's screen at 2 columns, and claude's lines would stay that narrow in their history.
 The last size stays until the next resize.
 
+**Local echo on the TUI tab.** On a console far from the person each key would show only once the session echoed it,
+a round trip later. So while echoes are slow (their median over 60 ms, off again below 45) the page draws each printable
+key at the cursor at once, underlined, with a cursor after it, and the session's echo then takes its place, as mosh does
+(`public/terminalEcho.cjs` decides, `terminalPage.js` draws over xterm's screen). Backspace over a key not echoed yet
+takes it off at once. The keys go to the session as they always did: nothing is held back. An echo that disagrees, or
+none within a few echoes' time (a menu's choice, a y/n), drops every prediction, so the screen is whatever the session
+drew, and none is drawn again until an echo matches. After Enter, an arrow or a paste the cursor may be anywhere, so
+keys are drawn again once that key had an echo and a half's time or one of theirs was echoed. Only on the agent's
+terminal, on the main screen as tmux titles it (not a full-screen program or copy mode), with the cursor shown; never on
+the Terminal tab. Nearby, echoes are fast and nothing is drawn: the terminal is exactly as it was. The console's
+connection to ttyd has Nagle off, so a key and its echo are never held behind an ack.
+
 The page adds the text editor's keys xterm leaves out (`editorKey`). On a Mac, ⌘← and ⌘→ go to the start and end of the
 line, as a Mac's own terminals have them: xterm sends nothing for ⌘ with an arrow, so the page sends Home and End
 (`ESC [ H`, `ESC [ F`, or `ESC O H`/`F` while the program asked for application cursor keys), which claude, codex and

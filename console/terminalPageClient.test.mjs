@@ -8,9 +8,11 @@ import vm from 'node:vm';
 // ttyd, for the parts a person sees only with a second device on the session (the browser proved them on the dev
 // console's live terminal).
 const SOURCE = fs.readFileSync(path.join(import.meta.dirname, 'public/terminalPage.js'), 'utf8');
+// What the page loads before it (server.mjs, TERMINAL_PAGE_SCRIPTS): its local echo.
+const ECHO_SOURCES = ['public/terminalScroll.cjs', 'public/terminalEcho.cjs'].map((f) => fs.readFileSync(path.join(import.meta.dirname, f), 'utf8'));
 const FOCUS_IN = '0\x1b[I';
 
-function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 900, height: 600 }, proposed = { cols: 120, rows: 40 }, platform = 'MacIntel', applicationCursorKeysMode = false } = {}) {
+function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 900, height: 600 }, proposed = { cols: 120, rows: 40 }, platform = 'MacIntel', applicationCursorKeysMode = false } = {}) {
   const fits = [];
   const frame = { proposed };
   const listeners = { window: {}, document: {} };
@@ -37,6 +39,8 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
   class FakeTerminal {
     constructor(options) {
       Object.assign(this, { options, cols: 120, rows: 40, modes: { sendFocusMode, applicationCursorKeysMode }, unicode: {} });
+      this.parser = { registerCsiHandler: () => ({ dispose() {} }) };
+      this.buffer = { active: { type: 'normal', baseY: 0, cursorY: 3, cursorX: 2, viewportY: 0, getLine: () => null } };
     }
     attachCustomKeyEventHandler(fn) { xterm.keyHandler = fn; }
     input(data) { xterm.onData?.(data); }
@@ -48,7 +52,7 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
     write() {}
     getSelection() { return ''; }
   }
-  for (const event of ['onTitleChange', 'onBinary', 'onResize', 'onSelectionChange', 'onKey']) FakeTerminal.prototype[event] = noop;
+  for (const event of ['onTitleChange', 'onBinary', 'onResize', 'onSelectionChange', 'onKey', 'onWriteParsed', 'onScroll']) FakeTerminal.prototype[event] = noop;
   const addon = (name) => ({ [name]: class { fit() {} onContextLoss() {} dispose() {} } });
   // xterm's fit: what it would size the terminal to in the frame as it is, and each time it did.
   const fitAddon = { FitAddon: class { proposeDimensions() { return frame.proposed; } fit() { fits.push(frame.proposed); } } };
@@ -68,8 +72,14 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
   const document = { hidden: false, title: '', addEventListener: on('document'), getElementById: element, execCommand() {} };
   const context = vm.createContext({
     window, document, WebSocket: FakeSocket, TextEncoder, TextDecoder, URLSearchParams, Uint8Array, console,
-    setTimeout, clearTimeout, Date: { now: () => now },
+    // Unref'd: the local echo's check waits on a clock that only moves when a test says so.
+    setTimeout: (fn, ms) => setTimeout(fn, ms).unref(), clearTimeout, Date: { now: () => now },
   });
+  if (withEcho) {
+    // A browser's globalThis is its window, where these set themselves.
+    for (const source of ECHO_SOURCES) vm.runInContext(source, context);
+    Object.assign(window, { WoodshedTerminalScroll: context.WoodshedTerminalScroll, WoodshedTerminalEcho: context.WoodshedTerminalEcho });
+  }
   vm.runInContext(SOURCE, context);
   const fire = (where, type) => { for (const fn of listeners[where][type] ?? []) fn({ type }); };
   return {
@@ -89,6 +99,8 @@ function load({ sendFocusMode = true, hash = '#term/0a1b2c3d', box = { width: 90
       return { xterm: xterm.keyHandler(e), prevented: e.prevented };
     },
     typed: () => sockets.at(-1).sent.filter((m) => m.startsWith('0')).map((m) => m.slice(1)),
+    window,
+    document,
   };
 }
 
@@ -222,4 +234,23 @@ test('Shift+Enter is a new line in the agent\'s message, not a send, and Enter i
   shell.socket().open();
   assert.equal(shell.key({ key: 'Enter', shiftKey: true }).xterm, true, 'LF would run the command there, as Enter does');
   assert.deepEqual(shell.typed(), []);
+});
+
+test('on the TUI tab a key is predicted only after it went to the session, and the Terminal tab predicts nothing', () => {
+  const page = load({ withEcho: true });
+  page.socket().open();
+  page.document.title = 'claude (main screen) | ttyd';
+  const echo = page.window.termEcho;
+  assert.ok(echo, 'the agent\'s terminal has its local echo');
+  page.key({ key: 'Enter', shiftKey: true });
+  page.window.term.input('a');
+  assert.deepEqual(page.typed(), ['\n', 'a'], 'every key goes to the session as it did');
+  assert.equal(echo.state().pending, 1, 'and a printable one is predicted, at the cursor');
+  assert.equal(JSON.stringify(echo.drawn()), '{"cells":[],"cursor":null}', 'drawn only once echoes are known to be slow');
+
+  const shell = load({ withEcho: true, hash: '#shell/0a1b2c3d' });
+  shell.socket().open();
+  assert.equal(shell.window.termEcho, null, 'a shell echoes what it likes');
+  shell.window.term.input('a');
+  assert.deepEqual(shell.typed(), ['a']);
 });
