@@ -254,3 +254,23 @@ test('a plan approval over a conversation kept from an earlier look waits for th
   await settle();
   assert.match(textOf(chat.el), /Approve plan/);
 });
+
+test('a plan approval over a kept copy whose read failed is answered in the TUI tab, never from the stale plan', async () => {
+  const { chat, reads, fire } = load({ promptAnswer: PLAN_PROMPT });
+  chat.show({ ...session, state: 'needs-you' });
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Plan it'), planEntry({})], partial: false, writtenAt: 1 });
+  await settle();
+  assert.match(textOf(chat.el), /Approve plan/);
+  // Away and back: the kept copy holds an open plan, and its read fails.
+  chat.show({ ...session, id: 'dddd4444' });
+  await settle();
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  await fire(0);
+  reads.findLast((r) => r.path.includes('c1a0de00')).answer(Promise.reject(new Error('the session did not answer: try again in a moment')));
+  await settle();
+  const text = textOf(chat.el);
+  assert.doesNotMatch(text, /Approve plan/);
+  assert.match(text, /Answer in the TUI tab/);
+});

@@ -867,7 +867,8 @@
         }
         let shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
         // A plan the thread does not show whole (cut, or not in the record read) is answered where it can be read.
-        if (shown?.plan && !T.planShownWhole(T.items(ownRecord()?.entries ?? []))) shown = { ...shown, complete: false };
+        // Nor one shown from a copy kept from an earlier look that could not be read again since: the plan may be another.
+        if (shown?.plan && (!current || !T.planShownWhole(T.items(ownRecord()?.entries ?? [])))) shown = { ...shown, complete: false };
         if (shown) {
           const { asks, lines } = T.approvalText(shown);
           const busy = approval?.busy;
