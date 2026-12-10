@@ -36,15 +36,19 @@ const RULE = /^\s*─{10,}\s*$/;
 const DASHED = /^\s*╌{10,}\s*$/;
 const ROW = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*?)\s*$/;
 const TABS = /[☐☒]/;
-const TAB_LINE = /^\s*(?:←\s+)?[☐☒]/;
-const PICKER_FOOT = /Enter to select\b.*Esc to cancel/;
+const TAB_LINE = /^\s*(?:←\s+)?[☐☒]|^\s*Ask(?:\s+·\s+|\s{2,})\S/;
+// From Claude Code 2.1.341 (shared/__fixtures__/pane-ask-341-*.txt) the picker's head is `Ask · Draft store` (one
+// question) or `Ask  Colour ✔   Sizes   Submit` (several, ✔ once answered), its own row is the last numbered one, `Type
+// something else` until text is typed into it, with no `Chat about this`, and its key hint starts `↑/↓ to navigate`.
+const HEADED_TABS = /^\s*Ask(?:\s+·\s+|\s{2,})\S/;
+const PICKER_FOOT = /Enter to select\b.*Esc to cancel|↑\/↓ to navigate\b.*\besc to cancel/i;
 const REVIEW_HEAD = /^\s*Review your answers\s*$/;
 const CLAUDE_TITLE = /^\s*Do you want to .+\?\s*$/;
 const CODEX_TITLE = /^\s*Would you like to .+\?\s*$/;
 // Its key hint, `Esc to cancel · Tab to amend` up to 2.1.328, `tab to amend · ctrl+x r to report unwanted prompt · esc to
 // cancel` from 2.1.341 on (shared/__fixtures__/pane-permission-bash-2.1.341.txt): Esc to cancel first, or last after a `·`.
 // Never the question picker's (`Enter to select · … · Esc to cancel`).
-const CLAUDE_APPROVAL_FOOT = /^(?![^\n]*\benter to select\b)\s*(?:[^\n]*·\s*)?esc to cancel\b/i;
+const CLAUDE_APPROVAL_FOOT = /^(?![^\n]*(?:\benter to select\b|↑\/↓ to navigate\b))\s*(?:[^\n]*·\s*)?esc to cancel\b/i;
 // claude's plan approval (ExitPlanMode, 2.1.341: shared/__fixtures__/pane-plan-approval.txt): the plan between dashed
 // rules, a rule, `Would you like to proceed?` over its numbered options, and `esc to cancel` alone under them. Esc leaves
 // the plan unapproved and claude waits for the person, who says what to change.
@@ -71,9 +75,9 @@ const OPENCODE_CHOICES = /^\s*Allow once\s{2,}Allow always\s{2,}Reject\b/;
 const AGY_FOOT = /^\s*↑\/↓ Navigate\b/;
 const AGY_QUESTION = /^\s*Question \d+\/\d+:/;
 // What a row that is the picker's own says: no answer from the page picks these.
-const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Chat about this|Next)$/;
+const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Type something else|Chat about this|Next)$/;
 // The own row while nothing is typed in it.
-const TYPE_ROW = /^Type something\.?$/;
+const TYPE_ROW = /^Type something(?: else|\.)?$/;
 // A multi-select question's row that ends it, unnumbered: `Next`, or `Submit` when it is the only question.
 const NEXT_ROW = /^(❯)?\s*(Next|Submit)$/;
 const CHECKBOX = /^\[(.)\]\s+/;
@@ -166,6 +170,16 @@ function rowsOf(lines, from, to) {
 
 /** The tabs of claude's picker: `←  ☒ Colour  ☐ Size  ✔ Submit  →`, or ` ☐ Colour` for one question. */
 export function readTabs(line) {
+  if (HEADED_TABS.test(String(line))) {
+    const rest = String(line).trim().replace(/^Ask\s*/, '');
+    if (rest.startsWith('·')) return { questions: [{ name: rest.slice(1).trim(), answered: false }], submit: false };
+    const names = rest.split(/\s{2,}/).map((t) => t.trim()).filter(Boolean);
+    const submit = names.at(-1) === 'Submit';
+    return {
+      questions: (submit ? names.slice(0, -1) : names).map((t) => ({ name: t.replace(/\s*✔$/, ''), answered: /✔$/.test(t) })),
+      submit,
+    };
+  }
   const tabs = [];
   for (const m of String(line).matchAll(/([☐☒✔])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|\s*$)/g)) {
     tabs.push({ mark: m[1], name: m[2].trim() });
@@ -202,10 +216,12 @@ export function readQuestionPicker(pane) {
   if (tabLine === -1) return null;
   // Chat about this sits under a rule of its own, and the row right above that rule is the one an answer is typed
   // into: once typed, it shows the text in place of `Type something.`, so only where it is tells it from an option.
-  const ownRule = lastIndex(lines, RULE, foot);
+  const headed = HEADED_TABS.test(lines[tabLine]);
+  const ownRule = headed ? -1 : lastIndex(lines, RULE, foot);
   const ownBlock = ownRule > tabLine && rowsOf(lines, ownRule + 1, foot).some((r) => /^Chat about this$/.test(r.text));
   const rows = trailingOptions(rowsOf(lines, tabLine + 1, ownBlock ? ownRule : foot));
   if (!rows.length) return null;
+  if (headed && rows.some((r) => r.text === 'Submit answers')) return readHeadedReview(lines, tabLine, rows);
   const question = squash(lines.slice(tabLine + 1, rows[0].line).map((l) => l.replace(/^\s*│\s?/, '')).join(' '));
   if (!question) return null;
   // A multi-select question's Next (Submit with one question) is drawn under its last row with no number.
@@ -220,7 +236,9 @@ export function readQuestionPicker(pane) {
   let own = null;
   // A question drawn with checkboxes takes several options; its own row has one too, as does its Next row under it.
   let multiSelect = Boolean(next);
-  if (ownBlock) {
+  // From 2.1.341 the own row is the last numbered one, whatever it shows: an answer typed into it replaces `Type
+  // something else`, and only its place tells it from an option.
+  if (ownBlock || headed) {
     const row = rows.pop();
     const box = CHECKBOX.exec(row.text);
     if (box) multiSelect = true;
@@ -253,6 +271,27 @@ export function readQuestionPicker(pane) {
   return {
     step: 'question', question: question.slice(0, MAX_QUESTION + 1), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
     rows: walk, highlighted: at === -1 ? null : at,
+  };
+}
+
+// 2.1.341's review, under its tabs: each question's header and its answer (`Colour:  Red`), then `1. Submit answers`
+// and `2. Cancel`. It names each by its header, which the agent's record does not keep: matchReview reads it by answers.
+function readHeadedReview(lines, tabLine, rows) {
+  const answers = [];
+  for (let i = tabLine + 1; i < rows[0].line; i++) {
+    const text = lines[i].trim();
+    if (!text) continue;
+    const m = /^([^:]{1,60}):\s+(.*)$/.exec(text);
+    if (m) answers.push({ question: m[1].trim(), answer: m[2] });
+    else if (answers.length) answers[answers.length - 1].answer += ` ${text}`;
+  }
+  const options = rows.map((r) => ({ n: r.n, label: r.text, highlighted: r.highlighted, chosen: false }));
+  const at = options.findIndex((o) => o.highlighted);
+  return {
+    step: 'review', byHeader: true,
+    answers: answers.map((a) => ({ question: squash(a.question), answer: squash(a.answer) })),
+    options,
+    highlighted: at === -1 ? null : at,
   };
 }
 
@@ -690,7 +729,8 @@ export function answerText(want) {
 export function matchReview(screen, wants) {
   if (!screen || screen.step !== 'review') return { ok: false, why: 'no-review' };
   if (screen.answers.length !== wants.length) return { ok: false, why: 'other-answers' };
-  const same = wants.every((w, i) => squash(screen.answers[i].question) === squash(w.question) && squash(screen.answers[i].answer) === squash(answerText(w)));
+  // 2.1.341's names each by its header, which the record does not keep: its answers, in order, are what is checked.
+  const same = wants.every((w, i) => (screen.byHeader || squash(screen.answers[i].question) === squash(w.question)) && squash(screen.answers[i].answer) === squash(answerText(w)));
   return same ? { ok: true } : { ok: false, why: 'other-answers' };
 }
 
