@@ -832,7 +832,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       render();
       try {
         me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: slackPostUrl.value })) };
-        if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true })) };
+        if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
         slackPostPasting = false;
         slackPostStatus.textContent = turnOn ? 'Connected. A session that passes its review from now on posts.' : 'Connected.';
       } catch (err) {
@@ -857,7 +857,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
-        (v) => (v === 'on' && (!who || current.expired) ? connect(true) : post('/api/my/slack-post', { on: v === 'on' }, v === 'on' ? 'Saved. A session that passes its review from now on is asked to post.' : 'Saved.')), disabled),
+        (v) => (v === 'on' && (!who || current.expired) ? connect(true) : post('/api/my/slack-post', { on: v === 'on', places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, v === 'on' ? 'Saved. A session that passes its review from now on is asked to post.' : 'Saved.')), disabled),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
     if (who) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => post('/api/my/slack-post/disconnect', {}, 'Slack disconnected.') }, 'Disconnect Slack'));

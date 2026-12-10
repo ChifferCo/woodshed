@@ -2084,7 +2084,7 @@ export function createFleet({
     const session = find(item.sessionId);
     const owner = session?.owner;
     // Only claude's sessions have the Slack plugin to post with.
-    const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner);
+    const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner, { places: true });
     if (!own?.on || !own.connected || own.expired) return null;
     // A watch keeps null for the default project, which has a channel of its own to resolve.
     const project = item.project ?? defaultProject(config).name;

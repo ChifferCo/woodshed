@@ -3068,6 +3068,12 @@ export function createHandler({
       else if (action === '') {
         // What they agree to is what they may use as of now: read here, not taken from the page.
         const places = body?.on === true ? Object.fromEntries((await readSlackPlaces(login)).map((d) => [d.project, d.channel])) : undefined;
+        // On is agreeing to the destinations the page showed: if they are not the ones now, nothing is turned on.
+        if (places) {
+          const shown = body?.places && typeof body.places === 'object' ? body.places : null;
+          const same = shown && Object.keys(shown).length === Object.keys(places).length && Object.entries(places).every(([k, v]) => shown[k] === v);
+          if (!same) return reply(res, 409, { error: 'The destinations changed since this page showed them. Check them and turn it On again.', slackChannels: slackPostChannels(login) });
+        }
         userSettings.setSlackPost(login, { on: body?.on, places });
       }
       else return reply(res, 404, { error: 'not found' });
@@ -3092,7 +3098,7 @@ export function createHandler({
   const slackPostChannels = (login) => slackPlaces.get(login) ?? [];
   // Whether a destination is not the one they agreed to when they turned it On (so their sessions skip it).
   function slackPostChanged(login) {
-    const saved = userSettings?.slackPost?.(login);
+    const saved = userSettings?.slackPost?.(login, { places: true });
     return Boolean(saved?.on) && slackPostChannels(login).some((d) => saved.places?.[d.project] !== d.channel);
   }
 

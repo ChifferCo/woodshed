@@ -4008,8 +4008,12 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.deepEqual(done.body.slackChannels, [{ project: 'app', channel: 'C0CONSOLE01' }]);
   assert.doesNotMatch(JSON.stringify(done.body), /xox|secret|SECRET/, 'no token, and no project the person may not use, in any answer');
   assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/);
-  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).body.slackPost.on, true);
-  assert.deepEqual(userSettings.slackPost('sam-ops').places, { app: 'C0CONSOLE01' }, 'On records the destinations they may use, as read by the console');
+  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).status, 409, 'On without the destinations the page showed');
+  const wrongShown = await post(port, '/api/my/slack-post', { on: true, places: { app: 'C0OTHER0001' } }, sam);
+  assert.equal(wrongShown.status, 409, 'On with destinations that are not the current ones turns nothing on');
+  assert.equal((await my()).slackPost.on, false);
+  assert.equal((await post(port, '/api/my/slack-post', { on: true, places: { app: 'C0CONSOLE01' } }, sam)).body.slackPost.on, true);
+  assert.deepEqual(userSettings.slackPost('sam-ops', { places: true }).places, { app: 'C0CONSOLE01' }, 'On records the destinations they may use, as read by the console');
   assert.equal((await my()).slackChannelsChanged, false);
   const wider = slackBoth.channelFor;
   slackBoth.channelFor = () => ({ channel: 'C0WIDER0001', from: 'console' });
@@ -4026,7 +4030,8 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }, { name: 'secret', repo: 'o/secret' }], defaultProject: 'app', saved: false });
   assert.match(JSON.stringify(await my()), /C0SECRET001/, 'warmed while authorized');
   projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false });
+  assert.doesNotMatch(JSON.stringify(await my()), /places/, 'what they agreed to is never in a read');
   const other = await post(port, '/api/my/terminal', { terminal: 'herdr' }, sam);
-  assert.doesNotMatch(JSON.stringify(other.body), /SECRET|secret/, 'an unrelated write never carries destinations');
+  assert.doesNotMatch(JSON.stringify(other.body), /SECRET|secret|places/, 'an unrelated write never carries destinations or what was agreed to');
   assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/, 'and the next read is of what they may use now');
 });

@@ -84,7 +84,7 @@ test('disconnect takes the sign-in out and turns posting off; check marks an end
   assert.deepEqual(await login.disconnect('joel'), { revoked: true });
   assert.ok(calls.some((c) => c.url.includes('auth.revoke') && c.auth === 'Bearer a'), 'revoked at Slack, so a copy left in a home is dead');
   assert.deepEqual((await claudeSettings.peek('joel')).items, {});
-  assert.deepEqual(userSettings.slackPost('joel'), { on: false, connected: null, expired: false, places: {} });
+  assert.deepEqual(userSettings.slackPost('joel'), { on: false, connected: null, expired: false });
 });
 
 test('claude\'s key for the server is its name and a hash of its config', () => {

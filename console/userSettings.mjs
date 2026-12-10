@@ -732,11 +732,14 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     console.log('userSettings: Slack sign-in state changed', { login, expired: Boolean(expired) });
   }
 
-  /** @returns {{on: boolean, connected: {name: string|null, team: string|null}|null, expired: boolean, places: Record<string, string>}} */
-  function slackPost(login) {
+  /**
+   * @param {{places?: boolean}} [opts]  the channels they agreed to, which only posting and its comparison read: never a page's
+   * @returns {{on: boolean, connected: {name: string|null, team: string|null}|null, expired: boolean, places?: Record<string, string>}}
+   */
+  function slackPost(login, { places = false } = {}) {
     const saved = recordFor(login)?.slackPost;
-    if (!saved?.connected) return { on: false, connected: null, expired: false, places: {} };
-    return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired), places: { ...saved.places } };
+    if (!saved?.connected) return { on: false, connected: null, expired: false, ...(places ? { places: {} } : {}) };
+    return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired), ...(places ? { places: { ...saved.places } } : {}) };
   }
 
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */
