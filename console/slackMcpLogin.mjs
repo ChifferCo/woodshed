@@ -154,7 +154,8 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
         // Both tokens: a rotating sign-in's refresh token would otherwise renew it in a session that still holds it.
         const results = [];
         for (const token of [saved.accessToken, saved.refreshToken].filter(Boolean)) {
-          const answer = await slackJson('https://slack.com/api/auth.revoke', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+          // Each on its own: one that times out does not skip the other.
+          const answer = await slackJson('https://slack.com/api/auth.revoke', { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => null);
           results.push(Boolean(answer?.ok));
         }
         revoked = results.length > 0 && results.every(Boolean);

@@ -3065,13 +3065,17 @@ export function createHandler({
       if (action === 'connect') return reply(res, 200, slackMcpLogin.begin(login));
       if (action === 'complete') await slackMcpLogin.complete(login, body?.url);
       else if (action === 'disconnect') revoked = (await slackMcpLogin.disconnect(login)).revoked;
-      else if (action === '') userSettings.setSlackPost(login, body);
+      else if (action === '') {
+        // What they agree to is what they may use as of now: read here, not taken from the page.
+        const places = body?.on === true ? Object.fromEntries((await readSlackPlaces(login)).map((d) => [d.project, d.channel])) : undefined;
+        userSettings.setSlackPost(login, { on: body?.on, places });
+      }
       else return reply(res, 404, { error: 'not found' });
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       throw err;
     }
-    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannels: await readSlackPlaces(login).then(() => slackPostChannels(login)), ...(revoked === null ? {} : { slackRevoked: revoked }) });
+    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannels: await readSlackPlaces(login).then(() => slackPostChannels(login)), slackChannelsChanged: slackPostChanged(login), ...(revoked === null ? {} : { slackRevoked: revoked }) });
   }
 
   // Where each project the person may use has its pull requests posted (by the console's bot, and so by a private
@@ -3086,6 +3090,11 @@ export function createHandler({
     return places;
   }
   const slackPostChannels = (login) => slackPlaces.get(login) ?? [];
+  // Whether a destination is not the one they agreed to when they turned it On (so their sessions skip it).
+  function slackPostChanged(login) {
+    const saved = userSettings?.slackPost?.(login);
+    return Boolean(saved?.on) && slackPostChannels(login).some((d) => saved.places?.[d.project] !== d.channel);
+  }
 
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
   async function mySessionViewWrite(req, res, login) {
@@ -3930,7 +3939,7 @@ export function createHandler({
       // Whether the Slack sign-in saved for their sessions still works (slackMcpLogin.check), once connected.
       if (slackMcpLogin) await slackMcpLogin.check(user.login).catch((err) => console.warn('slackMcp: sign-in not checked', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));
       // Destinations as of this read, never a cached list: other writes' answers leave them out.
-      return reply(res, 200, { ...myView(user.login), slackChannels: slackPostChannels(user.login) });
+      return reply(res, 200, { ...myView(user.login), slackChannels: slackPostChannels(user.login), slackChannelsChanged: slackPostChanged(user.login) });
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));
     if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });

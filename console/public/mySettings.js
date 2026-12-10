@@ -784,9 +784,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   let slackPostPasting = false;
   // The destinations come with the page's read and the row's own answers, not with other settings' answers.
   let slackPostPlaces = [];
+  let slackPostChanged = false;
   function slackPostCard() {
     const current = me.slackPost ?? { on: false, connected: null, expired: false };
-    if (me.slackChannels) slackPostPlaces = me.slackChannels;
+    if (me.slackChannels) {
+      slackPostPlaces = me.slackChannels;
+      slackPostChanged = Boolean(me.slackChannelsChanged);
+    }
     const who = current.connected;
     const disabled = busy.has('slackPost') || !me.available;
     const post = (path, body, done) => act({
@@ -849,6 +853,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     note.push(!places.length ? 'no channel is set on Console settings, so nothing posts'
       : same ? ['posts to ', h('span', { class: 'mono' }, places[0].channel), ', where the console\u2019s bot posts pull requests']
         : ['posts to ', places.map((d, i) => [i ? ', ' : '', h('span', { class: 'mono' }, d.channel), ` (${d.project})`]), ', where the console\u2019s bot posts each project\u2019s pull requests']);
+    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so your sessions skip it. Turn it Off and On again to agree to the ones above.'));
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',

@@ -2089,7 +2089,13 @@ export function createFleet({
     // A watch keeps null for the default project, which has a channel of its own to resolve.
     const project = item.project ?? defaultProject(config).name;
     const channel = slack?.channelFor?.(project)?.channel;
-    return channel ? { channel } : null;
+    // Only where the owner agreed to when they turned it On: a channel changed since (a project's own one removed, so the
+    // wider console one applies) is not posted to unasked. Turning it Off and On again agrees to what is there now.
+    if (!channel || own.places?.[project] !== channel) {
+      if (channel) console.log('fleet: Slack post skipped, the channel is not the one the owner agreed to', { project, owner });
+      return null;
+    }
+    return { channel };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.

@@ -4009,6 +4009,12 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.doesNotMatch(JSON.stringify(done.body), /xox|secret|SECRET/, 'no token, and no project the person may not use, in any answer');
   assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/);
   assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).body.slackPost.on, true);
+  assert.deepEqual(userSettings.slackPost('sam-ops').places, { app: 'C0CONSOLE01' }, 'On records the destinations they may use, as read by the console');
+  assert.equal((await my()).slackChannelsChanged, false);
+  const wider = slackBoth.channelFor;
+  slackBoth.channelFor = () => ({ channel: 'C0WIDER0001', from: 'console' });
+  assert.equal((await my()).slackChannelsChanged, true, 'a channel changed since they agreed is said, and their sessions skip it');
+  slackBoth.channelFor = wider;
   assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 1, 'the sign-in is in their shared Claude settings');
   const off = await post(port, '/api/my/slack-post/disconnect', {}, sam);
   assert.deepEqual([off.status, off.body.slackPost.connected, off.body.slackPost.on], [200, null, false]);

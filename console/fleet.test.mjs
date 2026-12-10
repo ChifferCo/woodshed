@@ -1743,6 +1743,7 @@ test('a watched private session\'s pass note names the channel the bot posts to:
     ['nothing when the console has no channel', { on: true, connected, expired: false }, '', 'console', null],
     ['nothing when their Slack sign-in ended: the session is not asked, so never asks for /mcp', { on: true, connected, expired: true }, 'CPRJ0000001', 'project', null],
     ['nothing when they never connected', { on: true, connected: null, expired: false }, 'CPRJ0000001', 'project', null],
+    ['nothing when the channel is not the one they agreed to (a project\'s own was removed, the console\'s applies)', { on: true, connected, expired: false, places: { r: 'CPRJ0000001', o: 'CPRJ0000001' } }, 'CWIDE000001', 'console', null],
   ];
   for (const [why, own, channel, from, expected] of cases) {
     const asked = [];
@@ -1750,7 +1751,9 @@ test('a watched private session\'s pass note names the channel the bot posts to:
       available: true, posts: [], async postPr() { return true; },
       channelFor(project) { asked.push(project); return { channel, from }; },
     };
-    const userSettings = { slackPost: () => own, usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+    // They agreed to each project's channel as it is, unless the case names others.
+    const agreed = own.places ?? new Proxy({}, { get: () => channel });
+    const userSettings = { slackPost: () => ({ ...own, places: agreed }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
     const { fleet, github, statuses, session, calls } = await sessionWithPull({ createdAt: '2026-10-20T09:00:00Z', slack, userSettings });
     session.owner = 'joel';
     github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-20T09:00:00Z', state: 'open', head: { sha: 'def' }, user: { login: 'Joel' } });
@@ -1772,7 +1775,7 @@ test('a watched private session\'s pass note names the channel the bot posts to:
 
 test('a session asked to post its pull request as its owner is not asked again once stopped and resumed on it', async () => {
   const slack = { available: true, posts: [], async postPr() { return true; }, channelFor: () => ({ channel: 'CPRJ0000001', from: 'project' }) };
-  const userSettings = { slackPost: () => ({ on: true, connected: { name: 'joel', team: 'Acme' }, expired: false }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+  const userSettings = { slackPost: () => ({ on: true, connected: { name: 'joel', team: 'Acme' }, expired: false, places: new Proxy({}, { get: () => 'CPRJ0000001' }) }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
   const { fleet, github, statuses, calls, store, advance } = setup({ slack, userSettings });
   const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
   github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-21T10:05:00Z', state: 'open', head: { sha: 'abc' }, user: { login: 'joel' } });

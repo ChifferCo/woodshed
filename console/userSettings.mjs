@@ -699,14 +699,16 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    * Whether the person's private sessions post their pull request to Slack as them, with the Slack MCP, once it passed
    * its review and suites (prAnnouncer.mjs). Off by default, and On only with Slack connected (setSlackConnection): the
    * channel is the bot's own for the project, never typed here.
-   * @param {{on?: boolean}} values
+   * @param {{on?: boolean, places?: Record<string, string>}} values  `places`: each project's channel as shown to the person
+   *   when they turned it On; a session posts only where this says, so a channel changed since is not posted to unasked
    * @throws {Error}  shown on the page, for On with no Slack sign-in
    */
   function setSlackPost(login, values) {
     const on = values?.on === true;
     const saved = recordFor(login)?.slackPost;
     if (on && !saved?.connected) throw Object.assign(new Error('connect Slack first: it posts as you, with your own sign-in'), { shown: true, status: 409 });
-    touch(login, { slackPost: saved?.connected ? { ...saved, on } : null });
+    const places = on ? Object.fromEntries(Object.entries(values?.places ?? {}).filter(([k, v]) => typeof v === 'string' && typeof k === 'string')) : saved?.places;
+    touch(login, { slackPost: saved?.connected ? { ...saved, on, places } : null });
     console.log('userSettings: Slack post changed', { login, on });
   }
 
@@ -718,7 +720,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   function setSlackConnection(login, who) {
     const saved = recordFor(login)?.slackPost;
     if (!who) touch(login, { slackPost: null });
-    else touch(login, { slackPost: { on: Boolean(saved?.on), connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
+    else touch(login, { slackPost: { on: Boolean(saved?.on), places: saved?.places, connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
     console.log('userSettings: Slack connection changed', { login, connected: Boolean(who) });
   }
 
@@ -730,11 +732,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     console.log('userSettings: Slack sign-in state changed', { login, expired: Boolean(expired) });
   }
 
-  /** @returns {{on: boolean, connected: {name: string|null, team: string|null}|null, expired: boolean}} */
+  /** @returns {{on: boolean, connected: {name: string|null, team: string|null}|null, expired: boolean, places: Record<string, string>}} */
   function slackPost(login) {
     const saved = recordFor(login)?.slackPost;
-    if (!saved?.connected) return { on: false, connected: null, expired: false };
-    return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired) };
+    if (!saved?.connected) return { on: false, connected: null, expired: false, places: {} };
+    return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired), places: { ...saved.places } };
   }
 
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */
