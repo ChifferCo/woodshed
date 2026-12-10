@@ -697,26 +697,44 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
 
   /**
    * Whether the person's private sessions post their pull request to Slack as them, with the Slack MCP, once it passed
-   * its review and suites (prAnnouncer.mjs), and to which channel. Off by default; no channel means the project's own.
-   * @param {{on?: boolean, channel?: string|null}} values
-   * @throws {Error}  shown on the page, for a channel that is no name or ID
+   * its review and suites (prAnnouncer.mjs). Off by default, and On only with Slack connected (setSlackConnection): the
+   * channel is the bot's own for the project, never typed here.
+   * @param {{on?: boolean}} values
+   * @throws {Error}  shown on the page, for On with no Slack sign-in
    */
   function setSlackPost(login, values) {
     const on = values?.on === true;
-    const channel = String(values?.channel ?? '').trim();
-    // Only the ID: a name could resolve in another workspace under the person's own sign-in. Checked only when on.
-    if (on && channel) {
-      if (secretContent(channel)) throw Object.assign(new Error('that holds what looks like a key: it is never saved. Give a channel ID such as C0123ABCDEF'), { shown: true, status: 400 });
-      if (!/^[CG][A-Z0-9]{8,20}$/.test(channel)) throw Object.assign(new Error('the channel is its ID, such as C0123ABCDEF (in Slack: the channel\'s details, at the bottom)'), { shown: true, status: 400 });
-    }
-    touch(login, { slackPost: on ? { on: true, channel: channel || null } : null });
-    console.log('userSettings: Slack post changed', { login, on, channel: Boolean(channel) });
+    const saved = recordFor(login)?.slackPost;
+    if (on && !saved?.connected) throw Object.assign(new Error('connect Slack first: it posts as you, with your own sign-in'), { shown: true, status: 409 });
+    touch(login, { slackPost: saved?.connected ? { ...saved, on } : null });
+    console.log('userSettings: Slack post changed', { login, on });
   }
 
-  /** @returns {{on: boolean, channel: string|null}} */
+  /**
+   * Remembers (or forgets, with null) that the person's saved Claude settings hold a Slack MCP sign-in, and who it is.
+   * Forgetting turns posting off: there is nothing to post with.
+   * @param {{name: string|null, team: string|null}|null} who
+   */
+  function setSlackConnection(login, who) {
+    const saved = recordFor(login)?.slackPost;
+    if (!who) touch(login, { slackPost: null });
+    else touch(login, { slackPost: { on: Boolean(saved?.on), connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
+    console.log('userSettings: Slack connection changed', { login, connected: Boolean(who) });
+  }
+
+  /** The sign-in stopped working (or works again): the row says Reconnect, and sessions skip the post. */
+  function setSlackExpired(login, expired) {
+    const saved = recordFor(login)?.slackPost;
+    if (!saved?.connected || Boolean(saved.expired) === Boolean(expired)) return;
+    touch(login, { slackPost: { ...saved, expired: Boolean(expired) } });
+    console.log('userSettings: Slack sign-in state changed', { login, expired: Boolean(expired) });
+  }
+
+  /** @returns {{on: boolean, connected: {name: string|null, team: string|null}|null, expired: boolean}} */
   function slackPost(login) {
     const saved = recordFor(login)?.slackPost;
-    return saved?.on ? { on: true, channel: saved.channel ?? null } : { on: false, channel: null };
+    if (!saved?.connected) return { on: false, connected: null, expired: false };
+    return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired) };
   }
 
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */
@@ -786,7 +804,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, slackPost, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, setSlackConnection, setSlackExpired, slackPost, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

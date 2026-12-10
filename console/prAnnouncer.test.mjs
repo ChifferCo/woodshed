@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createPrAnnouncer } from './prAnnouncer.mjs';
-import { feedbackFor, ownerPostChannel, passedNotesFor } from './prMessages.mjs';
+import { feedbackFor, passedNotesFor } from './prMessages.mjs';
 import { reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
@@ -1804,7 +1804,8 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   assert.equal(told.length, 1);
   assert.match(told[0], /post it now to channel ID C0123ABCDEF with the Slack MCP/);
   assert.match(told[0], /<PR title> - <PR link> - <risk>/);
-  assert.match(told[0], /\/mcp/);
+  assert.doesNotMatch(told[0], /\/mcp/, 'the session never asks for a sign-in');
+  assert.match(told[0], /already saved/);
   assert.match(told[0], /never any other way/);
   assert.equal(store.state.slackPending[0].ownPostAsked, true, 'remembered on the watch, for the next commit\'s pass');
   const pull = github.pull;
@@ -1814,16 +1815,4 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   await watcher.check();
   assert.equal(told.length, 2, 'the next green commit is told');
   assert.doesNotMatch(told[1], /Slack MCP/, 'but not asked to post again');
-});
-
-test('the pass note names no channel for the session to ask for when none is set', () => {
-  const text = passedNotesFor({ number: 7, sha: 'abcdef1', review: null, suites: [], gates: GATES, post: { channel: null } });
-  assert.match(text, /ask them here which one/);
-});
-
-test('the owner\'s post goes to their channel, else the project\'s own, never the console-wide one', () => {
-  assert.equal(ownerPostChannel('CMINE000001', { channel: 'CPROJ000001', from: 'project' }), 'CMINE000001');
-  assert.equal(ownerPostChannel(null, { channel: 'CPROJ000001', from: 'project' }), 'CPROJ000001');
-  assert.equal(ownerPostChannel(null, { channel: 'CWIDE000001', from: 'console' }), null, 'the session asks instead');
-  assert.equal(ownerPostChannel(null, undefined), null);
 });

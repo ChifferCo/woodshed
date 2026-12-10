@@ -1735,19 +1735,22 @@ for (const [what, fields, author] of [
   });
 }
 
-test('a watched private session\'s pass note names the owner\'s channel, else the default project\'s own, never the console-wide one', async () => {
+test('a watched private session\'s pass note names the channel the bot posts to: the project\'s own, else the console\'s', async () => {
+  const connected = { name: 'joel', team: 'Acme' };
   const cases = [
-    ['the owner\'s own channel wins', 'COWN0000001', { default: 'CPRJ0000001' }, 'COWN0000001'],
-    ['else the project\'s own, the default project\'s for a watch with no project', null, { default: 'CPRJ0000001' }, 'CPRJ0000001'],
-    ['else none, though the console has a channel', null, {}, null],
+    ['the default project\'s own channel, for a watch with no project', { on: true, connected, expired: false }, 'CPRJ0000001', 'project', 'CPRJ0000001'],
+    ['else the console\'s PR channel', { on: true, connected, expired: false }, 'CWIDE000001', 'console', 'CWIDE000001'],
+    ['nothing when the console has no channel', { on: true, connected, expired: false }, '', 'console', null],
+    ['nothing when their Slack sign-in ended: the session is not asked, so never asks for /mcp', { on: true, connected, expired: true }, 'CPRJ0000001', 'project', null],
+    ['nothing when they never connected', { on: true, connected: null, expired: false }, 'CPRJ0000001', 'project', null],
   ];
-  for (const [why, own, projectChannels, expected] of cases) {
+  for (const [why, own, channel, from, expected] of cases) {
     const asked = [];
     const slack = {
       available: true, posts: [], async postPr() { return true; },
-      channelFor(project) { asked.push(project); const c = project === null ? undefined : projectChannels.default; return c ? { channel: c, from: 'project' } : { channel: 'CWIDE000001', from: 'console' }; },
+      channelFor(project) { asked.push(project); return { channel, from }; },
     };
-    const userSettings = { slackPost: () => ({ on: true, channel: own }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+    const userSettings = { slackPost: () => own, usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
     const { fleet, github, statuses, session, calls } = await sessionWithPull({ createdAt: '2026-10-20T09:00:00Z', slack, userSettings });
     session.owner = 'joel';
     github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-20T09:00:00Z', state: 'open', head: { sha: 'def' }, user: { login: 'Joel' } });
@@ -1757,17 +1760,19 @@ test('a watched private session\'s pass note names the owner\'s channel, else th
     await fleet.tick();
     const note = calls.statusd.filter((c) => c.path === '/send').map((c) => c.body.text).find((t) => /passed its review/.test(t));
     assert.ok(note, why);
-    assert.match(note, /post it now to/, why);
-    if (expected) assert.match(note, new RegExp(`channel ID ${expected}`), why);
-    else assert.match(note, /ask them here which one/, why);
-    assert.doesNotMatch(note, /CWIDE000001/, `${why}: never the console-wide channel`);
-    if (!own) assert.ok(!asked.includes(null), `${why}: a watch's null project is resolved to the default project's name first`);
+    if (expected) {
+      assert.match(note, new RegExp(`post it now to channel ID ${expected}`), why);
+      assert.ok(!asked.includes(null), `${why}: a watch's null project is resolved to the default project's name first`);
+    } else {
+      assert.doesNotMatch(note, /Slack MCP/, why);
+    }
+    assert.doesNotMatch(note, /\/mcp/, why);
   }
 });
 
 test('a session asked to post its pull request as its owner is not asked again once stopped and resumed on it', async () => {
   const slack = { available: true, posts: [], async postPr() { return true; }, channelFor: () => ({ channel: 'CPRJ0000001', from: 'project' }) };
-  const userSettings = { slackPost: () => ({ on: true, channel: null }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+  const userSettings = { slackPost: () => ({ on: true, connected: { name: 'joel', team: 'Acme' }, expired: false }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
   const { fleet, github, statuses, calls, store, advance } = setup({ slack, userSettings });
   const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
   github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-21T10:05:00Z', state: 'open', head: { sha: 'abc' }, user: { login: 'joel' } });

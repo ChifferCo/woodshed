@@ -37,7 +37,9 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
-//   POST /api/my/slack-post           {"on": bool, "channel"?: string}  whether my sessions post their PR to Slack as me
+//   POST /api/my/slack-post           {"on": bool}  whether my sessions post their PR to Slack as me (needs Slack connected)
+//   POST /api/my/slack-post/connect   {}  Slack's Allow page for me, {url}; /complete {"url"} finishes it with the address Slack
+//                                     sent me to; /disconnect removes the sign-in (slackMcpLogin.mjs)
 //   GET  /api/my/orchestrator         my orchestrator's settings and what it is doing now (orchestrator.mjs)
 //   POST /api/my/orchestrator         {"on"?, "when"?, "days"?, "from"?, "to"?, "timeZone"?, "outside"?, "answering"?}
 //                                     any of them; the rest kept
@@ -1006,7 +1008,7 @@ export function createHandler({
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
-  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null,
+  cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null, slackMcpLogin = null,
 }) {
   // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
   const hostScope = hostScopeOf(hostSettings);
@@ -1930,6 +1932,7 @@ export function createHandler({
       // Each project the person may start on that is not ready, by name (databaseGate.mjs), as last read.
       // What each agent's default model and effort is, per agent (readSavedChoices): null before the first look.
       agentDefaults: choicesSeen.get(login) ?? null,
+      slackChannel: slackPostChannel(),
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
@@ -3043,8 +3046,12 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
-  /** My settings' Slack row: whether their sessions post their pull request as them (userSettings.setSlackPost). */
-  async function mySlackPostWrite(req, res, login) {
+  /**
+   * My settings' Slack row (userSettings.setSlackPost, slackMcpLogin.mjs): `{on}` turns posting on or off; `connect`
+   * answers Slack's Allow page for this person, `complete` takes the address Slack sent them to, `disconnect` removes
+   * the sign-in.
+   */
+  async function mySlackPostWrite(req, res, login, action) {
     if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
     if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
     let body;
@@ -3054,12 +3061,22 @@ export function createHandler({
       return reply(res, 400, { error: err.message });
     }
     try {
-      userSettings.setSlackPost(login, body);
+      if (action && !slackMcpLogin) return reply(res, 409, { error: 'this console cannot connect Slack for your sessions' });
+      if (action === 'connect') return reply(res, 200, slackMcpLogin.begin(login));
+      if (action === 'complete') await slackMcpLogin.complete(login, body?.url);
+      else if (action === 'disconnect') await slackMcpLogin.disconnect(login);
+      else if (action === '') userSettings.setSlackPost(login, body);
+      else return reply(res, 404, { error: 'not found' });
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
       throw err;
     }
-    return reply(res, 200, { slackPost: userSettings.slackPost(login) });
+    return reply(res, 200, { slackPost: userSettings.slackPost(login), slackChannel: slackPostChannel() });
+  }
+
+  /** The channel a session's post goes to, for the row to show: the project's own, else the console's PR channel. */
+  function slackPostChannel() {
+    return slack?.channelFor?.(defaultProject(config).name)?.channel || null;
   }
 
   // Kept with the person's pins, so it needs no secret store, and with no sign-in it is the console's one person's.
@@ -3309,7 +3326,8 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
-    if (pathname === '/api/my/slack-post') return mySlackPostWrite(req, res, login);
+    const slackPostRoute = /^\/api\/my\/slack-post(?:\/(connect|complete|disconnect))?$/.exec(pathname);
+    if (slackPostRoute) return mySlackPostWrite(req, res, login, slackPostRoute[1] ?? '');
     if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);
     const mySlack = MY_SLACK_RE.exec(pathname);
     if (mySlack) {
@@ -3901,6 +3919,8 @@ export function createHandler({
       if (grokLogin && userSettings?.view(user.login).agentAuth?.grok?.set) {
         await grokLogin.status(user.login).catch((err) => console.warn('grokLogin: state not read', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));
       }
+      // Whether the Slack sign-in saved for their sessions still works (slackMcpLogin.check), once connected.
+      if (slackMcpLogin) await slackMcpLogin.check(user.login).catch((err) => console.warn('slackMcp: sign-in not checked', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));
       return reply(res, 200, myView(user.login));
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));

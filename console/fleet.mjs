@@ -19,7 +19,7 @@ import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
-import { GAVE_UP_TEXT, ownerPostChannel } from './prMessages.mjs';
+import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
@@ -2077,18 +2077,19 @@ export function createFleet({
     if (session && !prOwnerPostAsked(item)) update(session, { ownerPostAsked: [...(session.ownerPostAsked ?? []), ownerPostKey(item)] });
   }
 
-  // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: their own
-  // channel, else the project's (null when neither is set, and the session asks).
+  // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: the channel the
+  // console's bot posts this project's pull requests to (the project's own, else the console's). Null when they did not,
+  // when their Slack sign-in is not working (the session skips the post rather than ask for one), or when there is no channel.
   function prOwnerPost(item) {
     const session = find(item.sessionId);
     const owner = session?.owner;
     // Only claude's sessions have the Slack plugin to post with.
     const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner);
-    if (!own?.on) return null;
+    if (!own?.on || !own.connected || own.expired) return null;
     // A watch keeps null for the default project, which has a channel of its own to resolve.
     const project = item.project ?? defaultProject(config).name;
-    // Only the project's own channel: the console-wide one is the bot's, and not a place the owner chose for their post.
-    return { channel: ownerPostChannel(own.channel, slack?.channelFor?.(project)) };
+    const channel = slack?.channelFor?.(project)?.channel;
+    return channel ? { channel } : null;
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.

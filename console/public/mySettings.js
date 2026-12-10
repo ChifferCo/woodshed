@@ -775,35 +775,85 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   }
 
   // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
-  // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
+  // suites (prAnnouncer.mjs). Off by default. Turning it On signs you in to Slack from here (slackMcpLogin.mjs): Slack's
+  // own Allow page opens, and since it sends the browser to an address only a computer running claude answers, you paste
+  // the address it landed on. The sign-in is kept for your private sessions; the channel is the bot's own, never typed.
   const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
-  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'Channel ID, e.g. C0123ABCDEF', style: 'width: 14rem' });
-  // What was typed while a save has not been taken: kept through a refusal, so it can be corrected.
-  let slackPostDraft = null;
-  slackPostChannel.addEventListener('input', () => { slackPostDraft = slackPostChannel.value; });
+  const slackPostUrl = h('input', { id: 'slack-post-url', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'http://localhost:3118/callback?code=…', style: 'width: 24rem; max-width: 100%' });
+  // Between Slack's page opening and the address being pasted: null, or the start of the sign-in.
+  let slackPostPasting = false;
   function slackPostCard() {
-    const current = me.slackPost ?? { on: false, channel: null };
-    if (slackPostDraft !== null) slackPostChannel.value = slackPostDraft;
-    else if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
-    slackPostChannel.disabled = busy.has('slackPost');
-    // The box is read before act() draws the page again, which puts the saved value back in it.
-    const save = (on) => {
-      const channel = slackPostChannel.value;
-      return act({
-        card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
-        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; slackPostDraft = null; },
-      });
+    const current = me.slackPost ?? { on: false, connected: null, expired: false };
+    const who = current.connected;
+    const disabled = busy.has('slackPost') || !me.available;
+    const post = (path, body, done) => act({
+      card: 'slackPost', note: slackPostStatus, done,
+      call: async () => { me = { ...me, ...(await W.postJson(path, body)) }; },
+    });
+    // Slack's page is opened in the click itself, which a browser lets through: the address comes after.
+    const connect = async (turnOn) => {
+      const tab = window.open('', '_blank');
+      busy.add('slackPost');
+      slackPostStatus.textContent = 'Opening Slack…';
+      slackPostStatus.classList.remove('is-error');
+      render();
+      try {
+        const { url } = await W.postJson('/api/my/slack-post/connect', {});
+        if (tab) tab.location.href = url;
+        else window.open(url, '_blank');
+        slackPostPasting = turnOn ? 'on' : 'reconnect';
+        slackPostUrl.value = '';
+        slackPostStatus.textContent = 'In Slack, press Allow. The page it sends you to will not load: copy its whole address from the address bar and paste it here.';
+      } catch (err) {
+        tab?.close();
+        slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        slackPostStatus.classList.add('is-error');
+      }
+      busy.delete('slackPost');
+      render();
     };
-    return line('Post my sessions\u2019 PRs to Slack', [
-      current.on
-        ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
-        : 'Off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot.',
-      slackPostStatus,
-    ], [
-      seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
-      h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel ID (empty: the project\u2019s channel)'), slackPostChannel,
-      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost') || !current.on, onclick: () => save(true) }, 'Save channel'),
-    ], { id: 'my-slack-post' });
+    const finish = async () => {
+      const turnOn = slackPostPasting === 'on';
+      busy.add('slackPost');
+      slackPostStatus.textContent = 'Connecting…';
+      slackPostStatus.classList.remove('is-error');
+      render();
+      try {
+        me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: slackPostUrl.value })) };
+        if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true })) };
+        slackPostPasting = false;
+        slackPostStatus.textContent = turnOn ? 'Connected. A session that passes its review from now on posts.' : 'Connected.';
+      } catch (err) {
+        slackPostPasting = false;
+        slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        slackPostStatus.classList.add('is-error');
+        console.warn('Slack sign-in not completed:', err.message);
+      }
+      busy.delete('slackPost');
+      render();
+    };
+    const note = [];
+    if (who) {
+      note.push(h('span', { class: 'mono' }, `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`));
+      note.push(' \u00b7 ', me.slackChannel ? ['posts to ', h('span', { class: 'mono' }, me.slackChannel), ', the channel the console\u2019s bot posts pull requests to'] : 'no channel is set on Console settings, so nothing posts');
+    }
+    const text = current.expired
+      ? 'Your Slack sign-in ended. Your sessions skip the post until you reconnect.'
+      : current.on
+        ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread.'
+        : 'Off: a private Claude session\u2019s pull request is not posted to Slack as you. Turning it On connects your Slack.';
+    const controls = [
+      seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
+        (v) => (v === 'on' && (!who || current.expired) ? connect(true) : post('/api/my/slack-post', { on: v === 'on' }, v === 'on' ? 'Saved. A session that passes its review from now on is asked to post.' : 'Saved.')), disabled),
+    ];
+    if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
+    if (who) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => post('/api/my/slack-post/disconnect', {}, 'Slack disconnected.') }, 'Disconnect Slack'));
+    const paste = slackPostPasting ? h('div', { class: 'form-row' }, [
+      h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl,
+      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
+      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
+    ]) : null;
+    return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, paste, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
 
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this

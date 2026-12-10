@@ -133,24 +133,13 @@ export function conflictFor({ number, sha, base, gates, watch = false }) {
 }
 
 /**
- * @param {{number: number, channel: string|null}} args  `channel` is where the owner wants it, null for none to name
+ * @param {{number: number, channel: string}} args  `channel` is where the console's bot posts this project's pull requests
  * @returns {string}  what a My Woodshed session is told when its owner asked for its pull request to be posted to Slack as them
  */
 export function slackPostFor({ number, channel }) {
-  const where = channel ? `to channel ID ${channel}` : 'to the channel your owner names (none is set: ask them here which one)';
-  return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now ${where} with the Slack MCP (the \`slack\` plugin), never any other way. `
+  return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now to channel ID ${channel} with the Slack MCP (the \`slack\` plugin), never any other way. `
     + `The message is one line, \`<PR title> - <PR link> - <risk>\`, the risk being the review's Merge risk tag (🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted); `
     + 'then reply in that message\'s thread with the decision brief: what changed and why, the merge risk and what drives it, what QA covered, the decisions left for the owner, and any check that is not green. '
-    + 'If Slack is not signed in, ask your owner here to run `/mcp`, pick `slack` and sign in, and post once they have: do not use any other way to post. '
+    + 'Their Slack sign-in is already saved. If the Slack tool says it is not signed in, do not ask them to sign in and do not use any other way to post: say in one line that the post was skipped and why. '
     + `Post it once: a fix you push for PR #${number} after this is not posted again. Then carry on, this session keeps running.`;
-}
-
-/**
- * @param {string|null} own  the owner's own channel ID, if they set one
- * @param {{channel: string, from: 'project'|'console'}|undefined} found  what the bot's settings give the project
- * @returns {string|null}  where the owner's post goes: theirs, else the project's own channel, never the console-wide one
- *   (the bot's), so the session asks when there is neither
- */
-export function ownerPostChannel(own, found) {
-  return own ?? (found?.from === 'project' && found.channel ? found.channel : null);
 }

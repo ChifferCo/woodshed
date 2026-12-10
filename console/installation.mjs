@@ -57,6 +57,7 @@ import { ACTIVE_STATUSES, prUrlsOf } from './sessions.mjs';
 import { APP_KEY_SECRET, createSettings } from './settings.mjs';
 import { createGitHubUser } from './githubUser.mjs';
 import { createClaudeSettings } from './claudeSettings.mjs';
+import { createSlackMcpLogin } from './slackMcpLogin.mjs';
 import { createProjectReader } from './projectFile.mjs';
 import { checkEnvSources, createRepoSettings } from './repoSettings.mjs';
 import { createRepoTriggers } from './repoTriggers.mjs';
@@ -418,6 +419,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     readiness: projectReadiness,
   });
   const userSettings = createUserSettings({ store, secrets });
+  const slackMcpLogin = claudeSettings ? createSlackMcpLogin({ claudeSettings, userSettings }) : null;
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
@@ -639,6 +641,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
   }) : null;
   const handle = createHandler({
+    slackMcpLogin,
     config, fleet, orchestrators, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
     prChips, members, asks, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,

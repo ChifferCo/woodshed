@@ -1188,6 +1188,19 @@ that it fetches no managed settings or organization policy with a custom base
 URL (`/status` says so). The docker launcher's sessions, which get the team key
 in their env file, use it directly.
 
+### Posting my sessions' PRs to Slack as me
+
+My settings → Sessions → "Post my sessions' PRs to Slack". Turning it On connects Slack from the page
+(`slackMcpLogin.mjs`): `POST /api/my/slack-post/connect` makes Slack's Allow page for the person (the Slack plugin's own
+public client, PKCE, redirect `http://localhost:3118/callback`), and since Slack sends the browser to an address that only
+a computer running claude answers, the person pastes the address it landed on (`/complete`). The console trades its code
+for a sign-in and keeps it as an `mcpOAuth` item of the person's shared Claude settings (`claudeSettings.mjs`), so each of
+their private sessions starts signed in; it is never handed to a shared session, review, QA run or question. Off keeps the
+sign-in, **Disconnect Slack** (`/disconnect`) removes it and turns posting off, and a sign-in whose access token ran out
+with no refresh token shows **Reconnect Slack** (`slackMcp: …` log lines, never a token). A passing pull request asks the
+session to post only while the sign-in works, to the channel the console's bot posts that project's pull requests to
+(the project's own, else Console settings'), never one typed here.
+
 ### The orchestrator
 
 A person's orchestrator is one private session of theirs that follows their other sessions, tells them only what needs
