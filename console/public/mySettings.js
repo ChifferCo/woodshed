@@ -501,21 +501,57 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   function slackChange(path, body, done) {
     return act({ card: 'slack', note: slackStatus, done, call: async () => { me = await W.postJson(path, body); } });
   }
+  // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
+  // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
+  const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
+  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'Channel ID, e.g. C0123ABCDEF', style: 'width: 14rem' });
+  // What was typed while a save has not been taken: kept through a refusal, so it can be corrected.
+  let slackPostDraft = null;
+  slackPostChannel.addEventListener('input', () => { slackPostDraft = slackPostChannel.value; });
+  function slackPostParts() {
+    const current = me.slackPost ?? { on: false, channel: null };
+    if (slackPostDraft !== null) slackPostChannel.value = slackPostDraft;
+    else if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
+    slackPostChannel.disabled = busy.has('slackPost');
+    // The box is read before act() draws the page again, which puts the saved value back in it.
+    const save = (on) => {
+      const channel = slackPostChannel.value;
+      return act({
+        card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
+        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; slackPostDraft = null; },
+      });
+    };
+    return [
+      h('p', { class: 'sub' }, current.on
+        ? 'Posting on: when a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
+        : 'Posting off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot. This uses the Slack sign-in of the session\u2019s own /mcp, not the link above.'),
+      slackPostStatus,
+      h('div', { class: 'set-actions' },
+        seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
+        h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel ID (empty: the project\u2019s channel)'), slackPostChannel,
+        h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost') || !current.on, onclick: () => save(true) }, 'Save channel')),
+    ];
+  }
+
   function slackCard() {
-    if (!me.slack) return null;
+    const post = slackPostParts();
+    // No Slack links on this console: the switch still shows, since posting uses the session's own Slack MCP sign-in.
+    if (!me.slack) return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, (me.slackPost?.on ? 'Posting on' : 'Posting off')), value: 'Post your private sessions\u2019 pull requests to Slack as you' }, ...post);
     const link = me.slack.link;
+    const forQuestions = 'The link is for questions you ask the bot in Slack. ';
     if (!link) {
       return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not linked'), value: 'An admin links your Slack account on People' },
-        h('p', { class: 'sub' }, 'The console matches it by your GitHub email when you sign in, if Slack has the same one. Until then, questions you ask the bot in Slack run on the team key.'));
+        h('p', { class: 'sub' }, forQuestions + 'The console matches it by your GitHub email when you sign in, if Slack has the same one. Until then, questions you ask the bot in Slack run on the team key.'),
+        ...post);
     }
     const name = link.name || link.slackId;
     if (link.confirmed) {
       return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill is-ok' }, 'Confirmed'), value: `Linked to ${name}` },
-        h('p', { class: 'sub' }, link.how === 'manual' ? 'An admin linked it on People.' : 'Matched by your email, and confirmed.'),
-        slackStatus);
+        h('p', { class: 'sub' }, forQuestions + (link.how === 'manual' ? 'An admin linked it on People.' : 'Matched by your email, and confirmed.')),
+        slackStatus, ...post);
     }
     return row({ id: 'my-slack', title: 'Slack', pill: h('span', { class: 'pill' }, 'Not confirmed'), value: `Matched by your email to ${name}. Is this you?` },
-      h('p', { class: 'sub' }, `Questions you ask the bot in Slack run on your Claude only once you confirm this is your Slack account. If ${name} is not you, say so: the link goes, and the console does not match that account to you again.`),
+      h('p', { class: 'sub' }, forQuestions + `Questions you ask the bot in Slack run on your Claude only once you confirm this is your Slack account. If ${name} is not you, say so: the link goes, and the console does not match that account to you again.`),
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: busy.has('slack'), onclick: () => slackChange('/api/my/slack/confirm', { slackId: link.slackId }, 'Confirmed.') }, 'Yes, this is me'),
         h('button', {
@@ -523,7 +559,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
             if (window.confirm(`${name} is not you? The link goes, and it is not matched to you again.`)) slackChange('/api/my/slack/decline', { slackId: link.slackId }, 'Taken away.');
           },
         }, 'Not me')),
-      slackStatus);
+      slackStatus, ...post);
   }
 
   function cliCard() {
@@ -772,38 +808,6 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         : 'Your private sessions run their agent in tmux.',
       ' Shared sessions, reviews and the Terminal tab use tmux either way.', terminalStatus,
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
-  }
-
-  // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
-  // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
-  const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
-  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'Channel ID, e.g. C0123ABCDEF', style: 'width: 14rem' });
-  // What was typed while a save has not been taken: kept through a refusal, so it can be corrected.
-  let slackPostDraft = null;
-  slackPostChannel.addEventListener('input', () => { slackPostDraft = slackPostChannel.value; });
-  function slackPostCard() {
-    const current = me.slackPost ?? { on: false, channel: null };
-    if (slackPostDraft !== null) slackPostChannel.value = slackPostDraft;
-    else if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
-    slackPostChannel.disabled = busy.has('slackPost');
-    // The box is read before act() draws the page again, which puts the saved value back in it.
-    const save = (on) => {
-      const channel = slackPostChannel.value;
-      return act({
-        card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
-        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; slackPostDraft = null; },
-      });
-    };
-    return line('Post my sessions\u2019 PRs to Slack', [
-      current.on
-        ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
-        : 'Off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot.',
-      slackPostStatus,
-    ], [
-      seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
-      h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel ID (empty: the project\u2019s channel)'), slackPostChannel,
-      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost') || !current.on, onclick: () => save(true) }, 'Save channel'),
-    ], { id: 'my-slack-post' });
   }
 
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
@@ -1230,7 +1234,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
-      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), slackPostCard(), reviewsCard(), limitsCard()),
+      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
       orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({
