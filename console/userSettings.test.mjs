@@ -642,3 +642,13 @@ test('a credential pasted into a review model box is refused and never logged', 
   assert.ok(lines.some((l) => l.includes('review models') && l.includes('"reviewers":["codex"]')));
   assert.ok(!lines.join('').includes('gpt-5.5') && !lines.join('').includes(pat), 'the log names reviewers, never a model');
 });
+
+test('posting a session\'s PR to Slack as its owner is off by default, keeps a channel, and checks it', () => {
+  const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets() });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, channel: null });
+  settings.setSlackPost('joel', { on: true, channel: '#eng-prs' });
+  assert.deepEqual(settings.view('joel').slackPost, { on: true, channel: 'eng-prs' });
+  assert.throws(() => settings.setSlackPost('joel', { on: true, channel: 'two words' }), /channel is a name/);
+  settings.setSlackPost('joel', { on: false, channel: 'eng-prs' });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, channel: null });
+});

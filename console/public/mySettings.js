@@ -774,6 +774,30 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
   }
 
+  // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
+  // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
+  const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
+  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'the project\u2019s channel', style: 'width: 14rem' });
+  function slackPostCard() {
+    const current = me.slackPost ?? { on: false, channel: null };
+    if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
+    slackPostChannel.disabled = busy.has('slackPost');
+    const save = (on) => act({
+      card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
+      call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel: slackPostChannel.value })) }; },
+    });
+    return line('Post my sessions\u2019 PRs to Slack', [
+      current.on
+        ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
+        : 'Off: a private session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot.',
+      slackPostStatus,
+    ], [
+      seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
+      h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel'), slackPostChannel,
+      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost') || !current.on, onclick: () => save(true) }, 'Save channel'),
+    ], { id: 'my-slack-post' });
+  }
+
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
   // browser's (localStorage, as theme.js and the shed's review page read them); the tab a session opens on is yours on
   // every device (viewPrefs.mjs), one for a desktop and one for a phone, since a phone's narrow screen is where TUI and
@@ -1198,7 +1222,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
-      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
+      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), slackPostCard(), reviewsCard(), limitsCard()),
       orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

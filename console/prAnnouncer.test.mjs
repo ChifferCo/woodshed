@@ -1790,3 +1790,26 @@ test('a project removed during a check that gives up writes nothing, on its repo
   await announcer.check();
   assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
 });
+
+test('a watched session whose owner turned on Slack posting is asked to post once, not again for a fix after it', async () => {
+  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const watcher = createPrAnnouncer({
+    store, github, slack: null, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ channel: 'eng-prs' }), dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /post it now to #eng-prs with the Slack MCP/);
+  assert.match(told[0], /<PR title> - <PR link> - <risk>/);
+  assert.match(told[0], /\/mcp/);
+  assert.match(told[0], /never any other way/);
+  assert.equal(store.state.slackPending[0].ownPostAsked, true, 'remembered on the watch, for the next commit\'s pass');
+});
+
+test('the pass note names no channel for the session to ask for when none is set', () => {
+  const text = passedNotesFor({ number: 7, sha: 'abcdef1', review: null, suites: [], gates: GATES, post: { channel: null } });
+  assert.match(text, /ask them here which one/);
+});

@@ -421,7 +421,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2066,6 +2066,16 @@ export function createFleet({
   async function prGaveUp(item, pull) {
     const session = find(item.sessionId);
     if (session && pings) await safely('assignee message', () => pings.gaveUp(session, pull));
+  }
+
+  // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: their own
+  // channel, else the project's (null when neither is set, and the session asks).
+  function prOwnerPost(item) {
+    const owner = find(item.sessionId)?.owner;
+    const own = owner && userSettings?.slackPost?.(owner);
+    if (!own?.on) return null;
+    const project = item.project ?? null;
+    return { channel: own.channel ?? slack?.channelFor?.(project)?.channel ?? null };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.
