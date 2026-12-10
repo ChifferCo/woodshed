@@ -61,3 +61,11 @@ test('not answering names memory only when the last reading or a kill points at 
 test('sizes read as a person writes them', () => {
   assert.deepEqual([sizeText(8 * GB), sizeText(7.5 * GB), sizeText(512 * 1024 ** 2), sizeText(16 * GB), sizeText(null)], ['8 GB', '7.5 GB', '512 MB', '16 GB', '?']);
 });
+
+test('a notice says when the console raised it, and keeps that while it is the same notice', () => {
+  const s = { status: 'running', startedAt: T0, usage: { memoryBytes: GB, memoryLimitBytes: 8 * GB } };
+  const first = memoryUnanswered(s, T0, {}, later(60_000));
+  assert.deepEqual([first.at, first.notedAt], [T0, later(60_000)]);
+  assert.equal(memoryUnanswered({ ...s, memory: first }, T0, {}, later(90_000)).notedAt, later(60_000));
+  assert.equal(shownMemory({ ...s, memory: first }).notedAt, later(60_000));
+});

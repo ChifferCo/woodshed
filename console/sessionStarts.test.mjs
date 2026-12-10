@@ -707,3 +707,16 @@ test('get, wait and read say a session ran out of memory, with what to do', asyn
   assert.equal(stopped.status, 409);
   assert.match(stopped.body.error, /is not running: Out of memory: the session's container was killed\. Resume it/);
 });
+
+test('a wait ends on a not-answering notice raised after it began, though the notice is dated to a minute before', async (t) => {
+  const { token, child, sessions } = family();
+  const api = await serve({ sessions });
+  t.after(api.close);
+  child.state = 'working';
+  setTimeout(() => {
+    const now = Date.now();
+    child.memory = { kind: 'unanswered', at: new Date(now - 60_000).toISOString(), notedAt: new Date(now).toISOString(), kills: 0, run: null, said: 'Not answering: …', next: 'Stop it and resume it.' };
+  }, 40);
+  const waited = await api.call('GET', `/sessions/${child.id}/wait?for=settled`, { token });
+  assert.equal(waited.body.memory?.word, 'not answering');
+});

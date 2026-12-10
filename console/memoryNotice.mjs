@@ -77,6 +77,12 @@ function withWords(m, words) {
   return { ...m, ...memoryWords(m, words) };
 }
 
+// When the console raised the notice, which `at` is not for one dated to when its trouble began (`unanswered`, a
+// minute before): a wait that began in between still ends on it (sessionStarts.mjs). Kept while it is the same notice.
+function noted(prev, kind, at, nowIso) {
+  return prev?.kind === kind && prev.at === at && prev.notedAt ? prev.notedAt : nowIso;
+}
+
 /**
  * The session's notice after a status read.
  * @param {object} session  as the console keeps it: its `memory`, `startedAt`
@@ -95,7 +101,7 @@ export function memoryAfterStatus(session, usage, nowIso, words = {}) {
   const seen = prev?.kills ?? 0;
   const base = { usedBytes: used, limitBytes: limit, run };
   if (kills !== null && kills > seen) {
-    return { memory: withWords({ kind: 'killed', at: nowIso, kills, ...base }, words), newKills: kills - seen };
+    return { memory: withWords({ kind: 'killed', at: nowIso, notedAt: nowIso, kills, ...base }, words), newKills: kills - seen };
   }
   // The kills of this run stay counted, so the next one is told from them, after the notice itself has gone.
   const carried = kills ?? prev?.kills ?? 0;
@@ -104,7 +110,7 @@ export function memoryAfterStatus(session, usage, nowIso, words = {}) {
   }
   if (used !== null && limit && used / limit >= NEAR_SHARE) {
     const at = prev?.kind === 'near' ? prev.at : nowIso;
-    return { memory: withWords({ kind: 'near', at, kills: carried, ...base }, words), newKills: 0 };
+    return { memory: withWords({ kind: 'near', at, notedAt: noted(prev, 'near', at, nowIso), kills: carried, ...base }, words), newKills: 0 };
   }
   // Nothing to say, but the count is kept for the next read.
   return { memory: carried ? { kind: null, kills: carried, run } : null, newKills: 0 };
@@ -116,11 +122,11 @@ export function memoryAfterStatus(session, usage, nowIso, words = {}) {
  * @param {string} sinceIso  when it first failed to answer
  * @returns {object}
  */
-export function memoryUnanswered(session, sinceIso, words = {}) {
+export function memoryUnanswered(session, sinceIso, words = {}, nowIso = new Date().toISOString()) {
   const run = session.startedAt ?? null;
   const prev = session.memory && session.memory.run === run ? session.memory : null;
   return withWords({
-    kind: 'unanswered', at: sinceIso, kills: prev?.kills ?? 0, run,
+    kind: 'unanswered', at: sinceIso, notedAt: noted(prev, 'unanswered', sinceIso, nowIso), kills: prev?.kills ?? 0, run,
     usedBytes: session.usage?.memoryBytes ?? null, limitBytes: session.usage?.memoryLimitBytes ?? null,
   }, words);
 }
@@ -132,7 +138,7 @@ export function memoryUnanswered(session, sinceIso, words = {}) {
 export function memoryContainerKilled(session, nowIso, words = {}) {
   const prev = session.memory && session.memory.run === (session.startedAt ?? null) ? session.memory : null;
   return withWords({
-    kind: 'container', at: nowIso, kills: prev?.kills ?? 0, run: session.startedAt ?? null,
+    kind: 'container', at: nowIso, notedAt: nowIso, kills: prev?.kills ?? 0, run: session.startedAt ?? null,
     usedBytes: session.usage?.memoryBytes ?? null, limitBytes: session.usage?.memoryLimitBytes ?? session.memory?.limitBytes ?? null,
   }, words);
 }
@@ -140,7 +146,8 @@ export function memoryContainerKilled(session, nowIso, words = {}) {
 /**
  * What a page, the command line and other sessions are given: the notice when there is one to show, else null. The count
  * the console keeps between notices is its own.
- * @returns {{kind: string, word: string|null, at: string, kills: number, usedBytes: number|null, limitBytes: number|null, said: string, next: string}|null}
+ *   `at` is when it began; `notedAt` when the console raised it
+ * @returns {{kind: string, word: string|null, at: string, notedAt: string, kills: number, usedBytes: number|null, limitBytes: number|null, said: string, next: string}|null}
  */
 export function shownMemory(session) {
   const m = session?.memory;
@@ -150,7 +157,7 @@ export function shownMemory(session) {
   if (!live && m.kind !== 'container') return null;
   if (live && m.kind === 'container') return null;
   return {
-    kind: m.kind, word: WORDS[m.kind], at: m.at ?? null, kills: m.kills ?? 0,
+    kind: m.kind, word: WORDS[m.kind], at: m.at ?? null, notedAt: m.notedAt ?? m.at ?? null, kills: m.kills ?? 0,
     usedBytes: m.usedBytes ?? null, limitBytes: m.limitBytes ?? null, said: m.said ?? '', next: m.next ?? '',
   };
 }

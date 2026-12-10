@@ -448,9 +448,10 @@ export function createSessionStarts({
       }
       const at = deliveredAt === null ? null : new Date(deliveredAt).toISOString();
       if (!ACTIVE_STATUSES.has(s.status)) return reply(res, 200, { session: summary(s), deliveredAt: at });
-      // Out of memory or not answering since the wait began: it may never settle, and its person has to hear of it.
+      // Out of memory or not answering, raised since the wait began: it may never settle, and its person has to hear of it.
       const trouble = shownMemory(s);
-      if (trouble?.word && Date.parse(trouble.at) >= started) return reply(res, 200, { session: summary(s), deliveredAt: at, memory: trouble });
+      // By when the console raised it: one dated to when its trouble began (not answering) may be older than the wait.
+      if (trouble?.word && Date.parse(trouble.notedAt ?? trouble.at) >= started) return reply(res, 200, { session: summary(s), deliveredAt: at, memory: trouble });
       if (s.pendingMessages?.length) {
         deliveredAt = null;
         worked = false;

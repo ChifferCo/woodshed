@@ -305,9 +305,9 @@ PATH='${nextPath}' exec docker "$@"
   }
   const session = {
     port, termPort, ref, binDir, root,
-    // What its launcher says of its container from now on, as `docker inspect`'s Running and OOMKilled: `false true` is
-    // a container the kernel killed for memory. Its statusd goes with it, as a session's does.
-    endContainer(state = 'false true') {
+    // What its launcher says of its container from now on, as `docker inspect`'s Running, OOMKilled and ExitCode:
+    // `false true 137` is a container the kernel killed for memory. Its statusd goes with it, as a session's does.
+    endContainer(state = 'false true 137') {
       fs.writeFileSync(path.join(root, 'container-state'), `${state}\n`);
       child.kill('SIGKILL');
     },

@@ -1519,7 +1519,7 @@ export function createFleet({
     if (!statusFailingSince.has(session.id) || statusFailingSince.get(session.id) < Date.parse(session.startedAt ?? 0)) statusFailingSince.set(session.id, at);
     const since = statusFailingSince.get(session.id);
     if (now() - since < UNANSWERED_AFTER_MS || session.memory?.kind === 'unanswered') return;
-    update(session, { memory: memoryUnanswered(session, new Date(since).toISOString(), memoryWordsOf(session)) });
+    update(session, { memory: memoryUnanswered(session, new Date(since).toISOString(), memoryWordsOf(session), nowIso()) });
     console.warn('fleet: session not answering', { id: session.id, seconds: secondsSince(new Date(since).toISOString()), kills: session.memory.kills, usedBytes: session.memory.usedBytes, limitBytes: session.memory.limitBytes });
   }
 
