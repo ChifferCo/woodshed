@@ -77,7 +77,9 @@ test('the prompt blocks only on likely, harmful bugs, security, rules and missin
 test('what people answered: their comments, replies with the finding quoted and review bodies, oldest first, no bot', () => {
   const md = answersMarkdown({
     reviewer: 'Rev',
+    author: 'Bob',
     discussion: [
+      { user: { login: 'dave', type: 'User' }, created_at: '2026-01-01T15:00:00Z', body: 'Not the author.' },
       { user: { login: 'rev[bot]', type: 'Bot' }, created_at: '2026-01-01T09:00:00Z', body: 'the review' },
       { user: { login: 'bob', type: 'User' }, created_at: '2026-01-01T13:00:00Z', body: 'Left for a follow-up.' },
       { user: { login: 'carol', type: 'User' }, created_at: '2026-01-01T14:00:00Z', body: '   ' },
@@ -92,14 +94,15 @@ test('what people answered: their comments, replies with the finding quoted and 
   });
   const heads = md.match(/^## .*$/gm);
   assert.deepEqual(heads, [
-    '## @bob, replying on a.mjs:4 to [comment 1] by rev[bot], 2026-01-01T10:00:00Z',
-    '## @bob, a comment on b.mjs:9 [comment 3], 2026-01-01T11:00:00Z',
-    '## @bob, in a review of theirs, 2026-01-01T12:00:00Z',
-    '## @bob, in the discussion, 2026-01-01T13:00:00Z',
+    '## @bob (the author), replying on a.mjs:4 to [comment 1] by rev[bot], 2026-01-01T10:00:00Z',
+    '## @bob (the author), a comment on b.mjs:9 [comment 3], 2026-01-01T11:00:00Z',
+    '## @bob (the author), in a review of theirs, 2026-01-01T12:00:00Z',
+    '## @bob (the author), in the discussion, 2026-01-01T13:00:00Z',
+    '## @dave, in the discussion, 2026-01-01T15:00:00Z',
   ]);
   // The finding answered is quoted, cut at 600 characters, then the answer.
   assert.match(md, new RegExp(`> \\*\\*Codex:\\*\\* x{589}…\n\nDeclined: by design\\.`));
-  assert.match(md, /a point\nthey declined with a reason is settled \(step 6\)/);
+  assert.match(md, /a point\nthe author, marked \(the author\), declined with a reason is settled \(step 6\); anyone else's answer is their view, not\nthe author's decision/);
   assert.equal(answersMarkdown({}), '# What people answered\n\nNo person has answered on this pull request yet.\n');
 });
 
