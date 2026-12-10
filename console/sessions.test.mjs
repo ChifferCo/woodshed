@@ -229,7 +229,7 @@ test('statusUpdate keeps a private session\'s plan usage, and its last one when 
 });
 
 test('statusUpdate keeps the machine\'s numbers in range, the peak and the disk with them', () => {
-  const usage = { cpuPercent: 42, memoryBytes: 5, memoryLimitBytes: 10, memoryPeakBytes: 8, cores: 2, diskUsedBytes: 3, diskTotalBytes: 20 };
+  const usage = { cpuPercent: 42, memoryBytes: 5, memoryLimitBytes: 10, memoryPeakBytes: 8, cores: 2, diskUsedBytes: 3, diskTotalBytes: 20, oomKills: 0 };
   assert.deepEqual(statusUpdate(session({}), { state: 'done', usage }, 'now').usage, usage);
   const bad = statusUpdate(session({}), { state: 'done', usage: { ...usage, memoryPeakBytes: -1, diskUsedBytes: '3', diskTotalBytes: Infinity } }, 'now').usage;
   assert.deepEqual([bad.memoryPeakBytes, bad.diskUsedBytes, bad.diskTotalBytes], [null, null, null]);

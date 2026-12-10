@@ -14,13 +14,15 @@
  *   webhookReceiver: string,
  *   webhookUrlFix: string,
  *   webhookLog: string|null,
+ *   memoryRaise: string|null,
  * }} ProviderWords
  *   `startSteps` are the console's own steps before the entrypoint reports any (START_STEPS in sessions.mjs);
  *   `noRoom` is a queued session the provider had no room for, waiting for its retry (waitsForRetry in sessions.mjs);
  *   `capacityNote` sits under the session limits on Console settings; `homesPlace` and `databasesPlace` are where
  *   saved conversations and database copies are kept, on the same page (null for an installation that runs no database); `webhookReceiver` is what GitHub and Slack
  *   post to, `webhookUrlFix` what gives it a URL when it has none, and `webhookLog` where to read why it refused a
- *   delivery, on the Secrets & webhooks and Webhook events pages
+ *   delivery, on the Secrets & webhooks and Webhook events pages; `memoryRaise` how an admin gives sessions more memory,
+ *   the last sentence of a session's out-of-memory notice (memoryNotice.mjs)
  */
 
 /** @type {ProviderWords} */
@@ -41,6 +43,7 @@ export const DEFAULT_WORDS = {
   webhookReceiver: 'the webhook receiver',
   webhookUrlFix: 'its provider has not given it one',
   webhookLog: null,
+  memoryRaise: 'An admin can give sessions more memory where this console runs them.',
 };
 
 /**

@@ -685,3 +685,25 @@ test('a session with no start token cannot show: shared, a question, a review, a
     assert.deepEqual(asked, [], why);
   }
 });
+
+// Out of memory (memoryNotice.mjs): what another session reads of one, so an agent following it can tell its person.
+test('get, wait and read say a session ran out of memory, with what to do', async (t) => {
+  const { token, child, sessions } = family();
+  const statusd = async () => ({ entries: [{ role: 'assistant', text: 'Running the tests.', at: '2026-11-23T11:02:00.000Z' }] });
+  const api = await serve({ sessions, statusd });
+  t.after(api.close);
+  const killed = (at) => ({ kind: 'killed', at, kills: 1, run: child.startedAt ?? null, usedBytes: 7e9, limitBytes: 8e9, said: 'Out of memory: a process in this session was killed.', next: 'Stop it and resume it.' });
+  child.state = 'working';
+  setTimeout(() => { child.memory = killed(new Date().toISOString()); }, 40);
+  const waited = await api.call('GET', `/sessions/${child.id}/wait?for=settled`, { token });
+  assert.equal(waited.body.memory.word, 'out of memory', 'the wait ends on it, though the session still works');
+  assert.equal(waited.body.session.memory.said, 'Out of memory: a process in this session was killed.');
+  assert.equal((await api.call('GET', `/sessions/${child.id}`, { token })).body.session.memory.next, 'Stop it and resume it.');
+  const read = await api.call('GET', `/sessions/${child.id}/transcript`, { token });
+  assert.equal(read.body.memory.kind, 'killed');
+
+  Object.assign(child, { status: 'stopped', memory: { ...killed(new Date().toISOString()), kind: 'container', said: 'Out of memory: the session\'s container was killed.' } });
+  const stopped = await api.call('GET', `/sessions/${child.id}/transcript`, { token });
+  assert.equal(stopped.status, 409);
+  assert.match(stopped.body.error, /is not running: Out of memory: the session's container was killed\. Resume it/);
+});

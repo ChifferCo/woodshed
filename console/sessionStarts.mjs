@@ -21,11 +21,13 @@
 //                         {text, at}), and is not typed in; a wait on a session that waits on this one answers at once
 //                         (`waitingOnYou`). Otherwise it answers once it
 //                         is done or needs the person (for=reply: once it worked after what was sent went in, a held
-//                         message counting from when it was typed), or stopped; {"waiting": true} after WAIT_MS, to ask
+//                         message counting from when it was typed), or stopped, or ran out of memory or stopped answering
+//                         since the wait began (`memory`, memoryNotice.mjs); {"waiting": true} after WAIT_MS, to ask
 //                         again
 //   GET  /sessions/<id>/transcript?limit=<n>&since=<ms>  ->  {"entries": [{role, text, at}]}: what was asked and said,
 //                         from its statusd (session/sessionTranscript.mjs), tools left out; 403 once it has seen
-//                         production data, which no other session reads
+//                         production data, which no other session reads. With `memory` when it is out of memory, near
+//                         it or not answering, as each summary has it
 //   POST /sessions/<id>/stop        stop it, as Stop on the page does
 //   POST /sessions/<id>/resume      Resume, with the page's checks (server.mjs's resumeMine)
 //   POST /sessions/<id>/rename      {"name"}  as the page's rename; POST /rename names the calling session itself
@@ -64,6 +66,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import agents from '../shared/agents.cjs';
 import { ACTIVE_STATUSES, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
+import { shownMemory } from './memoryNotice.mjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -128,6 +131,8 @@ export function startedSummary(s, { publicUrl, linkQuery = null }) {
     ...(s.startedApart ? { separate: true } : {}),
     createdAt: s.createdAt ?? null, startedAt: s.startedAt ?? null, stoppedAt: s.stoppedAt ?? null, stopReason: text(s.stopReason, 200),
     error: text(s.error, 300), url: sessionLink(publicUrl, s.id, linkQuery),
+    // Out of memory, near it, or not answering (memoryNotice.mjs), in the console's own words: null when none of them.
+    memory: shownMemory(s),
   };
 }
 
@@ -443,6 +448,9 @@ export function createSessionStarts({
       }
       const at = deliveredAt === null ? null : new Date(deliveredAt).toISOString();
       if (!ACTIVE_STATUSES.has(s.status)) return reply(res, 200, { session: summary(s), deliveredAt: at });
+      // Out of memory or not answering since the wait began: it may never settle, and its person has to hear of it.
+      const trouble = shownMemory(s);
+      if (trouble?.word && Date.parse(trouble.at) >= started) return reply(res, 200, { session: summary(s), deliveredAt: at, memory: trouble });
       if (s.pendingMessages?.length) {
         deliveredAt = null;
         worked = false;
@@ -464,7 +472,10 @@ export function createSessionStarts({
   async function transcript(res, from, other, query) {
     // What a session that has seen production data said can carry that data: no other session reads it.
     if (other.taintedAt) return reply(res, 403, { error: `session ${other.id} has seen production data: its conversation is read on the console only` });
-    if (other.status !== 'running' || !other.endpoint || !statusd) return reply(res, 409, { error: `session ${other.id} is not running: resume it to read its conversation` });
+    const trouble = shownMemory(other);
+    if (other.status !== 'running' || !other.endpoint || !statusd) {
+      return reply(res, 409, { error: `session ${other.id} is not running${trouble ? `: ${trouble.said.replace(/\.$/, '')}` : ''}. Resume it to read its conversation`, ...(trouble ? { memory: trouble } : {}) });
+    }
     const limit = Math.min(Number.parseInt(query.get('limit') ?? '', 10) || 20, 300);
     const since = Date.parse(query.get('since') ?? '');
     let answer;
@@ -472,13 +483,13 @@ export function createSessionStarts({
       answer = await statusd(other, 'GET', `/transcript?limit=${limit}`);
     } catch (err) {
       console.warn('sessionStarts: transcript not read', { from: from.id, id: other.id, message: String(err?.message ?? err).split('\n')[0] });
-      return reply(res, 502, { error: `session ${other.id} did not answer: try again` });
+      return reply(res, 502, { error: `session ${other.id} did not answer${trouble?.word ? `: ${trouble.said} ${trouble.next}` : ': try again'}`, ...(trouble ? { memory: trouble } : {}) });
     }
     const entries = (answer?.entries ?? [])
       .filter((e) => (e.role === 'user' || e.role === 'assistant') && typeof e.text === 'string' && e.text.trim())
       .filter((e) => Number.isNaN(since) || (e.at && Date.parse(e.at) > since))
       .map((e) => ({ role: e.role, text: e.text, at: e.at ?? null }));
-    return reply(res, 200, { entries });
+    return reply(res, 200, { entries, ...(trouble ? { memory: trouble } : {}) });
   }
 
   async function start(res, from, body) {

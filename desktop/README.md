@@ -105,6 +105,7 @@ notification is a change between two reads, in the console's words, and clicking
 | A session needs you | `Needs you: claude is asking a question.` | Yes |
 | A session is done with its turn | `Done: claude finished its turn.` (only once it waits on nothing: not while it is in review, or a background job it waits on, such as a CI poll or another session, still runs; a session that asked the session that started it a question rings as needing you) | Yes |
 | A session failed | `Failed: <its error's first line>.`, or `Failed: it did not start in time.` | Yes |
+| A session ran out of memory or stopped answering | `Out of memory: a process in this session was killed for using more memory than the session has (its limit is 8 GB).`, `Out of memory: the session's container was killed …` or `Not answering: …` (console/memoryNotice.mjs), once for each kill or quiet spell; the session's page says what to do | Yes |
 | A session is assigned to you | `Assigned to you by <name>.`, when someone else hands you a shared session | Yes |
 | A pull request is opened | `Pull request opened: PR 12, <title>.` (not the one a session was started on) | Yes |
 | A pull request is merged or closed | `Merged: PR 12, <title>.` or `Closed without merging: …` | Yes |

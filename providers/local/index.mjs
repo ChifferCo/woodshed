@@ -123,6 +123,7 @@ export function localWords({ memory, cpus, databases = ['postgres', 'mongo'] }) 
     webhookReceiver: 'the console\'s webhook receiver',
     webhookUrlFix: 'set WOODSHED_LOCAL_WEBHOOK_URL to where GitHub reaches it, restart the console, then open this again',
     webhookLog: 'the console\'s log, its webhooks: lines',
+    memoryRaise: 'An admin can give sessions more memory with WOODSHED_SESSION_MEMORY in this console\'s settings, then restart the console.',
   };
 }
 

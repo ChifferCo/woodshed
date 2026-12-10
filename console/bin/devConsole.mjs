@@ -148,6 +148,20 @@ const realCodex = realAllowed && process.env.DEV_CONSOLE_REAL_CODEX === '1'
   ? await startDevChatSession({ id: REAL_CODEX_ID, ...tokensOf(REAL_CODEX_ID), agent: 'codex', real: true,
     nextPath: [realClaude?.binDir, agentsChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) })
   : null;
+// /s/0e0e0e0e runs out of memory: a stand-in codex whose tmux is held to 768 MB by a stand-in cgroup (devCgroup.mjs),
+// which kills a process past it as the kernel does in a session's container, for statusd to count. A message that says
+// "memory" runs a test that allocates until it is killed: its tile, rail, Chat and TUI tabs and `woodshed-session get`
+// then say it ran out of memory. `kill -USR2 <this process>` ends its container as killed for memory (the launcher's
+// `docker inspect` says OOMKilled), for the stopped session's words. @local's own, started from /s/5747ed01, so
+// woodshed-session with that start token reaches it.
+const MEMORY_ID = '0e0e0e0e';
+const memoryChat = await startDevChatSession({ id: MEMORY_ID, ...tokensOf(MEMORY_ID), agent: 'codex', memoryLimitBytes: 768 * 1024 * 1024,
+  nextPath: [realCodex?.binDir, realClaude?.binDir, agentsChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+process.on('SIGUSR2', () => {
+  if (!memoryChat) return;
+  memoryChat.endContainer();
+  console.log('dev console: /s/0e0e0e0e\'s container ended, killed for memory');
+});
 // Saved Claude homes, and the conversations stopped sessions kept beside them, in DEV_CONSOLE_HOMES_DIR or the state
 // folder (providers/local/homeStore.mjs).
 const homesDir = process.env.DEV_CONSOLE_HOMES_DIR || path.join(stateDir, 'homes');
@@ -425,6 +439,11 @@ Verdict: APPROVE
   ...(claudeChat ? [session(CLAUDE_CHAT_ID, 26705, 'Why webhook deliveries fail after a deploy', {
     status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat',
     ref: claudeChat.ref, endpoint: { host: '127.0.0.1', statusPort: claudeChat.port, termPort: claudeChat.termPort ?? claudeChat.port },
+  })] : []),
+  ...(memoryChat ? [session(MEMORY_ID, null, 'Run the whole test suite at once', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    options: { agent: 'codex' }, hasShell: false, startedFrom: '5747ed01', branch: 'woodshed/local-0e0e0e0e',
+    ref: memoryChat.ref, endpoint: { host: '127.0.0.1', statusPort: memoryChat.port, termPort: memoryChat.termPort ?? memoryChat.port },
   })] : []),
   ...(agentsChat ? [session(AGENTS_CHAT_ID, null, 'Several agents in one session', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
@@ -721,7 +740,7 @@ function startConsole() {
   child = spawn(process.execPath, [server], {
     stdio: 'inherit',
     env: {
-      ...inherited, PATH: [devGhDir, realCodex?.binDir, realClaude?.binDir, agentsChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter), WOODSHED_HOST: '127.0.0.1', WOODSHED_PORT: consolePort, WOODSHED_STATE_DIR: stateDir,
+      ...inherited, PATH: [devGhDir, memoryChat?.binDir, realCodex?.binDir, realClaude?.binDir, agentsChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter), WOODSHED_HOST: '127.0.0.1', WOODSHED_PORT: consolePort, WOODSHED_STATE_DIR: stateDir,
       WOODSHED_POLL_GITHUB: '0', GH_TOKEN: 'dev',
       // DEV_CONSOLE_APP_PORTS (such as 7701-7703) puts session apps on ports of localhost instead, as a console reached
       // through Tailscale's serve has them (appPorts.mjs).
@@ -773,6 +792,7 @@ function startConsole() {
     openCodeChat?.close();
     newChat?.close();
     agentsChat?.close();
+    memoryChat?.close();
     realClaude?.close();
     realCodex?.close();
     fs.rmSync(stateDir, { recursive: true, force: true });

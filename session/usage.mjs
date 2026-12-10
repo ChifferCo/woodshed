@@ -21,11 +21,19 @@ function statField(text, key) {
   return line ? Number(line.split(' ')[1]) : null;
 }
 
+// How many processes the kernel killed for going past the cgroup's memory limit since the container started: v2's
+// memory.events and v1's memory.oom_control both have an `oom_kill` line (v1's since Linux 4.13). Null when neither says.
+function oomKillsIn(text) {
+  const n = statField(text, 'oom_kill');
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 /**
- * @param {string} [root]
- * @returns {Promise<{cpuUsec: number|null, memoryBytes: number|null, memoryLimitBytes: number|null, memoryPeakBytes: number|null, cores: number|null}>}
+ * @param {string} [root]  the cgroup's folder: /sys/fs/cgroup in a session's container
+ * @returns {Promise<{cpuUsec: number|null, memoryBytes: number|null, memoryLimitBytes: number|null, memoryPeakBytes: number|null, cores: number|null,
+ *   oomKills: number|null}>}
  *   `memoryPeakBytes` is the most the container has held since it started, file cache and all: the kernel keeps no
- *   peak without it
+ *   peak without it. `oomKills`: processes killed for memory since it started (console/memoryNotice.mjs)
  */
 export async function readUsage(root = ROOT) {
   const v2 = await readOr(`${root}/cpu.stat`);
@@ -40,6 +48,7 @@ export async function readUsage(root = ROOT) {
       memoryLimitBytes: max === 'max' ? null : Number(max),
       memoryPeakBytes: positive(await readOr(`${root}/memory.peak`)),
       cores: quota === 'max' ? null : Number(quota) / Number(period),
+      oomKills: oomKillsIn(await readOr(`${root}/memory.events`)),
     };
   }
   const cpuNs = Number(await readOr(`${root}/cpuacct/cpuacct.usage`, 'NaN'));
@@ -55,6 +64,7 @@ export async function readUsage(root = ROOT) {
     memoryLimitBytes: Number.isFinite(limit) && limit < 2 ** 60 ? limit : null,
     memoryPeakBytes: positive(await readOr(`${root}/memory/memory.max_usage_in_bytes`)),
     cores: quota > 0 ? quota / period : null,
+    oomKills: oomKillsIn(await readOr(`${root}/memory/memory.oom_control`)),
   };
 }
 
@@ -75,9 +85,9 @@ export async function readDisk(dir) {
 /**
  * @param {{cpuUsec: number|null, at: number}|null} prev  the last sample, or null for the first
  * @param {{cpuUsec: number|null, memoryBytes: number|null, memoryLimitBytes: number|null, memoryPeakBytes?: number|null, cores: number|null,
- *          diskUsedBytes?: number|null, diskTotalBytes?: number|null, at: number}} next
+ *          diskUsedBytes?: number|null, diskTotalBytes?: number|null, oomKills?: number|null, at: number}} next
  * @returns {{cpuPercent: number|null, memoryBytes: number|null, memoryLimitBytes: number|null, memoryPeakBytes: number|null, cores: number|null,
- *            diskUsedBytes: number|null, diskTotalBytes: number|null}}
+ *            diskUsedBytes: number|null, diskTotalBytes: number|null, oomKills: number|null}}
  *   `cpuPercent` as the shed has it: 100 is one core busy, null until two samples are 2 s apart
  */
 export function usageBetween(prev, next) {
@@ -91,5 +101,6 @@ export function usageBetween(prev, next) {
     cores: next.cores,
     diskUsedBytes: next.diskUsedBytes ?? null,
     diskTotalBytes: next.diskTotalBytes ?? null,
+    oomKills: next.oomKills ?? null,
   };
 }

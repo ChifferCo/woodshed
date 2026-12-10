@@ -74,7 +74,8 @@
     if (W.asksPerson(s)) {
       // What it waits on is its last message: the question, or what it said before the approval it asks for. One the
       // console paused on it says so, since Resume comes before the answer.
-      const said = s.lastMessage?.text?.replace(/\s+/g, ' ').trim();
+      // Out of memory or not answering says that, not what its agent said before it.
+      const said = (s.memory?.word ? s.memory.said : s.lastMessage?.text)?.replace(/\s+/g, ' ').trim();
       const asked = W.displayStatus(s).word === 'asked a question';
       const text = !W.isLive(s) ? `Paused on its question${said ? `: ${said}` : '. Resume it to answer.'}`
         : said || (asked ? 'Asked the session that started it a question.' : 'Asks you something on its screen.');

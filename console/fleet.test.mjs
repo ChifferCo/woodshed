@@ -6,6 +6,7 @@ import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
 import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
+import { publicSession } from './sessions.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -22,6 +23,8 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
+  // The tasks the launcher says were killed for memory, once they stop.
+  const oomKilled = new Set();
   // When ECS began pulling each task's image, by ref.
   const pulls = {};
   const statuses = {};
@@ -51,12 +54,12 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     async isAlive(ref) { return alive.has(ref); },
     async taskState(ref) {
       calls.taskState.push(ref);
-      return { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null };
+      return { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null, ...(oomKilled.has(ref) ? { outOfMemory: true } : {}) };
     },
     async taskStates(refs) {
       calls.taskStates.push(refs);
       if (fail.taskStates) throw new Error('aws ecs describe-tasks failed: ThrottlingException: Rate exceeded');
-      return new Map(refs.map((ref) => [ref, { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null }]));
+      return new Map(refs.map((ref) => [ref, { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null, ...(oomKilled.has(ref) ? { outOfMemory: true } : {}) }]));
     },
     async logTail() { return fail.logTail ?? '[woodshed 10:00:00] ERROR: PGHOST is not set'; },
     async stop(ref) { calls.stopped.push(ref); alive.delete(ref); },
@@ -154,7 +157,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
     return due.map(({ ms }) => ms);
   }
-  return { fleet, calls, github, alive, pulls, statuses, answers, store, fail, launcher, runLater, config, advance: (ms) => { clock += ms; } };
+  return { fleet, calls, github, alive, oomKilled, pulls, statuses, answers, store, fail, launcher, runLater, config, advance: (ms) => { clock += ms; } };
 }
 
 // A project that is not ready (databaseGate.mjs) starts no session that would get databases, and the reason, with its
@@ -5701,4 +5704,112 @@ test('the launcher is not told of a removed private session while its stop is st
   ctx.advance(11 * 60_000);
   await ctx.fleet.tick();
   assert.deepEqual(told, [session.id], 'told once it has');
+});
+
+// Out of memory (memoryNotice.mjs): a process killed in the container, the whole container killed, and a statusd that
+// stopped answering, each said on the session with what to do, and on the list the page and the command line read.
+test('a process killed for memory is said on the session, logged once, and goes after a quiet spell', async (t) => {
+  const warned = [];
+  t.mock.method(console, 'warn', (msg, fields) => warned.push({ msg, fields }));
+  const { fleet, statuses, advance } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const GB = 1024 ** 3;
+  const usage = (oomKills, memoryBytes = 2 * GB) => ({ cpuPercent: 10, memoryBytes, memoryLimitBytes: 8 * GB, cores: 2, oomKills });
+  statuses[session.id] = { state: 'working', usage: usage(0) };
+  await fleet.tick();
+  assert.equal(session.memory, null, 'nothing to say');
+
+  statuses[session.id] = { state: 'done', usage: usage(1) };
+  await fleet.tick();
+  assert.equal(session.memory.kind, 'killed');
+  assert.equal(session.memory.kills, 1);
+  assert.match(session.memory.said, /^Out of memory: a process in this session was killed .*its limit is 8 GB/);
+  assert.match(session.memory.next, /stop the session and resume it/);
+  assert.equal(publicSession(session).memory.word, 'out of memory');
+  await fleet.tick();
+  assert.equal(warned.filter((w) => w.msg === 'fleet: a process in the session was killed for memory').length, 1, 'once for each kill');
+
+  advance(16 * 60_000);
+  await fleet.tick();
+  assert.equal(publicSession(session).memory, null, 'a kill long past is not said for ever');
+  statuses[session.id] = { state: 'done', usage: usage(2) };
+  await fleet.tick();
+  assert.equal(session.memory.kills, 2, 'the next kill is told from the earlier ones');
+  assert.match(session.memory.said, /2 processes in this session were killed/);
+});
+
+test('a session near its memory limit says so, and stops saying it once it is not', async () => {
+  const { fleet, statuses } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const GB = 1024 ** 3;
+  statuses[session.id] = { state: 'working', usage: { memoryBytes: 7.6 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
+  await fleet.tick();
+  assert.equal(session.memory.kind, 'near');
+  assert.equal(publicSession(session).memory.word, null, 'near is no status of its own');
+  assert.match(session.memory.said, /^Nearly out of memory: 7\.6 GB of 8 GB in use\./);
+  statuses[session.id] = { state: 'working', usage: { memoryBytes: 3 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
+  await fleet.tick();
+  assert.equal(publicSession(session).memory, null);
+});
+
+test('a container killed for memory stops its session as out of memory, with what to do, until it runs again', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { fleet, statuses, alive, oomKilled } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const GB = 1024 ** 3;
+  statuses[session.id] = { state: 'working', usage: { memoryBytes: 7.9 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
+  await fleet.tick();
+  alive.delete(session.ref);
+  oomKilled.add(session.ref);
+  await fleet.tick();
+  assert.equal(session.status, 'stopped');
+  assert.equal(session.stopReason, 'out of memory');
+  const shown = publicSession(session).memory;
+  assert.equal(shown.kind, 'container');
+  assert.match(shown.said, /^Out of memory: the session's container was killed .*its limit is 8 GB/);
+  assert.match(shown.next, /^Resume it/);
+});
+
+test('a container that exited for another reason says nothing of memory', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { fleet, statuses, alive } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  statuses[session.id] = { state: 'working' };
+  await fleet.tick();
+  alive.delete(session.ref);
+  await fleet.tick();
+  assert.equal(session.stopReason, 'container exited');
+  assert.equal(publicSession(session).memory, null);
+});
+
+test('a running session whose statusd stops answering is said to after a minute, and no longer once it answers', async (t) => {
+  const warned = [];
+  t.mock.method(console, 'warn', (msg, fields) => warned.push({ msg, fields }));
+  const { fleet, statuses, advance } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  const GB = 1024 ** 3;
+  statuses[session.id] = { state: 'working', usage: { memoryBytes: 7.8 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
+  await fleet.tick();
+  delete statuses[session.id];
+  await fleet.tick();
+  assert.equal(session.memory?.kind, 'near', 'one missed read says nothing new');
+  advance(61_000);
+  await fleet.tick();
+  const shown = publicSession(session).memory;
+  assert.equal(shown.kind, 'unanswered');
+  assert.equal(shown.word, 'not answering');
+  assert.match(shown.said, /its memory was nearly full \(7\.8 GB of 8 GB\)/);
+  assert.match(shown.next, /^It may be out of memory/);
+  assert.equal(warned.filter((w) => w.msg === 'fleet: session not answering').length, 1);
+  advance(30_000);
+  await fleet.tick();
+  assert.equal(warned.filter((w) => w.msg === 'fleet: session not answering').length, 1, 'said once');
+  statuses[session.id] = { state: 'done', usage: { memoryBytes: 2 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
+  await fleet.tick();
+  assert.equal(publicSession(session).memory, null);
 });

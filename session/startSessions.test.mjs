@@ -394,3 +394,23 @@ test('show says when the person turned it off, and refuses what is not a show', 
     assert.equal(out.calls.length, 0, argv.join(' '));
   }
 });
+
+test('a session out of memory says so, and what to do, in get, list, wait and read', async () => {
+  const memory = { kind: 'killed', word: 'out of memory', at: '2026-11-24T11:05:00.000Z', kills: 1, said: 'Out of memory: a process in this session was killed.', next: 'Stop it and resume it.' };
+  const child = { ...started, id: 'c0c0c0c0', status: 'running', state: 'working', memory };
+  assert.match(describe(child)[0], /^c0c0c0c0 {2}running, out of memory {2}CSV export$/);
+  assert.deepEqual(describe(child).slice(-2), ['  Out of memory: a process in this session was killed. (since 11:05 UTC)', '  next: Stop it and resume it.']);
+  assert.match(describe({ ...child, status: 'stopped', memory: { ...memory, kind: 'container' } })[0], /^c0c0c0c0 {2}stopped, out of memory /);
+  assert.deepEqual(describe({ ...child, memory: { ...memory, kind: 'near', word: null, said: 'Nearly out of memory: 7.6 GB of 8 GB in use.' } }).at(-2), '  Nearly out of memory: 7.6 GB of 8 GB in use. (since 11:05 UTC)');
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [
+    [200, { entries: [{ role: 'assistant', text: 'Running the tests.', at: '2026-11-24T11:02:00.000Z' }], memory }],
+    [200, { session: child, memory }],
+    [409, { error: 'session c0c0c0c0 is not running: Out of memory: the session\'s container was killed. Resume it to read its conversation' }],
+  ] });
+  assert.equal(await run({ ...args, argv: ['read', 'c0c0c0c0'] }), 0);
+  assert.match(out.stdout, /^Out of memory: a process in this session was killed\. \(since 11:05 UTC\)\nnext: Stop it and resume it\.\n\[said 11:02\] Running the tests\.\n/);
+  assert.equal(await run({ ...args, argv: ['wait', 'c0c0c0c0'] }), 0);
+  assert.match(out.stdout, /c0c0c0c0 {2}running, out of memory[\s\S]*next: Stop it and resume it/);
+  assert.equal(await run({ ...args, argv: ['read', 'c0c0c0c0'] }), 1);
+  assert.match(out.stderr, /container was killed\. Resume it/);
+});

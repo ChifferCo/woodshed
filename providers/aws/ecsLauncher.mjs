@@ -73,10 +73,16 @@ const DESCRIBE_LIMIT = 100;
 
 // Whether a task still runs, and when Fargate began pulling its image: the end of the wait for AWS on a starting
 // session's checklist. A task ECS no longer knows is not running.
-function taskStateOf(task) {
+// ECS's words for a container the kernel killed at its task's memory: the container's `reason` is
+// `OutOfMemoryError: Container killed due to memory usage`, and the task's stoppedReason names the essential container
+// that exited.
+const OUT_OF_MEMORY_RE = /OutOfMemoryError/;
+
+export function taskStateOf(task) {
   const alive = Boolean(task) && task.lastStatus !== 'STOPPED' && task.desiredStatus !== 'STOPPED';
   const pullStartedAt = task?.pullStartedAt ? new Date(task.pullStartedAt).toISOString() : null;
-  return { alive, pullStartedAt };
+  const outOfMemory = !alive && Boolean(task) && (task.containers ?? []).some((c) => OUT_OF_MEMORY_RE.test(c?.reason ?? ''));
+  return { alive, pullStartedAt, ...(outOfMemory ? { outOfMemory: true } : {}) };
 }
 
 /** @param {string[]} args */
