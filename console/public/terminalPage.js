@@ -181,12 +181,15 @@
       cursor: { row: buf.baseY + buf.cursorY, col: buf.cursorX },
       cols: term.cols,
       visible: cursorShown,
-      cell: (row, col) => buf.getLine(row)?.getCell(col)?.getChars() ?? '',
+      // A cell nothing was written to reads as '': a blank, as when claude moves its cursor over a space it typed.
+      cell: (row, col) => buf.getLine(row)?.getCell(col)?.getChars() || ' ',
       eligible: buf.type === 'normal' && SCROLL.scrollsItself(document.title),
     };
   }
 
+  // After each write the session made, and when echo.nextCheck says: either way, the one timer waiting goes.
   function checkEcho() {
+    clearTimeout(echoTimer);
     echoTimer = null;
     echo.check(echoScreen());
     paintEcho();

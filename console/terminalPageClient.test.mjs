@@ -18,6 +18,7 @@ function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d',
   const listeners = { window: {}, document: {} };
   const on = (where) => (type, fn) => { (listeners[where][type] ??= []).push(fn); };
   const sockets = [];
+  const timers = new Set();
   let now = 1_000_000;
   class FakeSocket {
     static CONNECTING = 0;
@@ -35,7 +36,7 @@ function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d',
   }
   const noop = () => ({ dispose() {} });
   // xterm's own: the page's custom key handler, and what it types as the person would (input, then onData).
-  const xterm = { keyHandler: null, onData: null };
+  const xterm = { keyHandler: null, onData: null, onWriteParsed: null };
   class FakeTerminal {
     constructor(options) {
       Object.assign(this, { options, cols: 120, rows: 40, modes: { sendFocusMode, applicationCursorKeysMode }, unicode: {} });
@@ -52,7 +53,8 @@ function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d',
     write() {}
     getSelection() { return ''; }
   }
-  for (const event of ['onTitleChange', 'onBinary', 'onResize', 'onSelectionChange', 'onKey', 'onWriteParsed', 'onScroll']) FakeTerminal.prototype[event] = noop;
+  for (const event of ['onTitleChange', 'onBinary', 'onResize', 'onSelectionChange', 'onKey', 'onScroll']) FakeTerminal.prototype[event] = noop;
+  FakeTerminal.prototype.onWriteParsed = (fn) => { xterm.onWriteParsed = fn; return { dispose() {} }; };
   const addon = (name) => ({ [name]: class { fit() {} onContextLoss() {} dispose() {} } });
   // xterm's fit: what it would size the terminal to in the frame as it is, and each time it did.
   const fitAddon = { FitAddon: class { proposeDimensions() { return frame.proposed; } fit() { fits.push(frame.proposed); } } };
@@ -73,7 +75,13 @@ function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d',
   const context = vm.createContext({
     window, document, WebSocket: FakeSocket, TextEncoder, TextDecoder, URLSearchParams, Uint8Array, console,
     // Unref'd: the local echo's check waits on a clock that only moves when a test says so.
-    setTimeout: (fn, ms) => setTimeout(fn, ms).unref(), clearTimeout, Date: { now: () => now },
+    setTimeout: (fn, ms) => {
+      const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms).unref();
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => { timers.delete(timer); clearTimeout(timer); },
+    Date: { now: () => now },
   });
   if (withEcho) {
     // A browser's globalThis is its window, where these set themselves.
@@ -101,6 +109,8 @@ function load({ withEcho = false, sendFocusMode = true, hash = '#term/0a1b2c3d',
     typed: () => sockets.at(-1).sent.filter((m) => m.startsWith('0')).map((m) => m.slice(1)),
     window,
     document,
+    timers,
+    parsed: () => xterm.onWriteParsed?.(),
   };
 }
 
@@ -253,4 +263,33 @@ test('on the TUI tab a key is predicted only after it went to the session, and t
   assert.equal(shell.window.termEcho, null, 'a shell echoes what it likes');
   shell.window.term.input('a');
   assert.deepEqual(shell.typed(), ['a']);
+});
+
+test('a space the session drew by moving its cursor over a blank cell is its echo', () => {
+  const page = load({ withEcho: true });
+  page.socket().open();
+  page.document.title = 'claude (main screen) | ttyd';
+  const buf = page.window.term.buffer.active;
+  // The session's `a` at column 2, then a cell nothing was written to, as xterm reads it.
+  buf.getLine = () => ({ getCell: (col) => ({ getChars: () => (col === 2 ? 'a' : '') }) });
+  page.window.term.input('a');
+  buf.cursorX = 3;
+  page.parsed();
+  assert.equal(page.window.termEcho.state().pending, 0, 'a confirmed: what comes next is drawn');
+  page.window.term.input(' ');
+  assert.equal(page.window.termEcho.state().pending, 1);
+  buf.cursorX = 4;
+  page.parsed();
+  assert.equal(page.window.termEcho.state().pending, 0);
+  assert.equal(page.window.termEcho.state().trusted, true, 'confirmed, not wrong');
+});
+
+test('one timer waits on a predicted key\'s echo however much the session writes meanwhile', () => {
+  const page = load({ withEcho: true });
+  page.socket().open();
+  page.document.title = 'claude (main screen) | ttyd';
+  page.window.term.input('a');
+  assert.equal(page.timers.size, 1);
+  for (let i = 0; i < 10; i++) page.parsed();
+  assert.equal(page.timers.size, 1, 'each write\'s check replaces the timer, never adds one');
 });

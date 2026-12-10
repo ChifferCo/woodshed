@@ -118,9 +118,16 @@
      * @param {Screen} screen
      */
     function check(screen) {
-      // Hidden: the program is redrawing, or shows no caret. Nothing is judged on a screen half drawn.
-      if (!screen.visible || !pending.length) return;
+      if (!pending.length) return;
       const t = now();
+      // Hidden: the program is redrawing, or shows no caret. Nothing is judged on a screen half drawn, but a key with no
+      // echo in all its wait goes all the same: a program that keeps its cursor hidden (a spinner) would leave it drawn.
+      if (!screen.visible) {
+        if (!pending.some((p) => t - p.at >= waitMs())) return;
+        if (pending.some((p) => t - p.at >= waitMs() && drawable(p))) trusted = false;
+        pending = [];
+        return;
+      }
       const { cursor } = screen;
       let wrong = false;
       const left = [];

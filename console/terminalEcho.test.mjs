@@ -252,3 +252,19 @@ test('drawn from a median over about 60 ms, and no longer below 45, so a median 
   }
   assert.equal(p.echo.state().slow, false);
 });
+
+test('a key the session never echoed goes after its wait even while the cursor stays hidden, and no check is due before then', () => {
+  const p = warmed(250);
+  p.type('y');
+  p.wait(300);
+  p.screen.visible = false;
+  p.echo.check(p.screen);
+  assert.equal(p.shown(), 'y', 'a redraw: not judged');
+  assert.ok(p.echo.nextCheck() > 1300, 'the next check is in the future, so no timer spins');
+  p.wait(700);
+  p.echo.check(p.screen);
+  assert.equal(p.shown(), '', 'its wait is over: the spinner is not drawn over');
+  assert.equal(p.echo.state().pending, 0);
+  assert.equal(p.echo.state().trusted, false);
+  assert.equal(p.echo.nextCheck(), null);
+});
