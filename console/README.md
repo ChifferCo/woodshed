@@ -1199,7 +1199,7 @@ their private sessions starts signed in; it is never handed to a shared session,
 sign-in, **Disconnect Slack** (`/disconnect`) removes it and turns posting off, and a sign-in whose access token ran out
 with no refresh token shows **Reconnect Slack** (`slackMcp: …` log lines, never a token). A passing pull request asks the
 session to post only while the sign-in works, to the channel the console's bot posts that project's pull requests to
-(the project's own, else Console settings'), never one typed here.
+(the project's own, else Console settings'), never one typed here. The session's own post is one line, `<PR title> #<number>` with the number linked to the pull request and no merge risk; the decision brief goes in its thread. The bot's post for shared sessions is unchanged, merge risk included.
 
 ### The orchestrator
 

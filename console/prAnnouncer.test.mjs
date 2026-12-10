@@ -1803,7 +1803,9 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   await watcher.check();
   assert.equal(told.length, 1);
   assert.match(told[0], /post it now to channel ID C0123ABCDEF with the Slack MCP/);
-  assert.match(told[0], /<PR title> - <PR link> - <risk>/);
+  assert.match(told[0], /<PR title> \[#\d+\]\(<PR link>\)/, 'the title, then the number as a link');
+  assert.match(told[0], /no merge risk/);
+  assert.match(told[0], /reply in that message's thread with the decision brief/);
   assert.doesNotMatch(told[0], /\/mcp/, 'the session never asks for a sign-in');
   assert.match(told[0], /already saved/);
   assert.match(told[0], /never any other way/);
