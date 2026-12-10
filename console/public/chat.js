@@ -528,7 +528,8 @@
     function planCard(item, said) {
       return h('div', { class: 'chat-ask chat-plan' },
         h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()}'s plan`), h('span', { class: 'chat-ask-state' }, said)),
-        h('div', { class: 'chat-said' }, markdownNodes(item.text)));
+        h('div', { class: 'chat-said' }, markdownNodes(item.text)),
+        item.cut && h('p', { class: 'chat-ask-note' }, 'Cut here to keep the chat light: the TUI tab has the whole plan.'));
     }
 
     function invalidateAsk(key) {
@@ -861,7 +862,9 @@
           status.replaceChildren(h('span', null, h('b', null, 'Needs you'), ` · Reading what ${agent()} asks…`));
           return;
         }
-        const shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
+        let shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
+        // A plan the thread does not show whole (cut, or not in the record read) is answered where it can be read.
+        if (shown?.plan && !T.planShownWhole(T.items(ownRecord()?.entries ?? []))) shown = { ...shown, complete: false };
         if (shown) {
           const { asks, lines } = T.approvalText(shown);
           const busy = approval?.busy;

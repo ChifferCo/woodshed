@@ -41,7 +41,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const entry = (role, text) => ({ role, text, at: '2026-12-10T12:00:00.000Z' });
 
-function load({ hangPrompt = false } = {}) {
+function load({ hangPrompt = false, promptAnswer = { prompt: null } } = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -60,7 +60,7 @@ function load({ hangPrompt = false } = {}) {
     if (!path.includes('/transcript')) {
       prompts.push(path);
       // hangPrompt: the first read of what the pane asks answers, and every one after it hangs.
-      if (!hangPrompt || prompts.length === 1) return resolve({ prompt: null });
+      if (!hangPrompt || prompts.length === 1) return resolve(promptAnswer);
       return signal?.addEventListener('abort', () => reject(signal.reason));
     }
     const read = { path, answer: resolve };
@@ -198,4 +198,24 @@ test('getJson passes on an abort that cut the body off, and still reads a body t
   await settle();
   bodyRead.reject(new SyntaxError('Unexpected token <'));
   assert.equal(JSON.stringify(await notJson), '{}');
+});
+
+// claude's plan approval, as GET /prompt gives it (session/statusd.mjs, promptReply).
+const PLAN_PROMPT = { prompt: { kind: 'approval', agent: 'claude', plan: true, key: 'k'.repeat(64), complete: true, what: null, title: 'Go ahead with the plan above?', detail: [], approve: 'Yes, manually approve edits', deny: 'Keep planning' } };
+const planEntry = (extra) => ({ role: 'tool', tool: 'ExitPlanMode', text: '', plan: '# Plan\n\n1. Do it', at: '2026-12-10T12:00:00.000Z', ...extra });
+
+test('a plan shown whole is approved from Chat; one cut short is answered in the TUI tab', async () => {
+  for (const [extra, offered] of [[{}, true], [{ planCut: true }, false]]) {
+    const { chat, reads, fire } = load({ promptAnswer: PLAN_PROMPT });
+    chat.show({ ...session, state: 'needs-you' });
+    await fire(0);
+    reads[0].answer({ agent: 'claude', entries: [entry('user', 'Plan it'), planEntry(extra)], partial: false, writtenAt: 1 });
+    await settle();
+    const text = textOf(chat.el);
+    assert.equal(/Approve plan/.test(text), offered, extra.planCut ? 'a cut plan is never approved from what Chat shows' : 'a whole plan is');
+    if (!offered) {
+      assert.match(text, /Answer in the TUI tab/);
+      assert.match(text, /the TUI tab has the whole plan/);
+    }
+  }
 });

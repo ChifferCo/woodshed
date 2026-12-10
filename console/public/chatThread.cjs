@@ -212,7 +212,7 @@
         out.push({ kind: 'ask', key: index, questions: entry.questions, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
       } else if (entry.role === 'tool' && typeof entry.plan === 'string') {
         // claude's plan, for the person to approve: shown whole, apart from the work around it.
-        out.push({ kind: 'plan', key: index, text: entry.plan, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+        out.push({ kind: 'plan', key: index, text: entry.plan, cut: entry.planCut === true, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
       } else if (entry.role === 'event') {
         if (entry.event === 'compacted') out.push({ kind: 'note', text: COMPACTED, at: entry.at });
       } else if (entry.role === 'tool') {
@@ -499,6 +499,17 @@
   }
 
   /**
+   * Whether the plan an approval asks about is in the thread whole: the newest plan in the record, still open, and not
+   * cut. Otherwise its approval is left to the TUI tab, as one too long to show is: the person approves only what they
+   * read.
+   * @param {object[]} list  items()'s answer
+   */
+  function planShownWhole(list) {
+    const plan = list.findLast((item) => item.kind === 'plan');
+    return Boolean(plan) && !plan.cut && !plan.answered && !plan.declined;
+  }
+
+  /**
    * What a read of the thread that threw says to the person, and whether to read again at once.
    * @param {Error} err  getJson's: the console's refusal, a network failure, or an abort (the read's own timeout, a
    *   TimeoutError; the page coming back into view, an AbortError)
@@ -686,5 +697,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

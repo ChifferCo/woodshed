@@ -24,6 +24,8 @@ export const TAIL_BYTES = 4 * 1024 * 1024;
 export const MAX_ENTRIES = 300;
 // One entry's text is cut here: a pasted log or a long plan is still readable, and the answer stays small.
 export const MAX_TEXT = 8000;
+// A plan claude asks to approve is kept whole up to this, past what a message keeps.
+export const MAX_PLAN = 32_000;
 // A compressed rollout is read whole, so one past this is left alone.
 const MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
 // And one that unpacks past this is left alone too: zstd packs repeated tool output many times over, and statusd
@@ -32,7 +34,7 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   plan?: string, answered?: true, event?: 'compacted', command?: true, at: string|null}} Entry
+ *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, at: string|null}} Entry
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
  *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
  *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
@@ -166,7 +168,13 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
         if (questions) Object.assign(entry, { text: questions[0].question, questions });
         // The plan claude asks the person to approve (plan mode's ExitPlanMode): the Chat shows it whole, over the
         // approval it answers.
-        if (block.name === 'ExitPlanMode' && typeof block.input?.plan === 'string' && block.input.plan.trim()) entry.plan = cut(block.input.plan.trim());
+        if (block.name === 'ExitPlanMode' && typeof block.input?.plan === 'string' && block.input.plan.trim()) {
+          const plan = block.input.plan.trim();
+          // Kept whole up to MAX_PLAN: the person approves what Chat shows. One past it is cut, and says so (`planCut`),
+          // and Chat leaves its approval to the TUI tab.
+          entry.plan = plan.length > MAX_PLAN ? `${plan.slice(0, MAX_PLAN)}…` : plan;
+          if (plan.length > MAX_PLAN) entry.planCut = true;
+        }
         const diffs = claudeInputDiffs(entry.tool, block.input, { root });
         if (diffs) entry.diffs = diffs;
         if (typeof block.id === 'string') tools.set(block.id, entry);

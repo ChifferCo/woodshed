@@ -50,6 +50,8 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
 - **claude's plan** (plan mode's ExitPlanMode): the question's box (`line` border on `ground`, `radius 8`), its head
   `claude's plan` in `ink` 600 and, at the right, `Waiting for your approval`, `Approved` or `Not approved` in `meta`
   mono, then the plan itself as the agent's reply is drawn (Markdown), at 14px. Its approval is on the Needs you line.
+  A plan past 32,000 characters is cut, with a `meta` line saying the TUI tab has the whole plan, and its approval is
+  answered there (**Answer in the TUI tab**): the person approves only what they read.
 - **A note**, such as `Interrupted` or older messages being left out: centred `meta` mono, 11.5px. A turn Esc or ■ Stop
   cut short says `Interrupted` (claude's and codex's alike); codex's turn ended by No at its approval says `Denied: <the
   command>`. A compaction says `Conversation compacted: the agent carries on from a summary of what came before`, in

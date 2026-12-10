@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { MAX_DECOMPRESSED_BYTES, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
+import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
 
 const line = (o) => JSON.stringify(o);
 const at = '2026-11-12T10:00:00.000Z';
@@ -627,4 +627,14 @@ test('claude\'s plan (ExitPlanMode) is kept whole on its entry, answered once ap
   assert.equal(approved.answered, true);
   const [refused] = parseClaudeTranscript([call('p1'), result('p1', true)].join('\n'));
   assert.equal(refused.error, true);
+});
+
+test('a plan is kept whole past a message\'s limit, and one past MAX_PLAN says it was cut', () => {
+  const entryOf = (plan) => parseClaudeTranscript(line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan } }] } }))[0];
+  const long = 'step. '.repeat(Math.ceil((MAX_TEXT + 100) / 6)).trim();
+  assert.equal(entryOf(long).plan, long);
+  assert.equal(entryOf(long).planCut, undefined);
+  const huge = 'x'.repeat(MAX_PLAN + 1);
+  assert.equal(entryOf(huge).plan.length, MAX_PLAN + 1);
+  assert.equal(entryOf(huge).planCut, true);
 });
