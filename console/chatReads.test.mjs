@@ -219,3 +219,17 @@ test('a plan shown whole is approved from Chat; one cut short is answered in the
     }
   }
 });
+
+test('a plan approval before the thread is read says it is being read, not that it is too long', async () => {
+  const { chat, reads, fire } = load({ promptAnswer: PLAN_PROMPT });
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  assert.equal(reads.length, 0, 'the thread not read yet');
+  const before = textOf(chat.el);
+  assert.match(before, /Needs you · Reading what claude asks…/);
+  assert.doesNotMatch(before, /Too long to show/);
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Plan it'), planEntry({})], partial: false, writtenAt: 1 });
+  await settle();
+  assert.match(textOf(chat.el), /Approve plan/);
+});
