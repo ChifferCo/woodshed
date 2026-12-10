@@ -782,8 +782,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const slackPostUrl = h('input', { id: 'slack-post-url', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'http://localhost:3118/callback?code=…', style: 'width: 24rem; max-width: 100%' });
   // Between Slack's page opening and the address being pasted: null, or the start of the sign-in.
   let slackPostPasting = false;
+  // The destinations come with the page's read and the row's own answers, not with other settings' answers.
+  let slackPostPlaces = [];
   function slackPostCard() {
     const current = me.slackPost ?? { on: false, connected: null, expired: false };
+    if (me.slackChannels) slackPostPlaces = me.slackChannels;
     const who = current.connected;
     const disabled = busy.has('slackPost') || !me.available;
     const post = (path, body, done) => act({
@@ -841,7 +844,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     if (who) note.push(h('span', { class: 'mono' }, `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`), ' \u00b7 ');
     // Each project's pull requests go where the console\u2019s bot posts them. Shown before connecting too: turning this On
     // agrees to every one listed.
-    const places = me.slackChannels ?? [];
+    const places = slackPostPlaces;
     const same = places.length > 0 && places.every((d) => d.channel === places[0].channel);
     note.push(!places.length ? 'no channel is set on Console settings, so nothing posts'
       : same ? ['posts to ', h('span', { class: 'mono' }, places[0].channel), ', where the console\u2019s bot posts pull requests']

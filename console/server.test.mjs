@@ -4015,4 +4015,12 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 0);
   assert.ok(slackCalls.some((u) => u.includes('auth.revoke')));
   assert.equal((await post(port, '/api/my/slack-post/connect', {}, { cookie: 'woodshed_session=nobody' })).status === 200, false, 'signed in only');
+
+  // Access to a project is lost after the list was read: no other write brings its channel back, and the next read drops it.
+  projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }, { name: 'secret', repo: 'o/secret' }], defaultProject: 'app', saved: false });
+  assert.match(JSON.stringify(await my()), /C0SECRET001/, 'warmed while authorized');
+  projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false });
+  const other = await post(port, '/api/my/terminal', { terminal: 'herdr' }, sam);
+  assert.doesNotMatch(JSON.stringify(other.body), /SECRET|secret/, 'an unrelated write never carries destinations');
+  assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/, 'and the next read is of what they may use now');
 });

@@ -270,7 +270,8 @@ export function createClaudeSettings({ store }) {
         }
       }
       let pending = copy.pending;
-      if (seeding) {
+      // The copy's first write, from a session or a computer, takes what the console held for it.
+      if (copy.version === 0 && Object.keys(pending).length && (seeding || sessionChanges)) {
         Object.assign(items, pending);
         pending = {};
         sessionChanges = true;

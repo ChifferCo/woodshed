@@ -99,3 +99,12 @@ test('disconnect revokes the refresh token too, and says when Slack did not conf
   assert.deepEqual(calls.slice(before).filter((c) => c.url.includes('revoke')).map((c) => c.auth), ['Bearer xoxp-ACCESS', 'Bearer xoxe-REFRESH']);
   assert.deepEqual((await claudeSettings.peek('joel')).items, {});
 });
+
+test('a Slack sign-in made first joins the copy when a computer writes it first, and a session then starts with it', async () => {
+  const { login, claudeSettings } = setup();
+  await login.complete('joel', landed(stateOf(login.begin('joel').url)));
+  await claudeSettings.sync({ login: 'joel', sessionId: 'cli', version: null, changed: { '.claude/CLAUDE.md': Buffer.from('# rules').toString('base64') }, removed: [] }, { fromLaptop: true });
+  const first = await claudeSettings.sync({ login: 'joel', sessionId: 'aaaaaaaa', version: null, changed: {}, removed: [] });
+  assert.ok(credentialItemId() in first.items, 'the first session gets the sign-in');
+  assert.ok('.claude/CLAUDE.md' in first.items, 'with the pushed file');
+});

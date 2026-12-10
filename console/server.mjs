@@ -1932,7 +1932,6 @@ export function createHandler({
       // Each project the person may start on that is not ready, by name (databaseGate.mjs), as last read.
       // What each agent's default model and effort is, per agent (readSavedChoices): null before the first look.
       agentDefaults: choicesSeen.get(login) ?? null,
-      slackChannels: slackPostChannels(login),
       projectBlockers: blockersSeen.get(login) ?? {}, restore: dbRestore?.view(login) ?? null, tunnel: tunnel?.view(login) ?? null, running: activePrivateCount(fleet.sessions(), login),
       // The computers the woodshed command line is signed in on as this person (cliSignIn.mjs), never a token.
       cli: cli ? { tokens: cli.list(login) } : null,
@@ -3930,7 +3929,8 @@ export function createHandler({
       }
       // Whether the Slack sign-in saved for their sessions still works (slackMcpLogin.check), once connected.
       if (slackMcpLogin) await slackMcpLogin.check(user.login).catch((err) => console.warn('slackMcp: sign-in not checked', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) }));
-      return reply(res, 200, myView(user.login));
+      // Destinations as of this read, never a cached list: other writes' answers leave them out.
+      return reply(res, 200, { ...myView(user.login), slackChannels: slackPostChannels(user.login) });
     }
     if (pathname === '/api/my/reviews') return reply(res, 200, await myReviewsView(user.login));
     if (pathname === CONFIG_CONFIRM_PATH) return reply(res, 200, { waiting: configConfirm.waiting(user.login) });
