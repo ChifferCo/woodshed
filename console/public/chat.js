@@ -31,6 +31,9 @@
   const MAX_FILES = 8;
   const MAX_FILE_MB = 25;
   const SEND_TIMEOUT_MS = 20_000;
+  // A message from another session folds past this, to a few lines and Show all.
+  const FOLD_CHARS = 700;
+  const FOLD_LINES = 10;
   // Within this of the foot, the thread follows what comes in; scrolled further up, it stays where it was put.
   const STICK_PX = 120;
   // The same draft as the phone's message box (messageBox.js): a draft moves with the person between the two.
@@ -512,6 +515,36 @@
       }
     }
 
+    // A message another session of the person's typed in (chatThread.cjs, sessionMessage): drawn as that session's,
+    // never as the person's bubble, with its name as a link to it, folded when long. A long one was typed short, the
+    // whole saved in a file the agent reads: the card says so, and where the person reads it (the sender's own Chat).
+    function fromSession(from) {
+      const link = h('a', { class: 'chat-from-name', href: `/s/${from.id}` }, from.title || `session ${from.id}`);
+      const body = h('div', { class: 'chat-from-body chat-said' }, markdownNodes(from.body));
+      const long = from.body.length > FOLD_CHARS || from.body.split('\n').length > FOLD_LINES;
+      const card = h('div', { class: `chat-from${long ? ' is-folded' : ''}`, role: 'note', 'aria-label': `Message from ${from.title || `session ${from.id}`}` },
+        h('div', { class: 'chat-from-head' },
+          h('span', { class: 'chat-from-who' }, 'From ', link),
+          h('span', { class: 'chat-from-rel' }, from.relation)),
+        body);
+      if (long) {
+        const more = h('button', { type: 'button', class: 'chat-from-more', 'aria-expanded': 'false' }, 'Show all');
+        more.addEventListener('click', () => {
+          const folded = card.classList.toggle('is-folded');
+          more.textContent = folded ? 'Show all' : 'Show less';
+          more.setAttribute('aria-expanded', String(!folded));
+        });
+        card.append(more);
+      }
+      if (from.savedChars) {
+        card.append(h('p', { class: 'chat-from-note' },
+          `The whole message, ${from.savedChars.toLocaleString()} characters, went to ${agent()} as a file. Read all of it in `,
+          h('a', { href: `/s/${from.id}` }, from.title || `session ${from.id}`), '.'));
+      }
+      card.append(h('p', { class: 'chat-from-note' }, `Typed in by that session, not by you: ${agent()} answers it there.`));
+      return card;
+    }
+
     // What the agent asked, with its options. The open one takes the person's picks (one a question, or several where
     // it takes several) or an answer of their own typed in the row under them, as claude's Type something takes it, and
     // Send answers has the session type them into the agent's picker.
@@ -702,7 +735,9 @@
       // The turn still running: everything after the person's last message.
       const lastTurn = list.findLastIndex((item) => item.kind === 'user');
       list.forEach((item, i) => {
-        if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
+        const from = item.kind === 'user' ? T.sessionMessage(item.text) : null;
+        if (from) specs.push({ sig: `f:${item.text}`, build: () => fromSession(from) });
+        else if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
         else if (item.kind === 'assistant') specs.push({ sig: `a:${item.text}`, build: () => h('div', { class: 'chat-said' }, markdownNodes(item.text)) });
         else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
         else if (item.kind === 'ask') {

@@ -26,7 +26,7 @@ import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './han
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
 import {
-  ACTIVE_STATUSES, APP_STATES, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
+  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
@@ -1147,8 +1147,11 @@ export function createFleet({
     }
   }
 
-  function hold(session, text, id = null) {
-    update(session, { pendingMessages: [...session.pendingMessages, id ? { id, text } : text] });
+  // A held message is its text, or {id?, text, whole?, fileName?}: the page's id for it, and for a long message from
+  // another session, all of it, saved in the session as it is typed (typeable).
+  function hold(session, text, id = null, { whole = null, fileName = null } = {}) {
+    const entry = whole ? { ...(id ? { id } : {}), text, whole, fileName } : id ? { id, text } : text;
+    update(session, { pendingMessages: [...session.pendingMessages, entry] });
     console.log('fleet: message held until the agent is at its prompt', { id: session.id, pending: session.pendingMessages.length });
   }
 
@@ -1214,11 +1217,13 @@ export function createFleet({
 
   /**
    * @param {string} text  typed as statusd types it: CRLF made newlines, other control characters left out
+   * @param {{id?: string|null, whole?: string|null, fileName?: string|null}} [opts]  `whole`: all of a long message, which
+   *   `text` names by MESSAGE_FILE_MARK; saved in the session's uploads as `fileName` as it is typed (typeable)
    * @returns {Promise<'sent'|'queued'|'in-box'|'unknown'>}  unknown: no answer in time, so it may have gone in  in-box: typed with no Enter (a prompt came up as it went in), so it sits
    *   in the agent's box unsent, for the person to send or clear in the TUI tab; never typed again
    */
-  async function send(session, raw, { id = null } = {}) {
-    const outcome = await sendNow(session, raw, { id });
+  async function send(session, raw, { id = null, whole = null, fileName = null } = {}) {
+    const outcome = await sendNow(session, raw, { id, whole, fileName });
     soon(session);
     // On its way, or in: an answer to a question the session asked. One left in its box unsent is not, yet.
     if (outcome !== 'in-box') answered(session, 'a message');
@@ -1237,17 +1242,41 @@ export function createFleet({
     return saved.path;
   }
 
-  async function sendNow(session, raw, { id = null } = {}) {
+  // A long message from another session (sessionStarts.mjs typedMessage): all of it saved in the session's uploads,
+  // and its path typed in place of the mark. A statusd with no /upload (404, an image from before it) gets all of it
+  // typed, as before. Throws when the file could not be saved: held, to try again.
+  async function typeable(session, text, whole, fileName) {
+    if (!whole) return text;
+    try {
+      const saved = await upload(session, fileName || 'message.md', Buffer.from(whole));
+      console.log('fleet: long message saved in the session, its start typed', { id: session.id, chars: whole.length });
+      return text.replace(MESSAGE_FILE_MARK, saved);
+    } catch (err) {
+      if (err?.status === 404) return whole;
+      throw err;
+    }
+  }
+
+  async function sendNow(session, raw, { id = null, whole = null, fileName = null } = {}) {
     // As statusd will take it (session/statusd.mjs, typeableText), so what is held is what can be typed, and the same
     // length the page is told of.
-    const text = String(raw).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+    const clean = (value) => String(value).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+    let text = clean(raw);
+    const all = whole ? clean(whole) : null;
     if (!text.trim()) {
       console.warn('fleet: message dropped, nothing in it to type', { id: session.id });
       return 'sent';
     }
     // Behind the ones already waiting, in the order they were sent.
     if (!canType(session) || !guarded(session) || session.pendingMessages.length) {
-      hold(session, text, id);
+      hold(session, text, id, { whole: all, fileName });
+      return 'queued';
+    }
+    try {
+      text = await typeable(session, text, all, fileName);
+    } catch (err) {
+      console.warn('fleet: long message not saved in the session, holding it', { id: session.id, message: firstLine(err) });
+      hold(session, text, id, { whole: all, fileName });
       return 'queued';
     }
     try {
@@ -1267,9 +1296,24 @@ export function createFleet({
 
   async function deliverHeld(session) {
     while (session.pendingMessages.length && canType(session)) {
-      const [held] = session.pendingMessages;
-      const text = typeof held === 'string' ? held : held.text;
+      let [held] = session.pendingMessages;
       const messageId = typeof held === 'string' ? null : held.id;
+      // A long message's file is saved once: the entry held from then on is the short text naming it.
+      if (typeof held === 'object' && held.whole) {
+        let typed;
+        try {
+          typed = await typeable(session, held.text, held.whole, held.fileName);
+        } catch (err) {
+          const why = `file not saved: ${firstLine(err)}`;
+          if (heldWhy.get(session.id) !== why) console.log('fleet: held message not delivered yet', { id: session.id, why });
+          heldWhy.set(session.id, why);
+          return;
+        }
+        const plain = messageId ? { id: messageId, text: typed } : typed;
+        update(session, { pendingMessages: session.pendingMessages.map((m) => (m === held ? plain : m)) });
+        held = plain;
+      }
+      const text = typeof held === 'string' ? held : held.text;
       // A message from Chat (it has the page's id) held before the session came back on a statusd that types blind (a
       // resume on an older image): never typed there, as the page's own send is refused (server.mjs). The page is told.
       if (messageId && !guarded(session)) {

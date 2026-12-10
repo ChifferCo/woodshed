@@ -8,6 +8,14 @@ its terminal; and a stopped session's, as it kept it at its last save, read-only
   tab`, and one sent with no answer in time `No answer in time: it may have gone in…`; each goes ten minutes on. One whose
   answer could not be read says `Sent, with no word back…`, and waits, as a held one does, until the console says;
   if the console never held it, `No word from the console: it went in, or never reached it…`, for ten minutes.
+- **A message from another session** of the person's (`woodshed-session send` or `reply`): never the person's bubble.
+  A box across the column on `ground`, a `line` border with a 3px `slate` rule on the left (`radius 8`). Its head is
+  `From <the session's name>` in `ink` 600, the name a `slate` link to that session, and at the right how it is related
+  in `meta` mono (`started by this session`, `started this session`, `another session of yours`). The message under it
+  as the agent's text is drawn (Markdown). Past 10 lines or 700 characters it folds to about six lines fading out, with a
+  quiet `slate` **Show all** (**Show less** open). Under it `sub` lines: for one the console typed short, `The whole
+  message, N characters, went to <agent> as a file. Read all of it in <the session's name>.`, and always `Typed in by
+  that session, not by you: <agent> answers it there.`
 - **The agent's reply**: plain text on the ground, no bubble, 14.5px at 1.65. Markdown is drawn: headings as 15.5px
   700, lists with `meta` markers, quotes with a 3px `line` rule in `sub`, inline code on `stopped` with a `line-soft`
   border, tables with `stopped` heads, and fenced code in a `line` box (`radius 8`) whose head is the language in
