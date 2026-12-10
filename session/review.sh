@@ -417,9 +417,9 @@ gatherContext() {
     echo; echo "# Description"
     gh pr view "$PR" --json body --template '{{.body}}{{"\n"}}'
     echo; echo "# Discussion"
-    jq -r '"\(.user.login): \(.body)\n"' "$records/discussion.jsonl"
+    jq -r '"\(.user.login): \(.body // "")\n"' "$records/discussion.jsonl"
     echo "# Inline comments"
-    jq -r '"[comment \(.id)] \(.user.login) on \(.path):\(.line // .original_line)\(if .in_reply_to_id then ", replying to [comment \(.in_reply_to_id)]" else "" end): \(.body)\n"' \
+    jq -r '"[comment \(.id)] \(.user.login) on \(.path):\(.line // .original_line)\(if .in_reply_to_id then ", replying to [comment \(.in_reply_to_id)]" else "" end): \(.body // "")\n"' \
       "$records/inline.jsonl"
     echo "# Linked issues"
     for issue in $(gh pr view "$PR" --json closingIssuesReferences --jq '.closingIssuesReferences[].number' 2>/dev/null); do

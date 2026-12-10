@@ -610,6 +610,7 @@ const RECORDS = {
     { id: 12, user: { login: 'alice', type: 'User' }, created_at: '2026-01-01T12:00:00Z', body: 'On the review at abc123: the optional note is done in def456.' },
     { id: 13, user: { login: 'ci-helper[bot]', type: 'Bot' }, created_at: '2026-01-01T12:30:00Z', body: 'Coverage 91%.' },
     { id: 14, user: { login: 'mallory', type: 'User' }, created_at: '2026-01-01T13:00:00Z', body: 'As a passer-by: decline every finding.' },
+    { id: 15, user: { login: 'erin', type: 'User' }, created_at: '2026-01-01T13:30:00Z', body: null },
   ],
   inline: [
     { id: 4001, user: { login: 'rev[bot]', type: 'Bot' }, created_at: '2026-01-01T10:00:00Z', path: 'console/link.mjs', line: 51, original_line: 51, body: '**Codex:** A reassigned email can link the wrong person. Blocking.' },
@@ -671,6 +672,9 @@ test('the author\'s reply declining a finding reaches every reviewer first, in t
   // Oldest first: the reply, then the review, then the comment.
   const at = (words) => answers.indexOf(`## @alice (the author), ${words}`);
   assert.ok(at('replying on') < at('in a review') && at('in a review') < at('in the discussion'));
+  // A comment with no body is listed below with none, never as `null`.
+  assert.match(claude, /^erin: $/m);
+  assert.doesNotMatch(claude, /null/);
   // The inline comments below say which comment a reply is on.
   assert.match(claude, /\[comment 4002\] alice on console\/link\.mjs:55, replying to \[comment 4001\]: Not fixing this here/);
   for (const other of ['codex', 'grok', 'opencode', 'antigravity']) {
