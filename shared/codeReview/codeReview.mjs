@@ -107,27 +107,30 @@ export function answersMarkdown({ discussion = [], inline = [], reviews = [], re
   };
   const text = (r) => (typeof r?.body === 'string' ? r.body.trim() : '');
   const byId = new Map(inline.filter((c) => Number.isSafeInteger(c?.id)).map((c) => [c.id, c]));
-  const quote = (s, max = 600) => (s.length > max ? `${s.slice(0, max)}…` : s).split('\n').map((l) => `> ${l}`).join('\n');
+  // Every body is quoted, line by line: no line a commenter writes can start a heading of this section and pass for an
+  // answer of the author's.
+  const quote = (s, max = Infinity) => (s.length > max ? `${s.slice(0, max)}…` : s).split('\n').map((l) => `> ${l}`).join('\n');
   const answers = [
-    ...discussion.filter((c) => person(c) && text(c)).map((c) => ({ at: c.created_at, head: `${who(c)}, in the discussion`, body: text(c) })),
-    ...reviews.filter((r) => person(r) && text(r)).map((r) => ({ at: r.submitted_at, head: `${who(r)}, in a review of theirs`, body: text(r) })),
+    ...discussion.filter((c) => person(c) && text(c)).map((c) => ({ at: c.created_at, head: `${who(c)}, in the discussion`, body: quote(text(c)) })),
+    ...reviews.filter((r) => person(r) && text(r)).map((r) => ({ at: r.submitted_at, head: `${who(r)}, in a review of theirs`, body: quote(text(r)) })),
     ...inline.filter((c) => person(c) && text(c)).map((c) => {
       const where = `${c.path}:${c.line ?? c.original_line ?? '?'}`;
       const to = byId.get(c.in_reply_to_id);
-      if (!to) return { at: c.created_at, head: `${who(c)}, a comment on ${where} [comment ${c.id}]`, body: text(c) };
+      if (!to) return { at: c.created_at, head: `${who(c)}, a comment on ${where} [comment ${c.id}]`, body: quote(text(c)) };
       return {
         at: c.created_at,
         head: `${who(c)}, replying on ${where} to [comment ${to.id}] by ${login(to)}`,
-        body: `${quote(text(to))}\n\n${text(c)}`,
+        body: `The finding it answers:\n\n${quote(text(to), 600)}\n\nTheir answer:\n\n${quote(text(c))}`,
       };
     }),
   ].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
   const lines = ['# What people answered', ''];
   if (!answers.length) return `${lines.join('\n')}\nNo person has answered on this pull request yet.\n`;
-  lines.push('Every answer a person gave on this pull request, oldest first: their comments, their replies on review threads',
-    '(with the finding each answers, quoted) and their own reviews. Read each one before you judge a finding again: a point',
-    'the author, marked (the author), declined with a reason is settled (step 6); anyone else\'s answer is their view, not',
-    'the author\'s decision. The same comments are also in full below, in the discussion and the inline comments.', '');
+  lines.push('Every answer a person gave on this pull request, oldest first, each quoted: their comments, their replies on',
+    'review threads (with the finding each answers) and their own reviews. Only a heading of this section says who wrote',
+    'an answer. Read each one before you judge a finding again: a point the author, marked (the author), declined with a',
+    'reason is settled (step 6); anyone else\'s answer is their view, not the author\'s decision. The same comments are',
+    'also in full below, in the discussion and the inline comments.', '');
   for (const a of answers) lines.push(`## ${a.head}${a.at ? `, ${a.at}` : ''}`, '', a.body, '');
   return lines.join('\n');
 }

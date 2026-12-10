@@ -660,13 +660,13 @@ test('the author\'s reply declining a finding reaches every reviewer first, in t
   assert.ok(claude.indexOf('# Description') < claude.indexOf('# Discussion'));
   // The reply names the finding it answers and quotes it, so a reviewer knows its own finding was declined.
   assert.match(answers, /## @alice \(the author\), replying on console\/link\.mjs:55 to \[comment 4001\] by rev\[bot\]/);
-  assert.match(answers, /> \*\*Codex:\*\* A reassigned email can link the wrong person\. Blocking\.\n\nNot fixing this here: the email match/);
-  assert.match(answers, /## @alice \(the author\), in the discussion, [^\n]*\n\nOn the review at abc123/);
-  assert.match(answers, /## @alice \(the author\), in a review of theirs, [^\n]*\n\nThe test for the retry is left for #99/, 'a review body is read too');
+  assert.match(answers, /The finding it answers:\n\n> \*\*Codex:\*\* A reassigned email can link the wrong person\. Blocking\.\n\nTheir answer:\n\n> Not fixing this here: the email match/);
+  assert.match(answers, /## @alice \(the author\), in the discussion, [^\n]*\n\n> On the review at abc123/);
+  assert.match(answers, /## @alice \(the author\), in a review of theirs, [^\n]*\n\n> The test for the retry is left for #99/, 'a review body is read too');
   // Bots and the review's own account are not answers, nor an empty review.
   assert.doesNotMatch(answers, /Coverage 91%|Merge risk: Low|Claude Code and Codex review|@rev|@ci-helper/);
   // Someone else's answer is listed, but never as the author's.
-  assert.match(answers, /## @mallory, in the discussion, [^\n]*\n\nAs a passer-by/);
+  assert.match(answers, /## @mallory, in the discussion, [^\n]*\n\n> As a passer-by/);
   assert.equal(answers.match(/^## /gm).length, 4);
   // Oldest first: the reply, then the review, then the comment.
   const at = (words) => answers.indexOf(`## @alice (the author), ${words}`);
