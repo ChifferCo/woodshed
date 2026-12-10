@@ -649,6 +649,14 @@ test('posting a session\'s PR to Slack as its owner is off by default, keeps a c
   settings.setSlackPost('joel', { on: true, channel: '#eng-prs' });
   assert.deepEqual(settings.view('joel').slackPost, { on: true, channel: 'eng-prs' });
   assert.throws(() => settings.setSlackPost('joel', { on: true, channel: 'two words' }), /channel is a name/);
+  const logged = [];
+  const log = console.log;
+  console.log = (...a) => logged.push(JSON.stringify(a));
+  try {
+    assert.throws(() => settings.setSlackPost('joel', { on: true, channel: ['xoxb', '1234567890', 'abcdefghijklmnop'].join('-') }), /looks like a key/);
+    settings.setSlackPost('joel', { on: true, channel: 'eng-prs' });
+  } finally { console.log = log; }
+  assert.doesNotMatch(logged.join(), /xoxb|eng-prs/, 'a channel is never logged');
   settings.setSlackPost('joel', { on: false, channel: 'eng-prs' });
   assert.deepEqual(settings.slackPost('joel'), { on: false, channel: null });
 });

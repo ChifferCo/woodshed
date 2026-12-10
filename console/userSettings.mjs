@@ -703,9 +703,10 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    */
   function setSlackPost(login, values) {
     const channel = String(values?.channel ?? '').trim().replace(/^#/, '');
-    if (channel.length > 80 || /[\s<>]/.test(channel)) throw Object.assign(new Error('the channel is a name such as eng-prs, or a channel ID'), { shown: true, status: 400 });
+    if (secretContent(channel)) throw Object.assign(new Error('that holds what looks like a key: it is never saved. Give a channel name such as eng-prs, or its ID'), { shown: true, status: 400 });
+    if (channel && !/^[A-Za-z0-9._-]{1,80}$/.test(channel)) throw Object.assign(new Error('the channel is a name such as eng-prs, or a channel ID'), { shown: true, status: 400 });
     touch(login, { slackPost: values?.on === true ? { on: true, channel: channel || null } : null });
-    console.log('userSettings: Slack post changed', { login, on: values?.on === true, channel: channel || null });
+    console.log('userSettings: Slack post changed', { login, on: values?.on === true, channel: Boolean(channel) });
   }
 
   /** @returns {{on: boolean, channel: string|null}} */

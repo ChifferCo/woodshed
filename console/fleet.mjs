@@ -2071,10 +2071,13 @@ export function createFleet({
   // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: their own
   // channel, else the project's (null when neither is set, and the session asks).
   function prOwnerPost(item) {
-    const owner = find(item.sessionId)?.owner;
-    const own = owner && userSettings?.slackPost?.(owner);
+    const session = find(item.sessionId);
+    const owner = session?.owner;
+    // Only claude's sessions have the Slack plugin to post with.
+    const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner);
     if (!own?.on) return null;
-    const project = item.project ?? null;
+    // A watch keeps null for the default project, which has a channel of its own to resolve.
+    const project = item.project ?? defaultProject(config).name;
     return { channel: own.channel ?? slack?.channelFor?.(project)?.channel ?? null };
   }
 

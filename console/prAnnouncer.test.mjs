@@ -1807,6 +1807,13 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   assert.match(told[0], /\/mcp/);
   assert.match(told[0], /never any other way/);
   assert.equal(store.state.slackPending[0].ownPostAsked, true, 'remembered on the watch, for the next commit\'s pass');
+  const pull = github.pull;
+  github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'bbbbbbb2' } });
+  github.reviews = async () => [verdict('APPROVED', 'bbbbbbb2')];
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'the next green commit is told');
+  assert.doesNotMatch(told[1], /Slack MCP/, 'but not asked to post again');
 });
 
 test('the pass note names no channel for the session to ask for when none is set', () => {

@@ -782,14 +782,18 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const current = me.slackPost ?? { on: false, channel: null };
     if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
     slackPostChannel.disabled = busy.has('slackPost');
-    const save = (on) => act({
-      card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
-      call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel: slackPostChannel.value })) }; },
-    });
+    // The box is read before act() draws the page again, which puts the saved value back in it.
+    const save = (on) => {
+      const channel = slackPostChannel.value;
+      return act({
+        card: 'slackPost', note: slackPostStatus, done: 'Saved. A session that passes its review from now on is asked to post.',
+        call: async () => { me = { ...me, ...(await W.postJson('/api/my/slack-post', { on, channel })) }; },
+      });
+    };
     return line('Post my sessions\u2019 PRs to Slack', [
       current.on
         ? 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you, once, with the decision brief in the thread. It asks you here to sign in through /mcp if Slack is not.'
-        : 'Off: a private session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot.',
+        : 'Off: a private Claude session\u2019s pull request is not posted to Slack. On, it posts as you with the Slack MCP, never as the console\u2019s bot.',
       slackPostStatus,
     ], [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
