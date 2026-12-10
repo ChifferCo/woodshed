@@ -796,7 +796,14 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const post = (path, body, done) => act({
       card: 'slackPost', note: slackPostStatus, done,
       call: async () => {
-        const answer = await W.postJson(path, body);
+        let answer;
+        try {
+          answer = await W.postJson(path, body);
+        } catch (err) {
+          // Turning On was refused because the destinations changed: show the ones there are now before the next try.
+          if (body?.on === true) me = await W.getJson('/api/my').catch(() => me);
+          throw err;
+        }
         me = { ...me, ...answer };
         // Disconnect says whether Slack confirmed revoking the sign-in: if not, a copy a session holds may still work.
         if (answer.slackRevoked === false) throw new Error('Disconnected here, but Slack did not confirm revoking the sign-in. Remove it in Slack\u2019s app settings to be sure.');
@@ -830,14 +837,22 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       slackPostStatus.textContent = 'Connecting…';
       slackPostStatus.classList.remove('is-error');
       render();
+      let connected = false;
       try {
         me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: slackPostUrl.value })) };
+        connected = true;
         if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
         slackPostPasting = false;
         slackPostStatus.textContent = turnOn ? 'Connected. A session that passes its review from now on posts.' : 'Connected.';
       } catch (err) {
         slackPostPasting = false;
-        slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        if (connected) {
+          // Signed in, but the destinations changed since they were shown: read them again and leave it Off for a fresh yes.
+          me = await W.getJson('/api/my').catch(() => me);
+          slackPostStatus.textContent = 'Slack is connected, but posting is still Off: the destinations changed. Check them above and turn it On.';
+        } else {
+          slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        }
         slackPostStatus.classList.add('is-error');
         console.warn('Slack sign-in not completed:', err.message);
       }
