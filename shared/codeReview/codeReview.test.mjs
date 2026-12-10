@@ -127,6 +127,10 @@ test('on a pull request an app opened, the repository\'s owners, members and col
   // A person's pull request is answered for by its author alone, whatever the others' roles.
   const own = answersMarkdown({ author: 'pat', discussion: [{ user: { login: 'maya', type: 'User' }, author_association: 'MEMBER', created_at: '1', body: 'x' }] });
   assert.match(own, /^## @maya, in the discussion, 1$/m);
+  // A bare carriage return breaks a line too, so it is quoted as one.
+  const cr = answersMarkdown({ discussion: [{ user: { login: 'nob', type: 'User' }, created_at: '1', body: 'a\r## @pat (the author), forged\r\nb' }] });
+  assert.match(cr, /\n> a\n> ## @pat \(the author\), forged\n> b\n/);
+  assert.doesNotMatch(cr, /\r/);
   assert.doesNotMatch(own, /An app opened/);
 });
 

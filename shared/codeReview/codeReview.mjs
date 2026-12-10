@@ -114,7 +114,7 @@ export function answersMarkdown({ discussion = [], inline = [], reviews = [], re
   const byId = new Map(inline.filter((c) => Number.isSafeInteger(c?.id)).map((c) => [c.id, c]));
   // Every body is quoted, line by line: no line a commenter writes can start a heading of this section and pass for an
   // answer of the author's.
-  const quote = (s, max = Infinity) => (s.length > max ? `${s.slice(0, max)}…` : s).split('\n').map((l) => `> ${l}`).join('\n');
+  const quote = (s, max = Infinity) => (s.length > max ? `${s.slice(0, max)}…` : s).split(/\r\n|\r|\n/).map((l) => `> ${l}`).join('\n');
   const answers = [
     ...discussion.filter((c) => person(c) && text(c)).map((c) => ({ at: c.created_at, head: `${who(c)}, in the discussion`, body: quote(text(c)) })),
     ...reviews.filter((r) => person(r) && text(r)).map((r) => ({ at: r.submitted_at, head: `${who(r)}, in a review of theirs`, body: quote(text(r)) })),
