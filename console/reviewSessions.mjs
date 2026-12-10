@@ -55,6 +55,15 @@ function resolvedOf(raw) {
   return [...new Set(raw.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, MAX_RESOLVED);
 }
 
+// The reviewer's counts of findings and its round: whole numbers only.
+function countsOf(raw) {
+  const counts = {};
+  for (const key of ['blocking', 'optional', 'round']) {
+    if (Number.isSafeInteger(raw?.[key]) && raw[key] >= 0 && raw[key] < 10000) counts[key] = raw[key];
+  }
+  return counts;
+}
+
 /**
  * @param {{sessionUrl: string|null, agents?: string[]}} args
  * @returns {string}  the review's comment while its session runs, replaced by the review's own comment when it ends
@@ -164,6 +173,7 @@ export function parseReviewReport(raw) {
     },
     inlineComments: inlineCommentsOf(body.inlineComments),
     resolved: resolvedOf(body.resolved),
+    counts: countsOf(body.counts),
     sha: body.sha,
     costUsd: Number.isFinite(body.costUsd) ? body.costUsd : null,
   };

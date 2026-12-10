@@ -1610,6 +1610,10 @@ console to post to GitHub:
 - **Earlier inline comments** are in the session's context, with ids. Those by `review.author` that the head fixes go
   in `resolved.txt`, and after an APPROVE the console resolves them and the review's outdated threads, never a
   person's (`fleet: review threads resolved`).
+- **Counts** (`counts.json`: `blocking`, `optional`, `round`) are logged with `fleet: review finished`, so a repo can
+  follow rounds per pull request and how many findings get acted on. The review also sweeps the change for the same
+  mistake in other places, marks problems in unchanged code pre-existing (once, never inline, never blocking), and
+  has a separate subagent confirm each blocking finding on Medium or High merge risk: one it cannot confirm becomes optional.
 - **The merge risk** is the Merge risk check and the `merge risk: low|medium|high` label, the other two taken off.
 - **The PR comment** says `Reviewing`, with the spinner Claude's GitHub Action shows, as soon as the session starts, and becomes the review's comment when it ends.
   A session that ends without a review turns it into `The review did not finish` with the reason, quoted as code so nothing in it renders

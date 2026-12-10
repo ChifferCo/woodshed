@@ -11,7 +11,7 @@ const body = (over = {}) => JSON.stringify({
 test('a well-formed review report parses', () => {
   assert.deepEqual(parseReviewReport(body()), {
     conclusion: 'APPROVE', summary: 'Looks good.', comment: '> [!TIP]\n…',
-    mergeRisk: { tier: 'Low', reason: 'Only a docs page.', summary: 'LOW\nOnly a docs page.' }, inlineComments: [], resolved: [],
+    mergeRisk: { tier: 'Low', reason: 'Only a docs page.', summary: 'LOW\nOnly a docs page.' }, inlineComments: [], resolved: [], counts: {},
     sha: SHA, costUsd: 0.5,
   });
 });
@@ -88,4 +88,12 @@ test('notFormalReviewNote carries the missing step, and is empty when nothing is
   assert.equal(notFormalReviewNote(null), '');
   assert.match(notFormalReviewNote([{ key: 'reviewer-installed', step: 'An owner of o installs it: https://github.com/apps/x/installations/new.' }]),
     /^⚠️ \*\*This is a comment, not a review on GitHub.*An owner of o installs it: https:\/\/github\.com/);
+});
+
+test('a report carries the reviewer\'s counts as whole numbers only', () => {
+  const base = { conclusion: 'APPROVE', sha: 'a'.repeat(40) };
+  const parsed = parseReviewReport(JSON.stringify({ ...base, counts: { blocking: 1, optional: 4, round: 2, extra: 9 } }));
+  assert.deepEqual(parsed.counts, { blocking: 1, optional: 4, round: 2 });
+  assert.deepEqual(parseReviewReport(JSON.stringify({ ...base, counts: { blocking: -1, optional: 'x' } })).counts, {});
+  assert.deepEqual(parseReviewReport(JSON.stringify(base)).counts, {});
 });

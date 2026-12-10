@@ -17,6 +17,10 @@ careful, and fair.
      that could reach a log, a page or a pull request.
    - The repository's rules, and everything `{{DIR}}/instructions.md` asks you to check.
    - Tests: new behaviour without a test, or a test that would pass without the change.
+   - Same mistake, every place: when you find a bug or a broken rule, search the rest of the pull request's
+     changes for the same mistake (grep for the same call, pattern or wording) and report every place in this round,
+     as one finding naming each file and line, with an inline comment on each line. Do not leave the other places
+     for a later round.
    - Check the pull request title against the target repository's review policy. Only enforce branch commit message
      formatting when that policy explicitly requires it for review. If the policy says pull requests are squash-merged
      under their title, skip branch commit formatting unless the policy explicitly says to enforce it anyway. This
@@ -29,6 +33,10 @@ careful, and fair.
    and how to fix it. Not for style, naming taste, or something a test, the description or the discussion already
    covers. If you are not sure it is a problem, say so in the summary instead of commenting. Three precise comments
    beat ten vague ones. With none, write `[]`.
+   A problem in code the pull request did not change (a line it neither adds nor edits) is pre-existing: put it
+   in Key findings once, marked pre-existing, with its file and line. Never inline, and never blocking, unless
+   the pull request makes it worse or newly reachable, and then it is a finding about the change. A problem the
+   change merely sits beside is not the author's to fix here.
    Give all your feedback in this review: go through the whole change before you write, and put every finding,
    blocking and optional, in this round. Each finding held for a later round costs the author another round and
    another wait, so a later review should only find problems in code changed since.
@@ -70,6 +78,13 @@ careful, and fair.
    Before you write the verdict, read each blocking finding again against this step. If you would call it
    rare, unlikely or a corner case, or it fits one of the optional cases above, it is optional, unless it
    is a security problem: that still blocks however rare it is.
+   Then verify the blocking findings with a separate reader, when the merge risk you will give in step 7 is
+   Medium or High and a subagent tool is available (otherwise skip this and say so under What I checked). For each
+   blocking finding other than a security problem you can already show, start a subagent that is given only the
+   pull request's diff (`gh pr diff {{PR}}`), the finding stated as input, path and wrong result, and the
+   repository, and not your reasoning. Ask it to confirm, by reading the code, that the input reaches the code,
+   the path is taken, and the result is wrong. A finding it confirms stays blocking. A finding it cannot confirm
+   becomes optional, marked "not confirmed by a second reader", and its inline comment, if any, says so.
    - APPROVE: nothing blocks. Optional suggestions are still APPROVE.
    - REQUEST_CHANGES: at least one finding blocks.
    - COMMENT: only when you could not review it (for example the diff or the context did not load).
@@ -183,6 +198,10 @@ careful, and fair.
    - `{{DIR}}/merge-risk.md`: the tier from step 7 alone on the first line (`LOW`, `MEDIUM` or `HIGH`), then
      one plain sentence of at most 120 characters giving the reason from step 7. For High, follow it with
      a `- Verify before merging: <specific check>` bullet. Include at most three bullets total.
+   - `{{DIR}}/counts.json`: `{"blocking": N, "optional": N, "round": N}`, whole numbers: the blocking and the
+     optional findings in this review (after the verification above, pre-existing ones counted as optional), and
+     the round, which is 1 plus the number of earlier reviews of this pull request by `{{REVIEWER}}` in
+     `{{DIR}}/context.md` (1 when there is none). The console records them so a repo can follow rounds per pull request.
    - `{{DIR}}/resolved.txt`: the id of each of your earlier inline comments from step 5 that the
      current head fixes, one a line, digits only. Leave out one you are not sure of, and any comment by
      someone else. After an APPROVE their threads are resolved; with none fixed, write the file empty.
