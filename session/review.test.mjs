@@ -638,7 +638,7 @@ ${jsonl(RECORDS.reviews)}
 JSON
   ;;
   "pr view 7 --json title,author "*) printf 'Add GTM (by alice)\\n\\n' ;;
-  "pr view 7 --json author --jq .author.login") echo alice ;;
+  "pr view 7 --json author --jq "*) echo alice person ;;
   "pr view 7 --json body "*) printf 'Adds the tag.\\n' ;;
 esac
 `;

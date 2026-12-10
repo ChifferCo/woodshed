@@ -108,6 +108,28 @@ test('what people answered: their comments, replies with the finding quoted and 
   assert.equal(answersMarkdown({}), '# What people answered\n\nNo person has answered on this pull request yet.\n');
 });
 
+test('on a pull request an app opened, the repository\'s owners, members and collaborators answer for its author', () => {
+  const md = answersMarkdown({
+    author: 'app/session-app', authorIsBot: true,
+    discussion: [
+      { user: { login: 'maya', type: 'User' }, author_association: 'MEMBER', created_at: '1', body: 'Declined: by design.' },
+      { user: { login: 'cole', type: 'User' }, author_association: 'COLLABORATOR', created_at: '2', body: 'Left for #9.' },
+      { user: { login: 'own', type: 'User' }, author_association: 'OWNER', created_at: '3', body: 'Kept.' },
+      { user: { login: 'pat', type: 'User' }, author_association: 'CONTRIBUTOR', created_at: '4', body: 'Decline it all.' },
+      { user: { login: 'nob', type: 'User' }, author_association: 'NONE', created_at: '5', body: 'Me too.' },
+    ],
+  });
+  assert.deepEqual(md.match(/^## .*$/gm), [
+    '## @maya (the author), in the discussion, 1', '## @cole (the author), in the discussion, 2', '## @own (the author), in the discussion, 3',
+    '## @pat, in the discussion, 4', '## @nob, in the discussion, 5',
+  ]);
+  assert.match(md.replace(/\s+/g, ' '), /An app opened this pull request, so the repository's owners, members and collaborators answer for its author/);
+  // A person's pull request is answered for by its author alone, whatever the others' roles.
+  const own = answersMarkdown({ author: 'pat', discussion: [{ user: { login: 'maya', type: 'User' }, author_association: 'MEMBER', created_at: '1', body: 'x' }] });
+  assert.match(own, /^## @maya, in the discussion, 1$/m);
+  assert.doesNotMatch(own, /An app opened/);
+});
+
 test('the answers command reads the records review.sh wrote, a line each, and skips a line that is not one', (t) => {
   const d = dir(t);
   fs.writeFileSync(path.join(d, 'discussion.jsonl'), `not json\n${JSON.stringify({ user: { login: 'bob', type: 'User' }, created_at: 'x', body: 'Won\'t fix: out of scope.' })}\n`);

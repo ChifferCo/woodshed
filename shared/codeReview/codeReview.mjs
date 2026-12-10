@@ -6,7 +6,7 @@
 //       [--agent Codex]
 //       writes <dir>/review-prompt.md, pointing at <dir>/context.md, <dir>/base-rules/, <dir>/instructions.md and
 //       <dir>/risk-areas.md, which session/review.sh fills from the base branch
-//   node codeReview.mjs answers <records-dir> [reviewer-login] [author-login]
+//   node codeReview.mjs answers <records-dir> [reviewer-login] [author-login] [bot]
 //       prints what people answered on the pull request (answersMarkdown), for the top of context.md, from the GitHub
 //       records session/review.sh wrote there: discussion.jsonl, inline.jsonl and reviews.jsonl
 //   node codeReview.mjs verdict <dir> [codex|grok|opencode|antigravity]
@@ -92,14 +92,19 @@ export function commentAuthorsIn(dir, names) {
  * not the review's own account), oldest first, a reply with the finding it answers quoted. Before this, a reply on a
  * thread was one line among the inline comments that named no comment it answered, an author's review body was not read
  * at all, and both came after every earlier review's full text, which a reviewer reading the file's head never reached.
- * @param {{discussion?: object[], inline?: object[], reviews?: object[], reviewer?: string}} records  GitHub's REST records:
- *   the issue's comments, the pull request's review comments and its reviews
+ * @param {{discussion?: object[], inline?: object[], reviews?: object[], reviewer?: string, author?: string, authorIsBot?: boolean}} records
+ *   GitHub's REST records: the issue's comments, the pull request's review comments and its reviews; the pull request's
+ *   author, and whether an app opened it
  * @returns {string}  markdown, starting with its heading
  */
-export function answersMarkdown({ discussion = [], inline = [], reviews = [], reviewer = '', author = '' } = {}) {
+export function answersMarkdown({ discussion = [], inline = [], reviews = [], reviewer = '', author = '', authorIsBot = false } = {}) {
   const own = reviewer.replace(/\[bot\]$/, '').toLowerCase();
   // Anyone can comment on a public repository: the author's answers are marked, so a passer-by's never reads as theirs.
-  const who = (r) => `@${login(r)}${author && login(r).toLowerCase() === author.toLowerCase() ? ' (the author)' : ''}`;
+  // On a pull request an app opened (a shared session's), no person is its author: the people who own the repository or
+  // write to it answer for it, by GitHub's own record of each comment's writer (author_association).
+  const forAuthor = (r) => (authorIsBot ? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r?.author_association)
+    : Boolean(author) && login(r).toLowerCase() === author.toLowerCase());
+  const who = (r) => `@${login(r)}${forAuthor(r) ? ' (the author)' : ''}`;
   const login = (r) => (typeof r?.user?.login === 'string' ? r.user.login : '');
   const person = (r) => {
     const who = login(r);
@@ -128,7 +133,8 @@ export function answersMarkdown({ discussion = [], inline = [], reviews = [], re
   if (!answers.length) return `${lines.join('\n')}\nNo person has answered on this pull request yet.\n`;
   lines.push('Every answer a person gave on this pull request, oldest first, each quoted: their comments, their replies on',
     'review threads (with the finding each answers) and their own reviews. Only a heading of this section says who wrote',
-    'an answer. Read each one before you judge a finding again: a point the author, marked (the author), declined with a',
+    `an answer.${authorIsBot ? ' An app opened this pull request, so the repository\'s owners, members and collaborators answer for its author.' : ''}`,
+    'Read each one before you judge a finding again: a point the author, marked (the author), declined with a',
     'reason is settled (step 6); anyone else\'s answer is their view, not the author\'s decision. The same comments are',
     'also in full below, in the discussion and the inline comments.', '');
   for (const a of answers) lines.push(`## ${a.head}${a.at ? `, ${a.at}` : ''}`, '', a.body, '');
@@ -265,10 +271,10 @@ function main([command, dir, other, ...more]) {
     return;
   }
   if (command === 'answers' && dir) {
-    // answers <records-dir> [reviewer] [author]: prints what people answered, from discussion.jsonl, inline.jsonl and
-    // reviews.jsonl, the pull request's author's answers marked.
+    // answers <records-dir> [reviewer] [author] [bot]: prints what people answered, from discussion.jsonl, inline.jsonl and
+    // reviews.jsonl, the pull request's author's answers marked (`bot` when an app opened it: its collaborators' are).
     const read = (name) => recordsIn(path.join(dir, name));
-    process.stdout.write(answersMarkdown({ discussion: read('discussion.jsonl'), inline: read('inline.jsonl'), reviews: read('reviews.jsonl'), reviewer: other ?? '', author: more[0] ?? '' }));
+    process.stdout.write(answersMarkdown({ discussion: read('discussion.jsonl'), inline: read('inline.jsonl'), reviews: read('reviews.jsonl'), reviewer: other ?? '', author: more[0] ?? '', authorIsBot: more[1] === 'bot' }));
     return;
   }
   if (command === 'verdict' && dir) {
@@ -307,7 +313,7 @@ function main([command, dir, other, ...more]) {
     process.stdout.write(`${JSON.stringify({ ...verdict, agents })}\n`);
     return;
   }
-  throw new Error('usage: codeReview.mjs prompt <dir> --pr --head --server --repo [--reviewer] [--agent] | answers <records-dir> [reviewer] [author] | verdict <dir> [codex|grok|opencode] | merge <dir> <codexDir> | merge <agent>=<dir>...');
+  throw new Error('usage: codeReview.mjs prompt <dir> --pr --head --server --repo [--reviewer] [--agent] | answers <records-dir> [reviewer] [author] [bot] | verdict <dir> [codex|grok|opencode] | merge <dir> <codexDir> | merge <agent>=<dir>...');
 }
 
 if (isMain(import.meta.url)) {

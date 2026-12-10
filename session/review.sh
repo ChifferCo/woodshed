@@ -408,12 +408,13 @@ gatherContext() {
     || { inlineRead=; say "The pull request's inline comments were not read"; }
   gh api "repos/{owner}/{repo}/pulls/$PR/reviews" --paginate --jq '.[] | tojson' > "$records/reviews.jsonl" 2>/dev/null \
     || say "The pull request's reviews were not read"
-  local author
-  author=$(gh pr view "$PR" --json author --jq .author.login 2>/dev/null) || author=
+  # The pull request's author, and whether an app opened it (a shared session's), whose answers its collaborators give.
+  local author authorKind
+  read -r author authorKind < <(gh pr view "$PR" --json author --jq '"\(.author.login) \(if .author.is_bot then "bot" else "person" end)"' 2>/dev/null)
   {
     echo "# Pull request #$PR"
     gh pr view "$PR" --json title,author --template '{{.title}} (by {{.author.login}}){{"\n\n"}}'
-    node "$REVIEW" answers "$records" "${REVIEW_AUTHOR:-}" "$author"
+    node "$REVIEW" answers "$records" "${REVIEW_AUTHOR:-}" "${author:-}" "${authorKind:-}"
     echo; echo "# Description"
     gh pr view "$PR" --json body --template '{{.body}}{{"\n"}}'
     echo; echo "# Discussion"
