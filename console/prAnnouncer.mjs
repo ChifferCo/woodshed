@@ -318,7 +318,7 @@ export function createPrAnnouncer({
       if (post) {
         item.ownPostAsked = true;
         store.save();
-        console.log('slack: session asked to post its pull request as its owner', { number: item.number, sessionId: item.sessionId, channel: post.channel });
+        console.log('slack: session asked to post its pull request as its owner', { number: item.number, sessionId: item.sessionId, channel: Boolean(post.channel) });
       }
     }
     return heard;

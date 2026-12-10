@@ -777,7 +777,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
   // suites (prAnnouncer.mjs). Off by default; the channel is optional, the project's own when empty. Never the bot.
   const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
-  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'the project\u2019s channel', style: 'width: 14rem' });
+  const slackPostChannel = h('input', { id: 'slack-post-channel', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'Channel ID, e.g. C0123ABCDEF', style: 'width: 14rem' });
   function slackPostCard() {
     const current = me.slackPost ?? { on: false, channel: null };
     if (document.activeElement !== slackPostChannel) slackPostChannel.value = current.channel ?? '';
@@ -797,7 +797,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       slackPostStatus,
     ], [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off', (v) => save(v === 'on'), busy.has('slackPost') || !me.available),
-      h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel'), slackPostChannel,
+      h('label', { class: 'sr-only', for: 'slack-post-channel' }, 'Channel ID (empty: the project\u2019s channel)'), slackPostChannel,
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost') || !current.on, onclick: () => save(true) }, 'Save channel'),
     ], { id: 'my-slack-post' });
   }

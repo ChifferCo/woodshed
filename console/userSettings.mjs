@@ -702,11 +702,15 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
    * @throws {Error}  shown on the page, for a channel that is no name or ID
    */
   function setSlackPost(login, values) {
-    const channel = String(values?.channel ?? '').trim().replace(/^#/, '');
-    if (secretContent(channel)) throw Object.assign(new Error('that holds what looks like a key: it is never saved. Give a channel name such as eng-prs, or its ID'), { shown: true, status: 400 });
-    if (channel && !/^[A-Za-z0-9._-]{1,80}$/.test(channel)) throw Object.assign(new Error('the channel is a name such as eng-prs, or a channel ID'), { shown: true, status: 400 });
-    touch(login, { slackPost: values?.on === true ? { on: true, channel: channel || null } : null });
-    console.log('userSettings: Slack post changed', { login, on: values?.on === true, channel: Boolean(channel) });
+    const on = values?.on === true;
+    const channel = String(values?.channel ?? '').trim();
+    // Only the ID: a name could resolve in another workspace under the person's own sign-in. Checked only when on.
+    if (on && channel) {
+      if (secretContent(channel)) throw Object.assign(new Error('that holds what looks like a key: it is never saved. Give a channel ID such as C0123ABCDEF'), { shown: true, status: 400 });
+      if (!/^[CG][A-Z0-9]{8,20}$/.test(channel)) throw Object.assign(new Error('the channel is its ID, such as C0123ABCDEF (in Slack: the channel\'s details, at the bottom)'), { shown: true, status: 400 });
+    }
+    touch(login, { slackPost: on ? { on: true, channel: channel || null } : null });
+    console.log('userSettings: Slack post changed', { login, on, channel: Boolean(channel) });
   }
 
   /** @returns {{on: boolean, channel: string|null}} */

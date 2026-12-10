@@ -137,7 +137,7 @@ export function conflictFor({ number, sha, base, gates, watch = false }) {
  * @returns {string}  what a My Woodshed session is told when its owner asked for its pull request to be posted to Slack as them
  */
 export function slackPostFor({ number, channel }) {
-  const where = channel ? `to ${/^[CGD][A-Z0-9]{8,}$/.test(channel) ? `channel ID ${channel}` : `#${channel}`}` : 'to the channel your owner names (none is set: ask them here which one)';
+  const where = channel ? `to channel ID ${channel}` : 'to the channel your owner names (none is set: ask them here which one)';
   return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now ${where} with the Slack MCP (the \`slack\` plugin), never any other way. `
     + `The message is one line, \`<PR title> - <PR link> - <risk>\`, the risk being the review's Merge risk tag (🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted); `
     + 'then reply in that message\'s thread with the decision brief: what changed and why, the merge risk and what drives it, what QA covered, the decisions left for the owner, and any check that is not green. '

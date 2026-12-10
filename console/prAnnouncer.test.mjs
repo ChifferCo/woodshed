@@ -1797,12 +1797,12 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   const told = [];
   const watcher = createPrAnnouncer({
     store, github, slack: null, gates: async () => GATES, now: () => clock,
-    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ channel: 'eng-prs' }), dropped: (item, why) => { dropped.push(why); } },
+    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ channel: 'C0123ABCDEF' }), dropped: (item, why) => { dropped.push(why); } },
   });
   await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
   await watcher.check();
   assert.equal(told.length, 1);
-  assert.match(told[0], /post it now to #eng-prs with the Slack MCP/);
+  assert.match(told[0], /post it now to channel ID C0123ABCDEF with the Slack MCP/);
   assert.match(told[0], /<PR title> - <PR link> - <risk>/);
   assert.match(told[0], /\/mcp/);
   assert.match(told[0], /never any other way/);
