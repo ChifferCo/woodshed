@@ -161,6 +161,8 @@
     let approval = null;
     let answered = null;
     let promptReading = false;
+    // The read of what the pane asks on its way, to give up on as the thread's read is (inflight).
+    let promptInflight = null;
     let recognition = null;
     // Follow the foot while the reader has not scrolled up from it: layout changes (mobile keyboard, browser bars,
     // status/composer growth, webfont swap) keep the thread pinned rather than pushing it up out of STICK_PX.
@@ -935,14 +937,26 @@
       if (promptReading) return;
       promptReading = true;
       let read = null;
+      let aborted = false;
       try {
-        read = await W.getJson(`${apiOf(session)}/prompt`, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
-      } catch {
+        const controller = new AbortController();
+        promptInflight = controller;
+        const timeout = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), READ_TIMEOUT_MS);
+        try {
+          read = await W.getJson(`${apiOf(session)}/prompt`, { signal: controller.signal });
+        } finally {
+          clearTimeout(timeout);
+        }
+      } catch (err) {
         // A console or session from before /prompt, or one that did not answer: the line gets its button to the TUI tab.
+        // One the page gave up on itself (it came back into view, or shows another conversation) says nothing: the
+        // next read, at once, asks again.
+        if (err?.name === 'AbortError') aborted = true;
       } finally {
         promptReading = false;
+        promptInflight = null;
       }
-      if (id !== session?.id || session.state !== 'needs-you') return;
+      if (aborted || id !== session?.id || session.state !== 'needs-you') return;
       const was = prompt?.id === id ? JSON.stringify(prompt.prompt) : undefined;
       let next = read?.prompt ?? null;
       // The prompt just answered, still on the screen as the keys land: it is not asked again.
@@ -1016,8 +1030,12 @@
         keepAtFoot();
         // A read begun before the page was hidden may hang on a connection that went while it was: it is given up, and
         // its end reads again at once.
+        // The read of what the pane asks too: the thread's read waits on it as it ends.
+        promptInflight?.abort(new DOMException('the page came back', 'AbortError'));
+        // Asked for itself, not by the timer: a read still ending (waiting on the pane's) would set the timer again
+        // as it ends. One under way runs again as soon as it ends (oneAtATime).
         if (inflight) inflight.abort(new DOMException('the page came back', 'AbortError'));
-        else schedule(0);
+        else read();
       }
     });
     // A tile given the focus reads at once, and at the focused pace from there (session.js).
@@ -1078,6 +1096,7 @@
         recognition = null;
         // A read of the last one still on its way would hold this one's back.
         if (inflight) inflight.abort(new DOMException('another conversation is shown', 'AbortError'));
+        promptInflight?.abort(new DOMException('another conversation is shown', 'AbortError'));
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);

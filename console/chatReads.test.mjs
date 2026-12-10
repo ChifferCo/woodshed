@@ -41,7 +41,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const entry = (role, text) => ({ role, text, at: '2026-12-10T12:00:00.000Z' });
 
-function load() {
+function load({ hangPrompt = false } = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -55,8 +55,14 @@ function load() {
   };
   // Each read of the thread, answered by the test: answer(body), or left hanging until its signal gives up on it.
   const reads = [];
+  const prompts = [];
   const getJson = (path, { signal } = {}) => new Promise((resolve, reject) => {
-    if (!path.includes('/transcript')) return resolve({ prompt: null });
+    if (!path.includes('/transcript')) {
+      prompts.push(path);
+      // hangPrompt: the first read of what the pane asks answers, and every one after it hangs.
+      if (!hangPrompt || prompts.length === 1) return resolve({ prompt: null });
+      return signal?.addEventListener('abort', () => reject(signal.reason));
+    }
     const read = { path, answer: resolve };
     reads.push(read);
     signal?.addEventListener('abort', () => reject(signal.reason));
@@ -86,7 +92,7 @@ function load() {
     }
     await settle();
   };
-  return { chat, reads, fire, document, listeners };
+  return { chat, reads, prompts, fire, document, listeners };
 }
 
 const session = { id: 'c1a0de00', status: 'running', state: 'working', kind: 'task', owner: 'local' };
@@ -126,6 +132,21 @@ test('coming back into view gives up the read begun before, and reads again at o
   await fire(0);
   assert.equal(reads.length, 3, 'read again as the page came back, not left behind the hung one');
   assert.equal(find(chat.el, 'chat-stale').children.length, 0, 'a read the page gave up on itself is no failure to report');
+});
+
+test('coming back into view gives up a read of what the pane asks too, which the thread\'s next read waits on', async () => {
+  const { chat, reads, prompts, fire, listeners } = load({ hangPrompt: true });
+  chat.show({ ...session, state: 'needs-you' });
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Make it faster')], partial: false, writtenAt: 1 });
+  await settle();
+  // The thread's read has answered, and waits on the read of the pane it asked for as it ended, which hangs.
+  assert.equal(prompts.length, 2);
+  assert.equal(reads.length, 1);
+  for (const fn of listeners.visibilitychange) fn();
+  await settle();
+  await fire(0);
+  assert.equal(reads.length, 2, 'the thread read again as the page came back, not 30 s later');
 });
 
 test('a read that fails says so over the composer, with the console\'s reason, until one answers', async () => {
