@@ -82,6 +82,12 @@ const devChatToken = `wst_${crypto.randomBytes(32).toString('hex')}`;
 const devChatTokenFile = path.join(stateDir, 'start-token-chat');
 fs.writeFileSync(devChatTokenFile, devChatToken, { mode: 0o600 });
 console.log('dev console: /s/c1a0de02\'s start token for woodshed-session', { file: devChatTokenFile });
+// And /s/c1a0de03's, a piece of /s/c1a0de02's work: `woodshed-session reply` as it types its answer into the stand-in
+// claude of the session that started it, as a child's answer reaches its parent.
+const devChildToken = `wst_${crypto.randomBytes(32).toString('hex')}`;
+const devChildTokenFile = path.join(stateDir, 'start-token-child');
+fs.writeFileSync(devChildTokenFile, devChildToken, { mode: 0o600 });
+console.log('dev console: /s/c1a0de03\'s start token for woodshed-session reply', { file: devChildTokenFile });
 const REVIEW_ID = 'beadfeed';
 // DEV_CONSOLE_REVIEW_PR=1 makes /s/beadfeed @local's own My Woodshed session, whose branch has a made-up open pull
 // request, #26701, answered by a stand-in gh (devReviewGh.mjs): for `woodshed review beadfeed`, which opens your own
@@ -444,6 +450,12 @@ Verdict: APPROVE
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, startedFrom: '5747ed01',
     startTokenHash: crypto.createHash('sha256').update(devChatToken).digest('hex'),
     ref: newChat.ref, endpoint: { host: '127.0.0.1', statusPort: newChat.port, termPort: newChat.termPort ?? newChat.port },
+  })] : []),
+  // A piece of /s/c1a0de02's work, with no container: its start token above sends its answer to c1a0de02.
+  ...(newChat ? [session('c1a0de03', null, 'Move invoice totals into cents', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    hasShell: true, startedFrom: NEW_CHAT_ID, branch: 'woodshed/local-c1a0de03',
+    startTokenHash: crypto.createHash('sha256').update(devChildToken).digest('hex'),
   })] : []),
   ...(realClaude ? [session(REAL_ID, null, 'Real claude on a clone of this checkout', {
     kind: 'task', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat', hasShell: false,
