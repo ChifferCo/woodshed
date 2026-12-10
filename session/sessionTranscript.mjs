@@ -32,11 +32,12 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   plan?: string, answered?: true, event?: 'compacted', at: string|null}} Entry
+ *   plan?: string, answered?: true, event?: 'compacted', command?: true, at: string|null}} Entry
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
  *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
  *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
- *   summed up what came before to go on (a console from before events leaves them out).
+ *   summed up what came before to go on (a console from before events leaves them out). command: a slash command
+ *   the person typed, as claude's record wraps one, never a message that only starts with a slash.
  */
 
 const cut = (text) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
@@ -153,7 +154,8 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
         // know it arrived.
         const command = r.type === 'user' ? typedCommand(block.text) : null;
         if (command) {
-          entries.push({ role: 'user', text: cut(command), at });
+          // `command`: claude runs it itself, so it starts no turn of the agent's (chatThread.cjs, midTurn).
+          entries.push({ role: 'user', text: cut(command), command: true, at });
           continue;
         }
         if (r.type === 'user' && NOT_TYPED.test(block.text)) continue;

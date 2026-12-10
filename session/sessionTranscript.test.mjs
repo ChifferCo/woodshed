@@ -34,7 +34,7 @@ test('a claude transcript keeps what was asked, said and run, in order', () => {
     { role: 'tool', tool: 'Bash', text: 'Run the tests', at },
     { role: 'tool', tool: 'Read', text: '/work/app/login.js', at },
     // The slash command as the person typed it: Chat shows it, and knows it arrived.
-    { role: 'user', text: '/clear', at },
+    { role: 'user', text: '/clear', command: true, at },
     { role: 'user', text: 'Also the logout one', at },
     { role: 'assistant', text: 'Done: both fixed.', at },
   ]);
@@ -430,6 +430,7 @@ test('a slash command claude keeps in tags is the person\'s message, as typed', 
     user('<local-command-stdout>Compacted</local-command-stdout>'),
   ].join('\n'));
   assert.deepEqual(entries.map((e) => [e.role, e.text]), [['user', '/mcp notion'], ['user', '/compact']], 'its output is not the person\'s');
+  assert.ok(entries.every((e) => e.command === true), 'each marked as a typed command');
 });
 
 test('a prompt that quotes a command tag in its prose is the prompt, not the command', () => {
