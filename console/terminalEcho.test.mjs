@@ -268,3 +268,16 @@ test('a key the session never echoed goes after its wait even while the cursor s
   assert.equal(p.echo.state().trusted, false);
   assert.equal(p.echo.nextCheck(), null);
 });
+
+test('keys typed right after Enter are never drawn on the old line, though a blank cell there reads as their space', () => {
+  const p = warmed(250);
+  p.screen.cell = (row, col) => (row === 10 && col < 6 ? 'x' : ' ');
+  p.echo.key('\r', p.screen);
+  p.wait(150);
+  p.type('echo t');
+  // The session read Enter: its new prompt is two rows down, and it echoed the first keys there, before an echo's time.
+  p.wait(100);
+  p.screen.cursor = { row: 12, col: 4 };
+  p.echo.check(p.screen);
+  assert.deepEqual(p.echo.drawn().cells, [], 'the space at the old line\'s end confirmed nothing');
+});

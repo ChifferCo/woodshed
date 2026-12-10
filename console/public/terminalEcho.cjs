@@ -133,7 +133,9 @@
       const left = [];
       for (const p of pending) {
         const past = cursor.row > p.row || (cursor.row === p.row && cursor.col > p.col);
-        const matches = past && screen.cell(p.row, p.col) === p.ch;
+        // A key not drawn yet, after Enter or an arrow, is echoed only with the cursor on its row: on a row the session
+        // left, a blank cell reads as a space, and would let the keys after it be drawn on the old line.
+        const matches = past && screen.cell(p.row, p.col) === p.ch && (cursor.row === p.row || drawable(p));
         if (matches) {
           sample(t - p.at);
           trusted = true;
