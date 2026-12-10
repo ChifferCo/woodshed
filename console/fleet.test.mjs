@@ -1735,6 +1735,36 @@ for (const [what, fields, author] of [
   });
 }
 
+test('a watched private session\'s pass note names the owner\'s channel, else the default project\'s own, never the console-wide one', async () => {
+  const cases = [
+    ['the owner\'s own channel wins', 'COWN0000001', { default: 'CPRJ0000001' }, 'COWN0000001'],
+    ['else the project\'s own, the default project\'s for a watch with no project', null, { default: 'CPRJ0000001' }, 'CPRJ0000001'],
+    ['else none, though the console has a channel', null, {}, null],
+  ];
+  for (const [why, own, projectChannels, expected] of cases) {
+    const asked = [];
+    const slack = {
+      available: true, posts: [], async postPr() { return true; },
+      channelFor(project) { asked.push(project); const c = project === null ? undefined : projectChannels.default; return c ? { channel: c, from: 'project' } : { channel: 'CWIDE000001', from: 'console' }; },
+    };
+    const userSettings = { slackPost: () => ({ on: true, channel: own }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
+    const { fleet, github, statuses, session, calls } = await sessionWithPull({ createdAt: '2026-10-20T09:00:00Z', slack, userSettings });
+    session.owner = 'joel';
+    github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-20T09:00:00Z', state: 'open', head: { sha: 'def' }, user: { login: 'Joel' } });
+    github.reviews = async () => approvedReview();
+    github.checkRuns = async () => e2eRuns();
+    statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
+    await fleet.tick();
+    const note = calls.statusd.filter((c) => c.path === '/send').map((c) => c.body.text).find((t) => /passed its review/.test(t));
+    assert.ok(note, why);
+    assert.match(note, /post it now to/, why);
+    if (expected) assert.match(note, new RegExp(`channel ID ${expected}`), why);
+    else assert.match(note, /ask them here which one/, why);
+    assert.doesNotMatch(note, /CWIDE000001/, `${why}: never the console-wide channel`);
+    if (!own) assert.ok(!asked.includes(null), `${why}: a watch's null project is resolved to the default project's name first`);
+  }
+});
+
 test('a My Woodshed session\'s pull request is watched on a console with no Slack, and again once resumed', async () => {
   const { fleet, github, statuses, calls, store, advance, launcher } = setup();
   const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
