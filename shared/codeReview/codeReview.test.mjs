@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { reviewPrompt, writePrompt, verdictIn, mergeRiskIn, mergeVerdicts, commentAuthorsIn } from './codeReview.mjs';
+import { reviewPrompt, writePrompt, verdictIn, mergeRiskIn, mergeVerdicts, commentAuthorsIn, answersMarkdown } from './codeReview.mjs';
 import { parseYaml } from '../yamlLite.mjs';
 
 function dir(t) {
@@ -59,7 +59,11 @@ test('the prompt blocks only on likely, harmful bugs, security, rules and missin
   assert.match(p, /a failure on top of another failure/);
   assert.match(p, /still on the older version while a deploy rolls out/);
   assert.match(p, /A missing test for one of its edge cases does not/);
-  assert.match(p, /A point the author declined with a reason, in the discussion or a reply to your comment, is not raised again/);
+  assert.match(p, /A point the author declined with a reason, in the discussion, a review of theirs or a reply to your comment, is not raised again/);
+  // Codex re-raised declined points round after round as security problems, never saying why the author's reason was wrong.
+  assert.match(p, /Read every answer under `# What people answered` at the top of `\/D\/context\.md` first/);
+  assert.match(p, /each earlier inline comment opens with its writer's name in bold, such as `\*\*Codex:\*\*`/);
+  assert.match(p, /A security problem they declined with a reason blocks again only when your summary quotes their reason and says why it does not hold/);
   // Codex also gave one or two findings a round and the rest later: every finding goes in the round it is found.
   assert.match(p, /Give all your feedback in this review: go through the whole change before you write/);
   assert.match(p, /If you would call it rare, unlikely or a corner case, or it fits one of the optional cases above, it is optional/);
@@ -68,6 +72,43 @@ test('the prompt blocks only on likely, harmful bugs, security, rules and missin
   assert.match(p, /is not raised again, not even as optional, unless it is a security problem/);
   assert.match(p, /narrower than they were and not a security problem, approve/);
   assert.doesNotMatch(p, /REQUEST_CHANGES: a bug, a security problem/, 'a bug of any size no longer blocks');
+});
+
+test('what people answered: their comments, replies with the finding quoted and review bodies, oldest first, no bot', () => {
+  const md = answersMarkdown({
+    reviewer: 'Rev',
+    discussion: [
+      { user: { login: 'rev[bot]', type: 'Bot' }, created_at: '2026-01-01T09:00:00Z', body: 'the review' },
+      { user: { login: 'bob', type: 'User' }, created_at: '2026-01-01T13:00:00Z', body: 'Left for a follow-up.' },
+      { user: { login: 'carol', type: 'User' }, created_at: '2026-01-01T14:00:00Z', body: '   ' },
+    ],
+    inline: [
+      { id: 1, user: { login: 'rev[bot]', type: 'Bot' }, path: 'a.mjs', line: 3, body: `**Codex:** ${'x'.repeat(700)}` },
+      { id: 2, user: { login: 'bob', type: 'User' }, created_at: '2026-01-01T10:00:00Z', path: 'a.mjs', line: null, original_line: 4, in_reply_to_id: 1, body: 'Declined: by design.' },
+      { id: 3, user: { login: 'bob', type: 'User' }, created_at: '2026-01-01T11:00:00Z', path: 'b.mjs', line: 9, body: 'A note of mine.' },
+      { id: 4, user: { login: 'dependabot', type: 'Bot' }, created_at: '2026-01-01T11:30:00Z', path: 'b.mjs', line: 9, body: 'bump' },
+    ],
+    reviews: [{ user: { login: 'bob', type: 'User' }, submitted_at: '2026-01-01T12:00:00Z', body: 'Accepted risk, see README.' }, { user: { login: 'bob' }, body: '' }],
+  });
+  const heads = md.match(/^## .*$/gm);
+  assert.deepEqual(heads, [
+    '## @bob, replying on a.mjs:4 to [comment 1] by rev[bot], 2026-01-01T10:00:00Z',
+    '## @bob, a comment on b.mjs:9 [comment 3], 2026-01-01T11:00:00Z',
+    '## @bob, in a review of theirs, 2026-01-01T12:00:00Z',
+    '## @bob, in the discussion, 2026-01-01T13:00:00Z',
+  ]);
+  // The finding answered is quoted, cut at 600 characters, then the answer.
+  assert.match(md, new RegExp(`> \\*\\*Codex:\\*\\* x{589}…\n\nDeclined: by design\\.`));
+  assert.match(md, /a point\nthey declined with a reason is settled \(step 6\)/);
+  assert.equal(answersMarkdown({}), '# What people answered\n\nNo person has answered on this pull request yet.\n');
+});
+
+test('the answers command reads the records review.sh wrote, a line each, and skips a line that is not one', (t) => {
+  const d = dir(t);
+  fs.writeFileSync(path.join(d, 'discussion.jsonl'), `not json\n${JSON.stringify({ user: { login: 'bob', type: 'User' }, created_at: 'x', body: 'Won\'t fix: out of scope.' })}\n`);
+  const out = execFileSync('node', [fileURLToPath(new URL('./codeReview.mjs', import.meta.url)), 'answers', d, 'rev[bot]'], { encoding: 'utf8' });
+  assert.match(out, /^# What people answered\n/);
+  assert.match(out, /## @bob, in the discussion, x\n\nWon't fix: out of scope\./);
 });
 
 test('the verdict reads back the conclusion, summary, comment and merge risk', (t) => {
