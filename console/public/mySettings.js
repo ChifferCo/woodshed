@@ -883,12 +883,17 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
-    // The paste field and its buttons sit on the switch's own line.
-    if (slackPostPasting) controls.unshift(
-      h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl),
-      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
-      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
-    );
+    // The paste field sits on the switch's line; Finish connecting and Cancel go under the field, from its left edge.
+    if (slackPostPasting) {
+      const cancel = () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); };
+      const switchControl = controls.shift();
+      controls.push(h('div', { style: 'display: grid; grid-template-columns: auto auto; gap: 0.5rem 0.75rem; align-items: center; justify-content: end' },
+        h('div', { style: 'display: flex; align-items: center; gap: 0.5rem' }, h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl)),
+        switchControl,
+        h('div', { style: 'display: flex; gap: 0.5rem' },
+          h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
+          h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: cancel }, 'Cancel'))));
+    }
     return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
 
