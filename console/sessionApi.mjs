@@ -943,14 +943,6 @@ async function egressReply(req, res, session, egress) {
   return reply(res, 200, { proxy: egress.sessionUrl, ca });
 }
 
-// Claude's MCP sign-ins (the owner's Slack one) go only to the owner's private claude session on their own plan: not to
-// another agent, a team-key session, a shared session, a review, a QA run or a question. The console handed the owner's
-// own Claude token to the session at its start (`credentialsGiven`), which is what makes it theirs.
-function ownClaudeSession(session) {
-  const agent = session.options?.agent;
-  return Boolean(session.owner) && (!agent || agent === 'claude') && session.credentialsGiven?.claude === true;
-}
-
 // A private session's turn at its owner's shared Claude settings.
 async function claudeSettingsReply(req, res, session, { claudeSettings, userSettings, fleet = null }) {
   if (!claudeSettings || !session.owner) {
@@ -985,7 +977,7 @@ async function claudeSettingsReply(req, res, session, { claudeSettings, userSett
     return reply(res, 409, { error: 'this session has seen production data, so its settings stay its own' });
   }
   try {
-    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }, { claudeOnly: !ownClaudeSession(session) }));
+    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }));
   } catch (err) {
     if (!err.shown) throw err;
     console.warn('sessionApi: shared Claude settings refused', { sessionId: session.id, owner: session.owner, message: err.message });
@@ -1053,26 +1045,12 @@ async function homeReply(req, res, session, { homes, userSettings, restore, peri
   }
   const own = sessionHomeName(session);
   if (restore) {
-    // A private session of another agent than claude never gets the owner's Claude home: it holds nothing it needs, and an
-    // older saved one, or one a running task on an older image checkpointed, can hold the owner's MCP sign-ins (Slack's).
-    // Claude's own sessions are the owner's, on their own plan (a private claude with no saved token is refused at its start).
-    if (session.owner && session.options?.agent && session.options.agent !== 'claude') {
-      req.resume();
-      console.log('sessionApi: Claude home not handed out, the private session is not claude', { sessionId: session.id, owner: session.owner, agent: session.options.agent });
-      return reply(res, 404, { error: 'nothing saved yet' });
-    }
     const fromOwn = !session.owner || Boolean(session.resumeClaude) || Boolean(session.taintedAt);
     const saved = (fromOwn ? await homes.get(own) : null) ?? (session.owner && !session.taintedAt ? await homes.get(session.owner) : null);
     if (!saved) return reply(res, 404, { error: 'nothing saved yet' });
     console.log('sessionApi: Claude home handed out', { sessionId: session.id, owner: session.owner ?? null, bytes: saved.bytes, own: fromOwn });
     res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'no-store' });
     return saved.stream.pipe(res);
-  }
-  // A private session of another agent than claude keeps no Claude home: it is never restored (above), and saving it, or
-  // copying it over the owner's, would replace their claude memory and plugins with a near-empty home.
-  if (session.owner && session.options?.agent && session.options.agent !== 'claude') {
-    req.resume();
-    return reply(res, 200, { bytes: 0, kept: false });
   }
   // Remove My Woodshed takes the record first; a session it is stopping must not save a home for nobody.
   if (session.owner && !userSettings?.view(session.owner).setUp) {

@@ -3971,12 +3971,13 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   };
   const kept = new Map();
   const homes = { getText: async (k) => kept.get(k) ?? null, putText: async (k, v) => { kept.set(k, v); }, removeKey: async (k) => { kept.delete(k); } };
-  const claudeSettings = createClaudeSettings({ store: homes });
-  const userSettings = createUserSettings({ store, secrets: null });
+  const vault = new Map();
+  const secrets = { configured: () => true, read: async (k) => vault.get(k) ?? null, save: async (k, v) => { vault.set(k, v); }, remove: async (k) => { vault.delete(k); } };
+  const userSettings = createUserSettings({ store, secrets });
   const slackCalls = [];
   const { createSlackMcpLogin } = await import('./slackMcpLogin.mjs');
   const slackMcpLogin = createSlackMcpLogin({
-    claudeSettings, userSettings,
+    userSettings,
     fetchImpl: async (url) => {
       slackCalls.push(String(url));
       const body = String(url).includes('auth.test') ? { ok: true, user: 'sam' } : String(url).includes('revoke') ? { ok: true } : { ok: true, access_token: 'xoxp-test', refresh_token: 'xoxe-test', expires_in: 43200, team: { name: 'Acme' } };
@@ -3989,7 +3990,7 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   const projectAccess = { view: async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false }) };
   const slackBoth = { channelFor: (project) => ({ channel: project === 'secret' ? 'C0SECRET001' : 'C0CONSOLE01', from: 'console' }) };
   config.projects = [{ name: 'app', repo: 'o/r', default: true }, { name: 'secret', repo: 'o/secret' }];
-  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, claudeSettings, slackMcpLogin, slack: slackBoth, projectAccess });
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, slackMcpLogin, slack: slackBoth, projectAccess });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -4019,10 +4020,11 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   slackBoth.channelFor = () => ({ channel: 'C0WIDER0001', from: 'console' });
   assert.equal((await my()).slackChannelsChanged, true, 'a channel changed since they agreed is said, and their sessions skip it');
   slackBoth.channelFor = wider;
-  assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 1, 'the sign-in is in their shared Claude settings');
+  assert.ok((await userSettings.slackMcp('sam-ops')).includes('xoxp-test'), 'the sign-in is in the console\'s own store');
+  assert.doesNotMatch(JSON.stringify([...kept.keys()]), /sam-ops/, 'and in no Claude settings or home');
   const off = await post(port, '/api/my/slack-post/disconnect', {}, sam);
   assert.deepEqual([off.status, off.body.slackPost.connected, off.body.slackPost.on], [200, null, false]);
-  assert.equal(Object.keys((await claudeSettings.peek('sam-ops')).items).length, 0);
+  assert.equal(await userSettings.slackMcp('sam-ops'), null, 'disconnecting removes it');
   assert.ok(slackCalls.some((u) => u.includes('auth.revoke')));
   assert.equal((await post(port, '/api/my/slack-post/connect', {}, { cookie: 'woodshed_session=nobody' })).status === 200, false, 'signed in only');
 

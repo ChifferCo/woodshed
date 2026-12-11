@@ -414,3 +414,62 @@ test('a call decided on a server\'s old record does not go once an admin changed
   assert.equal(mcp.seen.length, 0, 'nothing reached the server');
   assert.equal(tainted, 0);
 });
+
+test('the personal Slack server gets its owner\'s token added to the owner\'s own claude session\'s calls, and nobody else is passed', async (t) => {
+  quietly(t);
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push({ url: req.url, authorization: req.headers.authorization, cookie: req.headers.cookie });
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const { slackEligible } = await import('./slackMcpLogin.mjs').then((m) => ({ slackEligible: m.eligible }));
+  const slack = { connected: { name: 'joel' }, expired: false };
+  const userSettings = { slackPost: () => slack };
+  const refusedBy = [];
+  const issuer = createOidcIssuer({ issuer: 'https://c.test', keyFile: keyFile(t) });
+  const servers = createMcpServers({ store: { state: { mcpServers: [checkServer({ name: 'docs', url: 'https://docs.test', shared: true })] }, save() {} }, settings: mcpSettings({}, 'https://c.test'), lockdown: () => ({ available: true }) });
+  const relay = createMcpRelay({
+    servers, issuer, fleet: { taint: async () => {}, isLocked: () => false }, repoOf: () => 'o/r',
+    personal: {
+      server: { name: 'woodshed-slack', url: `http://127.0.0.1:${upstream.address().port}/mcp` },
+      eligible: (s) => slackEligible(s, userSettings),
+      authorization: async (s) => `xoxp-of-${s.owner}`,
+      refused: (s) => refusedBy.push(s.id),
+    },
+  });
+  let session = null;
+  const server = http.createServer((req, res) => relay.handle(req, res, session));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (s) => {
+    session = s;
+    return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { authorization: 'Bearer SESSION-TOKEN', cookie: 'c=1', 'content-type': 'application/json' }, body: '{}' });
+  };
+  const own = { id: 'own', owner: 'joel', options: { agent: 'claude' }, credentialsGiven: { claude: true } };
+
+  assert.equal((await call(own)).status, 200);
+  assert.deepEqual(seen[0], { url: '/mcp', authorization: 'Bearer xoxp-of-joel', cookie: undefined }, 'their token, never the session\'s own, and no cookie');
+  for (const [name, other] of [
+    ['an antigravity session on the team key', { ...own, id: 'agy', options: { agent: 'antigravity' }, credentialsGiven: { claude: false } }],
+    ['a claude session on the team key', { ...own, id: 'tk', credentialsGiven: { claude: false } }],
+    ['a codex session', { ...own, id: 'cx', options: { agent: 'codex' } }],
+    ['a shared session', { id: 'sh', options: {} }],
+    ['a review', { ...own, id: 'rv', review: { base: 'main' }, credentialsGiven: { claude: false } }],
+    ['a tainted session', { ...own, id: 'tt', taintedAt: 'x' }],
+  ]) {
+    const refused = await call(other);
+    assert.equal(refused.status, 403, name);
+  }
+  assert.equal(seen.length, 1, 'nothing else reached Slack');
+  slack.expired = true;
+  assert.equal((await call(own)).status, 403, 'an ended sign-in');
+  slack.expired = false;
+  upstream.removeAllListeners('request');
+  upstream.on('request', (req, res) => { req.resume(); res.writeHead(401).end('{}'); });
+  assert.equal((await call(own)).status, 401);
+  assert.deepEqual(refusedBy, ['own'], 'a 401 from Slack marks the sign-in ended');
+});

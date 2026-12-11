@@ -137,9 +137,9 @@ export function conflictFor({ number, sha, base, gates, watch = false }) {
  * @returns {string}  what a My Woodshed session is told when its owner asked for its pull request to be posted to Slack as them
  */
 export function slackPostFor({ number, channel }) {
-  return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now to channel ID ${channel} with the Slack MCP (the \`slack\` plugin), never any other way. `
+  return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now to channel ID ${channel} with the \`woodshed-slack\` MCP server's message tool (the one the console gave this session, which posts as them), never any other way. `
     + `The message is one line, \`<PR title> [#${number}](<PR link>) <risk>\`: the title, then \`#${number}\` as a link to the PR (a Markdown link), then the risk, which is the review's Merge risk tag exactly as the console's bot posts it (🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted). No dash, nothing else in it. `
     + 'Then reply in that message\'s thread with the decision brief: what changed and why, the merge risk and what drives it, what QA covered, the decisions left for the owner, and any check that is not green. '
-    + 'Their Slack sign-in is already saved. If the Slack tool says it is not signed in, do not ask them to sign in and do not use any other way to post: say in one line that the post was skipped and why. '
+    + 'If the `woodshed-slack` server is missing or its tool says it is not signed in, do not ask them to sign in and do not use any other way to post: say in one line that the post was skipped and why. '
     + `Post it once: a fix you push for PR #${number} after this is not posted again. Then carry on, this session keeps running.`;
 }

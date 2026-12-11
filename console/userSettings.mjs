@@ -43,6 +43,9 @@ export const TERMINALS = Object.freeze(['tmux', 'herdr']);
 const CLAUDE_TOKEN = 'claude-token';
 const CODEX_AUTH = 'codex-auth';
 const GITHUB = 'github';
+// The person's Slack MCP sign-in (slackMcpLogin.mjs): kept here and nowhere else, never in a session, a Claude home or the
+// shared Claude settings. The console's MCP relay adds it to the calls of the owner's own claude session.
+const SLACK_MCP = 'slack-mcp';
 const OWN_FILES = 'own-files';
 const MAX_IDENTITY_CHARS = 200;
 const MAX_TOKEN_CHARS = 1000;
@@ -713,7 +716,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   /**
-   * Remembers (or forgets, with null) that the person's saved Claude settings hold a Slack MCP sign-in, and who it is.
+   * Remembers (or forgets, with null) that the console holds a Slack MCP sign-in for the person, and who it is.
    * Forgetting turns posting off: there is nothing to post with.
    * @param {{name: string|null, team: string|null}|null} who
    */
@@ -722,6 +725,21 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     if (!who) touch(login, { slackPost: null });
     else touch(login, { slackPost: { on: Boolean(saved?.on), places: saved?.places, connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
     console.log('userSettings: Slack connection changed', { login, connected: Boolean(who) });
+  }
+
+  /** The person's Slack MCP sign-in, as JSON text, or null. Only the console's relay and Disconnect read it. */
+  async function slackMcp(login) {
+    if (!secrets || secrets.configured?.() === false) return null;
+    return secrets.read(userSecretName(login, SLACK_MCP));
+  }
+
+  async function saveSlackMcp(login, text) {
+    requireSecrets();
+    await secrets.save(userSecretName(login, SLACK_MCP), text, `Woodshed: @${login}'s Slack sign-in, used by the console's relay for their own claude sessions only`);
+  }
+
+  async function removeSlackMcp(login) {
+    if (secrets && secrets.configured?.() !== false) await secrets.remove(userSecretName(login, SLACK_MCP));
   }
 
   /** The sign-in stopped working (or works again): the row says Reconnect, and sessions skip the post. */
@@ -801,7 +819,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // Own lines saved on My settings' env file tabs before Repo settings (`users/<login>/<env secret>`) are known only
       // by this record's `files`, which goes below: they go first, or nothing would know of them again.
       const old = Object.keys(recordFor(login)?.files ?? {}).filter((key) => !Object.hasOwn(FILES, key) && /^[a-z0-9-]+$/.test(key));
-      for (const key of [CLAUDE_TOKEN, CODEX_AUTH, ...agents.OWN_SIGN_IN_AGENTS.map((id) => agents.agent(id).signIn.secret), GITHUB, OWN_FILES, 'database', ...Object.keys(FILES), ...old]) await secrets.remove(userSecretName(login, key));
+      for (const key of [CLAUDE_TOKEN, CODEX_AUTH, SLACK_MCP, ...agents.OWN_SIGN_IN_AGENTS.map((id) => agents.agent(id).signIn.secret), GITHUB, OWN_FILES, 'database', ...Object.keys(FILES), ...old]) await secrets.remove(userSecretName(login, key));
     }
     delete people()[loginKey(login)];
     store.save();
@@ -809,7 +827,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, setSlackConnection, setSlackExpired, slackPost, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, setSlackConnection, setSlackExpired, slackPost, slackMcp, saveSlackMcp, removeSlackMcp, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }

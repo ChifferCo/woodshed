@@ -125,9 +125,12 @@ function subjectOf(session) {
  * @param {{servers: ReturnType<typeof import('./mcpServers.mjs').createMcpServers>, issuer: {sign: Function},
  *          fleet: {taint: (session: object, opts: object) => Promise<object>, isLocked?: (session: object) => boolean},
  *          repoOf: (session: object) => string|null, now?: () => number}} opts
- *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws
+ *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws;
+ *   `personal` is the one server whose sign-in is a person's own (Slack's, slackMcpLogin.mjs): `{server: {name, url},
+ *   eligible(session) -> {ok, why}, authorization(session) -> Promise<string>}`, which a call reaches only from the
+ *   owner's own claude session
  */
-export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now }) {
+export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now, personal = null }) {
   const tokens = new Map();
   const headers = new Map();
   // The first relayed call of each session to each server, logged once.
@@ -183,6 +186,7 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now 
   }
 
   async function authOf(session, server) {
+    if (server.auth === 'person') return { authorization: `Bearer ${await personal.authorization(session)}` };
     if (server.auth === 'oidc') return { authorization: `Bearer ${await tokenFor(session, server)}` };
     if (server.auth === 'header') {
       const value = await headerFor(server);
@@ -219,6 +223,7 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     }, (answer) => {
       const back = {};
       for (const [name, value] of Object.entries(answer.headers)) if (!RESPONSE_DROPPED.has(name)) back[name] = value;
+      if (server.auth === 'person' && answer.statusCode === 401) personal.refused?.(session);
       if (answer.statusCode === 401 || answer.statusCode === 403) {
         console.warn('mcpRelay: the MCP server refused what the console added', { sessionId: session.id, server: server.name, auth: server.auth, status: answer.statusCode });
       }
@@ -259,9 +264,10 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     };
     if (!session) return refuse(401, 'not an active Woodshed session', { message: 'mcpRelay: refused, no active session has that token', fields: { from: req.socket.remoteAddress } });
     const path = serverOfPath(new URL(req.url, 'http://console').pathname);
-    const server = path ? servers.get(path.name) : null;
+    const isPersonal = Boolean(personal && path?.name === personal.server.name);
+    const server = isPersonal ? { ...personal.server, production: false, auth: 'person' } : path ? servers.get(path.name) : null;
     if (!server) return refuse(404, `this console has no MCP server called ${path?.name ?? ''}`, { message: 'mcpRelay: refused, no such server', fields: { sessionId: session.id, server: path?.name ?? null } });
-    const allowed = serverEligibility(server, session, repoOf(session));
+    const allowed = isPersonal ? personal.eligible(session) : serverEligibility(server, session, repoOf(session));
     if (!allowed.ok) {
       return refuse(403, allowed.why, { message: 'mcpRelay: refused', fields: { sessionId: session.id, server: server.name, production: server.production, owner: session.owner ?? null, why: allowed.why } });
     }
@@ -343,7 +349,7 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     }
     // The server changed while the auth was made (made production, moved, its auth changed): the call was decided on a
     // record that is no longer it, and does not go. The next one is decided on the new record.
-    const latest = servers.get(server.name);
+    const latest = isPersonal ? server : servers.get(server.name);
     const fields = (s) => s && JSON.stringify([s.url, s.production, s.shared, s.people, s.repos, s.auth, s.audience, s.header, s.headerSavedAt ?? null]);
     if (fields(latest) !== fields(server)) {
       return refuse(409, `${server.name} changed while this call was made: try it again`,

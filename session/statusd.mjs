@@ -245,12 +245,10 @@ const ANTIGRAVITY_GIVEN_FILE = path.join(os.homedir(), '.config/woodshed/antigra
 const REAL_AGY = process.env.WOODSHED_REAL_AGY || '/usr/local/bin/agy';
 // agy's own copy of the login, which the setup writes from the one it was given: taken back with it when a start fails.
 const ANTIGRAVITY_LOGIN_FILE = path.join(os.homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
-// What a Claude home keeps across sessions: memory, settings, transcripts (MCP OAuth logins are not saved here, see below),
+// What a Claude home keeps across sessions: logins (MCP OAuth in .credentials.json), memory, settings, transcripts,
 // and the installed plugins' files, which are a few MB and much slower to fetch from GitHub again. Caches and
 // per-machine state are rebuilt in a moment, and only make the archive bigger.
-// The MCP sign-ins are not saved with it: they live in the owner's shared Claude settings, which an own-plan claude session
-// pulls at its start, so no other session can fetch them from a saved home (the Slack sign-in above all).
-const HOME_EXCLUDES = ['.claude/statsig', '.claude/shell-snapshots', '.claude/ide', '.claude/debug', '.claude/downloads', '.claude/.credentials.json'];
+const HOME_EXCLUDES = ['.claude/statsig', '.claude/shell-snapshots', '.claude/ide', '.claude/debug', '.claude/downloads'];
 // The whole save, not each read: the console gives a checkpoint 90 s, and the push after this needs some of it.
 const HOME_SAVE_TIMEOUT_MS = 30_000;
 // A task that ends without a checkpoint (a crash, Fargate taking it back) loses at most this much of the home.

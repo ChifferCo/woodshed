@@ -191,9 +191,6 @@ export function savedChoices(items) {
  * @param {{store: {getText: (key: string) => Promise<string|null>, putText: (key: string, text: string) => Promise<void>,
  *          removeKey: (key: string) => Promise<void>}}} opts  the provider's home store
  */
-// The item ids of claude's MCP sign-ins (`.claude/.credentials.json`'s `mcpOAuth`, one item each).
-const CLAUDE_LOGIN_PREFIX = '.claude/.credentials.json#mcpOAuth/';
-
 export function createClaudeSettings({ store }) {
   const held = new Map();
   // One read or write at a time per person, so two sessions' changes never race to S3.
@@ -212,11 +209,7 @@ export function createClaudeSettings({ store }) {
     const { version, items } = Number.isInteger(saved?.version) && isItemMap(saved.items) ? saved : { version: 0, items: {} };
     const laptopMcp = isItemMap(saved?.laptopMcp) && Object.keys(saved.laptopMcp).every(isMcpServerItem) ? saved.laptopMcp : {};
     const cliVersion = Number.isInteger(saved?.cliVersion) ? saved.cliVersion : version;
-    // Console-managed items (a sign-in made on My settings): `pending` waits for the first session to seed the copy from
-    // its own home, and `revoked` ids are never taken back from a session, which still holds what was disconnected.
-    const pending = isItemMap(saved?.pending) ? saved.pending : {};
-    const revoked = Array.isArray(saved?.revoked) ? saved.revoked.filter((id) => typeof id === 'string' && isItemId(id)) : [];
-    const copy = { version, items, laptopMcp, cliVersion, pending, revoked };
+    const copy = { version, items, laptopMcp, cliVersion };
     held.set(login, copy);
     return copy;
   }
@@ -226,31 +219,16 @@ export function createClaudeSettings({ store }) {
    * @param {{fromLaptop?: boolean}} [opts]  set by the command line route after authenticating its caller
    * @returns {Promise<{version: number, items?: Record<string, string>}>}  items when the caller's copy is behind
    */
-  function sync({ login, sessionId, version, changed, removed }, { fromLaptop = false, claudeOnly = false } = {}) {
+  function sync({ login, sessionId, version, changed, removed }, { fromLaptop = false } = {}) {
     return inTurn(login, async () => {
-      let copy = await load(login);
-      // What the console holds for a copy that has been seeded since (a Slack sign-in made before the first session) joins it
-      // at the next claude session's turn, never at another agent's: its home is not the owner's Claude home.
-      if (!fromLaptop && !claudeOnly && copy.version > 0 && Object.keys(copy.pending).length) {
-        const joined = { ...copy, items: { ...copy.items, ...copy.pending }, pending: {}, version: copy.version + 1, cliVersion: copy.cliVersion + 1 };
-        await store.putText(settingsKey(login), JSON.stringify({ ...joined, updatedAt: new Date().toISOString(), updatedBy: 'console' }));
-        held.set(login, joined);
-        copy = joined;
-      }
+      const copy = await load(login);
       const versionOf = (state) => fromLaptop ? state.cliVersion : state.version;
-      let current = version === versionOf(copy);
-      // A session that is not claude gets no MCP sign-in of claude's: its own repo's hooks or tools could read the file.
-      const visible = (items) => claudeOnly ? Object.fromEntries(Object.entries(items).filter(([id]) => !id.startsWith(CLAUDE_LOGIN_PREFIX))) : items;
+      const current = version === versionOf(copy);
       const answer = (state) => current ? { version: versionOf(state) } : {
-        version: versionOf(state), items: visible(fromLaptop ? { ...state.items, ...state.laptopMcp } : state.items),
+        version: versionOf(state), items: fromLaptop ? { ...state.items, ...state.laptopMcp } : state.items,
       };
-      // A session seeding the copy from its own home (version 0): what the console holds for it goes in with that seed, so
-      // a sign-in made first never becomes the whole copy, which the session would then make its home match.
-      const seeding = !fromLaptop && !claudeOnly && version === 0 && copy.version === 0 && Object.keys(copy.pending).length > 0;
-      const changes = Object.entries(changed).filter(([id]) => fromLaptop || !copy.revoked.includes(id));
-      // The caller seeds the copy and gets back what the console added to it, which it has not got.
-      if (seeding) current = false;
-      if (!changes.length && !removed.length && !seeding) return answer(copy);
+      const changes = Object.entries(changed);
+      if (!changes.length && !removed.length) return answer(copy);
       const items = { ...copy.items };
       const laptopMcp = { ...copy.laptopMcp };
       const laptopItem = (id) => fromLaptop && isMcpServerItem(id);
@@ -282,15 +260,8 @@ export function createClaudeSettings({ store }) {
           sessionChanges = true;
         }
       }
-      let pending = copy.pending;
-      // The copy's first write, from a session or a computer, takes what the console held for it.
-      if (copy.version === 0 && Object.keys(pending).length && (seeding || sessionChanges) && (fromLaptop || !claudeOnly)) {
-        Object.assign(items, pending);
-        pending = {};
-        sessionChanges = true;
-      }
       // A laptop-only edit does not make an empty session copy look initialized to a first session.
-      const next = { version: copy.version + Number(sessionChanges), items, laptopMcp, cliVersion: copy.cliVersion + 1, pending, revoked: copy.revoked };
+      const next = { version: copy.version + Number(sessionChanges), items, laptopMcp, cliVersion: copy.cliVersion + 1 };
       const text = JSON.stringify({ ...next, updatedAt: new Date().toISOString(), updatedBy: sessionId });
       if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) {
         throw Object.assign(new Error(`the shared Claude settings would be over ${MAX_SETTINGS_BYTES / 1024 / 1024} MB`), { shown: true });
@@ -299,39 +270,6 @@ export function createClaudeSettings({ store }) {
       held.set(login, next);
       console.log('claudeSettings: changed', { login, sessionId, version: versionOf(next), changed: changes.length, removed: removed.length, wasCurrent: current });
       return answer(next);
-    });
-  }
-
-  /**
-   * Gives the person's sessions an item the console made (a Slack sign-in), as if a session had sent it: at once when the
-   * copy is seeded, else held until the first session seeds it. Taking it back (`value` null) keeps sessions from
-   * sending it again.
-   * @param {{login: string, id: string, value: string|null}} args
-   */
-  function setManaged({ login, id, value }) {
-    return inTurn(login, async () => {
-      const copy = await load(login);
-      const items = { ...copy.items };
-      const pending = { ...copy.pending };
-      let revoked = copy.revoked.filter((r) => r !== id);
-      let bump = 0;
-      if (value === null) {
-        revoked = [...revoked, id];
-        delete pending[id];
-        if (id in items) {
-          delete items[id];
-          bump = 1;
-        }
-      } else if (copy.version === 0) {
-        pending[id] = value;
-      } else {
-        items[id] = value;
-        bump = 1;
-      }
-      const next = { ...copy, version: copy.version + bump, items, pending, revoked, cliVersion: copy.cliVersion + bump };
-      await store.putText(settingsKey(login), JSON.stringify({ ...next, updatedAt: new Date().toISOString(), updatedBy: 'console' }));
-      held.set(login, next);
-      console.log('claudeSettings: console item set', { login, set: value !== null, held: copy.version === 0 && value !== null });
     });
   }
 
@@ -351,10 +289,9 @@ export function createClaudeSettings({ store }) {
   function peek(login) {
     return inTurn(login, async () => {
       const copy = await load(login);
-      // What the console holds for sessions that have not seeded the copy yet is part of what the person has.
-      return { version: copy.version, items: { ...copy.pending, ...copy.items } };
+      return { version: copy.version, items: { ...copy.items } };
     });
   }
 
-  return { sync, setManaged, remove, peek };
+  return { sync, remove, peek };
 }

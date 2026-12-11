@@ -633,7 +633,7 @@ test('handleUpgrade passes an app websocket through without the session token, a
   assert.match(await upgradeThrough({ token: 'tok', headers: { authorization: 'Bearer tok' } }), /^HTTP\/1\.1 401/, 'the statusd token in Authorization does not open the app');
 });
 
-test('the Claude home archive leaves caches and sign-ins out and keeps memory, transcripts and plugins', async () => {
+test('the Claude home archive leaves caches out and keeps logins, memory, transcripts and plugins', async () => {
   const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
   const { execFileSync } = await import('node:child_process');
   const os = await import('node:os');
@@ -649,7 +649,7 @@ test('the Claude home archive leaves caches and sign-ins out and keeps memory, t
   const args = homeArchiveArgs(home, ['.claude', '.claude.json']);
   execFileSync('tar', args, { stdio: ['ignore', (await import('node:fs')).openSync(archive, 'w'), 'inherit'] });
   const listed = execFileSync('tar', ['tzf', archive], { encoding: 'utf8' }).split('\n').filter(Boolean);
-  assert.ok(!listed.includes('.claude/.credentials.json'), 'no MCP sign-in is saved with the home: another session could fetch it');
+  assert.ok(listed.includes('.claude/.credentials.json'));
   assert.ok(listed.includes('.claude/projects/-work-app/abc.jsonl'));
   assert.ok(listed.includes('.claude.json'));
   assert.ok(listed.includes('.claude/plugins/cache/x/plugin.json'), 'a plugin\'s files, so a Resume need not fetch it again');
@@ -681,7 +681,7 @@ test('homeChangedSince sees a new, changed or deleted file it would save, and no
   await age();
 
   await fs.rm(path.join(home, '.claude/.credentials.json'));
-  assert.equal(await homeChangedSince(home, since), true, 'a file was removed: its folder changed, which costs one extra save at most');
+  assert.equal(await homeChangedSince(home, since), true, 'a login was removed');
   await age();
 
   await fs.writeFile(path.join(home, '.claude.json'), '{"x":1}');

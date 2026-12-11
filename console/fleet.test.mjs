@@ -1767,7 +1767,7 @@ test('a watched private session\'s pass note names the channel the bot posts to:
       assert.match(note, new RegExp(`post it now to channel ID ${expected}`), why);
       assert.ok(!asked.includes(null), `${why}: a watch's null project is resolved to the default project's name first`);
     } else {
-      assert.doesNotMatch(note, /Slack MCP/, why);
+      assert.doesNotMatch(note, /woodshed-slack/, why);
     }
     assert.doesNotMatch(note, /\/mcp/, why);
   }
@@ -1797,7 +1797,7 @@ test('a session asked to post its pull request as its owner is not asked again o
   await fleet.tick();
   await fleet.tick();
   assert.equal(notes().length, 2, 'the new watch tells the resumed session it passed');
-  assert.doesNotMatch(notes()[1], /Slack MCP/, 'but does not ask for a second post');
+  assert.doesNotMatch(notes()[1], /woodshed-slack/, 'but does not ask for a second post');
 });
 
 test('a My Woodshed session\'s pull request is watched on a console with no Slack, and again once resumed', async () => {

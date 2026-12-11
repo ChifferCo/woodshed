@@ -1802,12 +1802,12 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
   await watcher.check();
   assert.equal(told.length, 1);
-  assert.match(told[0], /post it now to channel ID C0123ABCDEF with the Slack MCP/);
+  assert.match(told[0], /post it now to channel ID C0123ABCDEF with the `woodshed-slack` MCP server/);
   assert.match(told[0], /<PR title> \[#\d+\]\(<PR link>\) <risk>/, 'the title, the number as a link, then the risk');
   assert.match(told[0], /🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted/);
   assert.match(told[0], /reply in that message's thread with the decision brief/);
   assert.doesNotMatch(told[0], /\/mcp/, 'the session never asks for a sign-in');
-  assert.match(told[0], /already saved/);
+  assert.match(told[0], /woodshed-slack. server is missing/);
   assert.match(told[0], /never any other way/);
   assert.equal(store.state.slackPending[0].ownPostAsked, true, 'remembered on the watch, for the next commit\'s pass');
   const pull = github.pull;
@@ -1816,5 +1816,5 @@ test('a watched session whose owner turned on Slack posting is asked to post onc
   clock += MINUTE;
   await watcher.check();
   assert.equal(told.length, 2, 'the next green commit is told');
-  assert.doesNotMatch(told[1], /Slack MCP/, 'but not asked to post again');
+  assert.doesNotMatch(told[1], /woodshed-slack/, 'but not asked to post again');
 });
