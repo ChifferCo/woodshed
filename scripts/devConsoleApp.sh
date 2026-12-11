@@ -2,7 +2,7 @@
 # Woodshed's own app (.woodshed/project.yaml): the dev console with its made-up sessions, for a session working on this
 # repo. `start` runs it in a session of its own and returns once it answers; `stop` stops it.
 #   bash scripts/devConsoleApp.sh start|stop
-# DEV_CONSOLE_PORT moves it off 7690; the log and pid file are under ~/.cache/woodshed-dev-console/.
+# It has a local secret store (DEV_CONSOLE_REPO_SETTINGS), so My settings saves. DEV_CONSOLE_PORT moves it off 7690; the log and pid file are under ~/.cache/woodshed-dev-console/.
 set -euo pipefail
 
 PORT=${DEV_CONSOLE_PORT:-7690}
@@ -29,7 +29,7 @@ start() {
   # Made-up sessions only, never a real agent: this console has no sign-in, and Open app and app shares reach it. A real
   # claude or codex runs on its owner's credentials, so it is a separate console on another port Open app never
   # forwards (CLAUDE.md, "Checking a console page change in a browser").
-  DEV_CONSOLE_REAL_CODEX=0 DEV_CONSOLE_REAL_CLAUDE=0 DEV_CONSOLE_SESSION_APP=$sessionApp setsid node "$REPO/console/bin/devConsole.mjs" "$PORT" >>"$LOG" 2>&1 </dev/null &
+  DEV_CONSOLE_REPO_SETTINGS=1 DEV_CONSOLE_REAL_CODEX=0 DEV_CONSOLE_REAL_CLAUDE=0 DEV_CONSOLE_SESSION_APP=$sessionApp setsid node "$REPO/console/bin/devConsole.mjs" "$PORT" >>"$LOG" 2>&1 </dev/null &
   local pid=$!
   echo "$pid" >"$PID_FILE"
   for _ in $(seq "$WAIT_STEPS"); do
