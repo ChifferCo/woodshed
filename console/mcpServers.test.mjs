@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { createMcpServers, headerSecretName, mcpSettings } from './mcpServers.mjs';
+import { checkServer, createMcpServers, headerSecretName, mcpSettings } from './mcpServers.mjs';
 import { createHandler } from './server.mjs';
 import { IDENTITY_HEADER, createTrustedIdentity, signIdentity } from './trustedIdentity.mjs';
 
@@ -171,4 +171,8 @@ test('a header value read for an address is withheld when the server moved, or i
   release();
   assert.equal(await reading, null, 'neither value goes to a.test');
   assert.equal(await servers.headerValue(servers.get('h')), 'new-key');
+});
+
+test('an admin cannot add a server named for the personal Slack one', () => {
+  assert.throws(() => checkServer({ name: 'woodshed-slack', url: 'https://x.test' }), /console's own server/);
 });

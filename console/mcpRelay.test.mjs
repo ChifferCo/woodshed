@@ -426,7 +426,7 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => { upstream.closeAllConnections(); upstream.close(); });
   const { slackEligible } = await import('./slackMcpLogin.mjs').then((m) => ({ slackEligible: m.eligible }));
-  const slack = { connected: { name: 'joel' }, expired: false };
+  const slack = { connected: { name: 'joel' }, expired: false, on: true };
   const userSettings = { slackPost: () => slack };
   const refusedBy = [];
   const issuer = createOidcIssuer({ issuer: 'https://c.test', keyFile: keyFile(t) });
@@ -437,6 +437,7 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
       server: { name: 'woodshed-slack', url: `http://127.0.0.1:${upstream.address().port}/mcp` },
       eligible: (s) => slackEligible(s, userSettings),
       authorization: async (s) => `xoxp-of-${s.owner}`,
+      channels: () => ['C0APPROVED1'],
       refused: (s) => refusedBy.push(s.id),
     },
   });
@@ -447,7 +448,7 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (s) => {
     session = s;
-    return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { authorization: 'Bearer SESSION-TOKEN', cookie: 'c=1', 'content-type': 'application/json' }, body: '{}' });
+    return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { authorization: 'Bearer SESSION-TOKEN', cookie: 'c=1', 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   };
   const own = { id: 'own', owner: 'joel', options: { agent: 'claude' }, credentialsGiven: { claude: true } };
 
@@ -468,6 +469,22 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   slack.expired = true;
   assert.equal((await call(own)).status, 403, 'an ended sign-in');
   slack.expired = false;
+  slack.on = false;
+  assert.equal((await call(own)).status, 403, 'posting Off: nothing of theirs is sent');
+  slack.on = true;
+  const rpc = (method, params) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+  const send = async (body) => { session = own; return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); };
+  const before = seen.length;
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0ELSEWHERE', text: 'x' } }))).status, 403, 'a write to a channel they did not agree to');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { text: 'x' } }))).status, 403, 'a write naming no channel');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', thread: { channel: 'C0ELSEWHERE' } } }))).status, 403, 'any channel named in it must be approved');
+  assert.equal((await send('[{"jsonrpc":"2.0","id":1,"method":"ping"}]')).status, 403, 'a batch is not passed');
+  assert.equal((await send('nonsense')).status, 403);
+  assert.equal(seen.length, before, 'no write reached Slack');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', text: 'x' } }))).status, 200, 'a write to the approved channel');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_search_public', arguments: { query: 'x' } }))).status, 200, 'a read');
+  assert.equal((await send(rpc('tools/list', {}))).status, 200);
+  assert.equal(seen.length, before + 3);
   upstream.removeAllListeners('request');
   upstream.on('request', (req, res) => { req.resume(); res.writeHead(401).end('{}'); });
   assert.equal((await call(own)).status, 401);

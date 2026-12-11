@@ -225,7 +225,8 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     if (!state.connected) return state;
     const entry = await readEntry(login);
     const ended = !entry || (!entry.refreshToken && entry.expiresAt > 0 && entry.expiresAt <= now());
-    userSettings.setSlackExpired(login, ended);
+    // Only ever marks it ended: a refusal seen (Slack's 401, a refused renewal) stays until a renewal or a new connection works.
+    if (ended) userSettings.setSlackExpired(login, true);
     return userSettings.slackPost(login);
   }
 
@@ -239,7 +240,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
  */
 export function offeredTo(session, userSettings) {
   const agent = session?.options?.agent;
-  if (!session?.owner || (agent && agent !== 'claude')) return false;
+  if (!session?.owner || session.taintedAt || (agent && agent !== 'claude')) return false;
   const view = userSettings.view(session.owner);
   const slack = userSettings.slackPost(session.owner);
   return Boolean(view.claudeToken?.set && slack.connected && !slack.expired);
@@ -259,6 +260,7 @@ export function eligible(session, userSettings) {
   if (session.taintedAt) return { ok: false, why: 'this session has seen production data, so it keeps no personal sign-in' };
   const slack = userSettings.slackPost(session.owner);
   if (!slack.connected) return { ok: false, why: 'its owner has not connected Slack' };
+  if (!slack.on) return { ok: false, why: 'its owner has not turned on posting their pull requests to Slack' };
   if (slack.expired) return { ok: false, why: 'its owner\'s Slack sign-in has ended: they reconnect Slack on My settings' };
   return { ok: true };
 }

@@ -514,7 +514,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
     // Besides the admins' servers, a private claude session of someone who connected Slack is handed `woodshed-slack`, the
     // relay's server that adds their own Slack sign-in (mcpRelay.mjs); it never holds it.
-    mcpServers: slackMcpLogin ? { ...mcpServers, forSession: (session, repo) => [...mcpServers.forSession(session, repo), ...(slackOffered(session, userSettings) ? [{ name: SLACK_MCP.serverName, production: false }] : [])] } : mcpServers,
+    mcpServers: slackMcpLogin ? { ...mcpServers, forSession: (session, repo) => [...mcpServers.forSession(session, repo), ...(slackOffered(session, userSettings) && !mcpServers.list().some((x) => x.name === SLACK_MCP.serverName) ? [{ name: SLACK_MCP.serverName, production: false }] : [])] } : mcpServers,
     appShares,
     egress: access.egress,
     // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
@@ -531,6 +531,13 @@ export async function createInstallation({ config: loaded, store, provider, trus
       server: { name: SLACK_MCP.serverName, url: SLACK_MCP.url },
       eligible: (session) => slackEligible(session, userSettings),
       authorization: (session) => slackMcpLogin.accessToken(session.owner),
+      // The channel the owner was shown for this session's project when they turned posting On, while it is still the
+      // one the console's bot posts to: where, and only where, a write of theirs may go.
+      channels: (session) => {
+        const project = projectFor(config, session).name;
+        const agreed = userSettings.slackPost(session.owner, { places: true }).places?.[project];
+        return agreed && agreed === slack.channelFor?.(project)?.channel ? [agreed] : [];
+      },
       refused: (session) => userSettings.setSlackExpired(session.owner, true),
     } : null,
   });

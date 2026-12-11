@@ -110,6 +110,7 @@ test('only the owner\'s own claude session is offered woodshed-slack and passed 
   const { userSettings } = setup();
   await userSettings.setClaudeToken('joel', `sk-ant-oat01-${'a'.repeat(40)}`);
   userSettings.setSlackConnection('joel', { name: 'joel', team: 'Acme' });
+  userSettings.setSlackPost('joel', { on: true, places: {} });
   const own = { id: 'a', owner: 'joel', options: { agent: 'claude' }, credentialsGiven: { claude: true } };
   const view = userSettings.view;
   // The relay's gate, per session kind:
@@ -125,9 +126,32 @@ test('only the owner\'s own claude session is offered woodshed-slack and passed 
   ]) assert.equal(eligible(session, userSettings).ok, false, name);
   userSettings.setSlackExpired('joel', true);
   assert.equal(eligible(own, userSettings).ok, false, 'an ended sign-in');
+  userSettings.setSlackExpired('joel', false);
+  userSettings.setSlackPost('joel', { on: false });
+  assert.equal(eligible(own, userSettings).ok, false, 'posting Off');
+  assert.equal(offeredTo({ ...own, taintedAt: 1 }, userSettings), false, 'a tainted session is not offered it');
   assert.equal(typeof view, 'function');
   assert.equal(offeredTo({ id: 'c', owner: null }, userSettings), false);
   userSettings.setSlackExpired('joel', false);
   assert.equal(offeredTo(own, userSettings), true, 'offered at the start to the owner\'s claude with their own token');
   assert.equal(offeredTo({ ...own, options: { agent: 'codex' } }, userSettings), false);
+});
+
+test('a refusal seen stays until a renewal or a new connection works, and an old on flag is not carried into a first connection', async () => {
+  const { login, userSettings, advance } = setup({ renewal: { ok: true, access_token: 'xoxp-NEW', expires_in: 43200 } });
+  await login.complete('joel', landed(stateOf(login.begin('joel').url)));
+  userSettings.setSlackExpired('joel', true);
+  assert.equal((await login.check('joel')).expired, true, 'a saved refresh token does not clear what Slack refused');
+  advance(13 * 3600_000);
+  await login.accessToken('joel');
+  assert.equal(userSettings.slackPost('joel').expired, false, 'a renewal that works does');
+  // A flag stored before there was a connection (#535).
+  const state = { people: { mia: { slackPost: { on: true, channel: null } } } };
+  const vault = new Map();
+  const secrets = { configured: () => true, read: async (k) => vault.get(k) ?? null, save: async (k, v) => { vault.set(k, v); }, remove: async (k) => { vault.delete(k); } };
+  const oldSettings = createUserSettings({ store: { state, save() {} }, secrets });
+  const fresh = { userSettings: oldSettings, login: createSlackMcpLogin({ userSettings: oldSettings, fetchImpl: async (u) => ({ json: async () => (String(u).includes('auth.test') ? { ok: true, user: 'mia' } : { ok: true, access_token: 'xoxp-M', expires_in: 43200 }) }) }) };
+  assert.equal(fresh.userSettings.slackPost('mia').on, false, 'with no connection it is Off');
+  await fresh.login.complete('mia', landed(stateOf(fresh.login.begin('mia').url)));
+  assert.equal(fresh.userSettings.slackPost('mia').on, false, 'connecting does not switch it On');
 });

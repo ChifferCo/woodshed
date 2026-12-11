@@ -723,7 +723,8 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   function setSlackConnection(login, who) {
     const saved = recordFor(login)?.slackPost;
     if (!who) touch(login, { slackPost: null });
-    else touch(login, { slackPost: { on: Boolean(saved?.on), places: saved?.places, connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
+    // A stored flag from before there was a connection (#535) is not carried over: only an existing connection's own choice is.
+    else touch(login, { slackPost: { on: Boolean(saved?.connected && saved?.on), places: saved?.connected ? saved.places : undefined, connected: { name: who.name ?? null, team: who.team ?? null, at: new Date(now()).toISOString() } } });
     console.log('userSettings: Slack connection changed', { login, connected: Boolean(who) });
   }
 

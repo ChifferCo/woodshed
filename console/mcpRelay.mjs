@@ -66,6 +66,40 @@ export function classifyCall(body) {
   }
 }
 
+// A tool of Slack's MCP server whose name starts like this only reads. Any other tool may write, so it must name a channel.
+const READ_TOOL = /^(?:slack_)?(?:search|read|list|get|find|lookup)/i;
+const CHANNEL_KEYS = new Set(['channel', 'channel_id', 'channels', 'channel_ids']);
+
+/**
+ * What the personal Slack server's call may do for its owner: a tool call that may write names only the channels they agreed
+ * to. A body that is no JSON-RPC, or a batch, is refused.
+ * @param {Buffer} body
+ * @param {string[]} approved  the channel IDs this session's project posts to, as its owner was shown them
+ * @returns {{body: Buffer}|{refuse: string}}
+ */
+export function personalCall(body, approved) {
+  let message;
+  try {
+    message = JSON.parse(body.toString('utf8'));
+  } catch {
+    return { refuse: 'the call is not JSON' };
+  }
+  if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.method !== 'string') return { refuse: 'the call is not one JSON-RPC message' };
+  if (message.method === 'tools/call') {
+    const name = String(message.params?.name ?? '');
+    const args = message.params?.arguments && typeof message.params.arguments === 'object' ? message.params.arguments : {};
+    const named = [];
+    const walk = (value, key) => {
+      if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? key : k);
+      else if (typeof value === 'string' && CHANNEL_KEYS.has(String(key).toLowerCase())) named.push(value);
+    };
+    walk(args, '');
+    if (named.some((c) => !approved.includes(c))) return { refuse: `${name || 'this tool'} names a channel that is not approved` };
+    if (!READ_TOOL.test(name) && !named.length) return { refuse: `${name || 'this tool'} may write and names no approved channel` };
+  }
+  return { body: Buffer.from(JSON.stringify(message)) };
+}
+
 /** Reads a request's body up to `cap` bytes, then pauses it: `complete` says whether the whole of it was read. */
 function peekBody(req, cap) {
   return new Promise((resolve) => {
@@ -264,7 +298,8 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     };
     if (!session) return refuse(401, 'not an active Woodshed session', { message: 'mcpRelay: refused, no active session has that token', fields: { from: req.socket.remoteAddress } });
     const path = serverOfPath(new URL(req.url, 'http://console').pathname);
-    const isPersonal = Boolean(personal && path?.name === personal.server.name);
+    // An admin's server already registered under that name stays what it was.
+    const isPersonal = Boolean(personal && path?.name === personal.server.name && !servers.get(path.name));
     const server = isPersonal ? { ...personal.server, production: false, auth: 'person' } : path ? servers.get(path.name) : null;
     if (!server) return refuse(404, `this console has no MCP server called ${path?.name ?? ''}`, { message: 'mcpRelay: refused, no such server', fields: { sessionId: session.id, server: path?.name ?? null } });
     const allowed = isPersonal ? personal.eligible(session) : serverEligibility(server, session, repoOf(session));
@@ -328,6 +363,17 @@ function forward(req, res, session, server, suffix, added, sent = null) {
         return refuse(503, `${why}. Production access needs the session locked down first, so this call was not sent.`,
           { message: 'mcpRelay: refused, the session was not locked down', fields: { sessionId: session.id, server: server.name, owner: session.owner, why } });
       }
+    }
+    // The personal Slack server writes as the person, so a write goes only where they agreed: while posting is On (eligible),
+    // and to the channel the console showed them for this project (`personal.channels`). Reads are passed.
+    if (isPersonal && req.method === 'POST') {
+      const peeked = await peekBody(req, PEEK_BYTES);
+      const verdict = peeked.complete ? personalCall(Buffer.concat(peeked.chunks), personal.channels(session)) : { refuse: 'the call is too large' };
+      if (verdict.refuse) {
+        return refuse(403, `${verdict.refuse}: this session may write to Slack only to the channel its owner agreed to on My settings`,
+          { message: 'mcpRelay: refused, a Slack call outside what the owner agreed to', fields: { sessionId: session.id, server: server.name, owner: session.owner ?? null, why: verdict.refuse } });
+      }
+      sent = { body: verdict.body };
     }
     let added;
     try {
