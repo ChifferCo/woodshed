@@ -56,6 +56,8 @@ const DAY_MS = 86_400_000;
 const STUCK_TURN_MS = 4 * 3_600_000;
 // Things that need its person are gathered this long before it is woken, so a burst of them wakes it once, in one note.
 export const WAKE_BATCH_MS = 30_000;
+// An orchestrator still stopping is looked at again this many times, a batch apart, before what was gathered is let go.
+const STOPPING_TRIES = 10;
 // A note names at most this many things; the rest are counted, and `woodshed-session list --all` shows them.
 const NOTE_ITEMS = 8;
 const NOTE_TITLE_CHARS = 80;
@@ -292,18 +294,23 @@ const IDLE_PAUSE_RE = /^idle for /;
  * @param {object} session
  * @param {(url: string) => object|null} prView  prChips' view: null for one not read yet
  * @param {object|null} before  the last snapshot, whose pull requests not read now keep their standing
+ * @returns {{status: string, state: string|null, ranAs: string|null, prs: Record<string, string|null>, unread: string[]}}
+ *   `unread`: pull requests the session already had when the watch first saw it, not read yet: their first read is
+ *   where they stand, not a change (a console that just started has read none)
  */
 export function snapshotOf(session, prView, before = null) {
   const prs = {};
+  const unread = [];
   for (const url of prUrlsOf(session)) {
     const pr = prView(url);
     if (pr) prs[url] = prStandingOf(pr);
     else if (before?.prs && url in before.prs) prs[url] = before.prs[url];
+    else if (!before || before.unread?.includes(url)) unread.push(url);
   }
   // The agent's state while it ran: kept across its stop, which clears it, to tell a stop mid-turn from one at rest.
   // A run that starts again forgets the last one's: a stop before this run's agent came up left its work unfinished.
   const ranAs = session.status === 'queued' ? null : session.status === 'running' && session.state ? session.state : before?.ranAs ?? null;
-  return { status: session.status, state: session.state ?? null, ranAs, prs };
+  return { status: session.status, state: session.state ?? null, ranAs, prs, unread };
 }
 
 /**
@@ -324,6 +331,8 @@ export function changesOf(session, before, after) {
     out.push({ ...base, kind: 'stopped', why: session.stopReason ?? null });
   }
   for (const [url, standing] of Object.entries(after.prs)) {
+    // One it had when first seen, read now for the first time, is where it stands: nothing changed.
+    if (!(url in before.prs) && before.unread?.includes(url)) continue;
     // A pull request it did not have before starts with nothing asked of anyone.
     const was = url in before.prs ? before.prs[url] : null;
     if (standing && standing !== was) out.push({ ...base, kind: 'pr', url, standing });
@@ -545,8 +554,9 @@ export function createOrchestrators({
     const session = sessionOf(login);
     const plan = allowed(login) ? wakePlan({ settings: userSettings.orchestrator(login), session, now: now(), refusedAt: refused.get(key)?.at ?? null })
       : { do: null, why: 'its person is no longer a member' };
-    if (plan.do === 'later') {
+    if (plan.do === 'later' && (batch.tries ?? 0) < STOPPING_TRIES) {
       // Stopping: woken once it has stopped, with all that was gathered meanwhile.
+      batch.tries = (batch.tries ?? 0) + 1;
       later(() => wake(key).catch((err) => console.error('orchestrator: wake failed', { login, message: String(err?.message ?? err).split('\n')[0] })), batchMs);
       return;
     }
@@ -555,8 +565,8 @@ export function createOrchestrators({
       console.log('orchestrator: not woken, nothing still needs its person', { login, gathered: batch.changes.length });
       return;
     }
-    if (!plan.do) {
-      console.log('orchestrator: not woken', { login, why: plan.why, changes: changes.length });
+    if (!plan.do || plan.do === 'later') {
+      console.log('orchestrator: not woken', { login, why: plan.why ?? 'it did not finish stopping', changes: changes.length });
       return;
     }
     let target = session;

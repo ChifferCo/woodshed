@@ -1263,7 +1263,8 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   note once it is at its prompt, and one stopping is woken once it has stopped. A woken one is not held for hours: it
   pauses on its person's own limits. A refused start is shown on My settings, as in the hours, and not asked again for
   10 minutes. In the hours nothing is woken (one its person stopped stays stopped), nor with `off` outside them. A
-  console that just started has seen nothing change yet, so what was already waiting wakes nothing. Shared sessions
+  console that just started has seen nothing change yet, so what was already waiting wakes nothing: a pull request a
+  session already had is read for the first time after the start, and that read is where it stands, not a change. Shared sessions
   assigned to the person are not watched.
 - Not built yet, and kept for it: `send`, sending the answers it is sure of. Its rules say to draft.
 - The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,

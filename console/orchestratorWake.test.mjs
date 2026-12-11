@@ -108,7 +108,7 @@ test('Right now shows a refused wake and a failed one with only when needed', ()
 
 // The real fleet and the watch, on a clock the test moves; statusd answers each session's state from `states`, and the
 // batch's timers wait in `timers` until the test runs them.
-function watchOnClock(start, { startAnswer = null } = {}) {
+function watchOnClock(start, { startAnswer = null, chips = new Map() } = {}) {
   let clock = at(start);
   const now = () => clock;
   const states = new Map();
@@ -140,7 +140,7 @@ function watchOnClock(start, { startAnswer = null } = {}) {
   const timers = [];
   const calls = { start: 0, resume: 0 };
   const orchestrators = createOrchestrators({
-    fleet, userSettings, now, later: (fn, ms) => timers.push({ fn, ms }),
+    fleet, userSettings, now, later: (fn, ms) => timers.push({ fn, ms }), prView: (url) => chips.get(url) ?? null,
     start: async (login) => {
       calls.start += 1;
       if (startAnswer) return startAnswer;
@@ -303,4 +303,51 @@ test('a refused start is shown, and not asked again at each thing that needs its
   run.set('2026-12-09T20:15:00Z');
   await ask();
   assert.equal(run.calls.start, 2, 'asked again by the next thing after that');
+});
+
+test('pull requests: what a console that just started reads first is where they stand; a change after it wakes', async () => {
+  const url = 'https://github.com/o/r/pull/26352';
+  const chips = new Map();
+  const pr = (fields) => ({ number: 26352, state: 'open', review: 'pending', checks: { pass: 4, fail: 0, pending: 0, total: 4 }, ...fields });
+  // A session with a pull request, already on the list when the console starts: its chip is not read yet.
+  const run = watchOnClock('2026-12-09T20:00:00Z', { chips });
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const o = await stoppedOrchestrator(run);
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix totals', name: 'Fix totals' });
+  await run.read();
+  a.prUrl = url;
+  const restarted = createOrchestrators({
+    fleet: run.fleet, userSettings: run.userSettings, now: () => at('2026-12-09T20:00:00Z'), prView: (u) => chips.get(u) ?? null,
+    later: (fn, ms) => run.timers.push({ fn, ms }),
+    start: async () => assert.fail('nothing to start'),
+    resume: async (login, id) => { run.calls.resume += 1; return { status: 201, body: await run.fleet.resumePrivate({ owner: login, id }) }; },
+  });
+  restarted.watch();
+  // Its first read says it is already approved and green, and another is failing: neither is news.
+  chips.set(url, pr({ review: 'approved' }));
+  await restarted.tick();
+  assert.equal(run.timers.length, 0, 'read for the first time after the start: nothing changed');
+  // Then a check fails: that is.
+  chips.set(url, pr({ checks: { pass: 3, fail: 1, pending: 0, total: 4 } }));
+  await restarted.tick();
+  assert.equal(run.timers.length, 1);
+  await run.elapse();
+  assert.equal(run.calls.resume, 1);
+  assert.match(o.pendingMessages[0].text ?? o.pendingMessages[0], new RegExp(`PR #26352 checks failed, from "Fix totals" \\(${a.id}\\)`));
+});
+
+test('a pull request opened after the session was first seen wakes on its first read', async () => {
+  const url = 'https://github.com/o/r/pull/7';
+  const chips = new Map();
+  const run = watchOnClock('2026-12-09T20:00:00Z', { chips });
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  await stoppedOrchestrator(run);
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  await run.read();
+  a.prUrl = url;
+  chips.set(url, { number: 7, state: 'open', review: 'changes', checks: null });
+  await run.orchestrators.tick();
+  assert.equal(run.timers.length, 1);
+  await run.elapse();
+  assert.equal(run.calls.resume, 1);
 });
