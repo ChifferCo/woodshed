@@ -1197,9 +1197,9 @@ to an address that only a computer running claude answers, the person pastes the
 console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
 runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
 no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
-console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's token on `chat.postMessage`: the bot's line
-(`PR title #number 🟢 Low risk`) and channel choice (the project's own, else Console settings'), but no decision brief in a
-thread and no one tagged, since the owner follows their own pull request. So it waits for no QA check, writes nothing on
+console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's token on `chat.postMessage`, to the bot's
+channel choice (the project's own, else Console settings'): only `PR title #number`, the number linked, with no merge risk,
+no decision brief in a thread and no one tagged, since the owner follows their own pull request. So it waits for no QA check, writes nothing on
 GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
 anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
 back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel

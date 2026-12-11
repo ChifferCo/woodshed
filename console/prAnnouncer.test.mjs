@@ -1791,7 +1791,7 @@ test('a project removed during a check that gives up writes nothing, on its repo
   assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
 });
 
-test('the console posts a watched session\'s passed pull request as its owner, once, as one line with no thread, and nothing asked of the session', async (t) => {
+test('the console posts a watched session\'s passed pull request as its owner, once, as its title and link alone, and nothing asked of the session', async (t) => {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
   const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')] });
@@ -1815,6 +1815,7 @@ test('the console posts a watched session\'s passed pull request as its owner, o
   assert.equal(posts[0].onlyTo, 'C0123ABCDEF', 'bound to the channel the owner agreed to');
   assert.ok(posts[0].url && posts[0].title, 'the title and the link');
   assert.equal(posts[0].brief, null, 'no brief in a thread: the owner follows their own pull request');
+  assert.equal(posts[0].tier, undefined, 'and no merge risk on the line');
   assert.match(store.state.slackOwnerPosted[0].key, /#\d+$/, 'remembered by repo and number, once per pull request');
   const pull = github.pull;
   github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'bbbbbbb2' } });
@@ -1866,33 +1867,6 @@ test('a sign-in that cannot be used posts nothing for the owner, and a post Slac
   await watcher.check();
   assert.equal(posts.length, 2, 'the next commit that passes is tried');
   assert.equal(store.state.slackOwnerPosted.length, 1);
-});
-
-test('an empty commit keeps the review\'s Merge risk from the commit before it for the owner\'s post, and a commit with code does not', async (t) => {
-  t.mock.method(console, 'log', () => {});
-  t.mock.method(console, 'warn', () => {});
-  const APP = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
-  const gates = { ...GATES, review: { ...REVIEW, runner: 'woodshed' } };
-  const risk = { name: 'Merge risk', app: { slug: APP.slug }, status: 'completed', conclusion: 'neutral', head_sha: 'first', output: { title: 'High: a CLAUDE.md change' } };
-  const qa = { name: 'QA', app: { slug: APP.slug }, status: 'completed', conclusion: 'neutral', head_sha: 'first', output: { title: 'Not covered: nothing to test' } };
-  async function postedTier(headTree) {
-    const { store, session, github } = setup({ reviews: [verdict('APPROVED')], gates, ownApp: APP });
-    github.checkRuns = async (sha) => (sha === 'first' ? [risk, qa] : allShards('success'));
-    const trees = { abc: { tree: headTree, parents: ['first'] }, first: { tree: 'T1', parents: ['base'] } };
-    github.commitTree = async (sha) => trees[sha] ?? null;
-    const posts = [];
-    const slack = { available: true, async postPr(pr) { posts.push(pr); return { channel: 'C0123ABCDEF', ts: '1.2' }; } };
-    const watcher = createPrAnnouncer({
-      store, github, slack, gates: async () => gates, now: () => Date.parse('2026-10-26T12:00:00.000Z'), ownApp: () => APP,
-      events: { feedback: () => true, ownerPost: () => ({ token: async () => 'xoxe-OWNER', channel: 'C0123ABCDEF' }), dropped: () => {} },
-    });
-    await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
-    await watcher.check();
-    assert.equal(posts.length, 1);
-    return posts[0].tier;
-  }
-  assert.equal(await postedTier('T1'), 'High', 'the empty commit has the same tree');
-  assert.equal(await postedTier('T2'), null, 'a commit with other code says the risk was not posted');
 });
 
 test('a shared pull request with an empty head is posted with the earlier commit\'s risk and QA, at once, and never auto-merged on them', async (t) => {
