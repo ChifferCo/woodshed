@@ -43,9 +43,9 @@ function refused(message, status = 400) {
 }
 
 /**
- * @param {{claudeSettings: object|null, userSettings: object, fetchImpl?: typeof fetch, now?: () => number}} deps
+ * @param {{claudeSettings: object|null, userSettings: object, fetchImpl?: typeof fetch, now?: () => number, signInRefused?: string|null}} deps
  */
-export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = fetch, now = Date.now }) {
+export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = fetch, now = Date.now, signInRefused = null }) {
   // Sign-ins begun and not finished, by state: the verifier never leaves the console.
   const pending = new Map();
 
@@ -92,6 +92,8 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
    * @returns {Promise<{name: string|null, team: string|null}>}
    */
   async function complete(login, pasted) {
+    // A console that anyone with an app share reaches never keeps a real person's Slack sign-in (the dev console's app).
+    if (signInRefused) throw refused(signInRefused);
     let url;
     try {
       url = new URL(String(pasted ?? '').trim());

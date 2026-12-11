@@ -109,3 +109,15 @@ test('a Slack sign-in made first joins the copy when a computer writes it first,
   assert.ok(credentialItemId() in first.items, 'the first session gets the sign-in');
   assert.ok('.claude/CLAUDE.md' in first.items, 'with the pushed file');
 });
+
+test('a console that anyone with an app share reaches refuses the pasted address and never calls Slack or keeps a sign-in', async () => {
+  const calls = [];
+  const kept = new Map();
+  const store = { getText: async (k) => kept.get(k) ?? null, putText: async (k, v) => { kept.set(k, v); }, removeKey: async (k) => { kept.delete(k); } };
+  const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets: { available: false } });
+  const login = createSlackMcpLogin({ claudeSettings: createClaudeSettings({ store }), userSettings, fetchImpl: async (url) => { calls.push(String(url)); return { json: async () => ({}) }; }, signInRefused: 'shared with no sign-in' });
+  const url = login.begin('joel').url;
+  await assert.rejects(login.complete('joel', landed(stateOf(url))), /shared with no sign-in/);
+  assert.deepEqual(calls, []);
+  assert.equal(userSettings.slackPost('joel').connected, null);
+});

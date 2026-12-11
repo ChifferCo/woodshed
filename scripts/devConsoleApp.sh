@@ -29,7 +29,9 @@ start() {
   # Made-up sessions only, never a real agent: this console has no sign-in, and Open app and app shares reach it. A real
   # claude or codex runs on its owner's credentials, so it is a separate console on another port Open app never
   # forwards (CLAUDE.md, "Checking a console page change in a browser").
-  DEV_CONSOLE_REPO_SETTINGS=1 DEV_CONSOLE_REAL_CODEX=0 DEV_CONSOLE_REAL_CLAUDE=0 DEV_CONSOLE_SESSION_APP=$sessionApp setsid node "$REPO/console/bin/devConsole.mjs" "$PORT" >>"$LOG" 2>&1 </dev/null &
+  # Open app and app shares reach this console with no sign-in, so it never keeps a real Slack sign-in: connecting stops
+  # at Slack's own page and the pasted address is refused.
+  WOODSHED_SLACK_SIGN_IN_REFUSED='this app is shared with no sign-in, so it keeps no real Slack sign-in' DEV_CONSOLE_REPO_SETTINGS=1 DEV_CONSOLE_REAL_CODEX=0 DEV_CONSOLE_REAL_CLAUDE=0 DEV_CONSOLE_SESSION_APP=$sessionApp setsid node "$REPO/console/bin/devConsole.mjs" "$PORT" >>"$LOG" 2>&1 </dev/null &
   local pid=$!
   echo "$pid" >"$PID_FILE"
   for _ in $(seq "$WAIT_STEPS"); do

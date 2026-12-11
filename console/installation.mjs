@@ -419,7 +419,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     readiness: projectReadiness,
   });
   const userSettings = createUserSettings({ store, secrets });
-  const slackMcpLogin = claudeSettings ? createSlackMcpLogin({ claudeSettings, userSettings }) : null;
+  const slackMcpLogin = claudeSettings ? createSlackMcpLogin({ claudeSettings, userSettings, signInRefused: process.env.WOODSHED_SLACK_SIGN_IN_REFUSED || null }) : null;
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });
