@@ -847,9 +847,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         maskAgain(slackPostUrl);
         me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: pasted })) };
         connected = true;
-        if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
+        // With a channel to post to, posting waits for a yes given once the status line has named it: connecting is not that yes.
+        const waits = turnOn && slackPostPlaces.length > 0;
+        if (turnOn && !waits) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
         slackPostPasting = false;
-        slackPostStatus.textContent = '';
+        slackPostStatus.textContent = waits ? 'Connected. Turn it On to post there.' : '';
       } catch (err) {
         slackPostPasting = false;
         if (connected) {
