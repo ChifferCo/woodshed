@@ -825,7 +825,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         slackPostPasting = turnOn ? 'on' : 'reconnect';
         slackPostUrl.value = '';
         maskAgain(slackPostUrl);
-        slackPostStatus.textContent = 'In Slack, press Allow. The page it sends you to will not load: copy its whole address from the address bar and paste it here.';
+        const where = [...new Set(slackPostPlaces.map((d) => d.channel))];
+        // Finishing turns posting On, which agrees to these destinations: they are said here, before the yes.
+        slackPostStatus.textContent = `In Slack, press Allow. The page it sends you to will not load: copy its whole address from the address bar and paste it here.${turnOn ? (where.length ? ` Finishing turns posting On, to ${where.join(', ')}.` : ' No PR channel is set yet, so nothing posts.') : ''}`;
       } catch (err) {
         tab?.close();
         slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
