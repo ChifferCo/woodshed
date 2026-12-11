@@ -114,20 +114,25 @@
       for (let p = groups.parentOf.get(b.id); p; p = groups.parentOf.get(p.id)) if (p.id === a.id) return true;
       return false;
     };
-    const units = [];
+    // Rows that share a pull request, directly or through another (a session on #1 and #2 joins #1's row and #2's), are
+    // one row: each pull request is drawn once.
+    let units = [];
     for (const row of rows) {
       const urls = new Set(row.prs.map((p) => p.url));
-      const into = key === 'needs' || !urls.size ? null : units.find((u) => u.prs.some((p) => urls.has(p.url)));
-      if (!into) {
-        units.push({ ...row, prs: [...row.prs], also: [] });
-        continue;
+      const joined = key === 'needs' || !urls.size ? [] : units.filter((u) => u.prs.some((p) => urls.has(p.url)));
+      const unit = { ...row, prs: [...row.prs], also: [] };
+      for (const u of joined) {
+        unit.also.push(u.s, ...u.also);
+        for (const p of u.prs) if (!unit.prs.some((q) => q.url === p.url)) unit.prs.push(p);
       }
-      // One row for both, under the one started first when one started the other: it is the group's own.
-      if (isAncestor(row.s, into.s)) {
-        into.also.unshift(into.s);
-        Object.assign(into, { s: row.s, text: row.text });
-      } else into.also.push(row.s);
-      for (const p of row.prs) if (!into.prs.some((q) => q.url === p.url)) into.prs.push(p);
+      // It takes the place of the first it joined, the order the rows came in.
+      const at = joined.length ? units.indexOf(joined[0]) : units.length;
+      units = units.filter((u) => !joined.includes(u));
+      units.splice(Math.min(at, units.length), 0, unit);
+      // Led by the one that started another of the row's, when one did: it is the group's own. Else by the first.
+      const all = [unit.s, ...unit.also].sort((a, b) => rows.findIndex((r) => r.s === a) - rows.findIndex((r) => r.s === b));
+      const lead = all.find((a) => all.some((b) => b !== a && isAncestor(a, b))) ?? all[0];
+      Object.assign(unit, { s: lead, text: rows.find((r) => r.s === lead).text, also: all.filter((x) => x !== lead) });
     }
     const nodeOf = new Map();
     for (const u of units) {
@@ -152,11 +157,24 @@
       place(up, parent);
     };
     for (const u of units) place(nodeOf.get(u.s.id), u.s);
-    const shownUnder = (node) => node.kids.reduce((n, k) => n + (k.row ? 1 + k.row.also.length : 0) + shownUnder(k), 0);
+    // A node's count is of its own sessions' pieces of work alone: on the rail, every session under any of them, each
+    // once; here, those of them under it in this group. A session sharing a row with one of them, but started from none
+    // of them, is not theirs to count.
+    const sessionsOf = (node) => (node.row ? [node.row.s, ...node.row.also] : [node.head]);
+    const descendants = (own) => {
+      const found = new Map();
+      const walk = (id) => { for (const k of groups.kids.get(id) ?? []) if (!found.has(k.id)) { found.set(k.id, k); walk(k.id); } };
+      for (const s of own) walk(s.id);
+      for (const s of own) found.delete(s.id);
+      return found;
+    };
+    const under = (node) => node.kids.flatMap((k) => [...(k.row ? sessionsOf(k) : []), ...under(k)]);
     const finish = (node) => {
-      const id = (node.row?.s ?? node.head).id;
       const out = { ...(node.row ? { row: node.row } : { head: node.head }), kids: node.kids.map(finish) };
-      if (node.kids.length) out.group = { shown: shownUnder(node), total: W.groupCounts(id, groups.kids).count };
+      if (node.kids.length) {
+        const theirs = descendants(sessionsOf(node));
+        out.group = { shown: new Set(under(node).filter((x) => theirs.has(x.id)).map((x) => x.id)).size, total: theirs.size };
+      }
       return out;
     };
     return roots.map(finish);

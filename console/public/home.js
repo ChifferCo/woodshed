@@ -254,7 +254,7 @@
         answering && answerBox(row.s, answering));
     }
 
-    // A session no row of the section is for, with rows of its under it: its name, its count, and Open.
+    // A session no row of the section is for, with rows of its under it: its name, a link to it, and its count.
     function headOf(s, group) {
       return h('li', { class: 'home-row is-head', 'data-session': s.id },
         h('a', { class: 'home-row-title', href: `/s/${s.id}` }, s.title),

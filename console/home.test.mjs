@@ -578,3 +578,30 @@ test('the page draws a section\'s tree: a head line with its count, rows indente
   assert.equal(find(progress, 'home-group-count').textContent, '1 of 5 sessions');
   assert.ok(!find(progress, 'is-head'));
 });
+
+test('a session on two pull requests joins both their rows, so each pull request is drawn once', () => {
+  const draft = (n) => pr(n, { state: 'draft' });
+  const sessions = [mine('a', { prs: [draft(1)] }), mine('b', { prs: [draft(2)] }), mine('c', { prs: [draft(1), draft(2)] })];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['a', 'b', 'c'] }]);
+  assert.deepEqual(tree[0].row.prs.map((p) => p.url).sort(), [url(1), url(2)]);
+});
+
+test('a shared row\'s count is of its own sessions\' pieces, never of one merely on the same pull request', () => {
+  // c was started from q on #2; p and q are unrelated, both on #1. The p · q row heads c, which is q's alone.
+  const sessions = [
+    mine('c', { startedFrom: 'q', prs: [pr(2, { state: 'draft' })] }),
+    mine('p', { prs: [pr(1, { state: 'draft' })] }),
+    mine('q', { prs: [pr(1, { state: 'draft' })] }),
+  ];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['p', 'q'], group: { shown: 1, total: 1 }, kids: [{ row: ['c'] }] }], 'one of q\'s, not 1 of 0');
+  // A head over a row shared with a session that is not its own piece counts its piece alone.
+  const mixed = [
+    mine('h'),
+    mine('k', { startedFrom: 'h', state: 'done', prs: [pr(3, { review: 'approved' })] }),
+    mine('x', { state: 'done', prs: [pr(3, { review: 'approved' })] }),
+  ];
+  const ready = Home.summarize(mixed, opts).sections.find((x) => x.key === 'ready').tree;
+  assert.deepEqual(shape(ready), [{ head: 'h', group: { shown: 1, total: 1 }, kids: [{ row: ['k', 'x'] }] }]);
+});
