@@ -19,6 +19,7 @@ export const SLACK_MCP = {
   tokenUrl: 'https://slack.com/api/oauth.v2.user.access',
   // claude names a plugin's server `plugin:<plugin>:<server>`.
   serverName: 'plugin:slack:slack',
+  issuer: 'https://mcp.slack.com',
   // What posting a message and its thread reply needs, and finding one's own name.
   scopes: ['chat:write', 'channels:read', 'groups:read', 'users:read'],
 };
@@ -121,6 +122,8 @@ export function createSlackMcpLogin({ claudeSettings, userSettings, fetchImpl = 
     const expiresIn = Number(token.expires_in);
     const entry = {
       serverName: SLACK_MCP.serverName, serverUrl: SLACK_MCP.url, clientId: SLACK_MCP.clientId,
+      // The authorization server's issuer, which claude stamps its own saved logins with (it warns when one has none).
+      issuer: SLACK_MCP.issuer,
       accessToken: token.access_token, refreshToken: token.refresh_token ?? undefined,
       expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? now() + expiresIn * 1000 : 0, scope: token.scope ?? SLACK_MCP.scopes.join(','),
     };

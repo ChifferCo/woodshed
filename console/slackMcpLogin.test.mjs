@@ -43,6 +43,7 @@ test('complete trades the pasted address for a sign-in, keeps it in their shared
   assert.equal(crypto.createHash('sha256').update(form.get('code_verifier')).digest('base64url'), challenge, 'the verifier is the challenge\'s');
   const item = JSON.parse((await claudeSettings.peek('joel')).items[credentialItemId()]);
   assert.deepEqual([item.serverName, item.accessToken, item.refreshToken, item.clientId], ['plugin:slack:slack', 'xoxp-ACCESS', 'xoxe-REFRESH', SLACK_MCP.clientId]);
+  assert.equal(item.issuer, 'https://mcp.slack.com');
   assert.equal(item.expiresAt, Date.parse('2026-12-10T12:00:00Z') + 43200_000);
   assert.deepEqual(userSettings.slackPost('joel').connected, { name: 'joel', team: 'Acme' });
 });
