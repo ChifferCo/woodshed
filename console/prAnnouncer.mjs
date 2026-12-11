@@ -328,13 +328,14 @@ export function createPrAnnouncer({
   // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
   // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
-  // An empty commit (a push of only a suite's rerun tag, such as chiffer's `[playwright-agent]`) changes no code, so the
-  // Merge risk and QA checks the console's App posted on the commit before it still hold, and are read from there.
+  // An empty commit (a push of only a suite's rerun tag, such as `[rerun-e2e]`) changes no code, so the Merge risk and QA
+  // checks the console's App posted on the commit before it still hold for the post and its brief, and are read from
+  // there, marked `carriedFrom`. Auto-merge never acts on them (maybeAutoMerge).
   async function headRuns(item, pull, gates) {
     const sha = pull.head.sha;
     const runs = await gh(item).checkRuns(sha);
     const app = ownApp()?.slug;
-    const missing = [gates?.mergeRisk?.check, gates?.qa?.check].filter((name) => name && !runs.some((r) => r.name === name));
+    const missing = [gates?.mergeRisk?.check, gates?.qa?.check].filter((name) => name && !runs.some((r) => r.name === name && r.app?.slug === app));
     if (!app || !missing.length || !gh(item).commitTree) return runs;
     // Which commits before the head have its tree is read once per head, not at every check.
     if (item.sameTree?.sha !== sha) {
@@ -348,7 +349,7 @@ export function createPrAnnouncer({
       for (const name of [...missing]) {
         const run = earlier.find((r) => r.name === name && r.app?.slug === app && r.status === 'completed');
         if (!run) continue;
-        carried.push({ ...run, head_sha: sha });
+        carried.push({ ...run, head_sha: sha, carriedFrom: earlierSha });
         missing.splice(missing.indexOf(name), 1);
       }
     }
@@ -739,6 +740,11 @@ export function createPrAnnouncer({
     // A pull request into another branch (a release, a stacked one) lands where the review's rules were not written for.
     if (!pull.base?.ref || pull.base.ref !== pull.base.repo?.default_branch) {
       console.log('auto-merge: held', { number: item.number, reason: 'it does not target the default branch', project: projectOf(item) });
+      return null;
+    }
+    // A merge stands on the head commit's own review and QA, never on checks carried from the commit before (headRuns).
+    if (runs.some((r) => r.carriedFrom)) {
+      console.log('auto-merge: held', { number: item.number, reason: 'its Merge risk or QA check is on an earlier commit', project: projectOf(item) });
       return null;
     }
     const files = await safely('auto-merge files', () => gh(item).pullFileChanges(item.number));

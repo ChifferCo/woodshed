@@ -1894,3 +1894,21 @@ test('an empty commit keeps the review\'s Merge risk from the commit before it f
   assert.equal(await postedTier('T1'), 'High', 'the empty commit has the same tree');
   assert.equal(await postedTier('T2'), null, 'a commit with other code says the risk was not posted');
 });
+
+test('a shared pull request with an empty head is posted with the earlier commit\'s risk and QA, at once, and never auto-merged on them', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const APP = { slug: 'woodshed-cloud', login: 'woodshed-cloud[bot]' };
+  const gates = { ...AUTO(), review: { ...REVIEW, runner: 'woodshed' } };
+  const risk = { name: 'Merge risk', app: { slug: APP.slug }, status: 'completed', conclusion: 'neutral', head_sha: 'first', output: { title: 'Low: a docs change', summary: '' } };
+  const qa = { name: 'QA', app: { slug: APP.slug }, status: 'completed', conclusion: 'success', head_sha: 'first', output: { title: 'Pass: 2 test cases passed' } };
+  const { announcer, session, slack, github, calls } = autoSetup(gates, { ownApp: APP, runs: allShards('success') });
+  github.checkRuns = async (sha) => (sha === 'first' ? [risk, qa] : allShards('success'));
+  github.commitTree = async (sha) => ({ abc: { tree: 'T1', parents: ['first'] }, first: { tree: 'T1', parents: ['base'] } })[sha] ?? null;
+  await announcer.track(session);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1, 'posted without waiting for a QA check on the empty head');
+  assert.equal(slack.posts[0].tier, 'Low');
+  assert.match(slack.posts[0].brief, /QA ✅ 2\/2 passed/, 'the brief has the earlier commit\'s QA');
+  assert.deepEqual([calls.merged, calls.enqueued], [[], []], 'Low risk and QA passed, but on another commit: not merged');
+});

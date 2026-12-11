@@ -3016,7 +3016,9 @@ gates in the repo's project file (`pullRequests`, docs/reference.md, "The projec
 the default branch every 10 minutes): the `review`'s latest verdict is APPROVE, and every
 job of each of the `suites` (each check run whose name starts with its `jobs`) passed on
 its head commit. A head commit that changed nothing (the same tree as its parent, such as a push of only a suite's rerun
-tag) keeps the Merge risk and QA checks the console's App posted on the commit before it, up to 5 such commits back. A suite whose workflow's `on.pull_request` path filters leave out every
+tag) keeps the Merge risk and QA checks the console's App posted on the commit before it, up to 5 such commits back, for
+the post and its brief (`slack: checks carried over an empty commit`); auto-merge holds such a pull request
+(`its Merge risk or QA check is on an earlier commit`). A suite whose workflow's `on.pull_request` path filters leave out every
 file the pull request touched never runs, so it is not waited for; the console reads the
 filters from the workflow file on the default branch, and waits for the suite when it
 cannot. With no `pullRequests` (or no project file, or neither a review nor a suite), it
