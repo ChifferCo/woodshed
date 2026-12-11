@@ -277,7 +277,9 @@ runAntigravity() {
     return 0
   done < <(
     for path in AGENTS.md GEMINI.md .agents .agent _agents _agent; do [ -L "$REPO_DIR/$path" ] && printf '%s\0' "$REPO_DIR/$path"; done
-    find "$REPO_DIR/.agents" "$REPO_DIR/.agent" "$REPO_DIR/_agents" "$REPO_DIR/_agent" -type l -print0 2>/dev/null
+    # Every path agy can reach under the folders, through links to folders too (-L): a linked skills folder inside the
+    # checkout can hold a link that leaves it, which only resolving each path reached that way finds.
+    find -L "$REPO_DIR/.agents" "$REPO_DIR/.agent" "$REPO_DIR/_agents" "$REPO_DIR/_agent" -print0 2>/dev/null
   )
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key

@@ -434,6 +434,21 @@ test('a skill in .agents that links outside the checkout stops agy, which would 
   assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude']);
 });
 
+test('a skills folder that links to a folder inside the checkout is followed, and a link in it that leaves the checkout stops agy', async (t) => {
+  const outside = path.join(os.tmpdir(), `agy-skilldir-outside-${process.pid}.md`);
+  fs.writeFileSync(outside, 'not for Google');
+  t.after(() => fs.rmSync(outside, { force: true }));
+  const { reports, output } = await runReview(t, { agents: 'claude antigravity', committed: { 'docs/x/SKILL.md': { link: outside }, '.agents/skills': { link: '../docs' } } });
+  assert.match(output, /\.agents\/skills\/x\/SKILL\.md points outside the checkout/);
+  assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'agy never ran');
+  assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude']);
+});
+
+test('a skills folder that links to a folder inside the checkout holding only text is reviewed', async (t) => {
+  const { reports } = await runReview(t, { agents: 'claude antigravity', committed: { 'docs/x/SKILL.md': '# x', '.agents/skills': { link: '../docs' } } });
+  assert.deepEqual(reports.find((r) => r.path === '/review-report').body.agents, ['claude', 'antigravity']);
+});
+
 test('a pull request whose AGENTS.md links outside the checkout is not reviewed by agy, which would read it into its request', async (t) => {
   const outside = path.join(os.tmpdir(), `agy-outside-${process.pid}.md`);
   fs.writeFileSync(outside, 'not for Google');
