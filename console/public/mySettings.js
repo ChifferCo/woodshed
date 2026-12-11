@@ -883,16 +883,21 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
-    // The paste field sits on the switch's line; Finish connecting and Cancel go under the field, from its left edge.
+    // While pasting, the row stacks: title, description, the paste field with the switch, its buttons under it, then the
+    // instructions under all of that, each the row's full width.
     if (slackPostPasting) {
       const cancel = () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); };
+      slackPostUrl.style.textAlign = 'left';
       const switchControl = controls.shift();
-      controls.push(h('div', { style: 'display: grid; grid-template-columns: auto auto; gap: 0.5rem 0.75rem; align-items: center; justify-content: end' },
-        h('div', { style: 'display: flex; align-items: center; gap: 0.5rem' }, h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl)),
-        switchControl,
-        h('div', { style: 'display: flex; gap: 0.5rem' },
-          h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
-          h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: cancel }, 'Cancel'))));
+      return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null].filter(Boolean),
+        h('div', { style: 'display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; width: 100%' },
+          h('div', { style: 'display: flex; align-items: center; gap: 0.5rem; min-width: 0' }, h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl)),
+          h('div', { style: 'display: flex; align-items: center; gap: 0.5rem' }, switchControl, ...controls),
+          h('div', { style: 'display: flex; gap: 0.5rem; grid-column: 1 / -1' },
+            h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
+            h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: cancel }, 'Cancel')),
+          h('div', { style: 'grid-column: 1 / -1' }, slackPostStatus)),
+        { id: 'my-slack-post', style: 'display: block' });
     }
     return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
