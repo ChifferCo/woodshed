@@ -1249,11 +1249,29 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   started once per stretch of hours: one its person stopped, or one that failed to start, waits for the next; one that
   stopped by itself starts again, three times at most. A start the console refused is tried again after 10 minutes,
   and Right now says why. Turned off, it starts no more, and one running goes back on its person's own limits.
-- Not built yet, and kept for it: waking it when something needs its person (outside the hours with `wake`, or with
-  `needed`), and `send`, sending the answers it is sure of. Its rules say to draft.
+- **Woken when something needs its person.** With **When it runs** `needed`, or outside the hours with `wake`, the
+  console watches the person's own private sessions (`watch`: each change to one as the fleet saves it, and each tick
+  for its pull requests' chips, `prChips.mjs`): one that starts to ask them something (`needs-you`), fails to start, or
+  stops with its work unfinished (not by a person, not an idle pause, not after its turn was done), and a pull request
+  of theirs that becomes ready to merge (approved, no check failing or running), gets a failing check, or has changes
+  asked for. Their orchestrator and review and QA runs never count. What happens in 30 seconds (`WAKE_BATCH_MS`) is
+  gathered, anything no longer true by then (a question answered) is left out, and the orchestrator is resumed, or
+  started if it never ran, by the same start as its hours, and sent one note: `[Woodshed] While you were stopped: "Fix
+  the sync" (a1b2c3d4) asks a question or waits for an approval · PR #12 checks failed, from "…" (…)`. It names ids,
+  titles, pull request numbers and the console's stop reasons only, so a session that has seen production data is
+  named and nothing more. One running is sent nothing (its rules have it follow the sessions), one starting gets the
+  note once it is at its prompt, and one stopping is woken once it has stopped. A woken one is not held for hours: it
+  pauses on its person's own limits. A refused start is shown on My settings, as in the hours, and not asked again for
+  10 minutes. In the hours nothing is woken (one its person stopped stays stopped), nor with `off` outside them. A
+  console that just started has seen nothing change yet, so what was already waiting wakes nothing: a pull request a
+  session already had is read for the first time after the start, and that read is where it stands, not a change. Shared sessions
+  assigned to the person are not watched.
+- Not built yet, and kept for it: `send`, sending the answers it is sure of. Its rules say to draft.
 - The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,
   `working hours ended, stopping once its turn is over`, `stopping, its working hours ended` and `back on its person's
-  session limits`, and `userSettings: orchestrator changed` with what was saved.
+  session limits`; for a wake, `something needs its person` with the session and its kinds, then `woken, something needs
+  its person`, `started, something needs its person`, `told while it starts`, or `not woken` with `why`; and
+  `userSettings: orchestrator changed` with what was saved.
 
 ### Sessions that start sessions
 

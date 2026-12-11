@@ -487,6 +487,14 @@ URL on top of each env file's Repo settings values
   hours` with `until`, then at the end `working hours ended, stopping once its turn is over` while it works and
   `stopping, its working hours ended`. One its person stopped, or that failed to start, is left until their next hours.
   `userSettings: orchestrator changed` gives what was saved, its time zone among it.
+- **A person's orchestrator was not woken when something needed them.** Only with When it runs `needed`, or outside
+  the hours with `wake` (console/README.md, "The orchestrator"). The console logs `orchestrator: something needs its
+  person` with the session and its `kinds` as it notices, then 30 s later `woken, something needs its person`,
+  `started, something needs its person` or `told while it starts`, with the ids and the send's `outcome`; or `not
+  woken` with `why` (`it is running, and follows them itself`, `it is in its working hours`, `it stays off outside its
+  hours`, `its last start was refused`), `not woken, its start was refused` with New session's refusal, or `not woken,
+  nothing still needs its person` when it was answered meanwhile. No `something needs its person` line: the session is
+  not the person's own private one, or the change happened before the console last started.
 - **A private session starts without its MCP logins, or Resume opens a blank
   claude.** The session's log says `Claude home restored`, `No Claude home
   saved yet` or `WARNING: Claude home not restored` with the status. Every 5
