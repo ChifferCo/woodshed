@@ -23,8 +23,8 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   provisioned throughput): another project's models and capacity in the same account stay out of its reach.
   The one other exception is a person's own MCP sign-in in their private
   sessions: the default plugins (`session/defaultPlugins.mjs`, Slack's MCP)
-  sign in as that person, by their own hand, and the login stays in their saved
-  Claude home. A shared session never gets the default plugins or anyone's
+  sign in as that person, by their own hand, and the login stays in their shared
+  Claude settings, and is left out of every saved Claude home. A shared session never gets the default plugins or anyone's
   login, and nothing team-wide (a bot token) goes in any session. An installation's env files set `AWS_ACCESS_KEY_ID=test`
   on purpose when its backend uses localstack: it accepts anything.
 - **An MCP server reaches a session only through the console's relay, which holds what it takes.** Admins add servers

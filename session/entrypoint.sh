@@ -948,7 +948,7 @@ dropMcpLogins() {
   [ -f "$file" ] && grep -q '"mcpOAuth"' "$file" || return 0
   if [ "${SESSION_KIND:-}" = private ] && [ "${AGENT:-claude}" = claude ] && [ -s "$OWN_CLAUDE_TOKEN_FILE" ]; then return 0; fi
   local trimmed
-  if trimmed=$(jq -c 'del(.mcpOAuth)' "$file") && (umask 077 && printf '%s\n' "$trimmed" > "$file"); then
+  if trimmed=$(jq -c 'del(.mcpOAuth)' "$file") && { [ "$trimmed" = '{}' ] && rm -f "$file" || (umask 077 && printf '%s\n' "$trimmed" > "$file"); }; then
     log "MCP sign-ins from the restored home dropped: this session is not on the owner's own Claude"
   else
     log "WARNING: MCP sign-ins in the restored home not dropped"

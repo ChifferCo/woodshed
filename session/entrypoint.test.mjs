@@ -1971,3 +1971,14 @@ test('a restored home keeps the Slack sign-in only for the owner\'s claude on th
     assert.match(run.stdout, /MCP sign-ins from the restored home dropped/);
   }
 });
+
+test('a restored home whose credentials file held only MCP sign-ins loses the file, not leaves an empty login behind', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-logins-'));
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  const file = path.join(home, '.claude/.credentials.json');
+  fs.writeFileSync(file, JSON.stringify({ mcpOAuth: { 'plugin:slack:slack|0123456789abcdef': { accessToken: 'secret' } } }));
+  const script = ['set -euo pipefail', 'log() { echo "[woodshed] $*"; }', `OWN_CLAUDE_TOKEN_FILE=${home}/none`, fn('dropMcpLogins'), 'dropMcpLogins'].join('\n');
+  spawnSync('bash', ['-c', script], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, HOME: home, SESSION_KIND: 'private', AGENT: 'antigravity' }) });
+  assert.equal(fs.existsSync(file), false);
+  fs.rmSync(home, { recursive: true, force: true });
+});
