@@ -849,13 +849,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         connected = true;
         if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
         slackPostPasting = false;
-        slackPostStatus.textContent = turnOn ? 'Connected. A session that passes its review from now on posts.' : 'Connected.';
+        slackPostStatus.textContent = '';
       } catch (err) {
         slackPostPasting = false;
         if (connected) {
           // Signed in, but the destinations changed since they were shown: read them again and leave it Off for a fresh yes.
           me = await W.getJson('/api/my').catch(() => me);
-          slackPostStatus.textContent = `Slack is connected, but posting is still Off: ${err.message} Check the destinations above and turn it On.`;
+          slackPostStatus.textContent = `Slack is connected, but posting is still Off: ${err.message} Turn it On again.`;
         } else {
           slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
         }
@@ -865,29 +865,28 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       busy.delete('slackPost');
       render();
     };
-    const note = [];
-    if (who) note.push(h('span', { class: 'mono' }, `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`), ' \u00b7 ');
-    // Each project's pull requests go where the console\u2019s bot posts them. Shown before connecting too: turning this On
-    // agrees to every one listed.
+    // One line, only while signed in: who, and where the console\u2019s bot posts pull requests (the destinations the next
+    // On agrees to are the ones read with the page; the console checks them again).
     const places = slackPostPlaces;
-    const same = places.length > 0 && places.every((d) => d.channel === places[0].channel);
-    note.push(!places.length ? 'no channel is set on Console settings, so nothing posts'
-      : same ? ['posts to ', h('span', { class: 'mono' }, places[0].channel), ', where the console\u2019s bot posts pull requests']
-        : ['posts to ', places.map((d, i) => [i ? ', ' : '', h('span', { class: 'mono' }, d.channel), ` (${d.project})`]), ', where the console\u2019s bot posts each project\u2019s pull requests']);
-    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so your sessions skip it. Turn it Off and On again to agree to the ones above.'));
+    const channels = [...new Set(places.map((d) => d.channel))];
+    const note = [];
+    if (who) {
+      note.push(current.expired ? 'Slack sign-in expired' : `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`);
+      note.push(` \u00b7 ${channels.length ? `posts to ${channels.join(', ')}` : 'no PR channel set yet'}`);
+    }
+    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so your sessions skip it. Turn it Off and On again to agree to the new one.'));
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
-        (v) => (v === 'on' && (!who || current.expired) ? connect(true) : post('/api/my/slack-post', { on: v === 'on', places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, v === 'on' ? 'Saved. A session that passes its review from now on is asked to post.' : 'Saved.')), disabled),
+        (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
-    if (who) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => post('/api/my/slack-post/disconnect', {}, 'Slack disconnected.') }, 'Disconnect Slack'));
     const paste = slackPostPasting ? h('div', { style: 'display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem' }, [
       h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
     ]) : null;
-    return line('Post my sessions\u2019 PRs to Slack', [text, h('p', { class: 'form-note' }, note), paste, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
+    return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, paste, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
 
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
