@@ -155,13 +155,43 @@ test('a row that changed group is told apart from one that only came onto Home',
 });
 
 // home.js, the pane, on a tiny DOM over the real common.js and home.cjs: what it keeps drawn between lists.
-function pane(opts) {
+// `answer(path, init)`: what the console answers each call, as {status, body}; unanswered calls wait for good. Each call
+// is kept in `calls`. Chat is a stand-in that keeps what it was shown (`chats`). The rest goes to createHome.
+function pane({ answer = () => null, ...homeOpts } = {}) {
+  const calls = [];
+  const chats = [];
+  const toasts = [];
   function element(tag) {
     const node = {
-      tag, attrs: {}, children: [], className: '', hidden: false, parent: null,
-      classList: { toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); } },
-      setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }, addEventListener() {},
-      append(...c) { for (const x of c) { if (typeof x === 'object') x.parent = this; this.children.push(x); } },
+      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false,
+      classList: {
+        toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); },
+        add(name) { this.toggle(name, true); },
+      },
+      setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      addEventListener(k, f) { this.listeners[k] = f; },
+      // Focus as a browser keeps it: on one element, lost when that element is moved (into a row not on the page yet).
+      focus() { doc.activeElement = this; },
+      setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+      contains(x) { for (let n = x; n; n = n.parent) if (n === this) return true; return false; },
+      closest(sel) { const attr = /^\[([\w-]+)\]$/.exec(sel)?.[1]; for (let n = this; n; n = n.parent) if (n.attrs?.[attr] !== undefined) return { dataset: { session: n.attrs[attr] } }; return null; },
+      querySelector(sel) {
+        const [, id, cls] = /^\[data-session="([^"]+)"\] \[class="([^"]*)"\]$/.exec(sel) ?? [];
+        const all = (n) => (typeof n === 'object' ? [n, ...n.children.flatMap(all)] : []);
+        const row = all(this).find((n) => n.attrs['data-session'] === id);
+        return row ? all(row).find((n) => n !== row && n.className === cls) ?? null : null;
+      },
+      append(...c) {
+        for (const x of c) {
+          if (typeof x === 'object') {
+            if (x.contains(doc.activeElement)) doc.activeElement = null;
+            x.parent?.children && (x.parent.children = x.parent.children.filter((k) => k !== x));
+            x.parent = this;
+          }
+          this.children.push(x);
+        }
+      },
       prepend(x) { x.parent = this; this.children.unshift(x); },
       remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); },
       replaceChildren(...c) { this.children = []; this.append(...c); },
@@ -170,19 +200,39 @@ function pane(opts) {
     };
     return node;
   }
-  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'), WoodshedHome: Home };
+  const window = {
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
+    WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), matchMedia: () => ({ matches: false }),
+  };
   class Node { static [Symbol.hasInstance](x) { return typeof x === 'object' && x !== null && 'tag' in x; } }
+  const fetch = (path, init = {}) => {
+    calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+    const reply = answer(path, init);
+    if (!reply) return new Promise(() => {});
+    return Promise.resolve({ status: reply.status ?? 200, ok: (reply.status ?? 200) < 300, json: async () => reply.body ?? {} });
+  };
+  const doc = { activeElement: null, addEventListener() {}, querySelector() {}, createElement: element, createTextNode: (t) => t };
   const context = vm.createContext({
-    window, console, Node, URL, URLSearchParams, fetch: () => new Promise(() => {}), setInterval: () => 0, clearInterval() {},
-    document: { addEventListener() {}, querySelector() {}, createElement: element, createTextNode: (t) => t },
+    window, console, Node, URL, URLSearchParams, AbortSignal, fetch, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
+    document: doc,
     matchMedia: () => ({}),
   });
   vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), context);
+  window.Woodshed.shell = { toast: (text) => toasts.push(text) };
+  window.Woodshed.createChat = (opts) => {
+    const chat = { opts, shown: [], el: element('div'), show(s) { chat.shown.push(s); } };
+    chats.push(chat);
+    return chat;
+  };
   vm.runInContext(fs.readFileSync(new URL('./public/home.js', import.meta.url), 'utf8'), context);
   const find = (node, cls) => (typeof node === 'object' && node.className.split(' ').includes(cls) ? node
     : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
-  return { home: window.Woodshed.createHome(opts), find, W: window.Woodshed };
+  const refreshed = [];
+  return { home: window.Woodshed.createHome({ refresh: () => refreshed.push(true), ...homeOpts }), find, calls, chats, toasts, refreshed, doc, W: window.Woodshed };
 }
+
+// The promises a click starts settle in a few turns of the microtask queue.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test('Live puts a new line in above the ones it drew, and keeps their elements', () => {
   const { home, find } = pane();
@@ -226,6 +276,216 @@ test('a row is not marked moved for what changed since the list kept from the la
   home.update({ data: { ...fixing } });
   home.update({ data: { ...ready } });
   assert.match(find(home.el, 'home-moved')?.textContent ?? '', /moved from Needs a fix/, 'a move after that is marked');
+});
+
+test('the person\'s orchestrator is no row of Home\'s and no Live line: its conversation says it', () => {
+  const orchestrator = mine('o', { orchestrator: true, state: 'needs-you', title: 'Orchestrator' });
+  const summary = Home.summarize([orchestrator, mine('a')], opts);
+  assert.equal(sectionOf(summary, 'o'), null);
+  assert.equal(summary.total, 1);
+  assert.deepEqual(Home.changes([{ ...orchestrator, state: 'working' }], [orchestrator], opts), []);
+});
+
+test('an Answer box only where a message reaches the session, and saying when its screen asks first', () => {
+  assert.deepEqual(Home.canAnswer(mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' }), W), { screen: false }, 'a question it asked: at its prompt');
+  assert.deepEqual(Home.canAnswer(mine('a', { state: 'needs-you' }), W), { screen: true }, 'a choice or approval on its screen');
+  assert.equal(Home.canAnswer(mine('a', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h' }), W), null, 'paused on it: Resume first');
+  assert.equal(Home.canAnswer(mine('a'), W), null, 'at work: nothing to answer');
+});
+
+test('Tell it to fix says what failed and where to read why, in fixed words', () => {
+  const failing = { url: url(7), pr: { state: 'open', review: 'pending', checks: { pass: 44, fail: 2, pending: 0, total: 46 } } };
+  assert.equal(Home.fixMessage(failing, 'PR #7'),
+    `PR #7 needs a fix: 2 of 46 checks failing. Read the failed checks (gh pr checks ${url(7)}, then the failed runs' logs), fix it on this branch, and push.`);
+  const changes = { url: url(8), pr: { state: 'open', review: 'changes', checks: { pass: 46, fail: 0, pending: 0, total: 46 } } };
+  assert.equal(Home.fixMessage(changes, 'PR #8'),
+    `PR #8 needs a fix: changes were requested on it. Read the review (gh pr view ${url(8)} --comments), fix it on this branch, and push.`);
+  const both = { url: url(9), pr: { ...changes.pr, checks: failing.pr.checks } };
+  assert.match(Home.fixMessage(both, 'PR #9'), /^PR #9 needs a fix: changes were requested on it, and 2 of 46 checks failing\. Read the review .* and the failed checks /);
+  assert.equal(Home.fixMessage({ url: url(10), pr: { state: 'open', review: 'approved', checks: { pass: 46, fail: 0, pending: 0, total: 46 } } }, 'PR #10'), null);
+});
+
+test('the orchestrator\'s word on Home\'s head is My settings\' Right now', () => {
+  const words = (now) => Home.orchestratorWords(now).text;
+  assert.equal(words({ state: 'running', until: '18:00' }), 'Running · until 18:00, your working hours');
+  assert.equal(words({ state: 'running' }), 'Running');
+  assert.equal(words({ state: 'running', finishing: true }), 'Running · finishing its turn');
+  assert.equal(words({ state: 'outside', next: 0 }), 'Outside your hours');
+  assert.equal(words({ state: 'paused' }), 'Paused');
+  assert.equal(words({ state: 'starting' }), 'Starting');
+  assert.equal(words({ state: 'failed', why: 'x' }), 'Did not start');
+  assert.equal(words({ state: 'refused', why: 'x' }), 'Not started');
+  assert.equal(words({ state: 'off' }), 'Off');
+  assert.equal(words(null), 'Off');
+});
+
+const orchestratorAnswer = (now, on = true) => (path) => (path === '/api/my/orchestrator' ? { body: { settings: { on }, now } } : { body: { ok: true } });
+
+test('Home holds the orchestrator\'s own Chat while it runs, its box saying what it is for', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, find, chats } = pane({ answer: orchestratorAnswer({ state: 'running', until: '18:00', sessionId: o.id }) });
+  home.update({ data: { login: 'allen', sessions: [o, mine('a')] } });
+  home.show(true);
+  await settle();
+  assert.equal(find(home.el, 'home-orch').textContent, 'Your orchestrator · Running · until 18:00, your working hours · Open its Chat · TUI · Terminal');
+  assert.equal(find(home.el, 'home-orch-word').attrs.href, '/settings#my-orchestrator', 'the words open its group on My settings');
+  assert.equal(chats.length, 1, 'one Chat, made once');
+  assert.equal(chats[0].shown.at(-1).id, o.id, 'showing the orchestrator session');
+  assert.equal(chats[0].opts.placeholder('claude'), 'Ask about your sessions, answer for you, start one…');
+  assert.equal(chats[0].opts.focusOnShow, false, 'Home keeps the focus where it is');
+  assert.equal(find(home.el, 'home-talk-note').hidden, true);
+  home.show(false);
+  assert.equal(chats[0].shown.at(-1), null, 'hidden with Home, so it stops reading');
+});
+
+test('with the orchestrator off, Home says where to turn it on and holds no conversation', async () => {
+  const { home, find, chats } = pane({ answer: orchestratorAnswer({ state: 'off', sessionId: null }, false) });
+  home.update({ data: { login: 'allen', sessions: [mine('a')] } });
+  home.show(true);
+  await settle();
+  assert.equal(find(home.el, 'home-orch').textContent, 'Your orchestrator · Off');
+  assert.equal(find(home.el, 'home-talk-note').textContent, 'Turn on the orchestrator in My settings to talk to your sessions from here.');
+  assert.equal(chats.length, 0);
+});
+
+test('a console with no orchestrator shows neither its word nor its place', async () => {
+  const { home, find } = pane({ answer: (path) => (path === '/api/my/orchestrator' ? { status: 404, body: { error: 'no' } } : null) });
+  home.update({ data: { login: 'allen', sessions: [mine('a')] } });
+  home.show(true);
+  await settle();
+  assert.equal(find(home.el, 'home-orch').hidden, true);
+  assert.equal(find(home.el, 'home-talk').hidden, true);
+});
+
+test('a stopped orchestrator has Resume on the head, which resumes it in place', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, status: 'stopped', state: null, stoppedBy: 'allen', stopReason: 'stopped from the console', title: 'Orchestrator' });
+  const { home, find, calls, refreshed } = pane({ answer: orchestratorAnswer({ state: 'paused', sessionId: o.id }) });
+  home.update({ data: { login: 'allen', sessions: [o] } });
+  home.show(true);
+  await settle();
+  assert.match(find(home.el, 'home-orch').textContent, /Paused/);
+  find(home.el, 'home-orch-resume').listeners.click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.path === `/api/my/sessions/${o.id}/resume`));
+  assert.ok(refreshed.length, 'the list is read again');
+});
+
+test('an Answer box sends to the row\'s own session, as its message box does', async () => {
+  const asks = mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z', lastMessage: { role: 'claude', text: 'Fail it, or keep it queued?' } });
+  const { home, find, calls, toasts } = pane({ answer: (path) => (path === '/api/sessions/a/send' ? { body: { ok: true } } : null) });
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks] } });
+  const field = find(home.el, 'home-answer-field');
+  assert.equal(field.attrs['aria-label'], 'Answer Session a');
+  assert.equal(find(home.el, 'home-answer-note').hidden, true, 'at its prompt: nothing to say about its screen');
+  field.value = '  Keep it queued.  ';
+  find(home.el, 'home-answer-send').listeners.click();
+  await settle();
+  const sent = calls.find((c) => c.path === '/api/sessions/a/send');
+  assert.deepEqual(sent?.body, { text: 'Keep it queued.' });
+  assert.equal(field.value, '', 'out of the box once sent');
+  assert.deepEqual(toasts, ['Sent to Session a']);
+  // A session whose screen asks first says so under its box, and one paused on its question has none.
+  home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you' }), mine('b', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h' })] } });
+  assert.equal(find(home.el, 'home-answer-note').hidden, false);
+  assert.equal(find(home.el, 'home-answer-note').parent.parent.attrs['data-session'], 'a');
+});
+
+test('an Answer the console refuses comes back to the box', async () => {
+  const { home, find } = pane({ answer: (path) => (path === '/api/sessions/a/send' ? { status: 409, body: { error: 'try again in a few seconds' } } : null) });
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' })] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it queued.';
+  find(home.el, 'home-answer-send').listeners.click();
+  await settle();
+  assert.equal(field.value, 'Keep it queued.');
+});
+
+test('Tell it to fix sends its fixed words, then says fixing… until the row leaves Needs a fix', async () => {
+  const failing = pr(7, { checks: { pass: 44, fail: 2, pending: 0, total: 46 } });
+  const { home, find, calls } = pane({ answer: (path) => (path === '/api/sessions/f/send' ? { body: { ok: true } } : null) });
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('f', { state: 'done', prs: [failing] })] } });
+  find(home.el, 'home-fix').listeners.click();
+  await settle();
+  const sent = calls.find((c) => c.path === '/api/sessions/f/send');
+  assert.match(sent.body.text, /^PR #7 needs a fix: 2 of 46 checks failing\./);
+  assert.equal(find(home.el, 'home-fixing')?.textContent, 'fixing…');
+  assert.ok(!find(home.el, 'home-fix'));
+  // Still failing a moment later: still fixing.
+  home.update({ data: { login: 'allen', sessions: [mine('f', { state: 'working', prs: [failing] })] } });
+  assert.equal(find(home.el, 'home-fixing')?.textContent, 'fixing…');
+  // Its checks pass: the row is in progress, and failing again later it can be told again.
+  home.update({ data: { login: 'allen', sessions: [mine('f', { state: 'working', prs: [pr(7)] })] } });
+  home.update({ data: { login: 'allen', sessions: [mine('f', { state: 'done', prs: [failing] })] } });
+  assert.ok(find(home.el, 'home-fix'), 'told again once it fails again');
+  // A stopped session has nothing to take a message: Open only.
+  home.update({ data: { login: 'allen', sessions: [mine('f', { status: 'stopped', state: null, stopReason: 'idle for 1 h', prs: [failing] })] } });
+  assert.ok(!find(home.el, 'home-fix'));
+});
+
+test('the orchestrator has no rail card, and its own address opens Home unless it asks for a tab', () => {
+  const o = mine('o', { orchestrator: true });
+  assert.equal(Home.onRail(o), false);
+  assert.equal(Home.onRail(mine('a')), true);
+  assert.equal(Home.opensHome(o, { W, login: 'allen', tab: null }), true);
+  assert.equal(Home.opensHome(o, { W, login: 'allen', tab: 'tui' }), false, 'its TUI, from Home\'s head');
+  assert.equal(Home.opensHome({ ...o, owner: 'mia' }, { W, login: 'allen', tab: null }), false, 'someone else\'s is theirs to open');
+  assert.equal(Home.opensHome(mine('a'), { W, login: 'allen', tab: null }), false);
+  // session.js asks these: the rail's listing, Mine's and Everyone's alike, and the route before it draws a session.
+  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
+  assert.match(source, /function railListing\(\) \{\n[^}]*data\.sessions\.filter\(window\.WoodshedHome\.onRail\)/);
+  assert.match(source, /window\.WoodshedHome\.opensHome\(named, [^\n]*\n\s*window\.history\.replaceState\(null, '', '\/home'\);/);
+});
+
+test('the rail\'s Home entry marks the orchestrator: working, running, a ring while paused or outside hours, nothing off', () => {
+  const mark = (state, s) => Home.orchestratorMark(state && { state }, s);
+  assert.deepEqual(mark('running', mine('o', { state: 'working' })), { word: 'working', tone: 'work' });
+  assert.deepEqual(mark('running', mine('o', { state: 'done' })), { word: 'running', tone: 'done' });
+  assert.deepEqual(mark('starting', null), { word: 'starting', tone: 'work' });
+  assert.deepEqual(mark('outside', null), { word: 'outside hours', tone: 'ring' });
+  assert.deepEqual(mark('paused', null), { word: 'paused', tone: 'ring' });
+  assert.deepEqual(mark('failed', null), { word: 'not started', tone: 'ring' });
+  assert.equal(mark('off', null), null);
+  assert.equal(mark(null, null), null);
+});
+
+test('the orchestrator asking the person counts in Home\'s word, with no row', () => {
+  const asking = mine('o', { orchestrator: true, state: 'needs-you' });
+  const summary = Home.summarize([asking, mine('a', { state: 'needs-you' })], opts);
+  assert.equal(summary.orchestratorAsks, true);
+  assert.equal(summary.counts.needs, 1, 'one row: the other session');
+  assert.deepEqual(Home.badge(summary), { text: '2 need you', tone: 'wait' });
+  assert.equal(Home.summarize([{ ...asking, status: 'stopped', stopReason: 'idle for 1 h' }], opts).orchestratorAsks, false, 'one stopped asks nothing now');
+  assert.equal(Home.summarize([{ ...asking, owner: 'mia', startedBy: 'mia' }], opts).orchestratorAsks, false, 'someone else\'s');
+});
+
+test('Home\'s head links the orchestrator\'s own Chat, TUI and Terminal while it runs', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, find } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  home.update({ data: { login: 'allen', sessions: [o] } });
+  home.show(true);
+  await settle();
+  const links = find(home.el, 'home-orch-tabs').children.filter((c) => typeof c === 'object' && c.tag === 'a');
+  assert.deepEqual(links.map((a) => [a.textContent, a.attrs.href]), [['Chat', `/s/${o.id}?tab=chat`], ['TUI', `/s/${o.id}?tab=tui`], ['Terminal', `/s/${o.id}?tab=terminal`]]);
+  assert.deepEqual(home.orchestratorMark(), { word: 'running', tone: 'done' }, 'the rail\'s mark, from the same read');
+});
+
+test('someone typing an answer keeps the box and the caret when the summary is drawn again around it', () => {
+  const asks = (fields) => mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z', ...fields });
+  const { home, find, doc } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks(), mine('b')] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it queued';
+  field.focus();
+  field.setSelectionRange(4, 4);
+  // Another row's state changes: the summary is drawn again, and the box moves into its row's new element.
+  home.update({ data: { login: 'allen', sessions: [asks(), mine('b', { state: 'needs-you' })] } });
+  assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
+  assert.equal(doc.activeElement, field, 'still where the person types');
+  assert.deepEqual([field.selectionStart, field.selectionEnd], [4, 4], 'the caret where it was');
 });
 
 test('a row whose session can start again shows the Resume it is handed, beside Open, and again once it stops', () => {

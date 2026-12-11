@@ -36,6 +36,8 @@ export const DEV_PRS = {
   26340: { title: 'Pause the importer when the queue drains', preset: 'failing' },
   26352: { title: 'Session names on Codex', preset: 'changes' },
   26700: { title: 'Crowded pane bar with a long session name to see what gives way', preset: 'draft' },
+  // A stand-in claude's (devConsole.mjs, /s/c1a0de0f): Home's Tell it to fix reaches it.
+  26343: { title: 'Keep the time zone on recurring invoices', preset: 'failing' },
 };
 
 /** @returns {object}  a pullRequest node as github.mjs's PR_STATUS_FIELDS reads it */

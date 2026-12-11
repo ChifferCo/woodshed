@@ -429,8 +429,13 @@
   let sharedHome = null;
   // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
   // pages is open (noteChanges). A tile has none.
-  // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is.
-  const home = EMBED ? null : W.createHome({ resume: (s, { small }) => resumeAction(s, { quiet: true, small }) });
+  // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is. Its
+  // rows act on their sessions and its orchestrator's Resume reads the list again; its conversation's links to the
+  // orchestrator's TUI or Diff move within the page.
+  const home = EMBED ? null : W.createHome({
+    resume: (s, { small }) => resumeAction(s, { quiet: true, small }),
+    navigate: (href) => navigate(href), refresh: () => refresh(), orchestratorChanged: () => { if (data && !EMBED) renderRail(); },
+  });
   // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
   // news: what changed since then happened while nobody watched, and would all be stamped now.
   let notedList = null;
@@ -454,10 +459,14 @@
   }
   // Home's entry, first on the rail under its head: the count of what needs the person, or all clear, and outlined as
   // the open item while Home shows.
+  // The person's orchestrator has no card of its own: its state is a dot and a word beside Home's name.
   function railHome() {
     const badge = window.WoodshedHome.badge(homeSummary());
+    const mark = home?.orchestratorMark();
     return h('a', { class: 'rail-home', href: '/home', 'aria-current': onHome ? 'page' : null },
       h('span', { class: 'rail-home-name' }, 'Home'),
+      mark && h('span', { class: `rail-home-orch is-${mark.tone}`, title: `Your orchestrator: ${mark.word}` },
+        h('span', { class: 'rail-home-dot', 'aria-hidden': 'true' }), h('span', { class: 'rail-home-orch-word' }, mark.word)),
       badge && h('span', { class: `rail-home-count is-${badge.tone}` }, badge.text));
   }
 
@@ -2054,10 +2063,12 @@
 
   // Mine is your private sessions and the shared ones you started or that are assigned to you (W.inMine); Everyone is
   // every shared session, with the ones nobody has first. A console one person uses has one list: all of them.
+  // A person's orchestrator is on no list: Home's entry stands for it (railHome), and Home holds its conversation.
   function railListing() {
-    if (data.onePerson === true) return data.sessions;
-    if (railMine()) return data.sessions.filter((s) => W.inMine(s, data.login));
-    return data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    const listed = data.sessions.filter(window.WoodshedHome.onRail);
+    if (data.onePerson === true) return listed;
+    if (railMine()) return listed.filter((s) => W.inMine(s, data.login));
+    return listed.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
@@ -3750,6 +3761,13 @@
     // address opens Mine.
     if (onShared && oneList()) {
       window.history.replaceState(null, '', '/');
+      readRoute();
+    }
+    // The person's own orchestrator opens on Home, which holds its conversation, unless a link asks for one of its tabs
+    // (Home's own Chat · TUI · Terminal): its address keeps that ?tab whichever tab is picked after.
+    const named = id && !EMBED && !tiles ? data.sessions.find((x) => x.id === id) : null;
+    if (named && window.WoodshedHome.opensHome(named, { W, login: data.login, tab: new URLSearchParams(window.location.search).get('tab') })) {
+      window.history.replaceState(null, '', '/home');
       readRoute();
     }
     layout();

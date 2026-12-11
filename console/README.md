@@ -14,7 +14,10 @@ session. **People** filters Everyone by who started a session (it takes several 
 the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
 `all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, with a **Live**
 column of what changed while the page was open, all from the session list and its live stream, with no model call
-(`public/home.cjs`, designSystem/components/Home). `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
+(`public/home.cjs`, designSystem/components/Home). A Needs you row whose session runs has an **Answer** box and a Needs
+a fix row **Tell it to fix** (fixed words: what failed and where to read why), each sent to that session as its own
+message box sends. Under the summary is your orchestrator's conversation (The orchestrator, below): its own Chat, with
+its word on the head linking to My settings, and Resume when it is stopped. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
 A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
@@ -1233,6 +1236,12 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
 - It never holds production data: the fleet gives it no production MCP server, and `taint` refuses it. A question that
   needs production is a session of its own, and `read` of a tainted session is refused as for any.
 - It takes no place in its person's line (`activePrivateCount`) and waits on none (`sessionsToStart`).
+- **On Home.** Its conversation is under Home's summary: its own Chat (`public/chat.js`), so what is sent there goes to
+  it as from its page, and its status (`now`) is the word on Home's head, read again when its session moves on the list.
+  Home lists it nowhere else: it is no row of the summary and has no Live line. It has no card on the rail either, on
+  Mine or Everyone, nor a place in their counts: Home's entry carries its state (a dot and `working`, `running`,
+  `paused`, `outside hours`), and its asking the person something counts in Home's word. `/s/<its id>` opens Home;
+  Home's head links its own page's Chat, TUI and Terminal (`?tab=`), which stay its page whichever tab is picked.
 - **Working hours.** The console's tick runs the schedule (`createOrchestrators`): in the hours it starts the
   orchestrator, or resumes yesterday's, and holds it (`scheduledUntil`), so it never pauses for being idle nor stops at
   its lifetime. At the end it is stopped once its turn is over (not while it works or a message is going in), as its
