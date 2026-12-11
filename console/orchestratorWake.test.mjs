@@ -32,6 +32,8 @@ test('a wake resumes a stopped orchestrator, starts one that never ran, and leav
   assert.deepEqual(wakePlan({ settings: NEEDED, session: null, now: IN_HOURS }), { do: 'start' });
   assert.deepEqual(wakePlan({ settings: HOURS, session: stopped, now: OUT_OF_HOURS }), { do: 'resume' });
   assert.equal(wakePlan({ settings: HOURS, session: stopped, now: IN_HOURS }).do, null, 'stopped in its hours by its person: left stopped');
+  assert.deepEqual(wakePlan({ settings: { ...HOURS, outside: 'off' }, session: stopped, now: IN_HOURS }), { do: null, why: 'it is in its working hours' },
+    'the reason follows the clock, not only the setting');
   assert.deepEqual(wakePlan({ settings: { ...HOURS, outside: 'off' }, session: stopped, now: OUT_OF_HOURS }), { do: null, why: 'it stays off outside its hours' });
   assert.deepEqual(wakePlan({ settings: { ...NEEDED, on: false }, session: stopped, now: IN_HOURS }), { do: null, why: 'it is off' });
   assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'running' }, now: IN_HOURS }), { do: null, why: 'it is running, and follows them itself' });

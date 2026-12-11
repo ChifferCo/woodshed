@@ -390,7 +390,9 @@ export function stillTrue(change, session, prView) {
 export function wakePlan({ settings, session, now, refusedAt = null }) {
   if (!settings?.on) return { do: null, why: 'it is off' };
   if (!wakeAllowed(settings, now)) {
-    return { do: null, why: settings.outside === 'off' && settings.when === 'hours' ? 'it stays off outside its hours' : 'it is in its working hours' };
+    // In the hours the schedule runs it, whatever `outside` says; out of them only `off` keeps it off.
+    const inHours = runsOnHours(settings) && hoursAt(settings, now).inHours;
+    return { do: null, why: inHours ? 'it is in its working hours' : 'it stays off outside its hours' };
   }
   const status = session?.status;
   if (status === 'running') return { do: null, why: 'it is running, and follows them itself' };
