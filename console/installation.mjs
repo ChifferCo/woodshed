@@ -635,12 +635,13 @@ export async function createInstallation({ config: loaded, store, provider, trus
   }) : null;
   // Behind a hosting proxy nobody's write access is asked: the host says who is in.
   projectAccess = createProjectAccess({ config, githubFor, viewPrefs, signIn: () => !trusted && Boolean(auth?.enabled()), hosted: () => Boolean(trusted) });
-  // Each person's orchestrator, on their working hours (orchestrator.mjs): started and resumed with New session's and
-  // Resume's own checks, by the handler made just below, which it is first called through on a tick.
+  // Each person's orchestrator, on their working hours and woken when something needs them (orchestrator.mjs): started
+  // and resumed with New session's and Resume's own checks, by the handler made just below, which it is first called through on a tick.
   const orchestrators = userSettings ? createOrchestrators({
     fleet, userSettings,
     start: (login) => handle.startMine(login, { prompt: ORCHESTRATOR_PROMPT, name: ORCHESTRATOR_TITLE, agent: 'claude' }, { orchestrator: true }),
     resume: (login, id) => handle.resumeMine(login, id),
+    prView: (url) => prChips.view(url),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
   }) : null;
   const handle = createHandler({
@@ -752,7 +753,11 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // Every 10 seconds, so a chip a webhook marked due changes soon; only due pull requests are asked for.
     if (tokens) loops.every(10_000, 'pull request chips', () => prChips.refresh(fleet.sessions().filter((s) => prUrlsOf(s).length)));
     loops.every(config.tickMs, 'tick', () => fleet.tick());
-    if (orchestrators) loops.every(config.tickMs, 'orchestrators', () => orchestrators.tick());
+    if (orchestrators) {
+      // Wakes a person's orchestrator when something needs them (orchestrator.mjs, the watch).
+      orchestrators.watch();
+      loops.every(config.tickMs, 'orchestrators', () => orchestrators.tick());
+    }
     loops.every(config.tickMs, 'app shares sweep', () => appShares.sweep(fleet.sessions().filter((s) => ACTIVE_STATUSES.has(s.status)).map((s) => s.id)));
     if (asks) loops.every(config.tickMs, 'asks', () => asks.tick());
     loops.every(config.startingCheckMs, 'starting check', () => fleet.checkStarting());

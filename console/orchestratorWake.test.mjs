@@ -1,0 +1,306 @@
+// Waking a person's orchestrator when something needs them (orchestrator.mjs, the watch): what counts, the note, each
+// setting, and the real fleet with the batch's timer run by hand.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { changesOf, createOrchestrators, noteFor, ORCHESTRATOR_DEFAULTS, prStandingOf, snapshotOf, statusOf, wakeAllowed, wakePlan, WAKE_BATCH_MS } from './orchestrator.mjs';
+import { createUserSettings } from './userSettings.mjs';
+import { createFleet } from './fleet.mjs';
+
+const at = (iso) => Date.parse(iso);
+// Wednesday 2026-12-09: 10:00 in Lisbon is in the default hours (Mon–Fri 09:00–18:00), 20:00 is not.
+const IN_HOURS = at('2026-12-09T10:00:00Z');
+const OUT_OF_HOURS = at('2026-12-09T20:00:00Z');
+const HOURS = { ...ORCHESTRATOR_DEFAULTS, on: true, timeZone: 'Europe/Lisbon' };
+const NEEDED = { ...ORCHESTRATOR_DEFAULTS, on: true, when: 'needed' };
+const stopped = { id: 'o1', status: 'stopped', orchestrator: true };
+
+test('a wake is allowed with only when needed, or outside the hours with wake; never in them, with off, or turned off', () => {
+  assert.equal(wakeAllowed(NEEDED, IN_HOURS), true);
+  assert.equal(wakeAllowed(NEEDED, OUT_OF_HOURS), true);
+  assert.equal(wakeAllowed(HOURS, IN_HOURS), false, 'in its hours the schedule runs it');
+  assert.equal(wakeAllowed(HOURS, OUT_OF_HOURS), true);
+  assert.equal(wakeAllowed({ ...HOURS, outside: 'off' }, OUT_OF_HOURS), false);
+  assert.equal(wakeAllowed({ ...HOURS, outside: 'off' }, IN_HOURS), false);
+  assert.equal(wakeAllowed({ ...NEEDED, on: false }, OUT_OF_HOURS), false);
+  assert.equal(wakeAllowed({ ...HOURS, on: false }, OUT_OF_HOURS), false);
+});
+
+test('a wake resumes a stopped orchestrator, starts one that never ran, and leaves one running alone', () => {
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: stopped, now: IN_HOURS }), { do: 'resume' });
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'failed' }, now: IN_HOURS }), { do: 'resume' });
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: null, now: IN_HOURS }), { do: 'start' });
+  assert.deepEqual(wakePlan({ settings: HOURS, session: stopped, now: OUT_OF_HOURS }), { do: 'resume' });
+  assert.equal(wakePlan({ settings: HOURS, session: stopped, now: IN_HOURS }).do, null, 'stopped in its hours by its person: left stopped');
+  assert.deepEqual(wakePlan({ settings: { ...HOURS, outside: 'off' }, session: stopped, now: OUT_OF_HOURS }), { do: null, why: 'it stays off outside its hours' });
+  assert.deepEqual(wakePlan({ settings: { ...NEEDED, on: false }, session: stopped, now: IN_HOURS }), { do: null, why: 'it is off' });
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'running' }, now: IN_HOURS }), { do: null, why: 'it is running, and follows them itself' });
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'starting' }, now: IN_HOURS }), { do: 'send' });
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'stopping' }, now: IN_HOURS }), { do: 'later' });
+  // A refused start is not asked again for ten minutes.
+  assert.deepEqual(wakePlan({ settings: NEEDED, session: null, now: IN_HOURS, refusedAt: IN_HOURS - 60_000 }), { do: null, why: 'its last start was refused' });
+  assert.equal(wakePlan({ settings: NEEDED, session: null, now: IN_HOURS, refusedAt: IN_HOURS - 11 * 60_000 }).do, 'start');
+});
+
+test('what needs the person: a question, a failed start, a stop mid-turn, and a pull request ready or failing', () => {
+  const s = (fields) => ({ id: 's1', title: 'Retry Xero sync', owner: 'joel', ...fields });
+  const view = () => null;
+  const snap = (session, before = null) => snapshotOf(session, view, before);
+  const running = snap(s({ status: 'running', state: 'working' }));
+  assert.deepEqual(changesOf(s({ status: 'running', state: 'needs-you' }), null, snap(s({ status: 'running', state: 'needs-you' }))), [], 'first seen: nothing changed');
+  assert.deepEqual(changesOf(s({ status: 'running', state: 'needs-you' }), running, snap(s({ status: 'running', state: 'needs-you' }), running)).map((c) => c.kind), ['asks']);
+  const asking = snap(s({ status: 'running', state: 'needs-you' }), running);
+  assert.deepEqual(changesOf(s({ status: 'running', state: 'needs-you' }), asking, asking), [], 'still asking is not asking again');
+  const starting = snap(s({ status: 'starting' }));
+  assert.deepEqual(changesOf(s({ status: 'failed' }), starting, snap(s({ status: 'failed' }), starting)).map((c) => c.kind), ['failed']);
+
+  const stop = (fields, before = running) => {
+    const session = s({ status: 'stopped', state: null, ...fields });
+    return changesOf(session, before, snap(session, before)).map((c) => c.kind);
+  };
+  assert.deepEqual(stop({ stopReason: 'container exited' }), ['stopped']);
+  assert.deepEqual(stop({ stopReason: 'ran for 4 h' }), ['stopped'], 'its lifetime ran out mid-turn');
+  assert.deepEqual(stop({ stopReason: 'idle for 1 h' }), [], 'an idle pause');
+  assert.deepEqual(stop({ stopReason: 'stopped', stoppedBy: 'joel' }), [], 'its person stopped it');
+  assert.deepEqual(stop({ stopReason: 'handed off', handedOffTo: 's2' }), [], 'handed off');
+  assert.deepEqual(stop({ stopReason: 'ran for 4 h' }, snap(s({ status: 'running', state: 'done' }))), [], 'its turn was done');
+  assert.deepEqual(stop({ stopReason: 'did not start in time' }, snap(s({ status: 'queued' }), snap(s({ status: 'running', state: 'done' })))), ['stopped'],
+    'a run that never came up, whatever the run before it did');
+
+  const url = 'https://github.com/o/r/pull/26352';
+  const pr = (fields) => ({ number: 26352, state: 'open', review: 'pending', checks: { pass: 3, fail: 0, pending: 1, total: 4 }, ...fields });
+  assert.equal(prStandingOf(pr({})), null);
+  assert.equal(prStandingOf(pr({ checks: { pass: 3, fail: 1, pending: 0, total: 4 } })), 'failing');
+  assert.equal(prStandingOf(pr({ review: 'changes' })), 'changes');
+  assert.equal(prStandingOf(pr({ review: 'approved', checks: { pass: 4, fail: 0, pending: 0, total: 4 } })), 'ready');
+  assert.equal(prStandingOf(pr({ review: 'approved' })), null, 'a check still running');
+  assert.equal(prStandingOf(pr({ state: 'draft', checks: { pass: 3, fail: 1, pending: 0, total: 4 } })), null, 'a draft is its session\'s own');
+  assert.equal(prStandingOf(pr({ state: 'merged', review: null, checks: null })), null);
+  let read = pr({});
+  const withPr = s({ status: 'running', state: 'done', prUrl: url });
+  const before = snapshotOf(withPr, () => read, snap(s({ status: 'running', state: 'done' })));
+  read = pr({ checks: { pass: 3, fail: 1, pending: 0, total: 4 } });
+  const after = snapshotOf(withPr, () => read, before);
+  assert.deepEqual(changesOf(withPr, before, after), [{ id: 's1', title: 'Retry Xero sync', kind: 'pr', url, standing: 'failing' }]);
+  assert.deepEqual(snapshotOf(withPr, () => null, after).prs, { [url]: 'failing' }, 'a chip not read keeps what was read');
+});
+
+test('the note is one line of ids and titles, in the shape its rules expect', () => {
+  const note = noteFor([
+    { kind: 'asks', id: 'a1b2c3d4', title: 'Retry "Xero"\nsync' },
+    { kind: 'pr', id: 'e5f6a7b8', title: 'Fix totals', url: 'https://github.com/o/r/pull/26352', standing: 'failing' },
+    { kind: 'stopped', id: 'c9d0e1f2', title: 'Migrate', why: 'container exited' },
+    { kind: 'failed', id: 'f3a4b5c6', title: '' },
+  ]);
+  assert.equal(note, '[Woodshed] While you were stopped: "Retry \'Xero\' sync" (a1b2c3d4) asks a question or waits for an approval'
+    + ' · PR #26352 checks failed, from "Fix totals" (e5f6a7b8) · "Migrate" (c9d0e1f2) stopped with its work unfinished (container exited)'
+    + ' · "A session" (f3a4b5c6) did not start.');
+  const many = noteFor(Array.from({ length: 11 }, (_, i) => ({ kind: 'failed', id: `id${i}`, title: `S${i}` })));
+  assert.match(many, / · and 3 more\.$/);
+});
+
+test('Right now shows a refused wake and a failed one with only when needed', () => {
+  assert.deepEqual(statusOf({ settings: NEEDED, session: null, now: IN_HOURS, refused: 'save your Claude token on My settings first' }),
+    { state: 'refused', why: 'save your Claude token on My settings first', sessionId: null });
+  assert.equal(statusOf({ settings: NEEDED, session: { ...stopped, status: 'failed', error: 'no room' }, now: IN_HOURS }).state, 'failed');
+  assert.equal(statusOf({ settings: { ...HOURS, outside: 'off' }, session: null, now: OUT_OF_HOURS, refused: 'x' }).state, 'outside', 'nothing is tried outside with off');
+});
+
+// The real fleet and the watch, on a clock the test moves; statusd answers each session's state from `states`, and the
+// batch's timers wait in `timers` until the test runs them.
+function watchOnClock(start, { startAnswer = null } = {}) {
+  let clock = at(start);
+  const now = () => clock;
+  const states = new Map();
+  const typed = [];
+  const launcher = {
+    kind: 'fake',
+    refFor: (id) => `c-${id}`,
+    stopped: [],
+    async start() { return { ref: `c-${Math.random()}`, host: '127.0.0.1', termPort: 1, statusPort: 2 }; },
+    async find() { return null; },
+    async taskState() { return { alive: true }; },
+    async taskStates(refs) { return new Map(refs.map((ref) => [ref, { alive: !this.stopped.includes(ref) }])); },
+    async isAlive(ref) { return !this.stopped.includes(ref); },
+    async logTail() { return ''; },
+    async stop(ref) { this.stopped.push(ref); },
+  };
+  const statusd = async (session, method, path, opts = {}) => {
+    if (path === '/status') return { state: states.get(session.id) ?? 'done', safeSend: true, agentOnlySend: true };
+    if (path === '/send') typed.push({ id: session.id, text: opts.body.text });
+    return { ok: true, committed: false, head: 'abc' };
+  };
+  const store = { state: { sessions: [], github: null }, save() {} };
+  const config = {
+    projects: [{ name: 'r', repo: 'o/r', default: true }], label: 'woodshed', publicUrl: 'https://console.test', maxRunning: 9, maxPrivatePerPerson: 5,
+    limits: { idleMs: 3_600_000, lifetimeMs: 8 * 3_600_000, startTimeoutMs: 900_000 }, sessionEnv: {}, ghToken: 'gh', pollMs: 30_000, fallbackPollMs: 300_000,
+  };
+  const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets: null, now });
+  const fleet = createFleet({ config, store, launcher, github: { defaultBranch: async () => 'main' }, statusd, userSettings, now, later: () => {} });
+  const timers = [];
+  const calls = { start: 0, resume: 0 };
+  const orchestrators = createOrchestrators({
+    fleet, userSettings, now, later: (fn, ms) => timers.push({ fn, ms }),
+    start: async (login) => {
+      calls.start += 1;
+      if (startAnswer) return startAnswer;
+      return { status: 201, body: await fleet.startPrivate({ owner: login, prompt: 'p', name: 'Orchestrator', orchestrator: true }) };
+    },
+    resume: async (login, id) => {
+      calls.resume += 1;
+      return { status: 201, body: await fleet.resumePrivate({ owner: login, id }) };
+    },
+  });
+  orchestrators.watch();
+  // Runs the timers due, as the batch's time running out would.
+  const elapse = async () => {
+    const due = timers.splice(0);
+    for (const t of due) await t.fn();
+    return due;
+  };
+  // Every session read once, as the live check would.
+  const read = async () => {
+    await fleet.checkStarting();
+    await fleet.tick();
+  };
+  return { fleet, orchestrators, userSettings, states, typed, timers, calls, elapse, read, set: (when) => { clock = at(when); } };
+}
+
+async function stoppedOrchestrator(run) {
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  await run.fleet.stop(o, 'idle for 1 h');
+  return o;
+}
+
+test('with only when needed, a session that asks its person resumes the stopped orchestrator, with one note', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const o = await stoppedOrchestrator(run);
+  assert.equal(o.status, 'stopped');
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Retry the sync', name: 'Retry Xero sync' });
+  const b = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Migrate', name: 'Migrate' });
+  run.states.set(a.id, 'working');
+  run.states.set(b.id, 'working');
+  await run.read();
+  assert.equal(run.timers.length, 0, 'working sessions need nobody');
+
+  // Both ask within the batch: one wake, one note.
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  assert.equal(run.timers.length, 1);
+  assert.equal(run.timers[0].ms, WAKE_BATCH_MS);
+  run.states.set(b.id, 'needs-you');
+  await run.read();
+  assert.equal(run.timers.length, 1, 'gathered into the batch already waiting');
+  assert.equal(o.status, 'stopped', 'nothing until the batch\'s time is up');
+  await run.elapse();
+  assert.equal(run.calls.resume, 1);
+  assert.equal(run.calls.start, 0);
+  assert.ok(['queued', 'starting', 'running'].includes(o.status));
+  assert.equal(o.scheduledUntil ?? null, null, 'not held: it pauses on its person\'s own limits');
+  // Held until it is at its prompt, then typed in.
+  await run.read();
+  const notes = run.typed.filter((t) => t.id === o.id);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].text, `[Woodshed] While you were stopped: "Retry Xero sync" (${a.id}) asks a question or waits for an approval · "Migrate" (${b.id}) asks a question or waits for an approval.`);
+});
+
+test('an orchestrator that never ran is started; one running is told nothing; its own changes wake nothing', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  run.states.set(a.id, 'working');
+  await run.read();
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  await run.elapse();
+  assert.equal(run.calls.start, 1);
+  const o = run.orchestrators.sessionOf('joel');
+  assert.equal(o.orchestrator, true);
+  assert.equal(o.pendingMessages.length, 1, 'the note waits for its prompt');
+  await run.read();
+  assert.equal(o.status, 'running');
+  assert.equal(run.typed.filter((t) => t.id === o.id).length, 1);
+
+  // Running: it follows the sessions itself.
+  run.states.set(a.id, 'working');
+  await run.read();
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  await run.elapse();
+  assert.equal(run.typed.filter((t) => t.id === o.id).length, 1, 'nothing more typed into it');
+  assert.equal(run.calls.start + run.calls.resume, 1);
+
+  // Its own question, and its own stop, are not something that needs its person.
+  run.states.set(o.id, 'needs-you');
+  await run.read();
+  await run.fleet.stop(o, 'container exited');
+  assert.equal(run.timers.length, 0);
+});
+
+test('in the hours, or outside them with off, or turned off, nothing is woken', async () => {
+  for (const [when, settings] of [['2026-12-09T10:00:00Z', { on: true, timeZone: 'Europe/Lisbon' }], ['2026-12-09T20:00:00Z', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' }], ['2026-12-09T20:00:00Z', { on: false }]]) {
+    const run = watchOnClock(when);
+    run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+    const o = await stoppedOrchestrator(run);
+    run.userSettings.setOrchestrator('joel', { when: 'hours', ...settings });
+    const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+    run.states.set(a.id, 'working');
+    await run.read();
+    run.states.set(a.id, 'needs-you');
+    await run.read();
+    await run.elapse();
+    assert.equal(o.status, 'stopped', JSON.stringify(settings));
+    assert.equal(run.calls.resume, 0);
+  }
+  // Outside the hours with wake, it is.
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const o = await stoppedOrchestrator(run);
+  run.userSettings.setOrchestrator('joel', { when: 'hours', timeZone: 'Europe/Lisbon', outside: 'wake' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  run.states.set(a.id, 'working');
+  await run.read();
+  await run.fleet.stop(a, 'container exited');
+  await run.elapse();
+  assert.equal(run.calls.resume, 1);
+  assert.match(o.pendingMessages[0].text ?? o.pendingMessages[0], /stopped with its work unfinished \(container exited\)/);
+});
+
+test('a question answered before the batch is up wakes nothing', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  await stoppedOrchestrator(run);
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  run.states.set(a.id, 'working');
+  await run.read();
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  run.states.set(a.id, 'working');
+  await run.read();
+  await run.elapse();
+  assert.equal(run.calls.resume, 0);
+});
+
+test('a refused start is shown, and not asked again at each thing that needs its person', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z', { startAnswer: { status: 400, body: { error: 'save your Claude token on My settings first' } } });
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
+  const ask = async () => {
+    run.states.set(a.id, 'working');
+    await run.read();
+    run.states.set(a.id, 'needs-you');
+    await run.read();
+    await run.elapse();
+  };
+  await ask();
+  assert.equal(run.calls.start, 1);
+  assert.deepEqual(run.orchestrators.status('joel'), { state: 'refused', why: 'save your Claude token on My settings first', sessionId: null });
+  run.set('2026-12-09T20:05:00Z');
+  await ask();
+  assert.equal(run.calls.start, 1, 'not asked again within ten minutes');
+  run.set('2026-12-09T20:15:00Z');
+  await ask();
+  assert.equal(run.calls.start, 2, 'asked again by the next thing after that');
+});
