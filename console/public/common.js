@@ -629,9 +629,10 @@
   }
 
   // Resume on a stopped shared session: the same session again, on its branch and databases, with its conversation.
-  function resumeSharedButton(s, { small = false, onDone, message = () => '' }) {
+  // `quiet`: outlined, where orange is not this view's one primary action (Home).
+  function resumeSharedButton(s, { small = false, quiet = false, onDone, message = () => '' }) {
     const button = h('button', {
-      type: 'button', class: `btn btn-primary${small ? ' btn-sm' : ''}`, title: `Start it again where it was: its branch, databases and ${agentOf(s)}'s conversation`,
+      type: 'button', class: `btn ${quiet ? 'btn-plain' : 'btn-primary'}${small ? ' btn-sm' : ''}`, title: `Start it again where it was: its branch, databases and ${agentOf(s)}'s conversation`,
       onclick: async (e) => {
         e.preventDefault();
         e.stopPropagation();

@@ -1,6 +1,6 @@
 Home (`/home`, `public/home.js`): what needs the person, at a glance, kept current as their sessions change. Everything
 on it is worked out from the session list the page already has (`public/home.cjs`), with no model call, and the only
-thing it does to a session is **Open** it.
+things it does to a session are **Open** it and, when it is stopped and can start again, **Resume** it.
 
 - **The rail's entry**: first on the rail, under its head and above the project chips and the groups. `Home` in `ink`
   600 at 13px, and at the right end its word in mono 11px 600: `2 need you` in `wait` (sessions that ask the person
@@ -17,12 +17,15 @@ thing it does to a session is **Open** it.
   - **Needs you**: a session asking the person something (a question or an approval, live or paused on it). Its name,
     then what it waits on in `sub`, its last message cut to two lines (one paused on it says so, since Resume comes
     first), and a quiet outlined **Open** (`btn-plain`) at the right end. Never orange.
+  - **Resume**: on any row whose session is stopped and can start again (a private one, or a shared one still kept),
+    the rail's own Resume, outlined as **Open** is (`btn-plain`) and just before it; small at the end of a compact In
+    progress line. Never orange on Home: the rail's buttons keep theirs.
   - **Needs a fix**: an open pull request with a failing check or changes requested: its chip (`prChip`, a link to
     GitHub), the session's name, then `Changes requested` or `2 of 46 checks failing`, and **Open**.
   - **Ready to merge**: an open pull request approved, its checks passed and Woodshed's own review or QA not at work on
     it: its chip, the name, `Approved, 46 checks passed`, and **Open**.
   - **In progress · nothing for you yet**: a draft, an open pull request still in review or running its checks, or a
-    session at work with none yet. Compact: a line each, its chips, its name and where it stands, no button.
+    session at work with none yet. Compact: a line each, its chips, its name and where it stands, no button but Resume.
   - A group with nothing in it is left out. A session done with its turn and waiting for the next message, or stopped
     with no open pull request, is not on Home: the rail's Idle and Stopped say it.
 - **Nothing needs you**: with no row in the first three groups, a line at 18px 600 with a `green` ✓, `Nothing needs
@@ -39,5 +42,5 @@ thing it does to a session is **Open** it.
   from the last minute is on `amber-tint`. The page writes the lines down as the list comes in, on any of the console's
   session pages, and keeps them only while it is open; before the first, a `sub` sentence says none has come yet.
 - **On a phone** Home is a page of its own, as a session's is: the rail behind `‹ Sessions` at its top, the summary
-  first, then Live under it. **Open** is the row's width, 44px tall. Where the pane is narrower than 860px on a
+  first, then Live under it. **Open** is the row's width, 44px tall, sharing it with **Resume** when there is one. Where the pane is narrower than 860px on a
   desktop, Live goes under the summary too.
