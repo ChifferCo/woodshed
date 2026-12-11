@@ -159,13 +159,32 @@ const WEIGHT = { 'needs-you': 3, working: 2, done: 1 };
  * (claude's PermissionRequest hook on a prompt its record does not call blocked, a background agent still running after
  * its Stop, which statusd counts as work). With nothing from Herdr, the agent's own reader stands alone, starting and
  * not-running included.
+ *
+ * One exception, claude's: at its prompt with a background shell still running, claude's record says `working` ("1 shell
+ * still running", measured on Claude Code 2.1.346), while its Stop hook said done and its screen shows its prompt. That
+ * is not a turn, and a message can go in: `claudeAtPrompt` says the screen shows claude at its prompt (paneState done:
+ * no `esc to interrupt`, no dialog), and claude's own hook then wins over Herdr's `working`. A turn going, started from
+ * the TUI tab or by claude itself, fires a hook and draws `esc to interrupt`, so it still reads as working.
  * @param {Reading|null} herdr
  * @param {Reading} own
+ * @param {{claudeAtPrompt?: boolean}} [screen]
  * @returns {Reading}
  */
-export function withHerdr(herdr, own) {
+export function withHerdr(herdr, own, { claudeAtPrompt = false } = {}) {
   if (!herdr) return own;
+  if (claudeAtPrompt && herdr.state === 'working' && own.state === 'done' && own.source === 'hook') return own;
   return (WEIGHT[own.state] ?? 0) > WEIGHT[herdr.state] ? own : herdr;
+}
+
+/**
+ * claude's reading in Herdr: its own reader, then Herdr's record over it (withHerdr), with its screen for a background
+ * shell's `working`.
+ * @param {StateInput} input
+ * @param {Reading} own  claudeState's reading of `input`
+ * @returns {Reading}
+ */
+export function claudeWithHerdr(input, own) {
+  return withHerdr(herdrState(input), own, { claudeAtPrompt: paneState(input.paneText) === 'done' });
 }
 
 const READERS = { claude: claudeState, codex: codexState, grok: grokState, opencode: opencodeState, antigravity: antigravityState };
@@ -180,6 +199,7 @@ export function stateReader({ qa = false, agent, codex = false, terminal = 'tmux
   if (qa) return qaState;
   const own = READERS[agent ?? (codex ? 'codex' : 'claude')] ?? claudeState;
   if (terminal !== 'herdr') return own;
+  if (own === claudeState) return (input) => claudeWithHerdr(input, own(input));
   return (input) => withHerdr(herdrState(input), own(input));
 }
 

@@ -124,9 +124,14 @@ export function hcPane(run, { terminal = HC_TERMINAL, bin = 'hc', agent = 'claud
      * refuses a blocked program and waits for a person's unsent draft in an attached client. codex and the agents after
      * it send no 7501 records: with no record, the screen must show the agent at its prompt, as codex's, Grok Build's and
      * OpenCode's screens say.
+     * claude at its prompt with a background shell running says `working` in its record: `ownAtPrompt`, the caller's own
+     * reading of claude at its prompt (its hooks and its screen: agentState.mjs, withHerdr), sends it then as after `done`,
+     * with no `--if`, once the screen shows its prompt.
+     * @param {string} text
+     * @param {{ownAtPrompt?: boolean}} [options]
      * @returns {Promise<{sent: true}|{sent: false, why: string, kind?: string|null}>}
      */
-    async send(text) {
+    async send(text, { ownAtPrompt = false } = {}) {
       try {
         const [screen, { status }] = await Promise.all([read(), get()]);
         // Every agent's shapes, not only its own: a send that holds back too often is safe, one that answers a prompt is not.
@@ -134,7 +139,8 @@ export function hcPane(run, { terminal = HC_TERMINAL, bin = 'hc', agent = 'claud
         if (kind) return { sent: false, why: 'prompt-open', kind };
         // Working, blocked, or a turn that ended in an error: said as hc says it when `--if` does not match.
         const state = status?.state ?? null;
-        if (state && state !== 'idle' && state !== 'done') return { sent: false, why: 'status_mismatch' };
+        const background = state === 'working' && ownAtPrompt;
+        if (state && state !== 'idle' && state !== 'done' && !background) return { sent: false, why: 'status_mismatch' };
         if (state !== 'idle' && !atPrompt(agent, screen)) return { sent: false, why: 'not-at-prompt' };
         await hc('send', state === 'idle' ? ['--if', 'idle'] : [], text);
         return { sent: true };

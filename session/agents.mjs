@@ -25,7 +25,7 @@ import path from 'node:path';
 
 import registry from '../shared/agents.cjs';
 import { hcPane, tmuxPane } from './agentPane.mjs';
-import { antigravityState, claudeState, codexState, grokState, opencodeState, herdrState, lastInterruptAt, openToolCalls, paneState, withHerdr } from './agentState.mjs';
+import { antigravityState, claudeState, claudeWithHerdr, codexState, grokState, opencodeState, herdrState, lastInterruptAt, openToolCalls, paneState, withHerdr } from './agentState.mjs';
 import { Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
 import { createPaneLock } from './paneLock.mjs';
 import { modeFlags, runSettings } from './antigravitySettings.mjs';
@@ -278,7 +278,8 @@ export function createAgents({
       if (strict) throw err;
     }
     // Herdr's own word on it, where it runs there: its agent's last status record (agentState.mjs, withHerdr).
-    const herdr = terms.kind === 'herdr' ? herdrState({ herdrStatus: await a.io.agent().catch(() => null) }) : null;
+    const herdrStatus = terms.kind === 'herdr' ? await a.io.agent().catch(() => null) : null;
+    const herdr = terms.kind === 'herdr' ? herdrState({ herdrStatus }) : null;
     if (a.agent === 'codex') {
       // Its rollout claimed with each read of the list, not only of its Chat: the session's own codex never takes it.
       await rolloutOf(a);
@@ -306,7 +307,8 @@ export function createAgents({
       openTools: tail ? openToolCalls(tail.text, { partial: tail.partial }) : 0,
       now: now(), startedAt: a.startedAt,
     });
-    return { ...withHerdr(herdr, reading), pane, hook };
+    // A background shell's `working` in claude's record, at its prompt, is not a turn (agentState.mjs, withHerdr).
+    return { ...(terms.kind === 'herdr' ? claudeWithHerdr({ paneText: pane, herdrStatus }, reading) : reading), pane, hook };
   }
 
   function find(id) {
@@ -388,7 +390,7 @@ export function createAgents({
         }
         done = await typeMessage(paneIo(a), message.text);
       } else {
-        const sent = await a.io.send(message.text);
+        const sent = await a.io.send(message.text, { ownAtPrompt: atPrompt });
         // Not idle, or a prompt on screen: nothing typed, and it waits for the next tick.
         if (!sent.sent) return;
         done = sent;
