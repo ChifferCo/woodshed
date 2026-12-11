@@ -1982,3 +1982,28 @@ test('a restored home whose credentials file held only MCP sign-ins loses the fi
   assert.equal(fs.existsSync(file), false);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test('a Claude session saves its home with the Slack sign-in, and a private team-key Antigravity session restoring it gets no mcpOAuth entry', async () => {
+  const { homeArchiveArgs } = await import('./statusd.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-restore-'));
+  const saver = path.join(tmp, 'saver');
+  fs.mkdirSync(path.join(saver, '.claude/projects/-work-app'), { recursive: true });
+  fs.writeFileSync(path.join(saver, '.claude/projects/-work-app/a.jsonl'), '{}');
+  fs.writeFileSync(path.join(saver, '.claude/.credentials.json'), JSON.stringify({ mcpOAuth: { 'plugin:slack:slack|0123456789abcdef': { accessToken: 'secret' } } }));
+  fs.writeFileSync(path.join(saver, '.claude.json'), '{}');
+  // The save as statusd makes it now, and an older one from before that, which carried the credentials file.
+  const archives = { saved: homeArchiveArgs(saver, ['.claude', '.claude.json']), older: ['czf', '-', '-C', saver, '.claude', '.claude.json'] };
+  for (const [name, args] of Object.entries(archives)) {
+    const home = path.join(tmp, name);
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(tmp, `${name}.tgz`), execFileSync('tar', args));
+    execFileSync('tar', ['xzf', path.join(tmp, `${name}.tgz`), '-C', home]);
+    const script = ['set -euo pipefail', 'log() { echo "[woodshed] $*"; }', `OWN_CLAUDE_TOKEN_FILE=${home}/none`, fn('dropMcpLogins'), 'dropMcpLogins'].join('\n');
+    spawnSync('bash', ['-c', script], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, HOME: home, SESSION_KIND: 'private', AGENT: 'antigravity' }) });
+    const file = path.join(home, '.claude/.credentials.json');
+    const left = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    assert.ok(!left.includes('mcpOAuth') && !left.includes('secret'), `${name}: no sign-in reaches the Antigravity session`);
+    assert.ok(fs.existsSync(path.join(home, '.claude/projects/-work-app/a.jsonl')), `${name}: the rest of the home is restored`);
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
