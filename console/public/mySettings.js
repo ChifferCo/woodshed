@@ -779,7 +779,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // own Allow page opens, and since it sends the browser to an address only a computer running claude answers, you paste
   // the address it landed on. The sign-in is kept for your private sessions; the channel is the bot's own, never typed.
   const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
-  const slackPostUrl = h('input', { id: 'slack-post-url', class: 'field mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'http://localhost:3118/callback?code=…', style: 'width: 24rem; max-width: 100%' });
+  // The address holds Slack's one-use code, so it is a secret field: masked, with Show beside it, and emptied once used.
+  const slackPostUrl = pastedSecret('slack-post-url', 'http://localhost:3118/callback?code=…');
+  slackPostUrl.style.cssText = 'width: 24rem; max-width: 100%';
   // Between Slack's page opening and the address being pasted: null, or the start of the sign-in.
   let slackPostPasting = false;
   // The destinations come with the page's read and the row's own answers, not with other settings' answers.
@@ -822,6 +824,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         else window.open(url, '_blank');
         slackPostPasting = turnOn ? 'on' : 'reconnect';
         slackPostUrl.value = '';
+        maskAgain(slackPostUrl);
         slackPostStatus.textContent = 'In Slack, press Allow. The page it sends you to will not load: copy its whole address from the address bar and paste it here.';
       } catch (err) {
         tab?.close();
@@ -839,7 +842,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       render();
       let connected = false;
       try {
-        me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: slackPostUrl.value })) };
+        const pasted = slackPostUrl.value;
+        slackPostUrl.value = '';
+        maskAgain(slackPostUrl);
+        me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: pasted })) };
         connected = true;
         if (turnOn) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
         slackPostPasting = false;
@@ -849,7 +855,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         if (connected) {
           // Signed in, but the destinations changed since they were shown: read them again and leave it Off for a fresh yes.
           me = await W.getJson('/api/my').catch(() => me);
-          slackPostStatus.textContent = 'Slack is connected, but posting is still Off: the destinations changed. Check them above and turn it On.';
+          slackPostStatus.textContent = `Slack is connected, but posting is still Off: ${err.message} Check the destinations above and turn it On.`;
         } else {
           slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
         }
@@ -877,9 +883,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
     if (who) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => post('/api/my/slack-post/disconnect', {}, 'Slack disconnected.') }, 'Disconnect Slack'));
     const paste = slackPostPasting ? h('div', { style: 'display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem' }, [
-      h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl,
+      h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
-      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
+      h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
     ]) : null;
     return line('Post my sessions\u2019 PRs to Slack', [text, h('p', { class: 'form-note' }, note), paste, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
