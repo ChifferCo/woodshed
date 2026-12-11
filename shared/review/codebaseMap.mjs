@@ -363,8 +363,10 @@ function resolveCandidate(base, fileSet) {
  * Decide which logical module ("district") a file belongs to.
  *
  * Goals:
- *  - Keep a clean, scannable number of top-down modules (at most MAX_DISTRICTS)
- *    across both small repos and large multi-folder repos.
+ *  - Keep a clean, scannable number of top-down modules across both small
+ *    repos and large multi-folder repos: splitting stops at MAX_DISTRICTS.
+ *    Every top-level folder is a module whatever the budget, as it always was,
+ *    so a repo with more top-level folders than that has as many modules.
  *  - Spend that budget where the code and the change are: a folder is split
  *    into its subfolders, level after level, biggest and most-changed first,
  *    so a `server/src` holding most of a repo becomes `server/src/api`,
@@ -429,10 +431,11 @@ export function pickModuleDirs(fileEntries, maxDistricts = MAX_DISTRICTS) {
 
   const done = new Set();
   for (;;) {
-    // The next folder to split: wrappers first, then by the files it keeps,
-    // counting a changed file four times since the review reads those.
+    // The next folder to split: one keeping a changed file before any that keeps none, so unchanged folders never
+    // take the budget from the change's own (a `lib/` of 40 folders sorting before `src/`); then wrappers; then by
+    // the files it keeps, a changed one counting four times since the review reads those.
     let best = null;
-    let bestScore = -1;
+    let bestScore = null;
     for (const id of chosen) {
       if (done.has(id)) continue;
       const d = dirs.get(id);
@@ -444,26 +447,27 @@ export function pickModuleDirs(fileEntries, maxDistricts = MAX_DISTRICTS) {
       if (!isWrapper(id) && !passThrough && own < MIN_SPLIT_FILES) { done.add(id); continue; }
       let ownChanged = d.changed;
       for (const c of d.children) if (chosen.has(c)) ownChanged -= dirs.get(c).changed;
-      const score = isWrapper(id) ? Number.MAX_SAFE_INTEGER : own + 3 * ownChanged;
-      if (score > bestScore) { best = id; bestScore = score; }
+      const score = [ownChanged > 0 ? 1 : 0, isWrapper(id) ? 1 : 0, own + 3 * ownChanged];
+      const better = !bestScore || score[0] - bestScore[0] || score[1] - bestScore[1] || score[2] - bestScore[2];
+      if (better === true || better > 0) { best = id; bestScore = score; }
     }
     if (!best) break;
     done.add(best);
 
     const d = dirs.get(best);
     const kids = [...d.children].filter((c) => !chosen.has(c));
+    const ownFiles = ownCount(best) - kids.reduce((n, c) => n + dirs.get(c).files, 0);
+    // A folder that keeps nothing of its own and has one subfolder is a
+    // pass-through (`app/src`): the subfolder takes its place at no cost, however small.
+    if (kids.length === 1 && ownFiles === 0) {
+      chosen.delete(best);
+      chosen.add(kids[0]);
+      continue;
+    }
     const earning = kids
       .filter((c) => isWrapper(best) || dirs.get(c).files >= MIN_CHILD_FILES || dirs.get(c).changed > 0)
       .sort(rank);
-    const ownFiles = ownCount(best) - kids.reduce((n, c) => n + dirs.get(c).files, 0);
     const folded = kids.length - earning.length;
-    // A folder that would keep nothing of its own and has one subfolder is a
-    // pass-through (`app/src`): the subfolder takes its place at no cost.
-    if (earning.length === 1 && folded === 0 && ownFiles === 0) {
-      chosen.delete(best);
-      chosen.add(earning[0]);
-      continue;
-    }
     const keepsParent = ownFiles > 0 || folded > 0;
     for (let i = 0; i < earning.length; i++) {
       // Splitting all of a folder replaces it; a partial split keeps it for the rest.

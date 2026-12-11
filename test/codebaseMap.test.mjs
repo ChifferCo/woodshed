@@ -232,3 +232,16 @@ test('buildCodebaseMap keeps to its module budget on a wide repo', async () => {
   // The changed folder gets split before the others.
   assert.ok([...modules].filter((m) => m.startsWith('top3/')).length >= 8, [...modules].join(', '));
 });
+
+test('pickModuleDirs splits the change\'s folder before unchanged ones that sort first, and collapses a one-file pass-through', async () => {
+  const { pickModuleDirs } = await import('../shared/review/codebaseMap.mjs');
+  const entries = [];
+  for (let a = 0; a < 40; a++) for (let i = 0; i < 5; i++) entries.push({ path: `lib/m${String(a).padStart(2, '0')}/f${i}.mjs`, changed: false });
+  for (const name of ['api', 'auth', 'db']) entries.push({ path: `src/${name}/a.mjs`, changed: false });
+  for (let i = 0; i < 3; i++) entries.push({ path: `src/webhooks/f${i}.mjs`, changed: true });
+  entries.push({ path: 'worker/models/deep/one.mjs', changed: false });
+  const modules = new Set(pickModuleDirs(entries).values());
+  assert.ok(modules.has('src/webhooks'), [...modules].join(', '));
+  assert.ok(modules.size <= 32, String(modules.size));
+  assert.ok(modules.has('worker/models/deep'), [...modules].join(', '));
+});
