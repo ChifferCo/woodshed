@@ -429,6 +429,7 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   const slack = { connected: { name: 'joel' }, expired: false, on: true };
   const userSettings = { slackPost: () => slack };
   const refusedBy = [];
+  const grant = { channel: 'C0APPROVED1', prUrl: 'https://github.com/o/r/pull/7', sends: 0, expiresAt: Date.now() + 60_000 };
   const issuer = createOidcIssuer({ issuer: 'https://c.test', keyFile: keyFile(t) });
   const servers = createMcpServers({ store: { state: { mcpServers: [checkServer({ name: 'docs', url: 'https://docs.test', shared: true })] }, save() {} }, settings: mcpSettings({}, 'https://c.test'), lockdown: () => ({ available: true }) });
   const relay = createMcpRelay({
@@ -437,7 +438,8 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
       server: { name: 'woodshed-slack', url: `http://127.0.0.1:${upstream.address().port}/mcp` },
       eligible: (s) => slackEligible(s, userSettings),
       authorization: async (s) => `xoxp-of-${s.owner}`,
-      channels: () => ['C0APPROVED1'],
+      grant: () => grant,
+      spend: () => { grant.sends += 1; },
       refused: (s) => refusedBy.push(s.id),
     },
   });
@@ -475,19 +477,32 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   const rpc = (method, params) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   const send = async (body) => { session = own; return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); };
   const before = seen.length;
-  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0ELSEWHERE', text: 'x' } }))).status, 403, 'a write to a channel they did not agree to');
-  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { text: 'x' } }))).status, 403, 'a send naming no channel');
-  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', thread: { channel: 'C0ELSEWHERE' } } }))).status, 403, 'any channel named in it must be approved');
+  const post = (text, over = {}) => rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', text, ...over } });
+  const link = 'https://github.com/o/r/pull/7';
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0ELSEWHERE', text: link } }))).status, 403, 'a send to a channel they did not agree to');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { text: link } }))).status, 403, 'a send naming no channel');
+  assert.equal((await send(post(link, { thread: { channel: 'C0ELSEWHERE' } }))).status, 403, 'any channel named in it must be approved');
+  assert.equal((await send(post('hello everyone'))).status, 403, 'free text that is no post of the pull request');
   assert.equal((await send('[{"jsonrpc":"2.0","id":1,"method":"ping"}]')).status, 403, 'a batch is not passed');
   assert.equal((await send('nonsense')).status, 403);
-  assert.equal(seen.length, before, 'no write reached Slack');
-  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', text: 'x' } }))).status, 200, 'a write to the approved channel');
   for (const tool of ['slack_search_public', 'slack_read_channel', 'slack_schedule_message', 'slack_search_channels']) {
-    assert.equal((await send(rpc('tools/call', { name: tool, arguments: { channel_id: 'C0APPROVED1', query: 'x' } }))).status, 403, `${tool} is not the send tool`);
+    assert.equal((await send(rpc('tools/call', { name: tool, arguments: { channel_id: 'C0APPROVED1', query: link } }))).status, 403, `${tool} is not the send tool`);
   }
   assert.equal((await send(rpc('resources/list', {}))).status, 403);
+  assert.equal(seen.length, before, 'nothing reached Slack');
+  assert.equal((await send(post(`Title [#7](${link}) 🟢 Low risk`))).status, 200, 'the post of the pull request it was asked for');
+  assert.equal((await send(post('the decision brief', { thread_ts: '1.2' }))).status, 200, 'and a reply in its thread');
+  assert.equal(grant.sends, 2);
+  assert.equal((await send(post(link))).status, 200, 'a third send, for a retry');
+  assert.equal((await send(post(link))).status, 403, 'and no more');
   assert.equal((await send(rpc('tools/list', {}))).status, 200);
-  assert.equal(seen.length, before + 2, 'only the send and the list of tools reached Slack');
+  assert.equal(seen.length, before + 4);
+  grant.sends = 0;
+  grant.expiresAt = Date.now() - 1;
+  assert.equal((await send(post(link))).status, 403, 'a grant that ran out');
+  const noGrant = grant.expiresAt;
+  grant.expiresAt = Date.now() + 60_000;
+  assert.ok(noGrant);
   upstream.removeAllListeners('request');
   upstream.on('request', (req, res) => { req.resume(); res.writeHead(401).end('{}'); });
   assert.equal((await call(own)).status, 401);

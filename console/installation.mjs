@@ -531,13 +531,10 @@ export async function createInstallation({ config: loaded, store, provider, trus
       server: { name: SLACK_MCP.serverName, url: SLACK_MCP.url },
       eligible: (session) => slackEligible(session, userSettings),
       authorization: (session) => slackMcpLogin.accessToken(session.owner),
-      // The channel the owner was shown for this session's project when they turned posting On, while it is still the
-      // one the console's bot posts to: where, and only where, a write of theirs may go.
-      channels: (session) => {
-        const project = projectFor(config, session).name;
-        const agreed = userSettings.slackPost(session.owner, { places: true }).places?.[project];
-        return agreed && agreed === slack.channelFor?.(project)?.channel ? [agreed] : [];
-      },
+      // What the console asked of this session (fleet.prOwnerPost): its post to the channel the owner agreed to, and the thread
+      // replies after it. Nothing else is sent through the relay.
+      grant: (session) => fleet.slackGrantOf(session),
+      spend: (session) => fleet.spendSlackGrant(session),
       refused: (session) => userSettings.setSlackExpired(session.owner, true),
     } : null,
   });

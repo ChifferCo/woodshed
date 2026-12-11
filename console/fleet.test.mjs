@@ -1788,6 +1788,11 @@ test('a session asked to post its pull request as its owner is not asked again o
   assert.equal(notes().length, 1);
   assert.match(notes()[0], /post it now to channel ID CPRJ0000001/);
   assert.deepEqual(session.ownerPostAsked.length, 1, 'kept on the session, keyed by repo and number');
+  assert.deepEqual([session.slackGrant.channel, session.slackGrant.number, session.slackGrant.sends, session.slackGrant.prUrl], ['CPRJ0000001', 9, 0, 'https://github.com/o/r/pull/9'], 'the relay passes this post, to this channel, and nothing before it is asked');
+  assert.ok(Number.isFinite(session.slackGrant.expiresAt), 'for a while, by the fleet\'s clock');
+  assert.equal(fleet.slackGrantOf(session).number, 9);
+  fleet.spendSlackGrant(session);
+  assert.equal(session.slackGrant.sends, 1);
 
   await fleet.stop(session, 'idle for 1 h');
   store.state.slackPending = [];

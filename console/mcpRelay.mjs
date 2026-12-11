@@ -73,14 +73,20 @@ const SEND_TOOL = /^(?:slack_)?(?:send|post)_message$/i;
 const PERSONAL_METHODS = new Set(['initialize', 'server/discover', 'notifications/initialized', 'notifications/cancelled', 'ping', 'tools/list']);
 const CHANNEL_KEYS = new Set(['channel', 'channel_id', 'channels', 'channel_ids']);
 
+// A post is asked of a session once (fleet.prOwnerPost): the grant lasts for a few sends, which must each carry the pull
+// request's link or be a reply in a thread (the decision brief), and expires.
+const MAX_GRANT_SENDS = 3;
+
 /**
- * What the personal Slack server's call may do for its owner: the handshake, the list of tools, and the send-message tool to
- * the channels they agreed to. Anything else, a batch, or a body that is no JSON-RPC, is refused.
+ * What the personal Slack server's call may do for its owner: the handshake, the list of tools, and, only while the console
+ * has asked this session to post a pull request, the send-message tool to the channel agreed to, with the pull request's link
+ * in it or as a reply in a thread. Anything else, a batch, or a body that is no JSON-RPC, is refused.
  * @param {Buffer} body
- * @param {string[]} approved  the channel IDs this session's project posts to, as its owner was shown them
- * @returns {{body: Buffer}|{refuse: string}}
+ * @param {{channel: string, prUrl: string, sends: number, expiresAt: number}|null} grant  what the console asked of the session
+ * @param {number} now
+ * @returns {{body: Buffer, send?: boolean}|{refuse: string}}  `send`: the call spends one of the grant's sends
  */
-export function personalCall(body, approved) {
+export function personalCall(body, grant, now = Date.now()) {
   let message;
   try {
     message = JSON.parse(body.toString('utf8'));
@@ -91,16 +97,27 @@ export function personalCall(body, approved) {
   if (message.method === 'tools/call') {
     const name = String(message.params?.name ?? '');
     if (!SEND_TOOL.test(name)) return { refuse: `${name || 'this tool'} is not the send-message tool` };
+    if (!grant || grant.expiresAt <= now || grant.sends >= MAX_GRANT_SENDS) return { refuse: 'the console has not asked this session to post a pull request now' };
     const named = [];
+    const strings = [];
+    let threaded = false;
     const walk = (value, key) => {
-      if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? key : k);
-      else if (typeof value === 'string' && CHANNEL_KEYS.has(String(key).toLowerCase())) named.push(value);
+      if (value && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) {
+          if (/thread/i.test(k) && v) threaded = true;
+          walk(v, Array.isArray(value) ? key : k);
+        }
+      } else if (typeof value === 'string') {
+        strings.push(value);
+        if (CHANNEL_KEYS.has(String(key).toLowerCase())) named.push(value);
+      }
     };
     walk(message.params?.arguments, '');
-    if (!named.length || named.some((c) => !approved.includes(c))) return { refuse: `${name} names no channel, or one that is not approved` };
-  } else if (!PERSONAL_METHODS.has(message.method)) {
-    return { refuse: `${message.method} is not a call this session may make` };
+    if (!named.length || named.some((c) => c !== grant.channel)) return { refuse: `${name} names no channel, or one that is not approved` };
+    if (!threaded && !strings.some((t) => t.includes(grant.prUrl))) return { refuse: `${name} is neither a reply in a thread nor a post carrying the pull request's link` };
+    return { body: Buffer.from(JSON.stringify(message)), send: true };
   }
+  if (!PERSONAL_METHODS.has(message.method)) return { refuse: `${message.method} is not a call this session may make` };
   return { body: Buffer.from(JSON.stringify(message)) };
 }
 
@@ -165,8 +182,8 @@ function subjectOf(session) {
  *          repoOf: (session: object) => string|null, now?: () => number}} opts
  *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws;
  *   `personal` is the one server whose sign-in is a person's own (Slack's, slackMcpLogin.mjs): `{server: {name, url},
- *   eligible(session) -> {ok, why}, authorization(session) -> Promise<string>}`, which a call reaches only from the
- *   owner's own claude session
+ *   eligible(session) -> {ok, why}, authorization(session) -> Promise<string>, grant(session) -> what the console asked of
+ *   the session, spend(session) -> one send used}`, which a call reaches only from the owner's own claude session
  */
 export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now, personal = null }) {
   const tokens = new Map();
@@ -372,11 +389,12 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     // to the channel the console showed them for this project (`personal.channels`): no search, read, schedule or draft.
     if (isPersonal && req.method === 'POST') {
       const peeked = await peekBody(req, PEEK_BYTES);
-      const verdict = peeked.complete ? personalCall(Buffer.concat(peeked.chunks), personal.channels(session)) : { refuse: 'the call is too large' };
+      const verdict = peeked.complete ? personalCall(Buffer.concat(peeked.chunks), personal.grant(session), now()) : { refuse: 'the call is too large' };
       if (verdict.refuse) {
-        return refuse(403, `${verdict.refuse}: this session may write to Slack only to the channel its owner agreed to on My settings`,
+        return refuse(403, `${verdict.refuse}: this session may post to Slack only the pull request the console asked it to, to the channel its owner agreed to on My settings`,
           { message: 'mcpRelay: refused, a Slack call outside what the owner agreed to', fields: { sessionId: session.id, server: server.name, owner: session.owner ?? null, why: verdict.refuse } });
       }
+      if (verdict.send) personal.spend(session);
       sent = { body: verdict.body };
     }
     let added;

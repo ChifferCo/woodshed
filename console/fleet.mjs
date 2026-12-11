@@ -404,6 +404,9 @@ const MESSAGE_PREVIEW_CHARS = 200;
  *   `repoTriggers`: each repo's label and its switches for labels and /woodshed comments (repoTriggers.mjs); without
  *   it, every repo has the console's label and both on
  */
+// How long a session may send the post it was asked for through the relay (mcpRelay.mjs, personalCall).
+const SLACK_GRANT_MS = 30 * 60_000;
+
 export function createFleet({
   config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
@@ -2095,7 +2098,21 @@ export function createFleet({
       if (channel) console.log('fleet: Slack post skipped, the channel is not the one the owner agreed to', { project, owner });
       return null;
     }
+    // What the session may send for this pull request through the relay (mcpRelay.mjs): the post and its thread replies, to this
+    // channel, for a while. Set as it is asked, so no send can come before it.
+    const repo = item.repo ?? projectNamed(config, project)?.repo;
+    update(session, { slackGrant: { channel, number: item.number, prUrl: `https://github.com/${repo}/pull/${item.number}`, sends: 0, expiresAt: now() + SLACK_GRANT_MS } });
     return { channel };
+  }
+
+  /** @returns {{channel: string, number: number, prUrl: string, sends: number, expiresAt: number}|null} what the console asked of the session */
+  function slackGrantOf(session) {
+    return find(session?.id)?.slackGrant ?? null;
+  }
+
+  function spendSlackGrant(session) {
+    const live = find(session?.id);
+    if (live?.slackGrant) update(live, { slackGrant: { ...live.slackGrant, sends: live.slackGrant.sends + 1 } });
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.
@@ -4033,7 +4050,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, slackGrantOf, spendSlackGrant, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
