@@ -409,11 +409,11 @@ test('a pull request that ships hooks, MCP servers or plugins in .agents is not 
   for (const file of ['.agents/hooks.json', '.agent/mcp_config.json', '_agents/plugins.json', '.agents/plugins/p/run.sh']) {
     const { reports, output } = await runReview(t, { agents: 'claude antigravity', committed: { [file]: '{}' } });
     const shipped = file.split('/').slice(0, 2).join('/');
-    assert.match(output, new RegExp(`${shipped.replace(/\./g, '\\.')} would be run by Antigravity CLI as it opens, so it does not review`));
+    assert.ok(output.includes(`${shipped} would be run by Antigravity CLI as it opens, so it does not review`), output);
     assert.equal(reports.some((r) => r.path.startsWith('/gemini/')), false, 'agy never ran');
     const { body } = reports.find((r) => r.path === '/review-report');
     assert.deepEqual(body.agents, ['claude']);
-    assert.match(body.summary, new RegExp(`ships ${shipped.replace(/\./g, '\\.')}, which Antigravity CLI would run`));
+    assert.ok(body.summary.includes(`ships ${shipped}, which Antigravity CLI would run`), body.summary);
   }
 });
 
