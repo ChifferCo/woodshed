@@ -2,7 +2,8 @@
 // grouped as Needs you, Needs a fix, Ready to merge and In progress (home.cjs, summarize), and on the right the Live
 // column: one line per change, newest first (home.cjs, changes), written down here as the lists come in, so it holds
 // what happened while the page was open, wherever in the console it was. Nothing here calls a model, and nothing acts
-// on a session but Open.
+// on a session but Open and, on a stopped one that can start again, Resume: the rail's own button, handed in by
+// session.js (`resume`), so it does on Home what it does on the rail.
 //
 // The main column keeps a place under the summary (`home-talk`, empty and hidden) for a conversation Home may hold
 // later: it draws nothing now.
@@ -24,7 +25,11 @@
   // A group's name in a moved row's mark: In progress's without its `· nothing for you yet`.
   const groupName = (key) => Home.TITLES[key].split(' ·')[0];
 
-  function createHome() {
+  /**
+   * @param {{resume?: (s: object, opts: {small: boolean}) => Element|null}} [opts]  `resume`: the Resume button for a
+   *   session that can start again, or null; Home shows none without it. `small` for a compact In progress row
+   */
+  function createHome({ resume = () => null } = {}) {
     const lines = [];
     let groups = null;
     const moved = new Map();
@@ -88,21 +93,24 @@
           chips(row),
           h('a', { class: 'home-row-title', href }, row.s.title),
           h('span', { class: 'home-row-text' }, row.text),
-          mark);
+          mark,
+          resume(row.s, { small: true }));
       }
       return h('li', { class: cls, 'data-session': row.s.id },
         h('div', { class: 'home-row-body' },
           h('div', { class: 'home-row-top' }, chips(row), h('a', { class: 'home-row-title', href }, row.s.title)),
           h('p', { class: 'home-row-text', title: row.text }, row.text),
           mark),
-        h('a', { class: 'btn btn-plain home-open', href, 'aria-label': `Open ${row.s.title}` }, 'Open'));
+        h('div', { class: 'home-actions' },
+          resume(row.s, { small: false }),
+          h('a', { class: 'btn btn-plain home-open', href, 'aria-label': `Open ${row.s.title}` }, 'Open')));
     }
 
     // Everything the summary shows, as one string, to tell whether it changed since it was drawn.
     function summaryKey(sum) {
       const now = Date.now();
       return JSON.stringify([sum.total, sum.counts, sum.sections.map((section) => [section.key, section.rows.map((row) => [
-        row.s.id, row.s.title, row.text, row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
+        row.s.id, row.s.title, row.text, row.s.status, row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
     }
 

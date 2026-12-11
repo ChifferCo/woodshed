@@ -642,3 +642,23 @@ test('a credential pasted into a review model box is refused and never logged', 
   assert.ok(lines.some((l) => l.includes('review models') && l.includes('"reviewers":["codex"]')));
   assert.ok(!lines.join('').includes('gpt-5.5') && !lines.join('').includes(pat), 'the log names reviewers, never a model');
 });
+
+test('posting a session\'s PR to Slack as its owner is off by default, needs Slack connected, and a disconnect turns it off', () => {
+  const settings = createUserSettings({ store: { state: {}, save() {} }, secrets: fakeSecrets() });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, connected: null, expired: false });
+  assert.throws(() => settings.setSlackPost('joel', { on: true }), /connect Slack first/);
+  settings.setSlackConnection('joel', { name: 'joel', team: 'Acme' });
+  assert.deepEqual(settings.slackPost('joel'), { on: false, connected: { name: 'joel', team: 'Acme' }, expired: false }, 'connecting does not turn it on');
+  settings.setSlackPost('joel', { on: true, places: { app: 'C0CONSOLE01' } });
+  assert.deepEqual(settings.slackPost('joel', { places: true }).places, { app: 'C0CONSOLE01' }, 'the channels they agreed to');
+  assert.equal('places' in settings.view('joel').slackPost, false, 'which no page is given');
+  assert.deepEqual(settings.view('joel').slackPost.on, true);
+  settings.setSlackPost('joel', { on: false });
+  assert.deepEqual(settings.slackPost('joel').connected, { name: 'joel', team: 'Acme' }, 'Off keeps the sign-in');
+  settings.setSlackPost('joel', { on: true });
+  settings.setSlackExpired('joel', true);
+  assert.equal(settings.slackPost('joel').expired, true);
+  settings.setSlackExpired('joel', false);
+  settings.setSlackConnection('joel', null);
+  assert.deepEqual(settings.slackPost('joel'), { on: false, connected: null, expired: false }, 'Disconnect removes it and turns posting off');
+});

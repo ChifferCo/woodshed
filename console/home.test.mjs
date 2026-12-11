@@ -155,7 +155,7 @@ test('a row that changed group is told apart from one that only came onto Home',
 });
 
 // home.js, the pane, on a tiny DOM over the real common.js and home.cjs: what it keeps drawn between lists.
-function pane() {
+function pane(opts) {
   function element(tag) {
     const node = {
       tag, attrs: {}, children: [], className: '', hidden: false, parent: null,
@@ -181,7 +181,7 @@ function pane() {
   vm.runInContext(fs.readFileSync(new URL('./public/home.js', import.meta.url), 'utf8'), context);
   const find = (node, cls) => (typeof node === 'object' && node.className.split(' ').includes(cls) ? node
     : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
-  return { home: window.Woodshed.createHome(), find };
+  return { home: window.Woodshed.createHome(opts), find, W: window.Woodshed };
 }
 
 test('Live puts a new line in above the ones it drew, and keeps their elements', () => {
@@ -226,4 +226,28 @@ test('a row is not marked moved for what changed since the list kept from the la
   home.update({ data: { ...fixing } });
   home.update({ data: { ...ready } });
   assert.match(find(home.el, 'home-moved')?.textContent ?? '', /moved from Needs a fix/, 'a move after that is marked');
+});
+
+test('a row whose session can start again shows the Resume it is handed, beside Open, and again once it stops', () => {
+  const asked = [];
+  const { home, find, W: PW } = pane({
+    resume: (s, { small }) => {
+      assert.equal(typeof small, 'boolean');
+      asked.push(s.id);
+      if (!PW.canResumePrivate(s)) return null;
+      return PW.h('button', { class: 'resume-it' }, 'Resume');
+    },
+  });
+  home.show(true);
+  const fixing = (fields) => ({ login: 'allen', sessions: [mine('a', { state: 'done', prs: [pr(1, { review: 'changes' })], ...fields })] });
+  home.update({ data: fixing() });
+  assert.ok(find(home.el, 'home-open'), 'Open is there');
+  assert.ok(!find(home.el, 'resume-it'), 'a running session has no Resume');
+  home.update({ data: fixing({ status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z' }) });
+  const actions = find(home.el, 'home-actions');
+  assert.deepEqual(actions.children.map((c) => c.textContent), ['Resume', 'Open'], 'drawn again once it stopped, Resume before Open');
+  // A compact In progress row gets it too.
+  home.update({ data: { login: 'allen', sessions: [mine('d', { status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z', prs: [pr(2, { state: 'draft' })] })] } });
+  assert.ok(find(find(home.el, 'is-compact'), 'resume-it'));
+  assert.ok(asked.includes('d'));
 });

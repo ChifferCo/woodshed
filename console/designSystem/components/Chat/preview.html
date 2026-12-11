@@ -24,14 +24,17 @@
  .spin{width:10px;height:10px;border-radius:50%;border:2px solid var(--slate);border-right-color:transparent;display:inline-block}
  .ask{border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px}
  .ask-head{display:flex;justify-content:space-between;margin-bottom:6px;font-size:12.5px} .ask-head span{font:11.5px "Red Hat Mono",monospace;color:var(--meta)}
- .ask p{margin:0 0 4px;font-weight:600} .ask ol{margin:0;padding-left:1.4em;color:var(--sub)}
+ .ask-text{margin:0 0 8px;font-size:14px;line-height:1.6} .ask-text p{margin:0 0 .6em} .ask-text p:only-child{font-weight:600;margin:0} .ask-text b.h{display:block;margin:.8em 0 .3em}
+ .ask-text ul{margin:0 0 .6em;padding-left:1.4em} .ask-text code{font:12.5px "Red Hat Mono",monospace;padding:1px 5px;border:1px solid var(--line-soft);border-radius:4px;background:var(--stopped)}
+ .ask > ol{margin:0;padding-left:1.4em;color:var(--sub)}
+ .opt .d{display:block;margin-top:1px;font-size:12.5px;color:var(--sub)}
  .ask-q+.ask-q{margin-top:8px}
  .opts{display:flex;flex-direction:column;gap:4px;margin:0 0 6px}
  .opt{display:flex;gap:8px;align-items:baseline;padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-size:13.5px}
  .opt .n{font:11.5px "Red Hat Mono",monospace;color:var(--meta)} .opt .l{flex:1} .opt .m{color:var(--slate);font-weight:700}
  .opt.on{border-color:var(--slate);background:var(--slate-tint)}
  .opt.own .l{color:var(--meta)} .opt.own.on .l{color:var(--ink)} .opt.own.caret{border-color:var(--slate)}
- .many{font-weight:400;font-size:12.5px;color:var(--meta)}
+ .many{margin:0 0 4px;font-size:12.5px;color:var(--meta)}
  .ask-foot{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--meta)}
  .plain{padding:2px 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground);color:var(--ink);font-size:11.5px;font-weight:600}
  .link{color:var(--slate);font-weight:600}
@@ -87,11 +90,11 @@
  <div class="user pending"><div class="bubble">Add a test for the 45 s step</div><span class="sent">Sent, waiting for claude</span></div>
  <div class="work open"><div class="sum"><span class="caret">▸</span><span class="spin"></span><span class="what">Ran 2 commands</span><span class="failed">1 failed</span></div>
   <div class="rows"><div><span class="n">Bash</span><span class="t">node --test console/webhookDispatch.test.mjs</span><span class="failed">failed</span></div><div><span class="n">Edit</span><span class="t">console/webhookDispatch.test.mjs</span></div></div></div>
- <div class="ask"><div class="ask-head"><b>claude asks</b><span>Answered</span></div><p>Keep the 45 s step, or stop at 15 s?</p><ol><li style="color:var(--ink);font-weight:600">Keep 45 s</li><li>Stop at 15 s</li></ol></div>
+ <div class="ask"><div class="ask-head"><b>claude asks</b><span>Answered</span></div><div class="ask-text"><p>Keep the 45 s step, or stop at 15 s?</p></div><ol><li style="color:var(--ink);font-weight:600">Keep 45 s</li><li>Stop at 15 s</li></ol></div>
  <div class="ask"><div class="ask-head"><b>claude asks</b><span>Waiting for your answer</span></div>
-  <div class="ask-q"><p>Which colour should the new badge be?</p><div class="opts"><div class="opt"><span class="n">1.</span><span class="l">Slate</span></div><div class="opt on"><span class="n">2.</span><span class="l">Amber</span><span class="m">✓</span></div></div></div>
-  <div class="ask-q"><p>Which size should it be?</p><div class="opts"><div class="opt"><span class="n">1.</span><span class="l">Small</span></div><div class="opt"><span class="n">2.</span><span class="l">Large</span></div><div class="opt own on caret"><span class="n">3.</span><span class="l">Small on mobile, large on desktop</span><span class="m">✓</span></div></div></div>
-  <div class="ask-q"><p>Where should it show?<span class="many"> · pick any</span></p><div class="opts"><div class="opt on"><span class="n">1.</span><span class="l">The rail</span><span class="m">✓</span></div><div class="opt"><span class="n">2.</span><span class="l">The session header</span></div><div class="opt on"><span class="n">3.</span><span class="l">The Review tab</span><span class="m">✓</span></div><div class="opt own"><span class="n">4.</span><span class="l">Type your own answer</span></div></div></div>
+  <div class="ask-q"><div class="ask-text"><p>Plan for the badge (<code>web/</code> only). Do you approve it?</p><b class="h">Approach</b><ul><li>The rail's card gets a <b>badge</b> beside the title.</li><li>Its colour comes from <code>tokens.json</code>.</li></ul><p>Approve as-is, or tell me what to change?</p></div><div class="opts"><div class="opt"><span class="n">1.</span><span class="l">Approve as-is<span class="d">Start on the plan as written</span></span></div><div class="opt on"><span class="n">2.</span><span class="l">Approve with changes<span class="d">Say what to change first</span></span><span class="m">✓</span></div></div></div>
+  <div class="ask-q"><div class="ask-text"><p>Which size should it be?</p></div><div class="opts"><div class="opt"><span class="n">1.</span><span class="l">Small</span></div><div class="opt"><span class="n">2.</span><span class="l">Large</span></div><div class="opt own on caret"><span class="n">3.</span><span class="l">Small on mobile, large on desktop</span><span class="m">✓</span></div></div></div>
+  <div class="ask-q"><div class="ask-text"><p>Where should it show?</p></div><p class="many">Pick any</p><div class="opts"><div class="opt on"><span class="n">1.</span><span class="l">The rail</span><span class="m">✓</span></div><div class="opt"><span class="n">2.</span><span class="l">The session header</span></div><div class="opt on"><span class="n">3.</span><span class="l">The Review tab</span><span class="m">✓</span></div><div class="opt own"><span class="n">4.</span><span class="l">Type your own answer</span></div></div></div>
   <p class="ask-err">Not answered: the agent's terminal shows another question. <span class="link">Answer in the TUI tab</span></p>
   <div class="ask-foot"><span class="plain">Send answers</span><span>claude gets them in its terminal · or answer in the <span class="link">TUI tab</span></span></div></div>
  <div class="status needs appr"><span class="what"><b>Needs you</b> · codex asks: Would you like to run the following command?</span><pre>$ npm run migrate

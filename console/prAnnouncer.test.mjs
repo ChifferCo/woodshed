@@ -653,7 +653,7 @@ test('a project with its own channel has its pull request posted there, and the 
   const { announcer, posts, dropped } = await twoProjects({ toolsChannel: 'C0TOOLS001' });
   await announcer.check();
   const lines = posts.filter((p) => !p.thread_ts);
-  assert.deepEqual(lines.map((p) => [p.channel, p.text.split(' - ')[1]]), [
+  assert.deepEqual(lines.map((p) => [p.channel, /<([^|>]+)\|#\d+>/.exec(p.text)[1]]), [
     ['C0CONSOLE01', 'https://github.com/acme/app/pull/7'],
     ['C0TOOLS001', 'https://github.com/acme/app/pull/8'],
   ]);
@@ -1789,4 +1789,80 @@ test('a project removed during a check that gives up writes nothing, on its repo
   clock += 8 * 24 * 60 * MINUTE;
   await announcer.check();
   assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
+});
+
+test('the console posts a watched session\'s passed pull request as its owner, once, with the brief in the thread and nothing asked of the session', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const told = [];
+  const posts = [];
+  let postResult = { channel: 'C0123ABCDEF', ts: '1.2' };
+  let token = async () => 'xoxe-OWNER';
+  const slack = { available: true, async postPr(pr) { posts.push(pr); return postResult; } };
+  const watcher = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ token: () => token(), channel: 'C0123ABCDEF' }), dropped: (item, why) => { dropped.push(why); } },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.equal(told.length, 1);
+  assert.doesNotMatch(told[0], /Slack|woodshed-slack|\/mcp/, 'the session is only told it passed');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].as, 'xoxe-OWNER', 'with the owner\'s own token');
+  assert.equal(posts[0].mention, null, 'no one is tagged');
+  assert.equal(posts[0].onlyTo, 'C0123ABCDEF', 'bound to the channel the owner agreed to');
+  assert.ok(posts[0].brief && posts[0].url && posts[0].title, 'the title, the link and the decision brief for the thread');
+  assert.match(store.state.slackOwnerPosted[0].key, /#\d+$/, 'remembered by repo and number, once per pull request');
+  const pull = github.pull;
+  github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'bbbbbbb2' } });
+  github.reviews = async () => [verdict('APPROVED', 'bbbbbbb2')];
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(told.length, 2, 'the next green commit is told');
+  assert.equal(posts.length, 1, 'but not posted again');
+
+  // A new watch (a stop and a resume) of the same pull request posts nothing either.
+  store.state.slackPending = [];
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(posts.length, 1);
+});
+
+test('a sign-in that cannot be used posts nothing for the owner, and a post Slack refuses is tried again with the next commit, not again for the same one', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const warned = [];
+  t.mock.method(console, 'warn', (...a) => { warned.push(a.join(' ')); });
+  const { store, session, github } = setup({ reviews: [verdict('APPROVED')] });
+  let clock = Date.parse('2026-10-26T12:00:00.000Z');
+  const posts = [];
+  let postResult = null;
+  let token = async () => { throw new Error('the Slack sign-in has ended'); };
+  const slack = { available: true, async postPr(pr) { posts.push(pr); return postResult; } };
+  const watcher = createPrAnnouncer({
+    store, github, slack, gates: async () => GATES, now: () => clock,
+    events: { feedback: () => true, ownerPost: () => ({ token: () => token(), channel: 'C0123ABCDEF' }), dropped: () => {} },
+  });
+  await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
+  await watcher.check();
+  assert.equal(posts.length, 0);
+  assert.ok(warned.some((w) => /sign-in could not be used/.test(w)));
+  token = async () => 'xoxe-OWNER';
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(posts.length, 1, 'tried with a working sign-in');
+  assert.deepEqual(store.state.slackOwnerPosted ?? [], [], 'Slack took nothing: the once-per-pull-request entry is taken back');
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(posts.length, 1, 'not again for the same commit');
+  const pull = github.pull;
+  github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'bbbbbbb2' } });
+  github.reviews = async () => [verdict('APPROVED', 'bbbbbbb2')];
+  postResult = { channel: 'C0123ABCDEF', ts: '1.2' };
+  clock += MINUTE;
+  await watcher.check();
+  assert.equal(posts.length, 2, 'the next commit that passes is tried');
+  assert.equal(store.state.slackOwnerPosted.length, 1);
 });
