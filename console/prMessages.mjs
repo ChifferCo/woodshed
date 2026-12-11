@@ -44,7 +44,7 @@ export function approvalNotesFor({ number, sha, review, gates, graceMinutes }) {
  *   `suites` each suite's outcome on the commit, all green; `notRun` for one whose path filters leave this change out
  * @returns {string}  what a My Woodshed session hears once its pull request passed its review and suites on a commit
  */
-export function passedNotesFor({ number, sha, review, suites = [], gates, post = null }) {
+export function passedNotesFor({ number, sha, review, suites = [], gates }) {
   const short = sha.slice(0, 7);
   const names = (list) => list.map((s) => s.name).join(', ');
   const ran = suites.filter((s) => !s.notRun);
@@ -62,7 +62,7 @@ export function passedNotesFor({ number, sha, review, suites = [], gates, post =
   const gatesSaid = gates.review ? 'its review and suites' : 'its suites';
   return `PR #${number} at ${short} passed ${gatesSaid}: ${passed}. ${notes}run \`gh pr checks ${number}\`: wait for any other check still pending `
     + 'and handle a failed one as the rules say for CI. Once none is pending, say in one line what passed, name each check that still fails '
-    + `and why it is not your change's${post ? '' : ', and stop'}.${post ? ` ${slackPostFor({ number, ...post })}` : ''}`;
+    + 'and why it is not your change\'s, and stop.';
 }
 
 function suiteFailed({ number, short, suite, runs, watch }) {
@@ -130,27 +130,4 @@ export function conflictFor({ number, sha, base, gates, watch = false }) {
     + `Run \`git fetch origin ${shellQuote(branch)}\` and \`git merge ${shellQuote(`origin/${branch}`)}\` (no rebase, no force-push), resolve each conflict keeping what both sides meant, `
     + `run the tests the change touches, commit the merge${tags ? ` with a subject that has ${tags}` : ''} and push. `
     + `If a conflict needs a decision you cannot make, ${stuck(watch)}`;
-}
-
-/**
- * @param {{number: number, channel: string|null}} args  `channel` is where the owner wants it, null for none to name
- * @returns {string}  what a My Woodshed session is told when its owner asked for its pull request to be posted to Slack as them
- */
-export function slackPostFor({ number, channel }) {
-  const where = channel ? `to channel ID ${channel}` : 'to the channel your owner names (none is set: ask them here which one)';
-  return `Your owner asked for this PR to be posted to Slack as them, once, and this is it, so post it now ${where} with the Slack MCP (the \`slack\` plugin), never any other way. `
-    + `The message is one line, \`<PR title> - <PR link> - <risk>\`, the risk being the review's Merge risk tag (🟢 Low risk, 🟡 Medium risk, 🔴 High risk, or ⚪ Risk not posted); `
-    + 'then reply in that message\'s thread with the decision brief: what changed and why, the merge risk and what drives it, what QA covered, the decisions left for the owner, and any check that is not green. '
-    + 'If Slack is not signed in, ask your owner here to run `/mcp`, pick `slack` and sign in, and post once they have: do not use any other way to post. '
-    + `Post it once: a fix you push for PR #${number} after this is not posted again. Then carry on, this session keeps running.`;
-}
-
-/**
- * @param {string|null} own  the owner's own channel ID, if they set one
- * @param {{channel: string, from: 'project'|'console'}|undefined} found  what the bot's settings give the project
- * @returns {string|null}  where the owner's post goes: theirs, else the project's own channel, never the console-wide one
- *   (the bot's), so the session asks when there is neither
- */
-export function ownerPostChannel(own, found) {
-  return own ?? (found?.from === 'project' && found.channel ? found.channel : null);
 }
