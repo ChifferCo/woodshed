@@ -94,3 +94,24 @@ test('a session that is not claude is never sent claude\'s MCP sign-ins, and the
   const claude = await s.sync({ login: 'octocat', sessionId: 'c', version: null, changed: {}, removed: [] });
   assert.ok(login in claude.items, 'claude gets it');
 });
+
+test('a Slack sign-in made first is not promoted by another agent\'s session, which would make its near-empty home the copy; the next claude turn joins it', async () => {
+  const slack = '.claude/.credentials.json#mcpOAuth/plugin:slack:slack|0123456789abcdef';
+  const s = createClaudeSettings({ store: memoryStore() });
+  await s.setManaged({ login: 'octocat', id: slack, value: '{"accessToken":"t"}' });
+  // An Antigravity session seeds from a home with nothing of claude's.
+  const agy = await s.sync({ login: 'octocat', sessionId: 'agy', version: 0, changed: codex('[projects]\n'), removed: [] }, { claudeOnly: true });
+  assert.ok(!JSON.stringify(agy).includes('mcpOAuth'), 'it never sees the sign-in');
+  // The owner's claude session starts after: it gets the copy with the sign-in joined, instead of the sign-in being lost.
+  const claude = await s.sync({ login: 'octocat', sessionId: 'claude', version: null, changed: {}, removed: [] });
+  assert.ok(slack in claude.items, 'claude gets the sign-in');
+  assert.ok('.codex/config.toml' in claude.items, 'and the rest of the copy');
+});
+
+test('a Slack sign-in made first, with no session yet, still joins the first claude session\'s seed', async () => {
+  const slack = '.claude/.credentials.json#mcpOAuth/plugin:slack:slack|0123456789abcdef';
+  const s = createClaudeSettings({ store: memoryStore() });
+  await s.setManaged({ login: 'octocat', id: slack, value: '{"accessToken":"t"}' });
+  const first = await s.sync({ login: 'octocat', sessionId: 'a', version: 0, changed: settings({ model: 'opus' }), removed: [] });
+  assert.ok(slack in first.items && '.claude/settings.json' in first.items);
+});

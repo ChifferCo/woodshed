@@ -1068,6 +1068,12 @@ async function homeReply(req, res, session, { homes, userSettings, restore, peri
     res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'no-store' });
     return saved.stream.pipe(res);
   }
+  // A private session of another agent than claude keeps no Claude home: it is never restored (above), and saving it, or
+  // copying it over the owner's, would replace their claude memory and plugins with a near-empty home.
+  if (session.owner && session.options?.agent && session.options.agent !== 'claude') {
+    req.resume();
+    return reply(res, 200, { bytes: 0, kept: false });
+  }
   // Remove My Woodshed takes the record first; a session it is stopping must not save a home for nobody.
   if (session.owner && !userSettings?.view(session.owner).setUp) {
     req.resume();

@@ -1811,6 +1811,10 @@ test('a private session of another agent than claude is never handed the owner\'
   const call = (path, token, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body });
   assert.equal((await call('/home', 'own-claude', 'tarball-with-the-slack-sign-in')).status, 200, 'a claude session checkpoints its home');
   assert.equal((await call('/home/restore', 'team-agy')).status, 404, 'a team-key Antigravity session gets nothing');
+  const before = kept.get('octocat');
+  assert.equal((await call('/home', 'team-agy', 'near-empty-home')).status, 200, 'its stop is not an error');
+  assert.equal((await call('/home?why=stop', 'own-grok', 'near-empty-home')).status, 200);
+  assert.deepEqual([kept.get('octocat'), kept.has('bbbbbbbb')], [before, false], 'nothing of theirs replaces the owner\'s home or is kept'); 
   assert.equal((await call('/home/restore', 'own-grok')).status, 404, 'nor does Grok');
   assert.equal(await (await call('/home/restore', 'next-claude')).text(), 'tarball-with-the-slack-sign-in', 'the owner\'s next claude session still restores it');
 });

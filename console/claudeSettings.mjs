@@ -228,7 +228,15 @@ export function createClaudeSettings({ store }) {
    */
   function sync({ login, sessionId, version, changed, removed }, { fromLaptop = false, claudeOnly = false } = {}) {
     return inTurn(login, async () => {
-      const copy = await load(login);
+      let copy = await load(login);
+      // What the console holds for a copy that has been seeded since (a Slack sign-in made before the first session) joins it
+      // at the next claude session's turn, never at another agent's: its home is not the owner's Claude home.
+      if (!fromLaptop && !claudeOnly && copy.version > 0 && Object.keys(copy.pending).length) {
+        const joined = { ...copy, items: { ...copy.items, ...copy.pending }, pending: {}, version: copy.version + 1, cliVersion: copy.cliVersion + 1 };
+        await store.putText(settingsKey(login), JSON.stringify({ ...joined, updatedAt: new Date().toISOString(), updatedBy: 'console' }));
+        held.set(login, joined);
+        copy = joined;
+      }
       const versionOf = (state) => fromLaptop ? state.cliVersion : state.version;
       let current = version === versionOf(copy);
       // A session that is not claude gets no MCP sign-in of claude's: its own repo's hooks or tools could read the file.
@@ -238,7 +246,7 @@ export function createClaudeSettings({ store }) {
       };
       // A session seeding the copy from its own home (version 0): what the console holds for it goes in with that seed, so
       // a sign-in made first never becomes the whole copy, which the session would then make its home match.
-      const seeding = !fromLaptop && version === 0 && copy.version === 0 && Object.keys(copy.pending).length > 0;
+      const seeding = !fromLaptop && !claudeOnly && version === 0 && copy.version === 0 && Object.keys(copy.pending).length > 0;
       const changes = Object.entries(changed).filter(([id]) => fromLaptop || !copy.revoked.includes(id));
       // The caller seeds the copy and gets back what the console added to it, which it has not got.
       if (seeding) current = false;
@@ -276,7 +284,7 @@ export function createClaudeSettings({ store }) {
       }
       let pending = copy.pending;
       // The copy's first write, from a session or a computer, takes what the console held for it.
-      if (copy.version === 0 && Object.keys(pending).length && (seeding || sessionChanges)) {
+      if (copy.version === 0 && Object.keys(pending).length && (seeding || sessionChanges) && (fromLaptop || !claudeOnly)) {
         Object.assign(items, pending);
         pending = {};
         sessionChanges = true;
