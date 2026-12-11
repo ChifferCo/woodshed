@@ -674,3 +674,42 @@ test('reselecting a preset after typing or focusing a custom answer updates the 
     questions: [{ question: 'Which approach?', options: ['Option A', 'Option B'], pick: 0 }],
   });
 });
+
+test('a question is drawn as markdown, and each option shows its description under its label', async () => {
+  const env = makeDom();
+  const { chat, threadEl, find, findAll } = env;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [{
+      role: 'tool', tool: 'AskUserQuestion', at: '2026-01-01T00:00:05Z',
+      questions: [{
+        question: 'Plan for `web/`. Do you approve it?\n\n**Approach**\n- Add the **badge**\n- Move hooks\n\n3. Third step\n4. Fourth step',
+        options: ['Approve', 'Revise'], descriptions: ['Start on it', ''],
+      }],
+    }],
+  });
+  chat.show({ id: 's9', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+
+  const text = find(threadEl, 'chat-ask-text');
+  assert.ok(text, 'the question has its own markdown block');
+  const tags = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    tags.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(text);
+  const of = (tag) => tags.filter((n) => n.tag === tag);
+  assert.equal(of('ul').length, 1);
+  assert.deepEqual(of('ul')[0].children.map((li) => li.textContent), ['Add the badge', 'Move hooks']);
+  assert.deepEqual(of('strong').map((n) => n.textContent), ['Approach', 'badge']);
+  assert.deepEqual(of('code').map((n) => n.textContent), ['web/']);
+  assert.equal(of('ol')[0].attrs.start, '3');
+  assert.equal(text.textContent.includes('**'), false);
+
+  const rows = findAll(threadEl, 'chat-opt').filter((r) => !String(r.className).split(' ').includes('chat-opt-own'));
+  assert.equal(find(rows[0], 'chat-opt-desc').textContent, 'Start on it');
+  assert.equal(find(rows[0], 'chat-opt-label').textContent, 'ApproveStart on it');
+  assert.equal(find(rows[1], 'chat-opt-desc'), null);
+});
