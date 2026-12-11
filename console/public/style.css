@@ -1373,6 +1373,15 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-row.is-moved { background: var(--amber-tint); }
 .home-moved { font: 400 11px/1.4 var(--mono); color: var(--amber-ink); }
 .home-row.is-compact .home-moved { margin-left: auto; }
+/* A section's rows nest as the rail's do (home.cjs treeOf): under the session they were started from, a `line` rule down
+   their left. A parent no row is for is a head line: its name and its count. Sessions that share a pull request are one
+   row, their names joined by a `meta` dot. */
+.home-kids { list-style: none; margin: 0; padding: 0; }
+.home-sub { list-style: none; margin: 0 0 0 22px; padding: 0; border-left: 2px solid var(--line); }
+.home-row.is-head { gap: 8px; padding: 8px 12px; }
+.home-row.is-head .home-row-title { font-size: 13px; }
+.home-group-count { font: 400 11px/1.4 var(--mono); color: var(--meta); white-space: nowrap; }
+.home-row-and { color: var(--meta); }
 /* Nothing needs the person: one sentence with a green tick, and what is at work under it. */
 .home-clear { display: flex; flex-direction: column; gap: 4px; }
 .home-clear-head { margin: 0; font-size: 18px; font-weight: 600; }

@@ -3,6 +3,8 @@
 //
 // - summarize: the person's sessions sorted into Needs you, Needs a fix, Ready to merge and In progress, each session
 //   once, in the first of those that holds it. The rail's Home entry counts the same summary.
+//   Each section also has a `tree`, its rows as the rail nests them (W.railGroups): under the session they were
+//   started from, with sessions that share a pull request made one row.
 // - changes: what moved between two lists, as one line each for Home's Live column (asks you something, checks passed,
 //   opened draft PR #26700). The console keeps no log of them: the page writes them down as the lists come in.
 // - What a person does from a row (canAnswer, fixMessage), and the words for their orchestrator's state (orchestratorWords),
@@ -96,10 +98,76 @@
   }
 
   /**
+   * A section's rows as the rail holds them: each under the session it was started from (W.railGroups, which nests only
+   * under a live parent of the same person's), as deep as the rail nests, and sessions that share a pull request made one
+   * row. Needs you keeps a row a session, since each asks its own question.
+   * @param {{s: object, text: string, prs: object[]}[]} rows  the section's, in its order
+   * @param {string} key  the section's
+   * @param {{kids: Map, parentOf: Map}} groups  W.railGroups over the person's sessions
+   * @returns {{row?: object, head?: object, kids: object[], group?: {shown: number, total: number}}[]}  the top nodes, in
+   *   the order their first row came. `row`: a row, with `also`, the other sessions that share its pull request;
+   *   `head`: a session that is not in the section itself but has rows under it, a line of its own. `group`, on a node
+   *   with rows under it: how many sessions are shown under it, and how many it has on the rail (W.groupCounts)
+   */
+  function treeOf(rows, key, groups, W) {
+    const isAncestor = (a, b) => {
+      for (let p = groups.parentOf.get(b.id); p; p = groups.parentOf.get(p.id)) if (p.id === a.id) return true;
+      return false;
+    };
+    const units = [];
+    for (const row of rows) {
+      const urls = new Set(row.prs.map((p) => p.url));
+      const into = key === 'needs' || !urls.size ? null : units.find((u) => u.prs.some((p) => urls.has(p.url)));
+      if (!into) {
+        units.push({ ...row, prs: [...row.prs], also: [] });
+        continue;
+      }
+      // One row for both, under the one started first when one started the other: it is the group's own.
+      if (isAncestor(row.s, into.s)) {
+        into.also.unshift(into.s);
+        Object.assign(into, { s: row.s, text: row.text });
+      } else into.also.push(row.s);
+      for (const p of row.prs) if (!into.prs.some((q) => q.url === p.url)) into.prs.push(p);
+    }
+    const nodeOf = new Map();
+    for (const u of units) {
+      const node = { row: u, kids: [], placed: false };
+      for (const s of [u.s, ...u.also]) nodeOf.set(s.id, node);
+    }
+    const roots = [];
+    const place = (node, s) => {
+      if (node.placed) return;
+      node.placed = true;
+      const parent = groups.parentOf.get(s.id);
+      if (!parent) {
+        roots.push(node);
+        return;
+      }
+      let up = nodeOf.get(parent.id);
+      if (!up) {
+        up = { head: parent, kids: [], placed: false };
+        nodeOf.set(parent.id, up);
+      }
+      up.kids.push(node);
+      place(up, parent);
+    };
+    for (const u of units) place(nodeOf.get(u.s.id), u.s);
+    const shownUnder = (node) => node.kids.reduce((n, k) => n + (k.row ? 1 + k.row.also.length : 0) + shownUnder(k), 0);
+    const finish = (node) => {
+      const id = (node.row?.s ?? node.head).id;
+      const out = { ...(node.row ? { row: node.row } : { head: node.head }), kids: node.kids.map(finish) };
+      if (node.kids.length) out.group = { shown: shownUnder(node), total: W.groupCounts(id, groups.kids).count };
+      return out;
+    };
+    return roots.map(finish);
+  }
+
+  /**
    * @param {object[]} sessions  the whole list
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
    * @returns {{total: number, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
-   *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  `total`: how
+   *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  each section
+   *   with its `tree` too (treeOf)  `total`: how
    *   many sessions are the person's at all, so a first visit can be told from a quiet one; `sections` leaves out an
    *   empty one; `orchestratorAsks`: their running orchestrator asks them something
    */
@@ -116,10 +184,12 @@
     // The person's orchestrator asking them something is no row (its question is its conversation's latest message),
     // but it needs them all the same: Home's word counts it.
     const orchestratorAsks = (sessions ?? []).some((s) => s.orchestrator && (opts.onePerson || W.inMine(s, opts.login)) && W.asksPerson(s) && W.isLive(s));
+    const groups = W.railGroups(own);
     return {
       total: own.length,
       orchestratorAsks,
-      sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => ({ ...x, rows: rows[x.key] })),
+      // `rows`: a session each, which the counts, the rail's word and the moves are of; `tree`: what the page draws.
+      sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => ({ ...x, rows: rows[x.key], tree: treeOf(rows[x.key], x.key, groups, W) })),
       counts: Object.fromEntries(SECTIONS.map((x) => [x.key, rows[x.key].length])),
     };
   }
