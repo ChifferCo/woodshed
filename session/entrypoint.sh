@@ -940,6 +940,22 @@ dropClaudeLogin() {
   fi
 }
 
+# The restored home carries the owner's MCP sign-ins (the Slack one among them). They stay in a session only where claude
+# runs on the owner's own Claude plan (their Claude token reached it): another agent, or a claude on the team key, could
+# have its repo's startup code read them. The shared settings' sync is held to the same rule by the console.
+dropMcpLogins() {
+  local file=$HOME/.claude/.credentials.json
+  [ -f "$file" ] && grep -q '"mcpOAuth"' "$file" || return 0
+  if [ "${SESSION_KIND:-}" = private ] && [ "${AGENT:-claude}" = claude ] && [ -s "$OWN_CLAUDE_TOKEN_FILE" ]; then return 0; fi
+  local trimmed
+  if trimmed=$(jq -c 'del(.mcpOAuth)' "$file") && (umask 077 && printf '%s\n' "$trimmed" > "$file"); then
+    log "MCP sign-ins from the restored home dropped: this session is not on the owner's own Claude"
+  else
+    log "WARNING: MCP sign-ins in the restored home not dropped"
+    rm -f "$file"
+  fi
+}
+
 # The Claude home from the last run: a private session's owner's (MCP logins, memory, settings and transcripts), or a
 # resumed shared session's own. Before configureClaude, which adds to ~/.claude.json and settings.json rather than
 # replacing them.
@@ -1507,6 +1523,7 @@ runAsk() {
   BRANCH=$DEFAULT_BRANCH
   log "Checked out the default branch" "(branch: $DEFAULT_BRANCH, head: $(git rev-parse --short HEAD))"
   wait "$restoring" || log "WARNING: restoring the Claude home failed, starting without it"
+  dropMcpLogins
   progress home
   progress branch
   progress databases
@@ -1555,6 +1572,7 @@ runSession() {
   fetchRepoSettings
   progress settings
   wait "$restoring" || log "WARNING: restoring the Claude home failed, starting without it"
+  dropMcpLogins
   pullSettings
   progress home
   configureGitIdentity

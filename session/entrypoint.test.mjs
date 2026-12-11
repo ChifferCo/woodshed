@@ -1946,3 +1946,28 @@ test('a session with no production server, a tainted one, or an agent other than
     assert.doesNotMatch(writePrompt({ attachments: false, ...args }).rules, /## Production data/, JSON.stringify(args));
   }
 });
+
+// The restored home's MCP sign-ins (Slack's) stay only in the owner's own claude session on their own Claude token.
+function dropMcpLogins({ kind = 'private', agent = 'claude', ownToken = true }) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-logins-'));
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  const file = path.join(home, '.claude/.credentials.json');
+  fs.writeFileSync(file, JSON.stringify({ mcpOAuth: { 'plugin:slack:slack|0123456789abcdef': { accessToken: 'secret' } }, other: 1 }));
+  const tokenFile = path.join(home, 'token');
+  if (ownToken) fs.writeFileSync(tokenFile, 'sk-own');
+  const script = ['set -euo pipefail', 'log() { echo "[woodshed] $*"; }', `OWN_CLAUDE_TOKEN_FILE=${tokenFile}`, fn('dropMcpLogins'), 'dropMcpLogins'].join('\n');
+  const run = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: isolatedEnv({ PATH: process.env.PATH, HOME: home, SESSION_KIND: kind, AGENT: agent }) });
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(home, { recursive: true, force: true });
+  return { run, saved };
+}
+
+test('a restored home keeps the Slack sign-in only for the owner\'s claude on their own token', () => {
+  assert.ok(dropMcpLogins({}).saved.mcpOAuth, 'the owner\'s own claude session keeps it');
+  for (const [name, over] of [['antigravity on the team key', { agent: 'antigravity', ownToken: false }], ['claude on the team key', { ownToken: false }], ['grok', { agent: 'grok' }], ['a shared session', { kind: 'shared' }]]) {
+    const { run, saved } = dropMcpLogins(over);
+    assert.equal(saved.mcpOAuth, undefined, `${name} gets none`);
+    assert.equal(saved.other, 1, `${name} keeps the rest of the file`);
+    assert.match(run.stdout, /MCP sign-ins from the restored home dropped/);
+  }
+});
