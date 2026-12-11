@@ -22,7 +22,7 @@
 
 import { DEFAULT_RETENTION } from './consoleSettings.mjs';
 import { autoMergeDecision, otherChecks } from './autoMerge.mjs';
-import { briefCommentIn, buildBrief, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
+import { briefCommentIn, buildBrief, mergeRiskFrom, mergeRiskRunIds, qaCheckFrom } from './decisionBrief.mjs';
 import { approvalNotesFor, conflictFor, feedbackFor, gaveUpComment, passedNotesFor } from './prMessages.mjs';
 import { checksPass, reviewVerdict, suiteNeverRuns, suiteOutcome } from './pullGates.mjs';
 import { pullRequestFilters } from '../shared/workflowFile.mjs';
@@ -31,6 +31,8 @@ const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
 // How long a My Woodshed pull request's owner post is remembered, so a watch started again never posts it twice.
 const OWNER_POSTED_KEPT_MS = 90 * 24 * 3_600_000;
+// How many empty commits back headRuns looks for the review's checks.
+const CARRY_BACK = 5;
 // A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
 // calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
 const AUTO_MERGE_EVERY_MS = 5 * 60_000;
@@ -326,15 +328,58 @@ export function createPrAnnouncer({
   // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
   // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
-  async function postForOwner(item, { pull, review, runs, suites, gates }) {
+  // An empty commit (a push of only a suite's rerun tag, such as chiffer's `[playwright-agent]`) changes no code, so the
+  // Merge risk and QA checks the console's App posted on the commit before it still hold, and are read from there.
+  async function headRuns(item, pull, gates) {
+    const sha = pull.head.sha;
+    const runs = await gh(item).checkRuns(sha);
+    const app = ownApp()?.slug;
+    const missing = [gates?.mergeRisk?.check, gates?.qa?.check].filter((name) => name && !runs.some((r) => r.name === name));
+    if (!app || !missing.length || !gh(item).commitTree) return runs;
+    // Which commits before the head have its tree is read once per head, not at every check.
+    if (item.sameTree?.sha !== sha) {
+      item.sameTree = { sha, commits: await sameTreeAncestors(item, sha) };
+      store.save();
+    }
+    const carried = [];
+    for (const earlierSha of item.sameTree.commits) {
+      if (!missing.length) break;
+      const earlier = await gh(item).checkRuns(earlierSha);
+      for (const name of [...missing]) {
+        const run = earlier.find((r) => r.name === name && r.app?.slug === app && r.status === 'completed');
+        if (!run) continue;
+        carried.push({ ...run, head_sha: sha });
+        missing.splice(missing.indexOf(name), 1);
+      }
+    }
+    if (carried.length && item.carriedSha !== sha) {
+      item.carriedSha = sha;
+      console.log('slack: checks carried over an empty commit', { number: item.number, sha: sha.slice(0, 7), checks: carried.map((r) => r.name) });
+    }
+    return [...runs, ...carried];
+  }
+
+  // The commits right before `sha`, newest first, that have its tree: none when the head changed code.
+  async function sameTreeAncestors(item, sha) {
+    const head = await gh(item).commitTree(sha);
+    const found = [];
+    let parent = head?.tree && head.parents?.length === 1 ? head.parents[0] : null;
+    while (parent && found.length < CARRY_BACK) {
+      const commit = await gh(item).commitTree(parent);
+      if (!commit || commit.tree !== head.tree) break;
+      found.push(parent);
+      parent = commit.parents?.length === 1 ? commit.parents[0] : null;
+    }
+    return found;
+  }
+
+  async function postForOwner(item, { pull, runs, gates }) {
     if (!events.ownerPost || !slack?.postPr) return;
     const key = ownerKey(item);
     if (ownerPosted().some((e) => e.key === key) || item.ownerPostRefusedSha === pull.head.sha) return;
     const plan = events.ownerPost(item);
     if (!plan) return;
-    // The brief waits for the QA check, as the bot's does, and the pull request is read again at the next check.
-    const qa = qaFor(item, pull, runs, gates?.qa ?? null);
-    if (qa.waiting) return;
+    // One line and no thread: its owner follows their own pull request, so the post waits for no QA brief.
     let token;
     try {
       token = await plan.token();
@@ -342,14 +387,17 @@ export function createPrAnnouncer({
       console.warn('slack: the owner\'s Slack sign-in could not be used, nothing posted for them', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
       return;
     }
-    const [comments, reviewRuns] = await Promise.all([gh(item).issueComments(item.number), reviewRunsFor(item, runs, pull.head.sha, gates)]);
-    const brief = buildBrief({ pull, review, runs, comments: comments ?? [], suites, qa, gates, reviewRuns, ownApp: ownApp(), commentUrl: null });
+    const reviewRuns = await reviewRunsFor(item, runs, pull.head.sha, gates);
+    const risk = mergeRiskFrom(runs, {
+      sha: pull.head.sha, reviewRuns, check: gates?.mergeRisk?.check ?? null,
+      ownAppSlug: ownApp()?.slug ?? null, fromSession: gates?.review?.runner === 'woodshed',
+    });
     const entry = { key, at: new Date(now()).toISOString() };
     state.slackOwnerPosted = [...ownerPosted().filter((e) => now() - Date.parse(e.at) < OWNER_POSTED_KEPT_MS), entry];
     store.save();
     let posted = null;
     try {
-      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? brief.tier : undefined, brief: brief.slack, mention: null, project: projectOf(item), as: token, onlyTo: plan.channel });
+      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? risk.tier ?? null : undefined, brief: null, mention: null, project: projectOf(item), as: token, onlyTo: plan.channel });
     } catch (err) {
       console.warn('slack: the pull request could not be posted as its owner', { number: item.number, message: firstLine(err) });
     }
@@ -443,7 +491,7 @@ export function createPrAnnouncer({
     if (renewed()) return;
     if (over()) return endWatch(item, over());
     if (pull.state !== 'open') return drop(item, 'closed');
-    const runs = await gh(item).checkRuns(pull.head.sha);
+    const runs = await headRuns(item, pull, gates);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     // A push during these reads makes them the old commit's: nothing is said of it, and the next check reads the new
     // one. A close during them ends the watch.
@@ -458,7 +506,7 @@ export function createPrAnnouncer({
       : passed ? await tellPassed(item, pull, review, suites, gates) : await feedBack(item, pull, review, suites, runs, gates);
     if (heard === false) return drop(item, 'its session ended');
     // A pass is posted for its owner too, when they asked for it (postForOwner), whether or not its session was told just now.
-    if (passed && !conflicts(latest)) await postForOwner(item, { pull, review, runs, suites, gates });
+    if (passed && !conflicts(latest)) await postForOwner(item, { pull, runs, gates });
   }
 
   // Once per pull request: the session is told of the approval and the post waits, so the review's notes are at least read.
@@ -751,7 +799,7 @@ export function createPrAnnouncer({
       return drop(item, 'conflicts with its base branch');
     }
     if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
-    const runs = await gh(item).checkRuns(pull.head.sha);
+    const runs = await headRuns(item, pull, gates);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     if (!passed) return drop(item, 'no longer approved and green');
     const qa = qaFor(item, pull, runs, gates?.qa ?? null);
@@ -815,7 +863,7 @@ export function createPrAnnouncer({
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
-    const runs = await gh(item).checkRuns(pull.head.sha);
+    const runs = await headRuns(item, pull, gates);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     const blocked = Boolean(item.repo) && conflicts(pull);
     // The minute's reads for GitHub's answer last only while it is ready and that answer is unknown.
