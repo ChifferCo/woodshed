@@ -88,7 +88,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
- *                    ownerPost?: (item: object) => {token: () => Promise<string>}|null,
+ *                    ownerPost?: (item: object) => {token: () => Promise<string>, channel: string}|null,
  *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    resumable?: (item: object) => boolean,
  *                    sameRepo?: (item: object) => boolean,
@@ -349,7 +349,7 @@ export function createPrAnnouncer({
     store.save();
     let posted = null;
     try {
-      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? brief.tier : undefined, brief: brief.slack, mention: null, project: projectOf(item), as: token });
+      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? brief.tier : undefined, brief: brief.slack, mention: null, project: projectOf(item), as: token, onlyTo: plan.channel });
     } catch (err) {
       console.warn('slack: the pull request could not be posted as its owner', { number: item.number, message: firstLine(err) });
     }

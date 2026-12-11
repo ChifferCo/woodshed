@@ -1803,7 +1803,7 @@ test('the console posts a watched session\'s passed pull request as its owner, o
   const slack = { available: true, async postPr(pr) { posts.push(pr); return postResult; } };
   const watcher = createPrAnnouncer({
     store, github, slack, gates: async () => GATES, now: () => clock,
-    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ token: () => token() }), dropped: (item, why) => { dropped.push(why); } },
+    events: { feedback: (item, text) => { told.push(text); return true; }, ownerPost: () => ({ token: () => token(), channel: 'C0123ABCDEF' }), dropped: (item, why) => { dropped.push(why); } },
   });
   await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
   await watcher.check();
@@ -1812,6 +1812,7 @@ test('the console posts a watched session\'s passed pull request as its owner, o
   assert.equal(posts.length, 1);
   assert.equal(posts[0].as, 'xoxe-OWNER', 'with the owner\'s own token');
   assert.equal(posts[0].mention, null, 'no one is tagged');
+  assert.equal(posts[0].onlyTo, 'C0123ABCDEF', 'bound to the channel the owner agreed to');
   assert.ok(posts[0].brief && posts[0].url && posts[0].title, 'the title, the link and the decision brief for the thread');
   assert.match(store.state.slackOwnerPosted[0].key, /#\d+$/, 'remembered by repo and number, once per pull request');
   const pull = github.pull;
@@ -1842,7 +1843,7 @@ test('a sign-in that cannot be used posts nothing for the owner, and a post Slac
   const slack = { available: true, async postPr(pr) { posts.push(pr); return postResult; } };
   const watcher = createPrAnnouncer({
     store, github, slack, gates: async () => GATES, now: () => clock,
-    events: { feedback: () => true, ownerPost: () => ({ token: () => token() }), dropped: () => {} },
+    events: { feedback: () => true, ownerPost: () => ({ token: () => token(), channel: 'C0123ABCDEF' }), dropped: () => {} },
   });
   await watcher.track({ ...session, owner: 'joel' }, null, { watch: true });
   await watcher.check();

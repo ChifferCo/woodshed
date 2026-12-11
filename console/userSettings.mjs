@@ -44,7 +44,7 @@ const CLAUDE_TOKEN = 'claude-token';
 const CODEX_AUTH = 'codex-auth';
 const GITHUB = 'github';
 // The person's Slack sign-in (slackMcpLogin.mjs): kept here and nowhere else, never in a session, a Claude home or the
-// shared Claude settings. The console's MCP relay adds it to the calls of the owner's own claude session.
+// shared Claude settings: the console posts with it, itself.
 const SLACK_MCP = 'slack-mcp';
 const OWN_FILES = 'own-files';
 const MAX_IDENTITY_CHARS = 200;
@@ -736,7 +736,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
 
   async function saveSlackMcp(login, text) {
     requireSecrets();
-    await secrets.save(userSecretName(login, SLACK_MCP), text, `Woodshed: @${login}'s Slack sign-in, used by the console's relay for their own claude sessions only`);
+    await secrets.save(userSecretName(login, SLACK_MCP), text, `Woodshed: @${login}'s Slack sign-in, used by the console alone, to post their pull requests as them`);
   }
 
   async function removeSlackMcp(login) {

@@ -56,6 +56,15 @@ test('a post made as a person uses their own token for the post and its thread r
   assert.ok(calls.posts.length >= 2 && calls.posts.every((p) => p.headers.authorization === 'Bearer xoxe-OWNER'), 'the post, the brief and the mention all as them');
 });
 
+test('a post as a person goes only to the channel they agreed to: one changed meanwhile sends nothing', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1.2' } });
+  const slack = createSlack({ store: storeWith('C0WIDER00001'), secrets, fetchImpl });
+  assert.equal(await slack.postPr({ title: 't', url: 'u', brief: 'b', as: 'xoxe-OWNER', onlyTo: 'C0RESTRICT01' }), null);
+  assert.deepEqual(calls.posts, [], 'nothing reached Slack');
+  assert.notEqual(await slack.postPr({ title: 't', url: 'u', as: 'xoxe-OWNER', onlyTo: 'C0WIDER00001' }), null, 'the agreed channel is posted to');
+});
+
 test('the decision brief is a reply in the thread of the pull request\'s post', async () => {
   const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1730000000.000100' } });
   const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });

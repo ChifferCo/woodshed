@@ -175,7 +175,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   }
 
   /**
-   * The access token the relay adds to a call of this person's claude session, renewed first when it has run out.
+   * The access token the console posts as this person with, renewed first when it has run out.
    * @returns {Promise<string>}
    * @throws {Error}  `shown`, when there is no sign-in or it has ended
    */

@@ -331,9 +331,15 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
    *   it goes to when it has one
    * @returns {Promise<{channel: string, ts: string|null}|null>}  where the post is, or null when Slack did not take it
    */
-  async function postPr({ title, url, tier, brief = null, mention = null, project = null, as = null }) {
+  async function postPr({ title, url, tier, brief = null, mention = null, project = null, as = null, onlyTo = null }) {
     const { channel: to, from } = channelFor(project);
     if (!to) return null;
+    // A post as a person goes only where they agreed: a channel changed since they were asked (a project's own one cleared while it
+    // was prepared, so the wider one applies) is not posted to.
+    if (onlyTo && to !== onlyTo) {
+      console.warn('slack: post as a person not sent, its channel changed since they agreed to it', { project });
+      return null;
+    }
     console.log('slack: pull request channel chosen', { project, channel: from });
     const posted = await call('chat.postMessage', { channel: to, text: prMessage({ title, url, tier }) }, as);
     if (!posted) return null;

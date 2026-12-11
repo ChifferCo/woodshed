@@ -2087,7 +2087,7 @@ export function createFleet({
       if (channel) console.log('fleet: Slack post skipped, the channel is not the one the owner agreed to', { project, owner });
       return null;
     }
-    return { token: () => ownerSlackToken(owner) };
+    return { token: () => ownerSlackToken(owner), channel };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.
