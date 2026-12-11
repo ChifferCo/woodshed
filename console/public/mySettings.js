@@ -880,7 +880,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
-        (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled),
+        (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled, 'off'),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
     // While pasting, the row stacks: title, description, the paste field with the switch, its buttons under it, then the
@@ -977,9 +977,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     } });
   }
 
-  function seg(label, options, current, onPick, disabled = false) {
+  function seg(label, options, current, onPick, disabled = false, repick = null) {
     return h('div', { class: 'theme-seg', role: 'group', 'aria-label': label }, options.map(([value, text, title]) => h('button', {
-      type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current) onPick(value); },
+      type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current || value === repick) onPick(value); },
     }, text)));
   }
   function displayRow(name, help, control) {
