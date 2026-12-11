@@ -7,8 +7,9 @@
 // /api/my/orchestrator), with Resume when it is stopped, and its conversation, which is its own Chat (chat.js) in Home's
 // column: what is sent there goes to it, as from its page. Off, Home says where to turn it on and holds no conversation.
 //
-// A row acts on its own session, straight from here and never through the orchestrator: a Needs you row whose session
-// runs has an Answer box, and a Needs a fix row Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both
+// A row acts on its own session, straight from here and never through the orchestrator: Open; on a stopped one that can
+// start again, Resume (the rail's own button, handed in by session.js as `resume`); a Needs you row whose session runs
+// has an Answer box, and a Needs a fix row Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both
 // send as the session's own message box does (POST /api/sessions/<id>/send), with its checks and its outcomes.
 (function () {
   'use strict';
@@ -53,11 +54,13 @@
   const groupName = (key) => Home.TITLES[key].split(' ·')[0];
 
   /**
-   * @param {{navigate?: (href: string) => void, refresh?: () => void, orchestratorChanged?: () => void}} [opts]
-   *   session.js's: a move within the page, a new read of the list (after a Resume), and a redraw of the rail, whose Home
-   *   entry carries the orchestrator's mark (orchestratorMark), once its status is read
+   * @param {{resume?: (s: object, opts: {small: boolean}) => Element|null, navigate?: (href: string) => void,
+   *   refresh?: () => void, orchestratorChanged?: () => void}} [opts]  session.js's: `resume`, the rail's own Resume
+   *   button for a session that can start again, or null (`small` for a compact In progress row), so it does on Home
+   *   what it does on the rail; a move within the page; a new read of the list (after the orchestrator's Resume); and a
+   *   redraw of the rail, whose Home entry carries the orchestrator's mark (orchestratorMark), once its status is read
    */
-  function createHome({ navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {} } = {}) {
+  function createHome({ resume = () => null, navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {} } = {}) {
     const lines = [];
     let groups = null;
     const moved = new Map();
@@ -223,7 +226,8 @@
           chips(row),
           h('a', { class: 'home-row-title', href }, row.s.title),
           h('span', { class: 'home-row-text' }, row.text),
-          mark);
+          mark,
+          resume(row.s, { small: true }));
       }
       const answering = key === 'needs' ? Home.canAnswer(row.s, W) : null;
       return h('li', { class: `${cls}${answering ? ' is-answer' : ''}`, 'data-session': row.s.id },
@@ -231,7 +235,8 @@
           h('div', { class: 'home-row-top' }, chips(row), h('a', { class: 'home-row-title', href }, row.s.title)),
           h('p', { class: 'home-row-text', title: row.text }, row.text),
           mark),
-        h('div', { class: 'home-row-actions' },
+        h('div', { class: 'home-actions' },
+          resume(row.s, { small: false }),
           key === 'fix' && fixButton(row),
           h('a', { class: 'btn btn-plain home-open', href, 'aria-label': `Open ${row.s.title}` }, 'Open')),
         answering && answerBox(row.s, answering));
@@ -394,7 +399,7 @@
 
     function resumeButton(s) {
       const button = h('button', {
-        type: 'button', class: 'btn btn-primary btn-sm home-orch-resume', disabled: resuming || null,
+        type: 'button', class: 'btn btn-plain btn-sm home-orch-resume', disabled: resuming || null,
         onclick: async () => {
           resuming = true;
           button.disabled = true;

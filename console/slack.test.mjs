@@ -17,18 +17,18 @@ function fakes({ token = 'xoxb-1', answer = { ok: true }, status = 200 } = {}) {
   return { calls, secrets, fetchImpl };
 }
 
-test('prMessage is the title, a dash and the link, with Slack markup escaped in both', () => {
+test('prMessage is the title and the PR number linked to the pull request, with Slack markup escaped in both', () => {
   assert.equal(prMessage({ title: 'Add <GTM> & more', url: 'https://github.com/o/r/pull/7' }),
-    'Add &lt;GTM&gt; &amp; more - https://github.com/o/r/pull/7');
-  assert.equal(prMessage({ title: 't', url: 'https://x/pull/7> <!channel>' }), 't - https://x/pull/7&gt; &lt;!channel&gt;');
+    'Add &lt;GTM&gt; &amp; more <https://github.com/o/r/pull/7|#7>');
+  assert.equal(prMessage({ title: 't', url: 'https://x/pull/7> <!channel>' }), 't <https://x/pull/7&gt; &lt;!channel&gt;|#7>');
 });
 
 test('the post ends with the Merge risk tier as a coloured dot, or says none was posted', () => {
   const pr = { title: 'Add GTM', url: 'https://github.com/o/r/pull/7' };
-  assert.equal(prMessage({ ...pr, tier: 'Low' }), 'Add GTM - https://github.com/o/r/pull/7 - 🟢 Low risk');
-  assert.equal(prMessage({ ...pr, tier: 'Medium' }), 'Add GTM - https://github.com/o/r/pull/7 - 🟡 Medium risk');
-  assert.equal(prMessage({ ...pr, tier: 'High' }), 'Add GTM - https://github.com/o/r/pull/7 - 🔴 High risk');
-  assert.equal(prMessage({ ...pr, tier: null }), 'Add GTM - https://github.com/o/r/pull/7 - ⚪ Risk not posted');
+  assert.equal(prMessage({ ...pr, tier: 'Low' }), 'Add GTM <https://github.com/o/r/pull/7|#7> 🟢 Low risk');
+  assert.equal(prMessage({ ...pr, tier: 'Medium' }), 'Add GTM <https://github.com/o/r/pull/7|#7> 🟡 Medium risk');
+  assert.equal(prMessage({ ...pr, tier: 'High' }), 'Add GTM <https://github.com/o/r/pull/7|#7> 🔴 High risk');
+  assert.equal(prMessage({ ...pr, tier: null }), 'Add GTM <https://github.com/o/r/pull/7|#7> ⚪ Risk not posted');
 });
 
 test('quoted text cannot become a Slack link or mention, and shows no entity', () => {
@@ -45,7 +45,24 @@ test('a post goes to the channel as the bot, with the token read for that post',
   assert.deepEqual(calls.reads, [SLACK_TOKEN_SECRET]);
   assert.equal(calls.posts[0].url, 'https://slack.com/api/chat.postMessage');
   assert.equal(calls.posts[0].headers.authorization, 'Bearer xoxb-1');
-  assert.deepEqual(calls.posts[0].body, { channel: 'C0123456789', text: 'Add GTM - https://github.com/o/r/pull/7' });
+  assert.deepEqual(calls.posts[0].body, { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>' });
+});
+
+test('a post made as a person uses their own token for the post and its thread reply, and never reads the bot\'s', async () => {
+  const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1730000000.000100' } });
+  const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });
+  assert.deepEqual(await slack.postPr({ title: 'Add GTM', url: 'https://github.com/o/r/pull/7', brief: 'the brief', mention: 'U01ANA00001', as: 'xoxe-OWNER' }), { channel: 'C0123456789', ts: '1730000000.000100' });
+  assert.deepEqual(calls.reads, [], 'the bot\'s token is not read');
+  assert.ok(calls.posts.length >= 2 && calls.posts.every((p) => p.headers.authorization === 'Bearer xoxe-OWNER'), 'the post, the brief and the mention all as them');
+});
+
+test('a post as a person goes only to the channel they agreed to: one changed meanwhile sends nothing', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1.2' } });
+  const slack = createSlack({ store: storeWith('C0WIDER00001'), secrets, fetchImpl });
+  assert.equal(await slack.postPr({ title: 't', url: 'u', brief: 'b', as: 'xoxe-OWNER', onlyTo: 'C0RESTRICT01' }), null);
+  assert.deepEqual(calls.posts, [], 'nothing reached Slack');
+  assert.notEqual(await slack.postPr({ title: 't', url: 'u', as: 'xoxe-OWNER', onlyTo: 'C0WIDER00001' }), null, 'the agreed channel is posted to');
 });
 
 test('the decision brief is a reply in the thread of the pull request\'s post', async () => {
@@ -53,7 +70,7 @@ test('the decision brief is a reply in the thread of the pull request\'s post', 
   const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });
   assert.deepEqual(await slack.postPr({ title: 'Add GTM', url: 'https://github.com/o/r/pull/7', brief: '**Merge risk:** Low: docs' }), { channel: 'C0123456789', ts: '1730000000.000100' });
   assert.deepEqual(calls.posts.map((p) => p.body), [
-    { channel: 'C0123456789', text: 'Add GTM - https://github.com/o/r/pull/7' },
+    { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>' },
     { channel: 'C0123456789', thread_ts: '1730000000.000100', markdown_text: '**Merge risk:** Low: docs', unfurl_links: false },
   ]);
 });

@@ -33,11 +33,15 @@ the thread in a box of its own, its box saying what it is for, and the focus lef
 - **A question the agent asked** (claude's AskUserQuestion): its own box, out of the work log, on `ground` with a
   `line` border (`radius 8`). Its head is `claude asks` in `ink` 600 and, at the right, where it stands in `meta` mono
   (`Waiting for your answer`, `Sending your answers…`, `Sent, waiting for claude`, `Answered`, `Not answered`); then
-  each question in `ink` 600.
+  each question in `ink`, drawn as a reply is (its paragraphs, headings, lists, `code` and links, at 14px): a plan put
+  to the person reads as the agent wrote it. A question that is one paragraph is 600, as a short question has always
+  been; a longer one stays 400, its headings 700.
   - **Open** (the newest entry, not answered): each option is a full-width button, a `line`
     border (`radius 6`) on `ground`, its number in `meta` mono, the label in `ink`; `slate` border on hover. The one
-    picked has a `slate` border on `slate-tint` and a `slate` ✓ at the right (`aria-pressed`). A question that takes
-    several options says ` · pick any` after it in `meta` 400, and each of its buttons turns on and off. Under the
+    picked has a `slate` border on `slate-tint` and a `slate` ✓ at the right (`aria-pressed`). An option's description,
+    when the agent gave one, is a second line under its label in `sub`, 12.5px, as claude's own picker draws it. A
+    question that takes several options has a `Pick any` line under it in `meta`, 12.5px, and each of its buttons turns
+    on and off. Under the
     options, one more row of the same look with the next number: a borderless field, `Type your own answer` in `meta`,
     for an answer of the person's own (claude's Type something). Its row's border turns `slate` while the caret is in
     it, and it is picked (✓, `slate-tint`) once it holds text; Enter in it sends. Under them, one quiet

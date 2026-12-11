@@ -1363,6 +1363,8 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-row-title:hover { text-decoration: underline; }
 .home-row-text { margin: 0; font-size: 13px; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .home-open { flex: none; }
+/* A row's buttons: Resume, when its session can start again, before Open. */
+.home-actions { flex: none; display: flex; align-items: center; gap: 8px; }
 /* In progress is compact: a line each, its chips, its name and where it stands. */
 .home-row.is-compact { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; }
 .home-row.is-compact .home-row-title { font-size: 13px; }
@@ -1383,10 +1385,9 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-first-steps b { color: var(--ink); font-weight: 600; }
 .home-first-steps li::marker { font: 600 11px var(--mono); color: var(--meta); }
 .home-first-start { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
-/* Acting from a row: Tell it to fix beside Open, and a Needs you row's Answer box under its line. */
+/* Acting from a row: Tell it to fix with Open in `home-actions`, and a Needs you row's Answer box under its line. */
 .home-head { flex-wrap: wrap; }
 .home-row.is-answer { flex-wrap: wrap; }
-.home-row-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .home-fixing { font: 400 11.5px/1.4 var(--mono); color: var(--slate); }
 .home-answer { flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; }
 .home-answer-line { display: flex; align-items: flex-end; gap: 6px; }
@@ -1418,9 +1419,8 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-back { display: inline-flex; font-size: 14px; font-weight: 600; color: var(--slate); text-decoration: none; }
   .home-head .title { font-size: 24px; }
   .home-row:not(.is-compact) { flex-wrap: wrap; }
-  .home-open { flex: 1 1 100%; min-height: 44px; justify-content: center; font-size: 14px; }
-  .home-row-actions { flex: 1 1 100%; }
-  .home-fix { flex: 1 1 50%; min-height: 44px; justify-content: center; font-size: 14px; }
+  .home-actions { flex: 1 1 100%; }
+  .home-actions .btn { flex: 1 1 0; min-height: 44px; justify-content: center; font-size: 14px; }
   .home-answer .home-answer-field { min-height: 44px; font-size: 16px; }
   .home-answer-send { min-height: 44px; }
   .home-chat .chat-scroll { max-height: 70vh; }
@@ -1877,16 +1877,19 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 12.5px; color: var(--sub); }
 .chat-ask-head b { color: var(--ink); }
 .chat-ask-state { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
-.chat-ask-q p { margin: 0 0 4px; font-weight: 600; color: var(--ink); }
-.chat-ask-q ol { margin: 0 0 6px; padding-left: 1.4em; color: var(--sub); }
+/* The question, drawn as an agent's reply is (.chat-said), a little smaller for the card. */
+.chat-ask-text { margin: 0 0 8px; font-size: 14px; line-height: 1.6; }
+.chat-ask-text p:only-child { font-weight: 600; }
+.chat-ask-q > ol { margin: 0 0 6px; padding-left: 1.4em; color: var(--sub); }
 .chat-ask-q + .chat-ask-q { margin-top: 8px; }
-.chat-ask-q li.is-picked { color: var(--ink); font-weight: 600; }
+.chat-ask-q > ol > li.is-picked { color: var(--ink); font-weight: 600; }
 .chat-opts { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; }
 .chat-opt { display: flex; align-items: baseline; gap: 8px; width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
 .chat-opt:hover { border-color: var(--slate); }
 .chat-opt[aria-pressed="true"] { border-color: var(--slate); background: var(--slate-tint); }
 .chat-opt-n { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
 .chat-opt-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-opt-desc { display: block; margin-top: 1px; font-size: 12.5px; color: var(--sub); }
 .chat-opt-mark { flex: none; color: var(--slate); font-weight: 700; }
 /* The row an answer of the person's own is typed in, under the options, as claude's Type something: the same row, its
    field borderless inside it, the row's slate border showing where the caret is. */
@@ -1894,7 +1897,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-opt-own:focus-within { border-color: var(--slate); }
 .chat-opt-own-field { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; }
 .chat-opt-own-field::placeholder { color: var(--meta); }
-.chat-ask-many { font-weight: 400; font-size: 12.5px; color: var(--meta); }
+.chat-ask-many { margin: 0 0 4px; font-size: 12.5px; color: var(--meta); }
 .chat-ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .chat-ask-note { font-size: 12px; color: var(--meta); }
 .chat-ask-error { margin: 8px 0 0; font-size: 12.5px; color: var(--bad); }

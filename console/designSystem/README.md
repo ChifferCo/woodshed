@@ -54,8 +54,10 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 
 - Home (`/home`, `components/Home`) answers what needs the person at a glance, from the session list alone: no model
   call. A row acts on its own session, never through a model: **Answer** on Needs you, **Tell it to fix** on Needs a
-  fix, both quiet (`btn-plain`), and **Open**. Under the summary, the person's orchestrator's own Chat, with its word
-  on the head (a link to My settings) and **Resume** when it is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs you, Needs a fix,
+  fix, **Resume** on one stopped that can start again, all quiet (`btn-plain`), and **Open**. Under the summary, the
+  person's orchestrator's own Chat, with its word on the head (a link to My settings) and a quiet **Resume** when it
+  is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs
+  you, Needs a fix,
   Ready to merge, In progress · nothing for you yet; an empty group is left out. With nothing in the first three, a
   `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
 - The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest

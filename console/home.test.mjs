@@ -156,8 +156,8 @@ test('a row that changed group is told apart from one that only came onto Home',
 
 // home.js, the pane, on a tiny DOM over the real common.js and home.cjs: what it keeps drawn between lists.
 // `answer(path, init)`: what the console answers each call, as {status, body}; unanswered calls wait for good. Each call
-// is kept in `calls`. Chat is a stand-in that keeps what it was shown (`chats`).
-function pane({ answer = () => null } = {}) {
+// is kept in `calls`. Chat is a stand-in that keeps what it was shown (`chats`). The rest goes to createHome.
+function pane({ answer = () => null, ...homeOpts } = {}) {
   const calls = [];
   const chats = [];
   const toasts = [];
@@ -228,7 +228,7 @@ function pane({ answer = () => null } = {}) {
   const find = (node, cls) => (typeof node === 'object' && node.className.split(' ').includes(cls) ? node
     : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
   const refreshed = [];
-  return { home: window.Woodshed.createHome({ refresh: () => refreshed.push(true) }), find, calls, chats, toasts, refreshed, doc };
+  return { home: window.Woodshed.createHome({ refresh: () => refreshed.push(true), ...homeOpts }), find, calls, chats, toasts, refreshed, doc, W: window.Woodshed };
 }
 
 // The promises a click starts settle in a few turns of the microtask queue.
@@ -486,4 +486,28 @@ test('someone typing an answer keeps the box and the caret when the summary is d
   assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
   assert.equal(doc.activeElement, field, 'still where the person types');
   assert.deepEqual([field.selectionStart, field.selectionEnd], [4, 4], 'the caret where it was');
+});
+
+test('a row whose session can start again shows the Resume it is handed, beside Open, and again once it stops', () => {
+  const asked = [];
+  const { home, find, W: PW } = pane({
+    resume: (s, { small }) => {
+      assert.equal(typeof small, 'boolean');
+      asked.push(s.id);
+      if (!PW.canResumePrivate(s)) return null;
+      return PW.h('button', { class: 'resume-it' }, 'Resume');
+    },
+  });
+  home.show(true);
+  const fixing = (fields) => ({ login: 'allen', sessions: [mine('a', { state: 'done', prs: [pr(1, { review: 'changes' })], ...fields })] });
+  home.update({ data: fixing() });
+  assert.ok(find(home.el, 'home-open'), 'Open is there');
+  assert.ok(!find(home.el, 'resume-it'), 'a running session has no Resume');
+  home.update({ data: fixing({ status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z' }) });
+  const actions = find(home.el, 'home-actions');
+  assert.deepEqual(actions.children.map((c) => c.textContent), ['Resume', 'Open'], 'drawn again once it stopped, Resume before Open');
+  // A compact In progress row gets it too.
+  home.update({ data: { login: 'allen', sessions: [mine('d', { status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z', prs: [pr(2, { state: 'draft' })] })] } });
+  assert.ok(find(find(home.el, 'is-compact'), 'resume-it'));
+  assert.ok(asked.includes('d'));
 });
