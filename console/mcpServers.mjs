@@ -27,8 +27,6 @@ import { isAsk, isQa, isReview } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
 
 export const ENVIRONMENT_SERVER_NAME = 'woodshed-prod';
-// The relay's server for a person's own Slack sign-in (slackMcpLogin.mjs): not one an admin adds.
-export const PERSONAL_SLACK_NAME = 'woodshed-slack';
 export const PROD_MCP_AUDIENCE = 'woodshed-prod-mcp';
 // After this long stopped, a tainted session is removed, and with it everything it kept (fleet.mjs, removeTainted).
 export const DEFAULT_TAINTED_REMOVE_HOURS = 24;
@@ -117,7 +115,6 @@ export function checkServer(input) {
   const name = String(input.name ?? '').trim().toLowerCase();
   if (!NAME_RE.test(name)) throw shown('name must be lowercase letters, digits and dashes, at most 40, such as sentry or linear');
   if (name === ENVIRONMENT_SERVER_NAME) throw shown(`${ENVIRONMENT_SERVER_NAME} is the name of the server the installation's environment sets`);
-  if (name === PERSONAL_SLACK_NAME) throw shown(`${PERSONAL_SLACK_NAME} is the console's own server for a person's Slack sign-in (My settings)`);
   const url = checkUrl(input.url, 'url');
   const production = input.production === true;
   const shared = !production && input.shared === true;

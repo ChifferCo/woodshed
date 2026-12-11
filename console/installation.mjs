@@ -57,7 +57,7 @@ import { ACTIVE_STATUSES, prUrlsOf } from './sessions.mjs';
 import { APP_KEY_SECRET, createSettings } from './settings.mjs';
 import { createGitHubUser } from './githubUser.mjs';
 import { createClaudeSettings } from './claudeSettings.mjs';
-import { createSlackMcpLogin, eligible as slackEligible, offeredTo as slackOffered, SLACK_MCP } from './slackMcpLogin.mjs';
+import { createSlackMcpLogin } from './slackMcpLogin.mjs';
 import { createProjectReader } from './projectFile.mjs';
 import { checkEnvSources, createRepoSettings } from './repoSettings.mjs';
 import { createRepoTriggers } from './repoTriggers.mjs';
@@ -419,7 +419,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     readiness: projectReadiness,
   });
   const userSettings = createUserSettings({ store, secrets });
-  // Where there is a secret store to keep a person's Slack sign-in in (the console's relay adds it to their claude's calls).
+  // Where there is a secret store to keep a person's Slack sign-in in (the console posts their pull requests with it).
   const slackMcpLogin = secrets ? createSlackMcpLogin({ userSettings, signInRefused: process.env.WOODSHED_SLACK_SIGN_IN_REFUSED || null }) : null;
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
@@ -512,9 +512,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
     reviewAgents,
     // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
     reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
-    // Besides the admins' servers, a private claude session of someone who connected Slack is handed `woodshed-slack`, the
-    // relay's server that adds their own Slack sign-in (mcpRelay.mjs); it never holds it.
-    mcpServers: slackMcpLogin ? { ...mcpServers, forSession: (session, repo) => [...mcpServers.forSession(session, repo), ...(slackOffered(session, userSettings) && !mcpServers.list().some((x) => x.name === SLACK_MCP.serverName) ? [{ name: SLACK_MCP.serverName, production: false }] : [])] } : mcpServers,
+    mcpServers,
+    // The person's own Slack token, for the console to post their pull request as them (prAnnouncer.mjs): renewed here, never given to a session.
+    ownerSlackToken: slackMcpLogin ? (login) => slackMcpLogin.accessToken(login) : null,
     appShares,
     egress: access.egress,
     // Whether claude on the team key has a key to run on, so a start with none fails saying how to fix it.
@@ -525,19 +525,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     slackLogin: (slackId) => slackPeople.askerFor(slackId),
   });
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
-  const mcpRelay = createMcpRelay({
-    servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null,
-    personal: slackMcpLogin ? {
-      server: { name: SLACK_MCP.serverName, url: SLACK_MCP.url },
-      eligible: (session) => slackEligible(session, userSettings),
-      authorization: (session) => slackMcpLogin.accessToken(session.owner),
-      // What the console asked of this session (fleet.prOwnerPost): its post to the channel the owner agreed to, and the thread
-      // replies after it. Nothing else is sent through the relay.
-      grant: (session) => fleet.slackGrantOf(session),
-      spend: (session) => fleet.spendSlackGrant(session),
-      refused: (session) => userSettings.setSlackExpired(session.owner, true),
-    } : null,
-  });
+  const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });
   const egressProxy = access.certs ? createEgressProxy({
     sessions: () => fleet.sessions(), isLocked: fleet.isLocked, certs: access.certs,
     orgOf: (session) => projectFor(config, session).repo?.split('/')[0] ?? null,

@@ -1192,29 +1192,26 @@ in their env file, use it directly.
 
 My settings → Sessions → "Post my sessions' PRs to Slack". Turning it On connects Slack from the page
 (`slackMcpLogin.mjs`): `POST /api/my/slack-post/connect` makes Slack's Allow page for the person (the Slack plugin's own
-public client, PKCE, redirect `http://localhost:3118/callback`), and since Slack sends the browser to an address that only
-a computer running claude answers, the person pastes the address it landed on (`/complete`). The console trades its code
-for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it runs out. **It never
-goes into a session, a Claude home or the shared Claude settings.** A private claude session of someone who connected Slack
-and has their own Claude token saved is handed one more MCP server, `woodshed-slack`, whose address is the relay's
-(`mcpRelay.mjs`, `personal`): the relay adds the person's access token to each call, and only for the owner's own claude
-session (`eligible` in `slackMcpLogin.mjs`: the session the console handed the owner's Claude token to). Another agent, a
-team-key session, a shared session, a review, a QA run, a question and a tainted session are refused (403), as is any
-call while posting is Off. The relay reads each call: only the handshake, the list of tools and the send-message tool (`slack_send_message`) pass, and
-a send passes only while the console has asked that session to post a pull request (`slackGrant` on the session, set by
-`prOwnerPost` as it asks, for 30 minutes and 3 sends): to the one channel the owner agreed to, the first carrying the pull
-request's link and the rest replies in a thread (the decision brief), so nothing posts free text or outside the one post
-asked for. No search, read, schedule or draft, so a session cannot list or read their private Slack. A 401 from Slack marks
-the sign-in ended, and the mark stays until a renewal or a new connection works. `woodshed-slack` is not a name an admin can give a server. Turning the switch Off disconnects: it revokes the access and refresh token at Slack
-(`auth.revoke`; the row says when Slack did not confirm) and deletes the secret. A sign-in that cannot be renewed shows
-**Reconnect Slack** (`slackMcp: …` log lines, never a token). A passing pull request asks the session to post only while
-the sign-in works, to the channel the console's bot posts that project's pull requests to (the project's own, else Console
-settings'), never one typed here: after connecting, the row's one status line names each destination for the projects the
-person may use (`posts to #channel`, or `#a for project-a, #b for project-b`). With a channel set, connecting leaves posting
-Off, so turning it On is agreeing to what the line shows; with none, connecting turns it On, since nothing posts. Off, also
-when already selected, disconnects. A console that others reach with no sign-in (the dev console's app, which Open app and
-app shares reach) sets `WOODSHED_SLACK_SIGN_IN_REFUSED` to a reason: connecting still opens Slack's page, but the pasted
-address is refused and no sign-in is kept. Where the console has no secret store, the row cannot connect.
+public client, PKCE, redirect `http://localhost:3118/callback`, scope `chat:write` only), and since Slack sends the browser
+to an address that only a computer running claude answers, the person pastes the address it landed on (`/complete`). The
+console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
+runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
+no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
+console posts it itself (`prAnnouncer.mjs`, `postForOwner`) exactly as it does a shared session's, only with the owner's
+token on `chat.postMessage`: the same message (`PR title #number 🟢 Low risk`), the same channel choice (the project's own,
+else Console settings'), the decision brief in the thread, and no one tagged. It waits for the QA check as the bot's post
+does, writes nothing on GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
+anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
+back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel
+(`not_in_channel`), posts nothing and logs why. Turning the switch Off disconnects: it revokes the access and refresh token
+at Slack (`auth.revoke`; the row says when Slack did not confirm) and deletes the secret. A sign-in that cannot be renewed
+shows **Reconnect Slack**, and a store that cannot be read is logged, not taken for a sign-in that ended. The row's one status
+line names each destination for the projects the person may use (`posts to #channel`, or `#a for project-a, #b for
+project-b`). With a channel set, connecting leaves posting Off, so turning it On is agreeing to what the line shows; with
+none, connecting turns it On, since nothing posts. Off, also when already selected, disconnects. A console that others reach
+with no sign-in (the dev console's app, which Open app and app shares reach) sets `WOODSHED_SLACK_SIGN_IN_REFUSED` to a
+reason: connecting still opens Slack's page, but the pasted address is refused and no sign-in is kept. Where the console has
+no secret store, the row cannot connect.
 
 ### The orchestrator
 

@@ -3096,7 +3096,7 @@ export function createHandler({
     return places;
   }
   const slackPostChannels = (login) => slackPlaces.get(login) ?? [];
-  // Whether a destination is not the one they agreed to when they turned it On (so their sessions skip it).
+  // Whether a destination is not the one they agreed to when they turned it On (so the console does not post there).
   function slackPostChanged(login) {
     const saved = userSettings?.slackPost?.(login, { places: true });
     return Boolean(saved?.on) && slackPostChannels(login).some((d) => saved.places?.[d.project] !== d.channel);

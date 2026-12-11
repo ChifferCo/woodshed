@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSlackMcpLogin, eligible, offeredTo, SLACK_MCP } from './slackMcpLogin.mjs';
+import { createSlackMcpLogin, SLACK_MCP } from './slackMcpLogin.mjs';
 import { createUserSettings } from './userSettings.mjs';
 
 function setup({ token = { ok: true, access_token: 'xoxp-ACCESS', refresh_token: 'xoxe-REFRESH', expires_in: 43200, team: { name: 'Acme' } }, authTest = { ok: true, user: 'joel' }, renewal = null } = {}) {
@@ -106,37 +106,6 @@ test('a console that anyone with an app share reaches refuses the pasted address
   assert.equal(vault.size, 0);
 });
 
-test('only the owner\'s own claude session is offered woodshed-slack and passed by the relay', async () => {
-  const { userSettings } = setup();
-  await userSettings.setClaudeToken('joel', `sk-ant-oat01-${'a'.repeat(40)}`);
-  userSettings.setSlackConnection('joel', { name: 'joel', team: 'Acme' });
-  userSettings.setSlackPost('joel', { on: true, places: {} });
-  const own = { id: 'a', owner: 'joel', options: { agent: 'claude' }, credentialsGiven: { claude: true } };
-  const view = userSettings.view;
-  // The relay's gate, per session kind:
-  assert.equal(eligible(own, userSettings).ok, true);
-  for (const [name, session] of [
-    ['a team-key claude', { ...own, credentialsGiven: { claude: false } }],
-    ['a session not yet handed its token', { ...own, credentialsGiven: undefined }],
-    ['antigravity', { ...own, options: { agent: 'antigravity' } }],
-    ['codex', { ...own, options: { agent: 'codex' } }],
-    ['grok', { ...own, options: { agent: 'grok' } }],
-    ['a shared session', { id: 'b', owner: null, options: {} }],
-    ['a tainted session', { ...own, taintedAt: 1 }],
-  ]) assert.equal(eligible(session, userSettings).ok, false, name);
-  userSettings.setSlackExpired('joel', true);
-  assert.equal(eligible(own, userSettings).ok, false, 'an ended sign-in');
-  userSettings.setSlackExpired('joel', false);
-  userSettings.setSlackPost('joel', { on: false });
-  assert.equal(eligible(own, userSettings).ok, false, 'posting Off');
-  assert.equal(offeredTo({ ...own, taintedAt: 1 }, userSettings), false, 'a tainted session is not offered it');
-  assert.equal(typeof view, 'function');
-  assert.equal(offeredTo({ id: 'c', owner: null }, userSettings), false);
-  userSettings.setSlackExpired('joel', false);
-  assert.equal(offeredTo(own, userSettings), true, 'offered at the start to the owner\'s claude with their own token');
-  assert.equal(offeredTo({ ...own, options: { agent: 'codex' } }, userSettings), false);
-});
-
 test('a refusal seen stays until a renewal or a new connection works, and an old on flag is not carried into a first connection', async () => {
   const { login, userSettings, advance } = setup({ renewal: { ok: true, access_token: 'xoxp-NEW', expires_in: 43200 } });
   await login.complete('joel', landed(stateOf(login.begin('joel').url)));
@@ -165,4 +134,9 @@ test('a secret store that cannot be read is not a sign-in that is gone: nothing 
   assert.equal((await login.check('joel')).expired, false);
   userSettings.slackMcp = read;
   assert.equal(await login.accessToken('joel'), 'xoxp-ACCESS');
+});
+
+test('only chat:write is asked of Slack', () => {
+  const { login } = setup();
+  assert.equal(new URL(login.begin('joel').url).searchParams.get('scope'), 'chat:write');
 });

@@ -18,7 +18,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null, ownerSlackToken = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -117,7 +117,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ownerSlackToken, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -1735,64 +1735,63 @@ for (const [what, fields, author] of [
   });
 }
 
-test('a watched private session\'s pass note names the channel the bot posts to: the project\'s own, else the console\'s', async () => {
+test('the console posts a watched private session\'s passed pull request as its owner, to the channel the bot posts to: the project\'s own, else the console\'s', async () => {
   const connected = { name: 'joel', team: 'Acme' };
   const cases = [
     ['the default project\'s own channel, for a watch with no project', { on: true, connected, expired: false }, 'CPRJ0000001', 'project', 'CPRJ0000001'],
     ['else the console\'s PR channel', { on: true, connected, expired: false }, 'CWIDE000001', 'console', 'CWIDE000001'],
     ['nothing when the console has no channel', { on: true, connected, expired: false }, '', 'console', null],
-    ['nothing when their Slack sign-in ended: the session is not asked, so never asks for /mcp', { on: true, connected, expired: true }, 'CPRJ0000001', 'project', null],
+    ['nothing when posting is Off', { on: false, connected, expired: false }, 'CPRJ0000001', 'project', null],
+    ['nothing when their Slack sign-in ended', { on: true, connected, expired: true }, 'CPRJ0000001', 'project', null],
     ['nothing when they never connected', { on: true, connected: null, expired: false }, 'CPRJ0000001', 'project', null],
     ['nothing when the channel is not the one they agreed to (a project\'s own was removed, the console\'s applies)', { on: true, connected, expired: false, places: { r: 'CPRJ0000001', o: 'CPRJ0000001' } }, 'CWIDE000001', 'console', null],
   ];
   for (const [why, own, channel, from, expected] of cases) {
     const asked = [];
+    const posts = [];
     const slack = {
-      available: true, posts: [], async postPr() { return true; },
+      available: true, posts: [], async postPr(pr) { posts.push(pr); return { channel, ts: '1.2' }; },
       channelFor(project) { asked.push(project); return { channel, from }; },
     };
     // They agreed to each project's channel as it is, unless the case names others.
     const agreed = own.places ?? new Proxy({}, { get: () => channel });
     const userSettings = { slackPost: () => ({ ...own, places: agreed }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
-    const { fleet, github, statuses, session, calls } = await sessionWithPull({ createdAt: '2026-10-20T09:00:00Z', slack, userSettings });
+    const { fleet, github, statuses, session, calls } = await sessionWithPull({ createdAt: '2026-10-20T09:00:00Z', slack, userSettings, ownerSlackToken: async (login) => `xoxe-of-${login}` });
     session.owner = 'joel';
-    github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-20T09:00:00Z', state: 'open', head: { sha: 'def' }, user: { login: 'Joel' } });
+    github.pull = async (number) => ({ number, title: 'Add GTM', html_url: `https://github.com/o/r/pull/${number}`, created_at: '2026-10-20T09:00:00Z', state: 'open', head: { sha: 'def' }, user: { login: 'Joel' } });
     github.reviews = async () => approvedReview();
     github.checkRuns = async () => e2eRuns();
     statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/7' };
     await fleet.tick();
     const note = calls.statusd.filter((c) => c.path === '/send').map((c) => c.body.text).find((t) => /passed its review/.test(t));
     assert.ok(note, why);
+    assert.doesNotMatch(note, /Slack|woodshed-slack|\/mcp/, `${why}: the session is never asked to post, or to sign in`);
     if (expected) {
-      assert.match(note, new RegExp(`post it now to channel ID ${expected}`), why);
+      assert.equal(posts.length, 1, why);
+      assert.deepEqual([posts[0].as, posts[0].title, posts[0].url, posts[0].mention], ['xoxe-of-joel', 'Add GTM', 'https://github.com/o/r/pull/7', null], why);
       assert.ok(!asked.includes(null), `${why}: a watch's null project is resolved to the default project's name first`);
     } else {
-      assert.doesNotMatch(note, /woodshed-slack/, why);
+      assert.equal(posts.length, 0, why);
     }
-    assert.doesNotMatch(note, /\/mcp/, why);
   }
 });
 
-test('a session asked to post its pull request as its owner is not asked again once stopped and resumed on it', async () => {
-  const slack = { available: true, posts: [], async postPr() { return true; }, channelFor: () => ({ channel: 'CPRJ0000001', from: 'project' }) };
+test('a pull request the console posted as its owner is not posted again once its session is stopped and resumed on it', async () => {
+  const posts = [];
+  const slack = { available: true, posts: [], async postPr(pr) { posts.push(pr); return { channel: 'CPRJ0000001', ts: '1.2' }; }, channelFor: () => ({ channel: 'CPRJ0000001', from: 'project' }) };
   const userSettings = { slackPost: () => ({ on: true, connected: { name: 'joel', team: 'Acme' }, expired: false, places: new Proxy({}, { get: () => 'CPRJ0000001' }) }), usesOwnTokenForShared: () => false, reviewAgents: () => 'default', terminal: () => 'tmux', limitsFor: () => ({}) };
-  const { fleet, github, statuses, calls, store, advance } = setup({ slack, userSettings });
+  const { fleet, github, statuses, calls, store, advance } = setup({ slack, userSettings, ownerSlackToken: async () => 'xoxe-t' });
   const session = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
-  github.pull = async (number) => ({ number, title: 'Add GTM', created_at: '2026-10-21T10:05:00Z', state: 'open', head: { sha: 'abc' }, user: { login: 'joel' } });
+  github.pull = async (number) => ({ number, title: 'Add GTM', html_url: `https://github.com/o/r/pull/${number}`, created_at: '2026-10-21T10:05:00Z', state: 'open', head: { sha: 'abc' }, user: { login: 'joel' } });
   github.reviews = async () => [{ ...approvedReview()[0], commit_id: 'abc' }];
   github.checkRuns = async () => e2eRuns();
   statuses[session.id] = { state: 'done', prUrl: 'https://github.com/o/r/pull/9' };
   await fleet.tick();
   await fleet.tick();
-  const notes = () => calls.statusd.filter((c) => c.path === '/send' && c.id === session.id).map((c) => c.body.text).filter((t) => /passed its review/.test(t));
-  assert.equal(notes().length, 1);
-  assert.match(notes()[0], /post it now to channel ID CPRJ0000001/);
-  assert.deepEqual(session.ownerPostAsked.length, 1, 'kept on the session, keyed by repo and number');
-  assert.deepEqual([session.slackGrant.channel, session.slackGrant.number, session.slackGrant.sends, session.slackGrant.prUrl], ['CPRJ0000001', 9, 0, 'https://github.com/o/r/pull/9'], 'the relay passes this post, to this channel, and nothing before it is asked');
-  assert.ok(Number.isFinite(session.slackGrant.expiresAt), 'for a while, by the fleet\'s clock');
-  assert.equal(fleet.slackGrantOf(session).number, 9);
-  fleet.spendSlackGrant(session);
-  assert.equal(session.slackGrant.sends, 1);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].as, 'xoxe-t');
+  assert.match(store.state.slackOwnerPosted[0].key, /#9$/, 'remembered by repo and number, not on the session');
+  assert.equal(session.ownerPostAsked, undefined);
 
   await fleet.stop(session, 'idle for 1 h');
   store.state.slackPending = [];
@@ -1801,8 +1800,9 @@ test('a session asked to post its pull request as its owner is not asked again o
   advance(60_000);
   await fleet.tick();
   await fleet.tick();
-  assert.equal(notes().length, 2, 'the new watch tells the resumed session it passed');
-  assert.doesNotMatch(notes()[1], /woodshed-slack/, 'but does not ask for a second post');
+  const notes = calls.statusd.filter((c) => c.path === '/send' && c.id === session.id).map((c) => c.body.text).filter((t) => /passed its review/.test(t));
+  assert.equal(notes.length, 2, 'the new watch tells the resumed session it passed');
+  assert.equal(posts.length, 1, 'but nothing is posted a second time');
 });
 
 test('a My Woodshed session\'s pull request is watched on a console with no Slack, and again once resumed', async () => {

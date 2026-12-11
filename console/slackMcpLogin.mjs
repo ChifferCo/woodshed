@@ -1,8 +1,8 @@
-// Signing a person in to Slack's MCP server from My settings, for the sessions that post their pull request to Slack as
-// them (prAnnouncer.mjs). Slack's own Allow page, then the sign-in kept by the console in its secret store
-// (`users/<login>/slack-mcp`, userSettings.mjs) and nowhere else: never in a session, a Claude home or the shared Claude
-// settings. A session's claude reaches Slack through the console's MCP relay (mcpRelay.mjs, the `woodshed-slack` server),
-// which adds this sign-in's access token to each call of the owner's own claude session, renewed here when it runs out.
+// Signing a person in to Slack from My settings, so the console posts their sessions' pull requests as them
+// (prAnnouncer.mjs, with the person's own token on Slack's Web API: chat.postMessage). Slack's own Allow page, then the
+// sign-in kept by the console in its secret store (`users/<login>/slack-mcp`, userSettings.mjs) and nowhere else: never in
+// a session, a Claude home or the shared Claude settings, and no session posts. The token rotates (`xoxe-`), so the
+// console renews it here when it runs out.
 //
 // Slack's plugin has a client of its own (a public one: PKCE, no secret, no dynamic registration), whose redirect is
 // `http://localhost:3118/callback`. Slack sends the browser there, which fails to load on any computer that is not
@@ -11,16 +11,13 @@
 import crypto from 'node:crypto';
 
 export const SLACK_MCP = {
-  url: 'https://mcp.slack.com/mcp',
   // The plugin's own `.mcp.json` (slackapi/slack-mcp-plugin): `oauth.clientId` and `callbackPort`.
   clientId: '1601185624273.8899143856786',
   redirectUri: 'http://localhost:3118/callback',
   authorizeUrl: 'https://slack.com/oauth/v2_user/authorize',
   tokenUrl: 'https://slack.com/api/oauth.v2.user.access',
-  // The server a session's claude is handed, which is the relay's, not Slack's.
-  serverName: 'woodshed-slack',
-  // What posting a message and its thread reply needs, and finding one's own name.
-  scopes: ['chat:write', 'channels:read', 'groups:read', 'users:read'],
+  // All the console asks Slack for: posting a message and its thread reply as the person. (auth.test and auth.revoke need none.)
+  scopes: ['chat:write'],
 };
 
 const PENDING_MS = 10 * 60_000;
@@ -234,36 +231,4 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   }
 
   return { begin, complete, disconnect, check, accessToken };
-}
-
-/**
- * Whether a session is handed the `woodshed-slack` server when it starts: a private claude session of a person who
- * connected Slack and has their own Claude token saved (so it will run on their own plan).
- * @returns {boolean}
- */
-export function offeredTo(session, userSettings) {
-  const agent = session?.options?.agent;
-  if (!session?.owner || session.taintedAt || (agent && agent !== 'claude')) return false;
-  const view = userSettings.view(session.owner);
-  const slack = userSettings.slackPost(session.owner);
-  return Boolean(view.claudeToken?.set && slack.connected && !slack.expired);
-}
-
-/**
- * Whether a call to `woodshed-slack` is one the relay passes on: only the owner's own claude session, the one the
- * console handed the owner's Claude token to (`credentialsGiven`), never another agent, a team-key session, a shared
- * session, a review, a QA run or a question.
- * @returns {{ok: boolean, why?: string}}
- */
-export function eligible(session, userSettings) {
-  const agent = session?.options?.agent;
-  if (!session?.owner) return { ok: false, why: 'woodshed-slack is for a My Woodshed session\'s own owner' };
-  if (agent && agent !== 'claude') return { ok: false, why: 'woodshed-slack is only for a claude session' };
-  if (session.credentialsGiven?.claude !== true) return { ok: false, why: 'woodshed-slack is only for a session running on its owner\'s own Claude' };
-  if (session.taintedAt) return { ok: false, why: 'this session has seen production data, so it keeps no personal sign-in' };
-  const slack = userSettings.slackPost(session.owner);
-  if (!slack.connected) return { ok: false, why: 'its owner has not connected Slack' };
-  if (!slack.on) return { ok: false, why: 'its owner has not turned on posting their pull requests to Slack' };
-  if (slack.expired) return { ok: false, why: 'its owner\'s Slack sign-in has ended: they reconnect Slack on My settings' };
-  return { ok: true };
 }

@@ -66,61 +66,6 @@ export function classifyCall(body) {
   }
 }
 
-// The one tool of Slack's MCP server a session may call: the immediate send (a post, or a reply in its thread). Nothing
-// that searches or reads (the owner's private channels and messages), schedules, drafts or edits.
-const SEND_TOOL = /^(?:slack_)?(?:send|post)_message$/i;
-// What else a call to it may be: the handshake and the list of tools, which hold no data of the owner's.
-const PERSONAL_METHODS = new Set(['initialize', 'server/discover', 'notifications/initialized', 'notifications/cancelled', 'ping', 'tools/list']);
-const CHANNEL_KEYS = new Set(['channel', 'channel_id', 'channels', 'channel_ids']);
-
-// A post is asked of a session once (fleet.prOwnerPost): the grant lasts for a few sends, which must each carry the pull
-// request's link or be a reply in a thread (the decision brief), and expires.
-const MAX_GRANT_SENDS = 3;
-
-/**
- * What the personal Slack server's call may do for its owner: the handshake, the list of tools, and, only while the console
- * has asked this session to post a pull request, the send-message tool to the channel agreed to, with the pull request's link
- * in it or as a reply in a thread. Anything else, a batch, or a body that is no JSON-RPC, is refused.
- * @param {Buffer} body
- * @param {{channel: string, prUrl: string, sends: number, expiresAt: number}|null} grant  what the console asked of the session
- * @param {number} now
- * @returns {{body: Buffer, send?: boolean}|{refuse: string}}  `send`: the call spends one of the grant's sends
- */
-export function personalCall(body, grant, now = Date.now()) {
-  let message;
-  try {
-    message = JSON.parse(body.toString('utf8'));
-  } catch {
-    return { refuse: 'the call is not JSON' };
-  }
-  if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.method !== 'string') return { refuse: 'the call is not one JSON-RPC message' };
-  if (message.method === 'tools/call') {
-    const name = String(message.params?.name ?? '');
-    if (!SEND_TOOL.test(name)) return { refuse: `${name || 'this tool'} is not the send-message tool` };
-    if (!grant || grant.expiresAt <= now || grant.sends >= MAX_GRANT_SENDS) return { refuse: 'the console has not asked this session to post a pull request now' };
-    const named = [];
-    const strings = [];
-    let threaded = false;
-    const walk = (value, key) => {
-      if (value && typeof value === 'object') {
-        for (const [k, v] of Object.entries(value)) {
-          if (/thread/i.test(k) && v) threaded = true;
-          walk(v, Array.isArray(value) ? key : k);
-        }
-      } else if (typeof value === 'string') {
-        strings.push(value);
-        if (CHANNEL_KEYS.has(String(key).toLowerCase())) named.push(value);
-      }
-    };
-    walk(message.params?.arguments, '');
-    if (!named.length || named.some((c) => c !== grant.channel)) return { refuse: `${name} names no channel, or one that is not approved` };
-    if (!threaded && !strings.some((t) => t.includes(grant.prUrl))) return { refuse: `${name} is neither a reply in a thread nor a post carrying the pull request's link` };
-    return { body: Buffer.from(JSON.stringify(message)), send: true };
-  }
-  if (!PERSONAL_METHODS.has(message.method)) return { refuse: `${message.method} is not a call this session may make` };
-  return { body: Buffer.from(JSON.stringify(message)) };
-}
-
 /** Reads a request's body up to `cap` bytes, then pauses it: `complete` says whether the whole of it was read. */
 function peekBody(req, cap) {
   return new Promise((resolve) => {
@@ -180,12 +125,9 @@ function subjectOf(session) {
  * @param {{servers: ReturnType<typeof import('./mcpServers.mjs').createMcpServers>, issuer: {sign: Function},
  *          fleet: {taint: (session: object, opts: object) => Promise<object>, isLocked?: (session: object) => boolean},
  *          repoOf: (session: object) => string|null, now?: () => number}} opts
- *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws;
- *   `personal` is the one server whose sign-in is a person's own (Slack's, slackMcpLogin.mjs): `{server: {name, url},
- *   eligible(session) -> {ok, why}, authorization(session) -> Promise<string>, grant(session) -> what the console asked of
- *   the session, spend(session) -> one send used}`, which a call reaches only from the owner's own claude session
+ *   `repoOf` names the session's project's repo; `fleet.taint` locks the session down and marks it, or throws
  */
-export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now, personal = null }) {
+export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now }) {
   const tokens = new Map();
   const headers = new Map();
   // The first relayed call of each session to each server, logged once.
@@ -241,7 +183,6 @@ export function createMcpRelay({ servers, issuer, fleet, repoOf, now = Date.now,
   }
 
   async function authOf(session, server) {
-    if (server.auth === 'person') return { authorization: `Bearer ${await personal.authorization(session)}` };
     if (server.auth === 'oidc') return { authorization: `Bearer ${await tokenFor(session, server)}` };
     if (server.auth === 'header') {
       const value = await headerFor(server);
@@ -278,7 +219,6 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     }, (answer) => {
       const back = {};
       for (const [name, value] of Object.entries(answer.headers)) if (!RESPONSE_DROPPED.has(name)) back[name] = value;
-      if (server.auth === 'person' && answer.statusCode === 401) personal.refused?.(session);
       if (answer.statusCode === 401 || answer.statusCode === 403) {
         console.warn('mcpRelay: the MCP server refused what the console added', { sessionId: session.id, server: server.name, auth: server.auth, status: answer.statusCode });
       }
@@ -319,11 +259,9 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     };
     if (!session) return refuse(401, 'not an active Woodshed session', { message: 'mcpRelay: refused, no active session has that token', fields: { from: req.socket.remoteAddress } });
     const path = serverOfPath(new URL(req.url, 'http://console').pathname);
-    // An admin's server already registered under that name stays what it was.
-    const isPersonal = Boolean(personal && path?.name === personal.server.name && !servers.get(path.name));
-    const server = isPersonal ? { ...personal.server, production: false, auth: 'person' } : path ? servers.get(path.name) : null;
+    const server = path ? servers.get(path.name) : null;
     if (!server) return refuse(404, `this console has no MCP server called ${path?.name ?? ''}`, { message: 'mcpRelay: refused, no such server', fields: { sessionId: session.id, server: path?.name ?? null } });
-    const allowed = isPersonal ? personal.eligible(session) : serverEligibility(server, session, repoOf(session));
+    const allowed = serverEligibility(server, session, repoOf(session));
     if (!allowed.ok) {
       return refuse(403, allowed.why, { message: 'mcpRelay: refused', fields: { sessionId: session.id, server: server.name, production: server.production, owner: session.owner ?? null, why: allowed.why } });
     }
@@ -385,18 +323,6 @@ function forward(req, res, session, server, suffix, added, sent = null) {
           { message: 'mcpRelay: refused, the session was not locked down', fields: { sessionId: session.id, server: server.name, owner: session.owner, why } });
       }
     }
-    // The personal Slack server writes as the person, so only the send-message tool is passed, while posting is On (eligible) and
-    // to the channel the console showed them for this project (`personal.channels`): no search, read, schedule or draft.
-    if (isPersonal && req.method === 'POST') {
-      const peeked = await peekBody(req, PEEK_BYTES);
-      const verdict = peeked.complete ? personalCall(Buffer.concat(peeked.chunks), personal.grant(session), now()) : { refuse: 'the call is too large' };
-      if (verdict.refuse) {
-        return refuse(403, `${verdict.refuse}: this session may post to Slack only the pull request the console asked it to, to the channel its owner agreed to on My settings`,
-          { message: 'mcpRelay: refused, a Slack call outside what the owner agreed to', fields: { sessionId: session.id, server: server.name, owner: session.owner ?? null, why: verdict.refuse } });
-      }
-      if (verdict.send) personal.spend(session);
-      sent = { body: verdict.body };
-    }
     let added;
     try {
       added = await authOf(session, server);
@@ -417,7 +343,7 @@ function forward(req, res, session, server, suffix, added, sent = null) {
     }
     // The server changed while the auth was made (made production, moved, its auth changed): the call was decided on a
     // record that is no longer it, and does not go. The next one is decided on the new record.
-    const latest = isPersonal ? server : servers.get(server.name);
+    const latest = servers.get(server.name);
     const fields = (s) => s && JSON.stringify([s.url, s.production, s.shared, s.people, s.repos, s.auth, s.audience, s.header, s.headerSavedAt ?? null]);
     if (fields(latest) !== fields(server)) {
       return refuse(409, `${server.name} changed while this call was made: try it again`,

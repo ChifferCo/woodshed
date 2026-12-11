@@ -404,15 +404,13 @@ const MESSAGE_PREVIEW_CHARS = 200;
  *   `repoTriggers`: each repo's label and its switches for labels and /woodshed comments (repoTriggers.mjs); without
  *   it, every repo has the console's label and both on
  */
-// How long a session may send the post it was asked for through the relay (mcpRelay.mjs, personalCall).
-const SLACK_GRANT_MS = 30 * 60_000;
 
 export function createFleet({
   config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -424,7 +422,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, ownerPostAsked: prOwnerPostAsked, ownerPostMark: prOwnerPostMark, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2071,23 +2069,14 @@ export function createFleet({
     if (session && pings) await safely('assignee message', () => pings.gaveUp(session, pull));
   }
 
-  // The session's own record of the pull requests it was asked to post, by repo and number: it outlives a watch, which
-  // a stop ends and a resume starts again, so a pull request already posted is not asked for twice.
-  function ownerPostKey(item) { return `${item.repo ?? ''}#${item.number}`; }
-  function prOwnerPostAsked(item) { return Boolean(find(item.sessionId)?.ownerPostAsked?.includes(ownerPostKey(item))); }
-  function prOwnerPostMark(item) {
-    const session = find(item.sessionId);
-    if (session && !prOwnerPostAsked(item)) update(session, { ownerPostAsked: [...(session.ownerPostAsked ?? []), ownerPostKey(item)] });
-  }
-
-  // Whether the watched pull request's owner asked their session to post it to Slack as them, and where: the channel the
-  // console's bot posts this project's pull requests to (the project's own, else the console's). Null when they did not,
-  // when their Slack sign-in is not working (the session skips the post rather than ask for one), or when there is no channel.
+  // Whether the watched pull request's owner asked for it to be posted to Slack as them, which the console does itself with
+  // their own token (prAnnouncer.mjs, postForOwner): to the channel the console's bot posts this project's pull requests to
+  // (the project's own, else the console's). Null when they did not, when their Slack sign-in is not working, or when there
+  // is no channel or it is not the one they agreed to.
   function prOwnerPost(item) {
     const session = find(item.sessionId);
     const owner = session?.owner;
-    // Only claude's sessions have the Slack plugin to post with.
-    const own = owner && runsClaude(session) && userSettings?.slackPost?.(owner, { places: true });
+    const own = owner && ownerSlackToken && userSettings?.slackPost?.(owner, { places: true });
     if (!own?.on || !own.connected || own.expired) return null;
     // A watch keeps null for the default project, which has a channel of its own to resolve.
     const project = item.project ?? defaultProject(config).name;
@@ -2098,21 +2087,7 @@ export function createFleet({
       if (channel) console.log('fleet: Slack post skipped, the channel is not the one the owner agreed to', { project, owner });
       return null;
     }
-    // What the session may send for this pull request through the relay (mcpRelay.mjs): the post and its thread replies, to this
-    // channel, for a while. Set as it is asked, so no send can come before it.
-    const repo = item.repo ?? projectNamed(config, project)?.repo;
-    update(session, { slackGrant: { channel, number: item.number, prUrl: `https://github.com/${repo}/pull/${item.number}`, sends: 0, expiresAt: now() + SLACK_GRANT_MS } });
-    return { channel };
-  }
-
-  /** @returns {{channel: string, number: number, prUrl: string, sends: number, expiresAt: number}|null} what the console asked of the session */
-  function slackGrantOf(session) {
-    return find(session?.id)?.slackGrant ?? null;
-  }
-
-  function spendSlackGrant(session) {
-    const live = find(session?.id);
-    if (live?.slackGrant) update(live, { slackGrant: { ...live.slackGrant, sends: live.slackGrant.sends + 1 } });
+    return { token: () => ownerSlackToken(owner) };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.
@@ -4050,7 +4025,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, slackGrantOf, spendSlackGrant, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

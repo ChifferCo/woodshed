@@ -48,6 +48,14 @@ test('a post goes to the channel as the bot, with the token read for that post',
   assert.deepEqual(calls.posts[0].body, { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>' });
 });
 
+test('a post made as a person uses their own token for the post and its thread reply, and never reads the bot\'s', async () => {
+  const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1730000000.000100' } });
+  const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });
+  assert.deepEqual(await slack.postPr({ title: 'Add GTM', url: 'https://github.com/o/r/pull/7', brief: 'the brief', mention: 'U01ANA00001', as: 'xoxe-OWNER' }), { channel: 'C0123456789', ts: '1730000000.000100' });
+  assert.deepEqual(calls.reads, [], 'the bot\'s token is not read');
+  assert.ok(calls.posts.length >= 2 && calls.posts.every((p) => p.headers.authorization === 'Bearer xoxe-OWNER'), 'the post, the brief and the mention all as them');
+});
+
 test('the decision brief is a reply in the thread of the pull request\'s post', async () => {
   const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, ts: '1730000000.000100' } });
   const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });

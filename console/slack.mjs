@@ -216,12 +216,14 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
    * without a restart.
    * @param {string} method  e.g. `chat.postMessage`
    * @param {object} body
+   * @param {string|null} [as]  a person's own token to call with, in place of the bot's
    * @returns {Promise<object|null>}  Slack's answer when it said ok; null with no token yet, or a refusal, logged
    * @throws {Error}  when Slack or Secrets Manager could not be reached, which is worth trying again
    */
-  async function call(method, body) {
-    if (!secrets) return null;
-    const token = await savedToken();
+  async function call(method, body, as = null) {
+    // `as`: a person's own token, which posts as them (their pull request, prAnnouncer.mjs); the bot's otherwise.
+    if (!secrets && !as) return null;
+    const token = as ?? await savedToken();
     if (!token) {
       console.log('slack: no bot token yet, nothing sent', { method });
       return null;
@@ -323,17 +325,17 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
    * reply is best effort: once the post is in, a brief Slack refuses or rate limits must not post the line again.
    * The channel is chosen once, before the post, so the brief and the mention land in the post's thread even when
    * the setting changes meanwhile.
-   * @param {{title: string, url: string, tier?: string|null, brief?: string|null, mention?: string|null, project?: string|null}} args  `tier`
+   * @param {{title: string, url: string, tier?: string|null, brief?: string|null, mention?: string|null, project?: string|null, as?: string|null}} args  `as` is a person's own token, to post as them; `tier`
    *   as for `prMessage`; `brief` is Markdown, its quotes already through `plainText`; `mention` is the Slack member ID
    *   of the person to tag in the thread, after the brief; `project` is the pull request's project, whose own channel
    *   it goes to when it has one
    * @returns {Promise<{channel: string, ts: string|null}|null>}  where the post is, or null when Slack did not take it
    */
-  async function postPr({ title, url, tier, brief = null, mention = null, project = null }) {
+  async function postPr({ title, url, tier, brief = null, mention = null, project = null, as = null }) {
     const { channel: to, from } = channelFor(project);
     if (!to) return null;
     console.log('slack: pull request channel chosen', { project, channel: from });
-    const posted = await call('chat.postMessage', { channel: to, text: prMessage({ title, url, tier }) });
+    const posted = await call('chat.postMessage', { channel: to, text: prMessage({ title, url, tier }) }, as);
     if (!posted) return null;
     const post = { channel: to, ts: posted.ts ?? null };
     console.log('slack: pull request posted', { url, channel: to });
@@ -343,11 +345,11 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
       return post;
     }
     try {
-      const replied = await reply({ channel: to, threadTs: posted.ts, markdown: brief });
+      const replied = await reply({ channel: to, threadTs: posted.ts, markdown: brief, as });
       console.log('slack: decision brief replied in the thread', { url, replied });
       // A mention is plain `text`: mrkdwn documents `<@U…>`, which markdown_text does not.
       if (replied && MEMBER_RE.test(mention ?? '')) {
-        const tagged = await call('chat.postMessage', { channel: to, thread_ts: posted.ts, text: `<@${mention}> this one is yours to decide.` });
+        const tagged = await call('chat.postMessage', { channel: to, thread_ts: posted.ts, text: `<@${mention}> this one is yours to decide.` }, as);
         console.log('slack: assignee mentioned in the thread', { url, user: mention, tagged: Boolean(tagged) });
       }
     } catch (err) {
@@ -358,13 +360,13 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
 
   /**
    * A reply in a thread, as Markdown, which Slack renders itself. A long one goes in several replies.
-   * @param {{channel: string, threadTs: string, markdown: string}} args
+   * @param {{channel: string, threadTs: string, markdown: string, as?: string|null}} args  `as`: a person's own token, to reply as them
    * @returns {Promise<boolean>}  whether Slack took every part
    */
-  async function reply({ channel: to, threadTs, markdown }) {
+  async function reply({ channel: to, threadTs, markdown, as = null }) {
     const parts = splitMarkdown(markdown);
     for (const part of parts) {
-      if (!(await call('chat.postMessage', { channel: to, thread_ts: threadTs, markdown_text: part, unfurl_links: false }))) return false;
+      if (!(await call('chat.postMessage', { channel: to, thread_ts: threadTs, markdown_text: part, unfurl_links: false }, as))) return false;
     }
     console.log('slack: thread reply posted', { channel: to, threadTs, parts: parts.length, chars: markdown.length });
     return true;

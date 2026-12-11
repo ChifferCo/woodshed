@@ -43,7 +43,7 @@ export const TERMINALS = Object.freeze(['tmux', 'herdr']);
 const CLAUDE_TOKEN = 'claude-token';
 const CODEX_AUTH = 'codex-auth';
 const GITHUB = 'github';
-// The person's Slack MCP sign-in (slackMcpLogin.mjs): kept here and nowhere else, never in a session, a Claude home or the
+// The person's Slack sign-in (slackMcpLogin.mjs): kept here and nowhere else, never in a session, a Claude home or the
 // shared Claude settings. The console's MCP relay adds it to the calls of the owner's own claude session.
 const SLACK_MCP = 'slack-mcp';
 const OWN_FILES = 'own-files';
@@ -699,11 +699,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   /**
-   * Whether the person's private sessions post their pull request to Slack as them, with the Slack MCP, once it passed
+   * Whether the console posts the person's private sessions' pull requests to Slack as them, with their own token, once it passed
    * its review and suites (prAnnouncer.mjs). Off by default, and On only with Slack connected (setSlackConnection): the
    * channel is the bot's own for the project, never typed here.
    * @param {{on?: boolean, places?: Record<string, string>}} values  `places`: each project's channel as shown to the person
-   *   when they turned it On; a session posts only where this says, so a channel changed since is not posted to unasked
+   *   when they turned it On; the console posts only where this says, so a channel changed since is not posted to unasked
    * @throws {Error}  shown on the page, for On with no Slack sign-in
    */
   function setSlackPost(login, values) {
@@ -716,7 +716,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   /**
-   * Remembers (or forgets, with null) that the console holds a Slack MCP sign-in for the person, and who it is.
+   * Remembers (or forgets, with null) that the console holds a Slack sign-in for the person, and who it is.
    * Forgetting turns posting off: there is nothing to post with.
    * @param {{name: string|null, team: string|null}|null} who
    */
@@ -728,7 +728,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     console.log('userSettings: Slack connection changed', { login, connected: Boolean(who) });
   }
 
-  /** The person's Slack MCP sign-in, as JSON text, or null. Only the console's relay and Disconnect read it. */
+  /** The person's Slack sign-in, as JSON text, or null. Only the console's own posting and Disconnect read it. */
   async function slackMcp(login) {
     if (!secrets || secrets.configured?.() === false) return null;
     return secrets.read(userSecretName(login, SLACK_MCP));
@@ -743,7 +743,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     if (secrets && secrets.configured?.() !== false) await secrets.remove(userSecretName(login, SLACK_MCP));
   }
 
-  /** The sign-in stopped working (or works again): the row says Reconnect, and sessions skip the post. */
+  /** The sign-in stopped working (or works again): the row says Reconnect, and the console posts nothing for them. */
   function setSlackExpired(login, expired) {
     const saved = recordFor(login)?.slackPost;
     if (!saved?.connected || Boolean(saved.expired) === Boolean(expired)) return;

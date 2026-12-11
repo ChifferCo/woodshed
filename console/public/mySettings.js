@@ -774,7 +774,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
   }
 
-  // Whether your sessions post their pull request to Slack as you, with the Slack MCP, once it passed its review and
+  // Whether the console posts your sessions' pull requests to Slack as you, with your own token, once one passed its review and
   // suites (prAnnouncer.mjs). Off by default. Turning it On signs you in to Slack from here (slackMcpLogin.mjs): Slack's
   // own Allow page opens, and since it sends the browser to an address only a computer running claude answers, you paste
   // the address it landed on. The sign-in is kept for your private sessions; the channel is the bot's own, never typed.
@@ -876,7 +876,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       note.push(current.expired ? 'Slack sign-in expired' : `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`);
       note.push(` \u00b7 ${channels.length > 1 ? `posts to ${places.map((d) => `${d.channel} for ${d.project}`).join(', ')}` : channels.length ? `posts to ${channels[0]}` : 'no PR channel set yet'}`);
     }
-    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so your sessions skip it. Turn it Off and On again to agree to the new one.'));
+    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so nothing is posted there. Turn it Off and On again to agree to the new one.'));
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
     const controls = [
       seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',

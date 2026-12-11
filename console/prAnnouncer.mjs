@@ -29,6 +29,8 @@ import { pullRequestFilters } from '../shared/workflowFile.mjs';
 
 const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
+// How long a My Woodshed pull request's owner post is remembered, so a watch started again never posts it twice.
+const OWNER_POSTED_KEPT_MS = 90 * 24 * 3_600_000;
 // A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
 // calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
 const AUTO_MERGE_EVERY_MS = 5 * 60_000;
@@ -86,8 +88,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
  *          githubOf?: ((project: string) => object)|null, defaultProjectName?: () => string|null, gates?: (project: string|null) => Promise<object|null>, now?: () => number, giveUpMs?: () => number, qaWaitMs?: () => number,
  *          events?: {dropped?: (item: object, why: string) => Promise<void>|void,
  *                    feedback?: (item: object, text: string, opts: {stillWanted: () => Promise<boolean>, sha: string, untilMs: () => number}) => Promise<boolean|'later'>|boolean|'later',
- *                    ownerPostAsked?: (item: object) => boolean, ownerPostMark?: (item: object) => void,
- *                    ownerPost?: (item: object) => {channel: string|null}|null,
+ *                    ownerPost?: (item: object) => {token: () => Promise<string>}|null,
  *                    listening?: (item: object) => 'yes'|'elsewhere'|'ended',
  *                    resumable?: (item: object) => boolean,
  *                    sameRepo?: (item: object) => boolean,
@@ -121,6 +122,9 @@ export function createPrAnnouncer({
   const pending = () => (state.slackPending ??= []);
   // Posted pull requests, followed for a conflict with their base branch while their session can be resumed.
   const followed = () => (state.slackPosted ??= []);
+  // The My Woodshed pull requests the console posted as their owner, by repo and number: the once-per-pull-request check of
+  // a watch, which a stop and a resume start again.
+  const ownerPosted = () => (state.slackOwnerPosted ??= []);
   const postedCheckedAt = new Map();
   // Watches that ran out, by session id, each the item keys of its own: one is not started again for the same session
   // until it is resumed (renew), so a session back on an old pull request does not start its wait over. A session's
@@ -310,20 +314,52 @@ export function createPrAnnouncer({
     item.passedSha = sha;
     store.save();
     console.log('slack: watched pull request passed its review and suites', { number: item.number, sessionId: item.sessionId, sha: sha.slice(0, 7) });
-    // The owner's own Slack post is asked of the session once for the pull request, not again for a fix pushed after.
-    const post = item.ownPostAsked || events.ownerPostAsked?.(item) ? null : events.ownerPost?.(item) ?? null;
-    const heard = await events.feedback?.(item, passedNotesFor({ number: item.number, sha, review, suites, gates, post }), { stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now() });
+    const heard = await events.feedback?.(item, passedNotesFor({ number: item.number, sha, review, suites, gates }), { stillWanted: stillWanted(item, before.run, sha), sha, untilMs: () => Date.parse(item.since) + giveUpMs() - now() });
     if (heard === 'later') untold(item, before);
-    else if (heard === true) {
-      told(item);
-      if (post) {
-        item.ownPostAsked = true;
-        events.ownerPostMark?.(item);
-        store.save();
-        console.log('slack: session asked to post its pull request as its owner', { number: item.number, sessionId: item.sessionId, channel: Boolean(post.channel) });
-      }
-    }
+    else if (heard === true) told(item);
     return heard;
+  }
+
+  // A My Woodshed session's pull request that passed its review and suites, when its owner has posting On: the console posts
+  // it to Slack as them, with their own token on Slack's Web API, exactly as it posts a shared session's (the same message,
+  // channel choice and decision brief in the thread, no mention, nothing written on GitHub). Once per pull request, whatever
+  // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
+  // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
+  const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
+  async function postForOwner(item, { pull, review, runs, suites, gates }) {
+    if (!events.ownerPost || !slack?.postPr) return;
+    const key = ownerKey(item);
+    if (ownerPosted().some((e) => e.key === key) || item.ownerPostRefusedSha === pull.head.sha) return;
+    const plan = events.ownerPost(item);
+    if (!plan) return;
+    // The brief waits for the QA check, as the bot's does, and the pull request is read again at the next check.
+    const qa = qaFor(item, pull, runs, gates?.qa ?? null);
+    if (qa.waiting) return;
+    let token;
+    try {
+      token = await plan.token();
+    } catch (err) {
+      console.warn('slack: the owner\'s Slack sign-in could not be used, nothing posted for them', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
+      return;
+    }
+    const [comments, reviewRuns] = await Promise.all([gh(item).issueComments(item.number), reviewRunsFor(item, runs, pull.head.sha, gates)]);
+    const brief = buildBrief({ pull, review, runs, comments: comments ?? [], suites, qa, gates, reviewRuns, ownApp: ownApp(), commentUrl: null });
+    const entry = { key, at: new Date(now()).toISOString() };
+    state.slackOwnerPosted = [...ownerPosted().filter((e) => now() - Date.parse(e.at) < OWNER_POSTED_KEPT_MS), entry];
+    store.save();
+    let posted = null;
+    try {
+      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? brief.tier : undefined, brief: brief.slack, mention: null, project: projectOf(item), as: token });
+    } catch (err) {
+      console.warn('slack: the pull request could not be posted as its owner', { number: item.number, message: firstLine(err) });
+    }
+    if (!posted) {
+      state.slackOwnerPosted = ownerPosted().filter((e) => e !== entry);
+      item.ownerPostRefusedSha = pull.head.sha;
+      store.save();
+      return;
+    }
+    console.log('slack: pull request posted as its owner', { number: item.number, sessionId: item.sessionId, project: projectOf(item) });
   }
 
   // The pull request conflicts with its base branch: the session hears it once for each head commit, so a merge that
@@ -421,6 +457,8 @@ export function createPrAnnouncer({
     const heard = conflicts(latest) ? await tellConflict(item, latest, gates)
       : passed ? await tellPassed(item, pull, review, suites, gates) : await feedBack(item, pull, review, suites, runs, gates);
     if (heard === false) return drop(item, 'its session ended');
+    // A pass is posted for its owner too, when they asked for it (postForOwner), whether or not its session was told just now.
+    if (passed && !conflicts(latest)) await postForOwner(item, { pull, review, runs, suites, gates });
   }
 
   // Once per pull request: the session is told of the approval and the post waits, so the review's notes are at least read.
