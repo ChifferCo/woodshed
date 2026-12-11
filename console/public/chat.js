@@ -568,7 +568,8 @@
         const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !isOn(q, qi, oi) }, '✓');
         const row = h('button', {
           type: 'button', class: 'chat-opt', 'aria-pressed': isOn(q, qi, oi) ? 'true' : 'false', onclick: () => pick(q, qi, oi),
-        }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`), h('span', { class: 'chat-opt-label' }, label), mark);
+        }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`),
+        h('span', { class: 'chat-opt-label' }, label, q.descriptions?.[oi] && h('span', { class: 'chat-opt-desc' }, q.descriptions[oi])), mark);
         rows.push({ q, qi, oi, row, mark });
         return row;
       };
@@ -628,7 +629,10 @@
         && h('p', { class: 'chat-ask-error', role: 'alert' }, `Not answered: ${sent.error}. `, agentTab('Answer in the TUI tab'));
       return h('div', { class: `chat-ask${live ? ' is-open' : ''}` },
         h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()} asks`), h('span', { class: 'chat-ask-state' }, said)),
-        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' }, h('p', null, q.question, q.multiSelect && h('span', { class: 'chat-ask-many' }, ' · pick any')), optionList(q, qi))),
+        // The question as claude wrote it, markdown and all: a plan put to the person is paragraphs, lists and code.
+        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' },
+          h('div', { class: 'chat-said chat-ask-text' }, markdownNodes(q.question)),
+          q.multiSelect && h('p', { class: 'chat-ask-many' }, 'Pick any'), optionList(q, qi))),
         refused, foot);
     }
 
