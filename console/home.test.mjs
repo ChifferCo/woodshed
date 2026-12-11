@@ -605,3 +605,11 @@ test('a shared row\'s count is of its own sessions\' pieces, never of one merely
   const ready = Home.summarize(mixed, opts).sections.find((x) => x.key === 'ready').tree;
   assert.deepEqual(shape(ready), [{ head: 'h', group: { shown: 1, total: 1 }, kids: [{ row: ['k', 'x'] }] }]);
 });
+
+test('three generations on one pull request are one row, led by the eldest, and drawn', () => {
+  const draft = () => [pr(5, { state: 'draft' })];
+  // Listed child first: the middle one must not lead, or the row would sit under itself and never be drawn.
+  const sessions = [mine('c', { startedFrom: 'm', prs: draft() }), mine('m', { startedFrom: 'g', prs: draft() }), mine('g', { prs: draft() })];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['g', 'c', 'm'] }]);
+});

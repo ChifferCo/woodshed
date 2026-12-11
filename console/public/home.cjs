@@ -129,9 +129,11 @@
       const at = joined.length ? units.indexOf(joined[0]) : units.length;
       units = units.filter((u) => !joined.includes(u));
       units.splice(Math.min(at, units.length), 0, unit);
-      // Led by the one that started another of the row's, when one did: it is the group's own. Else by the first.
+      // Led by the topmost of the row's that started another of them, when one did: it is the group's own. Else by the
+      // first. (A middle one leading would put the row under its own top one, that is under itself.)
       const all = [unit.s, ...unit.also].sort((a, b) => rows.findIndex((r) => r.s === a) - rows.findIndex((r) => r.s === b));
-      const lead = all.find((a) => all.some((b) => b !== a && isAncestor(a, b))) ?? all[0];
+      const topmost = (a) => !all.some((b) => b !== a && isAncestor(b, a));
+      const lead = all.find((a) => topmost(a) && all.some((b) => b !== a && isAncestor(a, b))) ?? all[0];
       Object.assign(unit, { s: lead, text: rows.find((r) => r.s === lead).text, also: all.filter((x) => x !== lead) });
     }
     const nodeOf = new Map();
@@ -143,7 +145,9 @@
     const place = (node, s) => {
       if (node.placed) return;
       node.placed = true;
-      const parent = groups.parentOf.get(s.id);
+      // Up past the row's own sessions: one shared row is never under itself.
+      let parent = groups.parentOf.get(s.id);
+      while (parent && nodeOf.get(parent.id) === node) parent = groups.parentOf.get(parent.id);
       if (!parent) {
         roots.push(node);
         return;
