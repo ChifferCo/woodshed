@@ -476,15 +476,18 @@ test('the personal Slack server gets its owner\'s token added to the owner\'s ow
   const send = async (body) => { session = own; return fetch(`${base}/mcp/woodshed-slack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); };
   const before = seen.length;
   assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0ELSEWHERE', text: 'x' } }))).status, 403, 'a write to a channel they did not agree to');
-  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { text: 'x' } }))).status, 403, 'a write naming no channel');
+  assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { text: 'x' } }))).status, 403, 'a send naming no channel');
   assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', thread: { channel: 'C0ELSEWHERE' } } }))).status, 403, 'any channel named in it must be approved');
   assert.equal((await send('[{"jsonrpc":"2.0","id":1,"method":"ping"}]')).status, 403, 'a batch is not passed');
   assert.equal((await send('nonsense')).status, 403);
   assert.equal(seen.length, before, 'no write reached Slack');
   assert.equal((await send(rpc('tools/call', { name: 'slack_send_message', arguments: { channel_id: 'C0APPROVED1', text: 'x' } }))).status, 200, 'a write to the approved channel');
-  assert.equal((await send(rpc('tools/call', { name: 'slack_search_public', arguments: { query: 'x' } }))).status, 200, 'a read');
+  for (const tool of ['slack_search_public', 'slack_read_channel', 'slack_schedule_message', 'slack_search_channels']) {
+    assert.equal((await send(rpc('tools/call', { name: tool, arguments: { channel_id: 'C0APPROVED1', query: 'x' } }))).status, 403, `${tool} is not the send tool`);
+  }
+  assert.equal((await send(rpc('resources/list', {}))).status, 403);
   assert.equal((await send(rpc('tools/list', {}))).status, 200);
-  assert.equal(seen.length, before + 3);
+  assert.equal(seen.length, before + 2, 'only the send and the list of tools reached Slack');
   upstream.removeAllListeners('request');
   upstream.on('request', (req, res) => { req.resume(); res.writeHead(401).end('{}'); });
   assert.equal((await call(own)).status, 401);

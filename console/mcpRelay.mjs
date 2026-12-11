@@ -66,13 +66,16 @@ export function classifyCall(body) {
   }
 }
 
-// A tool of Slack's MCP server whose name starts like this only reads. Any other tool may write, so it must name a channel.
-const READ_TOOL = /^(?:slack_)?(?:search|read|list|get|find|lookup)/i;
+// The one tool of Slack's MCP server a session may call: the immediate send (a post, or a reply in its thread). Nothing
+// that searches or reads (the owner's private channels and messages), schedules, drafts or edits.
+const SEND_TOOL = /^(?:slack_)?(?:send|post)_message$/i;
+// What else a call to it may be: the handshake and the list of tools, which hold no data of the owner's.
+const PERSONAL_METHODS = new Set(['initialize', 'server/discover', 'notifications/initialized', 'notifications/cancelled', 'ping', 'tools/list']);
 const CHANNEL_KEYS = new Set(['channel', 'channel_id', 'channels', 'channel_ids']);
 
 /**
- * What the personal Slack server's call may do for its owner: a tool call that may write names only the channels they agreed
- * to. A body that is no JSON-RPC, or a batch, is refused.
+ * What the personal Slack server's call may do for its owner: the handshake, the list of tools, and the send-message tool to
+ * the channels they agreed to. Anything else, a batch, or a body that is no JSON-RPC, is refused.
  * @param {Buffer} body
  * @param {string[]} approved  the channel IDs this session's project posts to, as its owner was shown them
  * @returns {{body: Buffer}|{refuse: string}}
@@ -87,15 +90,16 @@ export function personalCall(body, approved) {
   if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.method !== 'string') return { refuse: 'the call is not one JSON-RPC message' };
   if (message.method === 'tools/call') {
     const name = String(message.params?.name ?? '');
-    const args = message.params?.arguments && typeof message.params.arguments === 'object' ? message.params.arguments : {};
+    if (!SEND_TOOL.test(name)) return { refuse: `${name || 'this tool'} is not the send-message tool` };
     const named = [];
     const walk = (value, key) => {
       if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? key : k);
       else if (typeof value === 'string' && CHANNEL_KEYS.has(String(key).toLowerCase())) named.push(value);
     };
-    walk(args, '');
-    if (named.some((c) => !approved.includes(c))) return { refuse: `${name || 'this tool'} names a channel that is not approved` };
-    if (!READ_TOOL.test(name) && !named.length) return { refuse: `${name || 'this tool'} may write and names no approved channel` };
+    walk(message.params?.arguments, '');
+    if (!named.length || named.some((c) => !approved.includes(c))) return { refuse: `${name} names no channel, or one that is not approved` };
+  } else if (!PERSONAL_METHODS.has(message.method)) {
+    return { refuse: `${message.method} is not a call this session may make` };
   }
   return { body: Buffer.from(JSON.stringify(message)) };
 }
@@ -364,8 +368,8 @@ function forward(req, res, session, server, suffix, added, sent = null) {
           { message: 'mcpRelay: refused, the session was not locked down', fields: { sessionId: session.id, server: server.name, owner: session.owner, why } });
       }
     }
-    // The personal Slack server writes as the person, so a write goes only where they agreed: while posting is On (eligible),
-    // and to the channel the console showed them for this project (`personal.channels`). Reads are passed.
+    // The personal Slack server writes as the person, so only the send-message tool is passed, while posting is On (eligible) and
+    // to the channel the console showed them for this project (`personal.channels`): no search, read, schedule or draft.
     if (isPersonal && req.method === 'POST') {
       const peeked = await peekBody(req, PEEK_BYTES);
       const verdict = peeked.complete ? personalCall(Buffer.concat(peeked.chunks), personal.channels(session)) : { refuse: 'the call is too large' };

@@ -144,11 +144,13 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   }
 
   async function readEntry(login) {
+    // A store that cannot be read is not a sign-in that is gone: it throws, and nothing is marked ended.
     let text;
     try {
       text = await userSettings.slackMcp(login);
-    } catch {
-      return null;
+    } catch (err) {
+      console.warn('slackMcp: sign-in not read from the store', { login, message: String(err?.message ?? err).split('\n')[0].slice(0, 120) });
+      throw refused('the console could not read your Slack sign-in just now: try again', 503);
     }
     try {
       const entry = text ? JSON.parse(text) : null;
@@ -203,7 +205,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
    */
   async function disconnect(login) {
     let revoked = false;
-    const saved = await readEntry(login);
+    const saved = await readEntry(login).catch(() => null);
     if (saved) {
       const results = [];
       for (const token of [saved.accessToken, saved.refreshToken].filter(Boolean)) {
@@ -223,7 +225,8 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   async function check(login) {
     const state = userSettings.slackPost(login);
     if (!state.connected) return state;
-    const entry = await readEntry(login);
+    const entry = await readEntry(login).catch(() => undefined);
+    if (entry === undefined) return state;
     const ended = !entry || (!entry.refreshToken && entry.expiresAt > 0 && entry.expiresAt <= now());
     // Only ever marks it ended: a refusal seen (Slack's 401, a refused renewal) stays until a renewal or a new connection works.
     if (ended) userSettings.setSlackExpired(login, true);

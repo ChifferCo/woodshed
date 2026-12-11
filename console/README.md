@@ -1200,9 +1200,10 @@ and has their own Claude token saved is handed one more MCP server, `woodshed-sl
 (`mcpRelay.mjs`, `personal`): the relay adds the person's access token to each call, and only for the owner's own claude
 session (`eligible` in `slackMcpLogin.mjs`: the session the console handed the owner's Claude token to). Another agent, a
 team-key session, a shared session, a review, a QA run, a question and a tainted session are refused (403), as is any
-call while posting is Off. A call that may write (any tool not named like a search, read, list or get) must name a channel,
-and only the one the owner was shown for the session's project and agreed to (`channels` in the relay's `personal`); the
-relay reads each call to check it. A 401 from Slack marks the sign-in ended, and the mark stays until a renewal or a new
+call while posting is Off. The relay reads each call: only the handshake, the list of tools and the send-message tool (`slack_send_message`, a post or a
+reply) pass, and a send must name a channel, only the one the owner was shown for the session's project and agreed to
+(`channels` in the relay's `personal`). No search, read, schedule or draft, so a session cannot list or read their private
+Slack. A 401 from Slack marks the sign-in ended, and the mark stays until a renewal or a new
 connection works. `woodshed-slack` is not a name an admin can give a server. Turning the switch Off disconnects: it revokes the access and refresh token at Slack
 (`auth.revoke`; the row says when Slack did not confirm) and deletes the secret. A sign-in that cannot be renewed shows
 **Reconnect Slack** (`slackMcp: …` log lines, never a token). A passing pull request asks the session to post only while

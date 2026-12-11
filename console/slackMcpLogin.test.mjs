@@ -155,3 +155,14 @@ test('a refusal seen stays until a renewal or a new connection works, and an old
   await fresh.login.complete('mia', landed(stateOf(fresh.login.begin('mia').url)));
   assert.equal(fresh.userSettings.slackPost('mia').on, false, 'connecting does not switch it On');
 });
+
+test('a secret store that cannot be read is not a sign-in that is gone: nothing is marked ended', async () => {
+  const { login, userSettings } = setup();
+  await login.complete('joel', landed(stateOf(login.begin('joel').url)));
+  const read = userSettings.slackMcp;
+  userSettings.slackMcp = async () => { throw new Error('store down'); };
+  await assert.rejects(login.accessToken('joel'), /try again/);
+  assert.equal((await login.check('joel')).expired, false);
+  userSettings.slackMcp = read;
+  assert.equal(await login.accessToken('joel'), 'xoxp-ACCESS');
+});
