@@ -95,7 +95,7 @@
       if (b.type === 'p') return h('p', null, inlineNodes(b.inline));
       if (b.type === 'h') return h(`h${Math.min(6, b.level + 2)}`, { class: 'chat-h' }, inlineNodes(b.inline));
       if (b.type === 'code') return codeBlock(b);
-      if (b.type === 'ul' || b.type === 'ol') return h(b.type, b.start ? { start: String(b.start) } : null, b.items.map((item) => h('li', null, inlineNodes(item))));
+      if (b.type === 'ul' || b.type === 'ol') return h(b.type, b.start !== undefined ? { start: String(b.start) } : null, b.items.map((item) => h('li', null, inlineNodes(item))));
       if (b.type === 'quote') return h('blockquote', null, inlineNodes(b.inline));
       if (b.type === 'hr') return h('hr');
       if (b.type === 'table') {

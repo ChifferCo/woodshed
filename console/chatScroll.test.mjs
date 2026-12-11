@@ -683,7 +683,7 @@ test('a question is drawn as markdown, and each option shows its description und
     entries: [{
       role: 'tool', tool: 'AskUserQuestion', at: '2026-01-01T00:00:05Z',
       questions: [{
-        question: 'Plan for `web/`. Do you approve it?\n\n**Approach**\n- Add the **badge**\n- Move hooks\n\n3. Third step\n4. Fourth step',
+        question: 'Plan for `web/`. Do you approve it?\n\n**Approach**\n- Add the **badge**\n- Move hooks\n\n3. Third step\n4. Fourth step\n\nThen:\n\n0. Setup\n1. Run',
         options: ['Approve', 'Revise'], descriptions: ['Start on it', ''],
       }],
     }],
@@ -706,6 +706,7 @@ test('a question is drawn as markdown, and each option shows its description und
   assert.deepEqual(of('strong').map((n) => n.textContent), ['Approach', 'badge']);
   assert.deepEqual(of('code').map((n) => n.textContent), ['web/']);
   assert.equal(of('ol')[0].attrs.start, '3');
+  assert.equal(of('ol')[1].attrs.start, '0');
   assert.equal(text.textContent.includes('**'), false);
 
   const rows = findAll(threadEl, 'chat-opt').filter((r) => !String(r.className).split(' ').includes('chat-opt-own'));
