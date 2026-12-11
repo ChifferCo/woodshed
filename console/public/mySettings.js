@@ -874,7 +874,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const note = [];
     if (who) {
       note.push(current.expired ? 'Slack sign-in expired' : `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`);
-      note.push(` \u00b7 ${channels.length ? `posts to ${channels.join(', ')}` : 'no PR channel set yet'}`);
+      note.push(` \u00b7 ${channels.length > 1 ? `posts to ${places.map((d) => `${d.channel} for ${d.project}`).join(', ')}` : channels.length ? `posts to ${channels[0]}` : 'no PR channel set yet'}`);
     }
     if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so your sessions skip it. Turn it Off and On again to agree to the new one.'));
     const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
