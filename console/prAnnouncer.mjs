@@ -330,7 +330,8 @@ export function createPrAnnouncer({
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
   // An empty commit (a push of only a suite's rerun tag, such as `[rerun-e2e]`) changes no code, so the Merge risk and QA
   // checks the console's App posted on the commit before it still hold for the post and its brief, and are read from
-  // there, marked `carriedFrom`. Auto-merge never acts on them (maybeAutoMerge).
+  // there, marked `carriedFrom`. The suites' gate and auto-merge never act on them, and a private watch, whose post has
+  // neither a risk nor a brief, does not read them.
   async function headRuns(item, pull, gates) {
     const sha = pull.head.sha;
     const runs = await gh(item).checkRuns(sha);
@@ -487,7 +488,7 @@ export function createPrAnnouncer({
     if (renewed()) return;
     if (over()) return endWatch(item, over());
     if (pull.state !== 'open') return drop(item, 'closed');
-    const runs = await headRuns(item, pull, gates);
+    const runs = await gh(item).checkRuns(pull.head.sha);
     const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     // A push during these reads makes them the old commit's: nothing is said of it, and the next check reads the new
     // one. A close during them ends the watch.
@@ -801,7 +802,7 @@ export function createPrAnnouncer({
     }
     if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
     const runs = await headRuns(item, pull, gates);
-    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs.filter((r) => !r.carriedFrom), gates);
     if (!passed) return drop(item, 'no longer approved and green');
     const qa = qaFor(item, pull, runs, gates?.qa ?? null);
     const comments = (await gh(item).issueComments(item.number)) ?? [];
@@ -865,7 +866,7 @@ export function createPrAnnouncer({
     if (pull.state !== 'open') return drop(item, 'closed');
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
     const runs = await headRuns(item, pull, gates);
-    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs.filter((r) => !r.carriedFrom), gates);
     const blocked = Boolean(item.repo) && conflicts(pull);
     // The minute's reads for GitHub's answer last only while it is ready and that answer is unknown.
     if (item.unknownSince && !(passed && !blocked && !gaveUp && pull.mergeable_state === 'unknown')) {
