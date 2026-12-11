@@ -180,3 +180,55 @@ test('buildCodebaseMap preserves every changed file when diff exceeds maxFiles',
   assert.equal(map.truncated, true);
   assert.deepEqual(paths, ['src/a.mjs', 'src/b.mjs', 'src/c.mjs', 'src/d.mjs']);
 });
+
+test('buildCodebaseMap splits a folder holding most of the repo level after level, most-changed first', async (t) => {
+  const files = {};
+  const add = (dir, n) => { for (let i = 0; i < n; i++) files[`${dir}/f${i}.mjs`] = `export const v${i} = ${i};\n`; };
+  add('backend/src/components/agent/graphs/main', 20);
+  add('backend/src/components/agent/graphs/other', 20);
+  add('backend/src/components/agent/features/browser', 12);
+  add('backend/src/components/billing', 30);
+  add('backend/src/api', 25);
+  add('backend/src/utils/tiny', 2);
+  add('backend/src', 3);
+  add('backend/testing', 10);
+  add('agent/models', 4);
+  const dir = makeTempRepo(files);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const diffFiles = [0, 1, 2].map((i) => ({
+    path: `backend/src/components/agent/graphs/main/f${i}.mjs`, status: 'modified', additions: 3, deletions: 1, hunks: [{}],
+  }));
+  const map = await buildCodebaseMap({ rootDir: dir, diffFiles });
+  const modIds = map.modules.map((m) => m.id).sort();
+  assert.deepEqual(modIds, [
+    'agent/models',
+    'backend/src',
+    'backend/src/api',
+    'backend/src/components/agent/features/browser',
+    'backend/src/components/agent/graphs/main',
+    'backend/src/components/agent/graphs/other',
+    'backend/src/components/billing',
+    'backend/testing',
+  ]);
+  const main = map.modules.find((m) => m.id === 'backend/src/components/agent/graphs/main');
+  assert.equal(main.changedCount, 3);
+  assert.equal(main.group, 'backend');
+  // A two-file leaf folder stays folded into its parent.
+  const src = map.modules.find((m) => m.id === 'backend/src');
+  assert.ok(src.files.some((f) => f.name === 'utils/tiny/f0.mjs'), src.files.map((f) => f.name).join(', '));
+});
+
+test('buildCodebaseMap keeps to its module budget on a wide repo', async () => {
+  const { pickModuleDirs } = await import('../shared/review/codebaseMap.mjs');
+  const entries = [];
+  for (let a = 0; a < 12; a++) {
+    for (let b = 0; b < 12; b++) {
+      for (let i = 0; i < 5; i++) entries.push({ path: `top${a}/sub${b}/f${i}.mjs`, changed: a === 3 && i === 0 });
+    }
+  }
+  const modules = new Set(pickModuleDirs(entries, 20).values());
+  assert.equal(modules.size, 20);
+  // The changed folder gets split before the others.
+  assert.ok([...modules].filter((m) => m.startsWith('top3/')).length >= 8, [...modules].join(', '));
+});
