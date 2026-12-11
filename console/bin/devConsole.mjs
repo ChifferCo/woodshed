@@ -14,6 +14,9 @@
 // /s/c1a0de02 is the same claude, started from a Claude home that holds an earlier session's conversation, as a private
 // session started while another runs is: its Chat stays empty until it is sent a message. /s/a6e1a6e1 is @local's own
 // session on that codex, whose pane bar's agent switch starts a stand-in claude or codex beside it (session/agents.mjs).
+// /home holds @local's orchestrator's conversation, a stand-in claude at /s/c1a0de0c (DEV_CONSOLE_ORCHESTRATOR=off turns
+// it off), and acts on two more: /s/c1a0de0a asked a question (Answer), /s/c1a0de0f fails a check with
+// DEV_CONSOLE_PR_STATES=1 (Tell it to fix).
 // DEV_CONSOLE_APP_PORTS=7701-7703 puts session apps on those ports of localhost, in place of `<id>.apps.localhost`.
 // DEV_CONSOLE_SESSION_APP=1, in a session (SESSION_ID set), also answers under the session's app name,
 // `<SESSION_ID>.<SESSION_APP_DOMAIN>`, as Woodshed's own app does behind the console's app proxy (scripts/devConsoleApp.sh).
@@ -130,10 +133,21 @@ const openCodeChat = await startDevChatSession({ id: OPENCODE_CHAT_ID, ...tokens
 // /s/5747ed01 started it, so `woodshed-session send|wait|read` from there reach its stand-in claude (sessionStarts.mjs).
 const NEW_CHAT_ID = 'c1a0de02';
 const newChat = await startDevChatSession({ id: NEW_CHAT_ID, ...tokensOf(NEW_CHAT_ID), agent: 'claude', restoredHome: true, nextPath: [openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+// Home (/home) for @local, each on a stand-in claude: their orchestrator (console/orchestrator.mjs), whose conversation
+// Home holds, a session that asked them a question (woodshed-session reply --question) for a Needs you row's Answer, and
+// one whose pull request fails a check (with DEV_CONSOLE_PR_STATES=1, devPrStates.mjs) for Needs a fix's Tell it to fix.
+// What either sends lands in the stand-in's Chat.
+const ORCH_CHAT_ID = 'c1a0de0c';
+const ASKS_CHAT_ID = 'c1a0de0a';
+const FIX_CHAT_ID = 'c1a0de0f';
+const orchChat = await startDevChatSession({ id: ORCH_CHAT_ID, ...tokensOf(ORCH_CHAT_ID), agent: 'claude', nextPath: [newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+const ASKS_QUESTION = 'Should a delivery that still gets a 429 after 3 tries be marked failed, or wait in the queue for the next hour?';
+const asksChat = await startDevChatSession({ id: ASKS_CHAT_ID, ...tokensOf(ASKS_CHAT_ID), agent: 'claude', lastSaid: ASKS_QUESTION, nextPath: [orchChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+const fixChat = await startDevChatSession({ id: FIX_CHAT_ID, ...tokensOf(FIX_CHAT_ID), agent: 'claude', nextPath: [asksChat?.binDir, orchChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 // A private session of the dev login's on a stand-in codex, whose pane bar offers + Another agent (session/agents.mjs):
 // the agents it starts are stand-ins too, a claude and a codex, each with its own Chat and TUI.
 const AGENTS_CHAT_ID = 'a6e1a6e1';
-const agentsChat = await startDevChatSession({ id: AGENTS_CHAT_ID, ...tokensOf(AGENTS_CHAT_ID), agent: 'codex', nextPath: [newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+const agentsChat = await startDevChatSession({ id: AGENTS_CHAT_ID, ...tokensOf(AGENTS_CHAT_ID), agent: 'codex', nextPath: [fixChat?.binDir, asksChat?.binDir, orchChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 // A real agent runs on this machine's credentials, so it is never served behind the session's app name: Open app and
 // app shares reach that console, which has no sign-in. Run it on a port of its own instead, which only this machine
 // reaches: DEV_CONSOLE_REAL_CLAUDE=1 node console/bin/devConsole.mjs 7700.
@@ -457,6 +471,22 @@ Verdict: APPROVE
     hasShell: true, startedFrom: NEW_CHAT_ID, branch: 'woodshed/local-c1a0de03',
     startTokenHash: crypto.createHash('sha256').update(devChildToken).digest('hex'),
   })] : []),
+  // @local's orchestrator, running in their working hours (people.local.orchestrator below), on a stand-in claude.
+  ...(orchChat ? [session(ORCH_CHAT_ID, null, 'Orchestrator', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', orchestrator: true, status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    ref: orchChat.ref, endpoint: { host: '127.0.0.1', statusPort: orchChat.port, termPort: orchChat.termPort ?? orchChat.port },
+  })] : []),
+  // Done with its turn on a question it asked (fleet.mjs noteQuestion): Needs you on Home, with an Answer box.
+  ...(asksChat ? [session(ASKS_CHAT_ID, null, 'Retry webhook deliveries on a 429', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    askedAt: now, askedOf: '5747ed01', askedSettled: false, askedLastAt: null,
+    lastMessage: { role: 'assistant', at: now, text: ASKS_QUESTION },
+    ref: asksChat.ref, endpoint: { host: '127.0.0.1', statusPort: asksChat.port, termPort: asksChat.termPort ?? asksChat.port },
+  })] : []),
+  ...(fixChat ? [session(FIX_CHAT_ID, null, 'Keep the time zone on recurring invoices', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    ref: fixChat.ref, endpoint: { host: '127.0.0.1', statusPort: fixChat.port, termPort: fixChat.termPort ?? fixChat.port },
+  })] : []),
   ...(realClaude ? [session(REAL_ID, null, 'Real claude on a clone of this checkout', {
     kind: 'task', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat', hasShell: false,
     ref: realClaude.ref, endpoint: { host: '127.0.0.1', statusPort: realClaude.port, termPort: realClaude.termPort },
@@ -546,7 +576,13 @@ if (prStates) {
 // The Analytics page's made-up history: sessions taken off the list over 90 days, and the pull requests GitHub's search
 // answers with (devAnalytics.mjs).
 const analytics = devAnalytics(Date.now());
-fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people }));
+// @local's orchestrator is on, in working hours that cover every minute of every day, so Home shows its conversation
+// whenever this runs. DEV_CONSOLE_ORCHESTRATOR=off leaves it off, as everyone's is by default.
+const orchestratorOn = process.env.DEV_CONSOLE_ORCHESTRATOR !== 'off' && Boolean(orchChat);
+const orchestratorPeople = orchestratorOn ? {
+  local: { ...people.people?.local, orchestrator: { on: true, when: 'hours', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '00:00', to: '23:59', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' } },
+} : {};
+fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople } }));
 
 // The shell's own console settings, under either name (shared/envNames.mjs: a GitHub App, required sign-in, the ECS
 // launcher), would turn this back into the real console, so none of them are passed on, but hosted mode's

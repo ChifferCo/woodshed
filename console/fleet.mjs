@@ -404,12 +404,13 @@ const MESSAGE_PREVIEW_CHARS = 200;
  *   `repoTriggers`: each repo's label and its switches for labels and /woodshed comments (repoTriggers.mjs); without
  *   it, every repo has the console's label and both on
  */
+
 export function createFleet({
   config, store, launcher, github, statusd = callStatusd, startableRepos = null, now = Date.now, later = laterUnref, forgetTimeoutMs = FORGET_TIMEOUT_MS, databases = null, slack = null, homes = null,
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -421,7 +422,7 @@ export function createFleet({
   const retention = () => config.retention ?? DEFAULT_RETENTION;
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
-    events: { dropped: prDropped, feedback: prFeedback, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });
@@ -2121,6 +2122,27 @@ export function createFleet({
   async function prGaveUp(item, pull) {
     const session = find(item.sessionId);
     if (session && pings) await safely('assignee message', () => pings.gaveUp(session, pull));
+  }
+
+  // Whether the watched pull request's owner asked for it to be posted to Slack as them, which the console does itself with
+  // their own token (prAnnouncer.mjs, postForOwner): to the channel the console's bot posts this project's pull requests to
+  // (the project's own, else the console's). Null when they did not, when their Slack sign-in is not working, or when there
+  // is no channel or it is not the one they agreed to.
+  function prOwnerPost(item) {
+    const session = find(item.sessionId);
+    const owner = session?.owner;
+    const own = owner && ownerSlackToken && userSettings?.slackPost?.(owner, { places: true });
+    if (!own?.on || !own.connected || own.expired) return null;
+    // A watch keeps null for the default project, which has a channel of its own to resolve.
+    const project = item.project ?? defaultProject(config).name;
+    const channel = slack?.channelFor?.(project)?.channel;
+    // Only where the owner agreed to when they turned it On: a channel changed since (a project's own one removed, so the
+    // wider console one applies) is not posted to unasked. Turning it Off and On again agrees to what is there now.
+    if (!channel || own.places?.[project] !== channel) {
+      if (channel) console.log('fleet: Slack post skipped, the channel is not the one the owner agreed to', { project, owner });
+      return null;
+    }
+    return { token: () => ownerSlackToken(owner), channel };
   }
 
   // The assignee is tagged in the thread of the pull request's post, by the rules of their messages.

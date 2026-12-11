@@ -98,7 +98,7 @@
       if (b.type === 'p') return h('p', null, inlineNodes(b.inline));
       if (b.type === 'h') return h(`h${Math.min(6, b.level + 2)}`, { class: 'chat-h' }, inlineNodes(b.inline));
       if (b.type === 'code') return codeBlock(b);
-      if (b.type === 'ul' || b.type === 'ol') return h(b.type, null, b.items.map((item) => h('li', null, inlineNodes(item))));
+      if (b.type === 'ul' || b.type === 'ol') return h(b.type, b.start !== undefined ? { start: String(b.start) } : null, b.items.map((item) => h('li', null, inlineNodes(item))));
       if (b.type === 'quote') return h('blockquote', null, inlineNodes(b.inline));
       if (b.type === 'hr') return h('hr');
       if (b.type === 'table') {
@@ -112,7 +112,10 @@
 
   // ended(s): what the foot shows in place of the composer for a session that is not running, whose Chat reads the
   // conversation it kept at its last save (shared/savedConversation.mjs): how it ended and its Resume.
-  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null }) {
+  // A Chat that is not a session page's own (Home's, of the person's orchestrator: home.js) says what its box is for
+  // (`placeholder(agent)`), and leaves the focus where it is when it shows (`focusOnShow: false`): the page it is on
+  // has more than the conversation.
+  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.
     let record = null;
@@ -601,7 +604,8 @@
         const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !isOn(q, qi, oi) }, '✓');
         const row = h('button', {
           type: 'button', class: 'chat-opt', 'aria-pressed': isOn(q, qi, oi) ? 'true' : 'false', onclick: () => pick(q, qi, oi),
-        }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`), h('span', { class: 'chat-opt-label' }, label), mark);
+        }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`),
+        h('span', { class: 'chat-opt-label' }, label, q.descriptions?.[oi] && h('span', { class: 'chat-opt-desc' }, q.descriptions[oi])), mark);
         rows.push({ q, qi, oi, row, mark });
         return row;
       };
@@ -661,7 +665,10 @@
         && h('p', { class: 'chat-ask-error', role: 'alert' }, `Not answered: ${sent.error}. `, agentTab('Answer in the TUI tab'));
       return h('div', { class: `chat-ask${live ? ' is-open' : ''}` },
         h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()} asks`), h('span', { class: 'chat-ask-state' }, said)),
-        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' }, h('p', null, q.question, q.multiSelect && h('span', { class: 'chat-ask-many' }, ' · pick any')), optionList(q, qi))),
+        // The question as claude wrote it, markdown and all: a plan put to the person is paragraphs, lists and code.
+        ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' },
+          h('div', { class: 'chat-said chat-ask-text' }, markdownNodes(q.question)),
+          q.multiSelect && h('p', { class: 'chat-ask-many' }, 'Pick any'), optionList(q, qi))),
         refused, foot);
     }
 
@@ -1043,7 +1050,7 @@
         threadSigs = [];
         pendingDetailsCheck = false;
         following = true;
-        const label = `Message ${agent()}`;
+        const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
@@ -1053,7 +1060,7 @@
         drawThread(true);
         schedule(0);
         // Not while the double tap's mode moves through the sessions (session.js, movingByKey): the field is not the keys' place.
-        if (!narrow.matches && !ended()) setTimeout(() => { if (session?.id === s.id && !el.hidden && !W.movingByKey?.()) field.focus({ preventScroll: true }); }, 0);
+        if (focusOnShow && !narrow.matches && !ended()) setTimeout(() => { if (session?.id === s.id && !el.hidden && !W.movingByKey?.()) field.focus({ preventScroll: true }); }, 0);
       } else if (wasEnded !== ended()) {
         // Stopped while shown, or the record of a stopped one running again: read as the other kind now.
         drawThread(false);

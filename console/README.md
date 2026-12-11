@@ -14,7 +14,10 @@ session. **People** filters Everyone by who started a session (it takes several 
 the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
 `all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, with a **Live**
 column of what changed while the page was open, all from the session list and its live stream, with no model call
-(`public/home.cjs`, designSystem/components/Home). `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
+(`public/home.cjs`, designSystem/components/Home). A Needs you row whose session runs has an **Answer** box and a Needs
+a fix row **Tell it to fix** (fixed words: what failed and where to read why), each sent to that session as its own
+message box sends. Under the summary is your orchestrator's conversation (The orchestrator, below): its own Chat, with
+its word on the head linking to My settings, and Resume when it is stopped. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
 A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
@@ -1188,6 +1191,31 @@ that it fetches no managed settings or organization policy with a custom base
 URL (`/status` says so). The docker launcher's sessions, which get the team key
 in their env file, use it directly.
 
+### Posting my sessions' PRs to Slack as me
+
+My settings → Sessions → "Post my sessions' PRs to Slack". Turning it On connects Slack from the page
+(`slackMcpLogin.mjs`): `POST /api/my/slack-post/connect` makes Slack's Allow page for the person (the Slack plugin's own
+public client, PKCE, redirect `http://localhost:3118/callback`, scope `chat:write` only), and since Slack sends the browser
+to an address that only a computer running claude answers, the person pastes the address it landed on (`/complete`). The
+console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
+runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
+no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
+console posts it itself (`prAnnouncer.mjs`, `postForOwner`) exactly as it does a shared session's, only with the owner's
+token on `chat.postMessage`: the same message (`PR title #number 🟢 Low risk`), the same channel choice (the project's own,
+else Console settings'), the decision brief in the thread, and no one tagged. It waits for the QA check as the bot's post
+does, writes nothing on GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
+anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
+back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel
+(`not_in_channel`), posts nothing and logs why. Turning the switch Off disconnects: it revokes the access and refresh token
+at Slack (`auth.revoke`; the row says when Slack did not confirm) and deletes the secret. A sign-in that cannot be renewed
+shows **Reconnect Slack**, and a store that cannot be read is logged, not taken for a sign-in that ended. The row's one status
+line names each destination for the projects the person may use (`posts to #channel`, or `#a for project-a, #b for
+project-b`). With a channel set, connecting leaves posting Off, so turning it On is agreeing to what the line shows; with
+none, connecting turns it On, since nothing posts. Off, also when already selected, disconnects. A console that others reach
+with no sign-in (the dev console's app, which Open app and app shares reach) sets `WOODSHED_SLACK_SIGN_IN_REFUSED` to a
+reason: connecting still opens Slack's page, but the pasted address is refused and no sign-in is kept. Where the console has
+no secret store, the row cannot connect.
+
 ### The orchestrator
 
 A person's orchestrator is one private session of theirs that follows their other sessions, tells them only what needs
@@ -1208,6 +1236,12 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
 - It never holds production data: the fleet gives it no production MCP server, and `taint` refuses it. A question that
   needs production is a session of its own, and `read` of a tainted session is refused as for any.
 - It takes no place in its person's line (`activePrivateCount`) and waits on none (`sessionsToStart`).
+- **On Home.** Its conversation is under Home's summary: its own Chat (`public/chat.js`), so what is sent there goes to
+  it as from its page, and its status (`now`) is the word on Home's head, read again when its session moves on the list.
+  Home lists it nowhere else: it is no row of the summary and has no Live line. It has no card on the rail either, on
+  Mine or Everyone, nor a place in their counts: Home's entry carries its state (a dot and `working`, `running`,
+  `paused`, `outside hours`), and its asking the person something counts in Home's word. `/s/<its id>` opens Home;
+  Home's head links its own page's Chat, TUI and Terminal (`?tab=`), which stay its page whichever tab is picked.
 - **Working hours.** The console's tick runs the schedule (`createOrchestrators`): in the hours it starts the
   orchestrator, or resumes yesterday's, and holds it (`scheduledUntil`), so it never pauses for being idle nor stops at
   its lifetime. At the end it is stopped once its turn is over (not while it works or a message is going in), as its
@@ -1256,8 +1290,9 @@ stopping one does nothing to the other.
   it, a started session waits in line.
 - **How it shows**: the started session's hover card and Details say **Started from** with the other's name (a link in
   Details), and the other's say **Started here** with each it started. On Mine's rail it sits under the session that
-  started it while that one is live (`W.railGroups`), folded or open with the toggle on the main card (`3 sessions · 1
-  needs you`), and one that asks its person shows on Needs you too (design system, RailCard).
+  started it while both are live (`W.railGroups`), folded or open with the toggle on the main card (`3 sessions · 1
+  needs you`), and one that asks its person shows on Needs you too (design system, RailCard). Once it stops, it is on
+  its own in the zone its status puts it in, Stopped most often.
 - **A piece of the work, or work of its own**: by default a started session is a piece of the starting session's work:
   it is grouped under it and in its `list`. `woodshed-session new --separate` starts work of its own
   (`startedApart`): at the top of the rail, in no group and in no `list` but `--all`, still saying where it came from.
@@ -2991,7 +3026,7 @@ A Claude token, Codex sign-in or own sign-in for another agent written straight 
 ## Slack
 
 When a shared session opens a pull request, the console posts it to its
-project's Slack channel (below) as `PR title - PR link - 🟢 Low risk` (🟡 Medium, 🔴 High, or
+project's Slack channel (below) as `PR title #number 🟢 Low risk` (the number linked to the pull request) (🟡 Medium, 🔴 High, or
 `⚪ Risk not posted` without a trusted merge risk check), with its decision
 brief (below) as a reply in that post's thread, once, and only after it has earned it by the
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
