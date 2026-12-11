@@ -227,6 +227,8 @@ function pastConversation() {
   ran('Edit', edit('[2_000, 4_000, 8_000]', '[5_000, 15_000, 45_000]'));
   ran('Bash', 'node --test console/webhookDispatch.test.mjs');
   said('assistant', 'Changed the backoff to 5 s, 15 s and 45 s (`console/webhookDispatch.mjs:42`). The tests pass.');
+  // A session that ends on a question it asks (devChatSession.mjs, lastSaid), as Home's Needs you shows one.
+  if (process.env.DEV_CHAT_AGENT_LAST_SAID) said('assistant', process.env.DEV_CHAT_AGENT_LAST_SAID);
 }
 
 // ---- The pane.

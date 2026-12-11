@@ -5,6 +5,8 @@
 //   once, in the first of those that holds it. The rail's Home entry counts the same summary.
 // - changes: what moved between two lists, as one line each for Home's Live column (asks you something, checks passed,
 //   opened draft PR #26700). The console keeps no log of them: the page writes them down as the lists come in.
+// - What a person does from a row (canAnswer, fixMessage), and the words for their orchestrator's state (orchestratorWords),
+//   whose conversation Home holds under the summary.
 //
 // One file for the page (a script that sets `WoodshedHome`) and the tests (required), as openPulls.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -24,9 +26,13 @@
   ];
   const TITLES = Object.fromEntries(SECTIONS.map((s) => [s.key, s.title]));
 
-  /** @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs */
+  /**
+   * @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs, nor
+   *   their orchestrator (console/orchestrator.mjs), whose conversation Home holds itself: a row and Live lines for it
+   *   would say again what it says there
+   */
   function mine(sessions, { W, login, onePerson = false }) {
-    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && (onePerson || W.inMine(s, login)));
+    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && !s.orchestrator && (onePerson || W.inMine(s, login)));
   }
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -94,8 +100,9 @@
    * @param {object[]} sessions  the whole list
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
    * @returns {{total: number, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
-   *   counts: {needs: number, fix: number, ready: number, progress: number}}}  `total`: how many sessions are the
-   *   person's at all, so a first visit can be told from a quiet one; `sections` leaves out an empty one
+   *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  `total`: how
+   *   many sessions are the person's at all, so a first visit can be told from a quiet one; `sections` leaves out an
+   *   empty one; `orchestratorAsks`: their running orchestrator asks them something
    */
   function summarize(sessions, opts) {
     const { W } = opts;
@@ -107,8 +114,12 @@
     }
     // Live first in Needs you: one paused on a question waits for Resume before it can be answered.
     rows.needs.sort((a, b) => Number(W.isLive(b.s)) - Number(W.isLive(a.s)));
+    // The person's orchestrator asking them something is no row (its question is its conversation's latest message),
+    // but it needs them all the same: Home's word counts it.
+    const orchestratorAsks = (sessions ?? []).some((s) => s.orchestrator && (opts.onePerson || W.inMine(s, opts.login)) && W.asksPerson(s) && W.isLive(s));
     return {
       total: own.length,
+      orchestratorAsks,
       sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => ({ ...x, rows: rows[x.key] })),
       counts: Object.fromEntries(SECTIONS.map((x) => [x.key, rows[x.key].length])),
     };
@@ -120,7 +131,8 @@
    * @returns {{text: string, tone: 'wait'|'done'|'bad'}|null}
    */
   function badge(summary) {
-    const { needs, ready, fix } = summary.counts;
+    const { ready, fix } = summary.counts;
+    const needs = summary.counts.needs + (summary.orchestratorAsks ? 1 : 0);
     if (needs) return { text: `${needs} ${needs === 1 ? 'needs' : 'need'} you`, tone: 'wait' };
     if (ready) return { text: `${ready} to merge`, tone: 'done' };
     if (fix) return { text: `${fix} to fix`, tone: 'bad' };
@@ -230,5 +242,84 @@
     return { now, moved };
   }
 
-  return { SECTIONS, TITLES, summarize, badge, changes, moves, checksText, prStanding };
+  /**
+   * Whether a Needs you row gets an Answer box: its session runs, so a message reaches it as its own message box sends
+   * one (POST /api/sessions/<id>/send). One paused on its question is resumed first, on its page.
+   * @returns {{screen: boolean}|null}  `screen`: what it waits on is on its screen (a choice or an approval), which a
+   *   message does not answer: the console holds one until that is dealt with on its page
+   */
+  function canAnswer(s, W) {
+    if (s.status !== 'running' || !W.asksPerson(s)) return null;
+    return { screen: s.state === 'needs-you' };
+  }
+
+  /**
+   * What Tell it to fix sends a Needs a fix row's session: what is wrong with its pull request, and where to read why.
+   * Fixed words, no model: the session works out the fix itself.
+   * @param {{url: string, pr: object|null}} entry  the row's pull request (shownPrs's)
+   * @param {string} label  how the page names it: `PR #26340`, or another repo's `acme/api#12`
+   * @returns {string|null}  null when it has nothing to fix
+   */
+  function fixMessage({ url, pr }, label) {
+    const changes = pr?.review === 'changes';
+    const failing = pr?.checks?.fail > 0;
+    if (!changes && !failing) return null;
+    const what = [changes && 'changes were requested on it', failing && checksText(pr.checks)].filter(Boolean).join(', and ');
+    const read = [changes && `the review (gh pr view ${url} --comments)`, failing && `the failed checks (gh pr checks ${url}, then the failed runs' logs)`].filter(Boolean).join(' and ');
+    return `${label} needs a fix: ${what}. Read ${read}, fix it on this branch, and push.`;
+  }
+
+  /**
+   * The words for the person's orchestrator on Home's head, from GET /api/my/orchestrator's `now` (orchestrator.mjs
+   * statusOf), as My settings' Right now says them.
+   * @param {{state: string, until?: string, finishing?: boolean}|null} now
+   * @returns {{text: string, tone: 'work'|'bad'|'warn'|null}}
+   */
+  function orchestratorWords(now) {
+    const state = now?.state ?? 'off';
+    if (state === 'running') {
+      if (now.finishing) return { text: 'Running · finishing its turn', tone: 'work' };
+      return { text: now.until ? `Running · until ${now.until}, your working hours` : 'Running', tone: 'work' };
+    }
+    return {
+      starting: { text: 'Starting', tone: 'work' },
+      outside: { text: 'Outside your hours', tone: null },
+      paused: { text: 'Paused', tone: null },
+      failed: { text: 'Did not start', tone: 'bad' },
+      refused: { text: 'Not started', tone: 'warn' },
+    }[state] ?? { text: 'Off', tone: null };
+  }
+
+  /**
+   * The mark beside Home's rail entry for the person's orchestrator: a dot and a word, or nothing while it is off.
+   * @param {{state: string}|null} now  GET /api/my/orchestrator's `now`, null for none (off, or no orchestrator here)
+   * @param {object|null} s  its session on the list, whose state says whether it works this moment
+   * @returns {{word: string, tone: 'work'|'done'|'ring'}|null}  `work` slate, `done` green, `ring` an empty dot
+   */
+  function orchestratorMark(now, s) {
+    const state = now?.state ?? 'off';
+    if (state === 'running') return s?.status === 'running' && s.state === 'working' ? { word: 'working', tone: 'work' } : { word: 'running', tone: 'done' };
+    if (state === 'starting') return { word: 'starting', tone: 'work' };
+    if (state === 'outside') return { word: 'outside hours', tone: 'ring' };
+    if (state === 'paused') return { word: 'paused', tone: 'ring' };
+    if (state === 'failed' || state === 'refused') return { word: 'not started', tone: 'ring' };
+    return null;
+  }
+
+  /** @returns {boolean}  whether a session has a card on the rail: a person's orchestrator has none, Home stands for it */
+  function onRail(s) {
+    return !s.orchestrator;
+  }
+
+  /**
+   * Whether /s/<id> opens Home instead: the person's own orchestrator, unless the address asks for one of its tabs (the
+   * Chat · TUI · Terminal links on Home's head, and Chat's Answer in the TUI tab).
+   * @param {object|null} s  the session the address names
+   * @param {{W: object, login: string|null, tab: string|null}} opts  `tab`: the address's ?tab
+   */
+  function opensHome(s, { W, login, tab }) {
+    return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
+  }
+
+  return { SECTIONS, TITLES, summarize, badge, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });

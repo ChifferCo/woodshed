@@ -3961,3 +3961,79 @@ test('My settings says a saved Grok login has expired for reviews, and gives the
   assert.equal(saved.status, 200);
   assert.ok(asked.includes('forget mia-dev'));
 });
+
+test('Post my sessions\' PRs to Slack: connect, finish with the address Slack sent, turn on, and disconnect, as the signed-in person', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createMembers } = await import('./members.mjs');
+  const store = {
+    state: { members: { 'sam-ops': { addedBy: null, addedAt: '2026-10-01T00:00:00.000Z', how: 'first to sign in', admin: true } }, people: {}, settings: { slackChannel: 'C0CONSOLE01', projectSlackChannels: {} } },
+    save() {},
+  };
+  const kept = new Map();
+  const homes = { getText: async (k) => kept.get(k) ?? null, putText: async (k, v) => { kept.set(k, v); }, removeKey: async (k) => { kept.delete(k); } };
+  const vault = new Map();
+  const secrets = { configured: () => true, read: async (k) => vault.get(k) ?? null, save: async (k, v) => { vault.set(k, v); }, remove: async (k) => { vault.delete(k); } };
+  const userSettings = createUserSettings({ store, secrets });
+  const slackCalls = [];
+  const { createSlackMcpLogin } = await import('./slackMcpLogin.mjs');
+  const slackMcpLogin = createSlackMcpLogin({
+    userSettings,
+    fetchImpl: async (url) => {
+      slackCalls.push(String(url));
+      const body = String(url).includes('auth.test') ? { ok: true, user: 'sam' } : String(url).includes('revoke') ? { ok: true } : { ok: true, access_token: 'xoxp-test', refresh_token: 'xoxe-test', expires_in: 43200, team: { name: 'Acme' } };
+      return { json: async () => body };
+    },
+  });
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, projects: [{ name: 'app', repo: 'o/r', default: true }] };
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => (cookie.includes('sam-ops') ? { login: 'sam-ops' } : null), visitorFor: async () => null };
+  // A second project the person may not use: its name and channel stay out of every answer.
+  const projectAccess = { view: async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false }) };
+  const slackBoth = { channelFor: (project) => ({ channel: project === 'secret' ? 'C0SECRET001' : 'C0CONSOLE01', from: 'console' }) };
+  config.projects = [{ name: 'app', repo: 'o/r', default: true }, { name: 'secret', repo: 'o/secret' }];
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, slackMcpLogin, slack: slackBoth, projectAccess });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const sam = { cookie: 'woodshed_session=sam-ops' };
+  const my = async () => (await fetch(`http://127.0.0.1:${port}/api/my`, { headers: sam })).json();
+
+  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).status, 409, 'On needs Slack connected first');
+  const begun = await post(port, '/api/my/slack-post/connect', {}, sam);
+  assert.equal(begun.status, 200);
+  const state = new URL(begun.body.url).searchParams.get('state');
+  assert.equal((await post(port, '/api/my/slack-post/complete', { url: 'http://localhost:3118/callback?code=x&state=wrong' }, sam)).status, 400);
+  assert.equal((await my()).slackPost.connected, null, 'a wrong address connects nothing');
+  const done = await post(port, '/api/my/slack-post/complete', { url: `http://localhost:3118/callback?code=x&state=${state}` }, sam);
+  assert.equal(done.status, 200);
+  assert.deepEqual(done.body.slackPost.connected, { name: 'sam', team: 'Acme' });
+  assert.deepEqual(done.body.slackChannels, [{ project: 'app', channel: 'C0CONSOLE01' }]);
+  assert.doesNotMatch(JSON.stringify(done.body), /xox|secret|SECRET/, 'no token, and no project the person may not use, in any answer');
+  assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/);
+  assert.equal((await post(port, '/api/my/slack-post', { on: true }, sam)).status, 409, 'On without the destinations the page showed');
+  const wrongShown = await post(port, '/api/my/slack-post', { on: true, places: { app: 'C0OTHER0001' } }, sam);
+  assert.equal(wrongShown.status, 409, 'On with destinations that are not the current ones turns nothing on');
+  assert.equal((await my()).slackPost.on, false);
+  assert.equal((await post(port, '/api/my/slack-post', { on: true, places: { app: 'C0CONSOLE01' } }, sam)).body.slackPost.on, true);
+  assert.deepEqual(userSettings.slackPost('sam-ops', { places: true }).places, { app: 'C0CONSOLE01' }, 'On records the destinations they may use, as read by the console');
+  assert.equal((await my()).slackChannelsChanged, false);
+  const wider = slackBoth.channelFor;
+  slackBoth.channelFor = () => ({ channel: 'C0WIDER0001', from: 'console' });
+  assert.equal((await my()).slackChannelsChanged, true, 'a channel changed since they agreed is said, and their sessions skip it');
+  slackBoth.channelFor = wider;
+  assert.ok((await userSettings.slackMcp('sam-ops')).includes('xoxp-test'), 'the sign-in is in the console\'s own store');
+  assert.doesNotMatch(JSON.stringify([...kept.keys()]), /sam-ops/, 'and in no Claude settings or home');
+  const off = await post(port, '/api/my/slack-post/disconnect', {}, sam);
+  assert.deepEqual([off.status, off.body.slackPost.connected, off.body.slackPost.on], [200, null, false]);
+  assert.equal(await userSettings.slackMcp('sam-ops'), null, 'disconnecting removes it');
+  assert.ok(slackCalls.some((u) => u.includes('auth.revoke')));
+  assert.equal((await post(port, '/api/my/slack-post/connect', {}, { cookie: 'woodshed_session=nobody' })).status === 200, false, 'signed in only');
+
+  // Access to a project is lost after the list was read: no other write brings its channel back, and the next read drops it.
+  projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }, { name: 'secret', repo: 'o/secret' }], defaultProject: 'app', saved: false });
+  assert.match(JSON.stringify(await my()), /C0SECRET001/, 'warmed while authorized');
+  projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }], defaultProject: 'app', saved: false });
+  assert.doesNotMatch(JSON.stringify(await my()), /places/, 'what they agreed to is never in a read');
+  const other = await post(port, '/api/my/terminal', { terminal: 'herdr' }, sam);
+  assert.doesNotMatch(JSON.stringify(other.body), /SECRET|secret|places/, 'an unrelated write never carries destinations or what was agreed to');
+  assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/, 'and the next read is of what they may use now');
+});

@@ -142,9 +142,10 @@ function restoreEarlierHome(recordDir, restoredFile) {
 
 /**
  * restoredHome: the session starts from a Claude home holding an earlier session's conversation (restoreEarlierHome),
- * as a private session started while another runs does, and its stand-in writes nothing until it is sent a message
+ * as a private session started while another runs does, and its stand-in writes nothing until it is sent a message.
+ * lastSaid: what the stand-in's example conversation ends on, said by the agent (a question it asks, for Home's Answer).
  */
-export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', memoryLimitBytes = null }) {
+export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', lastSaid = '', memoryLimitBytes = null }) {
   if (!onPath('tmux') || (real && (!onPath(agent) || !onPath('ttyd')))) return null;
   const ownCodexAuth = path.join(os.homedir(), '.codex', 'auth.json');
   if (real && agent === 'codex' && !fs.existsSync(ownCodexAuth)) {
@@ -207,6 +208,7 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
     // OpenCode's database is under XDG_DATA_HOME: this machine's own must not be where statusd looks.
     ...(!real && { XDG_DATA_HOME: path.join(home, '.local', 'share') }),
     ...(restoredHome && { DEV_CHAT_AGENT_FRESH: '1' }),
+    ...(lastSaid && { DEV_CHAT_AGENT_LAST_SAID: lastSaid }),
     ...(realCodex && { CODEX_HOME: codexHome }) };
   // Under the agent's own command name (argv[0]), which tmux reports as the pane's command: statusd tells the agent from
   // the shell it leaves behind by that name (session/agentPane.mjs), as it does a real one.

@@ -633,9 +633,10 @@
   }
 
   // Resume on a stopped shared session: the same session again, on its branch and databases, with its conversation.
-  function resumeSharedButton(s, { small = false, onDone, message = () => '' }) {
+  // `quiet`: outlined, where orange is not this view's one primary action (Home).
+  function resumeSharedButton(s, { small = false, quiet = false, onDone, message = () => '' }) {
     const button = h('button', {
-      type: 'button', class: `btn btn-primary${small ? ' btn-sm' : ''}`, title: `Start it again where it was: its branch, databases and ${agentOf(s)}'s conversation`,
+      type: 'button', class: `btn ${quiet ? 'btn-plain' : 'btn-primary'}${small ? ' btn-sm' : ''}`, title: `Start it again where it was: its branch, databases and ${agentOf(s)}'s conversation`,
       onclick: async (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1348,19 +1349,20 @@
 
   /**
    * The rail's groups (session.js): a session started as a piece of another's work (`startedFrom`, not `startedApart`)
-   * nests under it while that one is live and on the same list, the same person's. Once it stops, they are each on their
-   * own again, so a live session never hides in a folded Stopped zone.
+   * nests under it while both are live and on the same list, the same person's. Once either stops, they are each on
+   * their own again: a live session never hides in a folded Stopped zone, and a stopped piece goes to the zone its
+   * status puts it in (Stopped, Finished, Idle or Needs you) rather than sitting under a running one.
    * @param {object[]} listed  the sessions the rail shows
    * @returns {{top: object[], kids: Map<string, object[]>, parentOf: Map<string, object>}}  `top` the sessions in no
    *   group, `kids` each group's sessions by its session's id (those asking their person first, asksPerson, then the
-   *   live, then the newest), `parentOf` the group each nested one is in
+   *   newest), `parentOf` the group each nested one is in
    */
   function railGroups(listed) {
     const byId = new Map(listed.map((s) => [s.id, s]));
     const parentOf = new Map();
     for (const s of listed) {
       const parent = s.startedFrom && !s.startedApart ? byId.get(s.startedFrom) : null;
-      if (parent && parent.id !== s.id && parent.owner && parent.owner === s.owner && isLive(parent)) parentOf.set(s.id, parent);
+      if (parent && parent.id !== s.id && parent.owner && parent.owner === s.owner && isLive(parent) && isLive(s)) parentOf.set(s.id, parent);
     }
     // A loop (two sessions each started from the other, which the console never makes) nests none of its sessions:
     // all of them are found before any is taken out, so the last one is not left nested under the first.
@@ -1382,12 +1384,9 @@
       const parent = parentOf.get(s.id);
       if (parent) kids.set(parent.id, [...(kids.get(parent.id) ?? []), s]);
     }
-    const order = (s) => [asksPerson(s) ? 0 : 1, isLive(s) ? 0 : 1];
+    const order = (s) => (asksPerson(s) ? 0 : 1);
     for (const list of kids.values()) {
-      list.sort((a, b) => {
-        const [x, y] = [order(a), order(b)];
-        return x[0] - y[0] || x[1] - y[1] || String(b.createdAt).localeCompare(String(a.createdAt));
-      });
+      list.sort((a, b) => order(a) - order(b) || String(b.createdAt).localeCompare(String(a.createdAt)));
     }
     return { top: listed.filter((s) => !parentOf.has(s.id)), kids, parentOf };
   }
