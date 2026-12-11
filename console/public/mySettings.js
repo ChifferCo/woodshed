@@ -825,9 +825,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         slackPostPasting = turnOn ? 'on' : 'reconnect';
         slackPostUrl.value = '';
         maskAgain(slackPostUrl);
-        const where = [...new Set(slackPostPlaces.map((d) => d.channel))];
-        // Finishing turns posting On, which agrees to these destinations: they are said here, before the yes.
-        slackPostStatus.textContent = `In Slack, press Allow. The page it sends you to will not load: copy its whole address from the address bar and paste it here.${turnOn ? (where.length ? ` Finishing turns posting On, to ${where.join(', ')}.` : ' No PR channel is set yet, so nothing posts.') : ''}`;
+        slackPostStatus.textContent = 'In Slack press Allow. If the page doesn\u2019t load, copy the address and paste it here.';
       } catch (err) {
         tab?.close();
         slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
@@ -883,12 +881,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled),
     ];
     if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
-    const paste = slackPostPasting ? h('div', { style: 'display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem' }, [
+    // The paste field and its buttons sit on the switch's own line.
+    if (slackPostPasting) controls.unshift(
       h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
       h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); } }, 'Cancel'),
-    ]) : null;
-    return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, paste, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
+    );
+    return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
   }
 
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
