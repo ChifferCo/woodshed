@@ -1281,8 +1281,9 @@ stopping one does nothing to the other.
   it, a started session waits in line.
 - **How it shows**: the started session's hover card and Details say **Started from** with the other's name (a link in
   Details), and the other's say **Started here** with each it started. On Mine's rail it sits under the session that
-  started it while that one is live (`W.railGroups`), folded or open with the toggle on the main card (`3 sessions · 1
-  needs you`), and one that asks its person shows on Needs you too (design system, RailCard).
+  started it while both are live (`W.railGroups`), folded or open with the toggle on the main card (`3 sessions · 1
+  needs you`), and one that asks its person shows on Needs you too (design system, RailCard). Once it stops, it is on
+  its own in the zone its status puts it in, Stopped most often.
 - **A piece of the work, or work of its own**: by default a started session is a piece of the starting session's work:
   it is grouped under it and in its `list`. `woodshed-session new --separate` starts work of its own
   (`startedApart`): at the top of the rail, in no group and in no `list` but `--all`, still saying where it came from.

@@ -2079,7 +2079,7 @@
     const checks = listed.filter(W.isPullCheck);
     const work = listed.filter((s) => !W.isPullCheck(s));
     const unassigned = railMine() ? [] : work.filter(W.isUnassigned);
-    // On Mine, a session started as a piece of another's work sits under it while that one is live (W.railGroups); one
+    // On Mine, a session started as a piece of another's work sits under it while both are live (W.railGroups); one
     // that asks the person something (W.asksPerson) shows on Needs you too, so a folded group never hides it.
     const groups = railMine() ? W.railGroups(work) : null;
     const rest = railMine() ? groups.top : work.filter((s) => !W.isUnassigned(s));
