@@ -1789,3 +1789,28 @@ test('the saved Slack sign-in goes only to the owner\'s claude session on their 
   assert.ok(seen.own.includes('mcpOAuth'), 'the owner\'s own claude session gets it in its next sync');
   for (const name of ['agy', 'teamClaude', 'grok']) assert.ok(!seen[name].includes('secret') && !seen[name].includes('mcpOAuth'), `${name} never gets it`);
 });
+
+test('a private session of another agent than claude is never handed the owner\'s Claude home, which a claude checkpoint may hold the Slack sign-in in', async (t) => {
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'own-claude', owner: 'octocat', options: { agent: 'claude' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'team-agy', owner: 'octocat', options: { agent: 'antigravity' } },
+    { id: 'cccccccc', status: 'running', token: 'own-grok', owner: 'octocat', options: { agent: 'grok' } },
+    { id: 'dddddddd', status: 'running', token: 'next-claude', owner: 'octocat' },
+  ];
+  const kept = new Map();
+  const homes = {
+    put: async (login, stream) => { const chunks = []; for await (const c of stream) chunks.push(c); kept.set(login, Buffer.concat(chunks)); return kept.get(login).length; },
+    get: async (login) => (kept.has(login) ? { stream: (await import('node:stream')).Readable.from([kept.get(login)]), bytes: kept.get(login).length } : null),
+    copy: async (from, to) => { kept.set(to, kept.get(from)); },
+  };
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings: { noteHome: () => {}, view: () => ({ setUp: true }) }, homes });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const call = (path, token, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body });
+  assert.equal((await call('/home', 'own-claude', 'tarball-with-the-slack-sign-in')).status, 200, 'a claude session checkpoints its home');
+  assert.equal((await call('/home/restore', 'team-agy')).status, 404, 'a team-key Antigravity session gets nothing');
+  assert.equal((await call('/home/restore', 'own-grok')).status, 404, 'nor does Grok');
+  assert.equal(await (await call('/home/restore', 'next-claude')).text(), 'tarball-with-the-slack-sign-in', 'the owner\'s next claude session still restores it');
+});

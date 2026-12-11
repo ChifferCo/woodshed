@@ -486,7 +486,7 @@ URL on top of each env file's Repo settings values
   `stopping, its working hours ended`. One its person stopped, or that failed to start, is left until their next hours.
   `userSettings: orchestrator changed` gives what was saved, its time zone among it.
 - **A private session starts without its MCP logins, or Resume opens a blank
-  claude.** The session's log says `Claude home restored`, `No Claude home
+  claude.** MCP logins come from the shared Claude settings (the log's `settings: version …`), never from the saved home, and a private session of another agent than claude gets no home. The session's log says `Claude home restored`, `No Claude home
   saved yet` or `WARNING: Claude home not restored` with the status. Every 5
   minutes when the home changed, and at stop, statusd logs `statusd: Claude
   home saved` or `Claude home not saved` with the reason and `why` (`periodic`

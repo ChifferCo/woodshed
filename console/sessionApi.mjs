@@ -1053,6 +1053,14 @@ async function homeReply(req, res, session, { homes, userSettings, restore, peri
   }
   const own = sessionHomeName(session);
   if (restore) {
+    // A private session of another agent than claude never gets the owner's Claude home: it holds nothing it needs, and an
+    // older saved one, or one a running task on an older image checkpointed, can hold the owner's MCP sign-ins (Slack's).
+    // Claude's own sessions are the owner's, on their own plan (a private claude with no saved token is refused at its start).
+    if (session.owner && session.options?.agent && session.options.agent !== 'claude') {
+      req.resume();
+      console.log('sessionApi: Claude home not handed out, the private session is not claude', { sessionId: session.id, owner: session.owner, agent: session.options.agent });
+      return reply(res, 404, { error: 'nothing saved yet' });
+    }
     const fromOwn = !session.owner || Boolean(session.resumeClaude) || Boolean(session.taintedAt);
     const saved = (fromOwn ? await homes.get(own) : null) ?? (session.owner && !session.taintedAt ? await homes.get(session.owner) : null);
     if (!saved) return reply(res, 404, { error: 'nothing saved yet' });

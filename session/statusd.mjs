@@ -245,7 +245,7 @@ const ANTIGRAVITY_GIVEN_FILE = path.join(os.homedir(), '.config/woodshed/antigra
 const REAL_AGY = process.env.WOODSHED_REAL_AGY || '/usr/local/bin/agy';
 // agy's own copy of the login, which the setup writes from the one it was given: taken back with it when a start fails.
 const ANTIGRAVITY_LOGIN_FILE = path.join(os.homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
-// What a Claude home keeps across sessions: logins (MCP OAuth in .credentials.json), memory, settings, transcripts,
+// What a Claude home keeps across sessions: memory, settings, transcripts (MCP OAuth logins are not saved here, see below),
 // and the installed plugins' files, which are a few MB and much slower to fetch from GitHub again. Caches and
 // per-machine state are rebuilt in a moment, and only make the archive bigger.
 // The MCP sign-ins are not saved with it: they live in the owner's shared Claude settings, which an own-plan claude session
