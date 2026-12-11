@@ -1762,3 +1762,30 @@ test('GET /image-builds is 404 where the console builds no images, and 502 or 50
   const slow = await serve({ imageBuilds: () => new Promise(() => {}), imageBuildsTimeoutMs: 50 });
   assert.equal(slow.status, 504);
 });
+
+test('the saved Slack sign-in goes only to the owner\'s claude session on their own plan, also in a sync of one already running when Slack was connected', async (t) => {
+  const { createClaudeSettings } = await import('./claudeSettings.mjs');
+  const objects = new Map();
+  const store = { getText: async (k) => objects.get(k) ?? null, putText: async (k, v) => { objects.set(k, v); }, removeKey: async (k) => { objects.delete(k); } };
+  const claudeSettings = createClaudeSettings({ store });
+  const slack = '.claude/.credentials.json#mcpOAuth/plugin:slack:slack|0123456789abcdef';
+  const sessions = [
+    { id: 'aaaaaaaa', status: 'running', token: 'own-claude', owner: 'octocat', credentialsGiven: { claude: true }, options: { agent: 'claude' } },
+    { id: 'bbbbbbbb', status: 'running', token: 'team-agy', owner: 'octocat', credentialsGiven: { claude: false }, options: { agent: 'antigravity' } },
+    { id: 'cccccccc', status: 'running', token: 'team-claude', owner: 'octocat', credentialsGiven: { claude: false }, options: { agent: 'claude' } },
+    { id: 'dddddddd', status: 'running', token: 'own-grok', owner: 'octocat', credentialsGiven: { claude: true }, options: { agent: 'grok' } },
+  ];
+  const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings: { view: () => ({ setUp: true }) }, claudeSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const sync = async (token, version) => (await fetch(`http://127.0.0.1:${port}/claude-settings`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ version, changed: {}, removed: [] }) })).json();
+  // Sessions already running, in step with the copy as it was before Slack was connected.
+  const seed = await claudeSettings.sync({ login: 'octocat', sessionId: 'aaaaaaaa', version: 0, changed: { '.claude/CLAUDE.md': 'eA==' }, removed: [] });
+  await claudeSettings.setManaged({ login: 'octocat', id: slack, value: '{"accessToken":"secret"}' });
+  const seen = {};
+  for (const [name, token] of [['own', 'own-claude'], ['agy', 'team-agy'], ['teamClaude', 'team-claude'], ['grok', 'own-grok']]) seen[name] = JSON.stringify(await sync(token, seed.version));
+  assert.ok(seen.own.includes('mcpOAuth'), 'the owner\'s own claude session gets it in its next sync');
+  for (const name of ['agy', 'teamClaude', 'grok']) assert.ok(!seen[name].includes('secret') && !seen[name].includes('mcpOAuth'), `${name} never gets it`);
+});

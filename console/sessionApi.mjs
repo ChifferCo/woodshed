@@ -943,6 +943,14 @@ async function egressReply(req, res, session, egress) {
   return reply(res, 200, { proxy: egress.sessionUrl, ca });
 }
 
+// Claude's MCP sign-ins (the owner's Slack one) go only to the owner's private claude session on their own plan: not to
+// another agent, a team-key session, a shared session, a review, a QA run or a question. The console handed the owner's
+// own Claude token to the session at its start (`credentialsGiven`), which is what makes it theirs.
+function ownClaudeSession(session) {
+  const agent = session.options?.agent;
+  return Boolean(session.owner) && (!agent || agent === 'claude') && session.credentialsGiven?.claude === true;
+}
+
 // A private session's turn at its owner's shared Claude settings.
 async function claudeSettingsReply(req, res, session, { claudeSettings, userSettings, fleet = null }) {
   if (!claudeSettings || !session.owner) {
@@ -977,7 +985,7 @@ async function claudeSettingsReply(req, res, session, { claudeSettings, userSett
     return reply(res, 409, { error: 'this session has seen production data, so its settings stay its own' });
   }
   try {
-    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }, { claudeOnly: Boolean(session.options?.agent) && session.options.agent !== 'claude' }));
+    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }, { claudeOnly: !ownClaudeSession(session) }));
   } catch (err) {
     if (!err.shown) throw err;
     console.warn('sessionApi: shared Claude settings refused', { sessionId: session.id, owner: session.owner, message: err.message });
