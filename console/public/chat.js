@@ -902,7 +902,7 @@
         return;
       }
       if (working()) {
-        const since = T.turnStart(record?.entries ?? []) ?? pendingOf(session.id)[0]?.sentAt ?? null;
+        const since = T.turnSince(record?.entries ?? [], pendingOf(session.id));
         status.className = 'chat-status is-working';
         status.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []));

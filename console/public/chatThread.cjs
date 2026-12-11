@@ -385,6 +385,22 @@
     return null;
   }
 
+  /**
+   * When the turn the Working clock counts began: the newest message the record holds, or one sent from here since that
+   * the record does not hold yet (a read behind, or one that stalled), unless the console only holds it behind the turn
+   * now running.
+   * @param {{role: string, at: string|null}[]} entries
+   * @param {{sentAt: number, state: string}[]} pending
+   * @returns {number|null}
+   */
+  function turnSince(entries, pending) {
+    const recorded = turnStart(entries);
+    const sent = pending.filter((p) => p.state === 'sending' || p.state === 'sent' || p.state === 'unknown').map((p) => p.sentAt);
+    const newest = sent.length ? Math.max(...sent) : null;
+    if (newest !== null && (recorded === null || newest > recorded)) return newest;
+    return recorded ?? (pending[0]?.sentAt ?? null);
+  }
+
   // A turn whose record moved this recently, and ends on what the person said or a tool's call, is still running: the
   // console reads the agent's state every few seconds, the record says it sooner. One left like that for longer is an
   // agent that stopped mid-turn, which the console's state says.
@@ -700,5 +716,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

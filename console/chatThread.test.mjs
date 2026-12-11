@@ -546,3 +546,14 @@ test('a read that threw: given up on is read again at once, and a failure says w
   assert.deepEqual(chat.readFailure(new TypeError('Failed to fetch'), 30_000), { error: 'the console could not be reached', again: false });
   assert.deepEqual(chat.readFailure(new Error('the session is not running'), 30_000), { error: 'the session is not running', again: false });
 });
+
+test('the Working clock counts from a message sent from here that the record does not hold yet, not from the last turn', () => {
+  const entries = [{ role: 'user', text: 'Earlier', at: '2026-12-11T10:00:00.000Z' }];
+  const earlier = Date.parse('2026-12-11T10:00:00.000Z');
+  const now = earlier + 60_000;
+  assert.equal(chat.turnSince(entries, [{ sentAt: now, state: 'sent' }]), now);
+  // Held behind the turn running: that turn's clock goes on.
+  assert.equal(chat.turnSince(entries, [{ sentAt: now, state: 'held' }]), earlier);
+  assert.equal(chat.turnSince(entries, []), earlier);
+  assert.equal(chat.turnSince([], [{ sentAt: now, state: 'held' }]), now);
+});
