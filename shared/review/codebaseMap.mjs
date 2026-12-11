@@ -367,8 +367,8 @@ function resolveCandidate(base, fileSet) {
  *    across both small repos and large multi-folder repos.
  *  - Spend that budget where the code and the change are: a folder is split
  *    into its subfolders, level after level, biggest and most-changed first,
- *    so a `backend/src` holding most of a repo becomes `backend/src/api`,
- *    `backend/src/components/agent/graphs`, ... instead of one giant box.
+ *    so a `server/src` holding most of a repo becomes `server/src/api`,
+ *    `server/src/components/jobs/queue`, ... instead of one giant box.
  *  - Promote every child of a top-level wrapper folder (`src/webhooks`,
  *    `src/api`) so `src` is never a monolith, and split other folders only
  *    once they keep MIN_SPLIT_FILES files of their own.

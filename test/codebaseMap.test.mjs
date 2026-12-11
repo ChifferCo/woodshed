@@ -184,38 +184,38 @@ test('buildCodebaseMap preserves every changed file when diff exceeds maxFiles',
 test('buildCodebaseMap splits a folder holding most of the repo level after level, most-changed first', async (t) => {
   const files = {};
   const add = (dir, n) => { for (let i = 0; i < n; i++) files[`${dir}/f${i}.mjs`] = `export const v${i} = ${i};\n`; };
-  add('backend/src/components/agent/graphs/main', 20);
-  add('backend/src/components/agent/graphs/other', 20);
-  add('backend/src/components/agent/features/browser', 12);
-  add('backend/src/components/billing', 30);
-  add('backend/src/api', 25);
-  add('backend/src/utils/tiny', 2);
-  add('backend/src', 3);
-  add('backend/testing', 10);
-  add('agent/models', 4);
+  add('server/src/components/jobs/queue/main', 20);
+  add('server/src/components/jobs/queue/other', 20);
+  add('server/src/components/jobs/handlers/email', 12);
+  add('server/src/components/billing', 30);
+  add('server/src/api', 25);
+  add('server/src/utils/tiny', 2);
+  add('server/src', 3);
+  add('server/testing', 10);
+  add('worker/models', 4);
   const dir = makeTempRepo(files);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const diffFiles = [0, 1, 2].map((i) => ({
-    path: `backend/src/components/agent/graphs/main/f${i}.mjs`, status: 'modified', additions: 3, deletions: 1, hunks: [{}],
+    path: `server/src/components/jobs/queue/main/f${i}.mjs`, status: 'modified', additions: 3, deletions: 1, hunks: [{}],
   }));
   const map = await buildCodebaseMap({ rootDir: dir, diffFiles });
   const modIds = map.modules.map((m) => m.id).sort();
   assert.deepEqual(modIds, [
-    'agent/models',
-    'backend/src',
-    'backend/src/api',
-    'backend/src/components/agent/features/browser',
-    'backend/src/components/agent/graphs/main',
-    'backend/src/components/agent/graphs/other',
-    'backend/src/components/billing',
-    'backend/testing',
+    'server/src',
+    'server/src/api',
+    'server/src/components/billing',
+    'server/src/components/jobs/handlers/email',
+    'server/src/components/jobs/queue/main',
+    'server/src/components/jobs/queue/other',
+    'server/testing',
+    'worker/models',
   ]);
-  const main = map.modules.find((m) => m.id === 'backend/src/components/agent/graphs/main');
+  const main = map.modules.find((m) => m.id === 'server/src/components/jobs/queue/main');
   assert.equal(main.changedCount, 3);
-  assert.equal(main.group, 'backend');
+  assert.equal(main.group, 'server');
   // A two-file leaf folder stays folded into its parent.
-  const src = map.modules.find((m) => m.id === 'backend/src');
+  const src = map.modules.find((m) => m.id === 'server/src');
   assert.ok(src.files.some((f) => f.name === 'utils/tiny/f0.mjs'), src.files.map((f) => f.name).join(', '));
 });
 
