@@ -1299,7 +1299,7 @@ async function agentState({ strict = false } = {}) {
   });
   if (state !== lastState) console.log('statusd: claude state changed', { from: lastState, to: state, source });
   lastState = state;
-  return { state, source, pane: paneText, tail, hook };
+  return { state, source, pane: paneText, tail, hook, herdrStatus };
 }
 
 // The plan meter's reading for the session's agent: Claude Code's status line, Codex's rollouts, Grok Build's billing
@@ -1426,7 +1426,7 @@ async function startClaudeLogin() {
       if (working || (state !== 'done' && state !== 'needs-you')) throw new Error(`claude is ${working ? 'working' : `not at its prompt (${state})`}: sign in once its turn ends`);
       if (!lastTaken(state, now.hook, now.pane)) throw new Error('claude has not started on the last message yet: sign in once its turn ends');
       if (agentIo().colours && !(await boxEmpty())) throw new Error('claude\'s box holds text, unsent: send or clear it in the TUI tab first');
-      const done = await send('/woodshed:remote-control', { ownAtPrompt: state === 'done' });
+      const done = await send('/woodshed:remote-control', { ownAtPrompt: overruled(now) });
       if (!done.sent) throw new Error(done.typed ? 'the command is in claude\'s box, not sent: send it from the TUI tab' : 'claude is asking something: answer it first, then sign in again');
     } finally {
       paneLock.release('login');
@@ -1550,8 +1550,14 @@ async function send(text, { ownAtPrompt = false } = {}) {
   return done;
 }
 
-// ownAtPrompt: statusd's own reading says the agent is at its prompt (done, its screen agreeing), which stands over a
-// claude record that says working for a background shell alone (agentPane.mjs, hcPane's send).
+// Whether this reading overruled claude's `working` record (a background shell at its prompt): only then may the send take
+// a `working` record as at its prompt. A record read as done here and found working at the send is a turn just started.
+function overruled({ state, herdrStatus }) {
+  return state === 'done' && herdrStatus?.state === 'working';
+}
+
+// ownAtPrompt: statusd's own reading overruled claude's working record (overruled, above): a background shell alone, at
+// its prompt (agentPane.mjs, hcPane's send).
 async function sendThroughHerdr(text, ownAtPrompt) {
   const done = await agentIo().send(text, { ownAtPrompt });
   if (done.sent) return done;
@@ -2218,7 +2224,7 @@ async function handle(req, res) {
           return reply(res, 409, { error: 'too late: the caller has stopped waiting' });
         }
       }
-      done = await send(text, { ownAtPrompt: state === 'done' });
+      done = await send(text, { ownAtPrompt: overruled(now) });
     } catch (err) {
       const message = String(err?.message ?? err).split('\n')[0];
       if (err?.typing) {

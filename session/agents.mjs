@@ -308,7 +308,7 @@ export function createAgents({
       now: now(), startedAt: a.startedAt,
     });
     // A background shell's `working` in claude's record, at its prompt, is not a turn (agentState.mjs, withHerdr).
-    return { ...(terms.kind === 'herdr' ? claudeWithHerdr({ paneText: pane, herdrStatus }, reading) : reading), pane, hook };
+    return { ...(terms.kind === 'herdr' ? claudeWithHerdr({ paneText: pane, herdrStatus }, reading) : reading), pane, hook, herdrStatus };
   }
 
   function find(id) {
@@ -390,7 +390,8 @@ export function createAgents({
         }
         done = await typeMessage(paneIo(a), message.text);
       } else {
-        const sent = await a.io.send(message.text, { ownAtPrompt: atPrompt });
+        // Only a working record this reading overruled (a background shell at its prompt): one that turned working since is a turn.
+        const sent = await a.io.send(message.text, { ownAtPrompt: atPrompt && now_.herdrStatus?.state === 'working' });
         // Not idle, or a prompt on screen: nothing typed, and it waits for the next tick.
         if (!sent.sent) return;
         done = sent;

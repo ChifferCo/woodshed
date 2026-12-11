@@ -277,7 +277,7 @@ statusd reads and types into the agent's terminal through `session/agentPane.mjs
 Enter, so in Herdr `POST /send` is `hc send`, only while claude's record says `idle` or `done` (`--if idle` for the
 first; hc's `--if` has no `done`, which claude says after every finished turn, so `done` also needs its screen at the
 prompt) or, for codex, which reports no status, its screen shows its prompt. A `working` record goes the way of `done`
-only when statusd's own reading found claude at its prompt (the background shell above: `ownAtPrompt`). hc refuses a blocked program and holds for a person's draft in an attached client; `boxText` is null, as statusd cannot tell a draft from claude's dim
+only when statusd's own reading saw that same `working` record and overruled it (the background shell above: `ownAtPrompt`); a record it read as `done` that is `working` by the send is a turn just started, and refused. hc refuses a blocked program and holds for a person's draft in an attached client; `boxText` is null, as statusd cannot tell a draft from claude's dim
 suggestion; a file dropped on the TUI tab is saved and not typed in; and `POST /scroll` on the agent answers 409, as the
 attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `POST /interrupt` work as in tmux, with
 `hc keys` and `hc read`.
