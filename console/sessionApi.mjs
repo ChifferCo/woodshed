@@ -977,7 +977,7 @@ async function claudeSettingsReply(req, res, session, { claudeSettings, userSett
     return reply(res, 409, { error: 'this session has seen production data, so its settings stay its own' });
   }
   try {
-    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }));
+    return reply(res, 200, await claudeSettings.sync({ login: session.owner, sessionId: session.id, ...body }, { claudeOnly: Boolean(session.options?.agent) && session.options.agent !== 'claude' }));
   } catch (err) {
     if (!err.shown) throw err;
     console.warn('sessionApi: shared Claude settings refused', { sessionId: session.id, owner: session.owner, message: err.message });

@@ -83,3 +83,14 @@ test('savedChoices: a config.toml that does not read, or names no plain string, 
   assert.deepEqual(savedChoices({ ...settings({ model: 'opus' }), ...codex('model = 5\n') }).claude, { read: true, model: 'opus', effort: null },
     'one agent\'s file does not hide the other\'s');
 });
+
+test('a session that is not claude is never sent claude\'s MCP sign-ins, and the claude one still is', async () => {
+  const login = '.claude/.credentials.json#mcpOAuth/plugin:slack:slack|0123456789abcdef';
+  const s = createClaudeSettings({ store: memoryStore() });
+  await s.sync({ login: 'octocat', sessionId: 'a', version: 0, changed: settings({ model: 'opus' }), removed: [] });
+  await s.setManaged({ login: 'octocat', id: login, value: '{"accessToken":"t"}' });
+  const other = await s.sync({ login: 'octocat', sessionId: 'agy', version: null, changed: {}, removed: [] }, { claudeOnly: true });
+  assert.deepEqual(Object.keys(other.items), ['.claude/settings.json'], 'no sign-in for another agent');
+  const claude = await s.sync({ login: 'octocat', sessionId: 'c', version: null, changed: {}, removed: [] });
+  assert.ok(login in claude.items, 'claude gets it');
+});

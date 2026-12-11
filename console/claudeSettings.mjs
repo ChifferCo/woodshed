@@ -191,6 +191,9 @@ export function savedChoices(items) {
  * @param {{store: {getText: (key: string) => Promise<string|null>, putText: (key: string, text: string) => Promise<void>,
  *          removeKey: (key: string) => Promise<void>}}} opts  the provider's home store
  */
+// The item ids of claude's MCP sign-ins (`.claude/.credentials.json`'s `mcpOAuth`, one item each).
+const CLAUDE_LOGIN_PREFIX = '.claude/.credentials.json#mcpOAuth/';
+
 export function createClaudeSettings({ store }) {
   const held = new Map();
   // One read or write at a time per person, so two sessions' changes never race to S3.
@@ -223,13 +226,15 @@ export function createClaudeSettings({ store }) {
    * @param {{fromLaptop?: boolean}} [opts]  set by the command line route after authenticating its caller
    * @returns {Promise<{version: number, items?: Record<string, string>}>}  items when the caller's copy is behind
    */
-  function sync({ login, sessionId, version, changed, removed }, { fromLaptop = false } = {}) {
+  function sync({ login, sessionId, version, changed, removed }, { fromLaptop = false, claudeOnly = false } = {}) {
     return inTurn(login, async () => {
       const copy = await load(login);
       const versionOf = (state) => fromLaptop ? state.cliVersion : state.version;
       let current = version === versionOf(copy);
+      // A session that is not claude gets no MCP sign-in of claude's: its own repo's hooks or tools could read the file.
+      const visible = (items) => claudeOnly ? Object.fromEntries(Object.entries(items).filter(([id]) => !id.startsWith(CLAUDE_LOGIN_PREFIX))) : items;
       const answer = (state) => current ? { version: versionOf(state) } : {
-        version: versionOf(state), items: fromLaptop ? { ...state.items, ...state.laptopMcp } : state.items,
+        version: versionOf(state), items: visible(fromLaptop ? { ...state.items, ...state.laptopMcp } : state.items),
       };
       // A session seeding the copy from its own home (version 0): what the console holds for it goes in with that seed, so
       // a sign-in made first never becomes the whole copy, which the session would then make its home match.
