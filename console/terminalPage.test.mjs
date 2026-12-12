@@ -28,7 +28,7 @@ test('the terminal page names each of its files by hash, and each is served to b
   assert.deepEqual(urls.map((u) => u.replace(/\?v=[0-9a-f]{12}$/, '')), [
     '/static/vendor/xterm/xterm.css', '/static/vendor/xterm/xterm.js', '/static/vendor/xterm/addon-fit.js',
     '/static/vendor/xterm/addon-web-links.js', '/static/vendor/xterm/addon-unicode11.js', '/static/vendor/xterm/addon-webgl.js',
-    '/static/vendor/xterm/addon-canvas.js', '/static/terminalPage.js',
+    '/static/vendor/xterm/addon-canvas.js', '/static/terminalScroll.cjs', '/static/terminalEcho.cjs', '/static/terminalPage.js',
   ]);
   for (const url of urls) {
     const res = await fetch(`${base}${url}`);
