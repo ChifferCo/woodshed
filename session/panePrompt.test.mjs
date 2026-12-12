@@ -894,3 +894,163 @@ test('a screen question past MAX_QUESTION never matches a truncated 8000-charact
   ].join('\n'));
   assert.equal(matchQuestion(screen, { question: full.slice(0, MAX_QUESTION), options: ['Approve', 'Revise'] }).why, 'other-question');
 });
+
+// Claude Code 2.1.341's permission dialog: its key hint is `tab to amend · ctrl+x r to report unwanted prompt · esc to
+// cancel`, and a rule with the session's name closes it. Read as before; a question picker's `Enter to select · … · Esc to
+// cancel` is still no approval's.
+test('claude 2.1.341\'s permission dialog is read, its key hint now last and in lower case', () => {
+  const screen = readApproval(pane('pane-permission-bash-2.1.341.txt'), 'claude');
+  assert.equal(screen.what, 'Bash command');
+  assert.equal(screen.title, 'Do you want to proceed?');
+  assert.equal(screen.complete, true);
+  assert.deepEqual(screen.options.map((o) => o.label), ['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No']);
+  assert.equal(screen.options[screen.approve].label, 'Yes');
+  assert.equal(screen.options[screen.deny].label, 'No');
+  assert.equal(hasPromptBottom(pane('pane-permission-bash-2.1.341.txt'), 'claude', 'approval'), true);
+  assert.equal(readPrompt(pane('pane-ask-two-first.txt'), 'claude').kind, 'question');
+});
+
+// The pane after claude's ExitPlanMode in plan mode (2.1.341): the plan between dashed rules, then `Would you like to
+// proceed?` and its rows. Approve is `Yes, manually approve edits` (never the row that switches the mode); Deny is Esc.
+const PLAN_PANE = pane('pane-plan-approval.txt');
+
+// A pane that takes keys as claude does: ↑/↓ move the highlight, Enter picks it, Esc leaves the approval.
+function planPane() {
+  const lines = PLAN_PANE.split('\n');
+  const rows = lines.map((l, i) => (/^\s*(❯\s*)?\d\.\s/.test(l) && i > lines.findIndex((x) => /Would you like to proceed\?/.test(x)) ? i : -1)).filter((i) => i !== -1);
+  let at = 0;
+  let picked = null;
+  const draw = () => (picked !== null ? 'done\n' : lines.map((l, i) => {
+    const k = rows.indexOf(i);
+    return k === -1 ? l : `${k === at ? ' ❯ ' : '   '}${l.replace(/^\s*(❯\s*)?/, '')}`;
+  }).join('\n'));
+  return {
+    pressed: [],
+    get picked() { return picked; },
+    capture: async () => draw(),
+    async keys(...keys) {
+      this.pressed.push(...keys);
+      for (const k of keys) {
+        if (k === 'Down') at = Math.min(rows.length - 1, at + 1);
+        else if (k === 'Up') at = Math.max(0, at - 1);
+        else if (k === 'Enter') picked = at;
+        else if (k === 'Escape') picked = 'esc';
+      }
+    },
+  };
+}
+
+test('claude\'s plan approval is read as one the page answers: Approve plan, or Keep planning with Esc', async () => {
+  const screen = readApproval(PLAN_PANE, 'claude');
+  assert.equal(screen.plan, true);
+  assert.equal(screen.complete, true);
+  assert.equal(screen.options[screen.approve].label, 'Yes, manually approve edits');
+  assert.equal(screen.escDenies, true);
+  assert.equal(readPrompt(PLAN_PANE, 'claude').kind, 'approval');
+  assert.equal(hasPromptBottom(PLAN_PANE, 'claude', 'approval'), true);
+  // A numbered list in the plan itself is never taken for its options.
+  assert.deepEqual(screen.options.slice(0, 3).map((o) => o.n), [1, 2, 3]);
+
+  const approving = planPane();
+  const io = { capture: approving.capture, keys: (...k) => approving.keys(...k), agent: 'claude', sleep: async () => {}, waitMs: 50 };
+  assert.deepEqual(await answerApproval(io, { decision: 'approve', key: screen.key }), { moves: 1, agent: 'claude' });
+  assert.deepEqual(approving.pressed, ['Down', 'Enter']);
+  assert.equal(approving.picked, 1, 'Yes, manually approve edits');
+
+  const keeping = planPane();
+  await answerApproval({ ...io, capture: keeping.capture, keys: (...k) => keeping.keys(...k) }, { decision: 'deny', key: screen.key });
+  assert.deepEqual(keeping.pressed, ['Escape']);
+});
+
+test('a plan approval with no row that leaves edits to ask is not one the page answers', () => {
+  const autoOnly = PLAN_PANE.replace('Yes, manually approve edits', 'Yes, and bypass permissions');
+  assert.equal(readApproval(autoOnly, 'claude'), null);
+});
+
+// Claude Code 2.1.341's picker (shared/__fixtures__/pane-ask-341-*.txt, captured from a real claude): `Ask · <header>`
+// over the question, its own row the last numbered one (`Type something else`, then the text typed into it), and a key
+// hint that starts `↑/↓ to navigate`. Before this was read, every answer from the Chat tab was refused as `no-picker`
+// (`the agent's terminal shows no question now`) while the question was still there.
+const LONG = {
+  question: "Where should we store session drafts? localStorage persists across tabs and browser restarts with zero server cost, but drafts stay on one device and can leak between users on shared machines. sessionStorage is the most private option because drafts vanish when the tab closes, yet that also means a crash or accidental close loses work. Saving to the server lets drafts follow the user across devices and survive crashes, but it adds API work, storage costs, and privacy obligations. Which approach should we use?",
+  options: ['localStorage', 'sessionStorage', 'Server'],
+  descriptions: ['Persists across restarts on one device; no backend work needed.', 'Clears when the tab closes; most private but easiest to lose.', 'Syncs across devices and survives crashes; needs API and storage.'],
+};
+
+// A pane that takes keys as 2.1.341's single-question picker does: ↑/↓ move, text typed on the own row replaces its
+// label, Enter answers.
+function picker341() {
+  const lines = pane('pane-ask-341-long.txt').split('\n');
+  const rowAt = lines.map((l, i) => (/^\s*(❯\s*)?\d\.\s/.test(l) ? i : -1)).filter((i) => i !== -1);
+  let at = 0;
+  let typed = '';
+  let answered = null;
+  const draw = () => (answered !== null ? '' : lines.map((l, i) => {
+    const k = rowAt.indexOf(i);
+    if (k === -1) return /to navigate/.test(l) && at === 3 ? l.replace('enter to select', 'enter to submit') : l;
+    const label = k === 3 && typed ? `4. ${typed}` : l.replace(/^\s*(❯\s*)?/, '');
+    return `${k === at ? '  ❯ ' : '    '}${label}`;
+  }).join('\n'));
+  return {
+    pressed: [],
+    get answered() { return answered; },
+    capture: async () => draw(),
+    async keys(...keys) {
+      this.pressed.push(...keys);
+      for (const k of keys) {
+        if (k === 'Down') at = Math.min(3, at + 1);
+        else if (k === 'Up') at = Math.max(0, at - 1);
+        else if (k === 'Enter') answered = at === 3 ? typed : at;
+      }
+    },
+    async literal(text) { if (at === 3) typed += text; },
+  };
+}
+
+test('claude 2.1.341\'s picker is read: a long wrapped question, its options, and its own row before and after typing', () => {
+  const screen = readQuestionPicker(pane('pane-ask-341-long.txt'));
+  assert.match(screen.question, /^Where should we store session drafts\? .* Which approach should we use\?$/);
+  assert.deepEqual(screen.options.map((o) => o.label), LONG.options);
+  assert.deepEqual(screen.own, { n: 4, typed: false, text: '', highlighted: false, chosen: false });
+  assert.deepEqual(screen.tabs, { questions: [{ name: 'Draft store', answered: false }], submit: false });
+  assert.equal(matchQuestion(screen, LONG).ok, true);
+  const typed = readQuestionPicker(pane('pane-ask-341-own-typed.txt'));
+  assert.deepEqual(typed.own, { n: 4, typed: true, text: 'can you clarify?', highlighted: true, chosen: false });
+  assert.deepEqual(typed.options.map((o) => o.label), LONG.options, 'the typed row is never taken for an option');
+  assert.equal(matchQuestion(typed, { ...LONG, text: 'can you clarify?' }).ok, true);
+  // The picker's key hint is no approval's.
+  assert.equal(readApproval(pane('pane-ask-341-long.txt'), 'claude'), null);
+  assert.equal(readPrompt(pane('pane-ask-341-long.txt'), 'claude').kind, 'question');
+});
+
+test('an answer of the person\'s own to claude 2.1.341\'s long question is typed into its own row and sent', async () => {
+  const p = picker341();
+  const io = { capture: p.capture, keys: (...k) => p.keys(...k), literal: (t) => p.literal(t), agent: 'claude', sleep: async () => {}, waitMs: 50 };
+  await answerQuestions(io, [{ ...LONG, text: 'can you clarify?' }]);
+  assert.equal(p.answered, 'can you clarify?');
+  assert.deepEqual(p.pressed, ['Down', 'Down', 'Down', 'Enter']);
+  const q = picker341();
+  await answerQuestions({ ...io, capture: q.capture, keys: (...k) => q.keys(...k), literal: (t) => q.literal(t) }, [{ ...LONG, pick: 2 }]);
+  assert.equal(q.answered, 2);
+});
+
+test('claude 2.1.341\'s two questions: tabs, a multi-select with Next, and the review it names by header', () => {
+  const first = readQuestionPicker(pane('pane-ask-341-two-first.txt'));
+  assert.deepEqual(first.tabs, { questions: [{ name: 'Colour', answered: false }, { name: 'Sizes', answered: false }], submit: true });
+  assert.equal(first.multiSelect, false);
+  const second = readQuestionPicker(pane('pane-ask-341-two-second.txt'));
+  assert.equal(second.multiSelect, true);
+  assert.deepEqual(second.options.map((o) => o.label), ['Small', 'Medium', 'Large']);
+  assert.deepEqual(second.next, { label: 'Next', highlighted: false });
+  assert.equal(readQuestionPicker(pane('pane-ask-341-two-toggled.txt')).options[0].chosen, true);
+  assert.equal(readQuestionPicker(pane('pane-ask-341-multi-one.txt')).next.label, 'Submit');
+  const review = readQuestionPicker(pane('pane-ask-341-two-review.txt'));
+  assert.equal(review.step, 'review');
+  assert.deepEqual(review.answers, [{ question: 'Colour', answer: 'Red' }, { question: 'Sizes', answer: 'Small' }]);
+  const wants = [
+    { question: 'Which colour?', options: ['Red', 'Green', 'Blue'], pick: 0 },
+    { question: 'Which sizes?', options: ['Small', 'Medium', 'Large'], multiSelect: true, picks: [0] },
+  ];
+  assert.equal(matchReview(review, wants).ok, true);
+  assert.equal(matchReview(review, [wants[0], { ...wants[1], picks: [1] }]).ok, false, 'another answer is not this review');
+});

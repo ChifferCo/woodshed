@@ -518,3 +518,42 @@ test('a message sent on a kept copy of the record is not settled by the same wor
   const arrived = [...record, { role: 'user', text: 'yes', at: new Date(now + 2000).toISOString() }];
   assert.deepEqual(chat.stillPending(sent({ stale: true }), arrived, now), [], 'and its own words settle it');
 });
+
+test('a compaction is a note, and claude\'s plan is an item of its own, out of the work log', () => {
+  const list = chat.items([
+    { role: 'user', text: 'Plan it', at },
+    { role: 'tool', tool: 'Read', text: 'a.txt', at },
+    { role: 'tool', tool: 'ExitPlanMode', text: '', plan: '# Plan\n\n1. Do it', answered: true, at },
+    { role: 'event', event: 'compacted', text: '', at },
+    { role: 'event', event: 'something-new', text: '', at },
+  ]);
+  assert.deepEqual(list.map((i) => i.kind), ['user', 'work', 'plan', 'note']);
+  assert.equal(list[2].text, '# Plan\n\n1. Do it');
+  assert.equal(list[2].answered, true);
+  assert.match(list[3].text, /^Conversation compacted/);
+  // A compaction, and the /compact typed for it, start no turn: Chat does not say Working for them (the console's state,
+  // from claude's hooks, says so when a command does start one).
+  assert.equal(chat.midTurn({ entries: [{ role: 'event', event: 'compacted', text: '' }], writtenAt: Date.now() }), false);
+  assert.equal(chat.midTurn({ entries: [{ role: 'event', event: 'compacted', text: '' }, { role: 'user', text: '/compact', command: true }], writtenAt: Date.now() }), false);
+  assert.equal(chat.midTurn({ entries: [{ role: 'user', text: '/model opus', command: true }], writtenAt: Date.now() }), false);
+  // A message that only starts with a slash is the person's message, and starts a turn.
+  assert.equal(chat.midTurn({ entries: [{ role: 'user', text: '/usr is full, clean it up' }], writtenAt: Date.now() }), true);
+});
+
+test('a read that threw: given up on is read again at once, and a failure says why in words', () => {
+  assert.deepEqual(chat.readFailure(Object.assign(new Error('x'), { name: 'TimeoutError' }), 30_000), { error: 'no answer in 30 s', again: true });
+  assert.deepEqual(chat.readFailure(Object.assign(new Error('x'), { name: 'AbortError' }), 30_000), { error: null, again: true });
+  assert.deepEqual(chat.readFailure(new TypeError('Failed to fetch'), 30_000), { error: 'the console could not be reached', again: false });
+  assert.deepEqual(chat.readFailure(new Error('the session is not running'), 30_000), { error: 'the session is not running', again: false });
+});
+
+test('the Working clock counts from a message sent from here that the record does not hold yet, not from the last turn', () => {
+  const entries = [{ role: 'user', text: 'Earlier', at: '2026-12-11T10:00:00.000Z' }];
+  const earlier = Date.parse('2026-12-11T10:00:00.000Z');
+  const now = earlier + 60_000;
+  assert.equal(chat.turnSince(entries, [{ sentAt: now, state: 'sent' }]), now);
+  // Held behind the turn running: that turn's clock goes on.
+  assert.equal(chat.turnSince(entries, [{ sentAt: now, state: 'held' }]), earlier);
+  assert.equal(chat.turnSince(entries, []), earlier);
+  assert.equal(chat.turnSince([], [{ sentAt: now, state: 'held' }]), now);
+});

@@ -368,7 +368,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - claude's question is answered in its card: options are `line` buttons, the pick on `slate-tint` with a `slate` ✓, and
   **Send answers** is a quiet `btn-plain`. An approval is answered on the Needs you line: **Approve** outlined in
   `wait`, **Deny** and **TUI tab** quiet. Neither is ever orange or green, and a refusal is a `bad` line saying
-  `Not answered: …` with a way to the TUI tab.
+  `Not answered: …` with a way to the TUI tab. claude's plan shows whole in the thread, and its approval on the Needs
+  you line says **Keep planning** and **Approve plan**.
+- Chat never falls silent: a thread it could not read lately says `Not up to date` over the status line, neutral, with
+  since when, why and a way to the TUI tab; an agent at work whose record it cannot read says the conversation continues
+  in the TUI tab.
 
 ## Tiles
 

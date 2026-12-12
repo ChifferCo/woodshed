@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { MAX_DECOMPRESSED_BYTES, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
+import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
 
 const line = (o) => JSON.stringify(o);
 const at = '2026-11-12T10:00:00.000Z';
@@ -34,7 +34,7 @@ test('a claude transcript keeps what was asked, said and run, in order', () => {
     { role: 'tool', tool: 'Bash', text: 'Run the tests', at },
     { role: 'tool', tool: 'Read', text: '/work/app/login.js', at },
     // The slash command as the person typed it: Chat shows it, and knows it arrived.
-    { role: 'user', text: '/clear', at },
+    { role: 'user', text: '/clear', command: true, at },
     { role: 'user', text: 'Also the logout one', at },
     { role: 'assistant', text: 'Done: both fixed.', at },
   ]);
@@ -430,6 +430,7 @@ test('a slash command claude keeps in tags is the person\'s message, as typed', 
     user('<local-command-stdout>Compacted</local-command-stdout>'),
   ].join('\n'));
   assert.deepEqual(entries.map((e) => [e.role, e.text]), [['user', '/mcp notion'], ['user', '/compact']], 'its output is not the person\'s');
+  assert.ok(entries.every((e) => e.command === true), 'each marked as a typed command');
 });
 
 test('a prompt that quotes a command tag in its prose is the prompt, not the command', () => {
@@ -597,4 +598,43 @@ test('the transcript a hook names is read only from agy\'s own brain folder, and
     assert.equal(antigravityRecord({ transcript }, home), null, String(transcript));
   }
   assert.equal(antigravityRecord(null, home), null);
+});
+
+// A compaction, as Claude Code 2.1.341 writes it in the same transcript (auto or /compact): the boundary, then the
+// summary filed as the person's message. The Chat shows the compaction, never the summary as something the person said.
+test('claude\'s compaction is an event in the conversation, and its summary is not the person\'s message', () => {
+  const entries = parseClaudeTranscript([
+    line({ type: 'user', timestamp: at, message: { role: 'user', content: 'Fix the login bug' } }),
+    line({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', isMeta: false, timestamp: at, compactMetadata: { trigger: 'auto', preTokens: 259120 } }),
+    line({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: at, message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Fix the login bug' } }),
+    line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Carrying on with the fix.' }] } }),
+  ].join('\n'));
+  assert.deepEqual(entries, [
+    { role: 'user', text: 'Fix the login bug', at },
+    { role: 'event', event: 'compacted', text: '', at },
+    { role: 'assistant', text: 'Carrying on with the fix.', at },
+  ]);
+});
+
+test('claude\'s plan (ExitPlanMode) is kept whole on its entry, answered once approved and failed once refused', () => {
+  const plan = '# Plan\n\n1. Read a.txt\n2. Append world';
+  const call = (id) => line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'ExitPlanMode', input: { plan } }] } });
+  const result = (id, isError) => line({ type: 'user', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: isError ? 'The user doesn\'t want to proceed' : 'User has approved your plan.' }] } });
+  const [waiting] = parseClaudeTranscript(call('p1'));
+  assert.equal(waiting.plan, plan);
+  assert.equal(waiting.answered, undefined);
+  const [approved] = parseClaudeTranscript([call('p1'), result('p1', false)].join('\n'));
+  assert.equal(approved.answered, true);
+  const [refused] = parseClaudeTranscript([call('p1'), result('p1', true)].join('\n'));
+  assert.equal(refused.error, true);
+});
+
+test('a plan is kept whole past a message\'s limit, and one past MAX_PLAN says it was cut', () => {
+  const entryOf = (plan) => parseClaudeTranscript(line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'p', name: 'ExitPlanMode', input: { plan } }] } }))[0];
+  const long = 'step. '.repeat(Math.ceil((MAX_TEXT + 100) / 6)).trim();
+  assert.equal(entryOf(long).plan, long);
+  assert.equal(entryOf(long).planCut, undefined);
+  const huge = 'x'.repeat(MAX_PLAN + 1);
+  assert.equal(entryOf(huge).plan.length, MAX_PLAN + 1);
+  assert.equal(entryOf(huge).planCut, true);
 });

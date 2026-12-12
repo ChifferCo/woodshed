@@ -38,9 +38,12 @@ const INTERRUPT_HINT = 'esc to interrupt';
 // contains numbered lines, because claude writes numbered lists in ordinary
 // prose, and the cancel hint can appear in printed output the same way.
 //
-// Note the capital E. `Esc to cancel` (dialog) and `esc to interrupt` (working)
-// differ in case as well as wording, so the two can never be confused.
-const CANCEL_HINT = 'Esc to cancel';
+// `Esc to cancel` (dialog) and `esc to interrupt` (working) differ in wording.
+// Claude Code 2.1.341 writes the dialog's in lower case, last in its key hint
+// (`tab to amend · … · esc to cancel`, and `esc to cancel` alone under the plan
+// approval: shared/__fixtures__/pane-permission-bash-2.1.341.txt,
+// pane-plan-approval.txt), so case is not what tells them apart.
+const CANCEL_HINT = /esc to cancel/i;
 const OPTION_LINE_RE = /^[^\S\n]*❯?[^\S\n]*\d+\.[^\S\n]/m;
 
 // The composer box: a line holding just the chevron. The character after it is
@@ -113,9 +116,14 @@ export function classifyPane(paneText) {
   if (typeof paneText !== 'string' || !paneText.trim()) return null;
 
   const lines = paneText.split('\n');
+  // The last rule with something under it: Claude Code 2.1.341 closes a dialog
+  // with a rule of its own at the very bottom (`──── <session name> ─`), and
+  // the footer is what the rule before it holds.
   let lastRule = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (isRuleLine(lines[i])) { lastRule = i; break; }
+    if (!isRuleLine(lines[i])) continue;
+    if (lines.slice(i + 1).some((l) => l.trim())) { lastRule = i; break; }
+    if (lastRule === -1) lastRule = i;
   }
   if (lastRule === -1) return null;  // no composer box: not a claude session
 
@@ -126,7 +134,7 @@ export function classifyPane(paneText) {
   // hint, but a background agent running while the main thread blocks is not
   // something we can rule out, and the costs are lopsided: a false "working"
   // hides the exact stall this is for, while a false "needs-you" costs a glance.
-  if (footer.includes(CANCEL_HINT) && OPTION_LINE_RE.test(footer)) return 'needs-you';
+  if (CANCEL_HINT.test(footer) && OPTION_LINE_RE.test(footer)) return 'needs-you';
   if (footer.includes(INTERRUPT_HINT)) return 'working';
 
   // Neither marker. A composer box anywhere on screen means claude is sitting

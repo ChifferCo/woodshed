@@ -8,7 +8,10 @@
 // several), or an answer of the person's own typed in the row under them, then Send answers (POST …/answer), which the
 // session types into the picker once its pane shows that same question. An approval the
 // pane shows (claude's permission dialog, codex's and the other agents' approvals; GET …/prompt) is on the Needs you line with Approve and
-// Deny, under the same check. Anything else it asks there shows as Needs you, with a button to the TUI tab. The code
+// Deny, under the same check; claude's plan approval too, as Approve plan and Keep planning, its plan shown whole in the
+// thread. Anything else it asks there shows as Needs you, with a button to the TUI tab. A read of the thread that has
+// not answered in 30 s is given up and asked again, and while the thread may be behind the agent the line over the
+// composer says so (Not up to date), so Chat never goes quiet while the agent goes on in its terminal. The code
 // each turn changed shows under its last work log that edited a file, from the edits' diffs the record carries.
 // session.js makes the Chat tab the one a running session opens on.
 // An agent started beside the session's own (session/agents.mjs) has a Chat of its own: session.js shows it a view of
@@ -31,6 +34,12 @@
   const MAX_FILES = 8;
   const MAX_FILE_MB = 25;
   const SEND_TIMEOUT_MS = 20_000;
+  // A read of the thread, or of what the pane asks, that has not answered in this long is given up and asked again: a
+  // connection that went dead under it (a laptop waking, a phone changing networks, a console far from the person)
+  // otherwise leaves the read waiting for good, and every read after it behind it.
+  const READ_TIMEOUT_MS = 30_000;
+  // A thread not read for this long, while the session runs, says so over the composer.
+  const STALE_MS = 15_000;
   // Within this of the foot, the thread follows what comes in; scrolled further up, it stays where it was put.
   const STICK_PX = 120;
   // The same draft as the phone's message box (messageBox.js): a draft moves with the person between the two.
@@ -123,6 +132,12 @@
     // A session's own conversation by its id and start: a Resume's is another, and an agent's id already holds its start.
     const keyOf = (s) => `${s.id}~${s.startedAt ?? ''}`;
     let readError = null;
+    // When the shown conversation was last read (an answer, changed or not), and when the read on its way began.
+    let readAt = 0;
+    let readingSince = 0;
+    // The read on its way, to give up on when the page comes back into view: it began before, on a connection that
+    // may not be there any more.
+    let inflight = null;
     let timer = null;
     let ticker = null;
     let wasWorking = false;
@@ -149,6 +164,8 @@
     let approval = null;
     let answered = null;
     let promptReading = false;
+    // The read of what the pane asks on its way, to give up on as the thread's read is (inflight).
+    let promptInflight = null;
     let recognition = null;
     // Follow the foot while the reader has not scrolled up from it: layout changes (mobile keyboard, browser bars,
     // status/composer growth, webfont swap) keep the thread pinned rather than pushing it up out of STICK_PX.
@@ -161,6 +178,8 @@
     const thread = h('div', { class: 'chat-col chat-thread', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' });
     const scroller = h('div', { class: 'chat-scroll' }, thread);
     const status = h('div', { class: 'chat-status' });
+    // Over the status: the thread is not up to date, and why. Never silent: the TUI tab is the way to follow meanwhile.
+    const notice = h('div', { class: 'chat-stale', role: 'status' });
     const chips = h('div', { class: 'chat-chips', hidden: true });
     const field = h('textarea', {
       class: 'chat-field', rows: '1', placeholder: 'Message claude', 'aria-label': 'Message claude', enterkeyhint: 'enter',
@@ -177,7 +196,7 @@
       chips, field,
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
-      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col' }, status, composer)));
+      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col' }, notice, status, composer)));
 
     const mine = () => files.get(session?.id) ?? [];
     // Where the shown conversation's calls go: the session's own, or an agent's beside it.
@@ -508,6 +527,14 @@
       return details;
     }
 
+    // claude's plan (plan mode's ExitPlanMode), whole: its approval is on the Needs you line under the thread.
+    function planCard(item, said) {
+      return h('div', { class: 'chat-ask chat-plan' },
+        h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()}'s plan`), h('span', { class: 'chat-ask-state' }, said)),
+        h('div', { class: 'chat-said' }, markdownNodes(item.text)),
+        item.cut && h('p', { class: 'chat-ask-note' }, 'Cut here to keep the chat light: the TUI tab has the whole plan.'));
+    }
+
     function invalidateAsk(key) {
       const prefix = `ask:${key}:`;
       for (let i = 0; i < threadSigs.length; i++) {
@@ -670,7 +697,8 @@
         approval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
         prompt = { id, prompt: null };
-        W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on` : `Denied: ${agent()} was told no`);
+        W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on`
+          : shown.plan ? `${agent()} keeps planning: say what to change below` : `Denied: ${agent()} was told no`);
       } catch (err) {
         approval = { busy: null, error: err.name === 'TimeoutError' ? `no answer in ${SEND_TIMEOUT_MS / 1000} s` : err.message };
       } finally {
@@ -695,7 +723,16 @@
       const who = agent();
       const isEnded = ended();
       if (!list.length && !waiting.length && isEnded) specs.push({ sig: 'empty:ended', build: () => h('p', { class: 'chat-empty' }, 'No messages were saved from this session.') });
-      else if (!list.length && !waiting.length) {
+      else if (!list.length && !waiting.length && record.writtenAt === null && (session.state === 'working' || session.state === 'needs-you')) {
+        // The agent is at work, and Chat has no record of it: say so, rather than an empty thread.
+        specs.push({
+          sig: `norecord:${who}`,
+          build: () => h('div', { class: 'chat-empty' },
+            h('b', null, `${who} is at work, and Chat cannot read its conversation yet`),
+            h('span', null, 'This conversation continues in the ', h('button', { type: 'button', class: 'chat-link', onclick: openTerminal }, 'TUI tab'),
+              ': Chat shows it here once the agent\'s record of it is there.')),
+        });
+      } else if (!list.length && !waiting.length) {
         specs.push({
           sig: `empty:${who}`,
           build: () => h('div', { class: 'chat-empty' },
@@ -712,6 +749,10 @@
         if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
         else if (item.kind === 'assistant') specs.push({ sig: `a:${item.text}`, build: () => h('div', { class: 'chat-said' }, markdownNodes(item.text)) });
         else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
+        else if (item.kind === 'plan') {
+          const said = item.answered ? 'Approved' : item.declined || isEnded ? 'Not approved' : 'Waiting for your approval';
+          specs.push({ sig: `plan:${item.key}:${said}:${who}:${item.text}`, build: () => planCard(item, said) });
+        }
         else if (item.kind === 'ask') {
           const open = !isEnded && i === lastAsk && i === list.length - 1;
           const key = `${session.id}:${item.key}`;
@@ -788,8 +829,27 @@
     }
 
     // Over the composer: what the agent is doing, as a word. Yellow only when it waits on the person.
+    function renderNotice() {
+      const text = staleText();
+      notice.replaceChildren(...(text ? [
+        h('span', { class: 'chat-needs-text' }, h('b', null, 'Not up to date'), ` · ${text}`),
+        h('button', { type: 'button', class: 'btn btn-sm btn-plain', onclick: openTerminal }, 'TUI tab'),
+      ] : []));
+    }
+
+    // Why the thread may be behind the agent, or null while it is current: a read that failed, or one that has not
+    // answered for a while. A stopped session's copy is read once, and is what it is.
+    function staleText(now = Date.now()) {
+      if (!session || ended() || !record) return null;
+      const since = readAt ? ` since ${new Date(readAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : '';
+      if (readError) return `not read${since}: ${readError}. Trying again; the TUI tab shows ${agent()} live`;
+      if (readingSince && now - readingSince > STALE_MS) return `not read${since}: the session is slow to answer. Still trying; the TUI tab shows ${agent()} live`;
+      return null;
+    }
+
     function renderStatus() {
       if (!session) return;
+      renderNotice();
       if (ended()) {
         status.className = 'chat-status is-ended';
         status.replaceChildren(...[endedFoot(session, ownRecord())].flat().filter(Boolean));
@@ -805,14 +865,22 @@
       if (state === 'needs-you' || asking()) {
         status.className = 'chat-status is-needs';
         // Not read yet: the pane is being asked what it shows, which takes one call; the TUI tab's words wait for its answer.
-        if (!asking() && prompt?.id !== session.id) {
+        // A plan approval is answered from the plan in the thread: until the record is read, it is still being read (a
+        // record that cannot be read leaves it to the TUI tab, below).
+        // A copy kept from an earlier look (not `current` yet) may not hold the plan either.
+        if (!asking() && (prompt?.id !== session.id || (prompt.prompt?.plan && (!ownRecord() || !current) && !readError))) {
           status.replaceChildren(h('span', null, h('b', null, 'Needs you'), ` · Reading what ${agent()} asks…`));
           return;
         }
-        const shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
+        let shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
+        // A plan the thread does not show whole (cut, or not in the record read) is answered where it can be read.
+        // Nor one shown from a copy kept from an earlier look that could not be read again since: the plan may be another.
+        if (shown?.plan && (!current || !T.planShownWhole(T.items(ownRecord()?.entries ?? [])))) shown = { ...shown, complete: false };
         if (shown) {
           const { asks, lines } = T.approvalText(shown);
           const busy = approval?.busy;
+          // claude's plan: what it asks is the plan in the thread, and Deny keeps it planning.
+          const [approveWord, denyWord] = shown.plan ? ['Approve plan', 'Keep planning'] : ['Approve', 'Deny'];
           status.classList.add('is-approval');
           status.replaceChildren(...[
             h('span', { class: 'chat-needs-text' }, h('b', null, 'Needs you'), ` · ${agent()} asks: ${asks}`),
@@ -824,8 +892,8 @@
               ? h('span', { class: 'chat-needs-actions' }, h('button', { type: 'button', class: 'btn btn-sm chat-answer', onclick: openTerminal }, 'Answer in the TUI tab'))
               : h('span', { class: 'chat-needs-actions' },
                 h('button', { type: 'button', class: 'btn btn-sm btn-plain', onclick: openTerminal }, 'TUI tab'),
-                h('button', { type: 'button', class: 'btn btn-sm btn-plain', disabled: Boolean(busy), title: shown.deny, onclick: () => answerApproval('deny') }, busy === 'deny' ? 'Denying…' : 'Deny'),
-                h('button', { type: 'button', class: 'btn btn-sm chat-answer', disabled: Boolean(busy), title: shown.approve, onclick: () => answerApproval('approve') }, busy === 'approve' ? 'Approving…' : 'Approve')),
+                h('button', { type: 'button', class: 'btn btn-sm btn-plain', disabled: Boolean(busy), title: shown.plan ? `Esc: ${agent()} keeps planning, and you say what to change below` : shown.deny, onclick: () => answerApproval('deny') }, busy === 'deny' ? 'Sending…' : denyWord),
+                h('button', { type: 'button', class: 'btn btn-sm chat-answer', disabled: Boolean(busy), title: shown.approve, onclick: () => answerApproval('approve') }, busy === 'approve' ? 'Approving…' : approveWord)),
           ].filter(Boolean));
           return;
         }
@@ -837,7 +905,7 @@
         return;
       }
       if (working()) {
-        const since = T.turnStart(record?.entries ?? []) ?? pendingOf(session.id)[0]?.sentAt ?? null;
+        const since = T.turnSince(record?.entries ?? [], pendingOf(session.id));
         status.className = 'chat-status is-working';
         status.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []));
@@ -883,14 +951,26 @@
       if (promptReading) return;
       promptReading = true;
       let read = null;
+      let aborted = false;
       try {
-        read = await W.getJson(`${apiOf(session)}/prompt`);
-      } catch {
+        const controller = new AbortController();
+        promptInflight = controller;
+        const timeout = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), READ_TIMEOUT_MS);
+        try {
+          read = await W.getJson(`${apiOf(session)}/prompt`, { signal: controller.signal });
+        } finally {
+          clearTimeout(timeout);
+        }
+      } catch (err) {
         // A console or session from before /prompt, or one that did not answer: the line gets its button to the TUI tab.
+        // One the page gave up on itself (it came back into view, or shows another conversation) says nothing: the
+        // next read, at once, asks again.
+        if (err?.name === 'AbortError') aborted = true;
       } finally {
         promptReading = false;
+        promptInflight = null;
       }
-      if (id !== session?.id || session.state !== 'needs-you') return;
+      if (aborted || id !== session?.id || session.state !== 'needs-you') return;
       const was = prompt?.id === id ? JSON.stringify(prompt.prompt) : undefined;
       let next = read?.prompt ?? null;
       // The prompt just answered, still on the screen as the keys land: it is not asked again.
@@ -907,11 +987,17 @@
     const read = T.oneAtATime(async () => {
       if (!session) return;
       const id = session.id;
+      let again = false;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), READ_TIMEOUT_MS);
+      inflight = controller;
+      readingSince = Date.now();
       try {
         const since = record?.id === id && record.writtenAt ? `&since=${record.writtenAt}` : '';
-        const answer = await W.getJson(`${apiOf(session)}/transcript?limit=${LIMIT}${since}`);
+        const answer = await W.getJson(`${apiOf(session)}/transcript?limit=${LIMIT}${since}`, { signal: controller.signal });
         if (id !== session?.id) return;
         readError = null;
+        readAt = Date.now();
         current = true;
         if (answer.unchanged && record?.id === id) {
           // A stopped session's copy is the record the page already has: only when it was kept is new.
@@ -928,11 +1014,19 @@
         drawComposer();
       } catch (err) {
         if (id !== session?.id) return;
-        readError = err.message;
+        const failure = T.readFailure(err, READ_TIMEOUT_MS);
+        // Given up on, for taking too long or for the page coming back into view: the next read goes at once, on a fresh
+        // connection.
+        again = failure.again;
+        if (failure.error) readError = failure.error;
         if (!record) drawThread(false);
+        else drawStatus();
       } finally {
+        clearTimeout(timeout);
+        if (inflight === controller) inflight = null;
+        readingSince = 0;
         await readPrompt(id);
-        if (id === session?.id) schedule();
+        if (id === session?.id) schedule(again ? 0 : undefined);
       }
     });
 
@@ -948,7 +1042,14 @@
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && session) {
         keepAtFoot();
-        schedule(0);
+        // A read begun before the page was hidden may hang on a connection that went while it was: it is given up, and
+        // its end reads again at once.
+        // The read of what the pane asks too: the thread's read waits on it as it ends.
+        promptInflight?.abort(new DOMException('the page came back', 'AbortError'));
+        // Asked for itself, not by the timer: a read still ending (waiting on the pane's) would set the timer again
+        // as it ends. One under way runs again as soon as it ends (oneAtATime).
+        if (inflight) inflight.abort(new DOMException('the page came back', 'AbortError'));
+        else read();
       }
     });
     // A tile given the focus reads at once, and at the focused pace from there (session.js).
@@ -977,7 +1078,7 @@
           wasWorking = now;
           drawThread(false);
           drawComposer();
-        } else if (now) drawStatus();
+        } else if (now || Boolean(staleText()) !== notice.hasChildNodes()) drawStatus();
       }, 1000);
       const moved = s.id !== session?.id;
       const was = session?.state;
@@ -1007,11 +1108,15 @@
       if (moved) {
         if (recognition) recognition.abort();
         recognition = null;
+        // A read of the last one still on its way would hold this one's back.
+        if (inflight) inflight.abort(new DOMException('another conversation is shown', 'AbortError'));
+        promptInflight?.abort(new DOMException('another conversation is shown', 'AbortError'));
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);
         current = false;
         readError = null;
+        readAt = 0;
         threadSigs = [];
         pendingDetailsCheck = false;
         following = true;
