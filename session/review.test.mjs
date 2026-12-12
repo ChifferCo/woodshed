@@ -180,7 +180,7 @@ async function runReview(t, { committed = {}, origin = 'https://github.com/Acme/
   fs.mkdirSync(path.join(dir, 'shared'));
   fs.copyFileSync(path.join(HERE, '..', 'shared', 'isMain.mjs'), path.join(dir, 'shared', 'isMain.mjs'));
   fs.writeFileSync(path.join(dir, 'real-agy'), agy, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/bash\necho "# Pull request: Add GTM"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/bash\ncase "$*" in *pulls/7/reviews*) echo "[review 55] rev[bot] COMMENTED at abc1234" ;; *) echo "# Pull request: Add GTM" ;; esac\n', { mode: 0o755 });
   execFileSync('bash', ['-c', `git init -q -b main "${repo}" && cd "${repo}" && echo hi > README.md && git add -A &&
     git -c user.email=t@t -c user.name=t commit -qm base ${origin ? `&& git remote add origin "${origin}"` : ''}`]);
   // Files the pull request's branch carries, committed: a planted .review folder, say.
@@ -249,6 +249,12 @@ test('a review in a session, where GitHub Actions\' variables are not set, finds
   assert.equal(reports[0].path, '/review-report');
   assert.equal(reports[0].body.conclusion, 'APPROVE');
   assert.deepEqual(reports[0].body.inlineComments, [{ path: 'README.md', line: 1, body: 'Say what it is for.' }]);
+});
+
+test('the reviewer is given the formal reviews already on the pull request, so it can count its round', async (t) => {
+  const claude = FAKE_CLAUDE.replace(`echo 'Looks right.' > "$dir/summary.md"`, `cp "$dir/context.md" "$dir/summary.md"`);
+  const { reports } = await runReview(t, { claude });
+  assert.match(reports[0].body.summary, /# Earlier reviews\n\[review 55\] rev\[bot\] COMMENTED at abc1234/);
 });
 
 test('a review that cannot name its repo says so and reports no verdict, rather than starting claude with no prompt', async (t) => {

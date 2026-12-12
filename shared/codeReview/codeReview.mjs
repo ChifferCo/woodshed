@@ -88,6 +88,21 @@ export function resolvedIn(dir) {
   return [...new Set(readFile(dir, 'resolved.txt').split('\n').map((l) => l.trim()).filter((l) => /^[0-9]{1,15}$/.test(l)).map(Number))];
 }
 
+/**
+ * The counts the reviewer wrote to counts.json: its blocking and optional findings and the round, so a repo can track
+ * rounds per pull request and how many findings get acted on. Anything not a whole number is left out.
+ * @returns {{blocking?: number, optional?: number, round?: number}}
+ */
+export function countsIn(dir) {
+  let raw;
+  try { raw = JSON.parse(readFile(dir, 'counts.json')); } catch { return {}; }
+  const counts = {};
+  for (const key of ['blocking', 'optional', 'round']) {
+    if (Number.isSafeInteger(raw?.[key]) && raw[key] >= 0 && raw[key] < 10000) counts[key] = raw[key];
+  }
+  return counts;
+}
+
 const readFile = (dir, name) => {
   try {
     return fs.readFileSync(path.join(dir, name), 'utf8');
@@ -113,7 +128,8 @@ export function mergeRiskIn(dir) {
  * What the review session decided, read back for the console to submit. `conclusion` is null when the session wrote no
  * verdict (it could not review), so the console posts nothing and the pull request stays unapproved.
  * @returns {{conclusion: 'APPROVE'|'REQUEST_CHANGES'|'COMMENT'|null, summary: string, comment: string,
- *   mergeRisk: {tier: string|null, reason: string, summary: string}, inlineComments: object[], resolved: number[]}}
+ *   mergeRisk: {tier: string|null, reason: string, summary: string}, inlineComments: object[], resolved: number[],
+ *   counts: {blocking?: number, optional?: number, round?: number}}}
  */
 export function verdictIn(dir) {
   const raw = readFile(dir, 'verdict.txt').trim().toUpperCase().replace(/[^A-Z_]/g, '');
@@ -121,7 +137,7 @@ export function verdictIn(dir) {
   const mergeRisk = mergeRiskIn(dir);
   return {
     conclusion, summary: readFile(dir, 'summary.md').trim(), comment: readFile(dir, 'review-comment.md').trim(), mergeRisk,
-    inlineComments: inlineCommentsIn(dir), resolved: resolvedIn(dir),
+    inlineComments: inlineCommentsIn(dir), resolved: resolvedIn(dir), counts: countsIn(dir),
   };
 }
 
@@ -186,7 +202,15 @@ export function mergeVerdicts(reviews, { authors = new Map(), reasons = {} } = {
     return writer ? writer.verdict.resolved.includes(id) : done.every((r) => r.verdict.resolved.includes(id));
   };
   const resolved = [...new Set(done.flatMap((r) => r.verdict.resolved))].filter(fixedBy);
-  return { conclusion, summary: sections('summary'), comment: sections('comment'), mergeRisk, inlineComments, resolved };
+  // Findings add up across reviewers; the round is the latest any of them counted.
+  const counts = {};
+  for (const key of ['blocking', 'optional']) {
+    const given = done.map((r) => r.verdict.counts?.[key]).filter((n) => n !== undefined);
+    if (given.length) counts[key] = given.reduce((a, b) => a + b, 0);
+  }
+  const rounds = done.map((r) => r.verdict.counts?.round).filter((n) => n !== undefined);
+  if (rounds.length) counts.round = Math.max(...rounds);
+  return { conclusion, summary: sections('summary'), comment: sections('comment'), mergeRisk, inlineComments, resolved, counts };
 }
 
 function main([command, dir, other, ...more]) {

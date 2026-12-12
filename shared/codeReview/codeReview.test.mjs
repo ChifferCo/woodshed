@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { reviewPrompt, writePrompt, verdictIn, mergeRiskIn, mergeVerdicts, commentAuthorsIn } from './codeReview.mjs';
+import { reviewPrompt, writePrompt, verdictIn, countsIn, mergeRiskIn, mergeVerdicts, commentAuthorsIn } from './codeReview.mjs';
 import { parseYaml } from '../yamlLite.mjs';
 
 function dir(t) {
@@ -127,6 +127,9 @@ test('the session and Actions prompts share the common review instructions', () 
     .replaceAll('/D/review-comment.md', '/tmp/review-comment.md').replaceAll('/D/verdict.txt', '/tmp/claude-verdict.txt')
     .replaceAll('/D/summary.md', '/tmp/review-summary.md').replaceAll('/D/merge-risk.md', '/tmp/merge-risk.md')
     .replaceAll('/D/resolved.txt', '/tmp/claude-resolved.txt')
+    // What only the session's review does: the sweep for repeated mistakes and the counts it records.
+    .replace(/- Same mistake, every place:.*?later round\. (?=- Check the pull request title)/, '')
+    .replace(/- `\/D\/counts\.json`:.*?(?= - `\/tmp\/claude-resolved\.txt`)/, '')
     .replace('The console puts it', 'The next step puts it').replace('so the console submits them', 'so the next steps submit them');
   // The reusable workflow still has the earlier verdict and merge-risk rules and formats.
   const bar = (text) => text.replace(/6\. Decide the verdict.*?- COMMENT:/, '6. VERDICT - COMMENT:')
@@ -319,4 +322,36 @@ test('merge takes each reviewer named with its folder, and the verdict names the
   const alone = JSON.parse(execFileSync(process.execPath, [script, 'verdict', dirs.grok, 'grok'], { encoding: 'utf8' }));
   assert.deepEqual(alone.agents, ['grok']);
   assert.throws(() => execFileSync(process.execPath, [script, 'merge', `grok=${dirs.grok}`, `grok=${dirs.claude}`], { stdio: 'pipe' }), /names each reviewer once/);
+});
+
+test('the prompt sweeps for repeated mistakes, marks pre-existing problems, verifies blockers and records counts', () => {
+  const p = reviewPrompt({ dir: '/D', pr: 7, head: 'abc123', server: 'https://github.com', repo: 'acme/app' }).replace(/\s+/g, ' ');
+  assert.match(p, /search the rest of the pull request's changes for the same mistake/);
+  assert.match(p, /report every place in this round/);
+  assert.match(p, /marked pre-existing/);
+  assert.match(p, /Never inline, and never blocking/);
+  assert.match(p, /verify the blocking findings with a separate reader, when the merge risk you will give in step 7 is Medium or High/);
+  assert.match(p, /A finding it cannot confirm becomes optional/);
+  assert.match(p, /\/D\/counts\.json/);
+});
+
+test('counts.json is read as whole numbers, and merged reviews add findings and keep the latest round', (t) => {
+  const a = dir(t);
+  const b = dir(t);
+  assert.deepEqual(countsIn(a), {}, 'none written');
+  fs.writeFileSync(path.join(a, 'counts.json'), '{"blocking": 2, "optional": 3, "round": 2}');
+  assert.deepEqual(countsIn(a), { blocking: 2, optional: 3, round: 2 });
+  fs.writeFileSync(path.join(b, 'counts.json'), '{"blocking": "x", "optional": 1.5, "round": 3}');
+  assert.deepEqual(countsIn(b), { round: 3 });
+  const c = dir(t);
+  fs.writeFileSync(path.join(c, 'counts.json'), '{"blocking": 1, "optional": 4, "round": 3}');
+  fs.writeFileSync(path.join(c, 'verdict.txt'), 'APPROVE');
+  fs.writeFileSync(path.join(a, 'verdict.txt'), 'APPROVE');
+  const both = mergeVerdicts([{ name: 'Claude', verdict: verdictIn(a) }, { name: 'Codex', verdict: verdictIn(c) }]);
+  assert.deepEqual(both.counts, { blocking: 3, optional: 7, round: 3 }, 'findings of both reviewers add up');
+  fs.writeFileSync(path.join(a, 'verdict.txt'), 'APPROVE');
+  fs.writeFileSync(path.join(b, 'verdict.txt'), 'APPROVE');
+  assert.deepEqual(verdictIn(a).counts, { blocking: 2, optional: 3, round: 2 });
+  const merged = mergeVerdicts([{ name: 'Claude', verdict: verdictIn(a) }, { name: 'Codex', verdict: verdictIn(b) }]);
+  assert.deepEqual(merged.counts, { blocking: 2, optional: 3, round: 3 });
 });
