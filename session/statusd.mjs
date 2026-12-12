@@ -1300,7 +1300,7 @@ async function agentState({ strict = false } = {}) {
   });
   if (state !== lastState) console.log('statusd: claude state changed', { from: lastState, to: state, source });
   lastState = state;
-  return { state, source, pane: paneText, tail, hook };
+  return { state, source, pane: paneText, tail, hook, herdrStatus };
 }
 
 // The plan meter's reading for the session's agent: Claude Code's status line, Codex's rollouts, Grok Build's billing
@@ -1427,7 +1427,7 @@ async function startClaudeLogin() {
       if (working || (state !== 'done' && state !== 'needs-you')) throw new Error(`claude is ${working ? 'working' : `not at its prompt (${state})`}: sign in once its turn ends`);
       if (!lastTaken(state, now.hook, now.pane, now.tail)) throw new Error('claude has not started on the last message yet: sign in once its turn ends');
       if (agentIo().colours && !(await boxEmpty())) throw new Error('claude\'s box holds text, unsent: send or clear it in the TUI tab first');
-      const done = await send('/woodshed:remote-control');
+      const done = await send('/woodshed:remote-control', { ownAtPrompt: overruled(now) });
       if (!done.sent) throw new Error(done.typed ? 'the command is in claude\'s box, not sent: send it from the TUI tab' : 'claude is asking something: answer it first, then sign in again');
     } finally {
       paneLock.release('login');
@@ -1541,12 +1541,12 @@ const paneIo = {
  * A message typed in and sent, never into a prompt (typeMessage). Throws when the pane could not be read.
  * @returns {Promise<{sent: true}|{sent: false, kind: string, typed: boolean}>}
  */
-async function send(text) {
+async function send(text, { ownAtPrompt = false } = {}) {
   // hc types text only as a paste with its Enter, and only while the agent says it is idle: its own send, which also
   // holds for a person's draft in an attached client, stands for typeMessage's reads of the box.
   // Timed before it is typed: claude can record it (takenInRecord) before the checks after its Enter are over.
   const typedAt = Date.now();
-  const done = agentIo().typesText ? await typeMessage(paneIo, text) : await sendThroughHerdr(text);
+  const done = agentIo().typesText ? await typeMessage(paneIo, text) : await sendThroughHerdr(text, ownAtPrompt);
   // `at`: when it was sent, for a hook or TAKEN_MS; `typedAt`, for its record.
   if (done.sent) lastSent = { at: Date.now(), typedAt, seenWorking: false };
   if (done.sent) console.log('statusd: text sent to claude', { chars: text.length, paste: !CLAUDE, agent: AGENT });
@@ -1554,8 +1554,16 @@ async function send(text) {
   return done;
 }
 
-async function sendThroughHerdr(text) {
-  const done = await agentIo().send(text);
+// Whether this reading overruled claude's `working` record (a background shell at its prompt): only then may the send take
+// a `working` record as at its prompt. A record read as done here and found working at the send is a turn just started.
+function overruled({ state, herdrStatus }) {
+  return state === 'done' && herdrStatus?.state === 'working';
+}
+
+// ownAtPrompt: statusd's own reading overruled claude's working record (overruled, above): a background shell alone, at
+// its prompt (agentPane.mjs, hcPane's send).
+async function sendThroughHerdr(text, ownAtPrompt) {
+  const done = await agentIo().send(text, { ownAtPrompt });
   if (done.sent) return done;
   console.log('statusd: Herdr did not send the message', { why: done.why, kind: done.kind ?? null });
   // A prompt on screen is said as typeMessage says it, blocked (hc's word for one) as an approval; anything else (not
@@ -2224,7 +2232,7 @@ async function handle(req, res) {
           return reply(res, 409, { error: 'too late: the caller has stopped waiting' });
         }
       }
-      done = await send(text);
+      done = await send(text, { ownAtPrompt: overruled(now) });
     } catch (err) {
       const message = String(err?.message ?? err).split('\n')[0];
       if (err?.typing) {

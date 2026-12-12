@@ -616,7 +616,7 @@ URL on top of each env file's Repo settings values
   `hc get claude --json` its `status` (the agent's own word, which statusd logs as `source: 'herdr'`) and `hc read
   claude` its screen; the TUI tab is ttyd running `hc attach claude`. A Chat message that Herdr refused logs `statusd:
   Herdr did not send the message` with `why` (`prompt-open`, a question, approval or menu on screen, with `kind`;
-  `blocked`, hc's own refusal; `status_mismatch`, claude's record working, blocked or in error; `not-at-prompt`, its
+  `blocked`, hc's own refusal; `status_mismatch`, claude's record refused: blocked, in error, or working when statusd's own reading did not find it at its prompt (a background shell's working, with its hooks done and its prompt on screen, is sent, and a turn seen on a later read is `not-at-prompt`); `not-at-prompt`, its
   screen not at the prompt). Shared sessions, questions, reviews and QA runs use tmux whatever the pick.
 - **`woodshed session new --herdr --parent` left the session's agent with no parent, or its agent sat unstarted for
   minutes.** The console logs `fleet: session created` (or `resuming a private session`) with `herdrParent`, and the
@@ -1376,7 +1376,7 @@ runs is: its Chat stays empty until it is sent a message. The stand-in claude fi
 its own, and with `DEV_CONSOLE_SESSION_API_PORT=<port>` its statusd reaches the session API there and tells the console
 of each state change, as a session does (session/stateAnnounce.mjs): typed into its tmux, its card turns at once. `/s/62000c0d` (Grok Build) and `/s/0c0de0c0` (OpenCode) open
 on a Chat tab that works the same way: the real statusd over a stand-in agent (`devChatAgent.mjs`) writing Grok Build's
-`updates.jsonl` and OpenCode's SQLite database. `/s/a6e1a6e1` is @local's own session on the stand-in codex, whose
+`updates.jsonl` and OpenCode's SQLite database. `/home` holds @local's orchestrator's conversation, a stand-in claude at `/s/c1a0de0c` (on in working hours that cover the whole day; `DEV_CONSOLE_ORCHESTRATOR=off` leaves it off), and acts on two more stand-in claudes: `/s/c1a0de0a` asked a question, for a Needs you row's Answer, and `/s/c1a0de0f` fails a check with `DEV_CONSOLE_PR_STATES=1`, for Tell it to fix. `/s/a6e1a6e1` is @local's own session on the stand-in codex, whose
 agent switch starts stand-in claudes and codexes beside it (`session/agents.mjs`), each with a Chat and a TUI tab that
 work. `/s/c1a0dea1` runs the
 real `claude` instead, in a clone of this checkout with no remote and with its TUI tab live, on this machine's Claude

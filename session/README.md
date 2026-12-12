@@ -267,14 +267,17 @@ starting and exited from at its prompt (`source: 'hook'` or `'pane'`). An agent 
 herdr-core keeps for its terminal, the agent's own OSC 7501 record (`hc get claude`; claude sends them, codex 0.167
 does not), `idle` or `done` as `done`, `working` as `working` and `blocked` as `needs-you` (`source: 'herdr'`). Its own
 reader stays behind it and wins when it says more: claude's PermissionRequest hook on a prompt the record does not call
-blocked, or a background agent still running after its Stop. With no record (`error`, a shell, codex) the agent's own
-reader stands alone.
+blocked, or a background agent still running after its Stop. One exception: at its prompt with a background shell
+still running, claude's record says `working` ("1 shell still running"), and its Stop hook's `done` wins when its screen
+shows its prompt (no `esc to interrupt`, no dialog), so a message can go in (`claudeWithHerdr` in `agentState.mjs`).
+With no record (`error`, a shell, codex) the agent's own reader stands alone.
 
 statusd reads and types into the agent's terminal through `session/agentPane.mjs`, tmux's `claude` pane or Herdr's
 `claude` terminal through `hc`. Herdr reads the screen without its colours and types text only as a paste with its
 Enter, so in Herdr `POST /send` is `hc send`, only while claude's record says `idle` or `done` (`--if idle` for the
 first; hc's `--if` has no `done`, which claude says after every finished turn, so `done` also needs its screen at the
-prompt) or, for codex, which reports no status, its screen shows its prompt. hc refuses a blocked program and holds for a person's draft in an attached client; `boxText` is null, as statusd cannot tell a draft from claude's dim
+prompt) or, for codex, which reports no status, its screen shows its prompt. A `working` record goes the way of `done`
+only when statusd's own reading saw that same `working` record and overruled it (the background shell above: `ownAtPrompt`); a record it read as `done` that is `working` by the send is a turn just started, and refused. hc refuses a blocked program and holds for a person's draft in an attached client; `boxText` is null, as statusd cannot tell a draft from claude's dim
 suggestion; a file dropped on the TUI tab is saved and not typed in; and `POST /scroll` on the agent answers 409, as the
 attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `POST /interrupt` work as in tmux, with
 `hc keys` and `hc read`.
