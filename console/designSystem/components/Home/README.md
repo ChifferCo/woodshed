@@ -51,6 +51,14 @@ the person's orchestrator holds a conversation.
     session at work with none yet. Compact: a line each, its chips, its name and where it stands, no button but Resume.
   - A group with nothing in it is left out. A session done with its turn and waiting for the next message, or stopped
     with no open pull request, is not on Home: the rail's Idle and Stopped say it.
+  - **Nested as the rail is** (`home.cjs`, `treeOf`): in each group, a row sits under the session it was started from
+    when the rail nests it there (W.railGroups: a live parent of the person's own), indented 22px with a 2px `line` rule
+    down its left, as deep as the rail goes. A parent with no row of its own in the group is a head line: its name
+    (13px 600, a link) and `2 of 7 sessions` in `meta` mono 11px, how many of its sessions are under it here against
+    the rail's count. A parent that is in the group heads it with its own row, the count after its name. Sessions that
+    share a pull request are one row: its chip once, then each name, a link each, between `meta` dots (the one that
+    started the other first), with the first's buttons. Never in Needs you, where each asks its own question. The
+    group's count pill, the rail's word and Live still count sessions.
 - **Nothing needs you**: with no row in the first three groups, a line at 18px 600 with a `green` ✓, `Nothing needs
   you`, and in `sub` how many sessions are at work, over the In progress group.
 - **A first visit**, with no session at all: a lead sentence at 18px 600, a numbered list of what Home will show
