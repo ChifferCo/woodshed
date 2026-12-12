@@ -118,6 +118,14 @@ test('markdown reads into blocks: paragraphs, headings, lists, quotes, tables, r
   assert.deepEqual(blocks[7], { type: 'code', lang: 'js', text: 'const x = 1;\n\nx++;' });
 });
 
+test('a numbered list keeps the number it starts at, and one from 1 says nothing of it', () => {
+  const [first, , later] = chat.markdown(['1. one', '2. two', '', 'between', '', '3. three', '4. four'].join('\n'));
+  assert.equal(first.type, 'ol');
+  assert.equal('start' in first, false);
+  assert.equal(later.start, 3);
+  assert.deepEqual(later.items, [[{ t: 'text', v: 'three' }], [{ t: 'text', v: 'four' }]]);
+});
+
 test('a table cell keeps an escaped pipe, and a pipe inside code, as one cell', () => {
   // As a real claude wrote it: GFM's `\|` in a code span. Some models leave the pipe in code unescaped.
   const [table] = chat.markdown([

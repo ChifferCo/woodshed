@@ -180,3 +180,68 @@ test('buildCodebaseMap preserves every changed file when diff exceeds maxFiles',
   assert.equal(map.truncated, true);
   assert.deepEqual(paths, ['src/a.mjs', 'src/b.mjs', 'src/c.mjs', 'src/d.mjs']);
 });
+
+test('buildCodebaseMap splits a folder holding most of the repo level after level, most-changed first', async (t) => {
+  const files = {};
+  const add = (dir, n) => { for (let i = 0; i < n; i++) files[`${dir}/f${i}.mjs`] = `export const v${i} = ${i};\n`; };
+  add('server/src/components/jobs/queue/main', 20);
+  add('server/src/components/jobs/queue/other', 20);
+  add('server/src/components/jobs/handlers/email', 12);
+  add('server/src/components/billing', 30);
+  add('server/src/api', 25);
+  add('server/src/utils/tiny', 2);
+  add('server/src', 3);
+  add('server/testing', 10);
+  add('worker/models', 4);
+  const dir = makeTempRepo(files);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const diffFiles = [0, 1, 2].map((i) => ({
+    path: `server/src/components/jobs/queue/main/f${i}.mjs`, status: 'modified', additions: 3, deletions: 1, hunks: [{}],
+  }));
+  const map = await buildCodebaseMap({ rootDir: dir, diffFiles });
+  const modIds = map.modules.map((m) => m.id).sort();
+  assert.deepEqual(modIds, [
+    'server/src',
+    'server/src/api',
+    'server/src/components/billing',
+    'server/src/components/jobs/handlers/email',
+    'server/src/components/jobs/queue/main',
+    'server/src/components/jobs/queue/other',
+    'server/testing',
+    'worker/models',
+  ]);
+  const main = map.modules.find((m) => m.id === 'server/src/components/jobs/queue/main');
+  assert.equal(main.changedCount, 3);
+  assert.equal(main.group, 'server');
+  // A two-file leaf folder stays folded into its parent.
+  const src = map.modules.find((m) => m.id === 'server/src');
+  assert.ok(src.files.some((f) => f.name === 'utils/tiny/f0.mjs'), src.files.map((f) => f.name).join(', '));
+});
+
+test('buildCodebaseMap keeps to its module budget on a wide repo', async () => {
+  const { pickModuleDirs } = await import('../shared/review/codebaseMap.mjs');
+  const entries = [];
+  for (let a = 0; a < 12; a++) {
+    for (let b = 0; b < 12; b++) {
+      for (let i = 0; i < 5; i++) entries.push({ path: `top${a}/sub${b}/f${i}.mjs`, changed: a === 3 && i === 0 });
+    }
+  }
+  const modules = new Set(pickModuleDirs(entries, 20).values());
+  assert.equal(modules.size, 20);
+  // The changed folder gets split before the others.
+  assert.ok([...modules].filter((m) => m.startsWith('top3/')).length >= 8, [...modules].join(', '));
+});
+
+test('pickModuleDirs splits the change\'s folder before unchanged ones that sort first, and collapses a one-file pass-through', async () => {
+  const { pickModuleDirs } = await import('../shared/review/codebaseMap.mjs');
+  const entries = [];
+  for (let a = 0; a < 40; a++) for (let i = 0; i < 5; i++) entries.push({ path: `lib/m${String(a).padStart(2, '0')}/f${i}.mjs`, changed: false });
+  for (const name of ['api', 'auth', 'db']) entries.push({ path: `src/${name}/a.mjs`, changed: false });
+  for (let i = 0; i < 3; i++) entries.push({ path: `src/webhooks/f${i}.mjs`, changed: true });
+  entries.push({ path: 'worker/models/deep/one.mjs', changed: false });
+  const modules = new Set(pickModuleDirs(entries).values());
+  assert.ok(modules.has('src/webhooks'), [...modules].join(', '));
+  assert.ok(modules.size <= 32, String(modules.size));
+  assert.ok(modules.has('worker/models/deep'), [...modules].join(', '));
+});

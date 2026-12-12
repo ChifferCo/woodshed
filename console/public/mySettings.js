@@ -774,6 +774,134 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
   }
 
+  // Whether the console posts your sessions' pull requests to Slack as you, with your own token, once one passed its review and
+  // suites (prAnnouncer.mjs). Off by default. Turning it On signs you in to Slack from here (slackMcpLogin.mjs): Slack's
+  // own Allow page opens, and since it sends the browser to an address only a computer running claude answers, you paste
+  // the address it landed on. The sign-in is kept for your private sessions; the channel is the bot's own, never typed.
+  const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
+  // The address holds Slack's one-use code, so it is a secret field: masked, with Show beside it, and emptied once used.
+  const slackPostUrl = pastedSecret('slack-post-url', 'http://localhost:3118/callback?code=…');
+  slackPostUrl.style.cssText = 'width: 24rem; max-width: 100%';
+  // Between Slack's page opening and the address being pasted: null, or the start of the sign-in.
+  let slackPostPasting = false;
+  // The destinations come with the page's read and the row's own answers, not with other settings' answers.
+  let slackPostPlaces = [];
+  let slackPostChanged = false;
+  function slackPostCard() {
+    const current = me.slackPost ?? { on: false, connected: null, expired: false };
+    if (me.slackChannels) {
+      slackPostPlaces = me.slackChannels;
+      slackPostChanged = Boolean(me.slackChannelsChanged);
+    }
+    const who = current.connected;
+    const disabled = busy.has('slackPost') || !me.available;
+    const post = (path, body, done) => act({
+      card: 'slackPost', note: slackPostStatus, done,
+      call: async () => {
+        let answer;
+        try {
+          answer = await W.postJson(path, body);
+        } catch (err) {
+          // Turning On was refused because the destinations changed: show the ones there are now before the next try.
+          if (body?.on === true) me = await W.getJson('/api/my').catch(() => me);
+          throw err;
+        }
+        me = { ...me, ...answer };
+        // Disconnect says whether Slack confirmed revoking the sign-in: if not, a copy a session holds may still work.
+        if (answer.slackRevoked === false) throw new Error('Disconnected here, but Slack did not confirm revoking the sign-in. Remove it in Slack\u2019s app settings to be sure.');
+      },
+    });
+    // Slack's page is opened in the click itself, which a browser lets through: the address comes after.
+    const connect = async (turnOn) => {
+      const tab = window.open('', '_blank');
+      busy.add('slackPost');
+      slackPostStatus.textContent = 'Opening Slack…';
+      slackPostStatus.classList.remove('is-error');
+      render();
+      try {
+        const { url } = await W.postJson('/api/my/slack-post/connect', {});
+        if (tab) tab.location.href = url;
+        else window.open(url, '_blank');
+        slackPostPasting = turnOn ? 'on' : 'reconnect';
+        slackPostUrl.value = '';
+        maskAgain(slackPostUrl);
+        slackPostStatus.textContent = 'In Slack press Allow. If the page doesn\u2019t load, copy the address and paste it here.';
+      } catch (err) {
+        tab?.close();
+        slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        slackPostStatus.classList.add('is-error');
+      }
+      busy.delete('slackPost');
+      render();
+    };
+    const finish = async () => {
+      const turnOn = slackPostPasting === 'on';
+      busy.add('slackPost');
+      slackPostStatus.textContent = 'Connecting…';
+      slackPostStatus.classList.remove('is-error');
+      render();
+      let connected = false;
+      try {
+        const pasted = slackPostUrl.value;
+        slackPostUrl.value = '';
+        maskAgain(slackPostUrl);
+        me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: pasted })) };
+        connected = true;
+        // With a channel to post to, posting waits for a yes given once the status line has named it: connecting is not that yes.
+        const waits = turnOn && slackPostPlaces.length > 0;
+        if (turnOn && !waits) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
+        slackPostPasting = false;
+        slackPostStatus.textContent = waits ? 'Connected. Turn it On to post there.' : '';
+      } catch (err) {
+        slackPostPasting = false;
+        if (connected) {
+          // Signed in, but the destinations changed since they were shown: read them again and leave it Off for a fresh yes.
+          me = await W.getJson('/api/my').catch(() => me);
+          slackPostStatus.textContent = `Slack is connected, but posting is still Off: ${err.message} Turn it On again.`;
+        } else {
+          slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.';
+        }
+        slackPostStatus.classList.add('is-error');
+        console.warn('Slack sign-in not completed:', err.message);
+      }
+      busy.delete('slackPost');
+      render();
+    };
+    // One line, only while signed in: who, and where the console\u2019s bot posts pull requests (the destinations the next
+    // On agrees to are the ones read with the page; the console checks them again).
+    const places = slackPostPlaces;
+    const channels = [...new Set(places.map((d) => d.channel))];
+    const note = [];
+    if (who) {
+      note.push(current.expired ? 'Slack sign-in expired' : `Connected as ${who.name ? `@${who.name}` : 'you'}${who.team ? ` in ${who.team}` : ''}`);
+      note.push(` \u00b7 ${channels.length > 1 ? `posts to ${places.map((d) => `${d.channel} for ${d.project}`).join(', ')}` : channels.length ? `posts to ${channels[0]}` : 'no PR channel set yet'}`);
+    }
+    if (current.on && slackPostChanged) note.push(h('p', { class: 'form-note is-error' }, 'A destination changed since you turned this On, so nothing is posted there. Turn it Off and On again to agree to the new one.'));
+    const text = 'When a pull request of one of your private sessions passes its review and suites, the session posts it to Slack as you.';
+    const controls = [
+      seg('Post my sessions\u2019 PRs to Slack', [['off', 'Off', 'Do not post my sessions\u2019 PRs'], ['on', 'On', 'Post my sessions\u2019 PRs as me']], current.on ? 'on' : 'off',
+        (v) => (v === 'on' ? (!who || current.expired ? connect(true) : post('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }, '')) : (who ? post('/api/my/slack-post/disconnect', {}, '') : null)), disabled, 'off'),
+    ];
+    if (who && current.expired) controls.push(h('button', { type: 'button', class: 'btn', disabled, onclick: () => connect(false) }, 'Reconnect Slack'));
+    // While pasting, the row stacks: title, description, the paste field with the switch, its buttons under it, then the
+    // instructions under all of that, each the row's full width.
+    if (slackPostPasting) {
+      const cancel = () => { slackPostUrl.value = ''; maskAgain(slackPostUrl); slackPostPasting = false; slackPostStatus.textContent = 'Slack wasn\u2019t connected. Try again.'; slackPostStatus.classList.add('is-error'); render(); };
+      slackPostUrl.style.textAlign = 'left';
+      const switchControl = controls.shift();
+      return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null].filter(Boolean),
+        h('div', { style: 'display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 0.75rem; align-items: center; width: 100%' },
+          h('div', { style: 'display: flex; align-items: center; gap: 0.5rem; min-width: 0' }, h('label', { class: 'sr-only', for: 'slack-post-url' }, 'The address Slack sent you to'), slackPostUrl, revealButtonFor(slackPostUrl)),
+          h('div', { style: 'display: flex; align-items: center; gap: 0.5rem' }, switchControl, ...controls),
+          h('div', { style: 'display: flex; gap: 0.5rem; grid-column: 1 / -1' },
+            h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: finish }, 'Finish connecting'),
+            h('button', { type: 'button', class: 'btn', disabled: busy.has('slackPost'), onclick: cancel }, 'Cancel')),
+          h('div', { style: 'grid-column: 1 / -1' }, slackPostStatus)),
+        { id: 'my-slack-post', style: 'display: block' });
+    }
+    return line('Post my sessions\u2019 PRs to Slack', [text, note.length ? h('p', { class: 'form-note' }, note) : null, slackPostStatus].filter(Boolean), controls, { id: 'my-slack-post' });
+  }
+
   // How the console looks to you, once a sheet of its own (⇧⌘, comes here now). The theme and review files are this
   // browser's (localStorage, as theme.js and the shed's review page read them); the tab a session opens on is yours on
   // every device (viewPrefs.mjs), one for a desktop and one for a phone, since a phone's narrow screen is where TUI and
@@ -849,9 +977,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     } });
   }
 
-  function seg(label, options, current, onPick, disabled = false) {
+  function seg(label, options, current, onPick, disabled = false, repick = null) {
     return h('div', { class: 'theme-seg', role: 'group', 'aria-label': label }, options.map(([value, text, title]) => h('button', {
-      type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current) onPick(value); },
+      type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current || value === repick) onPick(value); },
     }, text)));
   }
   function displayRow(name, help, control) {
@@ -1198,7 +1326,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
-      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), reviewsCard(), limitsCard()),
+      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), slackPostCard(), reviewsCard(), limitsCard()),
       orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

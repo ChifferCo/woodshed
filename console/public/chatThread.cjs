@@ -73,7 +73,8 @@
 
   /**
    * @returns {object[]}  blocks: {type: 'p'|'h'|'quote', inline, level?}, {type: 'code', lang, text},
-   *   {type: 'ul'|'ol', items: inline[]}, {type: 'table', head: inline[], rows: inline[][]}, {type: 'hr'}
+   *   {type: 'ul'|'ol', items: inline[], start?: number (an 'ol' that does not start at 1)},
+   *   {type: 'table', head: inline[], rows: inline[][]}, {type: 'hr'}
    */
   function markdown(text) {
     const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
@@ -131,7 +132,9 @@
           else break;
         }
         i--;
-        blocks.push({ type: list, items: items.map(inline) });
+        // A numbered list keeps the number it started at, as the agent wrote it: a plan's steps 3 to 5 stay 3 to 5.
+        const start = list === 'ol' ? Number(/\d+/.exec(line)[0]) : 1;
+        blocks.push({ type: list, items: items.map(inline), ...(start !== 1 && { start }) });
         continue;
       }
       const quote = QUOTE.exec(line);
