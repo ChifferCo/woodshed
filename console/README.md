@@ -1200,10 +1200,10 @@ to an address that only a computer running claude answers, the person pastes the
 console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
 runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
 no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
-console posts it itself (`prAnnouncer.mjs`, `postForOwner`) exactly as it does a shared session's, only with the owner's
-token on `chat.postMessage`: the same message (`PR title #number 🟢 Low risk`), the same channel choice (the project's own,
-else Console settings'), the decision brief in the thread, and no one tagged. It waits for the QA check as the bot's post
-does, writes nothing on GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
+console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's token on `chat.postMessage`, to the bot's
+channel choice (the project's own, else Console settings'): only `PR title #number`, the number linked, with no merge risk,
+no decision brief in a thread and no one tagged, since the owner follows their own pull request. So it waits for no QA check, writes nothing on
+GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
 anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
 back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel
 (`not_in_channel`), posts nothing and logs why. Turning the switch Off disconnects: it revokes the access and refresh token
@@ -3020,7 +3020,7 @@ A Claude token, Codex sign-in or own sign-in for another agent written straight 
 
 When a shared session opens a pull request, the console posts it to its
 project's Slack channel (below) as `PR title #number 🟢 Low risk` (the number linked to the pull request) (🟡 Medium, 🔴 High, or
-`⚪ Risk not posted` without a trusted merge risk check), with its decision
+`⚪ Risk not posted` without a trusted merge risk check), with no link preview, and with its decision
 brief (below) as a reply in that post's thread, once, and only after it has earned it by the
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
 the default branch every 10 minutes): the `review`'s latest verdict is APPROVE, and every
