@@ -1790,8 +1790,10 @@ Grok Build and OpenCode review the same way, on the author's own sign-in alone, 
   OAuth client, whose id is public and whose secret is the console's `antigravity-oauth-client-secret` (Secrets page, set
   once for the installation: it is the secret agy itself sends in the same call). Google's refresh token does not rotate,
   so nothing is saved back. Only a personal Google account's login (`auth_method: consumer`) is used. `session/review.sh`
-  runs `agy --print` in a home of its own, and does not run it at all on a pull request that ships `.agents`, `.agent`,
-  `_agents` or `_agent`, whose hooks, MCP servers and plugins agy loads in a trusted folder and cannot be told to leave out.
+  runs `agy --print` in a home of its own, and does not run it at all on a pull request that ships `hooks.json`,
+  `mcp_config.json`, `plugins.json` or `plugins` in `.agents`, `.agent`, `_agents` or `_agent`: hooks, MCP servers and
+  plugins agy loads in a trusted folder and cannot be told to leave out. Skills and rules there are text, and are
+  reviewed, unless one links outside the checkout.
   What Google says of the account stays at the console: agy's reads of the profile, settings and quota are answered with
   made-up ones, its write of trajectory ACLs is acknowledged and not sent, and `loadCodeAssist`'s answer is cut to the tiers'
   ids and names and the project calls are made on, so the author's name, email, region and quota do not reach the review. Not closed: no request body is checked (the model calls are agy's own, built in the container),

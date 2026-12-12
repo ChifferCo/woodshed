@@ -248,29 +248,39 @@ startAgyRelay() {
 }
 
 runAntigravity() {
-  local code home=$ANTIGRAVITY_REVIEW_HOME path
-  for path in .agents .agent _agents _agent; do
-    if [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ]; then
+  local code home=$ANTIGRAVITY_REVIEW_HOME path dir file
+  # What agy runs by itself as it opens in a trusted folder: hooks, MCP servers and plugins in the checkout's .agents (or .agent,
+  # _agents, _agent) folder (session/antigravitySetup.sh, repoRunsCode). Rules and skills there are text the model reads, as it
+  # reads the diff, so a folder holding only those is reviewed.
+  for dir in .agents .agent _agents _agent; do
+    for file in hooks.json mcp_config.json plugins.json plugins; do
+      path=$dir/$file
+      [ -e "$REPO_DIR/$path" ] || [ -L "$REPO_DIR/$path" ] || continue
       say "The pull request's $path would be run by Antigravity CLI as it opens, so it does not review"
       echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
       # The reason for the note on the pull request (sendReport keeps a why-no-verdict.txt already written).
-      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request ships a $path folder, which Antigravity CLI would run as it opens, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
+      mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request ships $path, which Antigravity CLI would run as it opens, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
       return 0
-    fi
+    done
   done
-  # agy reads AGENTS.md and GEMINI.md into its first request by itself: one the pull request made a link to a file outside the
-  # checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
+  # agy reads AGENTS.md, GEMINI.md and the .agents folder's rules and skills by itself: one the pull request made a link to a
+  # file outside the checkout would send that file to Google (session/antigravitySetup.sh, refuseAntigravityRulesOutsideCheckout).
   local checkout real
   checkout=$(realpath -m "$REPO_DIR")
-  for path in AGENTS.md GEMINI.md; do
-    [ -L "$REPO_DIR/$path" ] || continue
+  while IFS= read -r -d '' path; do
+    path=${path#"$REPO_DIR"/}
     real=$(realpath -m "$REPO_DIR/$path")
     case "$real/" in "$checkout"/*) continue ;; esac
     say "The pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it does not review"
     echo 3 > "$DIR/logs/antigravity.exit"; : > "$DIR/logs/antigravity.jsonl"
     mkdir -p "$ANTIGRAVITY_DIR" && printf '%s\n' "the pull request's $path points outside the checkout, where Antigravity CLI would read it into its first request, so it did not review" > "$ANTIGRAVITY_DIR/why-no-verdict.txt"
     return 0
-  done
+  done < <(
+    for path in AGENTS.md GEMINI.md .agents .agent _agents _agent; do [ -L "$REPO_DIR/$path" ] && printf '%s\0' "$REPO_DIR/$path"; done
+    # Every path agy can reach under the folders, through links to folders too (-L): a linked skills folder inside the
+    # checkout can hold a link that leaves it, which only resolving each path reached that way finds.
+    find -L "$REPO_DIR/.agents" "$REPO_DIR/.agent" "$REPO_DIR/_agents" "$REPO_DIR/_agent" -print0 2>/dev/null
+  )
   prepareAgentDir "$ANTIGRAVITY_DIR" "Antigravity CLI" "$1" || { say "Could not write Antigravity CLI's review prompt"; return 0; }
   local auth=key
   [ "${REVIEW_ANTIGRAVITY_AUTH:-}" = own ] && auth=own
