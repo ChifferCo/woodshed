@@ -1316,8 +1316,15 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
 
 - `woodshed-session send <id> "<message>"` (`reply "<message>"` for the session's starter) types it in at the other's
   prompt as the Chat tab's message is (`fleet.send`), headed `[Message from session <id> "<title>", …]` with how to
-  answer, so the agent and its person tell it from what the person typed. It is held while that session works, waits
-  in line or is paused, and typed once it is at its prompt again, as a held Chat message is.
+  answer and, on a line of its own, the sender's page (`Its page: <console>/s/<id>`), so the agent and its person tell
+  it from what the person typed. It is held while that session works, waits in line or is paused, and typed once it is
+  at its prompt again, as a held Chat message is, and never into a box holding a draft of the person's. A message over
+  600 characters or 8 lines is not typed whole, which would fill the person's TUI with a wall of text going into the
+  agent's box: its first lines are typed, with the path of a file in the session's `/tmp/uploads` that holds all of it,
+  which the console saves there through statusd's `/upload` as it types it (`typedMessage`, `fleet.send`'s `whole`;
+  `fleet: long message saved in the session, its start typed`). A session from before `/upload` gets all of it typed.
+  The Chat tab draws such a message as the other session's (`From <its name>`, a link to it, the relation), never as
+  the person's bubble, folded past 10 lines.
 - A message from the session a wait is on answers that wait: `send … --wait` and `wait` print it (`[replied HH:MM] …`),
   and it is not typed in behind the wait, where it would be held until the waiting turn ended, which it never would. A
   wait on a session that is itself waiting on this one answers at once (`waitingOnYou`), so two sessions never wait on

@@ -518,3 +518,23 @@ test('a message sent on a kept copy of the record is not settled by the same wor
   const arrived = [...record, { role: 'user', text: 'yes', at: new Date(now + 2000).toISOString() }];
   assert.deepEqual(chat.stillPending(sent({ stale: true }), arrived, now), [], 'and its own words settle it');
 });
+
+test('a message typed in from another session reads back as that session\'s, short or saved whole in a file', async () => {
+  const { typedMessage } = await import('./sessionStarts.mjs');
+  const { MESSAGE_FILE_MARK } = await import('./sessions.mjs');
+  const from = { id: 'c0c0c0c0', title: 'Move "invoice" totals', startedFrom: 'b0b0b0b0' };
+  const parent = { id: 'b0b0b0b0' };
+  const short = typedMessage({ from, to: parent, said: 'Done: totals are in cents.', publicUrl: 'https://console.example' });
+  assert.deepEqual(chat.sessionMessage(short.text), { id: 'c0c0c0c0', title: 'Move "invoice" totals', relation: 'started by this session', body: 'Done: totals are in cents.', savedChars: null });
+  const said = Array.from({ length: 20 }, (_, i) => `Line ${i} of the answer.`).join('\n');
+  const long = typedMessage({ from, to: parent, said, publicUrl: 'https://console.example' });
+  const read = chat.sessionMessage(long.text.replace(MESSAGE_FILE_MARK, '/tmp/uploads/20261210T120000-ab12-message-from-c0c0c0c0.md'));
+  assert.equal(read.savedChars, said.length);
+  assert.equal(read.body, 'Line 0 of the answer.\nLine 1 of the answer.\nLine 2 of the answer.\nLine 3 of the answer. …');
+  // As the child reads its starter's, and as an older console typed it, with no page line.
+  const child = chat.sessionMessage(typedMessage({ from: parent, to: { id: 'c0c0c0c0', startedFrom: 'b0b0b0b0' }, said: 'Use cents.', publicUrl: '' }).text);
+  assert.equal(child.relation, 'started this session');
+  assert.equal(chat.sessionMessage('[Message from session b0b0b0b0 "x", another session of your person\'s. Answer it with: woodshed-session send b0b0b0b0 "<answer>"]\n\nHi').relation, 'another session of yours');
+  assert.equal(chat.sessionMessage('Message from session b0b0b0b0, please fix it'), null, 'the person\'s own words are theirs');
+  assert.equal(chat.sessionMessage('[Message from this session\'s own agent]\n\nHi'), null);
+});

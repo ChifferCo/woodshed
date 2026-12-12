@@ -5,6 +5,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
+import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
@@ -130,6 +131,13 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
       if (path === '/status' && fail.statusFor) {
         const answer = fail.statusFor();
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      }
+      // A file saved in the session's uploads (statusd's /upload): refused as an image from before it (404), or not reached.
+      if (path.startsWith('/upload?')) {
+        calls.statusd.push({ path, raw: opts?.raw ? String(opts.raw) : null });
+        if (fail.upload === 404) return Promise.reject(Object.assign(new Error('statusd /upload answered 404'), { status: 404, body: { error: 'not found' } }));
+        if (fail.upload) return Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
+        return Promise.resolve({ path: `/tmp/uploads/${new URLSearchParams(path.slice('/upload?'.length)).get('name')}`, bytes: opts?.raw?.length ?? 0 });
       }
       if (path === '/send' && fail.send) return Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
       if (path === '/send' && fail.sendTyped) return Promise.reject(Object.assign(new Error('statusd /send answered 409'), { status: 409, body: { why: 'prompt-open', typed: true } }));
@@ -5771,4 +5779,64 @@ test('the launcher is not told of a removed private session while its stop is st
   ctx.advance(11 * 60_000);
   await ctx.fleet.tick();
   assert.deepEqual(told, [session.id], 'told once it has');
+});
+
+test('a long message from another session is saved in the session as it goes in, and its short text names the file', async () => {
+  const { fleet, statuses, fail, calls } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  // claude not open yet: nothing to save a file in that the session would keep.
+  statuses[session.id] = { state: 'not-running', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  const short = `[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in ${MESSAGE_FILE_MARK}.)`;
+  const whole = '[Message from session c0c0c0c0 "x"]\n\nDone, and much more.';
+  // Held while the agent cannot take it: nothing saved yet, which a session that pauses meanwhile would not keep.
+  assert.equal(await fleet.send(session, short, { whole, fileName: 'message-from-c0c0c0c0.md' }), 'queued');
+  assert.equal(calls.statusd.filter((c) => c.path.startsWith('/upload?')).length, 0);
+  // Not reached: held as it was, to try again.
+  fail.upload = true;
+  statuses[session.id] = { state: 'done', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  assert.equal(session.pendingMessages.length, 1);
+  assert.equal(session.pendingMessages[0].whole, whole);
+  fail.upload = false;
+  await fleet.tick();
+  assert.deepEqual(session.pendingMessages, []);
+  const uploads = calls.statusd.filter((c) => c.path.startsWith('/upload?') && c.raw);
+  assert.equal(uploads.at(-1).raw, whole, 'all of it in the file');
+  const typed = calls.statusd.filter((c) => c.path === '/send').at(-1).body.text;
+  assert.equal(typed, '[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in /tmp/uploads/message-from-c0c0c0c0.md.)');
+
+  // Typed at once when the agent is at its prompt; a session with no /upload (an image from before it) gets all of it.
+  fail.upload = 404;
+  assert.equal(await fleet.send(session, short, { whole, fileName: 'message-from-c0c0c0c0.md' }), 'sent');
+  assert.equal(calls.statusd.filter((c) => c.path === '/send').at(-1).body.text, whole);
+});
+
+test('a long message refused as busy after its file was saved stays held whole, and a new run of the session saves it again', async () => {
+  const { fleet, statuses, fail, calls } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  statuses[session.id] = { state: 'working', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  const short = `[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in ${MESSAGE_FILE_MARK}.)`;
+  const whole = '[Message from session c0c0c0c0 "x"]\n\nDone, and much more.';
+  const uploads = () => calls.statusd.filter((c) => c.path.startsWith('/upload?')).length;
+  fail.sendBusy = true;
+  assert.equal(await fleet.send(session, short, { whole, fileName: 'message-from-c0c0c0c0.md' }), 'queued');
+  assert.equal(uploads(), 1, 'saved as it was typed');
+  const [held] = session.pendingMessages;
+  assert.equal(held.whole, whole, 'held whole, not only the short text naming the file');
+  assert.deepEqual(held.saved, { path: '/tmp/uploads/message-from-c0c0c0c0.md', run: session.startedAt });
+  // Busy on the next tick too: the file this run has is used again, not saved once a tick.
+  await fleet.tick();
+  assert.equal(uploads(), 1);
+  // A Resume's new container has none of the old one's uploads: saved again there, then typed.
+  session.startedAt = new Date(Date.parse(session.startedAt) + 60_000).toISOString();
+  fail.sendBusy = false;
+  statuses[session.id] = { state: 'done', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  assert.equal(uploads(), 2);
+  assert.deepEqual(session.pendingMessages, []);
+  assert.equal(calls.statusd.filter((c) => c.path === '/send').at(-1).body.text, '[Message from session c0c0c0c0 "x"]\n\nDone …\n\n(The whole message is in /tmp/uploads/message-from-c0c0c0c0.md.)');
 });

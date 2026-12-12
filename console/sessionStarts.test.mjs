@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { createSessionStarts, newStartToken, startTokenHash } from './sessionStarts.mjs';
+import { TYPED_WHOLE_CHARS, createSessionStarts, newStartToken, startTokenHash, typedMessage } from './sessionStarts.mjs';
+import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
 
 const NOW = Date.parse('2026-11-23T12:00:00.000Z');
@@ -23,8 +24,8 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
     clearQuestion(session) { if (session.askedAt) fleet.questions.push(['answered', session.id]); session.askedAt = null; },
     // As the fleet's send: a message that went in, or is held to, answers a question it asked; one left in its box not.
     answerOnSend(session, outcome) { if (outcome !== 'in-box') fleet.clearQuestion(session); },
-    async send(session, text) {
-      fleet.sent.push({ id: session.id, text });
+    async send(session, text, { whole = null, fileName = null } = {}) {
+      fleet.sent.push({ id: session.id, text, ...(whole ? { whole, fileName } : {}) });
       const outcome = send ? await send(session, text) : 'sent';
       fleet.answerOnSend(session, outcome);
       return outcome;
@@ -248,7 +249,7 @@ test('a session messages the sessions it started, and they answer it, with who s
   const sent = await api.call('POST', `/sessions/${child.id}/messages`, { token, body: { text: '  Use cents, not floats.  ' } });
   assert.equal(sent.status, 200);
   assert.equal(sent.body.sent, true);
-  assert.deepEqual(api.fleet.sent, [{ id: child.id, text: `[Message from session ${session.id} "Plan the billing page", which started this session. Answer it with: woodshed-session reply "<answer>"]\n\nUse cents, not floats.` }]);
+  assert.deepEqual(api.fleet.sent, [{ id: child.id, text: `[Message from session ${session.id} "Plan the billing page", which started this session. Answer it with: woodshed-session reply "<answer>"]\nIts page: https://console.example/s/${session.id}\n\nUse cents, not floats.` }]);
 
   // The started session answers with its own start token, to the session that started it.
   const childToken = newStartToken();
@@ -256,7 +257,7 @@ test('a session messages the sessions it started, and they answer it, with who s
   const listed = await api.call('GET', '/sessions', { token: childToken });
   assert.equal(listed.body.startedFrom.id, session.id, 'it is told which session started it');
   await api.call('POST', `/sessions/${session.id}/messages`, { token: childToken, body: { text: 'Done: totals are in cents.' } });
-  assert.match(api.fleet.sent[1].text, /^\[Message from session c0c0c0c0 "Move invoice totals", which this session started\. Answer it with: woodshed-session send c0c0c0c0 "<answer>"\]\n\nDone: totals are in cents\.$/);
+  assert.match(api.fleet.sent[1].text, /^\[Message from session c0c0c0c0 "Move invoice totals", which this session started\. Answer it with: woodshed-session send c0c0c0c0 "<answer>"\]\nIts page: https:\/\/console\.example\/s\/c0c0c0c0\n\nDone: totals are in cents\.$/);
 
   const held = await serve({ sessions, send: async () => 'queued' });
   t.after(held.close);
@@ -274,7 +275,7 @@ test('it reaches every private session of its person\'s, and never anyone else\'
   t.after(api.close);
   const sent = await api.call('POST', `/sessions/${sibling.id}/messages`, { token, body: { text: 'Are you touching invoices too?' } });
   assert.equal(sent.status, 200, 'another session of the person\'s, which neither started');
-  assert.equal(api.fleet.sent[0].text, `[Message from session ${session.id} "Plan the billing page", another session of your person's. Answer it with: woodshed-session send ${session.id} "<answer>"]\n\nAre you touching invoices too?`);
+  assert.equal(api.fleet.sent[0].text, `[Message from session ${session.id} "Plan the billing page", another session of your person's. Answer it with: woodshed-session send ${session.id} "<answer>"]\nIts page: https://console.example/s/${session.id}\n\nAre you touching invoices too?`);
   const all = await api.call('GET', '/sessions?all=1', { token });
   assert.deepEqual(all.body.sessions.map((s) => s.id).sort(), ['babababa', 'c0c0c0c0'], 'list --all: its person\'s private sessions but itself');
   api.fleet.sent.length = 0;
@@ -684,4 +685,36 @@ test('a session with no start token cannot show: shared, a question, a review, a
     assert.equal((await api.call('POST', '/sessions/show', { token, body: { id: 'bbbb2222' } })).status, 401, why);
     assert.deepEqual(asked, [], why);
   }
+});
+
+test('a long message is typed as its start and the path of a file that holds all of it, never as a wall of text', async (t) => {
+  const { session, child, sessions } = family();
+  const childToken = newStartToken();
+  child.startTokenHash = startTokenHash(childToken);
+  const api = await serve({ sessions });
+  t.after(api.close);
+  const said = ['Done: totals are in cents.', '', ...Array.from({ length: 30 }, (_, i) => `- change ${i}: ${'detail '.repeat(8).trim()}`)].join('\n');
+  const sent = await api.call('POST', `/sessions/${session.id}/messages`, { token: childToken, body: { text: said } });
+  assert.equal(sent.status, 200);
+  const [typed] = api.fleet.sent;
+  assert.ok(typed.text.length < 900, `typed short (${typed.text.length} characters)`);
+  assert.match(typed.text, /^\[Message from session c0c0c0c0 "Move invoice totals", which this session started\. Answer it with: woodshed-session send c0c0c0c0 "<answer>"\]\nIts page: https:\/\/console\.example\/s\/c0c0c0c0\n\nDone: totals are in cents\.\n/);
+  assert.ok(typed.text.includes(`(The whole message, ${said.length} characters, is in ${MESSAGE_FILE_MARK}: read all of it before you answer.)`), 'it names the file');
+  assert.ok(typed.whole.endsWith(`\n\n${said}`), 'all of it goes to the file, under the same head');
+  assert.ok(typed.whole.startsWith(typed.text.split('\n\n')[0]), 'the file starts with the same head');
+  assert.equal(typed.fileName, 'message-from-c0c0c0c0.md');
+});
+
+test('typedMessage types a message whole up to its limits, and cuts a long first line at a word', () => {
+  const from = { id: 'c0c0c0c0', title: 'Move invoice totals', startedFrom: 'b0b0b0b0' };
+  const to = { id: 'b0b0b0b0' };
+  const short = typedMessage({ from, to, said: 'x '.repeat(TYPED_WHOLE_CHARS / 2).trim(), publicUrl: '' });
+  assert.equal(short.whole, undefined, 'at the limit, whole');
+  assert.ok(!short.text.includes('Its page:'), 'no link with no public address');
+  const eight = typedMessage({ from, to, said: Array.from({ length: 9 }, () => 'a').join('\n'), publicUrl: '' });
+  assert.ok(eight.whole, 'past the lines, short');
+  const long = typedMessage({ from, to, said: 'word '.repeat(400).trim(), publicUrl: '' });
+  const start = long.text.split('\n\n')[1];
+  assert.match(start, /^(word )+word …$/, 'cut at a word, with an ellipsis');
+  assert.ok(start.length <= 310);
 });

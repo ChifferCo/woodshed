@@ -6,6 +6,10 @@
  .user{align-self:flex-end;max-width:85%;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
  .bubble{padding:9px 14px;border:1px solid var(--line);border-radius:14px 14px 4px 14px;background:var(--slate-tint);font-size:14.5px}
  .pending .bubble{border-style:dashed}
+ .from{padding:10px 14px;border:1px solid var(--line);border-left:3px solid var(--slate);border-radius:8px;background:var(--ground);display:flex;flex-direction:column;gap:6px}
+ .from-head{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;font-weight:600}
+ .from-head a{color:var(--slate)} .from-head span{font-family:var(--mono);font-size:11.5px;font-weight:400;color:var(--meta)}
+ .from p{margin:0;font-size:14.5px} .from .note{font-size:12.5px;color:var(--sub)} .from .more{color:var(--slate);font-size:13px;font-weight:600}
  .sent{font:11px "Red Hat Mono",monospace;color:var(--meta)}
  .said{font-size:14.5px;line-height:1.65}
  .said p{margin:0 0 .75em}
@@ -86,6 +90,10 @@
   <p class="dfoot">Commands may have changed files too: see the <span class="link">Diff tab</span>.</p></div>
  <div class="said"><p>The first retry lands while the console is away. The backoff is in <code>webhookDispatch.mjs</code>:</p>
   <div class="code"><div class="code-head"><span>js</span><b>Copy</b></div><pre>const BACKOFF_MS = [5_000, 15_000, 45_000];</pre></div></div>
+ <div class="from"><div class="from-head"><div>From <a>Move invoice totals into cents</a></div><span>started by this session</span></div>
+  <p>Done: invoice totals are in cents now, end to end. The pull request is a draft until you say the rounding is right …</p>
+  <p class="note">The whole message, 1,340 characters, went to claude as a file. Read all of it in <a style="color:var(--slate)">Move invoice totals into cents</a>.</p>
+  <p class="note">Typed in by that session, not by you: claude answers it there.</p></div>
  <div class="user pending"><div class="bubble">Add a test for the 45 s step</div><span class="sent">Sent, waiting for claude</span></div>
  <div class="work open"><div class="sum"><span class="caret">▸</span><span class="spin"></span><span class="what">Ran 2 commands</span><span class="failed">1 failed</span></div>
   <div class="rows"><div><span class="n">Bash</span><span class="t">node --test console/webhookDispatch.test.mjs</span><span class="failed">failed</span></div><div><span class="n">Edit</span><span class="t">console/webhookDispatch.test.mjs</span></div></div></div>

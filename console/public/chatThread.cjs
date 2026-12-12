@@ -197,6 +197,33 @@
     return said ? said[0].toUpperCase() + said.slice(1) : '';
   }
 
+  // A message another session of the person's typed in (console/sessionStarts.mjs, typedMessage): a head saying who
+  // sent it and how to answer, its page's link on a line of its own, then the message, or for a long one its start and
+  // the file the console saved all of it in.
+  const FROM_SESSION = /^\[Message from session ([0-9a-f]{8}) "(.*?)", (which started this session|which this session started|another session of your person's)\. Answer it with: [^\n]*\]\n(?:Its page: \S+\n)?\n([\s\S]*)$/;
+  const SAVED_WHOLE = /\n\n\(The whole message, (\d+) characters, is in (\S+): read all of it before you answer\.\)\s*$/;
+  const RELATIONS = {
+    'which started this session': 'started this session',
+    'which this session started': 'started by this session',
+    'another session of your person\'s': 'another session of yours',
+  };
+
+  /**
+   * @returns {{id: string, title: string, relation: string, body: string, savedChars: number|null}|null}  a message
+   *   typed in from another session, read back: who sent it (`relation` in the person's words), what it said (for a
+   *   long one its start, and `savedChars`, the length of the whole the agent reads from a file); null for anything else
+   */
+  function sessionMessage(text) {
+    const m = FROM_SESSION.exec(String(text ?? '').replace(/\r\n?/g, '\n'));
+    if (!m) return null;
+    const saved = SAVED_WHOLE.exec(m[4]);
+    return {
+      id: m[1], title: m[2], relation: RELATIONS[m[3]],
+      body: (saved ? m[4].slice(0, saved.index) : m[4]).trim(),
+      savedChars: saved ? Number(saved[1]) : null,
+    };
+  }
+
   /**
    * The entries as the thread shows them.
    * @param {{role: string, text: string, tool?: string, error?: boolean, at: string|null}[]} entries
@@ -661,5 +688,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { sessionMessage, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

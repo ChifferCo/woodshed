@@ -63,7 +63,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import agents from '../shared/agents.cjs';
-import { ACTIVE_STATUSES, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
+import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -80,6 +80,13 @@ export const WAIT_MS = 4 * 60_000;
 const NO_REPLY_MS = 90_000;
 const WAIT_POLL_MS = 2000;
 const SETTLED = new Set(['done', 'needs-you', 'idle']);
+// A message from another session is typed whole at most this long: the person watching the TUI sees it go into the
+// agent's box as if typed there. A longer one is typed as its start and the path of a file that holds all of it
+// (typedMessage), so the box never fills with a wall of text.
+export const TYPED_WHOLE_CHARS = 600;
+export const TYPED_WHOLE_LINES = 8;
+const PREVIEW_CHARS = 300;
+const PREVIEW_LINES = 4;
 
 /** @returns {string}  a new start token, handed to the session once and never kept */
 export function newStartToken() {
@@ -105,6 +112,36 @@ export function sessionForStartToken(given, sessions) {
   const hash = Buffer.from(startTokenHash(given));
   return sessions.find((s) => ACTIVE_STATUSES.has(s.status) && typeof s.startTokenHash === 'string'
     && s.startTokenHash.length === hash.length && timingSafeEqual(Buffer.from(s.startTokenHash), hash) && mayStartSessions(s)) ?? null;
+}
+
+/**
+ * What is typed into session `to` for a message from session `from`: a line that says who sent it and how to answer, its
+ * page's link, then the message. One longer than TYPED_WHOLE_CHARS or TYPED_WHOLE_LINES is typed as its start and the
+ * path of a file in `to`'s uploads that holds all of it, which the console saves there as it types it (fleet.mjs,
+ * `whole`, in place of MESSAGE_FILE_MARK), and types whole only where the session cannot save it. The Chat tab reads
+ * the same shape back (chatThread.cjs, sessionMessage), to draw it as the other session's, not the person's.
+ * @returns {{text: string, whole?: string, fileName?: string}}
+ */
+export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
+  const named = `session ${from.id} "${text(from.title, 80) ?? ''}"`;
+  const head = to.startedFrom === from.id
+    ? `[Message from ${named}, which started this session. Answer it with: woodshed-session reply "<answer>"]`
+    : `[Message from ${named}, ${from.startedFrom === to.id ? 'which this session started' : 'another session of your person\'s'}. Answer it with: woodshed-session send ${from.id} "<answer>"]`;
+  // A line of its own, so the link stands clear of brackets and commas in a terminal that makes it clickable.
+  const top = publicUrl ? `${head}\nIts page: ${sessionLink(publicUrl, from.id, linkQuery)}` : head;
+  const whole = `${top}\n\n${said}`;
+  const lines = said.split('\n');
+  if (said.length <= TYPED_WHOLE_CHARS && lines.length <= TYPED_WHOLE_LINES) return { text: whole };
+  let start = lines.slice(0, PREVIEW_LINES).join('\n');
+  if (start.length > PREVIEW_CHARS) {
+    const cut = start.slice(0, PREVIEW_CHARS);
+    start = cut.slice(0, Math.max(cut.lastIndexOf(' '), PREVIEW_CHARS / 2)).trimEnd();
+  }
+  return {
+    text: `${top}\n\n${start.trimEnd()} …\n\n(The whole message, ${said.length} characters, is in ${MESSAGE_FILE_MARK}: read all of it before you answer.)`,
+    whole,
+    fileName: `message-from-${from.id}.md`,
+  };
 }
 
 /** @returns {boolean}  whether the path is one of these routes */
@@ -348,11 +385,8 @@ export function createSessionStarts({
     if (!said) return reply(res, 400, { error: 'nothing to send' });
     if (said.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
     // Who it is from, and how to answer, on a line of its own: the session reading it, and the person in its Chat tab,
-    // tell it from what the person typed.
-    const named = `session ${from.id} "${text(from.title, 80) ?? ''}"`;
-    const head = to.startedFrom === from.id
-      ? `[Message from ${named}, which started this session. Answer it with: woodshed-session reply "<answer>"]`
-      : `[Message from ${named}, ${from.startedFrom === to.id ? 'which this session started' : 'another session of your person\'s'}. Answer it with: woodshed-session send ${from.id} "<answer>"]`;
+    // tell it from what the person typed. A long one is typed short, naming a file that holds all of it.
+    const typed = typedMessage({ from, to, said, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
     // `to` is waiting on `from` (send --wait, wait): this is its answer, handed to that wait, not typed in behind it.
     // Typed in, it would be held until that wait's turn ends, and that wait would never end.
     // A message to a session that asked a question answers it (fleet.send, or below for one handed to its wait); one sent
@@ -361,14 +395,14 @@ export function createSessionStarts({
     const asks = body.question === true;
     const waiting = waits.get(waitKey(to.id, from.id));
     const at = new Date(now()).toISOString();
-    if (waiting && waiting.answer({ text: said, at, typed: `${head}\n\n${said}` })) {
+    if (waiting && waiting.answer({ text: said, at, typed })) {
       fleet.noteMessage?.({ from, to, text: said, question: asks });
       fleet.clearQuestion?.(to);
       if (asks) fleet.noteQuestion?.(from, { to: to.id });
       console.log('sessionStarts: message', { from: from.id, to: to.id, chars: said.length, outcome: 'answered a wait', question: asks });
       return reply(res, 200, { sentAt: at, sent: true, answeredWait: true, session: summary(to) });
     }
-    const outcome = await fleet.send(to, `${head}\n\n${said}`);
+    const outcome = await fleet.send(to, typed.text, typed);
     // Noted as sent, held ones too (`queued`: typed in once the other is at its prompt), for Details' history of what was
     // sent. Left in its box unsent (409 below): not sent yet, and a send again would list it twice.
     if (outcome !== 'in-box') fleet.noteMessage?.({ from, to, text: said, question: asks, unconfirmed: outcome === 'unknown' });
@@ -418,7 +452,7 @@ export function createSessionStarts({
       if (waits.get(waitKey(waiter.id, id)) === entry) waits.delete(waitKey(waiter.id, id));
       // Taken in the same tick its command went: typed in at the session's prompt, as any message, not dropped.
       if (replied && !handed) {
-        const outcome = await fleet.send(waiter, replied.typed);
+        const outcome = await fleet.send(waiter, replied.typed.text, replied.typed);
         console.log('sessionStarts: message', { from: id, to: waiter.id, chars: replied.text.length, outcome, why: 'its wait went' });
       }
     }
