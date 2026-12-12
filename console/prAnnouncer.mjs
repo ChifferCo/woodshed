@@ -321,8 +321,8 @@ export function createPrAnnouncer({
   }
 
   // A My Woodshed session's pull request that passed its review and suites, when its owner has posting On: the console posts
-  // it to Slack as them, with their own token on Slack's Web API, exactly as it posts a shared session's (the same message,
-  // channel choice and decision brief in the thread, no mention, nothing written on GitHub). Once per pull request, whatever
+  // it to Slack as them, with their own token on Slack's Web API, to the bot's channel choice: its title and link alone (no
+  // risk, no brief, no QA wait, no mention, nothing written on GitHub). Once per pull request, whatever
   // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
   // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
