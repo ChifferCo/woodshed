@@ -1794,7 +1794,7 @@ test('a project removed during a check that gives up writes nothing, on its repo
 test('the console posts a watched session\'s passed pull request as its owner, once, as its title and link alone, and nothing asked of the session', async (t) => {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
-  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')] });
+  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')], pull: QA_LABELLED });
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const told = [];
   const posts = [];
