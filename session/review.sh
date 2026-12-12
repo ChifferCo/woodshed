@@ -123,7 +123,10 @@ agentPrompt() {
   printf '%s ' "Hold to step 6's bar for what blocks: a bug that needs unlikely timing, or whose harm a reload undoes, is optional, never a reason to request changes."
   # It also gave one or two findings a round, and the next ones a round later: step 5 asks for all of them at once.
   printf '%s ' "Read the whole change before you write, and give every finding you have in this one review, as step 5 says, rather than one or two now and more next round."
-  printf '%s\n\n' "Its list of optional cases is the list of what you blocked on before that the authors and the other reviewer rightly let through: do not reword one of them into a blocker."
+  printf '%s ' "Its list of optional cases is the list of what you blocked on before that the authors and the other reviewer rightly let through: do not reword one of them into a blocker."
+  # Codex also blocked again, round after round, on points the author had declined with a reason in a reply, calling
+  # each a security problem without a word on the reason: what people answered is at the top of context.md for it.
+  printf '%s\n\n' "Before you judge any finding, read all of '# What people answered' at the top of $2/context.md: a finding the author declined there with a reason is settled, as step 6 says, and is not raised again under other words; a security problem among them blocks again only when your summary quotes their reason and says why it does not hold."
   cat "$2/review-prompt.md"
 }
 codexPrompt() { agentPrompt Codex "$CODEX_DIR"; }
@@ -394,14 +397,31 @@ runCodex() {
 
 # The pull request's context and the repo's rules, from the base branch so a pull request cannot soften its own review.
 gatherContext() {
+  # The comments as GitHub's records, once: what people answered is put first in context.md (codeReview.mjs answers), so
+  # every reviewer reads the author's replies, each with the finding it answers, however much of the file it reads.
+  local records=$DIR/comments
+  mkdir -p "$records"
+  gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate --jq '.[] | tojson' > "$records/discussion.jsonl" 2>/dev/null \
+    || say "The pull request's discussion was not read"
+  local inlineRead=1
+  gh api "repos/{owner}/{repo}/pulls/$PR/comments" --paginate --jq '.[] | tojson' > "$records/inline.jsonl" 2>/dev/null \
+    || { inlineRead=; say "The pull request's inline comments were not read"; }
+  gh api "repos/{owner}/{repo}/pulls/$PR/reviews" --paginate --jq '.[] | tojson' > "$records/reviews.jsonl" 2>/dev/null \
+    || say "The pull request's reviews were not read"
+  # The pull request's author, and whether an app opened it (a shared session's), whose answers its collaborators give.
+  local author authorKind
+  read -r author authorKind < <(gh pr view "$PR" --json author --jq '"\(.author.login) \(if .author.is_bot then "bot" else "person" end)"' 2>/dev/null)
   {
     echo "# Pull request #$PR"
-    gh pr view "$PR" --json title,body,author --template '{{.title}} (by {{.author.login}}){{"\n\n"}}{{.body}}{{"\n"}}'
+    gh pr view "$PR" --json title,author --template '{{.title}} (by {{.author.login}}){{"\n\n"}}'
+    node "$REVIEW" answers "$records" "${REVIEW_AUTHOR:-}" "${author:-}" "${authorKind:-}"
+    echo; echo "# Description"
+    gh pr view "$PR" --json body --template '{{.body}}{{"\n"}}'
     echo; echo "# Discussion"
-    gh pr view "$PR" --json comments --template '{{range .comments}}{{.author.login}}: {{.body}}{{"\n\n"}}{{end}}'
+    jq -r '"\(.user.login): \(.body // "")\n"' "$records/discussion.jsonl"
     echo "# Inline comments"
-    gh api "repos/{owner}/{repo}/pulls/$PR/comments" --paginate \
-      --jq '.[] | "[comment \(.id)] \(.user.login) on \(.path):\(.line // .original_line): \(.body)\n"'
+    jq -r '"[comment \(.id)] \(.user.login) on \(.path):\(.line // .original_line)\(if .in_reply_to_id then ", replying to [comment \(.in_reply_to_id)]" else "" end): \(.body // "")\n"' \
+      "$records/inline.jsonl"
     echo "# Linked issues"
     for issue in $(gh pr view "$PR" --json closingIssuesReferences --jq '.closingIssuesReferences[].number' 2>/dev/null); do
       gh issue view "$issue" --comments; echo
@@ -409,8 +429,7 @@ gatherContext() {
   } > "$DIR/context.md" 2>&1 || true
   # The same inline comments as records, for whose each one is when two reviewers' verdicts merge (codeReview.mjs
   # commentAuthorsIn): a comment's text in context.md could pass for another record.
-  gh api "repos/{owner}/{repo}/pulls/$PR/comments" --paginate --jq '.[] | {id, body: .body[0:80]} | tojson' \
-    > "$DIR/earlier-comments.jsonl" 2>/dev/null \
+  [ -n "$inlineRead" ] && jq -c '{id, body: .body[0:80]}' "$records/inline.jsonl" > "$DIR/earlier-comments.jsonl" 2>/dev/null \
     || say "Earlier comments' writers not read, so a fixed thread is resolved only when both reviewers list it"
   mkdir -p "$DIR/base-rules"
   set -f
