@@ -92,7 +92,8 @@ careful, and fair.
    is a security problem that meets the bar above: that still blocks however rare it is. Name its
    attacker and the access they start with in the blocking issue; if you cannot, it is optional.
    Then verify the blocking findings with a separate reader, when the merge risk you will give in step 7 is
-   Medium or High and a subagent tool is available (otherwise skip this and say so under What I checked). For each
+   Medium or High and a subagent tool is available (otherwise, or when its call fails or times out, skip this and
+   say so under What I checked: a check that did not complete downgrades nothing). For each
    blocking finding other than a security problem you can already show, start a subagent that is given only the
    pull request's diff (`gh pr diff {{PR}}`), the finding stated as input, path and wrong result, and the
    repository, and not your reasoning. Ask it to confirm, by reading the code, that the input reaches the code,
