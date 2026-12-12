@@ -37,8 +37,6 @@ export const STARTING_MS = 2 * 60_000;
 // A prompt or a finished tool call followed by this long with no transcript write and no tool call open: the turn was
 // ended by Esc before its first word, which fires no hook.
 export const SILENT_TURN_MS = 5 * 60_000;
-// How far claude's clock for a record may run behind the Enter that statusd timed: they are the same machine's.
-const RECORD_SKEW_MS = 2_000;
 
 /**
  * Whether claude's transcript holds a message of the person's, or a slash command they typed, written since the Enter
@@ -50,7 +48,9 @@ const RECORD_SKEW_MS = 2_000;
 export function takenInRecord(tail, sentAt) {
   if (!tail?.text) return false;
   return parseClaudeTranscript(tail.text, { partial: tail.partial })
-    .some((e) => e.role === 'user' && e.at && Date.parse(e.at) >= sentAt - RECORD_SKEW_MS);
+    // sentAt is taken just before the typing, on the clock claude stamps its records with: anything earlier is an earlier
+    // message's, however close.
+    .some((e) => e.role === 'user' && e.at && Date.parse(e.at) >= sentAt);
 }
 const WAITING_ON_REPLY = new Set(['UserPromptSubmit', 'PostToolUse']);
 const MODE_FOOTER = /(auto mode|bypass permissions|accept edits|plan mode|manual mode) on/;

@@ -156,4 +156,6 @@ test('takenInRecord: a message or command of the person\'s recorded since the En
     JSON.stringify({ type: 'system', subtype: 'turn_duration', timestamp: '2026-12-11T10:00:00.500Z' })].join('\n');
   assert.equal(takenInRecord({ text: older, partial: false }, sentAt), false);
   assert.equal(takenInRecord(null, sentAt), false);
+  // The previous message, recorded a moment before this one was typed, is not this one.
+  assert.equal(takenInRecord({ text: record('2026-12-11T09:59:59.500Z', 'Earlier message'), partial: false }, sentAt), false);
 });
