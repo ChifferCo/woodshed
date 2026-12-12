@@ -31,8 +31,6 @@ const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
 // How long a My Woodshed pull request's owner post is remembered, so a watch started again never posts it twice.
 const OWNER_POSTED_KEPT_MS = 90 * 24 * 3_600_000;
-// How many empty commits back headRuns looks for the review's checks.
-const CARRY_BACK = 5;
 // A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
 // calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
 const AUTO_MERGE_EVERY_MS = 5 * 60_000;
@@ -328,53 +326,6 @@ export function createPrAnnouncer({
   // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
   // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
-  // An empty commit (a push of only a suite's rerun tag, such as `[rerun-e2e]`) changes no code, so the Merge risk and QA
-  // checks the console's App posted on the commit before it still hold for the post and its brief, and are read from
-  // there, marked `carriedFrom`. The suites' gate and auto-merge never act on them, and a private watch, whose post has
-  // neither a risk nor a brief, does not read them.
-  async function headRuns(item, pull, gates) {
-    const sha = pull.head.sha;
-    const runs = await gh(item).checkRuns(sha);
-    const app = ownApp()?.slug;
-    const missing = [gates?.mergeRisk?.check, gates?.qa?.check].filter((name) => name && !runs.some((r) => r.name === name && r.app?.slug === app));
-    if (!app || !missing.length || !gh(item).commitTree) return runs;
-    // Which commits before the head have its tree is read once per head, not at every check.
-    if (item.sameTree?.sha !== sha) {
-      item.sameTree = { sha, commits: await sameTreeAncestors(item, sha) };
-      store.save();
-    }
-    const carried = [];
-    for (const earlierSha of item.sameTree.commits) {
-      if (!missing.length) break;
-      const earlier = await gh(item).checkRuns(earlierSha);
-      for (const name of [...missing]) {
-        const run = earlier.find((r) => r.name === name && r.app?.slug === app && r.status === 'completed');
-        if (!run) continue;
-        carried.push({ ...run, head_sha: sha, carriedFrom: earlierSha });
-        missing.splice(missing.indexOf(name), 1);
-      }
-    }
-    if (carried.length && item.carriedSha !== sha) {
-      item.carriedSha = sha;
-      console.log('slack: checks carried over an empty commit', { number: item.number, sha: sha.slice(0, 7), checks: carried.map((r) => r.name) });
-    }
-    return [...runs, ...carried];
-  }
-
-  // The commits right before `sha`, newest first, that have its tree: none when the head changed code.
-  async function sameTreeAncestors(item, sha) {
-    const head = await gh(item).commitTree(sha);
-    const found = [];
-    let parent = head?.tree && head.parents?.length === 1 ? head.parents[0] : null;
-    while (parent && found.length < CARRY_BACK) {
-      const commit = await gh(item).commitTree(parent);
-      if (!commit || commit.tree !== head.tree) break;
-      found.push(parent);
-      parent = commit.parents?.length === 1 ? commit.parents[0] : null;
-    }
-    return found;
-  }
-
   async function postForOwner(item, { pull }) {
     if (!events.ownerPost || !slack?.postPr) return;
     const key = ownerKey(item);
@@ -738,11 +689,6 @@ export function createPrAnnouncer({
       console.log('auto-merge: held', { number: item.number, reason: 'it does not target the default branch', project: projectOf(item) });
       return null;
     }
-    // A merge stands on the head commit's own review and QA, never on checks carried from the commit before (headRuns).
-    if (runs.some((r) => r.carriedFrom)) {
-      console.log('auto-merge: held', { number: item.number, reason: 'its Merge risk or QA check is on an earlier commit', project: projectOf(item) });
-      return null;
-    }
     const files = await safely('auto-merge files', () => gh(item).pullFileChanges(item.number));
     const decision = autoMergeDecision({
       autoMerge, tier: brief.tier, qaConfigured: Boolean(gates?.qa), qaConclusion: qa.check?.conclusion ?? null, qaTitle: qa.check?.output?.title ?? null,
@@ -801,8 +747,8 @@ export function createPrAnnouncer({
       return drop(item, 'conflicts with its base branch');
     }
     if (now() - Date.parse(item.autoMergeSince) > Math.min(giveUpMs(), AUTO_MERGE_WAIT_MS)) return drop(item, 'checks still running when the wait ran out');
-    const runs = await headRuns(item, pull, gates);
-    const { passed, review, suites } = await gatesPassed(item, pull, runs.filter((r) => !r.carriedFrom), gates);
+    const runs = await gh(item).checkRuns(pull.head.sha);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     if (!passed) return drop(item, 'no longer approved and green');
     const qa = qaFor(item, pull, runs, gates?.qa ?? null);
     const comments = (await gh(item).issueComments(item.number)) ?? [];
@@ -865,8 +811,8 @@ export function createPrAnnouncer({
     const pull = await gh(item).pull(item.number);
     if (pull.state !== 'open') return drop(item, 'closed');
     const gaveUp = now() - Date.parse(item.since) > giveUpMs();
-    const runs = await headRuns(item, pull, gates);
-    const { passed, review, suites } = await gatesPassed(item, pull, runs.filter((r) => !r.carriedFrom), gates);
+    const runs = await gh(item).checkRuns(pull.head.sha);
+    const { passed, review, suites } = await gatesPassed(item, pull, runs, gates);
     const blocked = Boolean(item.repo) && conflicts(pull);
     // The minute's reads for GitHub's answer last only while it is ready and that answer is unknown.
     if (item.unknownSince && !(passed && !blocked && !gaveUp && pull.mergeable_state === 'unknown')) {

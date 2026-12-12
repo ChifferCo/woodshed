@@ -406,12 +406,6 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
       const commit = await ghApi([`repos/${currentRepo()}/commits/${sha}`]);
       return commit?.commit?.message ?? null;
     },
-    /** @returns {Promise<{tree: string|null, parents: string[]}|null>}  the commit's tree and parents, to tell an empty commit */
-    async commitTree(sha) {
-      const commit = await ghApi([`repos/${currentRepo()}/commits/${sha}`]);
-      if (!commit) return null;
-      return { tree: commit.commit?.tree?.sha ?? null, parents: (commit.parents ?? []).map((p) => p.sha) };
-    },
     /**
      * What the console reads right before an auto-merge: the pull request's node id and head, whether its base branch
      * has a merge queue, whether it is already in it, and GitHub's mergeable state. The queue fields are not on every
