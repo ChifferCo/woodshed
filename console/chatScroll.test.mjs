@@ -15,6 +15,7 @@ const asChild = (c) => (c && typeof c === 'object' ? c : { textContent: String(c
 
 function makeDom() {
   const observers = [];
+  const clock = { now: 1_000_000 };
   const docListeners = new Map();
   const fontListeners = new Map();
   let resolveFonts;
@@ -37,7 +38,7 @@ function makeDom() {
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
       addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
-      dispatch(type) { for (const fn of listeners.get(type) ?? []) fn({ target: this }); },
+      dispatch(type, extra) { for (const fn of listeners.get(type) ?? []) fn({ target: this, ...extra }); },
       append(...c) {
         for (const raw of c) {
           const child = asChild(raw);
@@ -131,6 +132,7 @@ function makeDom() {
 
   const context = {
     window, document, navigator: {}, console, ResizeObserver, AbortSignal,
+    Date: { now: () => clock.now },
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -159,7 +161,7 @@ function makeDom() {
   };
 
   return {
-    chat, scroller, threadEl, posted, find, findAll,
+    chat, scroller, threadEl, posted, find, findAll, clock,
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts,
@@ -358,6 +360,94 @@ test('a reader who moves up a little from the foot stays there through polls and
   env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:10Z' }] });
   await env.flush();
   assert.equal(scroller.scrollTop, 1650);
+});
+
+test('a flick down to the foot whose bounce iOS ends short of a grown thread keeps following', async () => {
+  const env = makeDom();
+  const { chat, scroller } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 2000;
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 's11', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1400);
+
+  // The reader reads up the thread with a finger, which stops following.
+  const finger = (y) => ({ touches: [{ clientY: y }] });
+  scroller.dispatch('touchstart', finger(300));
+  scroller.dispatch('touchmove', finger(500));
+  scroller.scrollTop = 1000;
+  scroller.dispatch('scroll');
+  scroller.dispatch('touchend', { touches: [] });
+  assert.equal(scroller.scrollTop, 1000);
+
+  // Then flicks down: the finger moves up the screen and lets go, and the momentum reaches the foot.
+  scroller.dispatch('touchstart', finger(500));
+  scroller.dispatch('touchmove', finger(300));
+  scroller.scrollTop = 1200;
+  scroller.dispatch('scroll');
+  scroller.dispatch('touchend', { touches: [] });
+  scroller.scrollTop = 1400;
+  scroller.dispatch('scroll');
+
+  // The agent adds a line during the bounce: the page pins to the new foot, which iOS ignores, ending the bounce at
+  // the old foot, 100px short of the new one.
+  scroller.scrollHeight = 2100;
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:10Z' }] });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1500);
+  scroller._scrollTop = 1400;
+  scroller.dispatch('scroll');
+  // Still following: back at the foot at once, and through the next line.
+  assert.equal(scroller.scrollTop, 1500);
+  scroller.scrollHeight = 2200;
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:10Z' }, { role: 'assistant', text: 'Again', at: '2026-01-01T00:00:15Z' }] });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1600);
+
+  // A finger dragging up from there is the reader's, and stops following again.
+  scroller.dispatch('touchstart', finger(300));
+  scroller.dispatch('touchmove', finger(320));
+  scroller.scrollTop = 1580;
+  scroller.dispatch('scroll');
+  scroller.dispatch('touchend', { touches: [] });
+  scroller.scrollHeight = 2300;
+  env.triggerResize();
+  assert.equal(scroller.scrollTop, 1580);
+});
+
+test('an upward move long after a move to the foot, or after a press or focus in the thread, is the reader\'s', async () => {
+  for (const after of ['time', 'pointerdown', 'focusin']) {
+    const env = makeDom();
+    const { chat, scroller } = env;
+    scroller.clientHeight = 600;
+    scroller.scrollHeight = 2000;
+    const entries = [
+      { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+      { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+    ];
+    env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+    chat.show({ id: `s12${after}`, status: 'running', state: 'working', kind: 'task', owner: 'local' });
+    await env.flush();
+    assert.equal(scroller.scrollTop, 1400);
+
+    // Wheeled down to the foot.
+    scroller.dispatch('wheel', { deltaY: 100 });
+    scroller.dispatch('scroll');
+    // Then find in page, a selection or Tab moves the thread up, with no wheel, finger or key.
+    if (after === 'time') env.clock.now += 3500;
+    else scroller.dispatch(after);
+    scroller.scrollTop = 1100;
+    scroller.dispatch('scroll');
+    assert.equal(scroller.scrollTop, 1100, after);
+    scroller.scrollHeight = 2100;
+    env.triggerResize();
+    assert.equal(scroller.scrollTop, 1100, after);
+  }
 });
 
 test('preserves unchanged leading message nodes across transcript updates', async () => {
