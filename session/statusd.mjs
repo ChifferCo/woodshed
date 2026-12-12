@@ -1369,15 +1369,28 @@ function planUsageFailed(error) {
 
 // A sample within 2 s of the last gives the last answer back, without moving the baseline: the console's quick
 // checks while a session starts come every second.
+// The container's cgroup. Another folder only for the dev console's stand-in of one (console/bin/devCgroup.mjs), which
+// has no cgroup of its own to give a made-up session.
+const CGROUP_ROOT = process.env.WOODSHED_CGROUP_ROOT || undefined;
 let usageSample = null;
 let usageAnswer = null;
+// The kills for memory logged so far, so each is logged once (console/memoryNotice.mjs says them to the person).
+let oomKillsLogged = 0;
 async function usage() {
-  const next = { ...(await readUsage()), ...(await readDisk(REPO_DIR)), at: Date.now() };
+  const next = { ...(await readUsage(CGROUP_ROOT)), ...(await readDisk(REPO_DIR)), at: Date.now() };
   if (usageSample && next.at - usageSample.at < 2000) return usageAnswer;
   usageAnswer = usageBetween(usageSample, next);
   usageSample = next;
+  if (Number.isInteger(next.oomKills) && next.oomKills > oomKillsLogged) {
+    console.log('statusd: a process was killed for memory', {
+      kills: next.oomKills, memoryMb: mb(next.memoryBytes), limitMb: mb(next.memoryLimitBytes), agentRunning: await agentIo().agentRunning().catch(() => null),
+    });
+    oomKillsLogged = next.oomKills;
+  }
   return usageAnswer;
 }
+
+const mb = (bytes) => (Number.isFinite(bytes) ? Math.round(bytes / 1024 / 1024) : null);
 
 async function tail(file) {
   const handle = await fs.open(file, 'r').catch(() => null);

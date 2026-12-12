@@ -583,6 +583,15 @@ URL on top of each env file's Repo settings values
 - **Containers from an ended session are still running.** Containers a session starts with the machine's Docker
   carry no label of Woodshed's and outlive it: `docker ps` lists them, and `docker rm -f` or `docker compose -p
   <project> down` removes them. Claude names a stack after its session id, so the id in a name says whose it was.
+- **A session says `out of memory` or `not answering`, or its TUI or Chat stopped loading.** Past its memory limit the
+  kernel kills a process in the container, most often the agent, a dev server or a test run (console/README.md, "Out
+  of memory"). statusd logs `statusd: a process was killed for memory` with the count, and the console `fleet: a process
+  in the session was killed for memory`; a session whose statusd stopped answering for a minute while its task still
+  runs logs `fleet: session not answering`; one whose whole container was killed, `fleet: container is gone` with
+  `outOfMemory: true` (on AWS the task's container `reason` is `OutOfMemoryError`; locally `docker inspect -f
+  '{{.State.OOMKilled}}'` says true). In the session, `cat /sys/fs/cgroup/memory.events` (v1:
+  `memory/memory.oom_control`) shows `oom_kill`. A session runs on its provider's memory: `WOODSHED_SESSION_MEMORY` on
+  the local provider, the session task definition's `memory` on AWS.
 - **A session takes a minute and a half to start.** The image has lost its
   SOCI index, so Fargate pulls it in full: `describe-tasks` shows about 85
   seconds between `pullStartedAt` and `pullStoppedAt`, against under 10 with
@@ -1369,6 +1378,10 @@ chat and Re-review run `claude` when one is on the PATH. Its terminal, Diff and 
 whose checkout has three branches with a pull request each (one checked out, one pushed and left, one in a git
 worktree) behind a stand-in `gh`: its card shows a chip for each (`devAppsSession.mjs`). Add a session to
 `devConsole.mjs` to cover another state.
+`/s/0e0e0e0e` runs out of memory: a stand-in codex whose tmux is held to 768 MB by a stand-in cgroup
+(`devCgroup.mjs`), which kills the biggest process past it and counts it as the kernel does. Send it a message that says
+"memory" for a test run that allocates until it is killed, or "nearly" and "memory" for one that holds just under the
+limit; `kill -USR2 <the dev console's pid>` ends its container as killed for memory, as a launcher reports it.
 `/s/c0de5e55` (codex) and `/s/c1a0de00` (claude) open on a Chat tab that works: the real statusd over a private tmux,
 whose pane runs a stand-in agent (`devChatAgent.mjs`) writing the agents' real record formats. `/s/c1a0de02` is that
 claude started from a Claude home holding an earlier session's conversation, as a private session started while another

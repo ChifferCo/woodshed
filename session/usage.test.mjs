@@ -20,20 +20,31 @@ test('cgroup v2 and v1 give the same answer, the inactive file cache left out', 
   const v2 = await tree({
     'cpu.stat': 'usage_usec 5000000\nuser_usec 4000000\n', 'memory.current': String(3 * GB), 'memory.stat': `anon 1\ninactive_file ${GB}\n`,
     'memory.max': String(8 * GB), 'cpu.max': '200000 100000', 'memory.peak': String(5 * GB),
+    'memory.events': 'low 0\nhigh 0\nmax 41\noom 2\noom_kill 2\noom_group_kill 0\n',
   });
   const v1 = await tree({
     'cpuacct/cpuacct.usage': '5000000000', 'memory/memory.usage_in_bytes': String(3 * GB), 'memory/memory.stat': `total_inactive_file ${GB}\n`,
     'memory/memory.limit_in_bytes': String(8 * GB), 'cpu/cpu.cfs_quota_us': '200000', 'cpu/cpu.cfs_period_us': '100000',
-    'memory/memory.max_usage_in_bytes': String(5 * GB),
+    'memory/memory.max_usage_in_bytes': String(5 * GB), 'memory/memory.oom_control': 'oom_kill_disable 0\nunder_oom 0\noom_kill 2\n',
   });
   t.after(() => Promise.all([v2, v1].map((d) => fs.rm(d, { recursive: true, force: true }))));
-  const expected = { cpuUsec: 5_000_000, memoryBytes: 2 * GB, memoryLimitBytes: 8 * GB, memoryPeakBytes: 5 * GB, cores: 2 };
+  const expected = { cpuUsec: 5_000_000, memoryBytes: 2 * GB, memoryLimitBytes: 8 * GB, memoryPeakBytes: 5 * GB, cores: 2, oomKills: 2 };
   assert.deepEqual(await readUsage(v2), expected);
   assert.deepEqual(await readUsage(v1), expected);
 
   const unlimited = await tree({ 'cpu.stat': 'usage_usec 1\n', 'memory.current': '100', 'memory.max': 'max', 'cpu.max': 'max 100000' });
   t.after(() => fs.rm(unlimited, { recursive: true, force: true }));
-  assert.deepEqual(await readUsage(unlimited), { cpuUsec: 1, memoryBytes: 100, memoryLimitBytes: null, memoryPeakBytes: null, cores: null });
+  assert.deepEqual(await readUsage(unlimited), { cpuUsec: 1, memoryBytes: 100, memoryLimitBytes: null, memoryPeakBytes: null, cores: null, oomKills: null });
+});
+
+test('the kills for memory are read from v2\'s memory.events and v1\'s memory.oom_control, and passed on', async (t) => {
+  const none = await tree({ 'cpu.stat': 'usage_usec 1\n', 'memory.current': '100', 'memory.max': '1000', 'memory.events': 'max 0\noom 0\noom_kill 0\n' });
+  const v1Old = await tree({ 'cpuacct/cpuacct.usage': '1', 'memory/memory.oom_control': 'oom_kill_disable 0\nunder_oom 0\n' });
+  t.after(() => Promise.all([none, v1Old].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  assert.equal((await readUsage(none)).oomKills, 0);
+  // A kernel before 4.13 keeps no count: nothing is said, rather than a 0 that would hide a kill.
+  assert.equal((await readUsage(v1Old)).oomKills, null);
+  assert.equal(usageBetween(null, { cpuUsec: 0, memoryBytes: 5, memoryLimitBytes: 10, cores: 2, oomKills: 3, at: 1 }).oomKills, 3);
 });
 
 test('CPU is per core between two samples 2 s apart, and unknown before', () => {
@@ -54,7 +65,7 @@ test('the checkout\'s disk is read from its file system, and unknown for a path 
 
 test('the peak and the disk pass through, null from a reading without them', () => {
   const next = { cpuUsec: 0, memoryBytes: 5, memoryLimitBytes: 10, memoryPeakBytes: 8, cores: 2, diskUsedBytes: 3, diskTotalBytes: 20, at: 1 };
-  assert.deepEqual(usageBetween(null, next), { cpuPercent: null, memoryBytes: 5, memoryLimitBytes: 10, memoryPeakBytes: 8, cores: 2, diskUsedBytes: 3, diskTotalBytes: 20 });
+  assert.deepEqual(usageBetween(null, next), { cpuPercent: null, memoryBytes: 5, memoryLimitBytes: 10, memoryPeakBytes: 8, cores: 2, diskUsedBytes: 3, diskTotalBytes: 20, oomKills: null });
   const old = usageBetween(null, { cpuUsec: 0, memoryBytes: 5, memoryLimitBytes: 10, cores: 2, at: 1 });
   assert.equal(old.memoryPeakBytes, null);
   assert.equal(old.diskTotalBytes, null);

@@ -714,6 +714,19 @@ And what the shed shows about each session:
 - **CPU and memory**: the container's, from statusd's `/status`, in the pane bar's meter (`CPU 41%` while all is
   well, the whole line once one runs high), and after the status word on a phone. Amber past 70% of its memory or
   75% of its cores, red past 90% or 95%, the one over the line first.
+- **Out of memory**: a session past its memory limit has a process killed by the kernel, most often the biggest: the
+  agent, a dev server or a test run. statusd reports the cgroup's count of those kills (`oomKills` in `/status`'s
+  `usage`, from `memory.events` or v1's `memory.oom_control`), and the console keeps one notice on the session
+  (`memory`, `console/memoryNotice.mjs`): `killed` for 15 minutes after the last kill, `near` while it holds 90% of
+  its limit or more, `unanswered` once a running session's statusd has not answered for a minute while its launcher
+  still says it runs, and `container` on a session stopped because the launcher says its container was killed for
+  memory (stop reason `out of memory`; providers/README.md, "A container killed for memory"). Each carries `said` and
+  `next` in words, the last sentence the provider's way to give sessions more memory (`memoryRaise`). The rail's
+  status word says `out of memory` or `not answering`, a strip under the pane bar says the rest over every tab, the
+  notifications ring for it (`memory`), and the command line (`woodshed session get|list`) and other sessions
+  (`woodshed-session get|list|wait|read`, `console/sessionStarts.mjs`) get the same notice. The console logs
+  `fleet: a process in the session was killed for memory` with the count, `fleet: session not answering` and `fleet:
+  container is gone` with `outOfMemory`; statusd logs `statusd: a process was killed for memory`.
 - **Plan**: in a private session's pane bar meter, how much of your session agent's (Claude, Codex or Grok Build) plan is used,
   its fullest window's share (`Plan 68%`), amber from 70%, red from 90% and `Plan out` at 100%. Click the meter for each
   window's share and when it resets (a reset already past says so; a window with no end says neither), a tick for how much of it has gone by (left off when a Grok period names no length), how old the reading

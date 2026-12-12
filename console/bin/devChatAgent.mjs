@@ -6,7 +6,8 @@
 // A message is typed in and Enter ends it. It answers each with a turn of a few tool calls and a reply: a read, the
 // tests, an edit of one line (codex's apply_patch, claude's Edit with its result's hunk), and a new file (a patch in
 // codex 0.167's exec script, claude's Write), each turn's its own, for the Chat's per-turn diffs. A message that
-// says "fail" has a tool call fail, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
+// says "fail" has a tool call fail, one that says "memory" runs a real process that allocates until the stand-in
+// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
 // y or n, or the Chat tab's Approve and Deny (session/panePrompt.mjs reads it as it reads codex's). Esc stops the turn.
 // The approval is a stand-in: its words are codex 0.167's own (its title and options, from the strings in the codex
 // binary: `Would you like to run the following command?`, `Yes, just this once`, `Yes, and don't ask again for this
@@ -315,11 +316,33 @@ function stop({ next = true, interrupted = false } = {}) {
   else if (queue.length) submit(queue.shift());
 }
 
+// A test run that keeps allocating, for a message that says "memory": a real process whose memory grows until the
+// session's limit, where the dev console's stand-in cgroup (devCgroup.mjs) kills it as the kernel would. It stops
+// growing at 2 GB by itself, so with no stand-in it ends at once rather than filling this machine.
+// One that says "nearly" stops at 640 MB and holds it for a minute: near the stand-in's 768 MB, not past it.
+const hog = (most, holdMs) => `const a = []; const t = setInterval(() => { if (a.length < ${most}) a.push(Buffer.alloc(32 << 20, 1)); else { clearInterval(t); setTimeout(() => process.exit(0), ${holdMs}); } }, 150);`;
+function runOutOfMemory(text) {
+  const nearly = /nearly/i.test(text);
+  after(2000, () => ran('Read', 'console/webhookDispatch.mjs'));
+  after(3000, () => {
+    const child = spawn(process.execPath, ['-e', nearly ? hog(20, 60_000) : hog(64, 0)], { stdio: 'ignore' });
+    child.on('exit', (code, signal) => {
+      const killed = signal === 'SIGKILL';
+      ran('Bash', 'npm test -- --runInBand', killed);
+      said('assistant', killed
+        ? `The test run was killed (SIGKILL, exit 137) before it finished: it ran out of memory.\n\nYou asked: _${text.split('\n')[0]}_`
+        : `The test run finished.\n\nYou asked: _${text.split('\n')[0]}_`);
+      stop();
+    });
+  });
+}
+
 function work(text) {
   screen = 'working';
   started = Date.now();
   clock = setInterval(draw, 1000);
   draw();
+  if (/memory/i.test(text)) return runOutOfMemory(text);
   const fail = /fail/i.test(text);
   after(3000, () => ran('Read', 'console/webhookDispatch.mjs'));
   after(7000, () => ran('Bash', 'node --test console/webhookDispatch.test.mjs', fail));

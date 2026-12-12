@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { ASK_DEFAULTS, spanText } from './consoleSettings.mjs';
 import { ENGINE_NAMES } from '../shared/databases/index.mjs';
 import agents from '../shared/agents.cjs';
+import { memoryAfterStatus, shownMemory } from './memoryNotice.mjs';
 
 /** Sessions that still hold, or are waiting for, one of the slots. */
 export const ACTIVE_STATUSES = new Set(['queued', 'starting', 'running', 'stopping']);
@@ -506,6 +507,7 @@ function usageFrom(usage) {
     cores: number(usage.cores, 1024),
     diskUsedBytes: number(usage.diskUsedBytes, 2 ** 60),
     diskTotalBytes: number(usage.diskTotalBytes, 2 ** 60),
+    oomKills: Number.isInteger(usage.oomKills) && usage.oomKills >= 0 && usage.oomKills <= 1_000_000 ? usage.oomKills : null,
   };
   return Object.values(out).some((v) => v !== null) ? out : null;
 }
@@ -599,7 +601,7 @@ function withPrUrls(session, reported) {
  * @param {string} nowIso
  * @returns {object}  the fields to update
  */
-export function statusUpdate(session, status, nowIso, { repos = [] } = {}) {
+export function statusUpdate(session, status, nowIso, { repos = [], memoryWords = {} } = {}) {
   // statusd runs as the same user as claude, so its answer is only as trusted as the session.
   const prUrl = typeof status.prUrl === 'string' && status.prUrl.startsWith(`https://github.com/${session.repo}/pull/`)
     ? status.prUrl
@@ -654,6 +656,8 @@ export function statusUpdate(session, status, nowIso, { repos = [] } = {}) {
     // image before statusd said so: the page falls back to the databases the console makes.
     viewers: Array.isArray(status.viewers) ? ENGINE_NAMES.filter((name) => status.viewers.includes(name)) : null,
     usage: usageFrom(status.usage),
+    // Out of memory, or close to it (memoryNotice.mjs): the rail, the tabs, the command line and notifications say it.
+    memory: memoryAfterStatus(session, usageFrom(status.usage), nowIso, { ...memoryWords, agent: agents.agent(agents.agentOfSession(session))?.name ?? 'the agent' }).memory,
     // Only a private session's plan is its viewer's own. The last reading stays after the session stops, for the
     // owner's other sessions to show until a newer one comes.
     planUsage: session.owner ? planUsageFrom(status.planUsage) ?? session.planUsage ?? null : null,
@@ -673,6 +677,8 @@ export function statusUpdate(session, status, nowIso, { repos = [] } = {}) {
  */
 // The start token's hash too (sessionStarts.mjs): a page never needs it.
 export function publicSession({ token, terminalToken, startTokenHash, endpoint, pendingMessages, reportedPrUrl, agentOnlySend, ...rest }) {
+  // Out of memory or near it, while it says so; the count the console keeps between notices is its own.
+  rest.memory = shownMemory(rest);
   // A session whose image predates the Terminal tab has no shell ttyd to open.
   // The page's ids of the messages held, never their text: a send whose answer it lost can tell it is still held.
   const heldIds = (pendingMessages ?? []).filter((m) => m && typeof m === 'object' && m.id).map((m) => m.id);

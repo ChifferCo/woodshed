@@ -522,3 +522,22 @@ test('stop takes a locked-down session\'s gateway and isolated network with it',
   await launcher.stop('woodshed-a1b2c3d4');
   assert.deepEqual(state.removed, ['woodshed-a1b2c3d4', gatewayName('a1b2c3d4'), lockedNetworkName('a1b2c3d4')]);
 });
+
+test('a container Docker stopped for its --memory says so; a running, missing or later-crashed one does not', async () => {
+  // b: a process in it was killed earlier, and it later exited by itself: not a stop for memory.
+  const answers = { 'woodshed-a': 'false true 137', 'woodshed-b': 'false true 1', 'woodshed-c': 'true false 0', 'woodshed-d': 'false false 0' };
+  const launcher = createDockerLauncher({
+    image: 'i', memory: '6g', cpus: '2', run: async (args) => {
+      if (args[0] !== 'inspect') return '';
+      assert.deepEqual(args.slice(0, 3), ['inspect', '-f', '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}']);
+      if (!answers[args[3]]) throw Object.assign(new Error('docker inspect failed'), { stderr: `Error: No such object: ${args[3]}` });
+      return answers[args[3]];
+    },
+  });
+  assert.deepEqual(await launcher.taskState('woodshed-a'), { alive: false, outOfMemory: true });
+  assert.deepEqual(await launcher.taskState('woodshed-b'), { alive: false });
+  assert.deepEqual(await launcher.taskState('woodshed-c'), { alive: true });
+  assert.deepEqual(await launcher.taskState('woodshed-d'), { alive: false });
+  assert.deepEqual(await launcher.taskState('woodshed-gone'), { alive: false });
+  assert.equal(await launcher.isAlive('woodshed-c'), true);
+});
