@@ -128,7 +128,7 @@ export function createOpenAiProxy({ secrets = null, teamKey = null, userSettings
     if (!userSettings?.usesOwnCodexForReviews(login)) return { refused: `@${login} no longer has their Codex sign-in on for reviews` };
     const cred = credentialOf(await userSettings.codexAuth(login), now());
     if (!cred) return { refused: `@${login}'s saved Codex sign-in has no access token` };
-    if (cred.expired) return { refused: `@${login}'s saved Codex sign-in has expired: a Codex session of theirs refreshes it, or they save a new one` };
+    if (cred.expired) return { refused: `@${login}'s saved Codex sign-in is out of date in the console (the login itself is fine): a Codex session of theirs sends the renewed one back when it stops, or they save it again` };
     return cred;
   }
 

@@ -82,7 +82,7 @@ ARG HERDR_CORE_SHA256_ARM64=e844a2bfab48a226097679d076bc83042fe57fccef5387ef802e
 # Set by BuildKit to the platform being built (amd64 or arm64), which is also Debian's name for it.
 ARG TARGETARCH
 ARG PLAYWRIGHT_MCP_VERSION
-ARG CODEX_VERSION=0.167.0
+ARG CODEX_VERSION=0.177.4
 ARG REDIS_COMMANDER_VERSION=0.9.0
 ARG PG_CLIENT_MAJOR
 # AWS's RDS CA bundle, so Postgres connections can verify the server (PGSSLMODE=verify-full in the task

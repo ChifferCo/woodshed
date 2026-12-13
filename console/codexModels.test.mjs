@@ -99,14 +99,25 @@ test('a failed read keeps the last list, or gives codex\'s built-in one, and wai
   assert.match((await nobody.list('cy')).note, /no Codex sign-in is saved/);
 });
 
-test('an expired ChatGPT sign-in is not sent', async () => {
-  const fetch = fakeFetch([new Error('not called')]);
+test('a ChatGPT sign-in whose saved access token ran out is not sent: the team key reads the list, and says why', async () => {
   const saved = JSON.stringify({ tokens: { access_token: jwt({ exp: 1 }), refresh_token: 'r' } });
+  const fetch = fakeFetch([{ status: 200, body: CATALOG }]);
   const codexModels = createCodexModels({ userSettings: { codexAuth: async () => saved }, teamCredential: async () => 'sk-team', fetch });
   const got = await codexModels.list('ana');
-  assert.equal(fetch.calls.length, 0);
-  assert.equal(got.source, 'built-in');
-  assert.match(got.note, /has expired/);
+  assert.deepEqual(fetch.calls.map((c) => c.headers.authorization), ['Bearer sk-team'], 'never the out-of-date token');
+  assert.deepEqual([got.source, got.models.map((m) => m.slug)], ['team', ['gpt-7-sol', 'gpt-7-nova']]);
+  assert.match(got.note, /^the team's list, since the copy of your ChatGPT login the console holds is out of date \(your login itself is fine\)/);
+  assert.match((await codexModels.list('ana')).note, /^the team's list/, 'kept with the list');
+
+  const noTeam = createCodexModels({ userSettings: { codexAuth: async () => saved }, teamCredential: async () => null, fetch: fakeFetch([new Error('not called')]) });
+  const builtIn = await noTeam.list('ana');
+  assert.equal(builtIn.source, 'built-in');
+  assert.match(builtIn.note, /out of date \(your login itself is fine\): save your ~\/\.codex\/auth\.json again/);
+});
+
+test('the built-in list is the image codex\'s, the newest model first', () => {
+  assert.equal(BUILT_IN[0].slug, 'gpt-6.3-astra');
+  assert.ok(BUILT_IN.every((m) => m.efforts.length && m.description), 'each with its efforts and a description');
 });
 
 test('a start is checked against the list it was offered', async () => {

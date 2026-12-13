@@ -1181,10 +1181,14 @@ URL on top of each env file's Repo settings values
   session's own hooks from it. A Grok session that fails at start with `the repo's <file> points outside the checkout` is a
   branch whose rules file (`AGENTS.md`, `CLAUDE.md`, a rules folder) is a symlink out of the repo, which Grok would read into
   its first request: make it a file, or a link inside the repo.
-- **New session's Codex models are old, or say `codex's built-in list`.** The line under the menus says why. The console
-  logs `codexModels: catalog read` with `source` (`own` or `team`) and how many `models`, `OpenAI refused the catalog`
-  with the `status` (a 401 is a sign-in OpenAI no longer takes), `catalog not read`, `own sign-in expired, not read`
-  (a Codex session refreshes it at its stop) or `credential not read`. It tries again a minute after a failure.
+- **New session's or the Reviews card's Codex models are old, or say `codex's built-in list` or `the team's list`.** The
+  line under the menus says why. The console logs `codexModels: catalog read` with `source` (`own` or `team`) and how
+  many `models`, `OpenAI refused the catalog` with the `status` (a 401 is a sign-in OpenAI no longer takes), `catalog
+  not read`, `own sign-in not usable, the team key reads the catalog` or, with no team key, `own sign-in out of date,
+  not read`: the access token in the console's copy of a ChatGPT login has run out, while the login itself goes on
+  (the console never renews it; saving it again or a Codex session's stop does), or `credential not read`. It tries
+  again a minute after a failure. The built-in list is `codex debug models --bundled` of the image's codex
+  (`BUILT_IN`, refreshed with each `CODEX_VERSION`), and the catalog lists only the models that codex can run.
 - **New session's Grok Build Model is a box to type in, not a menu.** The console has no list of the person's models:
   the line under the menus says why. It logs `grokModels: catalog read` with `source` (`login` or `key`) and how many
   `models`, `xAI refused the catalog` with the `status` (a 401 is a sign-in xAI no longer takes), `catalog not read`
