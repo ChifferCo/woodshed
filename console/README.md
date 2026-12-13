@@ -3963,7 +3963,7 @@ Tests: `node --test woodshed/console/*.test.mjs`.
 ## Review models
 
 A person picks the model each reviewer runs on, on My settings' Reviews card (a Model column beside each reviewer) or with
-`woodshed config set review-models claude=sonnet,codex=gpt-5.5`. Picks are kept with their settings (`userSettings.mjs`,
+`woodshed config set review-models claude=sonnet,codex=gpt-6.3-astra`. Picks are kept with their settings (`userSettings.mjs`,
 `reviewModels`; `POST /api/my/reviews` with `{"models": {…}}`, which leaves who reviews as it is) and checked by
 `shared/agents.cjs` (`reviewModelOk`: Claude Code takes opus, sonnet, haiku or fable; the others a model name; OpenCode's
 is `provider/model`). When a review starts, `reviewAgents.forReview` hands the picks of the reviewers that run to the
