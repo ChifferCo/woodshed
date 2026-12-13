@@ -1045,8 +1045,10 @@ something that is not a plain model or effort name shows plain `default` too. It
 (`codexModels.mjs`): `GET https://chatgpt.com/backend-api/codex/models?client_version=<codex's version>`, asked with
 your own Codex sign-in, or the team's OpenAI key with none, kept 10 minutes. A model OpenAI ships shows the day it
 ships, and a start is refused with a model or effort the list does not offer. The console never refreshes a ChatGPT
-sign-in, since that rotates the refresh token your sessions hold: with its access token expired, or OpenAI not
-answering, the menus are your last list read, or else codex's built-in list (`BUILT_IN`, from `codex debug models
+sign-in, since that rotates the refresh token your sessions hold. With its saved access token run out (your login may
+still work; only the console's copy is out of date), the team's OpenAI key reads the list when there is one, and a line
+under the menus says it is the team's. With no team key, or OpenAI not answering, the menus are your last list read,
+or else codex's built-in list (`BUILT_IN`, from `codex debug models
 --bundled` of the image's codex), and a line under them says so. `CODEX_CLIENT_VERSION` follows the image's
 `CODEX_VERSION`, which `codexModels.test.mjs` checks; refresh `BUILT_IN` with it.
 

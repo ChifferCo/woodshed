@@ -108,7 +108,7 @@ test('an author whose saved ChatGPT access token ran out gets Codex on the team 
   const agents = setup({ codexOwn: ['old'] });
   const r = await agents.forReview({ login: 'old' });
   assert.deepEqual([r.agents, r.codexLogin, r.codexVia], [['claude', 'codex'], null, 'key']);
-  assert.match(r.why, /out of date in the console \(the login itself is fine\)/);
+  assert.match(r.why, /out of date in the console \(the login itself may still work\)/);
 });
 
 test('nobody\'s own choice or sign-in counts for a review with no login: the team keys decide', async () => {

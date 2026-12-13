@@ -119,7 +119,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
     try {
       const cred = credentialOf(await userSettings.codexAuth(login), now());
       if (!cred) return { cred: null, why: 'the author\'s saved Codex sign-in has no access token' };
-      if (cred.expired) return { cred: null, why: 'the author\'s saved ChatGPT login is out of date in the console (the login itself is fine): saving it again, or stopping a Codex session, renews it' };
+      if (cred.expired) return { cred: null, why: 'the author\'s saved ChatGPT login is out of date in the console (the login itself may still work): saving it again, or stopping a Codex session, renews it' };
       return { cred, why: null };
     } catch (err) {
       return { cred: null, unread: true, why: `the author's Codex sign-in could not be read: ${String(err?.message ?? err).split('\n')[0]}` };

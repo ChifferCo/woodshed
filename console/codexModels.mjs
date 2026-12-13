@@ -6,9 +6,10 @@
 //   own ChatGPT sign-in (auth.json)  Authorization: Bearer <tokens.access_token>, chatgpt-account-id: <tokens.account_id>
 //   own API key, or the team key     Authorization: Bearer <key>
 //
-// The console never refreshes a ChatGPT sign-in: that rotates its refresh token, which the person's sessions hold. An
-// access token that has expired, or a catalog that cannot be read, gives the person's last list read, or else the
-// catalog built into the session image's codex (BUILT_IN below), and says so.
+// The console never refreshes a ChatGPT sign-in: that rotates its refresh token, which the person's sessions hold. With
+// its saved access token run out (or none in it), the team key reads the catalog when there is one, and says whose
+// list it is. A catalog that cannot be read gives the person's last list read, or else the catalog built into the
+// session image's codex (BUILT_IN below), and says so.
 
 import { CODEX_EFFORT_RE, CODEX_MODEL_RE } from './sessions.mjs';
 
@@ -22,9 +23,10 @@ const RETRY_MS = 60_000;
 const TIMEOUT_MS = 8_000;
 const MAX_MODELS = 40;
 const MAX_BYTES = 2 * 1024 * 1024;
-// A saved ChatGPT login whose access token has run out. The login itself goes on: the console never renews its copy
-// (see above), so it waits for a newer one.
-const STALE_LOGIN = 'the copy of your ChatGPT login the console holds is out of date (your login itself is fine): save your ~/.codex/auth.json again under Sign-ins, or stop a Codex session, which sends the renewed one back';
+// A saved ChatGPT login whose access token has run out. The login itself may still work (its refresh token is not
+// tried here, so a login revoked since is not told apart): the console never renews its copy (see above), so it waits
+// for a newer one.
+const STALE_LOGIN = 'the copy of your ChatGPT login the console holds is out of date (your login itself may still work): save your ~/.codex/auth.json again under Sign-ins, or stop a Codex session, which sends the renewed one back';
 
 // `codex debug models --bundled` of codex 0.177.4, the models it lists: what codex in a session falls back to when it
 // cannot read the catalog either.

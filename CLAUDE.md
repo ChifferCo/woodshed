@@ -1185,7 +1185,7 @@ URL on top of each env file's Repo settings values
   line under the menus says why. The console logs `codexModels: catalog read` with `source` (`own` or `team`) and how
   many `models`, `OpenAI refused the catalog` with the `status` (a 401 is a sign-in OpenAI no longer takes), `catalog
   not read`, `own sign-in not usable, the team key reads the catalog` or, with no team key, `own sign-in out of date,
-  not read`: the access token in the console's copy of a ChatGPT login has run out, while the login itself goes on
+  not read`: the access token in the console's copy of a ChatGPT login has run out, while the login itself may still work
   (the console never renews it; saving it again or a Codex session's stop does), or `credential not read`. It tries
   again a minute after a failure. The built-in list is `codex debug models --bundled` of the image's codex
   (`BUILT_IN`, refreshed with each `CODEX_VERSION`), and the catalog lists only the models that codex can run.

@@ -106,13 +106,13 @@ test('a ChatGPT sign-in whose saved access token ran out is not sent: the team k
   const got = await codexModels.list('ana');
   assert.deepEqual(fetch.calls.map((c) => c.headers.authorization), ['Bearer sk-team'], 'never the out-of-date token');
   assert.deepEqual([got.source, got.models.map((m) => m.slug)], ['team', ['gpt-7-sol', 'gpt-7-nova']]);
-  assert.match(got.note, /^the team's list, since the copy of your ChatGPT login the console holds is out of date \(your login itself is fine\)/);
+  assert.match(got.note, /^the team's list, since the copy of your ChatGPT login the console holds is out of date \(your login itself may still work\)/);
   assert.match((await codexModels.list('ana')).note, /^the team's list/, 'kept with the list');
 
   const noTeam = createCodexModels({ userSettings: { codexAuth: async () => saved }, teamCredential: async () => null, fetch: fakeFetch([new Error('not called')]) });
   const builtIn = await noTeam.list('ana');
   assert.equal(builtIn.source, 'built-in');
-  assert.match(builtIn.note, /out of date \(your login itself is fine\): save your ~\/\.codex\/auth\.json again/);
+  assert.match(builtIn.note, /out of date \(your login itself may still work\): save your ~\/\.codex\/auth\.json again/);
 });
 
 test('the built-in list is the image codex\'s, the newest model first', () => {
