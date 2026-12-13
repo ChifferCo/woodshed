@@ -248,7 +248,7 @@ export function codexScriptCalls(name, input, { root, quiet = false, helpers = n
   const insideStore = (at) => stored.some(([from, to]) => at >= from && at < to);
   const starts = [
     ...[...input.matchAll(SCRIPT_CALL)].filter((m) => !insideStore(m.index)).map((m) => ({ at: m.index, end: m.index + m[0].length, tool: m[1] })),
-    ...[...input.matchAll(SCRIPT_HELPER_CALL)].map((m) => ({
+    ...[...input.matchAll(SCRIPT_HELPER_CALL)].filter((m) => !insideStore(m.index)).map((m) => ({
       at: m.index, tool: helpers.get(scriptValue(m[1])) ?? HELPER_DEFAULT_TOOL, text: m[2] ? scriptValue(m[2]).split('\n')[0].slice(0, 300) : '',
     })),
   ].sort((x, y) => x.at - y.at);

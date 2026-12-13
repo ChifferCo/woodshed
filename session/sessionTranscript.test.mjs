@@ -449,6 +449,7 @@ test("codex 0.177's stored helper: each eval(load(key)) call is the command it r
   assert.deepEqual(codexScriptCalls('exec', 'store("v", "async (path)=>tools.view_image({path})"); await eval(load("v"))("a.png")', { helpers }), [{ tool: 'view_image', text: 'a.png' }]);
   assert.deepEqual(codexScriptCalls('exec', 'await eval(load("other"))("ls")', { helpers }), [{ tool: 'exec_command', text: 'ls' }]);
   assert.equal(codexScriptCalls('exec', 'store("v", "async (x)=>x")', { helpers }), null, 'a store of no tool calls nothing');
+  assert.equal(codexScriptCalls('exec', 'store("w", \'async () => eval(load("")) ("pwd")\')', { helpers }), null, 'a helper call stored in another helper is not run here');
 });
 
 test('a slash command claude keeps in tags is the person\'s message, as typed', () => {
