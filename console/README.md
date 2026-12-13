@@ -1045,8 +1045,10 @@ something that is not a plain model or effort name shows plain `default` too. It
 (`codexModels.mjs`): `GET https://chatgpt.com/backend-api/codex/models?client_version=<codex's version>`, asked with
 your own Codex sign-in, or the team's OpenAI key with none, kept 10 minutes. A model OpenAI ships shows the day it
 ships, and a start is refused with a model or effort the list does not offer. The console never refreshes a ChatGPT
-sign-in, since that rotates the refresh token your sessions hold: with its access token expired, or OpenAI not
-answering, the menus are your last list read, or else codex's built-in list (`BUILT_IN`, from `codex debug models
+sign-in, since that rotates the refresh token your sessions hold. With its saved access token run out (your login may
+still work; only the console's copy is out of date), the team's OpenAI key reads the list when there is one, and a line
+under the menus says it is the team's. With no team key, or OpenAI not answering, the menus are your last list read,
+or else codex's built-in list (`BUILT_IN`, from `codex debug models
 --bundled` of the image's codex), and a line under them says so. `CODEX_CLIENT_VERSION` follows the image's
 `CODEX_VERSION`, which `codexModels.test.mjs` checks; refresh `BUILT_IN` with it.
 
@@ -1729,7 +1731,8 @@ claude:
     relay passes each call on to the console's `/chatgpt/backend-api/`, where the proxy puts the author's access token
     and account on Codex's API (`codex/…`) and the account check (`wham/accounts/check`), and refuses the rest of
     ChatGPT, such as the author's chats. The console never refreshes the login (`codexModels.mjs` says why): one whose
-    access token has expired is not used. codex first tries a websocket, which the relay does not carry, and falls
+    saved access token has run out is not used. That is the console's copy out of date, not the login ending: saving it
+    again, or a Codex session's stop, renews it. codex first tries a websocket, which the relay does not carry, and falls
     back to https after five tries, a few seconds.
   - `key` for an API key, which the proxy puts on `/openai` in place of the team key.
 
@@ -1741,7 +1744,7 @@ claude:
   The proxy checks the switch and the sign-in at each call, so one turned off or expired mid-review stops being used
   at once.
 - **The team's `openai-api-key`**, on `/openai`, for everyone else (`REVIEW_CODEX_AUTH=key`), and for an author whose
-  saved ChatGPT login has expired.
+  saved ChatGPT login's access token has run out in the console.
 
 Grok Build and OpenCode review the same way, on the author's own sign-in alone, which the console's review agent proxy
 (`reviewAgentProxy.mjs`) adds to each call; the session holds only its `SESSION_TOKEN`, as the agent's API key:
@@ -3960,7 +3963,7 @@ Tests: `node --test woodshed/console/*.test.mjs`.
 ## Review models
 
 A person picks the model each reviewer runs on, on My settings' Reviews card (a Model column beside each reviewer) or with
-`woodshed config set review-models claude=sonnet,codex=gpt-5.5`. Picks are kept with their settings (`userSettings.mjs`,
+`woodshed config set review-models claude=sonnet,codex=gpt-6.3-astra`. Picks are kept with their settings (`userSettings.mjs`,
 `reviewModels`; `POST /api/my/reviews` with `{"models": {…}}`, which leaves who reviews as it is) and checked by
 `shared/agents.cjs` (`reviewModelOk`: Claude Code takes opus, sonnet, haiku or fable; the others a model name; OpenCode's
 is `provider/model`). When a review starts, `reviewAgents.forReview` hands the picks of the reviewers that run to the
