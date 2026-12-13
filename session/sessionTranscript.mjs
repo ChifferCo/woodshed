@@ -220,23 +220,49 @@ function scriptValue(literal) {
   return literal.slice(1, -1).replace(/\\(['"`\\])/g, '$1');
 }
 
+// codex 0.177's models also keep a helper between scripts and call it by its key (measured with gpt-6.3-astra):
+//   store("", "async (cmd,max_output_tokens)=>text((await tools.exec_command({cmd,max_output_tokens})).output)")
+//   await eval(load(""))(`git diff --stat`)
+// The tool in a stored helper is not called where it is stored; each `eval(load(key))(…)` is a call of that tool, its
+// first argument the command. A key stored in an earlier script of the same rollout is known through `helpers`; one
+// never seen is taken for exec_command, the one such helpers were seen to wrap.
+const LITERAL = '"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|`[^`]*`';
+const SCRIPT_STORE = new RegExp(String.raw`\bstore\s*\(\s*(${LITERAL})\s*,\s*(${LITERAL})\s*\)`, 'g');
+const SCRIPT_HELPER_CALL = new RegExp(String.raw`\beval\s*\(\s*load\s*\(\s*(${LITERAL})\s*\)\s*\)\s*\(\s*(${LITERAL})?`, 'g');
+const HELPER_DEFAULT_TOOL = 'exec_command';
+
 /**
+ * @param {{root?: string, quiet?: boolean, helpers?: Map<string, string>}} [opts]  `helpers`: the stored helpers' keys
+ *   and the tool each wraps, kept across the scripts of one rollout
  * @returns {{tool: string, text: string, diffs?: object[]}[]|null}  the tools an `exec` script calls, or null for any
  *   other input. Its apply_patch calls take the script's patches in order, each named by its files
  */
-export function codexScriptCalls(name, input, { root, quiet = false } = {}) {
+export function codexScriptCalls(name, input, { root, quiet = false, helpers = new Map() } = {}) {
   if (name !== 'exec' || typeof input !== 'string') return null;
-  const starts = [...input.matchAll(SCRIPT_CALL)];
+  const stored = [];
+  for (const m of input.matchAll(SCRIPT_STORE)) {
+    stored.push([m.index, m.index + m[0].length]);
+    const wraps = [...scriptValue(m[2]).matchAll(SCRIPT_CALL)][0]?.[1];
+    if (wraps) helpers.set(scriptValue(m[1]), wraps);
+  }
+  const insideStore = (at) => stored.some(([from, to]) => at >= from && at < to);
+  const starts = [
+    ...[...input.matchAll(SCRIPT_CALL)].filter((m) => !insideStore(m.index)).map((m) => ({ at: m.index, end: m.index + m[0].length, tool: m[1] })),
+    ...[...input.matchAll(SCRIPT_HELPER_CALL)].map((m) => ({
+      at: m.index, tool: helpers.get(scriptValue(m[1])) ?? HELPER_DEFAULT_TOOL, text: m[2] ? scriptValue(m[2]).split('\n')[0].slice(0, 300) : '',
+    })),
+  ].sort((x, y) => x.at - y.at);
   if (!starts.length) return null;
   const patches = scriptPatches(input);
   return starts.map((m, i) => {
-    if (m[1] === 'apply_patch' && patches.length) {
+    if (m.text !== undefined) return { tool: m.tool, text: m.text };
+    if (m.tool === 'apply_patch' && patches.length) {
       const diffs = parsePatch(patches.shift(), { root });
-      return { tool: m[1], text: diffs.map((d) => d.path).join(' ').slice(0, 300), ...(diffs.length && { diffs }) };
+      return { tool: m.tool, text: diffs.map((d) => d.path).join(' ').slice(0, 300), ...(diffs.length && { diffs }) };
     }
-    const args = input.slice(m.index + m[0].length, starts[i + 1]?.index ?? input.length);
+    const args = input.slice(m.end, starts[i + 1]?.at ?? input.length);
     const arg = SCRIPT_ARG.exec(args);
-    return { tool: m[1], text: arg ? scriptValue(arg[2]).split('\n')[0].slice(0, 300) : '' };
+    return { tool: m.tool, text: arg ? scriptValue(arg[2]).split('\n')[0].slice(0, 300) : '' };
   }).filter((c) => quiet || !SCRIPT_QUIET.has(c.tool));
 }
 
@@ -304,6 +330,8 @@ function codexInterrupt(at, denied) {
 export function parseCodexRollout(text, { partial = false, root } = {}) {
   const entries = [];
   const tools = new Map();
+  // The helpers the rollout's scripts stored, by key: what a later `eval(load(key))(…)` calls (codexScriptCalls).
+  const helpers = new Map();
   // The call whose output said it was cut short, since the last thing after it: an approval refused when it asked to
   // run outside the sandbox.
   let aborted = null;
@@ -337,7 +365,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
       if (said) entries.push({ role: item.role, text: cut(said), at });
     } else if (item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call') {
       const input = item.arguments ?? item.input ?? item.action;
-      const calls = codexScriptCalls(item.name, input, { root });
+      const calls = codexScriptCalls(item.name, input, { root, helpers });
       const diffs = calls ? null : codexDiffs(input, root);
       // A shell call that ran apply_patch is the patch: named by its files, and an edit in the work log.
       const one = diffs ? { tool: 'apply_patch', text: diffs.map((d) => d.path).join(' ').slice(0, 300), diffs } : { tool: String(item.name || 'shell'), text: toolLine(input) };
@@ -346,7 +374,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
       // reads a command started before, maybe in another script, so its code is no entry's here.
       if (calls) {
         const left = [...made];
-        made.execs = codexScriptCalls(item.name, input, { quiet: true })
+        made.execs = codexScriptCalls(item.name, input, { quiet: true, helpers })
           .filter((c) => SCRIPT_EXEC.has(c.tool))
           .map((c) => {
             if (!SCRIPT_STARTS.has(c.tool)) return null;
