@@ -41,6 +41,8 @@ import { parseSavedConversation } from '../shared/savedConversation.mjs';
 const { findLogin, sameLogin } = logins;
 
 const CHECKPOINT_TIMEOUT_MS = 90_000;
+// A shared session made from a private one (makeShared) reopens the conversation; this is its prompt only when it cannot.
+export const SHARED_FALLBACK_PROMPT = 'This session was made shared from a private one, and its conversation could not be reopened. Read the branch\'s git log and its pull request, if it has one, to see where the work is, then ask what to do next.';
 // Reading a session's conversation for a hand-off: a long one is megabytes of transcript to read and shape.
 const HANDOFF_READ_TIMEOUT_MS = 20_000;
 // How long the repos a session's owner may start on are kept, for the pull requests it reports (reportableRepos).
@@ -2869,7 +2871,9 @@ export function createFleet({
       try {
         next = await createSession({
           ...target, title: from.title, startedBy: owner, trigger: 'console', signedIn: true,
-          prompt: from.prompt ?? '', branch: from.branch, resumeClaude: claudeSession, assignTo, project, options, background: true,
+          // Never the private session's own prompt: it may be an earlier conversation's, before a /clear, which every member
+          // would read on the list and the session would be given. Used only when the conversation cannot be reopened.
+          prompt: SHARED_FALLBACK_PROMPT, branch: from.branch, resumeClaude: claudeSession, assignTo, project, options, background: true,
           sharedFrom: id,
           seed: async (newId) => {
             const name = sharedHomeName(newId);

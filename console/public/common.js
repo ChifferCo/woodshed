@@ -192,7 +192,9 @@
   // little room, then why (`idle 1 h`, `by you`). A failed one's word says enough; its pane says why.
   function privateStopLine(s, me) {
     // A hand-off, or Make shared, says where the work went rather than who stopped it (handoff.mjs, makeShared).
-    const why = s.sharedAs ? 'made shared' : s.handedOffTo && s.stopReason ? s.stopReason : s.stoppedBy ? `by ${s.stoppedBy === me ? 'you' : personText(s.stoppedBy)}`
+    // A Make shared whose shared session never ran gives the conversation back, which says why it stopped, not who.
+    const why = s.sharedAs ? 'made shared' : /^its shared session did not start/.test(s.stopReason ?? '') ? s.stopReason
+      : s.handedOffTo && s.stopReason ? s.stopReason : s.stoppedBy ? `by ${s.stoppedBy === me ? 'you' : personText(s.stoppedBy)}`
       : displayStatus(s).key === 'failed' ? null : s.stopReason?.replace(PAUSE_REASON_RE, '$1 ');
     return [ago(s.stoppedAt), why].filter(Boolean).join(' · ');
   }

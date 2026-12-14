@@ -985,7 +985,9 @@ with `{"confirm": true}`). It goes one way: there is no "make private".
   with `--resume` (`RESUME_SESSION`), as a resumed shared session does.
 - It is a console start by the person signed in (`trigger: 'console'`, `signedIn`), so it runs on the team's key unless
   they turned on their own Claude for shared sessions on My settings. It keeps the private session's model and effort,
-  and runs in auto mode as every shared session does. A session started on a pull request goes on on it (`PR`) while
+  and runs in auto mode as every shared session does. Its prompt is never the private session's, which may be an earlier
+  conversation's (before a `/clear`) and would be on the list every member reads: it is `SHARED_FALLBACK_PROMPT`, used only
+  when the conversation cannot be reopened. A session started on a pull request goes on on it (`PR`) while
   it is still on the pull request's head, and on its branch (`BRANCH`) once its agent moved to another. Assigned to them when People lets them be assigned, unassigned
   otherwise (`fleet: shared session starts unassigned, its owner cannot be assigned`).
 - Nothing else moves: the private session's databases, its app and its app shares stay behind, and the shared session

@@ -5,7 +5,7 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
+import { SHARED_FALLBACK_PROMPT, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 import { publicSession } from './sessions.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
@@ -5831,7 +5831,8 @@ const CONVERSATION = '0b7c9a52-3f1e-4d2a-9c11-5e6f7a8b9c0d';
 test('Make shared stops a running private session, pushing its work, and starts a shared one on its branch, assigned to its owner, reopening its conversation from a home that holds the transcript alone', async () => {
   const homes = await homeStoreIn();
   const { fleet, calls, statuses } = setup({ homes, assignables: ['joel', 'mia'] });
-  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix', name: 'Fix the login', model: 'opus' });
+  // Its first prompt may be an earlier conversation's (a /clear since): it is never the shared session's.
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'MARKER-PRIVATE-9c1: the payroll export for Acme', workOn: 'joel/fix', name: 'Fix the login', model: 'opus' });
   statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
   await fleet.tick();
   assert.equal(first.claudeSession, CONVERSATION);
@@ -5865,6 +5866,10 @@ test('Make shared stops a running private session, pushing its work, and starts 
   assert.equal(env.RESUME_SESSION, CONVERSATION);
   assert.equal(env.BRANCH, 'joel/fix');
   assert.equal(env.SESSION_KIND, undefined, 'not a private session');
+  assert.equal(next.prompt, SHARED_FALLBACK_PROMPT);
+  assert.equal(env.PROMPT, SHARED_FALLBACK_PROMPT);
+  assert.ok(!JSON.stringify(publicSession(next)).includes('MARKER-PRIVATE-9c1'), 'not on the record members read');
+  assert.ok(!JSON.stringify(env).includes('MARKER-PRIVATE-9c1'), 'nor in the shared session\'s environment');
 
   // The shared session's home: the transcript, and nothing else of the owner's.
   const { names, text } = await sharedHomeNames(homes, next.id);
