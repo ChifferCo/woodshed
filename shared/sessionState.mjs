@@ -120,7 +120,9 @@ function dialogAtBottom(lines) {
   // nothing between it and the options but a line such as `↑ 7 more lines`.
   let start = end;
   while (start > 0 && end - start < 2 && lines[start - 1].trim() && !OPTION_LINE_RE.test(lines[start - 1])) start--;
-  if (!CANCEL_HINT.test(lines.slice(start, end + 1).map((l) => l.trim()).join(' '))) return false;
+  // The hint ends the screen: a line under it, such as a shell's prompt after claude exited, is no dialog.
+  const hint = lines.slice(start, end + 1).map((l) => l.trim()).join(' ');
+  if (!CANCEL_HINT.test(hint) || !/esc to cancel$/i.test(hint)) return false;
   return lines.slice(Math.max(0, start - 8), start).some((l) => OPTION_LINE_RE.test(l));
 }
 

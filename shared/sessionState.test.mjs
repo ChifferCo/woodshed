@@ -369,4 +369,7 @@ test('a cancel hint not at the very bottom, or with no option over it, is no dia
   assert.equal(classifyPane(noOptions), null);
   // The same dialog in printed output, with something else drawn under it.
   assert.equal(classifyPane(`${tall}\n woodshed@abc:/work/app$ \n`), null);
+  // A shell's prompt right under the hint, with no blank line between, as after claude exited.
+  assert.equal(classifyPane(`${tall.trimEnd()}\n woodshed@abc:/work/app$ \n`), null);
+  assert.equal(classifyPane('1. Yes\n2. No\nesc to cancel\n$ '), null);
 });
