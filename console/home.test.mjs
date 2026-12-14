@@ -617,7 +617,7 @@ test('with storage blocked, an unsent answer stays in its box when the list is d
   field.value = 'Keep it queued';
   field.listeners.input();
   // Out of the box, then its Chat opened and closed in the panel: the list is drawn again.
-  find(home.el, 'home-open').listeners.click();
+  find(home.el, 'home-row-open').listeners.click();
   find(home.el, 'home-sess-back').listeners.click();
   assert.equal(find(home.el, 'home-answer-field'), field);
   assert.equal(field.value, 'Keep it queued');
