@@ -608,9 +608,16 @@ export function createPrAnnouncer({
       return drop(item, 'posted');
     }
     if (!again) postedHere.add(hereKey);
-    const posted = again ? await postAgain(item, pull, brief) : await slack.postPr({
-      title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
-    });
+    let posted;
+    try {
+      posted = again ? await postAgain(item, pull, brief) : await slack.postPr({
+        title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
+      });
+    } catch (err) {
+      // A throw (a rate limit) is tried again at the next check, which must not find it as posted.
+      if (!again) postedHere.delete(hereKey);
+      throw err;
+    }
     if (!again && !posted) postedHere.delete(hereKey);
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
     if (posted) follow(item);

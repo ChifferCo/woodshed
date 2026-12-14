@@ -1902,3 +1902,18 @@ test('a reload\'s new announcer does not post an owner\'s pull request the old o
   assert.equal(posts.length, 1);
   assert.equal(reloaded.state.slackOwnerPosted.length, 1, 'and the new copy keeps it, so it does not check again');
 });
+
+test('a post Slack throws on is posted at a later check, not taken as already posted', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const { announcer, slack, session, advance } = setup({ postedHere: new Set() });
+  const postPr = slack.postPr;
+  slack.postPr = async () => { throw new Error('ratelimited'); };
+  await announcer.track(session);
+  await announcer.check();
+  slack.postPr = postPr;
+  advance(5 * MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+});
+
