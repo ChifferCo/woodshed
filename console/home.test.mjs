@@ -76,7 +76,7 @@ test('a session paused on its question is in Needs you, after the live ones, and
   const paused = mine('paused', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h', stoppedAt: '2026-12-01T10:00:00Z' });
   const summary = Home.summarize([paused, mine('live', { state: 'needs-you' })], opts);
   assert.deepEqual(summary.sections[0].rows.map((r) => r.s.id), ['live', 'paused']);
-  assert.equal(summary.sections[0].rows[1].text, 'Paused on its question. Resume it to answer.');
+  assert.equal(summary.sections[0].rows[1].text, 'Paused on its question. Open its chat to resume it and answer.');
 });
 
 test('the rail\'s word: what needs you, then what is yours to merge or fix, then all clear, and nothing on a first visit', () => {
@@ -242,6 +242,14 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   return { home, find, all, pick, calls, chats, toasts, refreshed, navigated, doc, window, W: window.Woodshed };
 }
 
+// A click on a node as the browser gives it: plain unless `mods` says (`metaKey`, `ctrlKey`, `shiftKey`, `button`).
+// Whether its listener kept the browser's own (a link's, to follow its href) is `followed`.
+function clickOn(node, mods = {}) {
+  let prevented = false;
+  node.listeners.click({ metaKey: false, ctrlKey: false, shiftKey: false, button: 0, ...mods, preventDefault() { prevented = true; } });
+  return { followed: !prevented };
+}
+
 // The promises a click starts settle in a few turns of the microtask queue.
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -323,8 +331,8 @@ test('a row puts the session\'s own Chat in the panel under its head; ‹ goes b
   const q = mine('q', { state: 'needs-you', prs: [pr(4)] });
   home.update({ data: { login: 'allen', sessions: [q, mine('w')] } });
   const open = find(home.el, 'home-row-open');
-  assert.deepEqual([open.tag, open.attrs.type, open.textContent], ['button', 'button', 'Session q'], 'the row\'s one button is its name');
-  open.listeners.click();
+  assert.deepEqual([open.tag, open.attrs.href, open.textContent], ['a', '/s/q', 'Session q'], 'the row\'s one link is its name, to its page');
+  clickOn(open);
   assert.equal(find(home.el, 'home-summary').hidden, true, 'the list gives way');
   assert.equal(find(home.el, 'home-sess').hidden, false);
   assert.equal(chats.length, 1, 'a Chat made for the panel (no orchestrator here)');
@@ -348,7 +356,7 @@ test('a row puts the session\'s own Chat in the panel under its head; ‹ goes b
   assert.equal(find(home.el, 'home-panel-expand').attrs.href, '/home?view=list', '⤢ opens the list as a page');
   // At work now, it is under In progress; a tab picked over its Chat shows that tab's list.
   pick('progress');
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   assert.equal(find(home.el, 'home-sess').hidden, false);
   pick('needs');
   assert.equal(find(home.el, 'home-sess').hidden, true);
@@ -359,13 +367,13 @@ test('a session whose conversation cannot show opens its head, which says so, an
   const { home, find, chats } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [mine('s', { status: 'starting', state: null, prs: [pr(3, { review: 'changes' })] })] } });
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   assert.equal(find(home.el, 'home-sess').hidden, false, 'its head, in the panel');
   assert.equal(find(home.el, 'home-sess-title').attrs.href, '/s/s', 'its name a link to its page');
   assert.match(find(find(home.el, 'home-sess'), 'home-talk-note').textContent, /shows here once it runs/);
   find(home.el, 'home-sess-back').listeners.click();
   home.update({ data: { login: 'allen', sessions: [mine('s', { state: 'needs-you' })] } });
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   home.update({ data: { login: 'allen', sessions: [mine('s', { status: 'stopped', state: 'needs-you' })] } });
   assert.equal(chats[0].shown.at(-1), null);
   assert.equal(find(find(home.el, 'home-sess'), 'home-talk-note').hidden, false);
@@ -585,7 +593,7 @@ test('an Answer box takes up what was typed in the session\'s Chat in the panel 
   field.listeners.input();
   assert.equal(window.sessionStorage.getItem('woodshed-draft:a'), 'Keep it', 'the session\'s draft');
   // Open chat: its Chat (chat.js) reads the same draft as it shows, and keeps each change to it there.
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   doc.activeElement = null;
   window.sessionStorage.setItem('woodshed-draft:a', 'Keep it queued, and retry at six.');
   // ‹ back to the list: the box shows the draft as it is now, not as it was when the box was made.
@@ -593,7 +601,7 @@ test('an Answer box takes up what was typed in the session\'s Chat in the panel 
   assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
   assert.equal(field.value, 'Keep it queued, and retry at six.');
   // Sent from the Chat: the box is empty too.
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   window.sessionStorage.removeItem('woodshed-draft:a');
   find(home.el, 'home-sess-back').listeners.click();
   assert.equal(field.value, '');
@@ -617,7 +625,7 @@ test('with storage blocked, an unsent answer stays in its box when the list is d
   field.value = 'Keep it queued';
   field.listeners.input();
   // Out of the box, then its Chat opened and closed in the panel: the list is drawn again.
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   find(home.el, 'home-sess-back').listeners.click();
   assert.equal(find(home.el, 'home-answer-field'), field);
   assert.equal(field.value, 'Keep it queued');
@@ -735,7 +743,7 @@ test('Resume is in a stopped session\'s Chat, never on its row: the head has it 
   home.update({ data: fixing({ status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z' }) });
   assert.ok(!find(find(home.el, 'home-summary'), 'resume-it'), 'no Resume on the row');
   assert.ok(!find(home.el, 'home-actions'), 'nor anything else: Tell it to fix is for a running one');
-  find(home.el, 'home-row-open').listeners.click();
+  clickOn(find(home.el, 'home-row-open'));
   const head = find(home.el, 'home-sess-head');
   assert.ok(find(head, 'resume-it'), 'its head has Resume, as it kept no conversation');
   assert.equal(find(head, 'home-sess-word').textContent, 'Stopped');
@@ -832,7 +840,7 @@ test('a row is one button, its name over the whole row; Needs you keeps Answer a
     mine('r', { state: 'done', prs: [pr(2, { review: 'approved' })] }),
     mine('w'),
   ] } });
-  const buttons = (row) => all(row).filter((n) => n.tag === 'button');
+  const buttons = (row) => all(row).filter((n) => n.tag === 'button' || n.className.split(' ').includes('home-row-open'));
   const rowOf = (id) => all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === id);
   assert.deepEqual(buttons(rowOf('q')).map((b) => b.textContent), ['Session q', 'Send'], 'Needs you: the row, and its Answer\'s Send');
   assert.ok(find(rowOf('q'), 'home-answer-field'));
@@ -840,16 +848,38 @@ test('a row is one button, its name over the whole row; Needs you keeps Answer a
   assert.deepEqual(buttons(rowOf('r')).map((b) => b.textContent), ['Session r']);
   for (const id of ['q', 'f', 'r']) {
     const open = find(rowOf(id), 'home-row-open');
-    assert.deepEqual([open.tag, open.attrs.type], ['button', 'button'], 'a real button: Tab reaches it and Enter or Space presses it');
+    assert.deepEqual([open.tag, open.attrs.href], ['a', `/s/${id}`], 'a real link: Tab reaches it and Enter follows it, as a click');
   }
   pick('progress');
   assert.deepEqual(buttons(rowOf('w')).map((b) => b.textContent), ['Session w']);
   pick('all');
   assert.ok(!all(home.el).some((n) => typeof n === 'object' && /^Open( chat)?$/.test(n.textContent)), 'no Open or Open chat anywhere');
-  // Pressed as a keyboard does (a button's Enter is its click): the panel shows its Chat.
-  find(rowOf('w'), 'home-row-open').listeners.click();
+  // Pressed as a keyboard does (a link's Enter is its plain click): the panel shows its Chat, not the page.
+  assert.equal(clickOn(find(rowOf('w'), 'home-row-open')).followed, false, 'the link is not followed');
   assert.equal(find(home.el, 'home-sess').hidden, false);
   assert.equal(find(home.el, 'home-sess-title').textContent, 'Session w');
+});
+
+test('a row clicked with cmd, ctrl or shift, or the middle button, is the link\'s own: the session\'s page, the panel as it was', () => {
+  const { home, find, all, chats, navigated } = pane();
+  home.show(true);
+  const q = mine('q', { state: 'needs-you', prs: [pr(4)] });
+  home.update({ data: { login: 'allen', sessions: [q, mine('w')] } });
+  const open = find(home.el, 'home-row-open');
+  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+    assert.equal(clickOn(open, mods).followed, true, `${JSON.stringify(mods)}: the browser follows /s/q, in a new tab or window`);
+  }
+  assert.equal(open.attrs.href, '/s/q');
+  assert.equal(find(home.el, 'home-sess').hidden, true, 'the panel keeps its list');
+  assert.equal(chats.length, 0, 'no Chat made');
+  assert.deepEqual(navigated, [], 'nor does Home navigate this tab');
+  // A shared row's other names are links to their own pages, too.
+  home.update({ data: { login: 'allen', sessions: [q, mine('p', { state: 'needs-you', prs: [pr(4)] })] } });
+  const names = all(home.el).filter((n) => n.className.split(' ').includes('home-row-title'));
+  assert.deepEqual(names.map((n) => [n.tag, n.attrs.href]), [['a', '/s/q'], ['a', '/s/p']]);
+  assert.equal(clickOn(names[1], { metaKey: true }).followed, true);
+  assert.equal(clickOn(names[1]).followed, false);
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session p', 'a plain click opens that one\'s Chat');
 });
 
 // Home's sections nest as the rail does (home.cjs treeOf): a parent of allen's, live, with pieces of its work in several

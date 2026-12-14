@@ -392,13 +392,18 @@
       return button;
     }
 
-    // A session's name as the button that opens its Chat in the panel. The row's own (`stretch`) covers the whole row
-    // (style.css, `home-row-open`), so a click anywhere on it opens it, and Tab and Enter reach it as one stop; the
-    // links and buttons inside the row sit over it and keep their own.
+    // A session's name as a link to its page whose plain click opens its Chat in the panel instead: a click with cmd,
+    // ctrl or shift, or the middle button, is the browser's, and opens the page in a new tab or window as any link's.
+    // The row's own (`stretch`) covers the whole row (style.css, `home-row-open`), so a click anywhere on it opens it,
+    // and Tab and Enter reach it as one stop; the links and buttons inside the row sit over it and keep their own.
     function opener(s, { stretch = false } = {}) {
-      return h('button', {
-        type: 'button', class: `home-row-title${stretch ? ' home-row-open' : ''}`, title: `Open the chat of ${s.title}`,
-        onclick: () => openChat(s),
+      return h('a', {
+        class: `home-row-title${stretch ? ' home-row-open' : ''}`, href: `/s/${s.id}`, title: `Open the chat of ${s.title}`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+          e.preventDefault();
+          openChat(s);
+        },
       }, s.title);
     }
 
