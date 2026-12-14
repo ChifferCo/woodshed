@@ -64,7 +64,8 @@ const idOfRef = (ref) => /^woodshed-([0-9a-f]{8})$/.exec(String(ref ?? ''))?.[1]
  *   sessionDocker). `lockdownOutsideMachine` says root on that machine cannot undo a session's lockdown, since a firewall
  *   outside it enforces it (a VM of the session's own behind its host's firewall): then a session that may use production,
  *   and is not tainted, gets the machine's socket too, and the endpoint says `lockdownOutside` so the console lets it be
- *   locked down. A tainted one (a resume) never does. `addHosts` are `name:address` entries every session and gateway gets (`--add-host`), for a console
+ *   locked down. A tainted one (a resume) never does, and starts on the machine's networks, not an isolated one of
+ *   its own: the caller must have locked the machine down before it starts one. `addHosts` are `name:address` entries every session and gateway gets (`--add-host`), for a console
  *   that sessions reach by a name of its own, as in a container (bin/taintInImage.mjs). `run(args, env, {dockerHost})`
  *   stands in for the docker CLI in tests
  */
@@ -275,8 +276,13 @@ export function createDockerLauncher({
       const withDocker = await dockerArgs(sessionId, given);
       const env = mounts.repos.length ? { ...named, [currentName('PROJECT_FILES_DIR')]: PROJECT_FILES_MOUNT } : named;
       // A tainted session starts locked down: on its isolated network alone, its destinations its gateway's, and its
-      // ports published by the gateway (lockDown says how a running one gets there).
-      const locked = given.WOODSHED_TAINTED === '1';
+      // ports published by the gateway (lockDown says how a running one gets there). Not where the lockdown is enforced
+      // outside the machine: its caller locked the machine before the start (a VM behind its host's firewall, which
+      // lets it reach the console's session API and egress proxy alone), as it locks a running session's, and the
+      // gateway could not carry a console given by its address, as such a firewall names it. The session still gets
+      // no Docker of the machine's (dockerArgs).
+      const locked = given.WOODSHED_TAINTED === '1' && !lockdownOutsideMachine;
+      if (given.WOODSHED_TAINTED === '1' && lockdownOutsideMachine) console.log('launcher: tainted session starts on a machine locked down outside it', { sessionId });
       let lockedStart = null;
       try {
         if (locked) {
@@ -304,7 +310,8 @@ export function createDockerLauncher({
         const shellPort = parseDockerPort(await docker(['port', ref, '7684']));
         if (!termPort || !statusPort || !shellPort) throw new Error(`no published ports for ${ref}`);
         if (dockerHost) console.log('launcher: session on another docker host', { sessionId, reachHost: bind });
-        return { ref, host: bind, termPort, statusPort, shellPort, docker: withDocker.kind, ...(withDocker.lockdownOutside ? { lockdownOutside: true } : {}) };
+        const outside = withDocker.lockdownOutside || (lockdownOutsideMachine && given.WOODSHED_TAINTED === '1');
+        return { ref, host: bind, termPort, statusPort, shellPort, docker: withDocker.kind, ...(outside ? { lockdownOutside: true } : {}) };
       } catch (err) {
         // `docker run` can create the container and still fail; nothing else would remove it.
         await this.stop(ref);
