@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1945,4 +1945,58 @@ test('a session with no production server, a tainted one, or an agent other than
   for (const args of [{}, { mcp: [{ name: 'docs', production: false }] }, { mcp: prod, tainted: true }, { mcp: prod, agent: 'codex' }]) {
     assert.doesNotMatch(writePrompt({ attachments: false, ...args }).rules, /## Production data/, JSON.stringify(args));
   }
+});
+
+// Make shared (console/fleet.mjs makeShared): a shared session starts from a home the console wrote with one file, the
+// conversation's transcript (console/homeSeed.mjs). This runs the entrypoint's own restore and the check that decides
+// whether claude reopens the conversation (resumable) on that home, as a session gets it through the session API: the
+// seeded path must be the one resumable looks at, or the session would start its fallback prompt instead.
+test('a shared session made from a private one restores the seeded transcript where resumable finds it, and nothing else of the owner\'s', async (t) => {
+  const http = await import('node:http');
+  const { transcriptOnlyHome } = await import('../console/homeSeed.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-shared-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const id = '5a0ed001-0000-4000-8000-00000000c1a0';
+  const repoDir = '/work/acme.app';
+  // The private session's home, as its stop saved it: claude names the project folder after REPO_DIR (resumable).
+  const owners = path.join(dir, 'owner');
+  const folder = repoDir.replace(/[/.]/g, '-');
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(owners, rel)), { recursive: true });
+    fs.writeFileSync(path.join(owners, rel), text);
+  };
+  write('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"OWNERS-LOGIN"}}');
+  write('.claude.json', '{"oauthAccount":{"emailAddress":"owner@example.com"}}');
+  write(`.claude/projects/${folder}/${id}.jsonl`, `{"type":"user","sessionId":"${id}","message":"Where do refunds wait?"}\n`);
+  const archive = path.join(dir, 'owner.tgz');
+  execFileSync('tar', ['czf', archive, '-C', owners, '.claude', '.claude.json'], { env: isolatedEnv() });
+  const seed = await transcriptOnlyHome(fs.createReadStream(archive), id);
+
+  // The session API's /home/restore, for the session's token alone (console/sessionApi.mjs homeReply).
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/home/restore' || req.headers.authorization !== 'Bearer shared-token') return res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': 'application/gzip' }).end(seed.archive);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  // The fixed /tmp files of a session's start, here in the test's own folder.
+  const body = [fn('consoleCall'), fn('dropClaudeLogin'), fn('restoreHome'), fn('resumable')].join('\n')
+    .replaceAll('/tmp/woodshed-home-restored-from', path.join(dir, 'restored-from'))
+    .replaceAll('/tmp/woodshed-home.tgz', path.join(dir, 'home.tgz'));
+  const out = await new Promise((resolve) => {
+    const child = spawn('bash', ['-c', ['set -uo pipefail', 'log() { echo "[woodshed] $*"; }', body, 'restoreHome', 'if resumable; then echo RESUMABLE; else echo NOT-RESUMABLE; fi'].join('\n')], {
+      env: isolatedEnv({ PATH: process.env.PATH, HOME: home, REPO_DIR: repoDir, RESUME_SESSION: id, SESSION_TOKEN: 'shared-token', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${server.address().port}` }),
+    });
+    let text = '';
+    child.stdout.on('data', (c) => { text += c; });
+    child.stderr.on('data', (c) => { text += c; });
+    child.on('close', () => resolve(text));
+  });
+  assert.match(out, /Claude home restored/, out);
+  assert.match(out, /^RESUMABLE$/m, 'claude reopens it with --resume, not the fallback prompt');
+  assert.equal(fs.readFileSync(path.join(home, '.claude/projects', folder, `${id}.jsonl`), 'utf8'), `{"type":"user","sessionId":"${id}","message":"Where do refunds wait?"}\n`);
+  assert.ok(!fs.existsSync(path.join(home, '.claude/.credentials.json')));
+  assert.ok(!fs.existsSync(path.join(home, '.claude.json')));
 });

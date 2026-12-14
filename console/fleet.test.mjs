@@ -6175,6 +6175,24 @@ test('a shared session that ends without ever running gives the conversation bac
   }
 });
 
+test('a shared session that runs another conversation than the one it was to reopen is said, once', async (t) => {
+  const warned = [];
+  t.mock.method(console, 'warn', (msg, fields) => warned.push({ msg, fields }));
+  const homes = await homeStoreIn();
+  const { fleet, statuses } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id, title: 'x' });
+  for (let i = 0; i < 50 && !next.endpoint; i++) await new Promise((r) => setImmediate(r));
+  statuses[next.id] = { state: 'done', branch: 'joel/fix', claudeSession: '99999999-0000-4000-8000-000000000000' };
+  await fleet.tick();
+  await fleet.tick();
+  assert.equal(next.sharedResumeMissed, true);
+  assert.equal(warned.filter((w) => w.msg === 'fleet: shared session did not reopen the private session\'s conversation').length, 1);
+});
+
 test('a shared session that ran keeps the conversation when it stops', async () => {
   const homes = await homeStoreIn();
   const { fleet, statuses } = setup({ homes, assignables: ['joel'] });
@@ -6189,6 +6207,7 @@ test('a shared session that ran keeps the conversation when it stops', async () 
   await fleet.tick();
   assert.equal(next.status, 'running');
   assert.equal(next.sharedRan, true);
+  assert.equal(next.sharedResumeMissed, undefined, 'it reopened the conversation');
   await fleet.stop(next, 'stopped from the console', { by: 'joel' });
   await fleet.tick();
   assert.equal(first.sharedAs, next.id, 'the shared session has it now');

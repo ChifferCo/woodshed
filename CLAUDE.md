@@ -467,7 +467,9 @@ URL on top of each env file's Repo settings values
   with the `files` kept (one: the transcript alone) and `fleet: session made shared` with both ids; a refusal after the stop
   logs `fleet: not made shared, …` with why, and the private session stays stopped with its work pushed, for Resume. A
   shared session that starts a new conversation logs `WARNING: the conversation to resume is not in the Claude home` in its
-  own log: its checkout's folder differs from the private session's, so claude names its project folder otherwise.
+  own log: its checkout's folder differs from the private session's, so claude names its project folder otherwise. The
+  console says it too, once it reads the session: `fleet: shared session did not reopen the private session's
+  conversation` with the conversation it expected and the one running.
 - **`woodshed-session image` fails, or says the console builds no session images.** It asks the session API's `GET
   /image-builds` with the session's `SESSION_TOKEN` (console/README.md, "A repo's session image builds"). `builds no
   session images` is a console given no `imageBuilds` hook (every self-hosted one); `a console from before GET
