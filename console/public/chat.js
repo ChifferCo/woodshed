@@ -228,13 +228,49 @@
       // Any move up by the reader stops following, however close to the foot: a phone's finger moves a few pixels at a
       // time, and a poll or the browser's bar showing while it was still within STICK_PX pulled it back down. Viewport
       // and foot changes leave scrollTop alone, and the bounce at the very foot ends at it, so neither counts.
-      if (top < lastScrollTop - 1 && !atFoot) following = false;
+      const up = top < lastScrollTop - 1 && !atFoot;
+      if (up && !browsersMove()) following = false;
       // Following comes back only at the foot itself. Near it is where a phone's reader reads the last answer, moving
       // down it: following again there let the next resize or poll pull them the rest of the way down.
       else if (atFoot) following = true;
+      // Up while the reader's last move was down to the foot is the browser's, not theirs: iOS ends a flick's bounce
+      // where the foot was when it began, so a line the agent added meanwhile left the thread short of the foot.
+      else if (up && following && !touching) {
+        pinToFoot();
+        return;
+      }
       lastScrollTop = top;
     }
+    // Which way the reader last moved the thread, by finger, wheel or key: an upward move within FLICK_MS of one toward
+    // the foot, with no finger down, is the browser's (a flick's momentum and bounce end well within it). Later, or
+    // after a press or focus in the thread (a scrollbar, a selection, find in page, Tab to a link), it is the reader's.
+    const FLICK_MS = 3000;
+    let towardFoot = false;
+    let towardFootAt = 0;
+    let touching = false;
+    let fingerY = null;
+    const browsersMove = () => towardFoot && !touching && Date.now() - towardFootAt < FLICK_MS;
+    const moved = (down) => { towardFoot = down; towardFootAt = Date.now(); };
+    scroller.addEventListener('touchstart', (e) => { touching = true; fingerY = e.touches?.[0]?.clientY ?? null; }, { passive: true });
+    scroller.addEventListener('touchmove', (e) => {
+      const y = e.touches?.[0]?.clientY;
+      if (typeof y !== 'number') return;
+      if (fingerY !== null && y !== fingerY) moved(y < fingerY);
+      fingerY = y;
+    }, { passive: true });
+    const lifted = () => { touching = false; fingerY = null; if (towardFoot) towardFootAt = Date.now(); };
+    scroller.addEventListener('touchend', lifted, { passive: true });
+    scroller.addEventListener('touchcancel', lifted, { passive: true });
+    scroller.addEventListener('wheel', (e) => { if (e.deltaY) moved(e.deltaY > 0); }, { passive: true });
+    scroller.addEventListener('pointerdown', () => { towardFoot = false; }, { passive: true });
+    scroller.addEventListener('focusin', () => { towardFoot = false; });
+    document.addEventListener('keydown', (e) => {
+      if (e.target?.closest?.('input, textarea, [contenteditable]')) return;
+      if (['ArrowDown', 'PageDown', 'End'].includes(e.key) || (e.key === ' ' && !e.shiftKey)) moved(true);
+      else if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) moved(false);
+    });
     scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('scrollend', keepAtFoot, { passive: true });
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(keepAtFoot).observe(scroller);
     }
