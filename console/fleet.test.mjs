@@ -5772,3 +5772,187 @@ test('the launcher is not told of a removed private session while its stop is st
   await ctx.fleet.tick();
   assert.deepEqual(told, [session.id], 'told once it has');
 });
+
+// Make shared (issue #553): a private Claude Code session's work and conversation go on in a new shared session.
+async function ownersHomeIn(homes, login, id, claudeSession) {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'make-shared-home-'));
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  write('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"OWNERS-LOGIN"},"mcpOAuth":{"x":{"accessToken":"OWNERS-MCP"}}}');
+  write('.claude.json', '{"oauthAccount":{"emailAddress":"joel@example.com"}}');
+  write('.claude/CLAUDE.md', 'OWNERS-MEMORY');
+  write('.claude/projects/-work-r/memory/MEMORY.md', 'OWNERS-MEMORY');
+  write('.claude/projects/-work-r/99999999-0000-4000-8000-000000000000.jsonl', 'ANOTHER-CONVERSATION\n');
+  if (claudeSession) write(`.claude/projects/-work-r/${claudeSession}.jsonl`, '{"type":"user","message":"Fix it"}\n');
+  const archive = `${home}.tgz`;
+  execFileSync('tar', ['czf', archive, '-C', home, '.claude', '.claude.json']);
+  const { privateSessionHomeName, conversationKey } = await import('./homes.mjs');
+  await homes.put(privateSessionHomeName(login, id), fs.createReadStream(archive));
+  await homes.putText(conversationKey(privateSessionHomeName(login, id)), JSON.stringify({
+    agent: 'claude', entries: [{ role: 'user', text: 'Fix it', at: null }, { role: 'assistant', text: 'Half done.', at: null }], partial: false, writtenAt: 1, savedAt: '2026-10-21T10:01:00.000Z',
+  }));
+}
+
+async function homeStoreIn() {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { createHomeStore } = await import('../providers/local/homeStore.mjs');
+  return createHomeStore({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'make-shared-homes-')) });
+}
+
+async function sharedHomeNames(homes, id) {
+  const { execFileSync } = await import('node:child_process');
+  const saved = await homes.get(sharedHomeName(id));
+  const chunks = [];
+  for await (const c of saved.stream) chunks.push(c);
+  const gz = Buffer.concat(chunks);
+  return {
+    names: execFileSync('tar', ['tzf', '-'], { input: gz, encoding: 'utf8' }).split('\n').filter(Boolean),
+    text: execFileSync('tar', ['xzOf', '-'], { input: gz, encoding: 'utf8' }),
+  };
+}
+
+const CONVERSATION = '0b7c9a52-3f1e-4d2a-9c11-5e6f7a8b9c0d';
+
+test('Make shared stops a running private session, pushing its work, and starts a shared one on its branch, assigned to its owner, reopening its conversation from a home that holds the transcript alone', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, calls, statuses } = setup({ homes, assignables: ['joel', 'mia'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix', name: 'Fix the login', model: 'opus' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  assert.equal(first.claudeSession, CONVERSATION);
+  // What its stop saves (statusd's checkpoint saves the home before it pushes).
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+
+  await assert.rejects(fleet.makeShared({ owner: 'mia', id: first.id }), /no session you can open/);
+  assert.equal(first.status, 'running', 'someone else\'s call stops nothing');
+
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id });
+  assert.equal(first.status, 'stopped');
+  assert.equal(first.stopReason, 'made shared');
+  assert.ok(calls.statusd.some((c) => c.id === first.id && c.path === '/checkpoint'), 'its work pushed and its home saved first');
+  assert.deepEqual(calls.statusd.find((c) => c.id === first.id && c.path === '/checkpoint').body, { keepRunningOnFailure: true });
+  assert.equal(first.sharedAs, next.id);
+  assert.equal(next.sharedFrom, first.id);
+  assert.equal(next.owner, null, 'shared');
+  assert.equal(next.branch, 'joel/fix');
+  assert.equal(next.title, 'Fix the login');
+  assert.equal(next.kind, 'task');
+  assert.equal(next.resumeClaude, CONVERSATION);
+  assert.equal(next.assignee, 'joel');
+  assert.equal(next.assignedHow, 'shared');
+  assert.equal(next.trigger, 'console');
+  assert.equal(next.startedBy, 'joel');
+  assert.deepEqual(next.options, { agent: 'claude', model: 'opus', effort: '', permissionMode: 'auto' });
+  assert.equal(next.conversationSavedAt, '2026-10-21T10:01:00.000Z');
+  // Launched in the background, as New session's starts are.
+  for (let i = 0; i < 5 && !calls.started.some((s) => s.id === next.id); i++) await new Promise((r) => setImmediate(r));
+  const env = calls.started.find((s) => s.id === next.id).env;
+  assert.equal(env.RESUME_SESSION, CONVERSATION);
+  assert.equal(env.BRANCH, 'joel/fix');
+  assert.equal(env.SESSION_KIND, undefined, 'not a private session');
+
+  // The shared session's home: the transcript, and nothing else of the owner's.
+  const { names, text } = await sharedHomeNames(homes, next.id);
+  assert.deepEqual(names, [`.claude/projects/-work-r/${CONVERSATION}.jsonl`]);
+  for (const secret of ['OWNERS-LOGIN', 'OWNERS-MCP', 'joel@example.com', 'OWNERS-MEMORY', 'ANOTHER-CONVERSATION']) assert.ok(!text.includes(secret), secret);
+  const { conversationKey } = await import('./homes.mjs');
+  assert.match(await homes.getText(conversationKey(sharedHomeName(next.id))), /Half done\./);
+
+  // One way, once: the private one is not resumed, nor made shared again.
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /made shared already/);
+  await assert.rejects(fleet.resumePrivate({ owner: 'joel', id: first.id }), /made shared/);
+});
+
+test('Make shared on a stopped session uses the home its stop saved; one whose owner cannot be assigned starts unassigned', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses } = setup({ homes, assignables: [] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await fleet.stop(first, 'stopped from the console', { by: 'joel' });
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id });
+  assert.equal(first.status, 'stopped');
+  assert.deepEqual([first.stopReason, first.stoppedBy], ['made shared', 'joel'], 'it waits on nobody now');
+  assert.equal(next.assignee ?? null, null);
+  assert.equal(next.resumeClaude, CONVERSATION);
+});
+
+test('Make shared refuses a tainted session, another agent\'s, one with no conversation, and a home without it, making no shared session', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, store } = setup({ homes, assignables: ['joel'] });
+  const sessions = () => store.state.sessions.filter((s) => !s.owner).length;
+
+  const codex = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/codex', agent: 'codex' });
+  statuses[codex.id] = { state: 'done', branch: 'joel/codex' };
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix' };
+  await fleet.tick();
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: codex.id }), /only a Claude Code session/);
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /no conversation to share yet/);
+
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  first.taintedAt = '2026-10-21T10:00:00.000Z';
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /production data/);
+  assert.equal(first.status, 'running', 'a tainted session is not even stopped');
+  delete first.taintedAt;
+
+  // Its home holds another conversation only: it stops (its work pushed), and nothing is shared.
+  await ownersHomeIn(homes, 'joel', first.id, null);
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /not in its saved Claude home/);
+  assert.equal(first.status, 'stopped');
+  assert.equal(first.sharedAs, undefined);
+  assert.equal(sessions(), 0);
+  assert.equal((await homes.listShared()).length, 0, 'no shared home left behind');
+});
+
+test('Make shared twice at once makes one shared session; a push refused leaves the private one running and shares nothing', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, answers, store } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+
+  const refused = Object.assign(new Error('statusd /checkpoint answered 500'), { status: 500, body: { error: 'Command failed: git push -u origin HEAD' } });
+  answers['/checkpoint'] = Promise.reject(refused);
+  answers['/checkpoint'].catch(() => {});
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /could not be pushed .*it keeps running/);
+  assert.equal(first.status, 'running');
+  assert.equal(store.state.sessions.filter((s) => !s.owner).length, 0);
+  delete answers['/checkpoint'];
+
+  const both = await Promise.allSettled([fleet.makeShared({ owner: 'joel', id: first.id }), fleet.makeShared({ owner: 'joel', id: first.id })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(both.find((r) => r.status === 'rejected').reason.message, /being made shared already/);
+  assert.equal(store.state.sessions.filter((s) => !s.owner).length, 1);
+});
+
+test('a lockdown is refused while a session is being made shared, and so are its Resume and removal', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, answers } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  first.mayUseProduction = true;
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  let release;
+  answers['/checkpoint'] = new Promise((resolve) => { release = () => resolve({ ok: true, committed: false, head: 'abc', homeSaved: true }); });
+  const sharing = fleet.makeShared({ owner: 'joel', id: first.id });
+  await new Promise((r) => setImmediate(r));
+  await assert.rejects(fleet.taint(first, { why: 'test' }), /being made shared/);
+  await assert.rejects(fleet.removePrivateSession({ owner: 'joel', id: first.id }), /being made shared/);
+  release();
+  const next = await sharing;
+  assert.equal(first.sharedAs, next.id);
+  assert.equal(first.taintedAt, undefined);
+});

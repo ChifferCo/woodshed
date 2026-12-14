@@ -769,6 +769,58 @@
     agent.focus();
   }
 
+  // Make shared (fleet.mjs makeShared): this private session's work and conversation go on in a new shared session on
+  // its branch, which every member sees, assigned to its owner. One way: it stops here, and is not resumed again. The
+  // dialog says what becomes every member's before anything moves; the page then opens the shared session.
+  function makeShared(s) {
+    const running = s.status === 'running';
+    const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    const cancel = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => dialog.close() }, 'Cancel');
+    const go = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Make shared');
+    const form = h('form', { method: 'dialog' },
+      h('p', null, h('strong', null, 'The whole conversation becomes visible to every member of this console'),
+        ', including what your own tools and MCP sign-ins returned in it. Read it on Chat first if you are not sure.'),
+      h('p', null, running
+        ? ['This session stops here, its work committed and pushed to ', h('code', null, s.branch), '. ']
+        : ['Its work is on ', h('code', null, s.branch), '. '],
+      'It goes on as a shared session on that branch, assigned to you, picking the conversation up where it was, on the shared session\'s Claude. Anyone can then take it or be handed it with Assign.'),
+      h('p', { class: 'hint' }, 'Nothing else of yours moves: not your Claude login, memory or settings, your databases, the app or its shares. There is no way back: this session is not resumed again.'),
+      error,
+      h('div', { class: 'dialog-actions' }, cancel, go));
+    const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'make-shared-title' }, h('h2', { id: 'make-shared-title' }, 'Make this session shared?'), form);
+    // While the console stops this one and starts the shared one the dialog stays: closing it would hide where it went.
+    let pending = false;
+    dialog.addEventListener('cancel', (e) => { if (pending) e.preventDefault(); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (pending) return;
+      pending = true;
+      go.disabled = true;
+      cancel.disabled = true;
+      go.textContent = running ? 'Stopping and sharing\u2026' : 'Sharing\u2026';
+      error.hidden = true;
+      try {
+        const next = await W.postJson(`/api/my/sessions/${s.id}/make-shared`, { confirm: true });
+        pending = false;
+        dialog.close();
+        W.shell.toast('Made shared: it goes on here, assigned to you');
+        openStarted(next.id);
+      } catch (err) {
+        pending = false;
+        go.disabled = false;
+        cancel.disabled = false;
+        go.textContent = 'Make shared';
+        error.replaceChildren(...W.errorParts(err));
+        error.hidden = false;
+        refresh();
+      }
+    });
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  }
+
   async function resumeFromRow(s, row) {
     row.classList.add('is-busy');
     if (!(await resumePrivate(s))) row.classList.remove('is-busy');
@@ -1214,6 +1266,9 @@
       ...assignActions(s),
       W.isPrivate(s) && W.sameLogin(s.owner, data.login) && s.status === 'running' && !s.taintedAt && s.branch && {
         label: 'Hand off…', note: 'Carry its work on in a new session with another agent, such as Codex or Claude Code', run: () => handOff(s),
+      },
+      W.canMakeShared(s, data.login) && {
+        label: 'Make shared…', note: 'Carry its work and conversation on in a shared session everyone sees, assigned to you. One way', run: () => makeShared(s),
       },
       { label: 'Rename…', note: 'Give it a new name, the one the rail and its page show', run: () => rename(s) },
       ...groupActions(s),
@@ -2453,7 +2508,7 @@
   // Who has a shared session and how they got it: by the label, a /woodshed comment, taking it, or a hand over.
   function assignedLine(s) {
     if (!s.assignee) return 'Nobody';
-    const how = { label: 'by the label', comment: 'by a /woodshed comment', console: 'from the console', 'take it': 'took it', 'hand over': `handed over by ${W.personText(s.assignedBy)}` }[s.assignedHow];
+    const how = { label: 'by the label', comment: 'by a /woodshed comment', console: 'from the console', shared: 'who made it shared', 'take it': 'took it', 'hand over': `handed over by ${W.personText(s.assignedBy)}` }[s.assignedHow];
     return [W.personText(s.assignee), how, s.assignedAt && W.ago(s.assignedAt)].filter(Boolean).join(', ');
   }
 
@@ -2930,6 +2985,14 @@
   // A stopped private session's Resume and Remove, with what its kept machine adds: a failed one's note goes above
   // the buttons, where it is read with the failure, and a stopped one's quiet row below them (keptMachineRow).
   function privateActions(s) {
+    // Made shared: it goes on as the shared session, which is where its owner goes from here.
+    if (s.sharedAs) {
+      const to = data.sessions.find((x) => x.id === s.sharedAs);
+      return [
+        h('p', null, 'Its work is pushed to its branch, and its conversation goes on in a shared session everyone sees, so this one is not resumed.'),
+        h('div', { class: 'row' }, to && h('a', { class: 'btn btn-primary', href: sessionHref(to) }, 'Open the shared session'), removeButton(s)),
+      ];
+    }
     if (!W.canResumePrivate(s)) return h('div', { class: 'row' }, removeButton(s));
     const resume = resumeButton(s, false);
     const row = h('div', { class: 'row' }, resume, removeButton(s));
@@ -2961,7 +3024,8 @@
     ].filter(Boolean);
     return h('div', { class: 'ended' },
       h('h2', null, stoppedHeading(s, paused)),
-      W.isPrivate(s)
+      W.isPrivate(s) && s.sharedAs ? privateActions(s)
+        : W.isPrivate(s)
         ? [h('p', null, W.agentOf(s) !== 'claude'
           ? `Work in progress is committed and pushed to the branch before a stop. Resume starts ${W.agentOf(s)} again on the same branch, in a new conversation: ${W.agentTitle(s)} keeps none between runs.`
           : 'Work in progress is committed and pushed to the branch before a stop, and your Claude home saved. Resume starts it again on the same branch, with claude\'s conversation.'),
@@ -2999,6 +3063,7 @@
 
   // A pause says which limit it hit, from the console's reason: `idle for 1 h` or `ran for 8 h`.
   function stoppedHeading(s, paused) {
+    if (s.sharedAs) return 'This session was made shared';
     if (paused) {
       const span = s.stopReason.replace(W.PAUSE_REASON_RE, '');
       return s.stopReason.startsWith('idle') ? `Paused after ${span} waiting for you` : `Paused after running for ${span}`;

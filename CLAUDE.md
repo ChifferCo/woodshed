@@ -462,6 +462,12 @@ URL on top of each env file's Repo settings values
   session, the new one did not start` gives why; the old one is stopped with its work pushed, and Resume reopens it. A
   new session with no `handoff.md` in `/tmp/uploads` was handed off with the conversation left behind, or its
   attachments were not fetched (`WARNING: attachments not fetched` in its log).
+- **Make shared is refused, or the shared session opens without the conversation.** The dialog says why (console/README.md,
+  "Make shared…"). The console logs `fleet: making a session shared`, then `fleet: conversation read for the shared session`
+  with the `files` kept (one: the transcript alone) and `fleet: session made shared` with both ids; a refusal after the stop
+  logs `fleet: not made shared, …` with why, and the private session stays stopped with its work pushed, for Resume. A
+  shared session that starts a new conversation logs `WARNING: the conversation to resume is not in the Claude home` in its
+  own log: its checkout's folder differs from the private session's, so claude names its project folder otherwise.
 - **`woodshed-session image` fails, or says the console builds no session images.** It asks the session API's `GET
   /image-builds` with the session's `SESSION_TOKEN` (console/README.md, "A repo's session image builds"). `builds no
   session images` is a console given no `imageBuilds` hook (every self-hosted one); `a console from before GET

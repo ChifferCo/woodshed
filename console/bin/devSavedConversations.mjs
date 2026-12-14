@@ -40,11 +40,19 @@ const SHARED = [
   { role: 'assistant', text: 'Opened the pull request; the review approved it and the suite passed.', at: at(540) },
 ];
 
+const REFUNDS = [
+  { role: 'user', text: 'Customers ask why a refund takes a week. Find out where it waits.', at: at(45) },
+  { role: 'tool', tool: 'Grep', text: 'refundBatch', at: at(44) },
+  { role: 'assistant', text: 'It waits in the nightly batch: refunds are sent once a day, then the bank takes 5 days. I drafted a change that sends each one as it is approved, on its branch.', at: at(40) },
+];
+
 /** The sessions' ids, owners and agents, with what each kept: saved as the dev console starts, when they stopped. */
 export const SAVED_CONVERSATIONS = [
   { id: 'ba5ed001', owner: 'local', agent: 'claude', entries: CLAUDE, savedAt: at(0) },
   { id: 'c0dec0d1', owner: 'local', agent: 'codex', entries: CODEX, savedAt: at(0) },
   { id: 'ab12cd34', owner: null, agent: 'claude', entries: SHARED, savedAt: at(0) },
+  // The private claude that can be made shared (devShareableHome.mjs): its Chat, then the shared session's once made.
+  { id: '5a0ed001', owner: 'local', agent: 'claude', entries: REFUNDS, savedAt: at(0) },
 ];
 
 /**
