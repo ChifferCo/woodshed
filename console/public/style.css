@@ -3,7 +3,7 @@
    and the shed's status colours (amber needs you, slate working, green done). */
 :root {
   color-scheme: light dark;
-  --ink: #1b2232; --sub: #666666; --meta: #767676; --label: #736d65;
+  --ink: #1b2232; --prose: #2b3242; --sub: #666666; --meta: #767676; --label: #736d65;
   --line: #e2e2e2; --line-soft: #eeeeee; --ground: #ffffff; --stopped: #f6f5f2; --stopped-line: #ebe8e2;
   --slate: #526288; --slate-tint: #f2f4f9; --amber: #E87D09; --amber-ink: #a95a03; --amber-tint: #fdf2e3;
   --needs: #b45309; --bad: #b42318; --green: #2f6d4f; --idle-dot: #cfcac2; --idle-ink: #6b6459; --chip-count: #f2f1ee;
@@ -25,7 +25,7 @@
 /* Dark follows the device unless the settings sheet picked light; a picked dark wins anywhere. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ink: #e8ecf5; --sub: #a3aabb; --meta: #8f97a8; --label: #a39d92;
+    --ink: #e8ecf5; --prose: #c9cfdb; --sub: #a3aabb; --meta: #8f97a8; --label: #a39d92;
     --line: #2a3142; --line-soft: #232a38; --ground: #12151c; --stopped: #10131a; --stopped-line: #2a3142;
     --slate: #9fb2dd; --slate-tint: #1f2739; --amber: #f59433; --amber-ink: #f0b45f; --amber-tint: #2c2013;
     --needs: #f59433; --bad: #f97066; --green: #7fc9a3; --idle-dot: #5a6070; --idle-ink: #9aa3b5; --chip-count: #232a38;
@@ -38,7 +38,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e8ecf5; --sub: #a3aabb; --meta: #8f97a8; --label: #a39d92;
+  --ink: #e8ecf5; --prose: #c9cfdb; --sub: #a3aabb; --meta: #8f97a8; --label: #a39d92;
   --line: #2a3142; --line-soft: #232a38; --ground: #12151c; --stopped: #10131a; --stopped-line: #2a3142;
   --slate: #9fb2dd; --slate-tint: #1f2739; --amber: #f59433; --amber-ink: #f0b45f; --amber-tint: #2c2013;
   --needs: #f59433; --bad: #f97066; --green: #7fc9a3; --idle-dot: #5a6070; --idle-ink: #9aa3b5; --chip-count: #232a38;
@@ -1849,19 +1849,26 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-from-note a { color: var(--slate); }
 .chat-from-note code { overflow-wrap: anywhere; font-size: 12px; }
 .chat-sent { font-family: var(--mono); font-size: 11px; color: var(--meta); }
-.chat-said { min-width: 0; font-size: 14.5px; line-height: 1.65; color: var(--ink); overflow-wrap: anywhere; }
+/* An agent's reply is read, not scanned: body text a step softer than ink (prose), so bold leads, headings and links
+   stand out from it; code a quiet tint with no box; a list nested under an item indented under it. */
+.chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
 .chat-said > :first-child { margin-top: 0; }
 .chat-said > :last-child { margin-bottom: 0; }
 .chat-said p, .chat-said li, .chat-said blockquote { white-space: pre-line; }
-.chat-said p { margin: 0 0 0.75em; }
-.chat-said ul, .chat-said ol { margin: 0 0 0.75em; padding-left: 1.4em; }
-.chat-said li { margin: 0.2em 0; }
+.chat-said p { margin: 0 0 0.9em; }
+.chat-said strong { font-weight: 700; color: var(--ink); }
+.chat-said em { color: var(--ink); }
+.chat-said ul, .chat-said ol { margin: 0 0 0.9em; padding-left: 1.4em; }
+.chat-said li { margin: 0.3em 0; padding-left: 0.15em; }
+.chat-said li > ul, .chat-said li > ol { margin: 0.3em 0 0.4em; }
 .chat-said li::marker { color: var(--meta); }
-.chat-said .chat-h { margin: 1.1em 0 0.4em; font-size: 15.5px; font-weight: 700; line-height: 1.35; }
+.chat-said li > ul > li::marker { content: "◦  "; }
+.chat-said .chat-h { margin: 1.3em 0 0.5em; font-size: 16.5px; font-weight: 700; line-height: 1.35; color: var(--ink); }
 .chat-said blockquote { margin: 0 0 0.75em; padding-left: 12px; border-left: 3px solid var(--line); color: var(--sub); }
 .chat-said hr { margin: 1em 0; border: 0; border-top: 1px solid var(--line); }
-.chat-said code { padding: 1px 5px; border: 1px solid var(--line-soft); border-radius: 4px; background: var(--stopped); }
-.chat-said a { overflow-wrap: anywhere; }
+.chat-said code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--slate-tint); color: var(--ink); font-size: 0.86em; }
+.chat-said a { color: var(--slate); text-decoration-color: color-mix(in srgb, var(--slate) 45%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.chat-said a:hover { text-decoration-color: currentColor; }
 .chat-code { margin: 0 0 0.75em; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .chat-code-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); background: var(--stopped); font-family: var(--mono); font-size: 11px; color: var(--meta); }
 .chat-copy { padding: 3px 8px; border: 0; border-radius: 4px; background: none; color: var(--slate); font-size: 11.5px; font-weight: 600; cursor: pointer; }

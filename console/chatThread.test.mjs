@@ -118,6 +118,24 @@ test('markdown reads into blocks: paragraphs, headings, lists, quotes, tables, r
   assert.deepEqual(blocks[7], { type: 'code', lang: 'js', text: 'const x = 1;\n\nx++;' });
 });
 
+test('a link or code inside bold is read as one, and plain bold stays as it was', () => {
+  assert.deepEqual(chat.inline('**[pr#1](https://example.com/1)** and **`x`**'), [
+    { t: 'b', v: '[pr#1](https://example.com/1)', in: [{ t: 'a', v: 'pr#1', href: 'https://example.com/1' }] },
+    { t: 'text', v: ' and ' },
+    { t: 'b', v: '`x`', in: [{ t: 'code', v: 'x' }] },
+  ]);
+  assert.deepEqual(chat.inline('**plain**'), [{ t: 'b', v: 'plain' }]);
+});
+
+test('a list indented under an item is nested in it, and a wrapped line still joins its item', () => {
+  const [list, after] = chat.markdown(['- top', '  - one', '  - two', '- next', '  wrapped', '', 'after'].join('\n'));
+  assert.deepEqual(list.items, [[{ t: 'text', v: 'top' }], [{ t: 'text', v: 'next\nwrapped' }]]);
+  assert.equal(list.nested[1], null);
+  assert.deepEqual(list.nested[0], [{ type: 'ul', items: [[{ t: 'text', v: 'one' }], [{ t: 'text', v: 'two' }]] }]);
+  assert.equal(after.type, 'p');
+  assert.equal('nested' in chat.markdown('- a\n- b')[0], false);
+});
+
 test('a numbered list keeps the number it starts at, and one from 1 says nothing of it', () => {
   const [first, , later] = chat.markdown(['1. one', '2. two', '', 'between', '', '3. three', '4. four'].join('\n'));
   assert.equal(first.type, 'ol');

@@ -19,10 +19,12 @@ the thread in a box of its own, its box saying what it is for, and the focus lef
   message, N characters, went to <agent> as a file in this session: <path>. Open the sending session.` (the path in
   `code`, the last words a link to the sender: the whole is in this session's file, not on the sender's page), and always `Typed in by
   that session, not by you: <agent> answers it there.`
-- **The agent's reply**: plain text on the ground, no bubble, 14.5px at 1.65. Markdown is drawn: headings as 15.5px
-  700, lists with `meta` markers, quotes with a 3px `line` rule in `sub`, inline code on `stopped` with a `line-soft`
-  border, tables with `stopped` heads, and fenced code in a `line` box (`radius 8`) whose head is the language in
-  `meta` mono and a `slate` **Copy**. Links are `slate`, and only http(s) or mailto.
+- **The agent's reply**: plain text on the ground, no bubble, 15px at 1.7, in `prose`, a step softer than `ink`, so
+  what leads stands out: bold (700), emphasis, headings (16.5px 700) and inline code are `ink`. Markdown is drawn:
+  lists with `meta` markers, a list indented under an item nested in it with a ◦, quotes with a 3px `line` rule in
+  `sub`, inline code on `slate-tint` with no border, tables with `stopped` heads, and fenced code in a `line` box
+  (`radius 8`) whose head is the language in `meta` mono and a `slate` **Copy**. Links are `slate`, underlined at half
+  strength, and only http(s) or mailto; a link or code inside bold is drawn as one.
 - **A work log**: the tool calls between two messages, one box on `stopped` with a `line` border (`radius 8`). Its
   line is a ▸ then what was done, in words (`Ran 3 commands, edited 2 files`), `ink` 600, and `N failed` in `bad` mono
   at the right. Open, each call is a mono row: the tool's name in `slate`, what it was asked in `sub` (cut to a line),

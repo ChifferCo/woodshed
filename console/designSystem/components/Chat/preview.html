@@ -11,9 +11,11 @@
  .from-head a{color:var(--slate)} .from-head span{font-family:var(--mono);font-size:11.5px;font-weight:400;color:var(--meta)}
  .from p{margin:0;font-size:14.5px} .from .note{font-size:12.5px;color:var(--sub)} .from .more{color:var(--slate);font-size:13px;font-weight:600}
  .sent{font:11px "Red Hat Mono",monospace;color:var(--meta)}
- .said{font-size:14.5px;line-height:1.65}
- .said p{margin:0 0 .75em}
- .said code{font:12.5px "Red Hat Mono",monospace;padding:1px 5px;border:1px solid var(--line-soft);border-radius:4px;background:var(--stopped)}
+ .said{font-size:15px;line-height:1.7;color:var(--prose,var(--ink))}
+ .said p{margin:0 0 .9em} .said b,.said strong{font-weight:700;color:var(--ink)}
+ .said ul{margin:0 0 .9em;padding-left:1.4em} .said li{margin:.3em 0} .said li::marker{color:var(--meta)} .said li>ul{margin:.3em 0 .4em} .said li>ul>li::marker{content:"◦  "}
+ .said code{font:.86em "Red Hat Mono",monospace;padding:.1em .35em;border-radius:4px;background:var(--slate-tint);color:var(--ink)}
+ .said a{color:var(--slate);text-underline-offset:3px}
  .code{border:1px solid var(--line);border-radius:8px;overflow:hidden}
  .code-head{display:flex;justify-content:space-between;padding:2px 4px 2px 12px;border-bottom:1px solid var(--line);background:var(--stopped);font:11px "Red Hat Mono",monospace;color:var(--meta)}
  .code-head b{padding:3px 8px;color:var(--slate);font:600 11.5px "Red Hat Display",sans-serif}
@@ -89,7 +91,9 @@
    <div class="file"><div class="fsum"><span class="p"><span class="dir">docs/</span><b>retries.md</b></span><span class="tag">new</span><span class="cnt"><span class="a">+3</span> <span class="d">−0</span></span></div></div>
   </div>
   <p class="dfoot">Commands may have changed files too: see the <span class="link">Diff tab</span>.</p></div>
- <div class="said"><p>The first retry lands while the console is away. The backoff is in <code>webhookDispatch.mjs</code>:</p>
+ <div class="said"><p><b>Why it fails:</b> the first retry lands while the console is away, in <a href="#">example-org/example-repo#128</a>.</p>
+  <ul><li><b>A deploy stops the console</b> for a few seconds. It drops:<ul><li>webhook deliveries;</li><li>a session's <code>/progress</code> calls.</li></ul></li><li>The retry gives up after the fifth try.</li></ul>
+  <p>The backoff is in <code>webhookDispatch.mjs</code>:</p>
   <div class="code"><div class="code-head"><span>js</span><b>Copy</b></div><pre>const BACKOFF_MS = [5_000, 15_000, 45_000];</pre></div></div>
  <div class="from"><div class="from-head"><div>From <a>Move invoice totals into cents</a></div><span>started by this session</span></div>
   <p>Done: invoice totals are in cents now, end to end. The pull request is a draft until you say the rounding is right …</p>

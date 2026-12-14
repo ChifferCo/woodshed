@@ -17,15 +17,22 @@
   // `code`, **bold**, *em* or _em_, [text](url), and a bare http(s) link, whichever comes first.
   const INLINE = /`([^`\n]+)`|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|(?<![\w*])\*([^*\n]+?)\*(?!\w)|(?<![\w_])_([^_\n]+?)_(?![\w_])|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
 
-  /** @returns {{t: 'text'|'code'|'b'|'i'|'a', v: string, href?: string}[]} */
+  // Bold or emphasis, with what it holds read again when that is more than text: a link or code inside **…** is one
+  // (`in`), as agents often write a bold link.
+  function emphasis(t, v) {
+    const inner = inline(v);
+    return inner.length === 1 && inner[0].t === 'text' ? { t, v } : { t, v, in: inner };
+  }
+
+  /** @returns {{t: 'text'|'code'|'b'|'i'|'a', v: string, href?: string, in?: object[]}[]} */
   function inline(text) {
     const out = [];
     let last = 0;
     for (const m of String(text).matchAll(INLINE)) {
       if (m.index > last) out.push({ t: 'text', v: text.slice(last, m.index) });
       if (m[1] !== undefined) out.push({ t: 'code', v: m[1] });
-      else if (m[2] !== undefined || m[3] !== undefined) out.push({ t: 'b', v: m[2] ?? m[3] });
-      else if (m[4] !== undefined || m[5] !== undefined) out.push({ t: 'i', v: m[4] ?? m[5] });
+      else if (m[2] !== undefined || m[3] !== undefined) out.push(emphasis('b', m[2] ?? m[3]));
+      else if (m[4] !== undefined || m[5] !== undefined) out.push(emphasis('i', m[4] ?? m[5]));
       else if (m[6] !== undefined) out.push(SAFE_LINK.test(m[7]) ? { t: 'a', v: m[6], href: m[7] } : { t: 'text', v: m[0] });
       else out.push({ t: 'a', v: m[8], href: m[8] });
       last = m.index + m[0].length;
@@ -73,7 +80,8 @@
 
   /**
    * @returns {object[]}  blocks: {type: 'p'|'h'|'quote', inline, level?}, {type: 'code', lang, text},
-   *   {type: 'ul'|'ol', items: inline[], start?: number (an 'ol' that does not start at 1)},
+   *   {type: 'ul'|'ol', items: inline[], start?: number (an 'ol' that does not start at 1),
+   *     nested?: (blocks|null)[] (what is indented under each item, when any item has some)},
    *   {type: 'table', head: inline[], rows: inline[][]}, {type: 'hr'}
    */
   function markdown(text) {
@@ -124,17 +132,25 @@
         endPara();
         const re = list === 'ul' ? BULLET : NUMBERED;
         const items = [];
+        // The lines indented under each item past its own marker: a list nested in it, read as markdown of its own.
+        const under = [];
+        const indent = re.exec(line)[1].length;
         for (; i < lines.length; i++) {
           const item = re.exec(lines[i]);
-          if (item) items.push(item[2]);
-          // A wrapped item's next line, indented under it.
-          else if (items.length && /^\s{2,}\S/.test(lines[i])) items[items.length - 1] += `\n${lines[i].trim()}`;
+          const deeper = /^\s*/.exec(lines[i])[0].length >= indent + 2;
+          if (item && !deeper) {
+            items.push(item[2]);
+            under.push([]);
+          } else if (items.length && deeper && (under.at(-1).length || BULLET.test(lines[i]) || NUMBERED.test(lines[i]))) {
+            under.at(-1).push(lines[i].slice(indent + 2));
+          } else if (items.length && /^\s{2,}\S/.test(lines[i])) items[items.length - 1] += `\n${lines[i].trim()}`; // a wrapped item's next line
           else break;
         }
         i--;
         // A numbered list keeps the number it started at, as the agent wrote it: a plan's steps 3 to 5 stay 3 to 5.
         const start = list === 'ol' ? Number(/\d+/.exec(line)[0]) : 1;
-        blocks.push({ type: list, items: items.map(inline), ...(start !== 1 && { start }) });
+        const nested = under.map((u) => (u.length ? markdown(u.join('\n')) : null));
+        blocks.push({ type: list, items: items.map(inline), ...(start !== 1 && { start }), ...(nested.some(Boolean) && { nested }) });
         continue;
       }
       const quote = QUOTE.exec(line);
