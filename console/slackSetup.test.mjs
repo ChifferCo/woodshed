@@ -8,7 +8,7 @@ import http from 'node:http';
 
 import { createHandler } from './server.mjs';
 import { createSlack } from './slack.mjs';
-import { BOT_SCOPES, checkSlackInstall, createSlackSetup, slackManifest } from './slackSetup.mjs';
+import { BOT_SCOPES, botScopes, checkSlackInstall, createSlackSetup, slackManifest } from './slackSetup.mjs';
 
 const TOKEN = 'xoxb-1111-2222-abcdefabcdef';
 const OTHER = 'xoxb-3333-4444-abcdefabcdef';
@@ -75,6 +75,9 @@ test('the manifest asks for every scope the console uses, the two channel scopes
   assert.match(yaml, /interactivity:\n {4}is_enabled: true\n {4}request_url: "https:\/\/hooks\.example\/slack"\n/, 'the shortcut posts to the events URL');
   assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /event_subscriptions/, 'no Request URL, no events: Slack refuses one without');
   assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /shortcuts|interactivity/, 'a shortcut needs interactivity, which needs a Request URL');
+  assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /- commands\n/, 'no shortcut, no commands scope');
+  assert.deepEqual(botScopes(null).includes('commands'), false);
+  assert.deepEqual(botScopes('https://hooks.example/slack'), BOT_SCOPES);
   assert.match(slackManifest({ name: 'a "quoted" name: yes', eventsUrl: null }), /name: "a \\"quoted\\" name: yes"/);
 });
 

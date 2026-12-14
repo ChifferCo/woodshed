@@ -15,6 +15,9 @@ import { parseLink } from './todoLinks.mjs';
 import { linkQueryString } from './sessions.mjs';
 import { plainText } from './slack.mjs';
 import { questionText } from './asks.mjs';
+import logins from './public/logins.cjs';
+
+const { sameLogin } = logins;
 
 // The callback id of the message shortcut, in the manifest the Slack card makes (slackSetup.mjs).
 export const TODO_SHORTCUT = 'woodshed_todo';
@@ -69,11 +72,15 @@ export function titleFromSlack(text, nameOf = () => null) {
 /**
  * @param {{todos: ReturnType<import('./todos.mjs').createTodos>, slack: object, store: {state: object, save: () => void},
  *          slackPeople: {askerFor: (slackId: string) => {login: string, confirmed: boolean}|null, slackUserFor: (login: string) => string|null},
- *          isMember?: (login: string) => boolean, publicUrl?: string, linkQuery?: object|null, now?: () => number}} deps
+ *          isMember?: (login: string) => boolean, spellingOf?: (login: string) => string|null, publicUrl?: string,
+ *          linkQuery?: object|null, now?: () => number}} deps
  *   `slack` is slack.mjs's (reply, dm, person, thread, permalink, ephemeral, identify); `isMember` says who is on the
- *   console's People list (everyone where it keeps none)
+ *   console's People list (everyone where it keeps none); `spellingOf` gives a login as People spells it, the spelling
+ *   its person signs in with: the store compares owners exactly, while Slack links keep lowercase handles and a typed
+ *   `@Login` keeps whatever case it was typed in
  */
-export function createTodoSlack({ todos, slack, store, slackPeople, isMember = () => true, publicUrl = '', linkQuery = null, now = Date.now }) {
+export function createTodoSlack({ todos, slack, store, slackPeople, isMember = () => true, spellingOf = () => null, publicUrl = '', linkQuery = null, now = Date.now }) {
+  const spelled = (login) => spellingOf(login) ?? login;
   const handling = new Set();
   let workspace = { domain: null, readAt: 0 };
 
@@ -82,7 +89,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
   }
 
   function markHandled(eventId) {
-    if (!eventId) return;
+    if (!eventId || (store.state.slackTodoEvents ?? []).includes(eventId)) return;
     store.state.slackTodoEvents = [...(store.state.slackTodoEvents ?? []), eventId].slice(-EVENTS_KEPT);
     store.save();
   }
@@ -124,7 +131,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     if (!asker) return { refused: NOT_LINKED, why: 'the asker is not linked to a GitHub account on People' };
     if (!asker.confirmed) return { refused: NOT_LINKED, why: 'the asker\'s Slack link is not confirmed' };
     if (!isMember(asker.login)) return { refused: 'You are not on this console\'s People list: ask an admin to add you, then try again.', why: 'the asker is not on People' };
-    return { login: asker.login };
+    return { login: spelled(asker.login) };
   }
 
   /** @returns {{owner: string|null}|{refused: string, why: string}} */
@@ -135,10 +142,10 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
       const named = slackPeople.askerFor(forWho.slackId);
       if (!named?.confirmed) return { refused: 'I don\'t know who that is on GitHub: their Slack account is not linked on People. Name their GitHub login instead, as `for @their-login`.', why: 'the person named is not linked on People' };
       if (!isMember(named.login)) return { refused: `@${named.login} is not on this console's People list.`, why: 'the person named is not on People' };
-      return { owner: named.login };
+      return { owner: spelled(named.login) };
     }
     if (!isMember(forWho.login)) return { refused: `@${forWho.login} is not on this console's People list.`, why: 'the person named is not on People' };
-    return { owner: forWho.login };
+    return { owner: spelled(forWho.login) };
   }
 
   async function linkTo(channel, ts) {
@@ -153,13 +160,17 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     return domain ? `https://${domain}.slack.com/archives/${channel}/p${ts.replace('.', '')}` : null;
   }
 
-  /** The thread's first message, for a todo named by nothing after the command. */
+  /**
+   * The thread's first message, for a todo named by nothing after the command.
+   * @returns {Promise<{text: string}|{error: string}>}  `error`: Slack's refusal, or that it was not reached
+   */
   async function parentText({ channel, threadTs }) {
     try {
       const read = await slack.thread({ channel, threadTs, before: threadTs, inclusive: true });
-      return read.messages?.find((m) => m.ts === threadTs)?.text ?? '';
-    } catch {
-      return '';
+      if (read.error) return { error: read.error };
+      return { text: read.messages?.find((m) => m.ts === threadTs)?.text ?? '' };
+    } catch (err) {
+      return { error: String(err?.message ?? err).split('\n')[0] };
     }
   }
 
@@ -180,7 +191,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     return once(mention.eventId, () => mentionNew(mention));
   }
 
-  async function mentionNew({ team = null, channel, user, ts, threadTs, text }) {
+  async function mentionNew({ eventId = null, team = null, channel, user, ts, threadTs, text }) {
     const thread = threadTs ?? ts;
     const answer = (markdown) => slack.reply({ channel, threadTs: thread, markdown });
     const command = todoCommand(text);
@@ -198,14 +209,22 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
       return { outcome: 'ignored', reason: `refused: ${owner.why}` };
     }
     let title = titleFromSlack(command.title, nameOf);
-    if (!title && threadTs) title = titleFromSlack(await parentText({ channel, threadTs }), nameOf);
+    if (!title && threadTs) {
+      const parent = await parentText({ channel, threadTs });
+      if (parent.error) {
+        await answer('I could not read this thread\'s first message to name the todo: say what it is after `todo`.');
+        console.warn('asks: todo refused', { channel, user, why: 'the thread\'s first message was not read', error: parent.error, from: 'mention' });
+        return { outcome: 'ignored', reason: 'refused: the thread\'s first message was not read' };
+      }
+      title = titleFromSlack(parent.text, nameOf);
+    }
     if (!title) {
       await answer('Say what the todo is after `todo`, or mention me in the thread it is about.');
       console.log('asks: todo refused', { channel, user, why: 'no title', from: 'mention' });
       return { outcome: 'ignored', reason: 'refused: nothing to name the todo' };
     }
     const url = await linkTo(channel, thread);
-    return addTodo({ by: person.login, owner: owner.owner, title, url, from: 'mention', channel, user, tell: answer });
+    return addTodo({ eventId, by: person.login, owner: owner.owner, title, url, from: 'mention', channel, user, tell: answer });
   }
 
   /**
@@ -217,7 +236,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     return once(shortcut.eventId, () => shortcutNew(shortcut));
   }
 
-  async function shortcutNew({ team = null, channel, user, ts, text = '', responseUrl = null }) {
+  async function shortcutNew({ eventId = null, team = null, channel, user, ts, text = '', responseUrl = null }) {
     const answer = (markdown) => slack.ephemeral({ responseUrl, channel, user, markdown });
     const person = await personFor(user, team);
     if (person.refused) {
@@ -227,10 +246,10 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     }
     const title = titleFromSlack(text, nameOf) || 'Follow up on a Slack message';
     const url = await linkTo(channel, ts);
-    return addTodo({ by: person.login, owner: person.login, title, url, from: 'shortcut', channel, user, tell: answer });
+    return addTodo({ eventId, by: person.login, owner: person.login, title, url, from: 'shortcut', channel, user, tell: answer });
   }
 
-  async function addTodo({ by, owner, title, url, from, channel, user, tell }) {
+  async function addTodo({ eventId, by, owner, title, url, from, channel, user, tell }) {
     let todo;
     try {
       todo = todos.add({ by, owner, title, links: url ? [url] : [], source: url ? { kind: 'slack', url } : { kind: 'slack' } });
@@ -240,8 +259,14 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
       console.log('asks: todo refused', { channel, user, why: err.message, from });
       return { outcome: 'ignored', reason: `refused: ${err.message}` };
     }
+    // Kept as handled before Slack is told: a reply that fails must not have the queue add the todo again.
+    markHandled(eventId);
     console.log('asks: todo added from Slack', { id: todo.id, by, owner, from, linked: Boolean(url) });
-    await tell(added(owner, by, todo.title, todo.id));
+    try {
+      await tell(added(owner, by, todo.title, todo.id));
+    } catch (err) {
+      console.warn('asks: todo added, Slack not told', { id: todo.id, from, error: String(err?.message ?? err).split('\n')[0] });
+    }
     return { outcome: 'added', todoId: todo.id, reason: `added todo ${todo.id}` };
   }
 
@@ -303,9 +328,12 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
       await replyInThread(todo, thread, line, 'handed over');
     }
     if (!to || to === by) return;
+    // Only a link that is confirmed and theirs alone: an email match can point at someone the work email was given to
+    // since, who must not read the todo or its note.
     const user = slackPeople.slackUserFor(to);
-    if (!user) {
-      console.log('todoSlack: no direct message, the new owner has no Slack link', { id: todo.id, to });
+    const linked = user ? slackPeople.askerFor(user) : null;
+    if (!user || !linked?.confirmed || !sameLogin(linked.login, to)) {
+      console.log('todoSlack: no direct message, the new owner has no confirmed Slack link', { id: todo.id, to, linked: Boolean(user) });
       return;
     }
     const url = todoUrl(todo.id);

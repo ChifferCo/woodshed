@@ -3695,7 +3695,11 @@ Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and
   `@b took <title>`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
   request merged). Only the title goes to the channel, never the notes or a hand-over's note. A todo linked to another
   workspace is never posted about. Whoever a todo is handed to gets a direct message with the note, the thread's link
-  (own workspace only) and the todo's, when People links them to a Slack user (`slackUserFor`, as assignee pings do).
+  (own workspace only) and the todo's, only when People links them to a Slack user by a confirmed link that is theirs
+  alone (`slackUserFor`, checked back with `askerFor`): an email match nobody confirmed may be someone the work email
+  went to since. Owners are kept in People's spelling of the login (`spellingOf`), so a lowercase Slack link or a
+  typed `@Login` names the todo's person as they sign in. A todo is marked handled as it is added, before Slack is told,
+  so a reply Slack fails on never adds it twice; the events log keeps a todo event without its text.
   Each event is handled once (`state.json`'s `slackTodoEvents`); Slack's switch on Console settings drops these as it
   drops questions.
 
@@ -3703,7 +3707,7 @@ The console logs `webhooks: Slack todo received`, then `asks: todo added from Sl
 its owner and `from` (`mention` or `shortcut`), or `asks: todo refused` with `why`, and never the message's text. Back
 in the thread: `todoSlack: replied in the thread` with `what` (`handed over`, `done`), `todoSlack: new owner told`,
 `todoSlack: not posted` with Slack's error, `todoSlack: not posted, the thread is not in this console's workspace`,
-`todoSlack: no direct message, the new owner has no Slack link`, and `todoSlack: the bot's workspace not read`. The
+`todoSlack: no direct message, the new owner has no confirmed Slack link`, and `todoSlack: the bot's workspace not read`. The
 Lambda logs `webhooks: Slack shortcut queued` or `webhooks: Slack interaction ignored`.
 
 ## QA sessions

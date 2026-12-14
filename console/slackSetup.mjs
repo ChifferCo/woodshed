@@ -11,6 +11,14 @@ import { CHANNEL_SCOPES, SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slac
  * `commands` for the "Add to Woodshed todos" message shortcut (todoSlack.mjs).
  */
 export const BOT_SCOPES = ['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'commands', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email'];
+/**
+ * The scopes the app is asked for and checked against: `commands` only with an events Request URL, which the shortcut's
+ * interactivity posts to; with none there is no shortcut to need it.
+ * @param {string|null} eventsUrl
+ */
+export function botScopes(eventsUrl) {
+  return eventsUrl ? BOT_SCOPES : BOT_SCOPES.filter((s) => s !== 'commands');
+}
 // The message shortcut's callback id: the webhook receivers queue only this one (providers/aws/webhooks/index.mjs).
 const TODO_SHORTCUT = 'woodshed_todo';
 
@@ -71,7 +79,7 @@ export function slackManifest({ name, eventsUrl }) {
     'oauth_config:',
     '  scopes:',
     '    bot:',
-    ...BOT_SCOPES.map((s) => `      - ${s}`),
+    ...botScopes(eventsUrl).map((s) => `      - ${s}`),
     'settings:',
     ...(eventsUrl ? ['  event_subscriptions:', `    request_url: ${q(eventsUrl)}`, '    bot_events:', '      - app_mention'] : []),
     ...(eventsUrl ? ['  interactivity:', '    is_enabled: true', `    request_url: ${q(eventsUrl)}`] : []),
@@ -164,7 +172,8 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
    * @returns {Promise<object>}  what the card and the dialog show; never a value
    */
   async function view({ recheck = false } = {}) {
-    const base = { eventsUrl: await readEventsUrl(), install: await installView(), canDisconnect: canDisconnect(), scopes: BOT_SCOPES, channelScopes: CHANNEL_SCOPES };
+    const base = { eventsUrl: await readEventsUrl(), install: await installView(), canDisconnect: canDisconnect(), channelScopes: CHANNEL_SCOPES };
+    base.scopes = botScopes(base.eventsUrl);
     base.manifest = slackManifest({ name: consoleName, eventsUrl: base.eventsUrl });
     const channel = slack.view().channel;
     if (!secrets || secrets.configured?.() === false) {
@@ -192,7 +201,7 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
       connected,
       // Slack said no to the saved token: the card says so, and Replace keys fixes it.
       bot: bot ? { ok: bot.ok, team: bot.team ?? null, name: bot.name ?? null, url: bot.url ?? null, error: bot.error ?? null, setBy: bot.setBy ?? null, setAt: bot.setAt ?? token?.changedAt ?? null } : null,
-      missingScopes: bot?.ok && Array.isArray(bot.scopes) ? BOT_SCOPES.filter((s) => !bot.scopes.includes(s)) : null,
+      missingScopes: bot?.ok && Array.isArray(bot.scopes) ? base.scopes.filter((s) => !bot.scopes.includes(s)) : null,
       signingSecret: Boolean(signing?.set),
       channel,
       channelName,
@@ -216,7 +225,7 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
     if (!token) throw shown('Paste the bot token first.');
     const who = await slack.identify(token);
     if (!who?.ok) throw shown(TOKEN_ERRORS[who?.error] ?? `Slack refused the token (${who?.error ?? 'no answer'}).`);
-    return { team: who.team, name: who.name, url: who.url, missingScopes: who.scopes ? BOT_SCOPES.filter((s) => !who.scopes.includes(s)) : null };
+    return { team: who.team, name: who.name, url: who.url, missingScopes: who.scopes ? botScopes(await readEventsUrl()).filter((s) => !who.scopes.includes(s)) : null };
   }
 
   /**

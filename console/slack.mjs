@@ -411,12 +411,14 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
    * @returns {Promise<boolean>}  whether Slack took it
    */
   async function ephemeral({ responseUrl = null, channel: to, user, markdown }) {
+    // Both take mrkdwn `text`, whose links are `<url|label>`, not Markdown's.
+    const text = String(markdown).replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s>|]+)\)/g, '<$2|$1>');
     if (responseUrl && RESPONSE_URL_RE.test(responseUrl)) {
       try {
         const res = await fetchImpl(responseUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text: markdown }),
+          body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }),
           signal: AbortSignal.timeout(POST_TIMEOUT_MS),
         });
         if (res.ok) return true;
@@ -425,7 +427,7 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
         console.warn('slack: shortcut answer not sent', { message: String(err?.message ?? err).split('\n')[0] });
       }
     }
-    return Boolean(await call('chat.postEphemeral', { channel: to, user, text: markdown }));
+    return Boolean(await call('chat.postEphemeral', { channel: to, user, text }));
   }
 
   /**

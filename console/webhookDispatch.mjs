@@ -191,20 +191,22 @@ export function createWebhookDispatch({ label, labelOf = null, config = null, fl
 
   function dispatchSlack(body, attempt) {
     const forTodos = body.type === 'shortcut' || (body.type === 'mention' && Boolean(todoSlack?.isCommand(body.text)));
+    // A todo's words are the todo's alone: the events log and its page get the event without them.
+    const kept = forTodos ? { ...body, text: '' } : body;
     // Kept in the events log: a mention is someone waiting for an answer that will not come.
     if ((body.type === 'mention' || body.type === 'shortcut') && webhookSwitch?.off('slack')) {
       webhookSwitch.dropped('slack');
-      events.record(body, { outcome: 'ignored', reason: 'Slack questions are switched off on Console settings' });
+      events.record(kept, { outcome: 'ignored', reason: 'Slack questions are switched off on Console settings' });
       return true;
     }
     if (forTodos) {
       if (!todoSlack) {
         console.log('webhooks: Slack todo dropped, this console adds no todos from Slack', { type: body.type });
-        events.record(body, { outcome: 'ignored', reason: 'Slack todos are off on this console' });
+        events.record(kept, { outcome: 'ignored', reason: 'Slack todos are off on this console' });
         return true;
       }
       console.log('webhooks: Slack todo received', { type: body.type, event: body.eventId ?? null, channel: body.channel ?? null });
-      return settle(body, () => (body.type === 'shortcut' ? todoSlack.fromShortcut(body) : todoSlack.fromMention(body)), body.eventId ?? null, attempt);
+      return settle(kept, () => (body.type === 'shortcut' ? todoSlack.fromShortcut(body) : todoSlack.fromMention(body)), body.eventId ?? null, attempt);
     }
     if (!asks || body.type !== 'mention') {
       console.log('webhooks: Slack message not for the console, deleted', { type: body.type ?? null, asks: Boolean(asks) });

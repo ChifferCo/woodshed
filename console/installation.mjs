@@ -621,6 +621,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const todoSlack = slack.canReply ? createTodoSlack({
     todos, slack, store, slackPeople, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null,
     isMember: (login) => (members ? members.isMember(login) : true),
+    spellingOf: (login) => (members ? members.view().members.map((m) => m.login).find((m) => m.toLowerCase() === String(login).toLowerCase()) ?? null : null),
   }) : null;
   todoSlack?.start();
   // The Review tab reads the session's branch on its project's repo.

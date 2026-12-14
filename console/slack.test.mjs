@@ -451,6 +451,9 @@ test('permalink asks chat.getPermalink as a read; ephemeral answers through a Sl
   assert.equal(await answering.ephemeral({ responseUrl: 'https://hooks.slack.com/app/T1/1/abc', channel: 'C1', user: 'U1', markdown: 'Added' }), true);
   assert.deepEqual(posts, [{ url: 'https://hooks.slack.com/app/T1/1/abc', auth: null, body: { response_type: 'ephemeral', replace_original: false, text: 'Added' } }]);
   posts.length = 0;
+  await answering.ephemeral({ responseUrl: 'https://hooks.slack.com/app/T1/1/abc', channel: 'C1', user: 'U1', markdown: 'Added: x · [Open it in Woodshed](https://console.example/todos/0000000a)' });
+  assert.equal(posts[0].body.text, 'Added: x · <https://console.example/todos/0000000a|Open it in Woodshed>', 'mrkdwn links, which both take');
+  posts.length = 0;
   await answering.ephemeral({ responseUrl: 'https://evil.example/hook', channel: 'C1', user: 'U1', markdown: 'Added' });
   assert.deepEqual(posts.map((p) => [p.url, p.body.channel, p.body.user]), [['https://slack.com/api/chat.postEphemeral', 'C1', 'U1']], 'never posted anywhere but Slack');
 });

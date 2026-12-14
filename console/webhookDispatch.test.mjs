@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createWebhookDispatch, messageToTrigger } from './webhookDispatch.mjs';
+import { eventDetail } from './webhookEvents.mjs';
 
 // What a whole message does, from the queue to the fleet, is in providers/aws/webhookQueue.test.mjs.
 const label = { source: 'github', type: 'label', number: 7, kind: 'issue', title: 'x', label: 'woodshed', login: 'joel', receivedAt: 't', deliveryId: 'd' };
@@ -134,4 +135,19 @@ test('a todo mention and the todo shortcut go to todoSlack, any other mention to
   const without = createWebhookDispatch({ label: 'woodshed', fleet, asks, events: { record: (b, r) => recorded.push(r.reason) } });
   assert.equal(await without.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:2' }) }), true);
   assert.equal(recorded.at(-1), 'Slack todos are off on this console');
+});
+
+test('a todo\'s words never reach the events log, switched off or not; a question\'s still do', async () => {
+  const details = [];
+  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'added' }; }, async fromShortcut() { return { outcome: 'added' }; } };
+  const asks = { async handleMention() { return { outcome: 'started' }; } };
+  let off = false;
+  const webhookSwitch = { off: () => off, dropped() {} };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet: { webhooksAlive() {} }, asks, todoSlack, webhookSwitch, events: { record: (b) => details.push(eventDetail(b)) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo the secret plan' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how do retries work?' }) });
+  off = true;
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E3', text: '<@B1> todo the other secret' }) });
+  assert.deepEqual(details, ['', 'how do retries work?', '']);
 });

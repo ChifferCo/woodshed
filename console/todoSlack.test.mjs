@@ -14,16 +14,17 @@ const PEOPLE = {
   G1: { name: 'Gus', member: false, team: 'T1' },
 };
 const LINKS = { U1: { login: 'ana', confirmed: true }, U2: { login: 'sam', confirmed: true }, U3: { login: 'una', confirmed: false } };
-const SLACK_OF = { ana: 'U1', sam: 'U2' };
+// una's link is an email match nobody confirmed; bo's Slack user is under two handles, so it is nobody's.
+const SLACK_OF = { ana: 'U1', sam: 'U2', una: 'U3', bo: 'U5' };
 
-function setup({ members = ['ana', 'sam', 'una'], permalink = null, identify = { ok: true, url: 'https://acme.slack.com/' }, parent = 'Rotate the Bedrock key before Friday', replyOk = true } = {}) {
+function setup({ members = ['ana', 'sam', 'una', 'bo'], permalink = null, identify = { ok: true, url: 'https://acme.slack.com/' }, parent = 'Rotate the Bedrock key before Friday', replyOk = true, reply = null, thread = null } = {}) {
   const store = { state: {}, save() {} };
   let n = 0;
   const todos = createTodos(store, { newId: () => `0000000${++n}`.slice(-8) });
   const calls = { replies: [], dms: [], ephemeral: [], permalinks: [], threads: [] };
   const slack = {
     async person(user) { return PEOPLE[user] ?? null; },
-    async reply(args) { calls.replies.push(args); return replyOk; },
+    async reply(args) { calls.replies.push(args); if (reply) return reply(args); return replyOk; },
     async dm(args) { calls.dms.push(args); return true; },
     async ephemeral(args) { calls.ephemeral.push(args); return true; },
     async identify() { return identify; },
@@ -33,12 +34,15 @@ function setup({ members = ['ana', 'sam', 'una'], permalink = null, identify = {
     },
     async thread(args) {
       calls.threads.push(args);
+      if (thread) return thread(args);
       return { messages: [{ user: 'U2', ts: args.threadTs, text: parent }], truncated: false };
     },
   };
   const slackPeople = { askerFor: (id) => LINKS[id] ?? null, slackUserFor: (login) => SLACK_OF[login] ?? null };
   const todoSlack = createTodoSlack({
-    todos, slack, store, slackPeople, publicUrl: 'https://console.example', isMember: (login) => members.includes(login),
+    todos, slack, store, slackPeople, publicUrl: 'https://console.example',
+    isMember: (login) => members.some((m) => m.toLowerCase() === login.toLowerCase()),
+    spellingOf: (login) => members.find((m) => m.toLowerCase() === login.toLowerCase()) ?? null,
   });
   todoSlack.start();
   return { todos, todoSlack, calls, store };
@@ -243,4 +247,40 @@ test('no thread reply while the bot\'s workspace is unknown; a refused post chan
   assert.equal(refused.todos.setDone(r.id, 'ana', true).doneBy, 'ana');
   await settle();
   assert.equal(refused.calls.replies.length, 1);
+});
+
+test('a login is kept as People spells it, so its person sees the todo whatever case Slack or the mention used', async () => {
+  const { todos, todoSlack } = setup({ members: ['Ana', 'Sam'] });
+  await todoSlack.fromMention(mention({ eventId: 'a', text: '<@UBOT> todo mine' }));
+  await todoSlack.fromMention(mention({ eventId: 'b', text: '<@UBOT> todo for @SAM theirs' }));
+  await todoSlack.fromMention(mention({ eventId: 'c', text: '<@UBOT> todo for <@U2> also theirs' }));
+  assert.deepEqual(todos.list('Ana', { scope: 'mine' }).map((t) => [t.owner, t.title, t.createdBy]), [['Ana', 'mine', 'Ana']]);
+  assert.deepEqual(todos.list('Sam', { scope: 'mine' }).map((t) => t.title).sort(), ['also theirs', 'theirs']);
+});
+
+test('the direct message goes only to a confirmed Slack link that is the new owner\'s alone', async () => {
+  const { todos, calls } = setup();
+  for (const to of ['una', 'bo']) {
+    const todo = todos.add({ by: 'ana', title: `for ${to}`, links: ['https://acme.slack.com/archives/C0123456/p1765000000000100'] });
+    todos.handOver(todo.id, 'ana', to, { note: 'private' });
+  }
+  await settle();
+  assert.equal(calls.dms.length, 0, 'an unconfirmed email match, and a Slack user under two handles, get nothing');
+  assert.equal(calls.replies.length, 2, 'the thread still hears, by title');
+});
+
+test('a reply Slack fails on after the todo is added does not add it again when the queue hands the event back', async () => {
+  let fail = true;
+  const { todos, todoSlack } = setup({ reply: async () => { if (fail) { fail = false; throw new Error('slack: rate limited'); } return true; } });
+  assert.equal((await todoSlack.fromMention(mention({ text: '<@UBOT> todo once only' }))).outcome, 'added');
+  assert.equal((await todoSlack.fromMention(mention({ text: '<@UBOT> todo once only' }))).outcome, 'duplicate');
+  assert.equal(todos.list('ana').length, 1);
+});
+
+test('a thread Slack would not read is said, not taken for a missing title', async () => {
+  const { todos, todoSlack, calls } = setup({ thread: async () => { throw new Error('fetch failed'); } });
+  const result = await todoSlack.fromMention(mention({ text: '<@UBOT> todo' }));
+  assert.equal(result.reason, "refused: the thread's first message was not read");
+  assert.match(calls.replies[0].markdown, /could not read this thread's first message/);
+  assert.equal(todos.list('ana').length, 0);
 });
