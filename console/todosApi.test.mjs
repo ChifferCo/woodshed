@@ -71,3 +71,24 @@ test('start is refused where the console cannot start one, and answers with the 
   assert.deepEqual(started, { code: 201, body: { id: 'bbbb2222' } });
   assert.deepEqual(seen, [['mia', u.body.id, 'claude']]);
 });
+
+test('a handle typed for an owner or a hand-over is kept as People has it, and one People lacks is refused', async () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const people = ['Mia-Dev', 'sam'];
+  const api = createTodosApi({
+    todos, personLogin: (typed) => people.find((p) => p.toLowerCase() === typed.toLowerCase()) ?? null,
+    readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; },
+  });
+  const ask = async (login, path, body) => {
+    const res = {};
+    await api.handle({ req: { method: 'POST', url: path, body }, res, route: todosRoute(path), login });
+    return res.answer;
+  };
+  const added = await ask('sam', '/api/my/todos', { title: 'For Mia', owner: '@mia-dev' });
+  assert.equal(added.body.owner, 'Mia-Dev');
+  assert.equal(todos.list('Mia-Dev').length, 1, 'Mia sees it');
+  assert.match((await ask('sam', '/api/my/todos', { title: 'x', owner: 'nobody-here' })).body.error, /not on this console's People list/);
+  const mine = await ask('sam', '/api/my/todos', { title: 'Mine' });
+  assert.equal((await ask('sam', `/api/my/todos/${mine.body.id}/hand-over`, { to: 'MIA-DEV' })).body.owner, 'Mia-Dev');
+  assert.equal((await ask('Mia-Dev', `/api/my/todos/${mine.body.id}/hand-over`, { to: null })).body.owner, null, 'the team as it is');
+});
