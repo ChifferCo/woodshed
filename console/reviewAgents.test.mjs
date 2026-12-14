@@ -104,11 +104,11 @@ test('Codex runs on the author\'s own sign-in when they use it for reviews, as i
   assert.deepEqual(await agents.forReview({ login: null }), { agents: ['claude', 'codex'], choice: null, leftOut: [], codexLogin: null, codexVia: 'key', why: null, keysUnread: false, expanded: true }, 'nobody\'s own');
 });
 
-test('an author whose ChatGPT login has expired gets Codex on the team key, and is told why', async () => {
+test('an author whose saved ChatGPT access token ran out gets Codex on the team key, and is told why', async () => {
   const agents = setup({ codexOwn: ['old'] });
   const r = await agents.forReview({ login: 'old' });
   assert.deepEqual([r.agents, r.codexLogin, r.codexVia], [['claude', 'codex'], null, 'key']);
-  assert.match(r.why, /expired/);
+  assert.match(r.why, /out of date in the console \(the login itself may still work\)/);
 });
 
 test('nobody\'s own choice or sign-in counts for a review with no login: the team keys decide', async () => {

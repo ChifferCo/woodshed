@@ -1373,6 +1373,15 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-row.is-moved { background: var(--amber-tint); }
 .home-moved { font: 400 11px/1.4 var(--mono); color: var(--amber-ink); }
 .home-row.is-compact .home-moved { margin-left: auto; }
+/* A section's rows nest as the rail's do (home.cjs treeOf): under the session they were started from, a `line` rule down
+   their left. A parent no row is for is a head line: its name and its count. Sessions that share a pull request are one
+   row, their names joined by a `meta` dot. */
+.home-kids { list-style: none; margin: 0; padding: 0; }
+.home-sub { list-style: none; margin: 0 0 0 22px; padding: 0; border-left: 2px solid var(--line); }
+.home-row.is-head { gap: 8px; padding: 8px 12px; }
+.home-row.is-head .home-row-title { font-size: 13px; }
+.home-group-count { font: 400 11px/1.4 var(--mono); color: var(--meta); white-space: nowrap; }
+.home-row-and { color: var(--meta); }
 /* Nothing needs the person: one sentence with a green tick, and what is at work under it. */
 .home-clear { display: flex; flex-direction: column; gap: 4px; }
 .home-clear-head { margin: 0; font-size: 18px; font-weight: 600; }
@@ -1889,6 +1898,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-ask-text { margin: 0 0 8px; font-size: 14px; line-height: 1.6; }
 .chat-ask-text p:only-child { font-weight: 600; }
 .chat-ask-q > ol { margin: 0 0 6px; padding-left: 1.4em; color: var(--sub); }
+.chat-plan .chat-said { font-size: 14px; }
 .chat-ask-q + .chat-ask-q { margin-top: 8px; }
 .chat-ask-q > ol > li.is-picked { color: var(--ink); font-weight: 600; }
 .chat-opts { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; }
@@ -1919,6 +1929,11 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-foot { flex: none; padding: 4px 0 16px; background: var(--ground); }
 .chat-status { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; font-size: 12.5px; color: var(--sub); }
 .chat-status:empty { display: none; }
+/* The thread is behind the agent (a read failed, or has not answered): neutral, nothing asks for the person. */
+.chat-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; color: var(--sub); }
+.chat-stale:empty { display: none; }
+.chat-stale b { font-weight: 600; color: var(--ink); }
+.chat-stale .btn { flex: none; margin-left: auto; }
 .chat-status b { font-weight: 600; color: var(--ink); }
 .chat-status.is-working b { color: var(--slate); }
 .chat-clock { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }

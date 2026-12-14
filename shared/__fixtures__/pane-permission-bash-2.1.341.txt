@@ -1,0 +1,23 @@
+● Bash({ [ -s a.txt ] && [ "$(tail -c1 a.txt | od -An -c | tr -d ' ')" != '\n' ] && printf '\n' >>
+      a.txt; printf 'world\n' >> a.txt; } && tail -n 1 a.txt)
+  ⎿  Waiting…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Append 'world' line to a.txt and show last line
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ { [ -s a.txt ] && [ "$(tail -c1 a.txt | od -An -c | tr -d ' ')" != '\n' ] && printf '\n' >>
+ │  a.txt; printf 'world\n' >> a.txt; } && tail -n 1 a.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Contains brace with quote character (expansion obfuscation)
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+───────────────────────────────────────────────────────────────────────────── append-world-to-file ─
+

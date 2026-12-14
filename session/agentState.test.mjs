@@ -72,6 +72,23 @@ test('an agent in Herdr is read by Herdr first, with its own reader behind it', 
   assert.deepEqual(codex(input({ paneText: SHELL, now: STARTING_MS + 1 })), { state: 'not-running', source: 'pane' });
 });
 
+test('claude in Herdr at its prompt with a background shell running is done, not working', () => {
+  // Measured on Claude Code 2.1.346: its Stop hook says done, its record `working` with "1 shell still running", and its
+  // screen shows its prompt, the footer saying `1 shell · ↓ to manage`.
+  const record = { app: 'claude-code', state: 'working', msg: '1 shell still running' };
+  const atPrompt = [...CLAUDE_AT_PROMPT.split('\n').slice(0, -1), '  ⏵⏵ auto mode on · 1 shell · ↓ to manage'].join('\n');
+  const claude = stateReader({ terminal: 'herdr' });
+  assert.deepEqual(claude(input({ paneText: atPrompt, hook: hook('done'), herdrStatus: record })), { state: 'done', source: 'hook' });
+  // A turn going draws `esc to interrupt`: Herdr's working stands, whatever hook was last.
+  const working = readFileSync(new URL('../shared/__fixtures__/pane-working.txt', import.meta.url), 'utf8');
+  assert.deepEqual(claude(input({ paneText: working, hook: hook('done'), herdrStatus: record })), { state: 'working', source: 'herdr' });
+  // A turn its hook says is going, and a done that came from the pane alone (no hook yet), are not claude's own done.
+  assert.deepEqual(claude(input({ paneText: atPrompt, hook: hook('working'), herdrStatus: record })), { state: 'working', source: 'herdr' });
+  assert.deepEqual(claude(input({ paneText: atPrompt, hook: null, herdrStatus: record })), { state: 'working', source: 'herdr' });
+  // Only claude's reader reads it so: withHerdr alone, with no screen, keeps Herdr's working.
+  assert.deepEqual(withHerdr({ state: 'working', source: 'herdr' }, { state: 'done', source: 'hook' }), { state: 'working', source: 'herdr' });
+});
+
 test('a QA run is read from its marker, whatever the terminal', () => {
   for (const terminal of ['tmux', 'herdr']) {
     const qa = stateReader({ qa: true, terminal });
@@ -123,4 +140,22 @@ test('Antigravity CLI: its screen first, its hooks where the screen says nothing
   // A screen this cannot read (a trace in the scrollback, a dialog of its own): the hook's word, if it is this run's.
   assert.deepEqual(agy(input({ paneText: 'agy is drawing', agentOpen: true, hook: hook('working') })), { state: 'working', source: 'hook' });
   assert.deepEqual(agy(input({ paneText: 'agy is drawing', agentOpen: true, hook: hook('working'), startedAt: NOW })), { state: 'done', source: 'pane' });
+});
+
+// A message is taken once claude's transcript holds it: a slash command it runs itself (/compact, /model) fires no hook
+// and may show no turn, and without this the next message waited out TAKEN_MS.
+test('takenInRecord: a message or command of the person\'s recorded since the Enter, and nothing older', async () => {
+  const { takenInRecord } = await import('./agentState.mjs');
+  const sentAt = Date.parse('2026-12-11T10:00:00.000Z');
+  const record = (at, content) => JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content } });
+  const compact = '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>';
+  assert.equal(takenInRecord({ text: record('2026-12-11T10:00:00.400Z', compact), partial: false }, sentAt), true);
+  assert.equal(takenInRecord({ text: record('2026-12-11T10:00:01.000Z', 'Make it faster'), partial: false }, sentAt), true);
+  // The previous turn's message, and claude's own bookkeeping after it, are not this one.
+  const older = [record('2026-12-11T09:58:00.000Z', 'Earlier message'),
+    JSON.stringify({ type: 'system', subtype: 'turn_duration', timestamp: '2026-12-11T10:00:00.500Z' })].join('\n');
+  assert.equal(takenInRecord({ text: older, partial: false }, sentAt), false);
+  assert.equal(takenInRecord(null, sentAt), false);
+  // The previous message, recorded a moment before this one was typed, is not this one.
+  assert.equal(takenInRecord({ text: record('2026-12-11T09:59:59.500Z', 'Earlier message'), partial: false }, sentAt), false);
 });

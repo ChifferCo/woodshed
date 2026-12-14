@@ -45,7 +45,7 @@ test('a post goes to the channel as the bot, with the token read for that post',
   assert.deepEqual(calls.reads, [SLACK_TOKEN_SECRET]);
   assert.equal(calls.posts[0].url, 'https://slack.com/api/chat.postMessage');
   assert.equal(calls.posts[0].headers.authorization, 'Bearer xoxb-1');
-  assert.deepEqual(calls.posts[0].body, { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>' });
+  assert.deepEqual(calls.posts[0].body, { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>', unfurl_links: false, unfurl_media: false });
 });
 
 test('a post made as a person uses their own token for the post and its thread reply, and never reads the bot\'s', async () => {
@@ -70,7 +70,7 @@ test('the decision brief is a reply in the thread of the pull request\'s post', 
   const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });
   assert.deepEqual(await slack.postPr({ title: 'Add GTM', url: 'https://github.com/o/r/pull/7', brief: '**Merge risk:** Low: docs' }), { channel: 'C0123456789', ts: '1730000000.000100' });
   assert.deepEqual(calls.posts.map((p) => p.body), [
-    { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>' },
+    { channel: 'C0123456789', text: 'Add GTM <https://github.com/o/r/pull/7|#7>', unfurl_links: false, unfurl_media: false },
     { channel: 'C0123456789', thread_ts: '1730000000.000100', markdown_text: '**Merge risk:** Low: docs', unfurl_links: false },
   ]);
 });

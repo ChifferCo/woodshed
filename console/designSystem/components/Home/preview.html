@@ -1,4 +1,4 @@
-<!-- @dsCard group="Pages" height=820 subtitle="Home: the rail's entry, the summary grouped by what needs you with its actions, the orchestrator's conversation, and Live" -->
+<!-- @dsCard group="Pages" height=880 subtitle="Home: the rail's entry, the summary grouped by what needs you with its actions, the orchestrator's conversation, and Live" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5}
@@ -38,6 +38,8 @@
  .work{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--stopped);font-size:13px}
  .composer{border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--meta);font-size:15px}
  .quiet{margin:0;font-size:13px;color:var(--sub)}
+ .sub{margin-left:22px;border-left:2px solid var(--line)}
+ .gc{font:400 11px "Red Hat Mono",monospace;color:var(--meta);margin-left:8px}
 </style>
 <div class="frame">
  <div class="rail"><div class="entry">Home <span style="display:inline-flex;align-items:center;gap:5px;font:400 11px 'Red Hat Mono',monospace;color:var(--slate)"><span style="width:7px;height:7px;border-radius:50%;background:var(--slate)"></span>working</span><span class="count">1 needs you</span></div></div>
@@ -53,8 +55,9 @@
    <div class="head">Needs a fix<span>2</span></div>
    <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26343 ✗</span>Keep the time zone on recurring invoices</span><span class="text">2 of 46 checks failing</span></div><button class="open">Tell it to fix</button><button class="open">Open</button></div>
    <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26352 ✗</span>Session names on Codex</span><span class="text">Changes requested</span></div><span class="fixing">fixing…</span><button class="open">Open</button></div>
-   <div class="head">Ready to merge<span>2</span></div>
-   <div class="row"><div class="body"><span class="name"><span class="chip">PR #26329 ✓</span>Move invoice totals to the server</span><span class="text">Approved, 46 checks passed</span></div><button class="open">Open</button></div>
+   <div class="head">Ready to merge<span>3</span></div>
+   <div class="row" style="padding:7px 12px"><span class="name" style="font-size:13px">Plan the billing page</span><span class="gc">2 of 7 sessions</span></div>
+   <div class="sub"><div class="row"><div class="body"><span class="name"><span class="chip">PR #26329 ✓</span>Cover the invoice totals with tests <span class="s">·</span> Move invoice totals to the server</span><span class="text">Approved, 46 checks passed</span></div><button class="open">Open</button></div></div>
    <div class="row moved"><div class="body"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer when the queue drains</span><span class="text">Approved, 46 checks passed</span><span class="mark">moved from Needs a fix · 15:41</span></div><button class="open">Open</button></div>
    <div class="head">In progress · nothing for you yet<span>1</span></div>
    <div class="row" style="padding:7px 12px"><span class="chip draft">PR #26700</span><span class="name" style="font-size:13px">Crowded pane bar</span><span class="text" style="font-size:12.5px">Draft, 31 of 46 checks passed, 15 running</span></div>

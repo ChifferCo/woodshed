@@ -1791,10 +1791,10 @@ test('a project removed during a check that gives up writes nothing, on its repo
   assert.deepEqual([defaultRepo.comments, github.comments, gaveUp, store.state.slackPending], [[], [], [], []]);
 });
 
-test('the console posts a watched session\'s passed pull request as its owner, once, with the brief in the thread and nothing asked of the session', async (t) => {
+test('the console posts a watched session\'s passed pull request as its owner, once, as its title and link alone, and nothing asked of the session', async (t) => {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
-  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')] });
+  const { store, session, github, dropped } = setup({ reviews: [verdict('APPROVED')], pull: QA_LABELLED });
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const told = [];
   const posts = [];
@@ -1813,7 +1813,9 @@ test('the console posts a watched session\'s passed pull request as its owner, o
   assert.equal(posts[0].as, 'xoxe-OWNER', 'with the owner\'s own token');
   assert.equal(posts[0].mention, null, 'no one is tagged');
   assert.equal(posts[0].onlyTo, 'C0123ABCDEF', 'bound to the channel the owner agreed to');
-  assert.ok(posts[0].brief && posts[0].url && posts[0].title, 'the title, the link and the decision brief for the thread');
+  assert.ok(posts[0].url && posts[0].title, 'the title and the link');
+  assert.equal(posts[0].brief, null, 'no brief in a thread: the owner follows their own pull request');
+  assert.equal(posts[0].tier, undefined, 'and no merge risk on the line');
   assert.match(store.state.slackOwnerPosted[0].key, /#\d+$/, 'remembered by repo and number, once per pull request');
   const pull = github.pull;
   github.pull = async (n) => ({ ...(await pull(n)), head: { sha: 'bbbbbbb2' } });

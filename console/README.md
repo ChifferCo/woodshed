@@ -12,7 +12,9 @@ one row: a **Mine | Everyone** switch, **+ New session**, and on Everyone a **Pe
 of its own: `/all` (Everyone) shows the shared sessions in the pane, with a status filter, and `/` (Mine) shows New
 session. **People** filters Everyone by who started a session (it takes several people; `?by=<login>,<login>` in
 the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
-`all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, with a **Live**
+`all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, each nested as
+the rail nests them (under the session they were started from, `2 of 7 sessions`, and one row for sessions sharing a
+pull request), with a **Live**
 column of what changed while the page was open, all from the session list and its live stream, with no model call
 (`public/home.cjs`, designSystem/components/Home). A Needs you row whose session runs has an **Answer** box and a Needs
 a fix row **Tell it to fix** (fixed words: what failed and where to read why), each sent to that session as its own
@@ -111,6 +113,18 @@ screen: one not displayed (a phone on its list, another tab) never takes the win
 20 columns or 5 rows: a frame squeezed to nothing for a moment as the page changes would make xterm's fit its 2x1
 minimum, tmux would draw every device's screen at 2 columns, and claude's lines would stay that narrow in their history.
 The last size stays until the next resize.
+
+**Local echo on the TUI tab.** On a console far from the person each key would show only once the session echoed it,
+a round trip later. So while echoes are slow (their median over 60 ms, off again below 45) the page draws each printable
+key at the cursor at once, underlined, with a cursor after it, and the session's echo then takes its place, as mosh does
+(`public/terminalEcho.cjs` decides, `terminalPage.js` draws over xterm's screen). Backspace over a key not echoed yet
+takes it off at once. The keys go to the session as they always did: nothing is held back. An echo that disagrees, or
+none within a few echoes' time (a menu's choice, a y/n), drops every prediction, so the screen is whatever the session
+drew, and none is drawn again until an echo matches. After Enter, an arrow or a paste the cursor may be anywhere, so
+keys are drawn again once that key had an echo and a half's time or one of theirs was echoed. Only on the agent's
+terminal, on the main screen as tmux titles it (not a full-screen program or copy mode), with the cursor shown; never on
+the Terminal tab. Nearby, echoes are fast and nothing is drawn: the terminal is exactly as it was. The console's
+connection to ttyd has Nagle off, so a key and its echo are never held behind an ack.
 
 The page adds the text editor's keys xterm leaves out (`editorKey`). On a Mac, ⌘← and ⌘→ go to the start and end of the
 line, as a Mac's own terminals have them: xterm sends nothing for ⌘ with an arrow, so the page sends Home and End
@@ -1045,8 +1059,10 @@ something that is not a plain model or effort name shows plain `default` too. It
 (`codexModels.mjs`): `GET https://chatgpt.com/backend-api/codex/models?client_version=<codex's version>`, asked with
 your own Codex sign-in, or the team's OpenAI key with none, kept 10 minutes. A model OpenAI ships shows the day it
 ships, and a start is refused with a model or effort the list does not offer. The console never refreshes a ChatGPT
-sign-in, since that rotates the refresh token your sessions hold: with its access token expired, or OpenAI not
-answering, the menus are your last list read, or else codex's built-in list (`BUILT_IN`, from `codex debug models
+sign-in, since that rotates the refresh token your sessions hold. With its saved access token run out (your login may
+still work; only the console's copy is out of date), the team's OpenAI key reads the list when there is one, and a line
+under the menus says it is the team's. With no team key, or OpenAI not answering, the menus are your last list read,
+or else codex's built-in list (`BUILT_IN`, from `codex debug models
 --bundled` of the image's codex), and a line under them says so. `CODEX_CLIENT_VERSION` follows the image's
 `CODEX_VERSION`, which `codexModels.test.mjs` checks; refresh `BUILT_IN` with it.
 
@@ -1200,10 +1216,10 @@ to an address that only a computer running claude answers, the person pastes the
 console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
 runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
 no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
-console posts it itself (`prAnnouncer.mjs`, `postForOwner`) exactly as it does a shared session's, only with the owner's
-token on `chat.postMessage`: the same message (`PR title #number 🟢 Low risk`), the same channel choice (the project's own,
-else Console settings'), the decision brief in the thread, and no one tagged. It waits for the QA check as the bot's post
-does, writes nothing on GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
+console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's token on `chat.postMessage`, to the bot's
+channel choice (the project's own, else Console settings'): only `PR title #number`, the number linked, with no merge risk,
+no decision brief in a thread and no one tagged, since the owner follows their own pull request. So it waits for no QA check, writes nothing on
+GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
 anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
 back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel
 (`not_in_channel`), posts nothing and logs why. Turning the switch Off disconnects: it revokes the access and refresh token
@@ -1249,11 +1265,29 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   started once per stretch of hours: one its person stopped, or one that failed to start, waits for the next; one that
   stopped by itself starts again, three times at most. A start the console refused is tried again after 10 minutes,
   and Right now says why. Turned off, it starts no more, and one running goes back on its person's own limits.
-- Not built yet, and kept for it: waking it when something needs its person (outside the hours with `wake`, or with
-  `needed`), and `send`, sending the answers it is sure of. Its rules say to draft.
+- **Woken when something needs its person.** With **When it runs** `needed`, or outside the hours with `wake`, the
+  console watches the person's own private sessions (`watch`: each change to one as the fleet saves it, and each tick
+  for its pull requests' chips, `prChips.mjs`): one that starts to ask them something (`needs-you`), fails to start, or
+  stops with its work unfinished (not by a person, not an idle pause, not after its turn was done), and a pull request
+  of theirs that becomes ready to merge (approved, no check failing or running), gets a failing check, or has changes
+  asked for. Their orchestrator and review and QA runs never count. What happens in 30 seconds (`WAKE_BATCH_MS`) is
+  gathered, anything no longer true by then (a question answered) is left out, and the orchestrator is resumed, or
+  started if it never ran, by the same start as its hours, and sent one note: `[Woodshed] While you were stopped: "Fix
+  the sync" (a1b2c3d4) asks a question or waits for an approval · PR #12 checks failed, from "…" (…)`. It names ids,
+  titles, pull request numbers and the console's stop reasons only, so a session that has seen production data is
+  named and nothing more. One running is sent nothing (its rules have it follow the sessions), one starting gets the
+  note once it is at its prompt, and one stopping is woken once it has stopped. A woken one is not held for hours: it
+  pauses on its person's own limits. A refused start is shown on My settings, as in the hours, and not asked again for
+  10 minutes. In the hours nothing is woken (one its person stopped stays stopped), nor with `off` outside them. A
+  console that just started has seen nothing change yet, so what was already waiting wakes nothing: a pull request a
+  session already had is read for the first time after the start, and that read is where it stands, not a change. Shared sessions
+  assigned to the person are not watched.
+- Not built yet, and kept for it: `send`, sending the answers it is sure of. Its rules say to draft.
 - The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,
   `working hours ended, stopping once its turn is over`, `stopping, its working hours ended` and `back on its person's
-  session limits`, and `userSettings: orchestrator changed` with what was saved.
+  session limits`; for a wake, `something needs its person` with the session and its kinds, then `woken, something needs
+  its person`, `started, something needs its person`, `told while it starts`, or `not woken` with `why`; and
+  `userSettings: orchestrator changed` with what was saved.
 
 ### Sessions that start sessions
 
@@ -1736,7 +1770,8 @@ claude:
     relay passes each call on to the console's `/chatgpt/backend-api/`, where the proxy puts the author's access token
     and account on Codex's API (`codex/…`) and the account check (`wham/accounts/check`), and refuses the rest of
     ChatGPT, such as the author's chats. The console never refreshes the login (`codexModels.mjs` says why): one whose
-    access token has expired is not used. codex first tries a websocket, which the relay does not carry, and falls
+    saved access token has run out is not used. That is the console's copy out of date, not the login ending: saving it
+    again, or a Codex session's stop, renews it. codex first tries a websocket, which the relay does not carry, and falls
     back to https after five tries, a few seconds.
   - `key` for an API key, which the proxy puts on `/openai` in place of the team key.
 
@@ -1748,7 +1783,7 @@ claude:
   The proxy checks the switch and the sign-in at each call, so one turned off or expired mid-review stops being used
   at once.
 - **The team's `openai-api-key`**, on `/openai`, for everyone else (`REVIEW_CODEX_AUTH=key`), and for an author whose
-  saved ChatGPT login has expired.
+  saved ChatGPT login's access token has run out in the console.
 
 Grok Build and OpenCode review the same way, on the author's own sign-in alone, which the console's review agent proxy
 (`reviewAgentProxy.mjs`) adds to each call; the session holds only its `SESSION_TOKEN`, as the agent's API key:
@@ -3027,7 +3062,7 @@ A Claude token, Codex sign-in or own sign-in for another agent written straight 
 
 When a shared session opens a pull request, the console posts it to its
 project's Slack channel (below) as `PR title #number 🟢 Low risk` (the number linked to the pull request) (🟡 Medium, 🔴 High, or
-`⚪ Risk not posted` without a trusted merge risk check), with its decision
+`⚪ Risk not posted` without a trusted merge risk check), with no link preview, and with its decision
 brief (below) as a reply in that post's thread, once, and only after it has earned it by the
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
 the default branch every 10 minutes): the `review`'s latest verdict is APPROVE, and every
@@ -3967,7 +4002,7 @@ Tests: `node --test woodshed/console/*.test.mjs`.
 ## Review models
 
 A person picks the model each reviewer runs on, on My settings' Reviews card (a Model column beside each reviewer) or with
-`woodshed config set review-models claude=sonnet,codex=gpt-5.5`. Picks are kept with their settings (`userSettings.mjs`,
+`woodshed config set review-models claude=sonnet,codex=gpt-6.3-astra`. Picks are kept with their settings (`userSettings.mjs`,
 `reviewModels`; `POST /api/my/reviews` with `{"models": {…}}`, which leaves who reviews as it is) and checked by
 `shared/agents.cjs` (`reviewModelOk`: Claude Code takes opus, sonnet, haiku or fable; the others a model name; OpenCode's
 is `provider/model`). When a review starts, `reviewAgents.forReview` hands the picks of the reviewers that run to the
