@@ -1,0 +1,15 @@
+<!-- @dsCard group="Panes" height=250 subtitle="A session out of memory, near it, or not answering" -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
+<style>
+ body{margin:0;padding:24px;background:var(--stopped);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif}
+ .notice{margin:0 0 12px;padding:8px 12px;background:var(--ground);border-bottom:1px solid var(--line);border-left:4px solid var(--amber);font-size:13px;line-height:1.45;color:var(--ink)}
+ .notice.bad{border-left-color:var(--bad)}
+ .notice p{margin:0}
+ .notice b{font-weight:700;color:var(--amber-ink)}
+ .notice.bad b{color:var(--bad)}
+ .when{font:11.5px "Red Hat Mono",ui-monospace,monospace;color:var(--sub)}
+ .next{margin-top:2px!important;color:var(--sub)}
+</style>
+<div class="notice bad"><p><b>Out of memory</b> a process in this session was killed for using more memory than the session has (its limit is 8 GB). It may have been Claude, a dev server or a test run: a tab that stopped loading is why. <span class="when">· 2 min ago</span></p><p class="next">Ask Claude to run less at once (one dev server, a smaller test run), or stop the session and resume it to start again with its memory free.</p></div>
+<div class="notice"><p><b>Nearly out of memory</b> 7.5 GB of 8 GB in use. <span class="when">· just now</span></p><p class="next">Past its limit a process is killed. Stop what is not needed (a second dev server, a watcher), or ask Claude to.</p></div>
+<div class="notice bad"><p><b>Not answering</b> the session's status has not answered for over a minute. <span class="when">· 1 min ago</span></p><p class="next">It may be out of memory. Stop it and resume it if it does not come back in a few minutes.</p></div>

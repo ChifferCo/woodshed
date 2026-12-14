@@ -2962,7 +2962,8 @@
     return h('div', { class: 'ended' },
       h('h2', null, stoppedHeading(s, paused)),
       W.isPrivate(s)
-        ? [h('p', null, W.agentOf(s) !== 'claude'
+        // Killed for memory, it never ran its stop: the notice over the page says what that leaves.
+        ? [s.memory?.kind === 'container' ? h('p', null, `Resume starts ${W.agentOf(s)} again on the same branch, from what it last pushed.`) : h('p', null, W.agentOf(s) !== 'claude'
           ? `Work in progress is committed and pushed to the branch before a stop. Resume starts ${W.agentOf(s)} again on the same branch, in a new conversation: ${W.agentTitle(s)} keeps none between runs.`
           : 'Work in progress is committed and pushed to the branch before a stop, and your Claude home saved. Resume starts it again on the same branch, with claude\'s conversation.'),
           privateActions(s)]
@@ -3003,6 +3004,8 @@
       const span = s.stopReason.replace(W.PAUSE_REASON_RE, '');
       return s.stopReason.startsWith('idle') ? `Paused after ${span} waiting for you` : `Paused after running for ${span}`;
     }
+    // Its container killed for memory: the notice over the page says what happened and what to do.
+    if (s.memory?.kind === 'container') return 'This session ran out of memory';
     if (W.displayStatus(s).key === 'failed') return s.status === 'failed' ? 'This session failed' : 'This session did not start in time';
     return 'This session has stopped';
   }
@@ -3672,6 +3675,8 @@
     slots.railBody = h('div', { style: 'display: contents' });
     slots.rail = h('nav', { class: 'rail', 'aria-label': 'Sessions' }, slots.railBody, railUserFoot());
     slots.head = h('div');
+    // Out of memory, near it, or not answering (memoryNotice.mjs), over every tab: a tab that stopped loading says why.
+    slots.memory = h('div', { class: 'pane-notice', role: 'status', hidden: true });
     slots.keys = h('div', { class: 'keybar', role: 'toolbar', 'aria-label': 'Keys for the terminal', hidden: true });
     slots.view = h('div', { style: 'display: contents' });
     slots.body = h('div', { class: 'pane-view is-terminal', role: 'tabpanel' }, slots.view);
@@ -3684,7 +3689,7 @@
     slots.railStrip = h('div', { class: 'rail-strip' }, railToggle('rail-show', 'Show the rail'));
     slots.tileChips = h('nav', { class: 'tile-chips', 'aria-label': 'Tiled sessions', hidden: true });
     slots.tiles = tileHost.el;
-    slots.main = h('main', { class: 'pane' }, slots.head, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home, slots.tiles);
+    slots.main = h('main', { class: 'pane' }, slots.head, slots.memory, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home, slots.tiles);
     slots.shell = h('div', { class: 'shell' }, slots.rail, slots.railStrip, slots.main);
     document.getElementById('app').replaceChildren(slots.shell);
     applyTermScale();
@@ -3866,6 +3871,7 @@
       slots.plain.hidden = true;
       slots.body.hidden = tabPage;
       slots.head.replaceChildren();
+      renderMemory(null);
       renderKeyBar(null);
       messageBox.show(null);
       chat.show(null);
@@ -3897,6 +3903,7 @@
     if (hasShell && tab === 'terminal') shellPool.show(s);
     const view = viewOf(s);
     slots.head.replaceChildren(paneBar(s, view));
+    renderMemory(s);
     offerRenameOnce(s);
     renderKeyBar(s);
     // A phone's message box, for claude on the TUI tab; the Terminal tab's shell takes the keyboard straight in.
@@ -3930,6 +3937,21 @@
         loadReview(s, false);
       }
     }
+  }
+
+  // The session's memory notice, in the console's own words: what happened, since when, and what to do. Red for a kill
+  // or a session not answering, amber while it is only near its limit (designSystem/components/MemoryNotice).
+  function renderMemory(s) {
+    const m = s?.memory;
+    slots.memory.hidden = !m?.said;
+    if (!m?.said) return slots.memory.replaceChildren();
+    const cut = m.said.indexOf(': ');
+    const [head, rest] = cut > 0 ? [m.said.slice(0, cut), m.said.slice(cut + 2)] : [m.said, ''];
+    slots.memory.className = `pane-notice ${m.word ? 'is-bad' : 'is-warn'}`;
+    slots.memory.replaceChildren(
+      h('p', { class: 'pane-notice-said' }, h('b', null, head), rest ? ` ${rest}` : '', m.at ? h('span', { class: 'pane-notice-when' }, ` · ${W.ago(m.at)}`) : null),
+      m.next ? h('p', { class: 'pane-notice-next' }, m.next) : null,
+    );
   }
 
   // A session started with a PR or branch and no prompt lands on the Review each time it is opened, once the machine is

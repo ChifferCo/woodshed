@@ -66,6 +66,7 @@ export const NOTIFICATION_KINDS = [
   { key: 'needs-you', label: 'A session needs you', on: true },
   { key: 'done', label: 'A session is done with its turn', on: true },
   { key: 'failed', label: 'A session failed', on: true },
+  { key: 'memory', label: 'A session ran out of memory or stopped answering', on: true },
   { key: 'assigned', label: 'A session is assigned to you', on: true },
   { key: 'pr-opened', label: 'A pull request is opened', on: true },
   { key: 'merged', label: 'A pull request is merged or closed', on: true },
@@ -76,7 +77,7 @@ export const NOTIFICATION_KINDS = [
 ];
 
 // Which one shows when a session has several changes in one read: what asks the most of the person first.
-const PRIORITY = ['failed', 'needs-you', 'assigned', 'review', 'qa', 'merged', 'pr-opened', 'checks', 'done', 'paused'];
+const PRIORITY = ['memory', 'failed', 'needs-you', 'assigned', 'review', 'qa', 'merged', 'pr-opened', 'checks', 'done', 'paused'];
 
 /**
  * @param {Record<string, boolean>|undefined} saved  settings.json's `notifications`
@@ -105,6 +106,17 @@ export function pausedFor(s) {
   // Text only: a reason of another shape (a list, a number) from an odd answer is no pause.
   if (s.status !== 'stopped' || s.stoppedBy || typeof s.stopReason !== 'string' || !PAUSE_REASON_RE.test(s.stopReason)) return null;
   return s.stopReason.replace(PAUSE_REASON_RE, '$1 ');
+}
+
+/**
+ * Out of memory, or not answering (console/memoryNotice.mjs): what a person must act on. A session only near its limit
+ * rings nothing: its meter and its pane say so.
+ * @returns {string|null}  which notice it is, to tell a new one from the last read's, or null for none
+ */
+export function memoryMark(s) {
+  const m = s.memory;
+  if (!m || typeof m.word !== 'string' || !m.word || typeof m.said !== 'string') return null;
+  return `${m.kind}:${m.at}:${m.kills ?? 0}`;
 }
 
 function isPullCheck(s) {
@@ -188,7 +200,7 @@ export function attention(body, before, { first = false, enabled = enabledKinds(
     const pullCheck = isPullCheck(s);
     const waiting = pullCheck ? null : waitsFor(s);
     const mark = {
-      waiting, failed: hasFailed(s), paused: pausedFor(s), assignee: s.assignee ?? null,
+      waiting, failed: hasFailed(s), paused: pausedFor(s), assignee: s.assignee ?? null, memory: memoryMark(s),
       reviewed: Boolean(s.review?.reported), qaDone: Boolean(s.qa?.conclusion),
     };
     now.sessions.set(s.id, mark);
@@ -203,6 +215,9 @@ export function attention(body, before, { first = false, enabled = enabledKinds(
       const why = (s.error ? firstLine(s.error) : s.stopReason === START_TIMEOUT_REASON ? 'it did not start in time' : '').replace(/\.$/, '');
       add(s, 'failed', why ? `Failed: ${why}.` : 'Failed.');
     }
+    // Each kill or quiet spell once, by when it began: a second kill in the same session rings again.
+    // Its first sentence: what happened. What to do is on the session's page, a click away.
+    if (mark.memory && mark.memory !== was?.memory && !pullCheck) add(s, 'memory', firstLine(s.memory.said.split(/(?<=\.) /)[0], 160));
     if (mark.paused && !was?.paused && !pullCheck) add(s, 'paused', `Paused: ${mark.paused}. Resume it from the console.`);
     // Handed over by someone else; taking it yourself, or starting it, is no news.
     if (!pullCheck && !s.owner && login && sameLogin(s.assignee, login) && !sameLogin(was?.assignee, login) && s.assignedBy && !sameLogin(s.assignedBy, login)) {

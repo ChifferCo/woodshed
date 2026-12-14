@@ -132,14 +132,28 @@ export function parseArgs(argv) {
 
 /** @returns {string[]}  the lines `list` and `get` print for one session */
 export function describe(s) {
-  const state = s.status === 'running' && s.state ? `${s.status}, ${s.state}` : s.status;
+  // Out of memory or not answering says that, over whatever its agent last showed (console/memoryNotice.mjs).
+  const word = s.memory?.word || (s.status === 'running' ? s.state : null);
+  const state = word ? `${s.status}, ${word}` : s.status;
   const lines = [`${s.id}  ${state}  ${s.title ?? ''}`.trimEnd(), `  ${s.url}`];
   const facts = [s.branch ? `branch ${s.branch}` : null, s.prUrl ? `PR ${s.prUrl}` : null, s.agent && s.agent !== 'claude' ? s.agent : null].filter(Boolean);
   if (facts.length) lines.push(`  ${facts.join(', ')}`);
   if (s.error || s.stopReason) lines.push(`  ${s.error ? 'failed' : 'stopped'}: ${s.error ?? s.stopReason}`);
   if (s.lastMessage) lines.push(`  last: ${s.lastMessage.split('\n')[0].slice(0, 200)}`);
   if (s.tainted) lines.push('  has seen production data: what it says stays on the console');
+  lines.push(...memoryLines(s.memory));
   return lines;
+}
+
+/**
+ * Out of memory, near it, or not answering, as the console says it (console/memoryNotice.mjs): what happened, then what
+ * to do, for the agent that follows this session to tell its person.
+ * @returns {string[]}
+ */
+export function memoryLines(memory) {
+  if (!memory?.said) return [];
+  const when = typeof memory.at === 'string' ? ` (since ${memory.at.slice(11, 16)} UTC)` : '';
+  return [`  ${memory.said}${when}`, ...(memory.next ? [`  next: ${memory.next}`] : [])];
 }
 
 /**
@@ -401,9 +415,12 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       if (!(last > 0)) throw new Refused('--last is a number of entries');
       const since = flags.since ? new Date(flags.since) : null;
       if (since && Number.isNaN(since.getTime())) throw new Refused('--since is a time, as 2026-11-24T12:00:00Z');
-      const { entries } = await call('GET', `/sessions/${id}/transcript?limit=${Math.max(last, 50)}${since ? `&since=${encodeURIComponent(since.toISOString())}` : ''}`);
+      const { entries, memory } = await call('GET', `/sessions/${id}/transcript?limit=${Math.max(last, 50)}${since ? `&since=${encodeURIComponent(since.toISOString())}` : ''}`);
       const shown = entries.slice(-last);
-      if (flags.json) return say(JSON.stringify({ entries: shown })), 0;
+      if (flags.json) return say(JSON.stringify({ entries: shown, ...(memory ? { memory } : {}) })), 0;
+      // First, so an agent reading the last lines of a conversation that stopped short knows why.
+      const notice = memoryLines(memory);
+      if (notice.length) say(notice.map((l) => l.trim()).join('\n'));
       say(shown.length ? shown.map(entryLines).join('\n') : 'Nothing said yet.');
       return 0;
     }

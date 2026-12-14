@@ -25,6 +25,8 @@ import { TAINT_MESSAGE } from './taint.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
 import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
+import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
+import { providerWords } from './providerWords.mjs';
 import {
   ACTIVE_STATUSES, APP_STATES, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
@@ -434,6 +436,8 @@ export function createFleet({
   const untypedSaid = new Set();
   const homeDeleteTriedAt = new Map();
   const forgetTriedAt = new Map();
+  // When each running session's statusd first failed to answer, since it last did (noteUnanswered).
+  const statusFailingSince = new Map();
   let ticking = false;
   // The quick check has its own guard: sharing the tick's would skip ticks while starting sessions time out.
   let checkingStarts = false;
@@ -1403,18 +1407,22 @@ export function createFleet({
     update(session, { status: 'stopped', stoppedAt: nowIso(), endpoint: null, ...keptFields(session) });
   }
 
-  async function containerGone(session) {
+  async function containerGone(session, task = {}) {
     // A tainted session's own output may hold what it saw: its log is never read into the console's.
     const tail = session.taintedAt ? '' : await launcher.logTail(session.ref);
-    const reason = failureReason(tail) || 'container exited';
+    // The launcher says when the container was killed for memory (providers/README.md, "A container killed for memory").
+    const outOfMemory = task.outOfMemory === true;
+    const reason = outOfMemory ? OUT_OF_MEMORY_REASON : failureReason(tail) || 'container exited';
     const failed = session.status === 'starting';
-    console.warn('fleet: container is gone', { id: session.id, failed, reason });
+    console.warn('fleet: container is gone', { id: session.id, failed, reason, outOfMemory });
     await launcher.stop(session.ref);
     update(session, {
       status: failed ? 'failed' : 'stopped', stoppedAt: nowIso(), endpoint: null,
-      stopReason: failed ? null : 'container exited', error: failed ? reason : null,
+      stopReason: failed ? null : outOfMemory ? OUT_OF_MEMORY_REASON : 'container exited', error: failed ? reason : null,
+      ...(outOfMemory ? { memory: memoryContainerKilled(session, nowIso(), memoryWordsOf(session)) } : {}),
       ...(failed ? {} : keptFields(session)),
     });
+    statusFailingSince.delete(session.id);
     if (failed) await announceFailure(session);
   }
 
@@ -1469,7 +1477,7 @@ export function createFleet({
     // A start found again this tick was not in the tick's read. The docker launcher has no pull to report.
     const task = taskStates?.get(session.ref)
       ?? (launcher.taskState ? await launcher.taskState(session.ref) : { alive: await launcher.isAlive(session.ref) });
-    if (!task.alive) return containerGone(session);
+    if (!task.alive) return containerGone(session, task);
     if (task.pullStartedAt) startStep(session, 'pullStarted', task.pullStartedAt);
     await readStatus(session, STATUS_TIMEOUT_MS, ahead);
   }
@@ -1499,6 +1507,23 @@ export function createFleet({
     }
   }
 
+  // How this installation gives sessions more memory, for the out-of-memory notice (memoryNotice.mjs).
+  function memoryWordsOf() {
+    return { raise: providerWords(provider).words.memoryRaise ?? null };
+  }
+
+  // A running session whose statusd stopped answering: its container is up (the launcher said so this tick), but the
+  // process that answers is gone or starved, as when it ran out of memory. Said once it has been quiet for
+  // UNANSWERED_AFTER_MS, rather than the page showing its last state as if nothing were wrong.
+  function noteUnanswered(session, at) {
+    // A quiet spell from before its last start (a stop while it was not answering) is not this run's.
+    if (!statusFailingSince.has(session.id) || statusFailingSince.get(session.id) < Date.parse(session.startedAt ?? 0)) statusFailingSince.set(session.id, at);
+    const since = statusFailingSince.get(session.id);
+    if (now() - since < UNANSWERED_AFTER_MS || session.memory?.kind === 'unanswered') return;
+    update(session, { memory: memoryUnanswered(session, new Date(since).toISOString(), memoryWordsOf(session), nowIso()) });
+    console.warn('fleet: session not answering', { id: session.id, seconds: secondsSince(new Date(since).toISOString()), kills: session.memory.kills, usedBytes: session.memory.usedBytes, limitBytes: session.memory.limitBytes });
+  }
+
   // A statusd read, with when it was asked for, which never throws.
   function askStatus(session, timeoutMs = STATUS_TIMEOUT_MS) {
     const at = now();
@@ -1526,15 +1551,24 @@ export function createFleet({
       if (read.error) {
         const err = read.error;
         // statusd is the last thing a container starts, so a starting session has none yet.
-        if (session.status === 'running') console.warn('fleet: status check failed', { id: session.id, message: firstLine(err) });
-        else noteUnreached(session, firstLine(err));
+        if (session.status === 'running') {
+          console.warn('fleet: status check failed', { id: session.id, message: firstLine(err) });
+          noteUnanswered(session, read.at);
+        } else noteUnreached(session, firstLine(err));
         return;
       }
+      statusFailingSince.delete(session.id);
       // A session stopped or gone while it was read is not brought back by its last answer.
       if (session.status !== 'starting' && session.status !== 'running') return;
       const wasStarting = session.status === 'starting';
       const wasAsking = session.state === 'needs-you';
-      update(session, statusUpdate(session, status, nowIso(), { repos: await reportableRepos(session, status) }));
+      const killsBefore = session.memory?.run === session.startedAt ? session.memory?.kills ?? 0 : 0;
+      update(session, statusUpdate(session, status, nowIso(), { repos: await reportableRepos(session, status), memoryWords: memoryWordsOf(session) }));
+      if (session.memory?.kind === 'killed' && session.memory.kills > killsBefore) {
+        console.warn('fleet: a process in the session was killed for memory', {
+          id: session.id, kills: session.memory.kills, usedBytes: session.memory.usedBytes, limitBytes: session.memory.limitBytes, state: session.state,
+        });
+      }
       settleQuestion(session);
       // A message left in the box: sent or cleared in the TUI tab once the box is empty again.
       if (session.leftInBox && status.boxText === false) {
