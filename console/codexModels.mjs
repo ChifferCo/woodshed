@@ -6,15 +6,16 @@
 //   own ChatGPT sign-in (auth.json)  Authorization: Bearer <tokens.access_token>, chatgpt-account-id: <tokens.account_id>
 //   own API key, or the team key     Authorization: Bearer <key>
 //
-// The console never refreshes a ChatGPT sign-in: that rotates its refresh token, which the person's sessions hold. An
-// access token that has expired, or a catalog that cannot be read, gives the person's last list read, or else the
-// catalog built into the session image's codex (BUILT_IN below), and says so.
+// The console never refreshes a ChatGPT sign-in: that rotates its refresh token, which the person's sessions hold. With
+// its saved access token run out (or none in it), the team key reads the catalog when there is one, and says whose
+// list it is. A catalog that cannot be read gives the person's last list read, or else the catalog built into the
+// session image's codex (BUILT_IN below), and says so.
 
 import { CODEX_EFFORT_RE, CODEX_MODEL_RE } from './sessions.mjs';
 
 // The session image's codex (CODEX_VERSION in session/Dockerfile; codexModels.test.mjs keeps them the same). The
 // backend answers with the models that version can run.
-export const CODEX_CLIENT_VERSION = '0.167.0';
+export const CODEX_CLIENT_VERSION = '0.177.4';
 const UPSTREAM = 'https://chatgpt.com/backend-api/codex';
 const FRESH_MS = 10 * 60_000;
 // After a failure, the next try waits this long, so a page open on New session does not ask OpenAI on every poll.
@@ -22,18 +23,25 @@ const RETRY_MS = 60_000;
 const TIMEOUT_MS = 8_000;
 const MAX_MODELS = 40;
 const MAX_BYTES = 2 * 1024 * 1024;
+// A saved ChatGPT login whose access token has run out. The login itself may still work (its refresh token is not
+// tried here, so a login revoked since is not told apart): the console never renews its copy (see above), so it waits
+// for a newer one.
+const STALE_LOGIN = 'the copy of your ChatGPT login the console holds is out of date (your login itself may still work): save your ~/.codex/auth.json again under Sign-ins, or stop a Codex session, which sends the renewed one back';
 
-// `codex debug models --bundled` of codex 0.167.0, the models it lists: what codex in a session falls back to when it
+// `codex debug models --bundled` of codex 0.177.4, the models it lists: what codex in a session falls back to when it
 // cannot read the catalog either.
 export const BUILT_IN = [
-  ['gpt-6.1-sol', 'GPT-6.1-Sol', 'Latest workhorse model for coding and everyday work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
-  ['gpt-6-astra', 'GPT-6-Astra', 'Frontier intelligence for the most demanding work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
-  ['gpt-6-sol', 'GPT-6-Sol', 'Previous generation workhorse model.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium'],
+  ['gpt-6.3-astra', 'GPT-6.3-Astra', 'Our most capable and intuitive model.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], 'low'],
+  ['gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-6.2-astra', 'GPT-6.2-Astra', 'Previous generation model for complex coding and professional work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-6.1-terra', 'GPT-6.1 Terra', 'Efficient model that excels at visual understanding and computer use.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-6.1-sol', 'GPT-6.1-Sol', 'Previous generation model for coding and everyday work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-6-astra', 'GPT-6-Astra', 'Previous generation model for complex coding and professional work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-6-sol', 'GPT-6-Sol', 'Legacy model for coding and everyday work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium'],
   ['gpt-6-luna', 'GPT-6-Luna', 'Fast and affordable model for easier tasks.', ['low', 'medium', 'high', 'xhigh', 'max'], 'medium'],
-  ['gpt-5.6-sol', 'GPT-5.6-Sol', 'Older generation workhorse model.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
-  ['gpt-6.1-terra', 'GPT-6.1 Terra', 'GPT-6.1 Terra Codex model.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
-  ['gpt-5.6-terra', 'GPT-5.6-Terra', 'Older balanced model for straightforward work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium'],
-  ['gpt-5.6-luna', 'GPT-5.6-Luna', 'Older fast and efficient model.', ['low', 'medium', 'high', 'xhigh', 'max'], 'medium'],
+  ['gpt-5.6-sol', 'GPT-5.6-Sol', 'Legacy model for coding and everyday work.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'low'],
+  ['gpt-5.6-terra', 'GPT-5.6-Terra', 'Legacy balanced model for agentic coding.', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'medium'],
+  ['gpt-5.6-luna', 'GPT-5.6-Luna', 'Legacy fast model for simpler tasks.', ['low', 'medium', 'high', 'xhigh', 'max'], 'medium'],
   ['gpt-5.5', 'GPT-5.5', 'Legacy coding model.', ['low', 'medium', 'high', 'xhigh'], 'medium'],
 ].map(([slug, name, description, efforts, defaultEffort]) => ({ slug, name, description, efforts, defaultEffort }));
 
@@ -116,12 +124,16 @@ export function createCodexModels({ userSettings = null, teamCredential = null, 
   const kept = new Map();
   const reading = new Map();
 
+  // An own ChatGPT sign-in whose saved access token has run out is not the person's login ending: codex on their
+  // computer, or in a session, renews it with the refresh token, and only the copy the console holds is out of date.
+  // The team key reads the list then, when there is one, and the page says why.
   async function credential(login) {
     const own = userSettings ? await userSettings.codexAuth(login) : null;
-    if (own) return { ...(credentialOf(own, now()) ?? { unusable: true }), source: 'own' };
+    const mine = own ? { ...(credentialOf(own, now()) ?? { unusable: true }), source: 'own' } : null;
+    if (mine && !mine.expired && !mine.unusable) return mine;
     const team = teamCredential ? await teamCredential() : null;
-    if (team) return { headers: { authorization: `Bearer ${team}` }, apiKey: true, source: 'team' };
-    return null;
+    if (team) return { headers: { authorization: `Bearer ${team}` }, apiKey: true, source: 'team', ...(mine ? { instead: mine } : {}) };
+    return mine;
   }
 
   async function read(login) {
@@ -134,10 +146,11 @@ export function createCodexModels({ userSettings = null, teamCredential = null, 
     }
     if (!cred) return { failed: 'no Codex sign-in is saved and the console has no OpenAI key' };
     if (cred.expired) {
-      console.log('codexModels: own sign-in expired, not read', { login });
-      return { failed: 'your saved Codex sign-in has expired: a Codex session refreshes it when it stops, or save a new one' };
+      console.log('codexModels: own sign-in out of date, not read', { login });
+      return { failed: STALE_LOGIN };
     }
     if (cred.unusable) return { failed: 'your saved Codex sign-in has no access token' };
+    if (cred.instead) console.log('codexModels: own sign-in not usable, the team key reads the catalog', { login, why: cred.instead.expired ? 'out of date' : 'no access token' });
     const url = `${upstream}/models?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`;
     try {
       const answer = await fetchImpl(url, {
@@ -157,7 +170,8 @@ export function createCodexModels({ userSettings = null, teamCredential = null, 
         return { failed: 'OpenAI listed no models' };
       }
       console.log('codexModels: catalog read', { login, source: cred.source, models: models.length });
-      return { models, source: cred.source };
+      const note = cred.instead ? `the team's list, since ${cred.instead.expired ? STALE_LOGIN : 'your saved Codex sign-in has no access token'}` : null;
+      return { models, source: cred.source, note };
     } catch (err) {
       console.warn('codexModels: catalog not read', { login, source: cred.source, message: err?.message });
       return { failed: 'OpenAI could not be reached' };
@@ -177,7 +191,7 @@ export function createCodexModels({ userSettings = null, teamCredential = null, 
           if (reading.get(login) !== run) return;
           const prev = kept.get(login);
           kept.set(login, got.models
-            ? { models: got.models, source: got.source, at: now() }
+            ? { models: got.models, source: got.source, note: got.note ?? null, at: now() }
             : { ...(prev?.models ? prev : {}), failedAt: now(), why: got.failed });
         }).finally(() => { if (reading.get(login) === run) reading.delete(login); });
         reading.set(login, run);
@@ -187,7 +201,7 @@ export function createCodexModels({ userSettings = null, teamCredential = null, 
     const entry = kept.get(login);
     if (entry?.models) {
       const stale = entry.failedAt && entry.failedAt > entry.at;
-      return { models: entry.models, source: entry.source, note: stale ? `the list read ${new Date(entry.at).toISOString()}, since then ${entry.why}` : null };
+      return { models: entry.models, source: entry.source, note: stale ? `the list read ${new Date(entry.at).toISOString()}, since then ${entry.why}` : entry.note ?? null };
     }
     return { models: BUILT_IN, source: 'built-in', note: `codex's built-in list, since ${entry?.why ?? 'the catalog was not read'}` };
   }

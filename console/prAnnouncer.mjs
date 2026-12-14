@@ -321,20 +321,18 @@ export function createPrAnnouncer({
   }
 
   // A My Woodshed session's pull request that passed its review and suites, when its owner has posting On: the console posts
-  // it to Slack as them, with their own token on Slack's Web API, exactly as it posts a shared session's (the same message,
-  // channel choice and decision brief in the thread, no mention, nothing written on GitHub). Once per pull request, whatever
+  // it to Slack as them, with their own token on Slack's Web API, to the bot's channel choice: its title and link alone (no
+  // risk, no brief, no QA wait, no mention, nothing written on GitHub). Once per pull request, whatever
   // its session does after: the entry is kept before anything is sent, so a crash or a resume can lose a post but never
   // make a second one, and one Slack refused outright (nothing posted) is taken back, to wait for the next commit.
   const ownerKey = (item) => `${(item.repo ?? '').toLowerCase()}#${item.number}${item.project ? `@${item.project}` : ''}`;
-  async function postForOwner(item, { pull, review, runs, suites, gates }) {
+  async function postForOwner(item, { pull }) {
     if (!events.ownerPost || !slack?.postPr) return;
     const key = ownerKey(item);
     if (ownerPosted().some((e) => e.key === key) || item.ownerPostRefusedSha === pull.head.sha) return;
     const plan = events.ownerPost(item);
     if (!plan) return;
-    // The brief waits for the QA check, as the bot's does, and the pull request is read again at the next check.
-    const qa = qaFor(item, pull, runs, gates?.qa ?? null);
-    if (qa.waiting) return;
+    // Only the title and link: its owner follows their own pull request, so no risk, no brief, and no wait for QA.
     let token;
     try {
       token = await plan.token();
@@ -342,14 +340,12 @@ export function createPrAnnouncer({
       console.warn('slack: the owner\'s Slack sign-in could not be used, nothing posted for them', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
       return;
     }
-    const [comments, reviewRuns] = await Promise.all([gh(item).issueComments(item.number), reviewRunsFor(item, runs, pull.head.sha, gates)]);
-    const brief = buildBrief({ pull, review, runs, comments: comments ?? [], suites, qa, gates, reviewRuns, ownApp: ownApp(), commentUrl: null });
     const entry = { key, at: new Date(now()).toISOString() };
     state.slackOwnerPosted = [...ownerPosted().filter((e) => now() - Date.parse(e.at) < OWNER_POSTED_KEPT_MS), entry];
     store.save();
     let posted = null;
     try {
-      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: gates?.mergeRisk ? brief.tier : undefined, brief: brief.slack, mention: null, project: projectOf(item), as: token, onlyTo: plan.channel });
+      posted = await slack.postPr({ title: pull.title, url: pull.html_url, tier: undefined, brief: null, mention: null, project: projectOf(item), as: token, onlyTo: plan.channel });
     } catch (err) {
       console.warn('slack: the pull request could not be posted as its owner', { number: item.number, message: firstLine(err) });
     }
@@ -458,7 +454,7 @@ export function createPrAnnouncer({
       : passed ? await tellPassed(item, pull, review, suites, gates) : await feedBack(item, pull, review, suites, runs, gates);
     if (heard === false) return drop(item, 'its session ended');
     // A pass is posted for its owner too, when they asked for it (postForOwner), whether or not its session was told just now.
-    if (passed && !conflicts(latest)) await postForOwner(item, { pull, review, runs, suites, gates });
+    if (passed && !conflicts(latest)) await postForOwner(item, { pull });
   }
 
   // Once per pull request: the session is told of the approval and the post waits, so the review's notes are at least read.

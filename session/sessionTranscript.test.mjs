@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_TEXT, antigravityRecord, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
+import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_TEXT, antigravityRecord, codexScriptCalls, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
 
 const line = (o) => JSON.stringify(o);
 const at = '2026-11-12T10:00:00.000Z';
@@ -420,6 +420,36 @@ test("a codex script's exit codes go to its own commands, never to another tool,
   // More codes than commands: no guessing either.
   const extra = parseCodexRollout([call('x1', 'text(await tools.exec_command({cmd: "make"}))'), out('x1', 1, 0)].join('\n'));
   assert.deepEqual(extra.map((e) => [e.tool, e.error ?? false]), [['exec_command', false], ['exec', true]]);
+});
+
+test("codex 0.177's stored helper: each eval(load(key)) call is the command it runs, with its exit code", () => {
+  const call = (id, input) => line({ timestamp: at, type: 'response_item', payload: { type: 'custom_tool_call', call_id: id, name: 'exec', input } });
+  const out = (id, ...codes) => line({ timestamp: at, type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: id, output: [
+    { type: 'input_text', text: 'Script completed\nOutput:\n' },
+    ...codes.map((exit_code) => ({ type: 'input_text', text: JSON.stringify({ chunk_id: 'x', exit_code, output: '' }) })),
+  ] } });
+  // The shape gpt-6.3-astra wrote on codex 0.177.4: the helper stored once, with a first command beside it, then
+  // called by its key in later scripts.
+  const helper = '"async (cmd,max_output_tokens)=>text((await tools.exec_command({cmd,max_output_tokens})).output)"';
+  const entries = parseCodexRollout([
+    call('h1', `store("", ${helper});\ntext(await eval(load(""))(\`git diff --stat origin/main...HEAD\`))`),
+    out('h1', 0),
+    call('h2', 'text(await eval(load(""))(`cat .review/codex/base-rules/a.md\nhead -5 b.md`, 4000))'),
+    out('h2', 0),
+    call('h3', "text(await eval(load(''))('npm test'))"),
+    out('h3', 1),
+  ].join('\n'));
+  assert.deepEqual(entries.map((e) => [e.tool, e.text, e.error ?? false]), [
+    ['exec_command', 'git diff --stat origin/main...HEAD', false],
+    ['exec_command', 'cat .review/codex/base-rules/a.md', false],
+    ['exec_command', 'npm test', true],
+  ], 'the stored helper is no command of its own, and a failed one is marked');
+  // A key stored with another tool calls that tool; a key never seen is taken for exec_command.
+  const helpers = new Map();
+  assert.deepEqual(codexScriptCalls('exec', 'store("v", "async (path)=>tools.view_image({path})"); await eval(load("v"))("a.png")', { helpers }), [{ tool: 'view_image', text: 'a.png' }]);
+  assert.deepEqual(codexScriptCalls('exec', 'await eval(load("other"))("ls")', { helpers }), [{ tool: 'exec_command', text: 'ls' }]);
+  assert.equal(codexScriptCalls('exec', 'store("v", "async (x)=>x")', { helpers }), null, 'a store of no tool calls nothing');
+  assert.equal(codexScriptCalls('exec', 'store("w", \'async () => eval(load("")) ("pwd")\')', { helpers }), null, 'a helper call stored in another helper is not run here');
 });
 
 test('a slash command claude keeps in tags is the person\'s message, as typed', () => {

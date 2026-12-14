@@ -130,7 +130,7 @@ test('an author who turned it off, or whose login expired, since the review star
   const expired = await setup(t, { signIns: { ana: JSON.stringify({ tokens: { access_token: jwt(NOW / 1000 - 60), account_id: 'acct-ana' } }) } });
   const old = await expired.chatgpt('review-ana');
   assert.equal(old.status, 403);
-  assert.match((await old.json()).error.message, /has expired/);
+  assert.match((await old.json()).error.message, /is out of date in the console/);
   assert.equal(off.seen.length + expired.seen.length, 0);
 });
 

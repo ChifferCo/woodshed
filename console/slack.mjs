@@ -341,7 +341,8 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
       return null;
     }
     console.log('slack: pull request channel chosen', { project, channel: from });
-    const posted = await call('chat.postMessage', { channel: to, text: prMessage({ title, url, tier }) }, as);
+    // No link preview: the line is the whole post, and GitHub's card under it doubled its height.
+    const posted = await call('chat.postMessage', { channel: to, text: prMessage({ title, url, tier }), unfurl_links: false, unfurl_media: false }, as);
     if (!posted) return null;
     const post = { channel: to, ts: posted.ts ?? null };
     console.log('slack: pull request posted', { url, channel: to });
