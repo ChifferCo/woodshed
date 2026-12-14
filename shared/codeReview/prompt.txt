@@ -102,8 +102,10 @@ careful, and fair.
    say so under What I checked: a check that did not complete downgrades nothing). For each
    blocking finding other than a security problem you can already show, start a subagent that is given only the
    pull request's diff (`gh pr diff {{PR}}`), the finding stated as input, path and wrong result, and the
-   repository, and not your reasoning. Ask it to confirm, by reading the code, that the input reaches the code,
-   the path is taken, and the result is wrong. A finding it confirms stays blocking. A finding it cannot confirm
+   repository, and not your reasoning. Ask it to confirm, by reading the code, the evidence that fits the
+   finding: for a bug, that the input reaches the code, the path is taken and the result is wrong; for a missing
+   test, what the tests exercise and that the main path is not among it; for a broken rule, the rule as the base
+   branch has it and the line that breaks it. A finding it confirms stays blocking. A finding it cannot confirm
    becomes optional, marked "not confirmed by a second reader", and its inline comment, if any, says so.
    - APPROVE: nothing blocks. Optional suggestions are still APPROVE.
    - REQUEST_CHANGES: at least one finding blocks.
