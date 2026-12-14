@@ -525,11 +525,12 @@ test('a message typed in from another session reads back as that session\'s, sho
   const from = { id: 'c0c0c0c0', title: 'Move "invoice" totals', startedFrom: 'b0b0b0b0' };
   const parent = { id: 'b0b0b0b0' };
   const short = typedMessage({ from, to: parent, said: 'Done: totals are in cents.', publicUrl: 'https://console.example' });
-  assert.deepEqual(chat.sessionMessage(short.text), { id: 'c0c0c0c0', title: 'Move "invoice" totals', relation: 'started by this session', body: 'Done: totals are in cents.', savedChars: null });
+  assert.deepEqual(chat.sessionMessage(short.text), { id: 'c0c0c0c0', title: 'Move "invoice" totals', relation: 'started by this session', body: 'Done: totals are in cents.', savedChars: null, savedPath: null });
   const said = Array.from({ length: 20 }, (_, i) => `Line ${i} of the answer.`).join('\n');
   const long = typedMessage({ from, to: parent, said, publicUrl: 'https://console.example' });
   const read = chat.sessionMessage(long.text.replace(MESSAGE_FILE_MARK, '/tmp/uploads/20261210T120000-ab12-message-from-c0c0c0c0.md'));
   assert.equal(read.savedChars, said.length);
+  assert.equal(read.savedPath, '/tmp/uploads/20261210T120000-ab12-message-from-c0c0c0c0.md', 'the file in this session, which the card names');
   assert.equal(read.body, 'Line 0 of the answer.\nLine 1 of the answer.\nLine 2 of the answer.\nLine 3 of the answer. …');
   // As the child reads its starter's, and as an older console typed it, with no page line.
   const child = chat.sessionMessage(typedMessage({ from: parent, to: { id: 'c0c0c0c0', startedFrom: 'b0b0b0b0' }, said: 'Use cents.', publicUrl: '' }).text);

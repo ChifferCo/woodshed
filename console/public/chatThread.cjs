@@ -213,9 +213,10 @@
   };
 
   /**
-   * @returns {{id: string, title: string, relation: string, body: string, savedChars: number|null}|null}  a message
-   *   typed in from another session, read back: who sent it (`relation` in the person's words), what it said (for a
-   *   long one its start, and `savedChars`, the length of the whole the agent reads from a file); null for anything else
+   * @returns {{id: string, title: string, relation: string, body: string, savedChars: number|null, savedPath: string|null}|null}
+   *   a message typed in from another session, read back: who sent it (`relation` in the person's words), what it said
+   *   (for a long one its start, `savedChars`, the length of the whole, and `savedPath`, the file in this session that
+   *   holds it, which the agent reads); null for anything else
    */
   function sessionMessage(text) {
     const m = FROM_SESSION.exec(String(text ?? '').replace(/\r\n?/g, '\n'));
@@ -225,6 +226,7 @@
       id: m[1], title: m[2], relation: RELATIONS[m[3]],
       body: (saved ? m[4].slice(0, saved.index) : m[4]).trim(),
       savedChars: saved ? Number(saved[1]) : null,
+      savedPath: saved ? saved[2] : null,
     };
   }
 

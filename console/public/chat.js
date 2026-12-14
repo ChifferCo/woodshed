@@ -568,8 +568,8 @@
       }
       if (from.savedChars) {
         card.append(h('p', { class: 'chat-from-note' },
-          `The whole message, ${from.savedChars.toLocaleString()} characters, went to ${agent()} as a file. Read all of it in `,
-          h('a', { href: `/s/${from.id}` }, from.title || `session ${from.id}`), '.'));
+          `The whole message, ${from.savedChars.toLocaleString()} characters, went to ${agent()} as a file in this session: `,
+          h('code', {}, from.savedPath), '. ', h('a', { href: `/s/${from.id}` }, 'Open the sending session'), '.'));
       }
       card.append(h('p', { class: 'chat-from-note' }, `Typed in by that session, not by you: ${agent()} answers it there.`));
       return card;

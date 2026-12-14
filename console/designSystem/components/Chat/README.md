@@ -16,7 +16,8 @@ the thread in a box of its own, its box saying what it is for, and the focus lef
   in `meta` mono (`started by this session`, `started this session`, `another session of yours`). The message under it
   as the agent's text is drawn (Markdown). Past 10 lines or 700 characters it folds to about six lines fading out, with a
   quiet `slate` **Show all** (**Show less** open). Under it `sub` lines: for one the console typed short, `The whole
-  message, N characters, went to <agent> as a file. Read all of it in <the session's name>.`, and always `Typed in by
+  message, N characters, went to <agent> as a file in this session: <path>. Open the sending session.` (the path in
+  `code`, the last words a link to the sender: the whole is in this session's file, not on the sender's page), and always `Typed in by
   that session, not by you: <agent> answers it there.`
 - **The agent's reply**: plain text on the ground, no bubble, 14.5px at 1.65. Markdown is drawn: headings as 15.5px
   700, lists with `meta` markers, quotes with a 3px `line` rule in `sub`, inline code on `stopped` with a `line-soft`
