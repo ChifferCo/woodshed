@@ -30,6 +30,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+import { startDevCgroup } from './devCgroup.mjs';
 import { statusdReady } from './devStatusd.mjs';
 
 const agents = createRequire(import.meta.url)('../../shared/agents.cjs');
@@ -144,7 +145,7 @@ function restoreEarlierHome(recordDir, restoredFile) {
  * as a private session started while another runs does, and its stand-in writes nothing until it is sent a message.
  * lastSaid: what the stand-in's example conversation ends on, said by the agent (a question it asks, for Home's Answer).
  */
-export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', lastSaid = '' }) {
+export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', lastSaid = '', memoryLimitBytes = null }) {
   if (!onPath('tmux') || (real && (!onPath(agent) || !onPath('ttyd')))) return null;
   const ownCodexAuth = path.join(os.homedir(), '.codex', 'auth.json');
   if (real && agent === 'codex' && !fs.existsSync(ownCodexAuth)) {
@@ -230,6 +231,13 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
   }
   execFileSync('tmux', ['new-session', '-d', '-s', 'claude', '-x', '120', '-y', '30', '-c', repo, paneCommand], { env: tmuxEnv });
   if (real && !realCodex) await trustOnce(tmuxEnv);
+  // memoryLimitBytes: its own stand-in cgroup (devCgroup.mjs) over what its tmux runs, held to that limit, for
+  // statusd to read as a session's: a process past it is killed and counted, as in a session's container.
+  let cgroup = null;
+  if (memoryLimitBytes) {
+    const tmuxPid = Number(execFileSync('tmux', ['display-message', '-p', '#{pid}'], { env: tmuxEnv, encoding: 'utf8' }).trim());
+    cgroup = startDevCgroup({ dir: path.join(root, 'cgroup'), limitBytes: memoryLimitBytes, roots: () => [tmuxPid] });
+  }
   // The agents started beside a stand-in session's own (session/agents.mjs, statusd's /agents), from New agent on its
   // pane bar: stand-ins that run devChatAgent.mjs in their own tmux sessions, writing their
   // records where the real ones would. The real agents' sessions start none: they would spend this machine's sign-ins.
@@ -277,12 +285,13 @@ exec -a opencode '${process.execPath}' '${AGENT}' opencode "$HOME" "$PWD" "$@"
       ...(grokHome ? { GROK_HOME: grokHome } : {}),
       // An ordinary session's, whatever kind of session the dev console itself runs in (a QA one's would never say done).
       SESSION_MODE: '',
+      ...(cgroup ? { WOODSHED_CGROUP_ROOT: cgroup.dir } : {}),
       ...agentsEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   // What it was sent and its state: the rest is warnings of what a made-up session lacks (gh, a branch on GitHub).
-  const relay = (chunk) => { if (/(statusd|agents): (text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
+  const relay = (chunk) => { if (/(statusd|agents): (text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed|a process was killed for memory)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
   child.stdout.on('data', relay);
   child.stderr.on('data', relay);
   let binDir = null;
@@ -292,13 +301,20 @@ exec -a opencode '${process.execPath}' '${AGENT}' opencode "$HOME" "$PWD" "$@"
     binDir = path.join(root, 'bin');
     fs.mkdirSync(binDir);
     fs.writeFileSync(path.join(binDir, 'docker'), `#!/bin/sh
-if [ "$1" = inspect ] && [ "$4" = ${ref} ]; then echo true; exit 0; fi
+if [ "$1" = inspect ] && [ "$4" = ${ref} ]; then cat '${path.join(root, 'container-state')}' 2>/dev/null || echo true; exit 0; fi
 PATH='${nextPath}' exec docker "$@"
 `, { mode: 0o755 });
   }
   const session = {
-    port, termPort, ref, binDir,
+    port, termPort, ref, binDir, root,
+    // What its launcher says of its container from now on, as `docker inspect`'s Running, OOMKilled and ExitCode:
+    // `false true 137` is a container the kernel killed for memory. Its statusd goes with it, as a session's does.
+    endContainer(state = 'false true 137') {
+      fs.writeFileSync(path.join(root, 'container-state'), `${state}\n`);
+      child.kill('SIGKILL');
+    },
     close() {
+      cgroup?.close();
       child.kill();
       ttyd?.kill();
       try {

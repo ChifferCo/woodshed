@@ -363,11 +363,21 @@ export function createDockerLauncher({
     },
 
     async isAlive(ref) {
+      return (await this.taskState(ref)).alive;
+    },
+
+    // Whether it runs, and when it stopped, whether the kernel killed it for going past its --memory
+    // (providers/README.md, "A container killed for memory"). Docker sets OOMKilled for a kill of any process in the
+    // container, a test run the session went on after among them, so only one whose own process ended by SIGKILL (137)
+    // counts: a container that later exited for another reason did not stop for memory.
+    async taskState(ref) {
       try {
-        return (await docker(['inspect', '-f', '{{.State.Running}}', ref])) === 'true';
+        const [running, oomKilled, exitCode] = String(await docker(['inspect', '-f', '{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}', ref])).trim().split(/\s+/);
+        const alive = running === 'true';
+        return { alive, ...(!alive && oomKilled === 'true' && exitCode === '137' ? { outOfMemory: true } : {}) };
       } catch (err) {
         // Only a missing container is gone; a docker daemon hiccup must not end a live session.
-        if (/No such (object|container)/i.test(`${err?.stderr ?? ''}${err?.message ?? ''}`)) return false;
+        if (/No such (object|container)/i.test(`${err?.stderr ?? ''}${err?.message ?? ''}`)) return { alive: false };
         throw err;
       }
     },

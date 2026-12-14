@@ -87,7 +87,7 @@ const chip = (more = {}) => ({ number: 12, title: 'Fix CSV upload', state: 'open
 const withPr = (pr, more = {}) => mine('a', { prUrl: PR, prs: [{ url: PR, pr }], ...more });
 
 test('which kinds are on by default, and a saved choice wins', () => {
-  assert.deepEqual([...enabledKinds()], ['needs-you', 'done', 'failed', 'assigned', 'pr-opened', 'merged']);
+  assert.deepEqual([...enabledKinds()], ['needs-you', 'done', 'failed', 'memory', 'assigned', 'pr-opened', 'merged']);
   const saved = enabledKinds({ done: false, checks: true, paused: 'yes' });
   assert.ok(!saved.has('done') && saved.has('checks') && !saved.has('paused'));
 });
@@ -221,4 +221,22 @@ test('a question asked of the session that started it rings as needing you, and 
   const read = attention({ login: 'octocat', sessions: [running('a', 'done', { owner: 'octocat', askedAt: 1 })] }, now);
   assert.equal(read.badge, 1);
   assert.deepEqual(read.notify.map((n) => n.kind), ['needs-you']);
+});
+
+test('a session that runs out of memory, or stops answering, rings once for each, with what to do', () => {
+  const killed = (at, kills) => ({ kind: 'killed', word: 'out of memory', at, kills, said: 'Out of memory: a process in this session was killed. It may have been the agent.', next: 'Stop the session and resume it.' });
+  const body = (more) => ({ login: 'octocat', sessions: [running('a', 'working', { owner: 'octocat', title: 'Big test run', ...more })] });
+  let seen = attention(body({}), null, { first: true }).now;
+  const rang = attention(body({ memory: killed('t1', 1) }), seen);
+  assert.deepEqual(rang.notify, [{ id: 'a', kind: 'memory', title: 'Big test run', body: 'Out of memory: a process in this session was killed.' }]);
+  seen = rang.now;
+  assert.deepEqual(attention(body({ memory: killed('t1', 1) }), seen).notify, [], 'the same kill is not told again');
+  assert.equal(attention(body({ memory: killed('t2', 2) }), seen).notify.length, 1, 'a second one is');
+  const near = { kind: 'near', word: null, at: 't3', said: 'Nearly out of memory: 7.6 GB of 8 GB in use.', next: '…' };
+  assert.deepEqual(attention(body({ memory: near }), seen).notify, [], 'near its limit rings nothing');
+  const container = { ...killed('t4', 1), kind: 'container', said: 'Out of memory: the session\'s container was killed.' };
+  const stopped = attention({ login: 'octocat', sessions: [{ id: 'a', owner: 'octocat', title: 'Big test run', status: 'stopped', stopReason: 'out of memory', memory: container }] }, seen);
+  assert.deepEqual(stopped.notify.map((n) => n.kind), ['memory']);
+  assert.ok(NOTIFICATION_KINDS.find((k) => k.key === 'memory').on, 'on unless the person turns it off');
+  assert.ok(!enabledKinds({ memory: false }).has('memory'));
 });
