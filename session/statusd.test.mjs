@@ -2154,3 +2154,39 @@ test('the stop sends the conversation before the home, only when it changed, and
   await ask.call('POST', '/checkpoint');
   assert.ok(!posted.some((p) => p.url === '/conversation'));
 });
+
+// A claude waiting on a dialog taller than its pane, as the lockdown's reopen brought back a production MCP server's ask:
+// its top scrolled off, so the screen showed neither the rule over it nor claude's box. Read as no claude, /status said
+// not-running (the page's `claude exited`) and Chat, seeing no needs-you, never asked GET /prompt.
+test('claude on a dialog taller than its pane needs its person, and Chat is offered the approval', async (t) => {
+  // The whole dialog, as claude drew it: in a 20-row pane its top goes into the scrollback, where GET /prompt reads it.
+  const tall = await fs.readFile(path.join(import.meta.dirname, '..', 'shared', '__fixtures__', 'pane-permission-mcp-tall-2.1.346-whole.txt'), 'utf8');
+  const { call, setState } = await promptPane(t, 'working', { screen: tall, asClaude: true, inShell: true });
+  await setState('needs-you');
+  assert.equal((await call('GET', '/status')).body.state, 'needs-you');
+  const { prompt } = (await call('GET', '/prompt')).body;
+  assert.equal(prompt.kind, 'approval');
+  assert.equal(prompt.what, 'Tool use');
+  assert.equal(prompt.complete, true);
+  assert.deepEqual([prompt.approve, prompt.deny], ['Yes', 'No']);
+});
+
+test('a screen no reader knows, while claude runs in its pane, is what its hooks say; exited once claude is gone', async (t) => {
+  const { call, setState, program, script, tmux } = await promptPane(t, 'needs-you', { screen: 'something claude draws that no reader knows\n', asClaude: true, inShell: true });
+  const paneCommand = async () => (await tmux('display', '-p', '-t', 'claude', '#{pane_current_command}')).stdout.trim();
+  // claude as the lockdown's reopen starts it: typed into the pane's interactive shell, where it is the foreground
+  // program. pkill matches the stand-in alone, never the shell whose command line names it too.
+  spawnSync('pkill', ['-f', `^${program} ${script}`]);
+  await until(async () => (await tmux('capture-pane', '-p', '-t', 'claude')).stdout.includes('$'));
+  await tmux('send-keys', '-t', 'claude', '-l', `${program} ${script}`);
+  await tmux('send-keys', '-t', 'claude', 'Enter');
+  await until(async () => (await paneCommand()) === 'claude');
+  assert.equal(await paneCommand(), 'claude');
+  assert.equal((await call('GET', '/status')).body.state, 'needs-you');
+  await setState('working');
+  assert.equal((await call('GET', '/status')).body.state, 'working');
+  // claude exits: its shell stays, and its last hook says nothing more.
+  spawnSync('pkill', ['-f', `^${program} ${script}`]);
+  await until(async () => (await paneCommand()) !== 'claude');
+  assert.equal((await call('GET', '/status')).body.state, 'not-running');
+});

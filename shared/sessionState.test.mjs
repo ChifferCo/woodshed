@@ -346,3 +346,27 @@ test('claude 2.1.341\'s permission dialog and plan approval read as needs-you', 
   assert.equal(classifyPane(fixture('pane-permission-bash-2.1.341.txt')), 'needs-you');
   assert.equal(classifyPane(fixture('pane-plan-approval.txt')), 'needs-you');
 });
+
+// Captured live from Claude Code 2.1.346 in a 120×30 pane: an MCP tool's dialog under an ask rule, its arguments and
+// description making it taller than the screen, so its top, the rule over it, scrolled off (`↑ 7 more lines`). Read
+// as no claude at all, statusd said `claude exited` and Chat never offered the approval.
+test('a dialog taller than the pane, its top scrolled off, is needs-you', () => {
+  const tall = fixture('pane-permission-mcp-tall-2.1.346.txt');
+  assert.ok(!/─{8}/.test(tall), 'no rule left on screen');
+  assert.equal(classifyPane(tall), 'needs-you');
+  // With 2.1.341's closing rule under it, and with a rule from printed output still above it.
+  const closing = '──────────────────────────────────── a-session-name ─';
+  assert.equal(classifyPane(`${tall}\n${closing}\n`), 'needs-you');
+  assert.equal(classifyPane(`${'─'.repeat(40)}\n${tall}`), 'needs-you');
+  // Its key hint wrapped onto two lines in a narrow pane.
+  assert.equal(classifyPane(tall.replace('ctrl+x r to report unwanted prompt · esc to cancel', 'ctrl+x r to report unwanted prompt ·\n esc to cancel')), 'needs-you');
+});
+
+test('a cancel hint not at the very bottom, or with no option over it, is no dialog', () => {
+  const tall = fixture('pane-permission-mcp-tall-2.1.346.txt');
+  const noOptions = tall.replace(/^\s*(❯ )?\d\. .*\n/gm, '');
+  assert.notEqual(noOptions, tall);
+  assert.equal(classifyPane(noOptions), null);
+  // The same dialog in printed output, with something else drawn under it.
+  assert.equal(classifyPane(`${tall}\n woodshed@abc:/work/app$ \n`), null);
+});
