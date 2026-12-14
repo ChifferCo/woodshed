@@ -6208,6 +6208,10 @@ test('a shared session that ran keeps the conversation when it stops', async () 
   assert.equal(next.status, 'running');
   assert.equal(next.sharedRan, true);
   assert.equal(next.sharedResumeMissed, undefined, 'it reopened the conversation');
+  // A /clear in it since: another conversation on purpose, never said as a start that missed it.
+  statuses[next.id] = { state: 'done', branch: 'joel/fix', claudeSession: '77777777-0000-4000-8000-000000000000' };
+  await fleet.tick();
+  assert.equal(next.sharedResumeMissed, undefined, 'a /clear is not a missed start');
   await fleet.stop(next, 'stopped from the console', { by: 'joel' });
   await fleet.tick();
   assert.equal(first.sharedAs, next.id, 'the shared session has it now');

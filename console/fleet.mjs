@@ -1667,11 +1667,13 @@ export function createFleet({
       if (wasStarting) console.log('fleet: session running', { id: session.id, branch: session.branch, seconds: secondsSince(session.startedAt) });
       // A shared session made from a private one holds the conversation from here on (shareReturned).
       if (session.sharedFrom && !session.sharedRan) update(session, { sharedRan: true });
-      // It was to reopen the private session's conversation (RESUME_SESSION): another one means its start did not find it
-      // and ran its fallback prompt. Said once, never silent.
-      if (session.sharedFrom && session.resumeClaude && session.claudeSession && session.claudeSession !== session.resumeClaude && !session.sharedResumeMissed) {
-        update(session, { sharedResumeMissed: true });
-        console.warn('fleet: shared session did not reopen the private session\'s conversation', { id: session.id, from: session.sharedFrom, expected: session.resumeClaude, running: session.claudeSession });
+      // It was to reopen the private session's conversation (RESUME_SESSION): another one at the first conversation it
+      // reports means its start did not find it and ran its fallback prompt. Compared once, at that first report: a
+      // /clear or a Resume since starts another conversation on purpose.
+      if (session.sharedFrom && session.resumeClaude && session.claudeSession && !session.sharedResumeChecked) {
+        const missed = session.claudeSession !== session.resumeClaude;
+        update(session, { sharedResumeChecked: true, ...(missed ? { sharedResumeMissed: true } : {}) });
+        if (missed) console.warn('fleet: shared session did not reopen the private session\'s conversation', { id: session.id, from: session.sharedFrom, expected: session.resumeClaude, running: session.claudeSession });
       }
       await deliverHeld(session);
       await announcePull(session);
