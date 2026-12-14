@@ -74,6 +74,9 @@
 //   POST /api/my/sessions/<id>/handoff  {"agent": "codex", "model"?, "effort"?, "permissionMode"?, "note"?: "...",
 //                                       "conversation"?: true}   a running private session's work into a new one run by
 //                                       that agent, on its branch, with its conversation attached; it stops (handoff.mjs)
+//   POST /api/my/sessions/<id>/make-shared   {"confirm": true, "title": "…"}   a private Claude Code session's work and conversation into a
+//                                       new shared session on its branch, assigned to you; it stops, and is not resumed
+//                                       again (fleet.makeShared). Its whole conversation becomes every member's to read
 //   POST /api/my/sessions/<id>/remove   a private session (a running one is stopped first) off the list, with the Claude home it kept
 //   POST /api/my/databases       your own databases, made, or copied from the template again ({"confirm": "reset"} once made)
 //   POST /api/my/databases/restore?name=<file>   a pg_dump or mongodump as the body, restored into a copy of your database to check;
@@ -463,7 +466,7 @@ const MY_SLACK_RE = /^\/api\/my\/slack\/(confirm|decline)$/;
 const PULLS_FRESH_MS = 60_000;
 const MY_FILE_RE = /^\/api\/my\/files\/([a-z-]+)(\/reset)?$/;
 const MY_GITHUB_RE = /^\/api\/my\/github\/(identity|disconnect)$/;
-const MY_SESSION_ACTION_RE = /^\/api\/my\/sessions\/([0-9a-f]{8})\/(resume|remove|handoff)$/;
+const MY_SESSION_ACTION_RE = /^\/api\/my\/sessions\/([0-9a-f]{8})\/(resume|remove|handoff|make-shared)$/;
 const MY_SESSION_MACHINE_RE = /^\/api\/my\/sessions\/([0-9a-f]{8})\/machine$/;
 const MY_PULL_REVIEW_RE = /^\/api\/my\/pulls\/([1-9][0-9]{0,8})\/review$/;
 const MY_TUNNEL_RE = /^\/api\/my\/tunnel-token(\/remove)?$/;
@@ -2091,6 +2094,28 @@ export function createHandler({
     return reply(res, 201, publicSession(next));
   }
 
+  // Make shared (fleet.makeShared): the person's own checks are made here, before anything is stopped. The page's dialog
+  // said what becomes every member's, and its confirm is in the body: a call without it moves nothing.
+  async function makeShared(res, login, id, body) {
+    const from = fleet.find(id);
+    if (!from || from.owner !== login) return reply(res, 409, { error: 'no session you can open with that id' });
+    if (body.confirm !== true) return reply(res, 400, { error: 'confirm must be true: the whole conversation becomes visible to every member' });
+    // The name every member will see, as the dialog showed it: a private session's own may be its first prompt's first line.
+    if (typeof body.title !== 'string' || !body.title.trim()) return reply(res, 400, { error: 'title must be the name every member will see' });
+    // The shared session would be one they could not open themselves.
+    if (!seesShared(login)) {
+      console.log('console: make shared refused, the person sees no shared sessions', { login, sessionId: id });
+      return reply(res, 403, { error: 'you cannot open shared sessions on this console: an admin turns on Sessions from GitHub for you on People' });
+    }
+    const project = projectAccess ? await projectAccess.forStart(login, from.project) : undefined;
+    if (project === null) {
+      console.log('console: make shared refused, project not open to the person', { login, sessionId: id, project: from.project ?? null });
+      return reply(res, 403, { error: `you can no longer start sessions on ${from.project}: you have no write access to its repo, or it is not one of this console's` });
+    }
+    const next = await fleet.makeShared({ owner: login, id, title: body.title, ...(project ? { project } : {}) });
+    return reply(res, 201, publicSession(next));
+  }
+
   function databasesReady(login) {
     return !databases?.available || databases.view(login).status === 'ready';
   }
@@ -2159,6 +2184,7 @@ export function createHandler({
           return reply(res, 200, { removed: actionMatch[1] });
         }
         if (actionMatch[2] === 'handoff') return await handOff(res, login, actionMatch[1], body);
+        if (actionMatch[2] === 'make-shared') return await makeShared(res, login, actionMatch[1], body);
         const answer = await resumeMine(login, actionMatch[1], { herdrParent: body?.herdrParent === true, latestImage: body?.latestImage === true });
         return reply(res, answer.status, answer.body);
       }

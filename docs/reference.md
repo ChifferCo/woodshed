@@ -145,6 +145,10 @@ sign-in in front, hands both to the console with two settings, each off unless s
   already running. Claude starts with no prompt, so it waits for you. The move
   happens only for a page that saw the session starting: opened once it is up,
   it stays on Agent. In every session, the analysis starts when Review first opens.
+- **Share one of your own:** **Make shared…** in a private Claude Code session's ⋯ menu turns its work into a shared
+  session that keeps its branch and conversation, assigned to you, for the team to see and take over with Assign. One
+  way: the private session stops and is not resumed again, and only the conversation's transcript goes with it. See
+  "Make shared" in `console/README.md`.
 - **Talk to it:** `/woodshed <text>` on the same issue, or type in its terminal.
 - **Watch:** the console lists every session; click one for its live terminal.
 - **Review:** the session page's **Review** tab shows what its checkout

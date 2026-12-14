@@ -42,6 +42,7 @@ import { startDevReview } from './devReviewSession.mjs';
 import { startDevTerminal } from './devTerminalSession.mjs';
 import { makeDevClone } from './devWoodshedClone.mjs';
 import { writeSavedConversations } from './devSavedConversations.mjs';
+import { SHAREABLE, writeShareableHome } from './devShareableHome.mjs';
 
 const port = process.argv[2] || '7690';
 const sessionApp = process.env.DEV_CONSOLE_SESSION_APP === '1';
@@ -192,6 +193,7 @@ process.on('SIGUSR2', () => {
 // folder (providers/local/homeStore.mjs).
 const homesDir = process.env.DEV_CONSOLE_HOMES_DIR || path.join(stateDir, 'homes');
 const savedConversations = writeSavedConversations(homesDir);
+writeShareableHome(homesDir);
 function session(id, number, title, extra = {}) {
   return {
     id, repo: 'example-org/example-repo', kind: 'pr', number, title, startedBy: 'octocat', trigger: 'console', prompt: '',
@@ -431,6 +433,21 @@ Verdict: APPROVE
   // Paused at the idle limit while it asked a question: Needs you on the rail, where the one above is Idle.
   session('ba5ed002', null, 'A private session paused on a question', { kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'needs-you', stopReason: 'idle for 1 h', prUrl: null }),
   session('c0dec0d1', null, 'Stopped Codex session', { kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'codex' }, prUrl: null, conversationSavedAt: savedConversations.c0dec0d1 }),
+  // A private claude of @local's with a conversation and a saved home (devShareableHome.mjs), whose ⋯ menu offers
+  // Make shared (fleet.mjs makeShared). The shared session it makes is queued for the launcher, which starts nothing here.
+  session(SHAREABLE.id, null, 'Why refunds take a week', {
+    kind: 'task', trigger: 'my-woodshed', owner: SHAREABLE.owner, startedBy: 'local', stopReason: 'idle for 1 h', prUrl: null, branch: `woodshed/local-${SHAREABLE.id}`,
+    claudeSession: SHAREABLE.claudeSession, stopConversation: SHAREABLE.claudeSession, conversationSavedAt: savedConversations[SHAREABLE.id],
+  }),
+  // Not offered, and refused by the console if asked: one that saw production data, and someone else's.
+  session('5a0ed002', null, 'Refund totals from production', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', startedBy: 'local', stopReason: 'idle for 1 h', prUrl: null, branch: 'woodshed/local-5a0ed002',
+    claudeSession: '5a0ed002-0000-4000-8000-00000000c1a0', stopConversation: '5a0ed002-0000-4000-8000-00000000c1a0', taintedAt: now,
+  }),
+  session('5a0ed003', null, 'Someone else\'s private session', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'octocat', stopReason: 'idle for 1 h', prUrl: null, branch: 'woodshed/octocat-5a0ed003',
+    claudeSession: '5a0ed003-0000-4000-8000-00000000c1a0',
+  }),
   // Deleted, so listed under Ended with Remove in its ⋯ menu. The older one has been deleted for longer than the
   // Console setting's days, so the first tick takes it off the list.
   session('de1e7e01', 26689, 'manage_datasets convert_file keeps headers', { cleanedAt: now, stopReason: 'its pull request merged 3 days ago', prClosedAt: now, prMerged: true }),

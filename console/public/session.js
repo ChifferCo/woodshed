@@ -771,6 +771,65 @@
     agent.focus();
   }
 
+  // Make shared (fleet.mjs makeShared): this private session's work and conversation go on in a new shared session on
+  // its branch, which every member sees, assigned to its owner. One way: it stops here, and is not resumed again. The
+  // dialog says what becomes every member's before anything moves; the page then opens the shared session.
+  function makeShared(s) {
+    const running = s.status === 'running';
+    const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
+    const cancel = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => dialog.close() }, 'Cancel');
+    const go = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Make shared');
+    // The name it goes out under, shown and editable: one nobody gave is its first prompt's first line.
+    const name = h('input', { id: 'make-shared-name', class: 'field', type: 'text', maxlength: '80', required: true, value: s.title || '', autocomplete: 'off' });
+    const form = h('form', { method: 'dialog' },
+      h('p', null, h('strong', null, 'The whole conversation becomes visible to every member of this console'),
+        ', as claude recorded it: everything your own tools and MCP sign-ins returned in it, and every file it read, including what Chat does not show.'),
+      h('p', null, running
+        ? ['This session stops here, its work committed and pushed to ', h('code', null, s.branch), '. ']
+        : ['Its work is on ', h('code', null, s.branch), '. '],
+      `It goes on as a shared session on that branch, ${data.assignable ? 'assigned to you' : 'unassigned (People does not let you be assigned sessions)'}, picking the conversation up where it was, on the shared session's Claude. Anyone who can be assigned can then take it or be handed it with Assign.`),
+      h('p', { class: 'hint' }, 'Nothing else of yours moves: not your Claude login, memory or settings, your databases, the app or its shares. There is no way back: this session is not resumed again.'),
+      h('label', { class: 'field-label' }, h('span', null, 'Name everyone sees'), name),
+      error,
+      h('div', { class: 'dialog-actions' }, cancel, go));
+    const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'make-shared-title' }, h('h2', { id: 'make-shared-title' }, 'Make this session shared?'), form);
+    // While the console stops this one and starts the shared one the dialog stays: closing it would hide where it went.
+    let pending = false;
+    dialog.addEventListener('cancel', (e) => { if (pending) e.preventDefault(); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (pending) return;
+      if (!name.value.trim()) {
+        name.focus();
+        return;
+      }
+      pending = true;
+      go.disabled = true;
+      cancel.disabled = true;
+      go.textContent = running ? 'Stopping and sharing\u2026' : 'Sharing\u2026';
+      error.hidden = true;
+      try {
+        const next = await W.postJson(`/api/my/sessions/${s.id}/make-shared`, { confirm: true, title: name.value.trim() });
+        pending = false;
+        dialog.close();
+        W.shell.toast(next.assignee && W.sameLogin(next.assignee, data.login) ? 'Made shared: it goes on here, assigned to you' : 'Made shared: it goes on here, unassigned');
+        openStarted(next.id);
+      } catch (err) {
+        pending = false;
+        go.disabled = false;
+        cancel.disabled = false;
+        go.textContent = 'Make shared';
+        error.replaceChildren(...W.errorParts(err));
+        error.hidden = false;
+        refresh();
+      }
+    });
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  }
+
   async function resumeFromRow(s, row) {
     row.classList.add('is-busy');
     if (!(await resumePrivate(s))) row.classList.remove('is-busy');
@@ -1216,6 +1275,9 @@
       ...assignActions(s),
       W.isPrivate(s) && W.sameLogin(s.owner, data.login) && s.status === 'running' && !s.taintedAt && s.branch && {
         label: 'Hand off…', note: 'Carry its work on in a new session with another agent, such as Codex or Claude Code', run: () => handOff(s),
+      },
+      W.canMakeShared(s, data.login) && {
+        label: 'Make shared…', note: `Carry its work and conversation on in a shared session everyone sees${data.assignable ? ', assigned to you' : ''}. One way`, run: () => makeShared(s),
       },
       { label: 'Rename…', note: 'Give it a new name, the one the rail and its page show', run: () => rename(s) },
       ...groupActions(s),
@@ -2455,7 +2517,7 @@
   // Who has a shared session and how they got it: by the label, a /woodshed comment, taking it, or a hand over.
   function assignedLine(s) {
     if (!s.assignee) return 'Nobody';
-    const how = { label: 'by the label', comment: 'by a /woodshed comment', console: 'from the console', 'take it': 'took it', 'hand over': `handed over by ${W.personText(s.assignedBy)}` }[s.assignedHow];
+    const how = { label: 'by the label', comment: 'by a /woodshed comment', console: 'from the console', shared: 'who made it shared', 'take it': 'took it', 'hand over': `handed over by ${W.personText(s.assignedBy)}` }[s.assignedHow];
     return [W.personText(s.assignee), how, s.assignedAt && W.ago(s.assignedAt)].filter(Boolean).join(', ');
   }
 
@@ -2540,6 +2602,55 @@
   }
 
   // A bar button that opens the page's one menu under its own key.
+  // Who sees the session, on the bar beside its status, apart from Share (the app's) and Invite (a link to start one's own):
+  // on its owner's private session **Private ▾**, whose menu offers Make shared (one way, so a menu and its confirm, never a
+  // switch); on a shared one who has it, whose menu is Assign. A question, a review or a QA run has none.
+  function visibilityButton(s) {
+    if (s.kind === 'ask' || W.isPullCheck(s)) return null;
+    if (W.isPrivate(s)) {
+      if (!W.sameLogin(s.owner, data.login)) return null;
+      return barMenuButton(s, {
+        key: 'visible', label: 'Private ▾', className: 'pvisible',
+        title: s.sharedAs ? 'Only you see this session: it was made shared, and goes on in the shared session'
+          : 'Only you see this session. Make it shared from here: one way, after a confirm',
+        open: () => ({ body: visibilityBody(s), items: visibilityItems(s) }),
+      });
+    }
+    return barMenuButton(s, {
+      key: 'visible', label: `${s.assignee ? W.personText(s.assignee) : 'Unassigned'} ▾`, className: 'pvisible',
+      title: `Everyone on the console sees this session. ${s.assignee ? `${W.personText(s.assignee)} has it` : 'Nobody has it'}${data.assignable ? ': assign it from here' : ''}`,
+      open: () => ({ body: visibilityBody(s), items: visibilityItems(s) }),
+    });
+  }
+
+  function visibilityBody(s) {
+    const row = (term, value) => value && [h('dt', null, term), h('dd', null, value)];
+    const sharedAs = s.sharedAs && data.sessions.find((x) => x.id === s.sharedAs);
+    return h('dl', { class: 'card-menu-dl' },
+      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      !W.isPrivate(s) && row('Assigned to', assignedLine(s)),
+      sharedAs && row('Made shared as', h('a', { href: sessionHref(sharedAs) }, sharedAs.title)),
+      W.isPrivate(s) && !s.sharedAs && !W.canMakeShared(s, data.login) && row('Make shared', makeSharedOff(s)));
+  }
+
+  function visibilityItems(s) {
+    if (!W.isPrivate(s)) return assignActions(s);
+    return [W.canMakeShared(s, data.login) && {
+      label: 'Make shared…', note: `Its work and conversation go on in a shared session everyone sees${data.assignable ? ', assigned to you' : ''}. One way`, run: () => makeShared(s),
+    }].filter(Boolean);
+  }
+
+  // Why a private session of its owner's cannot be made shared now, as the console would refuse it (fleet.makeShared).
+  function makeSharedOff(s) {
+    if (s.taintedAt) return 'Not offered: it has seen production data, and nothing it holds goes to a shared session';
+    if (s.orchestrator) return 'Not offered: your orchestrator stays yours';
+    if (W.agentOf(s) !== 'claude') return `Not offered yet for ${W.agentTitle(s)} sessions: only Claude Code's conversation can move`;
+    if (!s.branch) return 'Offered once it has a branch';
+    if (!s.claudeSession) return 'Offered once it has a conversation';
+    if (s.status === 'stopped' || s.status === 'failed') return 'Its last stop did not say which conversation it saved: Resume it, then make it shared from there';
+    return 'Offered once it runs or has stopped';
+  }
+
   function barMenuButton(s, { key, label, title, open, className = '' }) {
     const menuKey = `${s.id}:${key}`;
     return h('button', {
@@ -2692,6 +2803,7 @@
         h('span', { class: 'ptitle-text' }, s.title), h('span', { class: 'prename', 'aria-hidden': 'true' }, '✎')),
       W.statusBadge(s),
       s.taintedAt && W.productionTag(s, { long: true }),
+      visibilityButton(s),
       s.number && h('a', { class: 'pref', href: W.issueUrl(s.repo ?? data.repo, s), target: '_blank', rel: 'noopener', title: s.kind === 'pr' ? 'Open the pull request' : 'Open the issue' }, W.ref(s)),
       W.hasPrs(s) && s.kind !== 'pr' && W.prChips(s, { asLink: true }),
       barMenuButton(s, {
@@ -2932,6 +3044,14 @@
   // A stopped private session's Resume and Remove, with what its kept machine adds: a failed one's note goes above
   // the buttons, where it is read with the failure, and a stopped one's quiet row below them (keptMachineRow).
   function privateActions(s) {
+    // Made shared: it goes on as the shared session, which is where its owner goes from here.
+    if (s.sharedAs) {
+      const to = data.sessions.find((x) => x.id === s.sharedAs);
+      return [
+        h('p', null, 'Its work is pushed to its branch, and its conversation goes on in a shared session everyone sees, so this one is not resumed.'),
+        h('div', { class: 'row' }, to && h('a', { class: 'btn btn-primary', href: sessionHref(to) }, 'Open the shared session'), removeButton(s)),
+      ];
+    }
     if (!W.canResumePrivate(s)) return h('div', { class: 'row' }, removeButton(s));
     const resume = resumeButton(s, false);
     const row = h('div', { class: 'row' }, resume, removeButton(s));
@@ -2963,7 +3083,8 @@
     ].filter(Boolean);
     return h('div', { class: 'ended' },
       h('h2', null, stoppedHeading(s, paused)),
-      W.isPrivate(s)
+      W.isPrivate(s) && s.sharedAs ? privateActions(s)
+        : W.isPrivate(s)
         // Killed for memory, it never ran its stop: the notice over the page says what that leaves.
         ? [s.memory?.kind === 'container' ? h('p', null, `Resume starts ${W.agentOf(s)} again on the same branch, from what it last pushed.`) : h('p', null, W.agentOf(s) !== 'claude'
           ? `Work in progress is committed and pushed to the branch before a stop. Resume starts ${W.agentOf(s)} again on the same branch, in a new conversation: ${W.agentTitle(s)} keeps none between runs.`
@@ -3002,6 +3123,7 @@
 
   // A pause says which limit it hit, from the console's reason: `idle for 1 h` or `ran for 8 h`.
   function stoppedHeading(s, paused) {
+    if (s.sharedAs) return 'This session was made shared';
     if (paused) {
       const span = s.stopReason.replace(W.PAUSE_REASON_RE, '');
       return s.stopReason.startsWith('idle') ? `Paused after ${span} waiting for you` : `Paused after running for ${span}`;

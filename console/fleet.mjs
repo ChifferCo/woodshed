@@ -5,12 +5,15 @@
 // closed for a few days. Everything it talks to is passed in, so the tests can
 // run it against fakes.
 
+import { Readable } from 'node:stream';
+
 import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
 import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
+import { transcriptOnlyHome } from './homeSeed.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
 import { finishedComment, qaNotStartedComment, runningComment, videoLine } from './qaSessions.mjs';
@@ -28,7 +31,7 @@ import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
 import {
-  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
+  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
@@ -37,6 +40,10 @@ import agents from '../shared/agents.cjs';
 const { findLogin, sameLogin } = logins;
 
 const CHECKPOINT_TIMEOUT_MS = 90_000;
+// A shared session made from a private one (makeShared) is named as its owner confirmed it, or this when no name came.
+export const SHARED_FALLBACK_TITLE = 'Made shared from a private session';
+// A shared session made from a private one (makeShared) reopens the conversation; this is its prompt only when it cannot.
+export const SHARED_FALLBACK_PROMPT = 'This session was made shared from a private one, and its conversation could not be reopened. Read the branch\'s git log and its pull request, if it has one, to see where the work is, then ask what to do next.';
 // Reading a session's conversation for a hand-off: a long one is megabytes of transcript to read and shape.
 const HANDOFF_READ_TIMEOUT_MS = 20_000;
 // How long the repos a session's owner may start on are kept, for the pull requests it reports (reportableRepos).
@@ -466,7 +473,10 @@ export function createFleet({
   const stopsInFlight = new Set();
   // Private sessions being handed off (handOffPrivate): a second Hand off meanwhile would start a second session.
   const handoffsInFlight = new Set();
-  // A Stop pressed while a hand-off's stop pushes: carried out if that push fails and the session would run on.
+  // Private sessions being made shared (makeShared): a second Make shared meanwhile would make a second shared session.
+  const sharesInFlight = new Set();
+  // A Stop pressed while a hand-off's or a Make shared's stop pushes: carried out if that push fails and the session
+  // would run on.
   const stopsAskedMidHandoff = new Map();
   // Launches in flight in this process. A session left `starting` with no task by a restart has none, and tick
   // looks for the task it began.
@@ -646,6 +656,8 @@ export function createFleet({
     const run = (async () => {
       // A hand-off reads the conversation into a session that outlives this one (handoff.mjs): never both at once.
       if (handoffsInFlight.has(session.id)) throw shown('the session is being handed off to another agent: try again once it is done');
+      // Nor while its conversation is being moved to a shared session (makeShared), which every member opens.
+      if (sharesInFlight.has(session.id)) throw shown('the session is being made shared: try again once it is done');
       if (session.status !== 'running' || !session.ref || !session.endpoint) throw shown('the session is not running');
       // An orchestrator follows every session of its person's, and is kept for good: production data never reaches it.
       if (session.orchestrator) throw shown('an orchestrator never uses production data: ask it to start a session for that');
@@ -1052,7 +1064,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false, sharedFrom = null, seed = null,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -1072,6 +1084,9 @@ export function createFleet({
     }
     const id = newId();
     const attached = attach ? await attach(id) : 0;
+    // What its Claude home starts from, written before the session exists, so its start never finds it missing: a
+    // shared session made from a private one (makeShared). A seed that fails makes no session.
+    if (seed) await seed(id);
     const defaultBranch = kind === 'issue' ? `woodshed/${number}-${id}` : kind === 'task' ? `woodshed/${owner}-${id}` : null;
     const session = {
       id, project: project.name, repo: project.repo, kind, number, title, startedBy, trigger, prompt, owner, options, resumeClaude, slack: thread,
@@ -1091,6 +1106,8 @@ export function createFleet({
       // `startedApart`: started on its own (woodshed-session new --separate), not as a piece of the starting session's
       // work: the rail shows it at the top level, and the starting session's own list leaves it out.
       ...(owner && startedFrom ? { startedFrom, ...(startedApart ? { startedApart: true } : {}) } : {}),
+      // The private session it was made from (makeShared), for the pages to link both ways.
+      ...(!owner && sharedFrom ? { sharedFrom } : {}),
       ...(qa ? { qa } : {}),
       ...(review ? { review } : {}),
       // Started from the console by the person signed in, who may then run it on their own Claude (planFor).
@@ -1111,6 +1128,7 @@ export function createFleet({
       ...(session.herdrParent ? { herdrParent: true } : {}),
       ...(session.orchestrator ? { orchestrator: true } : {}),
       ...(session.startedFrom ? { startedFrom: session.startedFrom, ...(session.startedApart ? { startedApart: true } : {}) } : {}),
+      ...(session.sharedFrom ? { sharedFrom: session.sharedFrom } : {}),
     });
     await runStartQueued({ background });
     return session;
@@ -1381,6 +1399,7 @@ export function createFleet({
   /**
    * @param {{by?: string|null, requireCheckpoint?: boolean}} [opts]  requireCheckpoint: a hand-off's stop, which goes on
    *   only once the work is pushed; a checkpoint that fails leaves the session running and throws
+   * @returns {Promise<object|null>}  statusd's answer to the stop's checkpoint (`homeSaved` among it), when it made one
    */
   async function stop(session, reason, { by = null, requireCheckpoint = false } = {}) {
     if (session.status === 'queued' || (session.status === 'starting' && !session.ref)) {
@@ -1388,6 +1407,7 @@ export function createFleet({
       if (session.status === 'starting') await launcher.stop(launcher.refFor(session.id));
       update(session, { status: 'stopped', stoppedAt: nowIso(), stopReason: reason, stoppedBy: by });
       console.log('fleet: session stopped before it ran', { id: session.id, reason, by });
+      await shareReturned(session);
       return;
     }
     // One that stopped by itself (paused when idle or at its lifetime, or failed) waits on its person in Needs you;
@@ -1398,7 +1418,7 @@ export function createFleet({
       console.log('fleet: stopped session moved to Stopped', { id: session.id, by, stopReason: session.stopReason });
       return;
     }
-    if (session.status === 'stopping' && handoffsInFlight.has(session.id)) {
+    if (session.status === 'stopping' && (handoffsInFlight.has(session.id) || sharesInFlight.has(session.id))) {
       stopsAskedMidHandoff.set(session.id, { reason, by });
       console.log('fleet: stop asked during a hand-off, held until its push is done', { id: session.id, by });
       return;
@@ -1407,12 +1427,14 @@ export function createFleet({
     update(session, { status: 'stopping', stoppingAt: nowIso(), stopReason: reason, stoppedBy: by });
     console.log('fleet: stopping session', { id: session.id, reason, by });
     stopsInFlight.add(session.id);
+    let checkpoint;
     try {
-      await checkpointAndRemove(session, { requireCheckpoint });
+      checkpoint = await checkpointAndRemove(session, { requireCheckpoint });
     } finally {
       stopsInFlight.delete(session.id);
     }
     await startQueued();
+    return checkpoint;
   }
 
   async function checkpointAndRemove(session, { requireCheckpoint = false } = {}) {
@@ -1420,10 +1442,19 @@ export function createFleet({
       update(session, { status: 'running', stoppingAt: null, stopReason: null, stoppedBy: null });
       throw shown('the console cannot reach it to push its work: it keeps running');
     }
+    let result = null;
     if (session.endpoint) {
       try {
-        const result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(requireCheckpoint ? { body: { keepRunningOnFailure: true } } : {}) });
+        result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(requireCheckpoint ? { body: { keepRunningOnFailure: true } } : {}) });
         console.log('fleet: checkpoint pushed', { id: session.id, committed: result?.committed, head: result?.head });
+        // The conversation its home was saved with, as statusd read it then (a /clear since the last status read changed
+        // it): what a Make shared of this stop moves, and nothing else (makeShared).
+        if (session.owner) {
+          const open = CLAUDE_SESSION_RE.test(result?.claudeSession ?? '') ? result.claudeSession : null;
+          // Kept only with a home that was saved: one that was not leaves an earlier periodic save, without that
+          // conversation's last turns, which nothing may share.
+          update(session, { stopConversation: result?.homeSaved === true ? open : null, ...(open ? { claudeSession: open } : {}) });
+        }
       } catch (err) {
         if (requireCheckpoint) {
           // Its container and checkout stay: what it could not push is still there, and it runs on as it did.
@@ -1436,6 +1467,7 @@ export function createFleet({
     }
     await launcher.stop(session.ref);
     update(session, { status: 'stopped', stoppedAt: nowIso(), endpoint: null, ...keptFields(session) });
+    return result;
   }
 
   // A shared session that ran keeps its conversation and databases once stopped, however it stopped. A QA or review
@@ -1633,6 +1665,16 @@ export function createFleet({
       // Once each time it starts to ask: a session still asking on the next read is not told about again.
       if (!wasAsking && session.state === 'needs-you' && pings) await safely('assignee message', () => pings.needsYou(session));
       if (wasStarting) console.log('fleet: session running', { id: session.id, branch: session.branch, seconds: secondsSince(session.startedAt) });
+      // A shared session made from a private one holds the conversation from here on (shareReturned).
+      if (session.sharedFrom && !session.sharedRan) update(session, { sharedRan: true });
+      // It was to reopen the private session's conversation (RESUME_SESSION): another one at the first conversation it
+      // reports means its start did not find it and ran its fallback prompt. Compared once, at that first report: a
+      // /clear or a Resume since starts another conversation on purpose.
+      if (session.sharedFrom && session.resumeClaude && session.claudeSession && !session.sharedResumeChecked) {
+        const missed = session.claudeSession !== session.resumeClaude;
+        update(session, { sharedResumeChecked: true, ...(missed ? { sharedResumeMissed: true } : {}) });
+        if (missed) console.warn('fleet: shared session did not reopen the private session\'s conversation', { id: session.id, from: session.sharedFrom, expected: session.resumeClaude, running: session.claudeSession });
+      }
       await deliverHeld(session);
       await announcePull(session);
     } finally {
@@ -1878,6 +1920,7 @@ export function createFleet({
       for (const session of [...state.sessions]) await safely('tainted session removal', () => removeTainted(session));
       for (const session of [...state.sessions]) await safely('taint notice', () => tellTainted(session));
       await safely('tainted homes', () => retryTaintedHomes());
+      for (const session of [...state.sessions]) await safely('shared session that never ran', () => shareReturned(session));
       await safely('launcher forgets', () => retryForgets());
       await sweepDatabases();
       await announcer.check();
@@ -2692,6 +2735,7 @@ export function createFleet({
     // Its lockdown under way counts as seen: the call that started it may be answering with production data now.
     if (isLocked(from)) throw shown('it has seen production data: nothing it holds goes to another session');
     if (handoffsInFlight.has(id)) throw shown('it is being handed off already');
+    if (sharesInFlight.has(id)) throw shown('it is being made shared');
     if (from.status !== 'running' || !from.endpoint) throw shown('only a running session can be handed off: resume it first');
     if (!from.branch) throw shown('it has no branch to hand off');
     const text = handoffNote(note);
@@ -2772,6 +2816,195 @@ export function createFleet({
     }
   }
 
+  /**
+   * Make shared, on a private Claude Code session of its owner's (issue #553): its work goes on in a new shared session,
+   * which every member sees, on the same branch and with the same conversation. One way only.
+   *
+   * The private session is never turned shared itself: its `owner` also decides whose Claude, sign-ins and databases it
+   * runs on, and a shared session's terminal is anyone's. So it stops (a running one commits, pushes and saves its home
+   * first, as any stop does, and goes no further when the push fails), a new shared session's home is written with the
+   * conversation's transcript and nothing else of the owner's home (homeSeed.mjs), and the shared session starts on the
+   * branch, reopening that conversation, assigned to the owner. The two then say where each went (`sharedAs`,
+   * `sharedFrom`), and the private one is not resumed again.
+   * @param {{owner: string, id: string, project?: object}} args
+   * @returns {Promise<object>}  the new shared session
+   */
+  async function makeShared({ owner, id, title: givenTitle = null, project: given = null }) {
+    const from = find(id);
+    if (!from || from.owner !== owner) throw shown('no session you can open with that id');
+    if (from.sharedAs) throw shown('it was made shared already');
+    // Taken before anything is awaited, so a second press, or a lockdown, from here on is refused.
+    if (sharesInFlight.has(id)) throw shown('it is being made shared already');
+    if (handoffsInFlight.has(id)) throw shown('it is being handed off: try again once it is done');
+    // Nothing a tainted session holds is copied anywhere that outlives it (CLAUDE.md, "Production data"), its lockdown
+    // under way included.
+    if (isLocked(from)) throw shown('it has seen production data: nothing it holds goes to a shared session');
+    if (isAsk(from)) throw shown('a question from Slack cannot be made shared');
+    if (from.orchestrator) throw shown('your orchestrator stays yours: it cannot be made shared');
+    // Only claude reopens a conversation from its home; every other agent keeps its own differently.
+    if (agents.agentOfSession(from) !== 'claude') throw shown('only a Claude Code session can be made shared for now');
+    if (!homes) throw shown('this console keeps no Claude homes, so the conversation has nowhere to go');
+    if (!from.branch) throw shown('it has no branch to share');
+    if (!from.claudeSession) throw shown('it has no conversation to share yet');
+    if (!['running', 'stopped', 'failed'].includes(from.status)) throw shown(`it is ${from.status}: try again once it runs or has stopped`);
+    if (from.status === 'running' && !from.endpoint) throw shown('the console cannot reach it to push its work: try again in a moment');
+    // Another shared session on the branch, running or kept for its Resume, would push to it beside this one.
+    const busy = state.sessions.find((s) => !s.owner && s.branch === from.branch && s.repo === from.repo && !isQa(s) && !isReview(s)
+      && (ACTIVE_STATUSES.has(s.status) || s.status === 'stopping' || s.kept));
+    if (busy) {
+      throw shown(ACTIVE_STATUSES.has(busy.status) || busy.status === 'stopping'
+        ? `a shared session already works on ${from.branch}: Assign that one instead`
+        : `a stopped shared session is kept on ${from.branch}: Resume or Assign that one, or delete it first`);
+    }
+    // The name every member sees: the one its owner confirmed in the dialog. Never the private session's own unasked:
+    // with no name given at its start, that is its first prompt's first line, which may be an earlier conversation's.
+    const sharedTitle = String(givenTitle ?? '').replace(/\s+/g, ' ').trim().slice(0, TITLE_CHARS) || SHARED_FALLBACK_TITLE;
+    sharesInFlight.add(id);
+    const ownHome = privateSessionHomeName(owner, id);
+    try {
+      const project = given ?? projectFor(config, from);
+      // The branch the shared session starts on is checked as its start would, before anything stops: the agent may
+      // have checked out the default branch.
+      const workOn = parseWorkOn(from.branch, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
+      if (workOn.kind !== 'branch' || workOn.branch !== from.branch) throw shown(`${from.branch} is not a branch name a session can work on`);
+      // The shared session runs on what a console start by its owner would (planFor): their own Claude when their switch
+      // for shared sessions is on, else the team key. With neither it would fail at its launch, after this one stopped.
+      const { plan } = await planFor({ id, trigger: 'console', signedIn: true, startedBy: owner });
+      if (!plan && !(await hasTeamKey())) {
+        console.warn('fleet: not made shared, no Claude to run the shared session on', { id, owner });
+        throw shown('a shared session would have no Claude to run on: this console has no team Anthropic key, so turn on "Also use it for shared sessions I start" on My settings → Claude first');
+      }
+      console.log('fleet: making a session shared', { id, owner, status: from.status, branch: from.branch });
+      if (from.status === 'running') {
+        // Stopped only once its work is pushed and its home saved (statusd's checkpoint saves it first): a push refused
+        // leaves it running, its work in its checkout, and nothing shared.
+        let checkpoint;
+        try {
+          checkpoint = await stop(from, 'made shared', { by: owner, requireCheckpoint: true });
+        } catch (err) {
+          const asked = stopsAskedMidHandoff.get(id);
+          if (asked) {
+            stopsAskedMidHandoff.delete(id);
+            sharesInFlight.delete(id);
+            await stop(from, asked.reason, { by: asked.by });
+            throw shown(`${err.message.replace(/: it keeps running.*$/, '')}: it was stopped, as asked meanwhile`);
+          }
+          throw err;
+        }
+        if (from.status !== 'stopped') throw shown('it did not stop: try again in a moment');
+        // statusd saves the home before it pushes, and a save that failed does not stop the push: the home kept is then an
+        // earlier one (a periodic save), without the last turns. Nothing is shared from it.
+        if (checkpoint?.homeSaved !== true) {
+          console.warn('fleet: not made shared, its Claude home was not saved at the stop', { id, homeSaved: checkpoint?.homeSaved ?? null });
+          throw shown('it stopped with its work pushed, but its conversation was not saved as it stopped: Resume it, then try again');
+        }
+        console.log('fleet: session to share stopped, its work pushed and its home saved', { id });
+      }
+      // The conversation the home was saved with, as statusd read it at the stop, never the console's last status read: a
+      // /clear since started another, and the earlier one, a private conversation of its own, still passes the transcript
+      // check. A stop that did not say (a crash, a session image from before, a stop from before the console kept it) is
+      // refused rather than guessed.
+      if (!from.stopConversation) {
+        console.warn('fleet: not made shared, its last stop did not say which conversation it saved', { id });
+        throw shown('its last stop did not say which conversation it saved: Resume it, then make it shared from there');
+      }
+      // A lockdown that won the race while it stopped: nothing of it goes anywhere.
+      if (isLocked(from)) throw shown('it has seen production data: nothing it holds goes to a shared session');
+      const claudeSession = from.stopConversation;
+      const saved = await homes.get(ownHome);
+      if (!saved) {
+        console.warn('fleet: not made shared, no Claude home saved', { id });
+        throw shown('its conversation was never saved: Resume it, then try again');
+      }
+      let seedHome;
+      try {
+        seedHome = await transcriptOnlyHome(saved.stream, claudeSession);
+      } catch (err) {
+        console.warn('fleet: not made shared, its Claude home not read', { id, message: firstLine(err) });
+        throw shown(`its saved conversation could not be read (${firstLine(err)}): it stays as it was`);
+      }
+      if (!seedHome.files.length) {
+        console.warn('fleet: not made shared, the conversation is not in its Claude home', { id, entries: seedHome.skipped });
+        throw shown('its conversation is not in its saved Claude home: Resume it, then try again');
+      }
+      console.log('fleet: conversation read for the shared session', { id, files: seedHome.files.length, bytes: seedHome.archive.length, leftOut: seedHome.skipped });
+      // The private session's saved Chat (conversation.json) is not copied: it names no conversation, and after a /clear it
+      // can be an earlier one's, saved before a stop whose own save failed. The shared session's Chat is read from the
+      // transcript above, which is checked to be this conversation's, once it runs.
+      const assignTo = members?.isAssignable(owner) ? { login: assignableSpelling(owner), how: 'shared' } : null;
+      if (!assignTo) console.log('fleet: shared session starts unassigned, its owner cannot be assigned', { id, owner });
+      // Its model and effort go with it; its permission mode is a shared session's own, auto, which every member's runs in.
+      const options = from.options?.model || from.options?.effort
+        ? { agent: 'claude', model: from.options.model ?? '', effort: from.options.effort ?? '', permissionMode: 'auto' } : null;
+      // A session started on a pull request runs on its head (sessionEnv's PR). One whose agent moved to another branch
+      // goes on on that branch, as the branch it is: its pull request, if it has one, is found from its push.
+      let target = { kind: from.kind, number: from.number ?? null };
+      if (from.kind === 'pr') {
+        const head = await githubOf(project).pull(from.number).then((p) => p?.head?.ref ?? null).catch((err) => {
+          console.warn('fleet: pull request head not read, the shared session starts on the branch', { id, number: from.number, message: firstLine(err) });
+          return null;
+        });
+        if (head !== from.branch) target = { kind: 'task', number: null };
+      }
+      let next;
+      let seeded = null;
+      try {
+        next = await createSession({
+          ...target, title: sharedTitle, startedBy: owner, trigger: 'console', signedIn: true,
+          // Never the private session's own prompt: it may be an earlier conversation's, before a /clear, which every member
+          // would read on the list and the session would be given. Used only when the conversation cannot be reopened.
+          prompt: SHARED_FALLBACK_PROMPT, branch: from.branch, resumeClaude: claudeSession, assignTo, project, options, background: true,
+          sharedFrom: id,
+          seed: async (newId) => {
+            const name = sharedHomeName(newId);
+            seeded = newId;
+            try {
+              await homes.put(name, Readable.from([seedHome.archive]));
+            } catch (err) {
+              await homes.remove(name).catch(() => {});
+              throw err;
+            }
+            console.log('fleet: shared session\'s Claude home written', { id: newId, from: id, bytes: seedHome.archive.length });
+          },
+        });
+      } catch (err) {
+        // A home written for a session that never joined the list: nothing would ever delete it.
+        if (seeded && !find(seeded)) await homes.remove(sharedHomeName(seeded)).catch(() => {});
+        console.warn('fleet: not made shared, the shared session did not start', { id, message: firstLine(err) });
+        throw shown(`${from.status === 'stopped' ? 'it stopped with its work pushed, but ' : ''}the shared session did not start (${err.message}): Resume picks it up again`);
+      }
+      // It waits on nobody from now on: a stopped one that paused by itself moves out of Needs you and Idle to Stopped.
+      update(from, { sharedAs: next.id, stopReason: 'made shared', stoppedBy: from.stoppedBy ?? owner });
+      console.log('fleet: session made shared', { id, to: next.id, owner, branch: next.branch, assignee: next.assignee ?? null, named: Boolean(givenTitle) });
+      return next;
+    } finally {
+      sharesInFlight.delete(id);
+      stopsAskedMidHandoff.delete(id);
+    }
+  }
+
+  /**
+   * A shared session made from a private one that ended without ever running (stopped while it waited, a launcher or
+   * database error, no Claude to run on) never held the conversation: it goes back to the private session, whose Resume
+   * works again and which can be made shared again, and the home seeded for it is deleted. Once it ran, the shared
+   * session has it, and nothing here changes.
+   */
+  async function shareReturned(session) {
+    if (!session.sharedFrom || session.sharedRan || session.shareReturned || !['stopped', 'failed'].includes(session.status)) return;
+    if (sharesInFlight.has(session.sharedFrom)) return;
+    const from = find(session.sharedFrom);
+    update(session, { shareReturned: true, kept: false, conversationSavedAt: null });
+    if (homes) {
+      await homes.remove(sharedHomeName(session.id)).catch((err) => {
+        console.warn('fleet: the unused shared home not deleted', { id: session.id, message: firstLine(err) });
+      });
+    }
+    if (from && from.sharedAs === session.id) {
+      update(from, { sharedAs: null, stopReason: `its shared session did not start${session.error ? `: ${firstLine(session.error)}` : ''}` });
+    }
+    console.log('fleet: shared session never ran, the conversation is the private session\'s again', { id: session.id, from: session.sharedFrom, status: session.status, back: Boolean(from) });
+  }
+
   // At the limit a private session waits in its owner's own line, and starts when one of their tasks stops.
   function logIfInLine(owner) {
     const running = activePrivateCount(state.sessions, owner);
@@ -2807,6 +3040,9 @@ export function createFleet({
     const session = find(id);
     if (!session || session.owner !== owner) throw shown('no session you can open with that id');
     if (ACTIVE_STATUSES.has(session.status)) throw shown('that session is still running');
+    // Its work goes on in the shared session it was made into: resumed too, the two would push to one branch.
+    if (session.sharedAs) throw shown('it was made shared: its work goes on in the shared session, open that one');
+    if (sharesInFlight.has(id)) throw shown('it is being made shared');
     logIfInLine(owner);
     update(session, {
       status: 'queued', state: null, startedAt: null, stoppedAt: null, stopReason: null, stoppedBy: null, error: null, ref: null,
@@ -2819,6 +3055,8 @@ export function createFleet({
       // A Resume starts its own agent alone: what the agents of the last run were allowed (a Codex one's sign-in) is
       // not this run's, and the last run's list is not either.
       extraAgents: null, agents: null, credentialsGiven: null, startupCodeRuns: null,
+      // Its next stop says which conversation it saved; until then none is known (makeShared).
+      stopConversation: null,
       // Its pull request's watch ended when it stopped: it is watched again once statusd reports it.
       announcedPrUrl: null,
       // A tainted session starts locked down, its entrypoint told so (WOODSHED_TAINTED): its statusd needs no notice.
@@ -2868,6 +3106,8 @@ export function createFleet({
   async function removePrivateSession({ owner, id }) {
     const session = find(id);
     if (!session || session.owner !== owner) throw shown('no session you can open with that id');
+    // Its saved home is being read for the conversation: removed now, the shared session would start without it.
+    if (sharesInFlight.has(id)) throw shown('it is being made shared: remove it once that is done');
     await stopForRemoval(session, 'removed from the console');
     // Off the list before the delete is awaited, so a Resume meanwhile finds no session rather than starting one the
     // list then drops, which tick would never watch. The Analytics page still counts it, with no title (analytics.mjs),
@@ -4114,7 +4354,7 @@ export function createFleet({
 
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
-    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
+    onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),

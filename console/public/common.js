@@ -191,8 +191,10 @@
   // The rail card's line for a stopped private session: since when first, since the card's Resume button leaves
   // little room, then why (`idle 1 h`, `by you`). A failed one's word says enough; its pane says why.
   function privateStopLine(s, me) {
-    // A hand-off says where the work went rather than who stopped it (handoff.mjs).
-    const why = s.handedOffTo && s.stopReason ? s.stopReason : s.stoppedBy ? `by ${s.stoppedBy === me ? 'you' : personText(s.stoppedBy)}`
+    // A hand-off, or Make shared, says where the work went rather than who stopped it (handoff.mjs, makeShared).
+    // A Make shared whose shared session never ran gives the conversation back, which says why it stopped, not who.
+    const why = s.sharedAs ? 'made shared' : /^its shared session did not start/.test(s.stopReason ?? '') ? s.stopReason
+      : s.handedOffTo && s.stopReason ? s.stopReason : s.stoppedBy ? `by ${s.stoppedBy === me ? 'you' : personText(s.stoppedBy)}`
       : displayStatus(s).key === 'failed' ? null : s.stopReason?.replace(PAUSE_REASON_RE, '$1 ');
     return [ago(s.stoppedAt), why].filter(Boolean).join(' · ');
   }
@@ -796,7 +798,21 @@
 
   /** @returns {boolean}  a private session Resume starts again: one that stopped, or failed (its saved home and branch are kept) */
   function canResumePrivate(s) {
-    return isPrivate(s) && (s.status === 'stopped' || s.status === 'failed');
+    // One made shared goes on as the shared session (fleet.mjs makeShared): it is not resumed.
+    return isPrivate(s) && (s.status === 'stopped' || s.status === 'failed') && !s.sharedAs;
+  }
+
+  /**
+   * Whether the signed-in owner may make this private session shared (fleet.mjs makeShared): their own Claude Code
+   * session with a branch and a conversation, running or stopped, never one that saw production data, an orchestrator
+   * or one made shared already. The console checks it all again.
+   * @returns {boolean}
+   */
+  function canMakeShared(s, me) {
+    return isPrivate(s) && Boolean(me) && sameLogin(s.owner, me) && !s.sharedAs && !s.taintedAt && !s.orchestrator && s.kind !== 'ask'
+      && agentOf(s) === 'claude' && Boolean(s.branch) && Boolean(s.claudeSession)
+      // A stopped one only when its stop said which conversation it saved (fleet.mjs stopConversation).
+      && (s.status === 'running' || (['stopped', 'failed'].includes(s.status) && Boolean(s.stopConversation)));
   }
 
   function issueUrl(repo, s) {
@@ -1318,6 +1334,16 @@
     if (s.startedFrom) {
       const from = sessions.find((x) => x.id === s.startedFrom);
       out.push(['Started from', [from ? { id: from.id, title: from.title } : { id: null, title: 'a session no longer on the list' }]]);
+    }
+    // Make shared (fleet.mjs makeShared): the private session and the shared one it goes on as. Only its owner sees the
+    // private one: everyone else reads whose it was.
+    if (s.sharedFrom) {
+      const from = sessions.find((x) => x.id === s.sharedFrom);
+      out.push(['Made shared from', [from ? { id: from.id, title: `${from.title} (private)` } : { id: null, title: `a private session of ${personText(s.startedBy)}` }]]);
+    }
+    if (s.sharedAs) {
+      const to = sessions.find((x) => x.id === s.sharedAs);
+      out.push(['Made shared as', [to ? { id: to.id, title: to.title } : { id: null, title: 'a shared session no longer on the list' }]]);
     }
     const here = sessions.filter((x) => x.startedFrom === s.id).map((x) => ({ id: x.id, title: x.title }));
     if (here.length) out.push(['Started here', here]);
@@ -2301,7 +2327,7 @@
   window.Woodshed = {
     fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
