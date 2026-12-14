@@ -839,9 +839,10 @@
 
     // Why the thread may be behind the agent, or null while it is current: a read that failed, or one that has not
     // answered for a while. A stopped session's copy is read once, and is what it is.
+    // A first look whose read has not answered says so too, with the TUI tab beside it, rather than a spinner alone.
     function staleText(now = Date.now()) {
-      if (!session || ended() || !record) return null;
-      const since = readAt ? ` since ${new Date(readAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : '';
+      if (!session || ended()) return null;
+      const since = readAt ? ` since ${new Date(readAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : !record ? ' yet' : '';
       if (readError) return `not read${since}: ${readError}. Trying again; the TUI tab shows ${agent()} live`;
       if (readingSince && now - readingSince > STALE_MS) return `not read${since}: the session is slow to answer. Still trying; the TUI tab shows ${agent()} live`;
       return null;

@@ -41,7 +41,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const entry = (role, text) => ({ role, text, at: '2026-12-10T12:00:00.000Z' });
 
-function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater = false } = {}) {
+function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater = false, clock = null } = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -84,6 +84,8 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater
   const document = { hidden: false, addEventListener(type, fn) { (listeners[type] ??= []).push(fn); } };
   const context = {
     window, document, navigator: {}, console, AbortController, AbortSignal, DOMException,
+    // clock: the page's Date.now, moved by the test.
+    ...(clock && { Date: class extends Date { static now() { return clock.ms; } } }),
     setTimeout: (fn, ms) => { timers.set(++next, { fn, ms }); return next; },
     clearTimeout: (id) => timers.delete(id),
     setInterval: () => 0, clearInterval() {},
@@ -311,4 +313,19 @@ test('switching away gives up the last session\'s prompt read, and the next one 
   const old = promptReads.find((r) => r.path.includes('dddd4444'));
   assert.equal(old.aborted, true);
   assert.equal(promptReads.filter((r) => r.path.includes('c1a0de00') && !r.aborted).length, 1);
+});
+
+test('a first look whose read hangs says so after 15 s, with the TUI tab, not a spinner alone', async () => {
+  const clock = { ms: Date.now() };
+  const { chat, reads, fire } = load({ clock });
+  chat.show(session);
+  await fire(0);
+  assert.equal(reads.length, 1);
+  assert.equal(find(chat.el, 'chat-stale').children.length, 0, 'nothing said while the read is young');
+  clock.ms += 16_000;
+  // What the page draws on its next tick, or the console's next look at the session.
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  assert.match(textOf(find(chat.el, 'chat-stale')), /^Not up to date · not read yet: the session is slow to answer/);
+  assert.match(textOf(find(chat.el, 'chat-stale')), /TUI tab/);
 });
