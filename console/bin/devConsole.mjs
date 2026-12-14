@@ -655,7 +655,7 @@ const devTodo = (id, fields, agoMin) => ({
 const devLink = (url) => {
   const gh = /github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/.exec(url);
   if (gh) return { url, kind: 'github', label: `${gh[1]} #${gh[3]}`, ref: { repo: gh[1], number: Number(gh[3]), type: gh[2] === 'pull' ? 'pull' : 'issue' } };
-  if (url.includes('.slack.com/')) return { url, kind: 'slack', label: 'Slack C0DEVTODO', ref: { workspace: 'example', channel: 'C0DEVTODO', ts: '1797280094.200159', threadTs: '1797280094.200159' } };
+  if (new URL(url).hostname.endsWith('.slack.com')) return { url, kind: 'slack', label: 'Slack C0DEVTODO', ref: { workspace: 'example', channel: 'C0DEVTODO', ts: '1797280094.200159', threadTs: '1797280094.200159' } };
   return { url, kind: 'notion', label: 'Notion: Q1 plan', ref: { pageId: '0123456789abcdef0123456789abcdef' } };
 };
 const todos = {
