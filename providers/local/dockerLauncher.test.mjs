@@ -504,16 +504,31 @@ test('with lockdownOutsideMachine an eligible session that is not tainted gets t
   assert.equal(without.lockdownOutside, undefined);
 });
 
-test('with lockdownOutsideMachine a session tainted at its start still starts locked down, with no Docker of the machine\'s', async (t) => {
+test('with lockdownOutsideMachine a session tainted at its start, its console given by address, starts on the machine its caller locked, with no Docker of the machine\'s', async (t) => {
   t.mock.method(console, 'log', () => {});
-  const statusPort = await statusdStandIn(t);
-  const { state, run } = fakeDocker({ statusPort });
-  const launcher = createDockerLauncher({ image: 'woodshed-session', memory: '6g', cpus: '2', network: 'woodshed', hostDocker: true, lockdownOutsideMachine: true, run });
-  const started = await launcher.start('b1b2c3d4', { ...SESSION_ENV, WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://host.docker.internal:7693' });
-  assert.deepEqual(started, { ref: 'woodshed-b1b2c3d4', host: '127.0.0.1', termPort: statusPort, statusPort, shellPort: statusPort, docker: null, locked: true });
+  const { state, run } = fakeDocker({ statusPort: 1 });
+  const launcher = createDockerLauncher({ image: 'woodshed-session', memory: '6g', cpus: '2', network: 'woodshed', reachHost: '10.77.128.9', hostDocker: true, lockdownOutsideMachine: true, run });
+  // As Woodshed Cloud starts a resumed tainted session in its VM, whose host's firewall it locked first: the console
+  // and its egress proxy by the hub's address, which no gateway could carry.
+  const env = { ...SESSION_ENV, WOODSHED_CONSOLE_URL: 'http://10.77.0.1:7691', WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1', WOODSHED_EGRESS_PROXY: 'http://10.77.0.1:7693' };
+  const started = await launcher.start('b1b2c3d4', env);
+  assert.equal(started.docker, null, 'no Docker of the machine\'s');
+  assert.equal(started.lockdownOutside, true);
+  assert.equal(started.host, '10.77.128.9');
   const session = state.calls.find((c) => c[0] === 'run' && c.includes('woodshed-b1b2c3d4'));
   assert.ok(session, 'the session container was run');
   assert.ok(!session.some((a) => a.includes('docker.sock')));
+  assert.equal(session[session.indexOf('--network') + 1], 'woodshed', 'on the machine\'s network, its databases\' and services\'');
+  assert.ok(!state.calls.some((c) => c[0] === 'network' && c[1] === 'create'), 'no isolated network');
+  assert.ok(!state.calls.some((c) => c.includes(gatewayName('b1b2c3d4'))), 'no gateway');
+});
+
+test('without lockdownOutsideMachine a session tainted at its start, its console given by address, is refused before anything runs', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { state, run } = fakeDocker({ statusPort: 1 });
+  const launcher = createDockerLauncher({ image: 'woodshed-session', memory: '6g', cpus: '2', network: 'woodshed', hostDocker: true, run });
+  await assert.rejects(launcher.start('b1b2c3d4', { ...SESSION_ENV, WOODSHED_CONSOLE_URL: 'http://10.77.0.1:7691', WOODSHED_PROD_MCP: '1', WOODSHED_TAINTED: '1' }), /given by its address \(10\.77\.0\.1\)/);
+  assert.ok(!state.calls.some((c) => c[0] === 'run' && c.includes('woodshed-b1b2c3d4')), 'no session container');
 });
 
 test('stop takes a locked-down session\'s gateway and isolated network with it', async () => {

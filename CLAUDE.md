@@ -207,7 +207,8 @@ URL on top of each env file's Repo settings values
   those that are: they start on databases of their own and, on AWS, the guarded network), which a new My Woodshed
   session fixes: `machine's Docker socket` is a session started
   with it (a new one is not), `Docker 28 or newer` the docker launcher's isolated network, `given by its address` a
-  destination in the session env the gateway cannot carry, and on AWS `outside the guarded network` a session started
+  destination in the session env the gateway cannot carry (a resume of a tainted session on a launcher whose lockdown is
+  outside the machine never asks the gateway: one that says so is a launcher not made with `lockdownOutsideMachine`), and on AWS `outside the guarded network` a session started
   before `prod_mcp`. On the local provider the call that taints loses its connection as the session changes networks:
   claude reopens and reconnects (`statusd: claude reopened on the console's proxy`).
 
