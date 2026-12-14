@@ -12,13 +12,20 @@
 //                   it is woken when something needs its person (`wake`) or stays off (`off`)
 //   only when needed  nothing starts it on a clock: it is woken when something needs its person, or resumed by them
 //
-// Waking it (the watch below): when something needs its person, the same things its rules tell it to speak about (one
+// Telling it (the watch below): when something needs its person, the same things its rules tell it to speak about (one
 // of their private sessions asks them something, fails, or stops with its work unfinished; one of its pull requests
-// becomes ready to merge, or gets a failing check or changes asked for), and it is on but not running, and its setting
-// lets it be woken, the console resumes it (or starts it, if it never ran) and types one note into it that says what
-// happened. Notes are gathered for WAKE_BATCH_MS first, so a burst wakes it once. One running is told nothing: it follows
-// the sessions itself. A woken one is not held: it runs on its person's own session limits and pauses as any of theirs.
-// A wake the console refuses is shown on My settings, and not asked again for REFUSED_RETRY_MS.
+// becomes ready to merge, or gets a failing check or changes asked for; a session asks the orchestrator itself a
+// question with `woodshed-session reply --question`), and it is on, the console types one note into it that says what
+// happened. Notes are gathered for WAKE_BATCH_MS first, so a burst is one note. One running gets it held until its turn
+// is over (fleet.send holds a message while the agent works or asks), never mid-turn: it may be following other sessions
+// and miss this one. One not running is woken for it when its setting lets it be: resumed, or started if it never ran.
+// A woken one is not held: it runs on its person's own session limits and pauses as any of theirs. A wake the console
+// refuses is shown on My settings, and not asked again for REFUSED_RETRY_MS.
+//
+// A session's own words reach it only as a message (sessionStarts.mjs): `woodshed-session reply` from one it started, or
+// from one its person started themselves (no starter), which the session API sends to their orchestrator while it is on.
+// The note carries none of a session's words, and a session that has seen production data sends it nothing: its start
+// token, which every message needs, does nothing once it is tainted.
 //
 // Not built yet: `answering`: whether it sends the answers it drafts to its person's sessions (`send`) or leaves them
 // for its person to send (`draft`, the default) is kept, and its rules say to draft.
@@ -294,7 +301,8 @@ const IDLE_PAUSE_RE = /^idle for /;
  * @param {object} session
  * @param {(url: string) => object|null} prView  prChips' view: null for one not read yet
  * @param {object|null} before  the last snapshot, whose pull requests not read now keep their standing
- * @returns {{status: string, state: string|null, ranAs: string|null, prs: Record<string, string|null>, unread: string[]}}
+ * @returns {{status: string, state: string|null, ranAs: string|null, prs: Record<string, string|null>, unread: string[],
+ *   asked: string|null}}  `asked`: the question it has open (fleet.noteQuestion), of whom and since when
  *   `unread`: pull requests the session already had when the watch first saw it, not read yet: their first read is
  *   where they stand, not a change (a console that just started has read none)
  */
@@ -310,19 +318,25 @@ export function snapshotOf(session, prView, before = null) {
   // The agent's state while it ran: kept across its stop, which clears it, to tell a stop mid-turn from one at rest.
   // A run that starts again forgets the last one's: a stop before this run's agent came up left its work unfinished.
   const ranAs = session.status === 'queued' ? null : session.status === 'running' && session.state ? session.state : before?.ranAs ?? null;
-  return { status: session.status, state: session.state ?? null, ranAs, prs, unread };
+  const asked = session.askedAt && session.askedOf ? `${session.askedOf}@${session.askedAt}` : null;
+  return { status: session.status, state: session.state ?? null, ranAs, prs, unread, asked };
 }
 
 /**
  * The things that came to need its person between two snapshots of one session. A session first seen (a console that
  * just started) has no before, and tells of nothing.
- * @returns {{kind: 'asks'|'failed'|'stopped'|'pr', id: string, title: string, url?: string, standing?: string, why?: string}[]}
+ * @param {{orchestratorId?: string|null}} [opts]  its person's orchestrator, which a question asked of it wakes
+ * @returns {{kind: 'asks'|'asked'|'failed'|'stopped'|'pr', id: string, title: string, url?: string, standing?: string,
+ *   why?: string, of?: string}[]}
  */
-export function changesOf(session, before, after) {
+export function changesOf(session, before, after, { orchestratorId = null } = {}) {
   if (!before) return [];
   const base = { id: session.id, title: session.title ?? '' };
   const out = [];
   if (after.status === 'running' && after.state === 'needs-you' && before.state !== 'needs-you') out.push({ ...base, kind: 'asks' });
+  // A question it asked the orchestrator itself (`reply --question`): its words went in a message, held for the
+  // orchestrator's prompt; this only wakes one not running to read it. A question to another session is that one's.
+  if (orchestratorId && after.asked && after.asked !== before.asked && session.askedOf === orchestratorId) out.push({ ...base, kind: 'asked', of: orchestratorId });
   if (after.status === 'failed' && before.status !== 'failed') out.push({ ...base, kind: 'failed' });
   // Stopped by the console, mid-turn or with its container gone: not by a person (its own Stop, a hand-off, the end of
   // working hours), nor paused for having nothing to do, nor one that was done or already asking (told of then).
@@ -349,23 +363,26 @@ function quoted(title) {
 }
 
 /**
- * The note typed into a woken orchestrator: what happened, one item each, with each session's id for `woodshed-session
+ * The note typed into the orchestrator: what happened, one item each, with each session's id for `woodshed-session
  * read`. Only ids, titles, pull request numbers and the console's own stop reasons: nothing a session said or saw, so a
- * session that has seen production data is named and nothing more.
+ * session that has seen production data is named and nothing more. Headed `While you were stopped:` for one woken (or
+ * starting), `Needs your person:` for one that was running.
  * @param {ReturnType<typeof changesOf>} items
+ * @param {{running?: boolean}} [opts]
  * @returns {string}
  */
-export function noteFor(items) {
+export function noteFor(items, { running = false } = {}) {
   const said = items.slice(0, NOTE_ITEMS).map((c) => {
     const who = `${quoted(c.title)} (${c.id})`;
     if (c.kind === 'asks') return `${who} asks a question or waits for an approval`;
+    if (c.kind === 'asked') return `${who} asked you a question, in its message typed in here`;
     if (c.kind === 'failed') return `${who} did not start`;
     if (c.kind === 'stopped') return `${who} stopped with its work unfinished${c.why ? ` (${c.why})` : ''}`;
     const what = { failing: 'checks failed', changes: 'changes requested', ready: 'ready to merge' }[c.standing];
     return `PR #${prNumber(c.url)} ${what}, from ${who}`;
   });
   const more = items.length - said.length;
-  return `[Woodshed] While you were stopped: ${said.join(' · ')}${more > 0 ? ` · and ${more} more` : ''}.`;
+  return `[Woodshed] ${running ? 'Needs your person' : 'While you were stopped'}: ${said.join(' · ')}${more > 0 ? ` · and ${more} more` : ''}.`;
 }
 
 /**
@@ -375,6 +392,7 @@ export function noteFor(items) {
 export function stillTrue(change, session, prView) {
   if (!session) return false;
   if (change.kind === 'asks') return session.status === 'running' && session.state === 'needs-you';
+  if (change.kind === 'asked') return Boolean(session.askedAt) && session.askedOf === change.of;
   if (change.kind === 'failed') return session.status === 'failed';
   if (change.kind === 'stopped') return session.status === 'stopped';
   const pr = prView(change.url);
@@ -382,21 +400,23 @@ export function stillTrue(change, session, prView) {
 }
 
 /**
- * What a wake does with one person's orchestrator. Pure, for the tests: the watch carries it out.
+ * What a batch does with one person's orchestrator. Pure, for the tests: the watch carries it out.
  * @param {{settings: object, session: object|null, now: number, refusedAt?: number|null}} args
- * @returns {{do: 'start'|'resume'|'send'|'later'|null, why?: string}}  send: it is starting, the note waits for its
- *   prompt; later: it is stopping, so it is woken once it has stopped
+ * @returns {{do: 'start'|'resume'|'send'|'later'|null, running?: boolean, why?: string}}  send: it is running (the note
+ *   is held until its turn is over) or starting (until it is at its prompt), at any hour; later: it is stopping, so it is
+ *   woken once it has stopped
  */
 export function wakePlan({ settings, session, now, refusedAt = null }) {
   if (!settings?.on) return { do: null, why: 'it is off' };
+  const status = session?.status;
+  // Up already: told, whatever the hours say. Only waking it is the hours' to allow.
+  if (status === 'running') return { do: 'send', running: true };
+  if (status === 'queued' || status === 'starting') return { do: 'send' };
   if (!wakeAllowed(settings, now)) {
     // In the hours the schedule runs it, whatever `outside` says; out of them only `off` keeps it off.
     const inHours = runsOnHours(settings) && hoursAt(settings, now).inHours;
     return { do: null, why: inHours ? 'it is in its working hours' : 'it stays off outside its hours' };
   }
-  const status = session?.status;
-  if (status === 'running') return { do: null, why: 'it is running, and follows them itself' };
-  if (status === 'queued' || status === 'starting') return { do: 'send' };
   if (status === 'stopping') return { do: 'later' };
   if (refusedAt !== null && now - refusedAt < REFUSED_RETRY_MS) return { do: null, why: 'its last start was refused' };
   return { do: session ? 'resume' : 'start' };
@@ -528,7 +548,7 @@ export function createOrchestrators({
     const before = seen.get(session.id) ?? null;
     const after = snapshotOf(session, prView, before);
     seen.set(session.id, after);
-    const changes = changesOf(session, before, after);
+    const changes = changesOf(session, before, after, { orchestratorId: after.asked ? sessionOf(session.owner)?.id ?? null : null });
     if (!changes.length) return;
     // Gathered only for someone whose orchestrator is on: the setting is read again when the note is written.
     if (!userSettings.orchestrator(session.owner).on) return;
@@ -571,6 +591,12 @@ export function createOrchestrators({
       console.log('orchestrator: not woken', { login, why: plan.why ?? 'it did not finish stopping', changes: changes.length });
       return;
     }
+    // A question asked of it is in a message of its own, held for its prompt: one running needs no note to read it.
+    const told = plan.running ? changes.filter((c) => c.kind !== 'asked') : changes;
+    if (!told.length) {
+      console.log('orchestrator: not told, its messages say it already', { login, id: session.id, changes: changes.length });
+      return;
+    }
     let target = session;
     if (plan.do === 'start' || plan.do === 'resume') {
       const answer = plan.do === 'start' ? await start(login) : await resume(login, session.id);
@@ -584,10 +610,11 @@ export function createOrchestrators({
       target = fleet.find(answer.body.id);
       if (!target) return;
     }
-    // Held by the fleet until its agent is at its prompt, as any message to a session that is starting.
-    const outcome = await fleet.send(target, noteFor(changes));
-    console.log(plan.do === 'send' ? 'orchestrator: told while it starts' : plan.do === 'start' ? 'orchestrator: started, something needs its person' : 'orchestrator: woken, something needs its person',
-      { login, id: target.id, changes: changes.length, ids: [...new Set(changes.map((c) => c.id))].join(','), outcome });
+    // Held by the fleet until its agent is at its prompt, as any message: while it starts, works, or asks its person.
+    const outcome = await fleet.send(target, noteFor(told, { running: plan.running }));
+    const said = plan.running ? 'orchestrator: told, something needs its person'
+      : plan.do === 'send' ? 'orchestrator: told while it starts' : plan.do === 'start' ? 'orchestrator: started, something needs its person' : 'orchestrator: woken, something needs its person';
+    console.log(said, { login, id: target.id, changes: told.length, ids: [...new Set(told.map((c) => c.id))].join(','), outcome });
   }
 
   /**

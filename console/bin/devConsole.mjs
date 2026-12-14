@@ -92,6 +92,11 @@ const devChildToken = `wst_${crypto.randomBytes(32).toString('hex')}`;
 const devChildTokenFile = path.join(stateDir, 'start-token-child');
 fs.writeFileSync(devChildTokenFile, devChildToken, { mode: 0o600 });
 console.log('dev console: /s/c1a0de03\'s start token for woodshed-session reply', { file: devChildTokenFile });
+// And /s/7a1e7ed1's, handed out at its launch, before it saw production data: every call with it is refused (403).
+const devTaintedToken = `wst_${crypto.randomBytes(32).toString('hex')}`;
+const devTaintedTokenFile = path.join(stateDir, 'start-token-tainted');
+fs.writeFileSync(devTaintedTokenFile, devTaintedToken, { mode: 0o600 });
+console.log('dev console: /s/7a1e7ed1\'s start token, refused since its taint', { file: devTaintedTokenFile });
 const REVIEW_ID = 'beadfeed';
 // DEV_CONSOLE_REVIEW_PR=1 makes /s/beadfeed @local's own My Woodshed session, whose branch has a made-up open pull
 // request, #26701, answered by a stand-in gh (devReviewGh.mjs): for `woodshed review beadfeed`, which opens your own
@@ -417,6 +422,7 @@ Verdict: APPROVE
   session('7a1e7ed1', null, 'Why order 42 shows as unpaid', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, hasShell: true, editor: true,
     taintedAt: new Date(Date.now() - 12 * 60_000).toISOString(), taintNoticedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+    startTokenHash: crypto.createHash('sha256').update(devTaintedToken).digest('hex'),
     app: 'running', appServers: { frontend: true, backend: true, frontendPort: 5173, backendPort: 8080 },
   }),
   // Paused when idle after its turn, so it waits in Mine's Idle, with Move to Stopped in its ⋯ menu.
