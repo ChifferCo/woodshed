@@ -143,7 +143,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       value: set ? `Your own sign-in, for Codex sessions${me.ownCodexForReviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
       h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
-      set ? howTo('How to get a sign-in', how) : how,
+      set ? keptOpen('codex', howTo('How to get a sign-in', how)) : how,
       h('label', { class: 'field-label', for: 'codex-auth' }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       codexInput,
       checkNote('codex', codexInput),
@@ -228,7 +228,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, optional
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
-      set ? howTo('How to get a sign-in', how) : how,
+      set ? keptOpen(id, howTo('How to get a sign-in', how)) : how,
       h('label', { class: 'field-label', for: `${id}-auth` }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       agentInputs[id],
       checkNote(id, agentInputs[id]),
@@ -295,6 +295,15 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       (g.alt || after) && h('p', { class: 'form-note' }, [g.alt, after].filter(Boolean).join(' ')));
   }
 
+  // A saved sign-in folds its guide under How to…; it stays open across draws (a pick of computer redraws the page), as
+  // the person left it.
+  const openGuides = new Set();
+  function keptOpen(id, details) {
+    details.open = openGuides.has(id);
+    details.addEventListener('toggle', () => { if (details.open) openGuides.add(id); else openGuides.delete(id); });
+    return details;
+  }
+
   // Under a paste box: whether what was pasted looks like the sign-in, and the usual mistake in words if not (shared/
   // agents.cjs, pasteCheck). It reads the box as typed and never holds back Save: the console checks again.
   const checkNotes = {};
@@ -323,7 +332,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       id: 'claude', title: 'Claude', pill,
       value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
     },
-      set ? howTo('How to make a token', how) : how,
+      set ? keptOpen('claude', howTo('How to make a token', how)) : how,
       h('label', { class: 'field-label', for: 'claude-token' }, h('span', null, set ? 'Replace the token' : 'Paste your token')),
       tokenInput,
       checkNote('claude', tokenInput),

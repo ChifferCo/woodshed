@@ -164,6 +164,7 @@ test('setup steps: every agent, on every computer, opens the terminal, installs,
   const mac = agents.setupGuide('codex', 'mac').steps.map((s) => s.command);
   assert.deepEqual(mac, [undefined, 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex login', 'pbcopy < ~/.codex/auth.json', undefined]);
   assert.equal(agents.setupGuide('codex', 'linux').steps[3].command, 'xclip -selection clipboard < ~/.codex/auth.json');
+  assert.match(agents.setupGuide('codex', 'linux').steps[3].see, /Run wl-copy < ~\/\.codex\/auth\.json instead/);
   assert.equal(agents.setupGuide('codex', 'windows').steps[3].command, 'Get-Content "$HOME\\.codex\\auth.json" -Raw | Set-Clipboard');
   // Claude Code prints its token: the copy step says how to select it, with no command.
   assert.equal(agents.setupGuide('claude', 'mac').steps[3].command, undefined);
@@ -184,6 +185,7 @@ test('the computer a browser runs on', () => {
   assert.equal(agents.setupOsOf('Win32'), 'windows');
   assert.equal(agents.setupOsOf('Windows'), 'windows');
   assert.equal(agents.setupOsOf('Linux x86_64'), 'linux');
+  assert.equal(agents.setupOsOf('Chrome OS'), 'linux');
   assert.equal(agents.setupOsOf(''), 'mac');
 });
 
@@ -195,12 +197,14 @@ test('the paste box says whether a paste looks like the sign-in, and names the u
   assert.equal(agents.pasteCheck('claude', `${token.slice(0, 50)}\n${token.slice(50)}`).ok, true);
   assert.match(agents.pasteCheck('claude', 'sk-ant-oat01-abc').text, /second line/);
   assert.match(agents.pasteCheck('claude', `sk-ant-api03-${'a'.repeat(90)}`).text, /API key/);
-  for (const [id, line] of [['claude', 'claude setup-token'], ['codex', 'pbcopy < ~/.codex/auth.json'], ['grok', 'grok login'], ['antigravity', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy'], ['codex', 'Get-Content "$HOME\\.codex\\auth.json" -Raw | Set-Clipboard']]) {
+  for (const [id, line] of [['claude', 'claude setup-token'], ['codex', 'pbcopy < ~/.codex/auth.json'], ['grok', 'grok login'], ['antigravity', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy'], ['codex', 'Get-Content "$HOME\\.codex\\auth.json" -Raw | Set-Clipboard'], ['antigravity', '$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"; agy']]) {
     const check = agents.pasteCheck(id, line);
     assert.equal(check.ok, false, line);
     assert.match(check.text, /lines to type in the terminal/, line);
   }
   assert.equal(agents.pasteCheck('codex', 'sk-proj-abc').ok, true);
+  assert.match(agents.pasteCheck('codex', `sk-ant-oat01-${'a'.repeat(95)}`).text, /Claude token or an Anthropic key/);
+  assert.equal(agents.pasteCheck('codex', 'sk-ant-api03-abc').ok, false);
   assert.equal(agents.pasteCheck('codex', '{"auth_mode":"chatgpt","tokens":{"refresh_token":"r"}}').ok, true);
   assert.match(agents.pasteCheck('codex', '{"auth_mode":"chatgpt","tok').text, /Only part of it/);
   assert.equal(agents.pasteCheck('grok', `xai-${'a'.repeat(40)}`).ok, true);

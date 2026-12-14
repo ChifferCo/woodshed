@@ -215,7 +215,7 @@
         : { title: `Install ${a.product}`, text: s.windowsInstall },
       { title: 'Sign in', text: `Paste this the same way and press ${t.enter}. ${s.signInText}`, command: s.signIn(sys), see: s.signInSee(t) },
       s.file
-        ? { title: 'Copy your sign-in', text: `${a.product} saved your sign-in in a file. This line copies it for you, without showing it on screen:`, command: copyCommand(s.file, sys), see: `Nothing appears in ${t.term}. That is right: it is on your clipboard now.${sys === 'linux' ? ' Says xclip is not found? Use wl-copy in its place, or install xclip.' : ''}` }
+        ? { title: 'Copy your sign-in', text: `${a.product} saved your sign-in in a file. This line copies it for you, without showing it on screen:`, command: copyCommand(s.file, sys), see: `Nothing appears in ${t.term}. That is right: it is on your clipboard now.${sys === 'linux' ? ` Says xclip is not found? Run wl-copy < ~/${s.file.join('/')} instead, or install xclip.` : ''}` }
         : { title: 'Copy the token', text: `Drag across the whole line starting sk-ant-oat01- to select it, and copy with ${t.copy}. It can wrap onto a second line: copy that too.`, see: 'Treat it like a password: paste it only here.' },
       { title: 'Paste it below and press Save', text: `Click in the box below and paste with ${t.pasteHere ?? t.paste}. The box says whether it looks right before you save.` },
     ];
@@ -231,7 +231,7 @@
   /** The computer a browser runs on, for the steps' first tab: mac, windows or linux. */
   function setupOsOf(platform) {
     const p = String(platform ?? '').toLowerCase();
-    return /win/.test(p) ? 'windows' : /linux|x11|cros|android/.test(p) && !/mac/.test(p) ? 'linux' : 'mac';
+    return /win/.test(p) ? 'windows' : /linux|x11|cros|chrome os|android/.test(p) && !/mac/.test(p) ? 'linux' : 'mac';
   }
 
   /**
@@ -247,7 +247,7 @@
     const text = String(value ?? '').trim();
     if (!text) return null;
     const bad = (t) => ({ ok: false, text: t });
-    if (/^(?:\$env:|[A-Z_]+=\S*\s+)?(?:claude|codex|grok|opencode|agy|pbcopy|xclip|wl-copy|cat|curl|irm|powershell|Get-Content)\b/i.test(text) && !text.startsWith('{')) {
+    if (/^(?:\$env:[A-Z_]+=\S*;\s*|[A-Z_]+=\S*\s+)?(?:claude|codex|grok|opencode|agy|pbcopy|xclip|wl-copy|cat|curl|irm|powershell|Get-Content)\b/i.test(text) && !text.startsWith('{')) {
       return bad('That is one of the lines to type in the terminal, not what it gives you. Run it there, then paste here what it gives you.');
     }
     const truncated = () => bad('Only part of it came through. Copy it again with the line in step 4, and paste here once.');
@@ -259,6 +259,8 @@
       return { ok: true, text: 'That looks like a Claude token.' };
     }
     if (a.id === 'codex') {
+      // A Claude token or an Anthropic key starts sk- too: pasted here when switching agents, Save would take it.
+      if (/^sk-ant-/.test(text)) return bad('That is a Claude token or an Anthropic key. Codex takes an OpenAI key (sk-\u2026) or its own sign-in from step 4.');
       if (/^sk-\S+$/.test(text)) return { ok: true, text: 'That looks like an OpenAI API key.' };
       let json;
       try { json = JSON.parse(text.replace(/\}\s*%$/, '}')); } catch { return text.startsWith('{') ? truncated() : bad('Paste an OpenAI API key (sk-…), or the sign-in that step 4 copies.'); }
