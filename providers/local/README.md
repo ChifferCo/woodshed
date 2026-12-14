@@ -289,7 +289,7 @@ session's network. When the session is tainted, `dockerLauncher.mjs`'s `lockDown
 3. the session joins the new network and leaves every other, and its destinations' names point at the gateway;
 4. the console reaches statusd through the gateway, or the session is put back as it was and the call refused.
 
-A resumed tainted session starts that way, unless the launcher says `lockdownOutsideMachine`: then its caller locks the machine before the start, as it locks a running session's, and the session starts on the machine's networks with no Docker of the machine's (a firewall that names the console by address, as Woodshed Cloud's does, leaves the gateway nothing it could carry). Its stop removes the gateway and the network with it (`docker ps -a --filter
+A resumed tainted session starts that way, unless the launcher says `lockdownOutsideMachine`: then its caller locks the machine before the start, as it locks a running session's, and the session starts on the machine's networks with no Docker of the machine's (a firewall that names the console by address leaves the gateway nothing it could carry). Its stop removes the gateway and the network with it (`docker ps -a --filter
 label=woodshed.session` lists both). A destination the session env gives by address (`PGHOST=172.17.0.1`) cannot be
 carried: give it by name. `bin/taintInImage.mjs` proves it all in the real image.
 
