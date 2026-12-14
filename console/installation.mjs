@@ -64,6 +64,7 @@ import { createRepoTriggers } from './repoTriggers.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createTodos } from './todos.mjs';
+import logins from './public/logins.cjs';
 import { createTodoWatch } from './todoWatch.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
 import { createSlackPeople } from './slackPeople.mjs';
@@ -709,8 +710,10 @@ export async function createInstallation({ config: loaded, store, provider, trus
     orchestratorOf: (login) => (orchestrators && userSettings.orchestrator(login).on ? orchestrators.sessionOf(login) : null),
     // On but never run: a session's message waits for it on the session, and a question starts it (orchestrator.mjs).
     orchestratorOn: (login) => Boolean(orchestrators) && userSettings.orchestrator(login).on,
-    // `woodshed-session todo`: the person's todos, added to with the session as the source.
+    // `woodshed-session todo`: the person's todos, added to with the session as the source; another person's, as People
+    // spells them.
     todos,
+    memberLogin: members ? (login) => logins.findLogin(members.view().members.map((m) => m.login), login) : null,
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,

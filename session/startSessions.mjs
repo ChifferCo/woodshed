@@ -164,12 +164,17 @@ export function describe(s) {
   return lines;
 }
 
-/** @returns {string[]}  the lines `todo list` prints for one todo */
+// What a teammate typed is never a terminal's control: no escape sequence, newline or direction mark reaches it.
+// eslint-disable-next-line no-control-regex
+const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const plain = (text, most = 500) => String(text ?? '').replace(UNPRINTABLE_RE, ' ').slice(0, most);
+
+/** @returns {string[]}  the lines `todo list` prints for one todo, with no control character of what was typed */
 export function todoLines(t) {
-  const whose = t.owner === null || t.owner === undefined ? 'team' : `@${t.owner}`;
-  const lines = [`${t.id}  ${t.doneAt ? 'done' : 'open'}  ${whose}  ${t.title}`];
-  for (const link of t.links ?? []) lines.push(`  ${link.url}`);
-  if (t.sessions?.length) lines.push(`  sessions: ${t.sessions.join(', ')}`);
+  const whose = t.owner === null || t.owner === undefined ? 'team' : `@${plain(t.owner, 39)}`;
+  const lines = [`${plain(t.id, 8)}  ${t.doneAt ? 'done' : 'open'}  ${whose}  ${plain(t.title, 300)}`];
+  for (const link of t.links ?? []) lines.push(`  ${plain(link.url, 1000)}`);
+  if (t.sessions?.length) lines.push(`  sessions: ${plain(t.sessions.join(', '), 300)}`);
   return lines;
 }
 
@@ -288,7 +293,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       const { todo } = await call('POST', '/todos', { title, ...owner, ...(flags.links ? { links: flags.links } : {}), ...(flags.notes ? { notes: flags.notes } : {}) });
       if (flags.json) return say(JSON.stringify({ todo })), 0;
       const whose = todo.owner === null ? 'the team\'s todos' : `@${todo.owner}'s todos`;
-      say(`Added to ${whose}: ${todo.id}  ${todo.title}`);
+      say(`Added to ${plain(whose, 60)}: ${plain(todo.id, 8)}  ${plain(todo.title, 300)}`);
       return 0;
     }
     throw new Refused('woodshed-session todo add "<title>" [--link <url>] [--for <login> | --team] | todo list [--team]');

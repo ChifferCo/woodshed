@@ -481,3 +481,17 @@ test('todo add needs a title and one owner, and todo list prints each todo', asy
   assert.equal(await run({ ...args, argv: ['todo', 'add', 'x'] }), 1, 'a tainted session is refused by the console');
   assert.match(out.stderr, /production data/);
 });
+
+test('todo list and add print what a teammate typed with no control character, and --json as it is', async () => {
+  const sly = { ...aTodo, owner: null, title: 'a\u001b]0;pwned\u0007b\nc\u202ed', links: [{ url: 'https://x.test/\u001b[2J' }] };
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { todos: [sly] }], [200, { todos: [sly] }], [201, { todo: sly }]] });
+  assert.equal(await run({ ...args, argv: ['todo', 'list'] }), 0);
+  assert.doesNotMatch(out.stdout, /[\u0000-\u0009\u000b-\u001f\u202e]/);
+  assert.equal(out.stdout.split('\n').length, 3, 'its newline does not make a line of its own');
+  out.stdout = '';
+  assert.equal(await run({ ...args, argv: ['todo', 'list', '--json'] }), 0);
+  assert.equal(JSON.parse(out.stdout).todos[0].title, sly.title);
+  out.stdout = '';
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'x'] }), 0);
+  assert.doesNotMatch(out.stdout, /[\u0000-\u0009\u000b-\u001f\u202e]/);
+});

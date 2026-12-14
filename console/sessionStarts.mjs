@@ -243,11 +243,13 @@ async function readJson(req) {
  *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
  *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}. `orchestratorOf` is the person's
  *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null; `orchestratorOn` whether they have it
- *   on, run or not. `todos` is the console's todos (todos.mjs), or null where it keeps none
+ *   on, run or not. `todos` is the console's todos (todos.mjs), or null where it keeps none. `memberLogin` is a
+ *   handle as the People list spells it, or null for one not on it: a todo for another person goes to that spelling,
+ *   which the store compares exactly, and never to someone not on the list (none: taken as typed)
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null, orchestratorOn = () => false, todos = null,
+  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -412,9 +414,19 @@ export function createSessionStarts({
       return reply(res, 403, { error: 'this session has seen production data: it adds no todo. Ask your person here' });
     }
     const body = read.body;
+    // Another person's: as People spells them, so they see it, and only someone on People.
+    let owner = body.owner === undefined ? login : body.owner;
+    if (typeof owner === 'string' && owner !== login && memberLogin) {
+      const member = await memberLogin(owner);
+      if (!member) {
+        console.log('sessionStarts: todo refused', { from: session.id, why: 'not on People' });
+        return reply(res, 400, { error: `@${String(owner).slice(0, 39)} is not on this console's People list` });
+      }
+      owner = member;
+    }
     try {
       const todo = todos.add({
-        by: login, owner: body.owner === undefined ? login : body.owner, title: body.title, notes: body.notes, links: body.links,
+        by: login, owner, title: body.title, notes: body.notes, links: body.links,
         project: typeof body.project === 'string' && body.project ? body.project : session.project ?? null,
         source: { kind: session.orchestrator ? 'orchestrator' : 'session', sessionId: session.id },
       });

@@ -1406,9 +1406,11 @@ where it came from (`source.kind`):
   todo's removal, hand-over and edits are the page's alone).
 - **`woodshed-session todo add|list`** in a My Woodshed session (`session/startSessions.mjs`), on its start token, through
   the session API's `GET` and `POST /todos` (`sessionStarts.mjs`). It acts as the session's person: a todo is theirs
-  unless `--for <login>` or `--team` says otherwise, and says it came from the session, `{kind: 'session', sessionId}`,
+  unless `--for <login>` (someone on People, as People spells them; anyone else is refused) or `--team` says otherwise, and says it came from the session, `{kind: 'session', sessionId}`,
   or from their orchestrator, `{kind: 'orchestrator', sessionId}`. A session that has seen production data is refused
-  with 403, as its other calls are, so nothing it saw reaches a todo. Its orchestrator adds one when its person says
+  with 403, as its other calls are, so nothing it saw reaches a todo: an add is asked again right before it is made,
+  so a lockdown that started while the call was on its way refuses it too. Both routes ask, as the session's other
+  writes do, that its person is still on People and still writes to the repo. Its orchestrator adds one when its person says
   "remind me to…" (`session/orchestrator.md`), and may mention one left open for days in their working hours. The
   console logs `sessionStarts: todo added` with the session and the todo, or `sessionStarts: todo refused` with why.
 
