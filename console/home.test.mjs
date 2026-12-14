@@ -294,6 +294,8 @@ test('the panel\'s tabs: Needs you holds Needs you, Needs a fix and Ready to mer
   const tab = (key) => all(home.el).find((n) => n.attrs['data-tab'] === key);
   assert.equal(tab('needs').attrs['aria-selected'], 'true', 'Needs you is the tab Home opens on');
   assert.deepEqual(['needs', 'progress', 'all'].map((k) => tab(k).textContent), ['Needs you3', 'In progress1', 'All sessions5']);
+  // ` sessions` is a part of its own, which a narrow panel leaves out (style.css, homepanel): `All` and its count stay.
+  assert.deepEqual(tab('all').children.map((c) => (typeof c === 'object' ? [c.className, c.textContent] : c)), ['All', ['home-tab-more', ' sessions'], ['home-tab-count', '5']]);
   assert.deepEqual(all(find(home.el, 'home-summary')).filter((n) => n.className.startsWith('home-group is-')).map((n) => n.className), ['home-group is-needs', 'home-group is-fix', 'home-group is-ready']);
   assert.equal(find(home.el, 'home-panel-count').textContent, '3', 'the way to the panel carries the same count');
   pick('progress');

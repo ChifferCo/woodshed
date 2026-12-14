@@ -1353,7 +1353,7 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-panel-count.is-wait, .home-tab-count.is-wait { color: var(--wait); }
 .home-panel-count[hidden] { display: none; }
 /* On a narrow pane the panel gives way down to 300px before the chat goes under 320px. */
-.home-panel { flex: 0 1 520px; min-width: 300px; display: flex; flex-direction: column; background: var(--ground); border-left: 1px solid var(--line-soft); }
+.home-panel { flex: 0 1 520px; min-width: 300px; display: flex; flex-direction: column; background: var(--ground); border-left: 1px solid var(--line-soft); container: homepanel / inline-size; }
 .home-page.is-panel-hidden .home-panel { display: none; }
 /* The list as a page of its own (⤢): the panel alone, the pane's width. */
 .home-page.is-list-page .home-panel { flex: 1 1 auto; border-left: 0; }
@@ -1363,6 +1363,15 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 8px 10px 9px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--sub); font: 600 13px/1.2 "Red Hat Display", system-ui, sans-serif; white-space: nowrap; cursor: pointer; }
 .home-tab:hover { color: var(--ink); }
 .home-tab.is-on { color: var(--ink); border-bottom-color: var(--ink); }
+/* A panel under 420px (beside a wide rail, half of a narrow pane, a phone's sheet): All sessions is `All`, and the tabs
+   and the bar come in closer at their sides, so the three tabs show whole beside the bar's icons, counts of three
+   digits included. Before the phone's rules, which keep their heights: these name the panel, so they win. */
+@container homepanel (max-width: 419px) {
+  .home-panel .home-panel-bar { padding-left: 6px; padding-right: 6px; }
+  .home-panel .home-tab { padding-left: 4px; padding-right: 4px; gap: 4px; }
+  .home-panel .home-tab-more { display: none; }
+  .home-panel .home-tab-count { padding: 0 5px; }
+}
 /* ‹, ⤢, ▸| and ⋯: square quiet buttons, never orange. ‹ on the bar shows on a phone's sheet and the list's page alone. */
 .home-panel-icon { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--sub); font: 600 15px/1 "Red Hat Display", system-ui, sans-serif; letter-spacing: -0.04em; text-decoration: none; cursor: pointer; }
 .home-panel-icon:hover { background: var(--stopped); color: var(--ink); }

@@ -42,7 +42,8 @@
   const TABS = [
     { key: 'needs', label: 'Needs you', groups: ['needs', 'fix', 'ready'] },
     { key: 'progress', label: 'In progress', groups: ['progress'] },
-    { key: 'all', label: 'All sessions', groups: [] },
+    // `All` alone on a narrow panel (the tab's `home-tab-more` gives way), so the three tabs show whole.
+    { key: 'all', label: 'All', more: ' sessions', groups: [] },
   ];
   // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
   const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
@@ -149,7 +150,7 @@
     const tabButtons = new Map(TABS.map((t) => [t.key, h('button', {
       type: 'button', role: 'tab', class: 'home-tab', 'data-tab': t.key,
       onclick: () => pickTab(t.key),
-    }, t.label, tabPills.get(t.key))]));
+    }, t.label, t.more ? h('span', { class: 'home-tab-more' }, t.more) : null, tabPills.get(t.key))]));
     // ‹ on the bar: on a phone it closes the sheet, and on the list's own page it goes back to Home.
     const barBack = h('button', {
       type: 'button', class: 'home-panel-icon home-panel-close', 'aria-label': 'Back to your orchestrator',

@@ -45,7 +45,9 @@ it is stopped and can start again, Answer, Tell it to fix), and Open chat puts t
   2px `ink` underline), each with its count in a `chip-count` pill: **Needs you** (`wait` while something asks the
   person), **In progress** and **All sessions**. Needs you holds the Needs you, Needs a fix and Ready to merge groups,
   in that order, under their own heads, and counts their rows together: they are all the person's to act on, and three
-  more tabs would crowd 520px. All sessions is every session of the person's, the idle and stopped ones too, as one
+  more tabs would crowd 520px. On a panel under 420px (beside a wide rail, half of a narrow pane, a phone's sheet) All
+  sessions reads `All`, and the tabs (4px) and the bar (6px) come in at their sides, so the three show whole beside the
+  bar's icons, never cut at its edge. All sessions is every session of the person's, the idle and stopped ones too, as one
   group with no head (the tab names it), each row's text its place on Home or its status word. On the bar's right,
   square quiet icon buttons (`home-panel-icon`, never orange): **⤢** opens what the panel shows as a page (the list
   alone at `/home?view=list`, whose bar starts with **‹** back to Home; an open session's own page), and **▸|** hides
