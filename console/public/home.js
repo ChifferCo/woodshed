@@ -750,6 +750,12 @@
 
     function drawTalk() {
       if (el.hidden || !orch) return;
+      // The list as a page of its own (⤢) hides the conversation: its Chat reads nothing while it is out of sight, and
+      // is shown again, read at once, when Home's two columns come back.
+      if (listPage()) {
+        chat?.show(null);
+        return;
+      }
       if (orch.none) {
         orchLine.hidden = true;
         chat?.show(null);

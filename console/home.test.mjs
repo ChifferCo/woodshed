@@ -413,6 +413,24 @@ test('the list\'s own page shows the panel alone, its ‹ back to Home', () => {
   assert.deepEqual(navigated, ['/home']);
 });
 
+test('the list\'s own page hides the orchestrator\'s Chat, so it reads nothing, and Home shows it again', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, chats, window } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  window.location = { search: '?view=list' };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you' })] } });
+  await settle();
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you' })] } });
+  const orchChat = chats.find((c) => c.shown.some((s) => s?.id === o.id));
+  assert.ok(!orchChat || orchChat.shown.at(-1) === null, 'never shown its conversation, or hidden: a hidden Chat (chat.js show(null)) reads nothing');
+  // Back to Home's two columns: its conversation, read again.
+  window.location = { search: '' };
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you', title: 'moved' })] } });
+  await settle();
+  const back = chats.find((c) => c.shown.some((s) => s?.id === o.id));
+  assert.equal(back?.shown.at(-1)?.id, o.id);
+});
+
 test('the summary is drawn again only when what it shows changed', () => {
   const { home, find } = pane();
   home.show(true);
