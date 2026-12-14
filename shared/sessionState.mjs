@@ -94,6 +94,37 @@ function isRuleLine(line) {
 }
 
 /**
+ * Whether the screen ends on a blocking dialog whose top scrolled off: a
+ * dialog taller than the pane (an MCP tool's arguments and description, the
+ * note of an ask rule over its options; Claude Code 2.1.346 scrolls inside it,
+ * `↑ 7 more lines`) leaves neither the rule over it nor the composer on screen.
+ * shared/__fixtures__/pane-permission-mcp-tall-2.1.346.txt is one.
+ *
+ * Read from the very bottom only, as the footer is: the cancel hint must be the
+ * last thing on screen (above 2.1.341's closing rule, if any), with a numbered
+ * option in the lines right over it. Printed output never sits there: claude's
+ * composer and footer are drawn under it.
+ * @param {string[]} lines
+ * @returns {boolean}
+ */
+function dialogAtBottom(lines) {
+  let end = lines.length - 1;
+  const skipBlank = () => { while (end >= 0 && !lines[end].trim()) end--; };
+  skipBlank();
+  if (end >= 0 && isRuleLine(lines[end])) {
+    end--;
+    skipBlank();
+  }
+  if (end < 0) return false;
+  // The key hint, wrapped onto at most three lines in a narrow pane, with
+  // nothing between it and the options but a line such as `↑ 7 more lines`.
+  let start = end;
+  while (start > 0 && end - start < 2 && lines[start - 1].trim() && !OPTION_LINE_RE.test(lines[start - 1])) start--;
+  if (!CANCEL_HINT.test(lines.slice(start, end + 1).map((l) => l.trim()).join(' '))) return false;
+  return lines.slice(Math.max(0, start - 8), start).some((l) => OPTION_LINE_RE.test(l));
+}
+
+/**
  * What the pane says this session is doing.
  *
  * Markers are read ONLY from the footer — the segment after the last rule —
@@ -125,7 +156,8 @@ export function classifyPane(paneText) {
     if (lines.slice(i + 1).some((l) => l.trim())) { lastRule = i; break; }
     if (lastRule === -1) lastRule = i;
   }
-  if (lastRule === -1) return null;  // no composer box: not a claude session
+  // No rule at all: not a claude session, unless a dialog fills the screen.
+  if (lastRule === -1) return dialogAtBottom(lines) ? 'needs-you' : null;
 
   const footer = lines.slice(lastRule + 1).join('\n');
 
@@ -136,6 +168,9 @@ export function classifyPane(paneText) {
   // hides the exact stall this is for, while a false "needs-you" costs a glance.
   if (CANCEL_HINT.test(footer) && OPTION_LINE_RE.test(footer)) return 'needs-you';
   if (footer.includes(INTERRUPT_HINT)) return 'working';
+  // The last rule is the one closing a dialog (2.1.341's, with the session's
+  // name), or one in printed output, and the dialog's own top scrolled off.
+  if (dialogAtBottom(lines)) return 'needs-you';
 
   // Neither marker. A composer box anywhere on screen means claude is sitting
   // at its prompt; without one this is some other program and the transcript

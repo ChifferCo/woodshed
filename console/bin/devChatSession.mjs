@@ -228,6 +228,11 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
     // settings name no other; here it is named, so this machine's own defaultMode cannot turn the dialog off.
     const mode = process.env.DEV_CONSOLE_REAL_CLAUDE_MODE === 'default' ? 'default' : 'auto';
     paneCommand = `claude --settings ${settings} --permission-mode ${mode}`;
+    // REPRO (not committed): claude under a shell, as a session runs it, through the repro's launcher.
+    if (process.env.DEV_REPRO_DIR) {
+      tmuxEnv.REPRO_HOOKS = settings;
+      paneCommand = `bash -c '${process.env.DEV_REPRO_DIR}/claude-bin; exec bash'`;
+    }
   }
   execFileSync('tmux', ['new-session', '-d', '-s', 'claude', '-x', '120', '-y', '30', '-c', repo, paneCommand], { env: tmuxEnv });
   if (real && !realCodex) await trustOnce(tmuxEnv);
@@ -287,11 +292,12 @@ exec -a opencode '${process.execPath}' '${AGENT}' opencode "$HOME" "$PWD" "$@"
       SESSION_MODE: '',
       ...(cgroup ? { WOODSHED_CGROUP_ROOT: cgroup.dir } : {}),
       ...agentsEnv,
+      ...(real && process.env.DEV_REPRO_DIR ? { WOODSHED_TAINT_DIR: path.join(process.env.DEV_REPRO_DIR, 'taint'), WOODSHED_CLAUDE_BIN: path.join(process.env.DEV_REPRO_DIR, 'claude-bin'), WOODSHED_CLAUDE_FLAGS_FILE: path.join(process.env.DEV_REPRO_DIR, 'flags') } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   // What it was sent and its state: the rest is warnings of what a made-up session lacks (gh, a branch on GitHub).
-  const relay = (chunk) => { if (/(statusd|agents): (text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed|a process was killed for memory)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
+  const relay = (chunk) => { if (/(statusd|agents): (tainted|claude reopened|text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed|a process was killed for memory)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
   child.stdout.on('data', relay);
   child.stderr.on('data', relay);
   let binDir = null;

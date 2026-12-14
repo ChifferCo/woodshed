@@ -72,15 +72,20 @@ export function paneState(paneText) {
  * What claude is doing, from its own hooks. The pane only says whether claude is open at all, and stands in until
  * the first hook fires.
  * @param {StateInput} input  transcriptAt: when the transcript was last written, in ms. openTools: from
- *   openToolCalls; null, unknown, counts as open. startedAt: when statusd started, with the container
+ *   openToolCalls; null, unknown, counts as open. startedAt: when statusd started, with the container. agentOpen:
+ *   whether claude's program runs in its pane (agentPane.mjs, agentRunning), null when it could not be told
  * @returns {{state: AgentState, source: 'pane'|'hook'|'interrupt'|'silent'}}
  */
-export function claudeState({ paneText, hook, interruptedAt, transcriptAt, openTools, now, startedAt }) {
+export function claudeState({ paneText, hook, interruptedAt, transcriptAt, openTools, now, startedAt, agentOpen = null }) {
   const pane = paneState(paneText);
   // SessionStart writes the state file as claude opens, so with no file and no claude on screen it is still opening,
   // its first prompt queued behind it. Not for ever: a claude that never opens has exited.
   if (pane === 'not-running' && !hook && now - startedAt < STARTING_MS) return { state: 'starting', source: 'pane' };
-  if (pane === 'not-running' || !hook?.state) return { state: pane, source: 'pane' };
+  // A screen that reads as no claude, while tmux says claude still runs in the pane: something it draws that the
+  // screen's reader does not know. Its hooks say what it does; `not-running` (the page's `claude exited`) is only for a
+  // claude that is gone from its pane.
+  const gone = pane === 'not-running' && !(agentOpen === true && hook?.state);
+  if (gone || !hook?.state) return { state: pane, source: 'pane' };
   if (hook.state !== 'done' && interruptedAt !== null && interruptedAt >= hook.at) return { state: 'done', source: 'interrupt' };
   // Esc before the first word of a reply writes no interrupt record either: the prompt or the tool result, then
   // nothing. A turn that is going writes to the transcript, or has a tool call open: the last PostToolUse can be
