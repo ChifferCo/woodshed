@@ -990,6 +990,13 @@ with `{"confirm": true}`). It goes one way: there is no "make private".
   otherwise (`fleet: shared session starts unassigned, its owner cannot be assigned`).
 - Nothing else moves: the private session's databases, its app and its app shares stay behind, and the shared session
   starts its own.
+- The conversation is the shared session's only once it has run (`sharedRan`, set when it first runs). One that ends
+  without ever running (stopped while it waited in line, a launcher or database error) gives it back: the private
+  session's `sharedAs` is cleared, so its Resume works again and it can be made shared again, its card says `its shared
+  session did not start`, and the seeded home is deleted (`fleet: shared session never ran, the conversation is the
+  private session's again`). One that would have no Claude at all (no team key, and the owner's "Also use it for shared
+  sessions I start" off) is refused before anything stops (`fleet: not made shared, no Claude to run the shared session
+  on`).
 - Refused, with nothing stopped: someone else's session, one that has seen production data or whose lockdown is under way
   (and a lockdown is refused while one is being made shared), a question from Slack, an orchestrator, an agent other than
   Claude Code (each keeps its conversation differently), one with no branch or no conversation yet, one starting or

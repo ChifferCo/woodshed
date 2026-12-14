@@ -1349,6 +1349,7 @@ export function createFleet({
       if (session.status === 'starting') await launcher.stop(launcher.refFor(session.id));
       update(session, { status: 'stopped', stoppedAt: nowIso(), stopReason: reason, stoppedBy: by });
       console.log('fleet: session stopped before it ran', { id: session.id, reason, by });
+      await shareReturned(session);
       return;
     }
     // One that stopped by itself (paused when idle or at its lifetime, or failed) waits on its person in Needs you;
@@ -1598,6 +1599,8 @@ export function createFleet({
       // Once each time it starts to ask: a session still asking on the next read is not told about again.
       if (!wasAsking && session.state === 'needs-you' && pings) await safely('assignee message', () => pings.needsYou(session));
       if (wasStarting) console.log('fleet: session running', { id: session.id, branch: session.branch, seconds: secondsSince(session.startedAt) });
+      // A shared session made from a private one holds the conversation from here on (shareReturned).
+      if (session.sharedFrom && !session.sharedRan) update(session, { sharedRan: true });
       await deliverHeld(session);
       await announcePull(session);
     } finally {
@@ -1843,6 +1846,7 @@ export function createFleet({
       for (const session of [...state.sessions]) await safely('tainted session removal', () => removeTainted(session));
       for (const session of [...state.sessions]) await safely('taint notice', () => tellTainted(session));
       await safely('tainted homes', () => retryTaintedHomes());
+      for (const session of [...state.sessions]) await safely('shared session that never ran', () => shareReturned(session));
       await safely('launcher forgets', () => retryForgets());
       await sweepDatabases();
       await announcer.check();
@@ -2786,6 +2790,13 @@ export function createFleet({
       // have checked out the default branch.
       const workOn = parseWorkOn(from.branch, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
       if (workOn.kind !== 'branch' || workOn.branch !== from.branch) throw shown(`${from.branch} is not a branch name a session can work on`);
+      // The shared session runs on what a console start by its owner would (planFor): their own Claude when their switch
+      // for shared sessions is on, else the team key. With neither it would fail at its launch, after this one stopped.
+      const { plan } = await planFor({ id, trigger: 'console', signedIn: true, startedBy: owner });
+      if (!plan && !(await hasTeamKey())) {
+        console.warn('fleet: not made shared, no Claude to run the shared session on', { id, owner });
+        throw shown('a shared session would have no Claude to run on: this console has no team Anthropic key, so turn on "Also use it for shared sessions I start" on My settings → Claude first');
+      }
       console.log('fleet: making a session shared', { id, owner, status: from.status, branch: from.branch });
       if (from.status === 'running') {
         // Stopped only once its work is pushed and its home saved (statusd's checkpoint saves it first): a push refused
@@ -2888,6 +2899,28 @@ export function createFleet({
       sharesInFlight.delete(id);
       stopsAskedMidHandoff.delete(id);
     }
+  }
+
+  /**
+   * A shared session made from a private one that ended without ever running (stopped while it waited, a launcher or
+   * database error, no Claude to run on) never held the conversation: it goes back to the private session, whose Resume
+   * works again and which can be made shared again, and the home seeded for it is deleted. Once it ran, the shared
+   * session has it, and nothing here changes.
+   */
+  async function shareReturned(session) {
+    if (!session.sharedFrom || session.sharedRan || session.shareReturned || !['stopped', 'failed'].includes(session.status)) return;
+    if (sharesInFlight.has(session.sharedFrom)) return;
+    const from = find(session.sharedFrom);
+    update(session, { shareReturned: true, kept: false, conversationSavedAt: null });
+    if (homes) {
+      await homes.remove(sharedHomeName(session.id)).catch((err) => {
+        console.warn('fleet: the unused shared home not deleted', { id: session.id, message: firstLine(err) });
+      });
+    }
+    if (from && from.sharedAs === session.id) {
+      update(from, { sharedAs: null, stopReason: `its shared session did not start${session.error ? `: ${firstLine(session.error)}` : ''}` });
+    }
+    console.log('fleet: shared session never ran, the conversation is the private session\'s again', { id: session.id, from: session.sharedFrom, status: session.status, back: Boolean(from) });
   }
 
   // At the limit a private session waits in its owner's own line, and starts when one of their tasks stops.

@@ -6047,6 +6047,80 @@ test('a shared session that never joined the list leaves no Claude home behind',
   assert.equal(first.sharedAs, undefined);
 });
 
+test('Make shared is refused before anything stops when the shared session would have no Claude to run on', async () => {
+  const homes = await homeStoreIn();
+  const ctx = setup({ homes, assignables: ['joel'], userSettings: ownTokens({ on: [] }), teamKey: noTeamKey });
+  const first = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  ctx.statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await ctx.fleet.tick();
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  await assert.rejects(ctx.fleet.makeShared({ owner: 'joel', id: first.id }), /would have no Claude to run on: this console has no team Anthropic key/);
+  assert.equal(first.status, 'running', 'still running, as it was');
+  assert.equal(ctx.store.state.sessions.filter((s) => !s.owner).length, 0);
+  // With their own Claude for shared sessions on, it runs on theirs.
+  const on = setup({ homes, assignables: ['joel'], userSettings: ownTokens(), teamKey: noTeamKey });
+  const second = await on.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/two' });
+  on.statuses[second.id] = { state: 'done', branch: 'joel/two', claudeSession: CONVERSATION };
+  await on.fleet.tick();
+  await ownersHomeIn(homes, 'joel', second.id, CONVERSATION);
+  const next = await on.fleet.makeShared({ owner: 'joel', id: second.id });
+  for (let i = 0; i < 50 && !next.endpoint && next.status !== 'failed'; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(next.plan, 'joel');
+  assert.notEqual(next.status, 'failed');
+});
+
+test('a shared session that ends without ever running gives the conversation back: the private one resumes, its seed is deleted', async () => {
+  for (const how of ['launch fails', 'stopped while it waits']) {
+    const homes = await homeStoreIn();
+    const ctx = setup({ homes, assignables: ['joel'], maxRunning: how === 'stopped while it waits' ? 1 : 5 });
+    const first = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+    ctx.statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+    await ctx.fleet.tick();
+    await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+    // The one slot: a running shared session the new one waits behind.
+    if (how === 'stopped while it waits') await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+    if (how === 'launch fails') ctx.fail.start = 'aws ecs run-task failed: AccessDeniedException';
+    const next = await ctx.fleet.makeShared({ owner: 'joel', id: first.id });
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    if (how === 'launch fails') {
+      assert.equal(next.status, 'failed', how);
+      assert.equal(first.sharedAs, next.id, 'until the console next looks');
+      await ctx.fleet.tick();
+    } else {
+      assert.equal(next.status, 'queued', how);
+      await ctx.fleet.stop(next, 'stopped from the console', { by: 'joel' });
+    }
+    assert.equal(first.sharedAs, null, how);
+    assert.match(first.stopReason, /^its shared session did not start/, how);
+    assert.equal(next.shareReturned, true, how);
+    assert.equal((await homes.listShared()).length, 0, `${how}: the unused seed is deleted`);
+    await ctx.fleet.resumePrivate({ owner: 'joel', id: first.id });
+    assert.notEqual(first.status, 'stopped', `${how}: the private session resumes`);
+    ctx.fail.start = false;
+  }
+});
+
+test('a shared session that ran keeps the conversation when it stops', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id });
+  // Launched in the background: read once its launcher answered.
+  for (let i = 0; i < 50 && !next.endpoint; i++) await new Promise((r) => setImmediate(r));
+  statuses[next.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  assert.equal(next.status, 'running');
+  assert.equal(next.sharedRan, true);
+  await fleet.stop(next, 'stopped from the console', { by: 'joel' });
+  await fleet.tick();
+  assert.equal(first.sharedAs, next.id, 'the shared session has it now');
+  assert.equal(next.kept, true);
+  await assert.rejects(fleet.resumePrivate({ owner: 'joel', id: first.id }), /made shared/);
+});
+
 // Out of memory (memoryNotice.mjs): a process killed in the container, the whole container killed, and a statusd that
 // stopped answering, each said on the session with what to do, and on the list the page and the command line read.
 test('a process killed for memory is said on the session, logged once, and goes after a quiet spell', async (t) => {
