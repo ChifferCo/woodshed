@@ -143,13 +143,16 @@ export function createWakeGatherer({ fleet, prView = () => null, now = Date.now,
    */
   function look(login, { wakes }) {
     const key = loginKey(login);
-    if (!seen.has(key)) seen.set(key, new Map());
+    // The person's first look is the baseline: what is so then is no news. After it, a session seen for the first time
+    // is new since (one that failed before the next look counts), while a pull request's first read still is no news.
+    const baseline = !seen.has(key);
+    if (baseline) seen.set(key, new Map());
     const last = seen.get(key);
     let gathered = 0;
     for (const item of looks(login)) {
       // Not read yet, or between two states: the last look stands.
       if (item.what === undefined || item.what === null) continue;
-      const before = last.get(item.key);
+      const before = last.get(item.key) ?? (!baseline && item.key.startsWith('s:') ? '' : undefined);
       last.set(item.key, item.what);
       if (before === undefined || !item.what || item.what === before || !wakes) continue;
       if (!pending.has(key)) pending.set(key, { since: now(), events: new Map() });

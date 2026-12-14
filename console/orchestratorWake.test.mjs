@@ -374,3 +374,17 @@ test('a wake whose start failed keeps its note held, and the next wake says only
     `[Woodshed] While you were stopped: "Second" (${second.id}) asks you something.`,
   ]);
 });
+
+test('a session started after the first look that fails before the next one still wakes it', async () => {
+  const run = onClock('2026-12-09T20:00:00Z', { settings: { on: true, when: 'needed' } });
+  const orchestrator = await run.pausedOrchestrator();
+  await run.orchestrators.tick();
+  run.launcher.failNext = true;
+  const broken = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Broken', name: 'Broken' });
+  await run.fleet.checkStarting();
+  assert.equal(broken.status, 'failed');
+  await run.orchestrators.tick();
+  await afterBatch(run);
+  await run.settle();
+  assert.deepEqual(run.typed, [{ id: orchestrator.id, text: `[Woodshed] While you were stopped: "Broken" (${broken.id}) failed.` }]);
+});
