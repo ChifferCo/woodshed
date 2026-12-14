@@ -938,6 +938,16 @@
     // the screen, so an approval shows on the Needs you line with its own buttons. Read at once when the state turns
     // Needs you (show), not after the thread's read, and again with each read of the thread while it stays so. Never
     // while the agent works.
+    // Gives up the read of what the pane asks on its way, and frees the place for the next at once: the page came back
+    // into view, or shows another conversation, whose read must not wait behind it.
+    function giveUpPrompt(why) {
+      const controller = promptInflight;
+      if (!controller) return;
+      promptInflight = null;
+      promptReading = false;
+      controller.abort(new DOMException(why, 'AbortError'));
+    }
+
     async function readPrompt(id) {
       if (id !== session?.id || ended()) return;
       if (session.state !== 'needs-you' || asking()) {
@@ -952,9 +962,9 @@
       promptReading = true;
       let read = null;
       let aborted = false;
+      const controller = new AbortController();
+      promptInflight = controller;
       try {
-        const controller = new AbortController();
-        promptInflight = controller;
         const timeout = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), READ_TIMEOUT_MS);
         try {
           read = await W.getJson(`${apiOf(session)}/prompt`, { signal: controller.signal });
@@ -967,8 +977,11 @@
         // next read, at once, asks again.
         if (err?.name === 'AbortError') aborted = true;
       } finally {
-        promptReading = false;
-        promptInflight = null;
+        // Only the newest read's own end: one given up on for a newer (giveUpPrompt) leaves the newer one's mark alone.
+        if (promptInflight === controller) {
+          promptReading = false;
+          promptInflight = null;
+        }
       }
       if (aborted || id !== session?.id || session.state !== 'needs-you') return;
       const was = prompt?.id === id ? JSON.stringify(prompt.prompt) : undefined;
@@ -1045,7 +1058,7 @@
         // A read begun before the page was hidden may hang on a connection that went while it was: it is given up, and
         // its end reads again at once.
         // The read of what the pane asks too: the thread's read waits on it as it ends.
-        promptInflight?.abort(new DOMException('the page came back', 'AbortError'));
+        giveUpPrompt('the page came back');
         // Asked for itself, not by the timer: a read still ending (waiting on the pane's) would set the timer again
         // as it ends. One under way runs again as soon as it ends (oneAtATime).
         if (inflight) inflight.abort(new DOMException('the page came back', 'AbortError'));
@@ -1095,6 +1108,8 @@
       if (moved) {
         prompt = null;
         approval = null;
+        // The last conversation's read of its pane, given up before this one's starts below: never this one's own.
+        giveUpPrompt('another conversation is shown');
       }
       // A new Needs you: what the pane asks is read now, beside the thread, so an approval's buttons come with it.
       if (s.state === 'needs-you' && (moved || was !== 'needs-you')) {
@@ -1110,7 +1125,6 @@
         recognition = null;
         // A read of the last one still on its way would hold this one's back.
         if (inflight) inflight.abort(new DOMException('another conversation is shown', 'AbortError'));
-        promptInflight?.abort(new DOMException('another conversation is shown', 'AbortError'));
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);

@@ -41,7 +41,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const entry = (role, text) => ({ role, text, at: '2026-12-10T12:00:00.000Z' });
 
-function load({ hangPrompt = false, promptAnswer = { prompt: null } } = {}) {
+function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater = false } = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -56,9 +56,16 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null } } = {}) {
   // Each read of the thread, answered by the test: answer(body), or left hanging until its signal gives up on it.
   const reads = [];
   const prompts = [];
+  const promptReads = [];
   const getJson = (path, { signal } = {}) => new Promise((resolve, reject) => {
     if (!path.includes('/transcript')) {
       prompts.push(path);
+      // promptLater: each read of what the pane asks waits for the test to answer it (promptReads), or to give it up.
+      if (promptLater) {
+        promptReads.push({ path, answer: resolve, aborted: false });
+        const mine = promptReads.at(-1);
+        return signal?.addEventListener('abort', () => { mine.aborted = true; reject(signal.reason); });
+      }
       // hangPrompt: the first read of what the pane asks answers, and every one after it hangs.
       if (!hangPrompt || prompts.length === 1) return resolve(promptAnswer);
       return signal?.addEventListener('abort', () => reject(signal.reason));
@@ -92,7 +99,7 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null } } = {}) {
     }
     await settle();
   };
-  return { chat, reads, prompts, fire, document, listeners };
+  return { chat, reads, prompts, promptReads, fire, document, listeners };
 }
 
 const session = { id: 'c1a0de00', status: 'running', state: 'working', kind: 'task', owner: 'local' };
@@ -273,4 +280,35 @@ test('a plan approval over a kept copy whose read failed is answered in the TUI 
   const text = textOf(chat.el);
   assert.doesNotMatch(text, /Approve plan/);
   assert.match(text, /Answer in the TUI tab/);
+});
+
+// An approval needs no plan: claude's permission dialog, as GET /prompt gives it.
+const BASH_PROMPT = { prompt: { kind: 'approval', agent: 'claude', key: 'b'.repeat(64), complete: true, what: 'Bash command', title: 'Do you want to proceed?', detail: ['npm run migrate'], approve: 'Yes', deny: 'No' } };
+
+test('switching to a session that waits on an approval reads its prompt once, and never gives up its own read', async () => {
+  const { chat, reads, promptReads, fire } = load({ promptLater: true });
+  chat.show({ ...session, id: 'dddd4444', state: 'working' });
+  await fire(0);
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  const mine = promptReads.filter((r) => r.path.includes('c1a0de00'));
+  assert.equal(mine.length, 1, 'its prompt read at once, as it is shown');
+  assert.equal(mine[0].aborted, false, 'not given up by its own switch');
+  // The pane answers before the thread does: the approval's buttons come with it.
+  mine[0].answer(BASH_PROMPT);
+  await settle();
+  assert.match(textOf(chat.el), /Needs you · claude asks: Bash command: Do you want to proceed\?/);
+  assert.match(textOf(chat.el), /Approve/);
+  assert.equal(reads.filter((r) => r.path.includes('c1a0de00')).length, 0, 'the thread not read yet');
+});
+
+test('switching away gives up the last session\'s prompt read, and the next one still starts at once', async () => {
+  const { chat, promptReads } = load({ promptLater: true });
+  chat.show({ ...session, id: 'dddd4444', state: 'needs-you' });
+  await settle();
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  const old = promptReads.find((r) => r.path.includes('dddd4444'));
+  assert.equal(old.aborted, true);
+  assert.equal(promptReads.filter((r) => r.path.includes('c1a0de00') && !r.aborted).length, 1);
 });
