@@ -625,3 +625,28 @@ test('a tainted session\'s held question starts nothing at a restart, and no lon
   assert.equal(a.forOrchestrator, null, 'dropped');
   assert.equal(a.askedOf, o.id, 'its question names the one that runs: no restart starts one for it');
 });
+
+test('a held message a prompt left in the orchestrator\'s box is not taken as sent; the rest go after it', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  for (const said of ['Which branch?', 'And the changelog?']) run.fleet.holdForOrchestrator(a, { at: 'x', said, text: `[Message from session …]\n\n${said}`, whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  // As fleet.send answers when a prompt came up as the first was typed: it sits in the box, unsent. Then the prompt is gone.
+  const send = run.fleet.send;
+  let prompts = 1;
+  const outcomes = [];
+  run.fleet.send = async (...args) => {
+    const outcome = prompts-- > 0 ? 'in-box' : await send(...args);
+    outcomes.push(outcome);
+    return outcome;
+  };
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  await run.read();
+  assert.equal(outcomes[0], 'in-box');
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id).map((t) => t.text), ['[Message from session …]\n\nAnd the changelog?'], 'the first is in its box, not typed twice');
+  assert.deepEqual(a.messages.map((m) => m.text), ['And the changelog?'], 'only what went is noted as sent');
+  assert.equal(a.forOrchestrator, null);
+});

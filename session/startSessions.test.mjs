@@ -141,6 +141,26 @@ test('reply from a session its person started goes to their orchestrator, a ques
   assert.match(both.out.stdout, /^Sent to session aaaa0001\n/);
 });
 
+test('reply to an orchestrator that never ran goes to the console\'s own route, and names the one that started meanwhile', async () => {
+  const unstarted = { id: null, title: 'Orchestrator', status: 'not started', notStarted: true };
+  const held = io({ files: { '/tmp/token': TOKEN }, answers: [
+    [200, { sessions: [], startedFrom: null, orchestrator: unstarted }], [200, { held: true, notStarted: true, session: unstarted }],
+  ] });
+  assert.equal(await run({ ...held.args, argv: ['reply', '--question', 'Merge now?'] }), 0);
+  assert.equal(held.out.calls[1].url, 'http://10.8.0.1:7691/orchestrator/messages');
+  assert.deepEqual(held.out.calls[1].body, { text: 'Merge now?', question: true });
+  assert.match(held.out.stdout, /^Held for your person's orchestrator, which has not run yet: it gets it as it starts\. Your question starts it/);
+
+  // It started between the two calls: the console sent it to that one, and the command names it, never `session null`.
+  const raced = io({ files: { '/tmp/token': TOKEN }, answers: [
+    [200, { sessions: [], startedFrom: null, orchestrator: unstarted }], [200, { sent: true, session: { id: '0e0e0e0e', status: 'running', state: 'done' } }],
+  ] });
+  assert.equal(await run({ ...raced.args, argv: ['reply', 'Done'] }), 0);
+  assert.equal(raced.out.calls[1].url, 'http://10.8.0.1:7691/orchestrator/messages');
+  assert.match(raced.out.stdout, /^Sent to your person's orchestrator \(session 0e0e0e0e\)\n/);
+  assert.doesNotMatch(raced.out.stdout, /null/);
+});
+
 test('read prints the conversation, wait says when nothing took up a message, stop and resume say the state', async () => {
   const child = { ...started, id: 'c0c0c0c0', status: 'running', state: 'done' };
   const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [

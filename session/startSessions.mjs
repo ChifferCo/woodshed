@@ -407,6 +407,8 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
           ? 'Your question starts it, when its When it runs setting on My settings lets it be woken; the answer comes typed in here.'
           : 'A message alone does not start it: send it with --question to ask it something and have it started.'}`), 0;
       }
+      // The console's answer names whom it went to: an orchestrator started since GET /sessions has an id now.
+      to = sent.session?.id ?? to;
       const named = toOrchestrator ? `your person's orchestrator (session ${to})` : `session ${to}`;
       say(sent.held ? `Held for ${named}: it gets it once it is at its prompt (${sent.session?.status}${sent.session?.state ? `, ${sent.session.state}` : ''})`
         : `Sent to ${named}${sent.unknown ? ' (the console did not hear back in time: it may have gone in)' : ''}`);

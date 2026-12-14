@@ -627,8 +627,9 @@ export function createOrchestrators({
       refused.delete(key);
       target = fleet.find(answer.body.id);
       if (!target) return;
-      // Before the note, which says a question is in its message: the watch below may have typed it in already.
-      await deliverHeld(target);
+      // Before the note, which says a question is in its message: the watch below may have typed it in already. One that
+      // fails keeps its messages on their senders for the next change, and the note still goes.
+      await deliverHeld(target).catch((err) => console.error('orchestrator: held messages not sent', { id: target.id, message: String(err?.message ?? err).split('\n')[0] }));
     }
     // Held by the fleet until its agent is at its prompt, as any message: while it starts, works, or asks its person.
     const outcome = await fleet.send(target, noteFor(told, { running: plan.running }));
@@ -682,6 +683,13 @@ export function createOrchestrators({
           const [m] = from.forOrchestrator;
           const outcome = await fleet.send(target, m.text, m.whole ? { whole: m.whole, fileName: m.fileName } : {});
           fleet.sentForOrchestrator(from, m);
+          if (outcome === 'in-box') {
+            // A prompt came up as it was typed: it sits in the orchestrator's box unsent, for its person in its TUI tab,
+            // as a Chat message would. Not sent, so not noted as sent, and its question not taken as reached; the rest
+            // wait for the next change, rather than being typed in behind it.
+            console.log('orchestrator: held message left in its box unsent, a prompt came up', { login: target.owner, id: target.id, from: from.id, question: m.question });
+            return;
+          }
           fleet.noteMessage?.({ from, to: target, text: m.said, question: m.question, unconfirmed: outcome === 'unknown' });
           console.log('orchestrator: held message sent, it runs now', { login: target.owner, id: target.id, from: from.id, question: m.question, outcome });
         }
