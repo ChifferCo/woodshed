@@ -1,0 +1,36 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Draft store
+
+  │ Where should we store session drafts? localStorage persists across tabs and browser restarts with zero server
+  │ cost, but drafts stay on one device and can leak between users on shared machines. sessionStorage is the most
+  │ private option because drafts vanish when the tab closes, yet that also means a crash or accidental close loses
+  │ work. Saving to the server lets drafts follow the user across devices and survive crashes, but it adds API work,
+  │ storage costs, and privacy obligations. Which approach should we use?
+    1. localStorage
+       Persists across restarts on one device; no backend work needed.
+    2. sessionStorage
+       Clears when the tab closes; most private but easiest to lose.
+    3. Server
+       Syncs across devices and survives crashes; needs API and storage.
+  ❯ 4. Type something else
+
+  ↑/↓ to navigate · enter to submit · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

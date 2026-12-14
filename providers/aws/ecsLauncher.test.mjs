@@ -336,3 +336,13 @@ test('lockDown on AWS holds only for a task in a guarded subnet, and a tainted s
   await assert.rejects(bare.start('0a1b2c3d', { SESSION_ID: '0a1b2c3d', WOODSHED_TAINTED: '1' }), /no guarded network/);
   assert.equal(taskSubnet(guardedTask('subnet-x')), 'subnet-x');
 });
+
+test('a task whose container ECS stopped for memory says so, and only once it stopped', async () => {
+  const oom = { lastStatus: 'STOPPED', stoppedReason: 'Essential container in task exited', containers: [{ name: 'session', exitCode: 137, reason: 'OutOfMemoryError: Container killed due to memory usage' }] };
+  const states = [{ tasks: [oom] }, { tasks: [{ ...oom, containers: [{ name: 'session', exitCode: 1 }] }] }, { tasks: [{ ...runningTask({ lastStatus: 'RUNNING' }), containers: oom.containers }] }];
+  const { aws } = fakeAws({ 'ecs describe-tasks': () => states.shift() });
+  const l = launcher(aws);
+  assert.deepEqual(await l.taskState(ARN), { alive: false, pullStartedAt: null, outOfMemory: true });
+  assert.deepEqual(await l.taskState(ARN), { alive: false, pullStartedAt: null }, 'a crash is not a kill for memory');
+  assert.equal((await l.taskState(ARN)).outOfMemory, undefined, 'a running task is not stopped for anything');
+});

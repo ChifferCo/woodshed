@@ -53,3 +53,17 @@ test('a note is trimmed, and refused rather than cut when too long; agents are c
   assert.throws(() => handoffNote(42), { shown: true });
   assert.deepEqual(['claude', 'codex', 'grok', 'opencode', undefined].map(agentName), ['Claude Code', 'Codex', 'Grok Build', 'OpenCode', 'Claude Code']);
 });
+
+test('the hand-off file says where the conversation was compacted, and holds a plan whole', () => {
+  const doc = handoffDocument({
+    from, to: { agent: 'codex' }, at: '2026-11-23T10:00:00.000Z',
+    entries: [
+      { role: 'user', text: 'Plan the login fix', at: null },
+      { role: 'tool', tool: 'ExitPlanMode', text: '', plan: '1. Read the form\n2. Fix it', answered: true, at: null },
+      { role: 'event', event: 'compacted', text: '', at: null },
+    ],
+  });
+  assert.match(doc, /### The agent's plan \(approved\)\n\n1\. Read the form\n2\. Fix it/);
+  assert.match(doc, /_The agent compacted the conversation here, and went on from a summary of what came before\._/);
+  assert.doesNotMatch(doc, /Ran `undefined`|Ran `tool`/);
+});

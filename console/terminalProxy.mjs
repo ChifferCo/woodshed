@@ -192,6 +192,9 @@ export function handleTerminalUpgrade(req, socket, head, ctx) {
 
   const credential = Buffer.from(`woodshed:${session.terminalToken}`).toString('base64');
   const upstream = net.connect(target.port, target.host, () => {
+    // A key is a few bytes, and so is its echo: Nagle would hold each behind the last one's ack, on both sides.
+    upstream.setNoDelay(true);
+    socket.setNoDelay?.(true);
     const lines = [`${req.method} ${req.url} HTTP/1.1`];
     const headers = upstreamHeaders(req.headers, target);
     if (headers['sec-websocket-extensions'] !== undefined) headers['sec-websocket-extensions'] = offerWithoutClientContext(headers['sec-websocket-extensions']);

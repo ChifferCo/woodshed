@@ -2070,3 +2070,21 @@ test('session show takes one place and a tab the page has', () => {
   assert.throws(() => parseSessionArgs('show', ['0a1b2c3d', '--tab', 'app'], fail), /chat, tui, terminal, review/);
   assert.throws(() => parseSessionArgs('show', [], fail), /one session id/);
 });
+
+test('session list and get say a session ran out of memory, and what to do', async (t) => {
+  const memory = { kind: 'killed', at: '2026-11-24T11:05:00.000Z', kills: 2, run: '2026-11-24T10:00:00.000Z', usedBytes: 7.9e9, limitBytes: 8e9,
+    said: 'Out of memory: 2 processes in this session were killed.', next: 'Stop the session and resume it.' };
+  const container = { ...memory, kind: 'container', said: 'Out of memory: the session\'s container was killed.', next: 'Resume it to start again.' };
+  const c = await consoleFor(t, { extra: [
+    { id: '0e0e0014', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Big test run', status: 'running', state: 'working', startedAt: memory.run, memory },
+    { id: '0e0e0015', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Dev server leak', status: 'stopped', stopReason: 'out of memory', startedAt: memory.run, memory: container },
+  ] });
+  const list = await c.run(['session', 'list']);
+  assert.match(list.out, /0e0e0014 +out of memory +/);
+  assert.match(list.out, /0e0e0015 +out of memory +/);
+  const one = await c.run(['session', 'get', '0e0e0014']);
+  assert.match(one.out, /State: +out of memory \(running\)\n/);
+  assert.match(one.out, /Memory: +Out of memory: 2 processes in this session were killed\. \(2026-11-24 11:05 UTC\)\nNext: +Stop the session and resume it\.\n/);
+  const [{ session }] = (await c.run(['session', 'get', '0e0e0015', '--json'])).lines;
+  assert.deepEqual([session.state, session.stateWord, session.memory.kind, session.memory.next], ['failed', 'out of memory', 'container', 'Resume it to start again.']);
+});

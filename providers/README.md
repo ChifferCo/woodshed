@@ -82,6 +82,20 @@ machine, what it held with it, and makes a new one; a machine that is not outdat
 option is safe on a start tried again. Neither provider here has one: an ECS task and a local container are made
 anew at every start.
 
+### A container killed for memory
+
+A launcher's `taskState(ref)` (or `taskStates(refs)`, one for each) answers `{alive}`, and may add `outOfMemory: true`
+for a container that stopped because it was killed for going past its memory: the session then stops with the reason
+`out of memory`, and its page, the rail, the command line and its notification say so and what to do
+(console/memoryNotice.mjs). The docker launcher reads Docker's `State.OOMKilled` with exit code 137 (OOMKilled alone is also set when only a child was killed and the container exited later for another reason); the ECS launcher a container whose
+`reason` is ECS's `OutOfMemoryError`. A launcher that runs sessions on a VM of their own reports the VM's own kill the
+same way, from whatever its host tells it (a VM whose kernel or hypervisor stopped it for memory): the console needs
+nothing else. A kill inside a container that goes on running needs nothing from the launcher: statusd reads the
+cgroup's count of them. A launcher without `taskState` is read with `isAlive` and never says it.
+
+A provider's `words.memoryRaise` is the sentence that ends the notice: how an admin of that installation gives sessions
+more memory (`WOODSHED_SESSION_MEMORY` on the local provider, the session task definition on AWS).
+
 ### Telling the launcher a session is gone
 
 A launcher that keeps something per stopped session (a machine or VM held for a Resume, its disk) may have

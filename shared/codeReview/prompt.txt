@@ -72,13 +72,19 @@ careful, and fair.
      main path no test runs. A missing test for one of its edge cases does not.
    Everything else is optional: put it in Key findings, marked optional, with how likely it is.
    On a re-review, block only on an earlier blocking finding the head does not fix, a problem in code
-   changed since your last review, or one you missed before that meets the bar above. Do not raise a new
-   variation of a case already discussed, security included: the author's reasoned answer in the
-   discussion stands, unless the variation reaches the data by a different and easier path than the one
-   discussed. A point the author declined with a reason, in the discussion or a reply to your comment, is
+   changed since your last review, or one you missed before that meets the bar above. Read every answer
+   under `# What people answered` at the top of `{{DIR}}/context.md` first: each comment, reply on a review
+   thread and review of their own a person wrote, a reply with the finding it answers quoted. When several
+   reviewers reviewed together, each earlier inline comment opens with its writer's name in bold, such as
+   `**Codex:**`: an answer to one with your name answers your finding. Do not raise a new variation of a
+   case already discussed, security included: the author's reasoned answer in the discussion stands,
+   unless the variation reaches the data by a different and easier path than the one discussed. A point
+   the author declined with a reason, in the discussion, a review of theirs or a reply to your comment, is
    not raised again, not even as optional, unless the reason does not answer a security problem that meets
-   the bar above. When the last round's blockers are fixed and what is left is narrower than they were,
-   approve, unless what is left is a security problem that meets the bar above.
+   the bar above. A security problem they declined with a reason blocks again only when your summary quotes
+   their reason and says why it does not hold; a finding that does not answer their reason is settled.
+   When the last round's blockers are fixed and what is left is narrower than they were, approve, unless
+   what is left is a security problem that meets the bar above.
    Before you write the verdict, read each blocking finding again against this step. If you would call it
    rare, unlikely or a corner case, or it fits one of the optional cases above, it is optional, unless it
    is a security problem that meets the bar above: that still blocks however rare it is. Name its

@@ -147,6 +147,10 @@
   // is done with its turn while a background shell waits on a job (a CI poll, a deploy, a test run) is waiting on a job, and
   // counts as busy.
   function displayStatus(s) {
+    // Out of memory, or not answering (memoryNotice.mjs): it needs its person whatever its agent last showed. A
+    // session only near its limit has no word of its own: its meter says it.
+    if (s.status === 'running' && typeof s.memory?.word === 'string') return { key: 'needs-you', word: s.memory.word };
+    if (!isLive(s) && s.memory?.kind === 'container') return { key: 'failed', word: s.memory.word || 'out of memory' };
     if (s.status === 'running') {
       if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
       // Done with its turn on a question it asked the session that started it (woodshed-session reply --question), which
@@ -2047,9 +2051,14 @@
     });
   }
 
-  async function getJson(path) {
-    const res = await fetch(path, { cache: 'no-store' });
-    const body = await res.json().catch(() => ({}));
+  /** @param {{ signal?: AbortSignal }} [opts]  a signal that gives up on the call */
+  async function getJson(path, { signal } = {}) {
+    const res = await fetch(path, { cache: 'no-store', signal });
+    // A body given up on mid-read is no answer: the caller's abort, never an empty one.
+    const body = await res.json().catch((err) => {
+      if (signal?.aborted) throw signal.reason ?? err;
+      return {};
+    });
     if (!res.ok) throw Object.assign(new Error(body.error || `GET ${path} answered ${res.status}`), { status: res.status });
     return learnNames(body);
   }

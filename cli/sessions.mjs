@@ -232,7 +232,10 @@ export function printable(text, most = 200) {
  */
 export function stateOf(s) {
   const agent = AGENT_IDS.includes(s.options?.agent) ? s.options.agent : 'claude';
+  // Out of memory, or not answering (console/memoryNotice.mjs): said over whatever its agent last showed.
+  const memoryWord = typeof s.memory?.word === 'string' ? printable(s.memory.word, 30) : null;
   if (s.status === 'running') {
+    if (memoryWord) return { key: 'needs-you', word: memoryWord };
     if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
     if (s.state === 'working') return { key: 'working', word: 'working' };
     if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };
@@ -242,6 +245,7 @@ export function stateOf(s) {
     if (s.state === 'starting') return { key: 'starting', word: 'starting' };
     return { key: 'idle', word: `${agent} exited` };
   }
+  if (!LIVE.has(s.status) && s.memory?.kind === 'container') return { key: 'failed', word: memoryWord ?? 'out of memory' };
   if (!LIVE.has(s.status) && s.kept && !s.owner) {
     if (s.prClosedAt) return { key: 'merged', word: s.prMerged ? 'merged' : 'closed' };
     if (s.status === 'failed') return { key: 'failed', word: 'failed' };
@@ -438,6 +442,15 @@ export function appText(x) {
   }
 }
 
+function memoryOf(m) {
+  if (!m || typeof m !== 'object' || typeof m.said !== 'string') return null;
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    kind: printable(m.kind, 20), word: printable(m.word, 30), at: printable(m.at, 40), kills: n(m.kills),
+    usedBytes: n(m.usedBytes), limitBytes: n(m.limitBytes), said: printable(m.said, 400), next: printable(m.next, 400),
+  };
+}
+
 /** The fields the command line prints of a session, with the console's text made printable. */
 export function summary(s, { origin, login, appsOn = null }) {
   const { key, word } = stateOf(s);
@@ -472,6 +485,8 @@ export function summary(s, { origin, login, appsOn = null }) {
     stoppedAt: s.stoppedAt ?? null,
     stopReason: printable(s.stopReason),
     error: printable(s.error),
+    // Out of memory, near it, or not answering, with what to do (console/memoryNotice.mjs); null when none of them.
+    memory: memoryOf(s.memory),
     // When a running session pauses (idle) or stops (lifetime) by itself, and the hours it runs on: its own, else its
     // owner's, else the console's. ownLimits are the session's own alone, which limits changes.
     pause: s.pause && Date.parse(s.pause.at) ? { at: new Date(Date.parse(s.pause.at)).toISOString(), why: s.pause.why === 'lifetime' ? 'lifetime' : 'idle' } : null,
@@ -1601,6 +1616,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
       ['App', appText(x)],
       ['Verdict', x.verdict ?? ''],
       ['Stopped', x.status === 'running' ? '' : [x.stopReason, x.error].filter(Boolean).join(': ')],
+      ['Memory', x.memory ? `${x.memory.said}${x.memory.at ? ` (${x.memory.at.slice(0, 16).replace('T', ' ')} UTC)` : ''}` : ''],
+      ['Next', x.memory?.next ?? ''],
       ['Open', x.url],
     ];
     for (const [label, value] of rows) if (value) say(`${`${label}:`.padEnd(11)}${value}`);

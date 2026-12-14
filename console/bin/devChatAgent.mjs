@@ -6,8 +6,14 @@
 // A message is typed in and Enter ends it. It answers each with a turn of a few tool calls and a reply: a read, the
 // tests, an edit of one line (codex's apply_patch, claude's Edit with its result's hunk), and a new file (a patch in
 // codex 0.167's exec script, claude's Write), each turn's its own, for the Chat's per-turn diffs. A message that
-// says "fail" has a tool call fail, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
+// says "fail" has a tool call fail, one that says "memory" runs a real process that allocates until the stand-in
+// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
 // y or n, or the Chat tab's Approve and Deny (session/panePrompt.mjs reads it as it reads codex's). Esc stops the turn.
+// For claude, "ask" draws claude's own permission dialog as Claude Code 2.1.341 draws it (its key hint ends `esc to
+// cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "plan" has it write a plan (ExitPlanMode) and wait on
+// its plan approval (shared/__fixtures__/pane-plan-approval.txt: Esc keeps it planning, rows 1 and 2 go ahead), and
+// "/compact" compacts the conversation as claude does: a compact_boundary record, then the summary filed as the person's
+// message, in the same transcript.
 // The approval is a stand-in: its words are codex 0.167's own (its title and options, from the strings in the codex
 // binary: `Would you like to run the following command?`, `Yes, just this once`, `Yes, and don't ask again for this
 // command in this session`, `No, and tell Codex what to do differently`, `Press enter to confirm or esc to cancel`), and
@@ -238,8 +244,14 @@ const APPROVAL = [['Yes, just this once', 'y'], ['Yes, and don\'t ask again for 
 // OpenCode's panel, its choice shown by its colour alone (Enter confirms it, Esc rejects), and Grok Build's numbered rows.
 const OC_APPROVAL = ['Allow once', 'Allow always', 'Reject'];
 const GROK_APPROVAL = ['Yes, and don\'t ask again for anything (always-approve mode)', 'Yes, proceed', 'Always allow: npm run', 'No, reject (type to add feedback)'];
-const approvalRows = () => (format === 'opencode' ? OC_APPROVAL : format === 'grok' ? GROK_APPROVAL : APPROVAL);
+const approvalRows = () => (screen === 'plan' ? PLAN_ROWS : format === 'opencode' ? OC_APPROVAL : format === 'grok' ? GROK_APPROVAL : format === 'claude' ? CLAUDE_APPROVAL : APPROVAL);
 let approvalAt = 0;
+// claude's own: its permission dialog's rows, and its plan approval's.
+const CLAUDE_APPROVAL = ['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No'];
+const PLAN_ROWS = ['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'];
+const PLAN = ['# Plan: back off for longer', '', '## Steps', '', '1. Change `BACKOFF_MS` in `console/webhookDispatch.mjs`.', '2. Run its tests.'];
+// The ExitPlanMode call waiting on the plan approval.
+let planCall = null;
 let started = 0;
 let typed = '';
 let timers = [];
@@ -263,6 +275,18 @@ function draw() {
   } else if (screen === 'asking' && format === 'grok') {
     out('Allow `npm`?\n\n  $ npm run migrate\n\n');
     GROK_APPROVAL.forEach((label, i) => out(`${i === approvalAt ? '❯' : ' '} ${i + 1}. ${label}\n`));
+  } else if (screen === 'asking' && format === 'claude') {
+    const rule = '─'.repeat(60);
+    const dashes = '╌'.repeat(60);
+    out(`${rule}\n Bash command\n Run the migration\n${dashes}\n │ npm run migrate\n${dashes}\n Do you want to proceed?\n`);
+    CLAUDE_APPROVAL.forEach((label, i) => out(`${i === approvalAt ? ' ❯' : '  '} ${i + 1}. ${label}\n`));
+    out(' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n');
+  } else if (screen === 'plan') {
+    const rule = '─'.repeat(60);
+    const dashes = '╌'.repeat(60);
+    out(`${rule}\n Ready to code?\n Here is Claude's plan:\n\n${dashes}\n${PLAN.map((l) => ` ${l.replace(/[#`]/g, '').trim()}`).join('\n')}\n${dashes}\n\n${rule}\n Would you like to proceed?\n\n`);
+    PLAN_ROWS.forEach((label, i) => out(`${i === approvalAt ? ' ❯' : '  '} ${i + 1}. ${label}\n`));
+    out('      shift+tab to approve with this feedback\n\n esc to cancel\n');
   } else if (screen === 'asking') {
     out('Would you like to run the following command?\n\n  Reason: the tests need the new column\n\n  $ npm run migrate\n\n');
     APPROVAL.forEach(([label, key], i) => out(`${i === approvalAt ? '›' : ' '} ${i + 1}. ${label} (${key})\n`));
@@ -315,11 +339,33 @@ function stop({ next = true, interrupted = false } = {}) {
   else if (queue.length) submit(queue.shift());
 }
 
+// A test run that keeps allocating, for a message that says "memory": a real process whose memory grows until the
+// session's limit, where the dev console's stand-in cgroup (devCgroup.mjs) kills it as the kernel would. It stops
+// growing at 2 GB by itself, so with no stand-in it ends at once rather than filling this machine.
+// One that says "nearly" stops at 640 MB and holds it for a minute: near the stand-in's 768 MB, not past it.
+const hog = (most, holdMs) => `const a = []; const t = setInterval(() => { if (a.length < ${most}) a.push(Buffer.alloc(32 << 20, 1)); else { clearInterval(t); setTimeout(() => process.exit(0), ${holdMs}); } }, 150);`;
+function runOutOfMemory(text) {
+  const nearly = /nearly/i.test(text);
+  after(2000, () => ran('Read', 'console/webhookDispatch.mjs'));
+  after(3000, () => {
+    const child = spawn(process.execPath, ['-e', nearly ? hog(20, 60_000) : hog(64, 0)], { stdio: 'ignore' });
+    child.on('exit', (code, signal) => {
+      const killed = signal === 'SIGKILL';
+      ran('Bash', 'npm test -- --runInBand', killed);
+      said('assistant', killed
+        ? `The test run was killed (SIGKILL, exit 137) before it finished: it ran out of memory.\n\nYou asked: _${text.split('\n')[0]}_`
+        : `The test run finished.\n\nYou asked: _${text.split('\n')[0]}_`);
+      stop();
+    });
+  });
+}
+
 function work(text) {
   screen = 'working';
   started = Date.now();
   clock = setInterval(draw, 1000);
   draw();
+  if (/memory/i.test(text)) return runOutOfMemory(text);
   const fail = /fail/i.test(text);
   after(3000, () => ran('Read', 'console/webhookDispatch.mjs'));
   after(7000, () => ran('Bash', 'node --test console/webhookDispatch.test.mjs', fail));
@@ -335,10 +381,33 @@ function work(text) {
   });
 }
 
+// claude's /compact, as Claude Code 2.1.341 writes it: the boundary, the summary as the person's message, then the
+// command the person typed.
+function compact() {
+  write({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', isMeta: false, timestamp: now(), uuid: crypto.randomUUID(),
+    compactMetadata: { trigger: 'manual', preTokens: 180000 } });
+  write({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: now(), uuid: crypto.randomUUID(),
+    message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Primary Request and Intent: back off for longer after a deploy.' } });
+  write({ type: 'user', timestamp: now(), uuid: crypto.randomUUID(), message: { role: 'user', content: '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>' } });
+}
+
 function submit(text) {
   if (!text.trim()) return;
+  if (format === 'claude' && text.trim() === '/compact') {
+    compact();
+    return;
+  }
   said('user', text);
   hook('UserPromptSubmit');
+  if (format === 'claude' && /\bplan\b/i.test(text)) {
+    planCall = `call_${++call}`;
+    write({ type: 'assistant', timestamp: now(), message: { role: 'assistant', content: [{ type: 'tool_use', id: planCall, name: 'ExitPlanMode', input: { plan: PLAN.join('\n') } }] } });
+    hook('PermissionRequest');
+    screen = 'plan';
+    approvalAt = 0;
+    draw();
+    return;
+  }
   if (/\bask\b/i.test(text)) {
     hook('PermissionRequest');
     screen = 'asking';
@@ -368,18 +437,32 @@ process.stdin.on('data', (chunk) => {
         i += 2;
         while (i < chunk.length && !/[A-Za-z~]/.test(chunk[i])) i++;
         const step = format === 'opencode' ? { C: 1, D: -1 }[chunk[i]] : { B: 1, A: -1 }[chunk[i]];
-        if (screen === 'asking' && step) {
+        if ((screen === 'asking' || screen === 'plan') && step) {
           approvalAt = Math.max(0, Math.min(approvalRows().length - 1, approvalAt + step));
           draw();
         }
         continue;
       }
       if (format === 'grok' && screen === 'working') continue;
+      if (screen === 'plan') {
+        // Esc at the plan approval: the plan is not approved, and claude waits for the person.
+        write({ type: 'user', timestamp: now(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: planCall, is_error: true, content: 'The user doesn\'t want to proceed with this tool use.' }] } });
+        said('user', '[Request interrupted by user for tool use]');
+        stop({ next: false, interrupted: true });
+        continue;
+      }
       if (screen !== 'idle') {
         if (format === 'claude') said('user', '[Request interrupted by user]');
         if (format === 'opencode' && screen === 'working') ocMessage('assistant', { error: { name: 'MessageAbortedError', data: {} } });
         stop({ next: false, interrupted: true });
       }
+      continue;
+    }
+    if (screen === 'plan') {
+      if (c !== '\r' || approvalAt > 1) continue;
+      write({ type: 'user', timestamp: now(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: planCall, content: 'User has approved your plan. You can now start coding.' }] } });
+      hook('PostToolUse');
+      work('Back off for longer');
       continue;
     }
     if (screen === 'asking') {

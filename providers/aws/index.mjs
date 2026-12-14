@@ -31,6 +31,7 @@ export const AWS_WORDS = {
   webhookUrlFix: 'run terraform apply, then open this again',
   // awsProvider names the installation's own function here.
   webhookLog: 'aws logs tail /aws/lambda/<name_prefix>-webhooks',
+  memoryRaise: 'An admin can give sessions more memory in the session task definition (providers/aws/terraform/ecs.tf), then terraform apply.',
 };
 
 const PLACES = { postgres: 'RDS', mongo: 'Mongo' };
