@@ -154,6 +154,10 @@
 
   // ---- The thread.
 
+  // A compaction (session/sessionTranscript.mjs, the `compacted` event): the agent goes on, from a summary of what came
+  // before.
+  const COMPACTED = 'Conversation compacted: the agent carries on from a summary of what came before';
+
   // What claude writes in the person's turn when Esc cut the agent's short, and statusd writes for codex's turn_aborted
   // (session/sessionTranscript.mjs).
   const INTERRUPTED = /^\[Request interrupted by user[^\]]*\]$/;
@@ -200,7 +204,8 @@
   /**
    * The entries as the thread shows them.
    * @param {{role: string, text: string, tool?: string, error?: boolean, at: string|null}[]} entries
-   * @returns {object[]}  {kind: 'user'|'assistant'|'note', text, at} and {kind: 'work', key, tools, failed, at}; a work
+   * @returns {object[]}  {kind: 'user'|'assistant'|'note', text, at}, {kind: 'plan', key, text, answered, declined, at}
+   *   and {kind: 'work', key, tools, failed, at}; a work
    *   log's key is its first entry's place in the list, which stays put as entries come after it
    */
   function items(entries) {
@@ -208,6 +213,11 @@
     entries.forEach((entry, index) => {
       if (entry.role === 'tool' && entry.questions) {
         out.push({ kind: 'ask', key: index, questions: entry.questions, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+      } else if (entry.role === 'tool' && typeof entry.plan === 'string') {
+        // claude's plan, for the person to approve: shown whole, apart from the work around it.
+        out.push({ kind: 'plan', key: index, text: entry.plan, cut: entry.planCut === true, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+      } else if (entry.role === 'event') {
+        if (entry.event === 'compacted') out.push({ kind: 'note', text: COMPACTED, at: entry.at });
       } else if (entry.role === 'tool') {
         const last = out[out.length - 1];
         if (last?.kind === 'work') {
@@ -375,6 +385,22 @@
     return null;
   }
 
+  /**
+   * When the turn the Working clock counts began: the newest message the record holds, or one sent from here since that
+   * the record does not hold yet (a read behind, or one that stalled), unless the console only holds it behind the turn
+   * now running.
+   * @param {{role: string, at: string|null}[]} entries
+   * @param {{sentAt: number, state: string}[]} pending
+   * @returns {number|null}
+   */
+  function turnSince(entries, pending) {
+    const recorded = turnStart(entries);
+    const sent = pending.filter((p) => p.state === 'sending' || p.state === 'sent' || p.state === 'unknown').map((p) => p.sentAt);
+    const newest = sent.length ? Math.max(...sent) : null;
+    if (newest !== null && (recorded === null || newest > recorded)) return newest;
+    return recorded ?? (pending[0]?.sentAt ?? null);
+  }
+
   // A turn whose record moved this recently, and ends on what the person said or a tool's call, is still running: the
   // console reads the agent's state every few seconds, the record says it sooner. One left like that for longer is an
   // agent that stopped mid-turn, which the console's state says.
@@ -390,6 +416,9 @@
     const last = record?.entries?.[record.entries.length - 1];
     if (!last || !record.writtenAt || record.writtenAt <= settledAt || now - record.writtenAt > MID_TURN_MS) return false;
     if (last.role === 'user' && INTERRUPTED.test(String(last.text ?? '').trim())) return false;
+    // A slash command the person typed (`/compact`, `/model`), as the record marks it: claude runs it itself, and one
+    // that does start a turn (a skill) says so through the console's state. A compaction is no turn of its own either.
+    if (last.role === 'user' && last.command === true) return false;
     return last.role === 'user' || last.role === 'tool';
   }
 
@@ -486,6 +515,32 @@
       },
       keys: () => [...kept.keys()],
     };
+  }
+
+  /**
+   * Whether the plan an approval asks about is in the thread whole: the newest plan in the record, still open, and not
+   * cut. Otherwise its approval is left to the TUI tab, as one too long to show is: the person approves only what they
+   * read.
+   * @param {object[]} list  items()'s answer
+   */
+  function planShownWhole(list) {
+    const plan = list.findLast((item) => item.kind === 'plan');
+    return Boolean(plan) && !plan.cut && !plan.answered && !plan.declined;
+  }
+
+  /**
+   * What a read of the thread that threw says to the person, and whether to read again at once.
+   * @param {Error} err  getJson's: the console's refusal, a network failure, or an abort (the read's own timeout, a
+   *   TimeoutError; the page coming back into view, an AbortError)
+   * @param {number} timeoutMs
+   * @returns {{error: string|null, again: boolean}}  error null: nothing to say, the next read settles it
+   */
+  function readFailure(err, timeoutMs) {
+    if (err?.name === 'TimeoutError') return { error: `no answer in ${Math.round(timeoutMs / 1000)} s`, again: true };
+    if (err?.name === 'AbortError') return { error: null, again: true };
+    // fetch's own words for a connection that failed say nothing to a person ("Failed to fetch", "Load failed").
+    if (err instanceof TypeError || !err?.message) return { error: 'the console could not be reached', again: false };
+    return { error: err.message, again: false };
   }
 
   /**
@@ -661,5 +716,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });
