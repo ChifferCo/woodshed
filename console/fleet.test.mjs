@@ -8,6 +8,7 @@ import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 import { publicSession } from './sessions.mjs';
+import { createTodos } from './todos.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -20,7 +21,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null, ownerSlackToken = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null, ownerSlackToken = null, todos = null } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -124,7 +125,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ownerSlackToken, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ownerSlackToken, todos, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -640,6 +641,72 @@ test('the same label added again later starts a new session', async () => {
   fleet.sessions()[0].status = 'stopped';
   await fleet.handleWebhookTrigger({ number: 7, login: 'joel', trigger: 'label', title: 'x', kind: 'issue', at: '2026-10-21T11:00:00Z' });
   assert.equal(fleet.sessions().length, 2);
+});
+
+// `/woodshed todo [title]` (todoFromComment): a todo for the commenter, the issue linked, a reply, and no session.
+function todoStore() {
+  const store = { state: {}, save() {} };
+  return { store, todos: createTodos(store, { now: () => Date.parse('2026-10-21T10:00:00.000Z') }) };
+}
+
+test('a /woodshed todo comment adds a todo for its commenter, links the issue, replies and starts nothing', async () => {
+  const { todos } = todoStore();
+  const { fleet, calls } = setup({ todos, issues: { 42: { title: 'Add GTM', html_url: 'https://github.com/o/r/issues/42' } } });
+  const outcome = await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'comment', text: 'todo Check the tags fire\nOn staging too', commentId: 7 });
+  assert.equal(outcome.outcome, 'todo');
+  assert.equal(fleet.sessions().length, 0, 'no session starts');
+  const [todo] = todos.list('joel');
+  assert.equal(todo.id, outcome.todoId);
+  assert.equal(todo.owner, 'joel');
+  assert.equal(todo.title, 'Check the tags fire');
+  assert.equal(todo.notes, 'On staging too');
+  assert.equal(todo.project, 'r');
+  assert.deepEqual(todo.links.map((l) => l.url), ['https://github.com/o/r/issues/42']);
+  assert.deepEqual(todo.source, { kind: 'github', url: 'https://github.com/o/r/issues/42' });
+  assert.deepEqual(calls.comments, [{ number: 42, body: 'Added to @joel\'s todos.' }]);
+  assert.deepEqual(calls.reactions, [{ comment: 7 }]);
+});
+
+test('a /woodshed todo comment with no title takes the issue\'s, and a pull request is linked as one', async () => {
+  const { todos } = todoStore();
+  const { fleet } = setup({ todos, issues: { 50: { title: 'Some PR', html_url: 'https://github.com/o/r/pull/50', pull_request: {} } } });
+  await fleet.handleTrigger({ number: 50, login: 'joel', trigger: 'comment', text: 'TODO', commentId: 8 });
+  const [todo] = todos.list('joel');
+  assert.equal(todo.title, 'Some PR');
+  assert.equal(todo.links[0].url, 'https://github.com/o/r/pull/50');
+  assert.deepEqual([todo.links[0].kind, todo.links[0].ref.type], ['github', 'pull']);
+});
+
+test('a /woodshed todo comment from someone without write access, or not on People, adds nothing', async () => {
+  const { todos } = todoStore();
+  const { fleet, calls } = setup({ todos, writers: ['joel', 'sam'], memberList: ['joel'] });
+  assert.equal((await fleet.handleTrigger({ number: 42, login: 'outsider', trigger: 'comment', text: 'todo x', commentId: 9 })).outcome, 'ignored');
+  assert.equal((await fleet.handleTrigger({ number: 42, login: 'sam', trigger: 'comment', text: 'todo x', commentId: 10 })).outcome, 'ignored');
+  assert.equal(todos.list('sam').length + todos.list('outsider').length, 0);
+  assert.deepEqual(calls.comments, []);
+  assert.equal(fleet.sessions().length, 0);
+});
+
+test('a /woodshed todo comment on a console that keeps no todos starts nothing either', async () => {
+  const { fleet, calls } = setup();
+  assert.equal((await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'comment', text: 'todo x', commentId: 9 })).outcome, 'ignored');
+  assert.equal(fleet.sessions().length, 0);
+  assert.deepEqual(calls.comments, []);
+});
+
+test('a /woodshed todo comment is found by the poll and by a webhook, once', async () => {
+  const { todos } = todoStore();
+  const { fleet, github } = setup({ todos });
+  await fleet.pollGitHub();
+  github.comments = [{ id: 56, created_at: '2026-10-21T10:00:01Z', updated_at: '2026-10-21T10:00:01Z', body: '/woodshed todo Write the docs', user: { login: 'joel' }, issue_url: 'https://api.github.com/repos/o/r/issues/9' }];
+  await fleet.pollGitHub();
+  assert.deepEqual(todos.list('joel').map((t) => t.title), ['Write the docs']);
+  assert.equal(todos.list('joel')[0].links[0].url, 'https://github.com/o/r/issues/9', 'an issue GitHub gave no page for is linked by its number');
+  const again = await fleet.handleWebhookTrigger({ number: 9, login: 'joel', trigger: 'comment', text: 'todo Write the docs', commentId: 56 });
+  assert.equal(again.outcome, 'duplicate');
+  await fleet.handleWebhookTrigger({ number: 9, login: 'joel', trigger: 'comment', text: 'todo And the tests', commentId: 57 });
+  assert.deepEqual(todos.list('joel').map((t) => t.title).sort(), ['And the tests', 'Write the docs']);
+  assert.equal(fleet.sessions().length, 0);
 });
 
 test('a comment a webhook handled is never handled again by the poll', async () => {

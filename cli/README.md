@@ -171,6 +171,7 @@ Keep a source explicit even when only one is supported. Keep session management 
 | `woodshed tunnel <id> -- <line>` | Runs `<line>` with `sh -c` in your running session, as its user, in its checkout, with this command's stdin, stdout and stderr as its own, as `ssh host <line>` does: the words after `--` are joined by spaces into one line. A terminal runtime reaches a session through it (`--via 'woodshed tunnel <id> --'`). Below. | the line's exit code; 255 when the pipe could not open or broke |
 | `woodshed config list\|get\|set` | Reads or sets [your choices on My settings](#your-choices-on-my-settings). | as below |
 | `woodshed sign-in push grok\|opencode [--replace]` | Saves the Grok Build or OpenCode sign-in this computer's `grok login` or `opencode auth login` made as yours on My settings, from the file setup's step 4 names: checked here first, then sent over the command line's sign-in to the console's own save (`POST /api/my/agent-auth/<agent>`, as My settings' Save), and never printed. One saved already is replaced only with `--replace`. A first save leaves that agent's reviews switch off until `config set grok-reviews on` (or `opencode-reviews`); replacing one already saved leaves the switch as it is. `--json` gives `{"event":"sign-in","agent","file","console","saved","replaced","savedAt"}` (`savedAt` a timestamp, or null). A refusal is said in the command's own words for its status; the console's reason follows only when it holds no part of what was sent (the whole value, any field of it, or 12 characters in a row of one), and otherwise `its answer repeated part of the sign-in, so it is not shown`. | 0 saved, 2 no file or not signed in, 3 not a sign-in, one saved already, or refused by the console, 1 failed |
+| `woodshed todo list\|add\|done\|show\|start` | Your [todos](#todos) and the team's: list them, add one, tick one off, read one, or start a session on it. | 0 done, 2 sign in, 3 refused, 1 failed |
 | `woodshed settings plan\|push\|pull` | Sync [Claude and Codex settings, plugins, dotfiles and ignored checkout files](#settings) with private sessions. Claude MCP definitions pushed from computers stay between computers. | as below |
 
 Every command takes:
@@ -189,6 +190,33 @@ includes `sessionSignIns` when the console supports it, with a boolean for each 
 Exit codes, for every command: `0` done, `2` waiting on a person (sign in, or approve), `3` refused (denied, or an
 address it will not send a token to), `1` anything else (the console not reached, a console from before the command
 line).
+
+## Todos
+
+`woodshed todo` reads and adds to your todos on the console, the follow-ups its Todos drawer lists (console/README.md,
+"Todos"), through the same routes, with the command line's sign-in:
+
+```sh
+woodshed todo list [--team]                     # yours and the team's, open first; --team: the team's alone
+woodshed todo add "Check the export on staging" --link https://github.com/acme/web/issues/12
+woodshed todo add "Rotate the API key" --team   # or --for <login>, another member's; --project <name>
+woodshed todo show 0a1b2c3d                     # its notes, steps, links, sessions and what happened to it
+woodshed todo done 0a1b2c3d [--undo]
+woodshed todo start 0a1b2c3d [--agent codex] [--model <model>]
+```
+
+A todo added here is yours unless `--for` or `--team` says otherwise, and says it came from the command line
+(`source: cli`). `--link` takes any `https://` page and may be repeated; the console reads the kind of each from its
+address (a GitHub issue or pull request, a Slack thread). The title may follow `--`, so a word of it is never read as an
+option. `start` starts a private session on the todo, linked to it, as **Start session** on its page does, and returns
+once the console has it: follow it with `woodshed session get <id>`. A console that cannot start one from a todo yet
+answers 404, which `start` says as `cannot start a session from a todo yet`, exit 3. Removing a todo, handing it over and
+editing it stay on the console's page.
+
+`--json` gives `{"event":"todo-list","todos":[…]}`, `{"event":"todo-added","todo":{…}}`, `todo-done` or
+`todo-reopened`, `{"event":"todo","todo":{…}}` for `show`, and `{"event":"todo-started","todo","session":{id,status,url}}`.
+The console logs each write as `cliSessions: call` with its path, then `todos: added`, `todos: done` or `todos: opened
+again`.
 
 ## Choosing repos
 

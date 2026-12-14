@@ -498,6 +498,9 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // Made below, once sign-in and the view prefs are; the fleet asks it only on status reads, after the start.
   let projectAccess = null;
   let readiness = null;
+  // Each person's todos and the team's (todos.mjs), kept with the rest of the console's state. Made before the fleet,
+  // which adds one for a `/woodshed todo` comment.
+  const todos = createTodos(store);
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
@@ -510,6 +513,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     ownApp: () => appIdentity.known(),
     reviewerApp,
     repoTriggers,
+    todos,
     reviewAgents,
     // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
     reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
@@ -614,8 +618,6 @@ export async function createInstallation({ config: loaded, store, provider, trus
   });
   await dbRestore.recover();
   const viewPrefs = createViewPrefs(store);
-  // Each person's todos and the team's (todos.mjs), kept with the rest of the console's state.
-  const todos = createTodos(store);
   // The Review tab reads the session's branch on its project's repo.
   const reviewSources = new Map();
   const projectReview = (session) => {
@@ -704,6 +706,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     orchestratorOf: (login) => (orchestrators && userSettings.orchestrator(login).on ? orchestrators.sessionOf(login) : null),
     // On but never run: a session's message waits for it on the session, and a question starts it (orchestrator.mjs).
     orchestratorOn: (login) => Boolean(orchestrators) && userSettings.orchestrator(login).on,
+    // `woodshed-session todo`: the person's todos, added to with the session as the source.
+    todos,
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,

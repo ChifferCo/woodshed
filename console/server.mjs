@@ -3564,6 +3564,9 @@ export function createHandler({
       return reply(res, 200, { pending: change, ...(change.state === 'confirmed' ? { config: configConfirm.configAfter(login, pendingRead[1]) ?? await configView({ userSettings, projectsView }, login) } : {}) });
     }
     if (pathname === '/api/my/pulls') return pullsReply(res, login);
+    // woodshed todo list and show: the Todos drawer's own read.
+    const todoRead = todosRoute(pathname);
+    if (todoRead) return todosApi ? todosApi.handle({ req, res, route: todoRead, login }) : reply(res, 404, { error: 'this console keeps no todos' });
     const shareRead = APP_SHARE_RE.exec(pathname);
     if (shareRead && !shareRead[2]) return appShareAction(req, res, shareRead, login);
     // woodshed session agents: the agents beside a private session's own (agentAction checks it is theirs).

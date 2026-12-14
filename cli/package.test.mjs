@@ -37,6 +37,7 @@ test('the packed CLI installs offline and runs settings, config, repo and review
   assert.equal(JSON.parse(run(cli, ['move', '--from=herdr', '--terminal', 't1', '--to', 'new', '--json'], 2)).status, 'signed-out');
   assert.equal(JSON.parse(run(cli, ['status', '--json'], 2)).signedIn, false);
   assert.match(run(cli, ['config', '--help']), /Usage: woodshed config/);
+  assert.match(run(cli, ['todo', '--help']), /Usage: woodshed todo/);
   assert.equal(JSON.parse(run(cli, ['settings', 'plan', '--only', 'skills', '--json'], 2)).status, 'signed-out');
   assert.equal(JSON.parse(run(cli, ['config', 'list', '--json'], 2)).status, 'signed-out');
   assert.match(run(cli, ['review', '--help']), /Usage: woodshed review/);

@@ -58,6 +58,15 @@
 //   GET  /agents/<agent-N>/transcript?limit=<n>   its conversation, as statusd reads it
 //   POST /agents/<agent-N>/stop
 //
+// And the person's todos (todos.mjs), for `woodshed-session todo`: the session acts as its person, and what it adds says
+// it came from this session (`source: {kind: 'session', sessionId}`, or `orchestrator` from the person's orchestrator).
+//
+//   GET  /todos[?scope=mine|team|all]  ->  {"todos": [...]}: the person's own and the team's, open first, as the Todos
+//                                   drawer lists them
+//   POST /todos                     {"title", "notes"?, "links"?: [url], "owner"?: login|null, "project"?}  ->  201
+//                                   {"todo"}: the person's own by default, another member's with a login, the team's
+//                                   with null; on this session's project unless it names another
+//
 // A session that has seen production data calls none of these: its token is refused with 403 from the moment it is
 // tainted (its words could carry that data to a session with no lockdown, its person's orchestrator above all), and
 // `message` refuses it again, should a tainted session ever hold a token that works.
@@ -93,6 +102,7 @@ export const MAX_HELD_FOR_ORCHESTRATOR = 5;
 // What a session is told of its person's orchestrator while it is on but has never run.
 const UNSTARTED_SUMMARY = Object.freeze({ id: null, title: ORCHESTRATOR_TITLE, status: 'not started', notStarted: true });
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
+const TODOS_PATH = '/todos';
 // statusd types no more in one go (session/statusd.mjs, MAX_SEND_CHARS), less the line that says who sent it.
 export const MAX_MESSAGE_CHARS = 7500;
 // A wait is answered at least this often, so no proxy in between drops it; the command asks again.
@@ -178,7 +188,7 @@ export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -233,11 +243,11 @@ async function readJson(req) {
  *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
  *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}. `orchestratorOf` is the person's
  *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null; `orchestratorOn` whether they have it
- *   on, run or not
+ *   on, run or not. `todos` is the console's todos (todos.mjs), or null where it keeps none
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null, orchestratorOn = () => false,
+  orchestratorOf = () => null, orchestratorOn = () => false, todos = null,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -274,6 +284,7 @@ export function createSessionStarts({
     }
     const agentPath = AGENTS_PATH_RE.exec(pathname);
     if (agentPath) return ownAgents(req, res, session, agentPath);
+    if (pathname === TODOS_PATH) return personsTodos(req, res, session);
     if (pathname === '/rename') {
       if (req.method !== 'POST') return notFound(req, res);
       const read = await readJson(req);
@@ -369,6 +380,44 @@ export function createSessionStarts({
     if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
     if (action === 'rename') return rename(res, session, other, read.body);
     return message(res, session, other, read.body);
+  }
+
+  // The person's todos, as the session's person: listed, and added to with the session (or orchestrator) as the source.
+  async function personsTodos(req, res, session) {
+    if (!todos) {
+      req.resume();
+      return reply(res, 404, { error: 'this console keeps no todos' });
+    }
+    const login = session.owner;
+    if (req.method === 'GET') {
+      req.resume();
+      const scope = new URL(req.url, 'http://console').searchParams.get('scope') ?? 'all';
+      if (!['mine', 'team', 'all'].includes(scope)) return reply(res, 400, { error: 'scope is mine, team or all' });
+      return reply(res, 200, { todos: todos.list(login, { scope }) });
+    }
+    if (req.method !== 'POST') return notFound(req, res);
+    if (!(await allowed(login)) || !(await canWrite(login))) {
+      req.resume();
+      console.log('sessionStarts: refused', { from: session.id, action: 'todo', why: 'no longer allowed' });
+      return reply(res, 403, { error: `@${login} can no longer use this console, or no longer writes to its repo` });
+    }
+    const read = await readJson(req);
+    if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+    if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+    const body = read.body;
+    try {
+      const todo = todos.add({
+        by: login, owner: body.owner === undefined ? login : body.owner, title: body.title, notes: body.notes, links: body.links,
+        project: typeof body.project === 'string' && body.project ? body.project : session.project ?? null,
+        source: { kind: session.orchestrator ? 'orchestrator' : 'session', sessionId: session.id },
+      });
+      console.log('sessionStarts: todo added', { from: session.id, id: todo.id, owner: todo.owner, orchestrator: Boolean(session.orchestrator) });
+      return reply(res, 201, { todo });
+    } catch (err) {
+      if (!err?.shown) throw err;
+      console.log('sessionStarts: todo refused', { from: session.id, why: err.message });
+      return reply(res, err.status ?? 400, { error: err.message });
+    }
   }
 
   // The calling session's own agents, through the page's route (agentAction), which answers with statusd's reply.

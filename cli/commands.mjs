@@ -34,6 +34,7 @@ const KINDS = /^(private|shared|review|qa|ask)(,(private|shared|review|qa|ask))*
 const REVIEWERS = /^[a-z]+(\+[a-z]+)*$/;
 
 const id = (about = 'the session, as woodshed session list shows it') => ({ name: 'id', about, check: SESSION_ID });
+const TODO_ID = { name: 'id', about: 'the todo, as woodshed todo list shows it', check: /^[0-9a-f]{8}$/ };
 const repoOption = (about) => ({ name: 'repo', value: 'owner/name', about, check: REPO });
 const PARENT = [
   { name: 'parent', value: 't', optional: true, with: ['herdr'], needs: 'computer', about: 'make its agent\'s terminal a child of a Herdr terminal here: this one (HC_TERMINAL_ID), or <t>' },
@@ -277,6 +278,27 @@ export const COMMANDS = [
     path: ['config', 'set', '<key>'], effect: 'change', about: 'ask to change one choice on your My settings: it changes only once you confirm it on the console, and waits up to 2 minutes for that',
     args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }, { name: 'value', about: 'its new value', text: true }],
     options: [{ name: 'no-wait', about: 'print the link to confirm it at, and do not wait for the yes' }, scopeOption],
+  },
+  { path: ['todo', 'list'], effect: 'read', about: 'your open and recently done todos, and the team\'s', options: [{ name: 'team', about: 'the team\'s alone' }] },
+  {
+    path: ['todo', 'add'], effect: 'change', about: 'add a todo, yours unless you say whose',
+    args: [{ name: 'title', about: 'what is to be done, in a line', text: true }],
+    options: [
+      { name: 'link', value: 'url', list: true, check: /^https?:\/\/\S{1,1000}$/, about: 'a link it is about: an issue, a pull request, a Slack thread or any page; repeat it for more' },
+      { name: 'for', value: 'login', check: /^@?[A-Za-z0-9-]{1,39}$/, about: 'another member\'s todo instead' },
+      { name: 'team', about: 'the team\'s, for anyone to take' },
+      { name: 'project', value: 'name', check: NAME, about: 'the repo it is about, by its project name' },
+    ],
+  },
+  { path: ['todo', 'done', '<id>'], effect: 'change', about: 'mark a todo done', args: [TODO_ID], options: [{ name: 'undo', about: 'open it again' }] },
+  { path: ['todo', 'show', '<id>'], effect: 'read', about: 'one todo: its notes, steps, links, sessions and what happened to it', args: [TODO_ID] },
+  {
+    path: ['todo', 'start', '<id>'], effect: 'change', about: 'start a private session on a todo, linked to it, as Start session on its page does',
+    args: [TODO_ID],
+    options: [
+      { name: 'agent', value: 'agent', check: /^[a-z][a-z0-9-]{0,31}$/, about: 'the agent it runs: claude, codex, grok, opencode, antigravity (default claude)' },
+      { name: 'model', value: 'model', about: 'the agent\'s model (default the agent\'s own)' },
+    ],
   },
   ...['plan', 'push', 'pull'].map((sub) => ({
     path: ['settings', sub], effect: sub === 'plan' ? 'read' : sub === 'push' ? 'change' : 'destructive', needs: 'computer',
