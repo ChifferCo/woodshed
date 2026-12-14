@@ -134,6 +134,11 @@ test('a list indented under an item is nested in it, and a wrapped line still jo
   assert.deepEqual(list.nested[0], [{ type: 'ul', items: [[{ t: 'text', v: 'one' }], [{ t: 'text', v: 'two' }]] }]);
   assert.equal(after.type, 'p');
   assert.equal('nested' in chat.markdown('- a\n- b')[0], false);
+  // A blank line before the nested list keeps it under its item, and the list goes on after it.
+  const [spaced, ...rest] = chat.markdown('1. Parent\n\n   - child\n2. Next');
+  assert.equal(rest.length, 0);
+  assert.deepEqual(spaced.items, [[{ t: 'text', v: 'Parent' }], [{ t: 'text', v: 'Next' }]]);
+  assert.deepEqual(spaced.nested[0], [{ type: 'ul', items: [[{ t: 'text', v: 'child' }]] }]);
 });
 
 test('a numbered list keeps the number it starts at, and one from 1 says nothing of it', () => {

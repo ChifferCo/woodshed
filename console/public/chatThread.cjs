@@ -138,6 +138,19 @@
         for (; i < lines.length; i++) {
           const item = re.exec(lines[i]);
           const deeper = /^\s*/.exec(lines[i])[0].length >= indent + 2;
+          if (!lines[i].trim()) {
+            // A blank line inside an item: the list goes on when the next line is indented under it and nests a list
+            // there, or carries on one already nested.
+            let n = i + 1;
+            while (n < lines.length && !lines[n].trim()) n++;
+            const next = lines[n] ?? '';
+            const under2 = /^\s*/.exec(next)[0].length >= indent + 2;
+            if (items.length && under2 && (under.at(-1).length || BULLET.test(next) || NUMBERED.test(next))) {
+              if (under.at(-1).length) under.at(-1).push('');
+              continue;
+            }
+            break;
+          }
           if (item && !deeper) {
             items.push(item[2]);
             under.push([]);
