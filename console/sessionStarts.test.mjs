@@ -1005,3 +1005,37 @@ test('a tainted session, or a person no longer allowed, adds no todo; a console 
   assert.equal(out.status, 404);
   assert.match(out.body.error, /keeps no todos/);
 });
+
+test('a session whose person can no longer use the console lists no todos, the team\'s included', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  todos.add({ by: 'mia', owner: null, title: 'A new team todo' });
+  let member = true;
+  const api = await serve({ sessions: [session], todos, allowed: () => member });
+  t.after(api.close);
+  assert.equal((await api.call('GET', '/todos', { token })).body.todos.length, 1);
+  member = false;
+  const out = await api.call('GET', '/todos', { token });
+  assert.equal(out.status, 403);
+  assert.equal(out.body.todos, undefined);
+});
+
+test('a session locked down or tainted while its todo was on its way adds nothing', async (t) => {
+  // Its lockdown starts during the access checks: the fleet calls it locked from then on (fleet.isLocked).
+  const locking = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const locked = new Set();
+  const api = await serve({ sessions: [locking.session], todos, canWrite: async () => { locked.add(locking.session.id); return true; } });
+  t.after(api.close);
+  api.fleet.isLocked = (s) => Boolean(s.taintedAt) || locked.has(s.id);
+  const out = await api.call('POST', '/todos', { token: locking.token, body: { title: 'what it saw' } });
+  assert.equal(out.status, 403);
+  assert.match(out.body.error, /production data/);
+
+  // Tainted outright while its body was read.
+  const tainted = holder();
+  const api2 = await serve({ sessions: [tainted.session], todos, canWrite: async () => { tainted.session.taintedAt = new Date(NOW).toISOString(); return true; } });
+  t.after(api2.close);
+  assert.equal((await api2.call('POST', '/todos', { token: tainted.token, body: { title: 'what it saw' } })).status, 403);
+  assert.equal(todos.list('joel').length, 0, 'no todo was added');
+});

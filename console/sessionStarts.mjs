@@ -383,27 +383,34 @@ export function createSessionStarts({
   }
 
   // The person's todos, as the session's person: listed, and added to with the session (or orchestrator) as the source.
+  // Both ask whether the person may still use the console and still writes to its repo: a former member's session that
+  // runs on reads no team todos. A session whose lockdown started, or that was tainted, while its call was on its way
+  // (the access checks, a body sent slowly) adds nothing: it is asked again right before the add, as the fleet sees it.
   async function personsTodos(req, res, session) {
     if (!todos) {
       req.resume();
       return reply(res, 404, { error: 'this console keeps no todos' });
     }
     const login = session.owner;
+    if (req.method !== 'GET' && req.method !== 'POST') return notFound(req, res);
+    if (!(await allowed(login)) || !(await canWrite(login))) {
+      req.resume();
+      console.log('sessionStarts: refused', { from: session.id, action: req.method === 'GET' ? 'todo list' : 'todo', why: 'no longer allowed' });
+      return reply(res, 403, { error: `@${login} can no longer use this console, or no longer writes to its repo` });
+    }
     if (req.method === 'GET') {
       req.resume();
       const scope = new URL(req.url, 'http://console').searchParams.get('scope') ?? 'all';
       if (!['mine', 'team', 'all'].includes(scope)) return reply(res, 400, { error: 'scope is mine, team or all' });
       return reply(res, 200, { todos: todos.list(login, { scope }) });
     }
-    if (req.method !== 'POST') return notFound(req, res);
-    if (!(await allowed(login)) || !(await canWrite(login))) {
-      req.resume();
-      console.log('sessionStarts: refused', { from: session.id, action: 'todo', why: 'no longer allowed' });
-      return reply(res, 403, { error: `@${login} can no longer use this console, or no longer writes to its repo` });
-    }
     const read = await readJson(req);
     if (read.tooLarge) return reply(res, 413, { error: 'too large' });
     if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+    if (lockedNow(session)) {
+      console.warn('sessionStarts: refused, the session has seen production data', { from: session.id, action: 'todo', locking: true });
+      return reply(res, 403, { error: 'this session has seen production data: it adds no todo. Ask your person here' });
+    }
     const body = read.body;
     try {
       const todo = todos.add({
@@ -418,6 +425,12 @@ export function createSessionStarts({
       console.log('sessionStarts: todo refused', { from: session.id, why: err.message });
       return reply(res, err.status ?? 400, { error: err.message });
     }
+  }
+
+  /** @returns {boolean}  tainted, or its lockdown under way (fleet.isLocked), as the fleet sees the session now */
+  function lockedNow(session) {
+    const now = fleet.find(session.id) ?? session;
+    return Boolean(now.taintedAt) || Boolean(fleet.isLocked?.(now));
   }
 
   // The calling session's own agents, through the page's route (agentAction), which answers with statusd's reply.
