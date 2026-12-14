@@ -1031,6 +1031,12 @@ export function createHandler({
   // Each person's todos and the team's (todos.mjs, todosApi.mjs): the Todos drawer, a todo's page, `woodshed todo`.
   const todosApi = todos ? createTodosApi({
     todos, readJson, reply,
+    // A handle typed for a todo's owner, as People has it (logins.cjs: GitHub's handles ignore case). A console with no
+    // People list (one person's, or a host's whose list is its own) takes it as typed.
+    personLogin: (typed) => {
+      const people = members?.view?.().members.map((m) => m.login) ?? [];
+      return people.length ? logins.findLogin(people, typed) : typed;
+    },
     // A session linked to a todo as the rail shows it, for whoever may open it: null for anyone else, or once it is gone.
     sessionView: (id, login) => {
       const s = fleet.find(id);

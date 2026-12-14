@@ -52,12 +52,24 @@ export function todosRoute(pathname) {
  * @param {{todos: ReturnType<import('./todos.mjs').createTodos>,
  *          sessionView?: (id: string, login: string|null) => object|null,
  *          startSession?: (login: string, todo: object, body: object) => Promise<{status: number, body: object}>,
+ *          personLogin?: (typed: string) => string|null,
  *          readJson: (req: import('node:http').IncomingMessage) => Promise<any>,
  *          reply: (res: import('node:http').ServerResponse, code: number, body: any) => void}} deps
  *   sessionView: what a todo shows of a session linked to it, or null for one the person cannot see (or gone)
  *   startSession: New session's own start for the person, with the todo's prompt; its answer as the route's
+ *   personLogin: a typed handle as the console knows the person (People's own case), or null for nobody it knows: a todo
+ *     kept under another case of the handle would be seen by nobody, since a todo's owner is compared exactly
  */
-export function createTodosApi({ todos, sessionView = () => null, startSession = null, readJson, reply }) {
+export function createTodosApi({ todos, sessionView = () => null, startSession = null, personLogin = (typed) => typed, readJson, reply }) {
+  // A person a todo is for or handed to: null (the team) as it is, a handle as People has it.
+  function personOf(typed, what) {
+    if (typed === null || typed === undefined) return typed;
+    if (typeof typed !== 'string') throw Object.assign(new Error(`${what} is a GitHub handle, or null for the team`), { shown: true, status: 400 });
+    const known = personLogin(typed.trim().replace(/^@/, ''));
+    if (!known) throw Object.assign(new Error(`@${typed.trim().replace(/^@/, '').slice(0, 39)} is not on this console's People list`), { shown: true, status: 400 });
+    return known;
+  }
+
   function withSessions(todo, login) {
     return { ...todo, sessionViews: todo.sessions.map((id) => sessionView(id, login)).filter(Boolean) };
   }
@@ -94,7 +106,7 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
       if (b === null) return undefined;
       if (!id) {
         const todo = todos.add({
-          by: login, owner: b.owner, title: b.title, notes: b.notes, project: b.project, links: b.links, steps: b.steps,
+          by: login, owner: personOf(b.owner, 'owner'), title: b.title, notes: b.notes, project: b.project, links: b.links, steps: b.steps,
           source: { kind: b.source === 'cli' ? 'cli' : 'console' },
         });
         return reply(res, 201, withSessions(todo, login));
@@ -104,7 +116,7 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
         case null: todo = todos.update(id, login, b); break;
         case 'links': todo = todos.addLink(id, login, b.url); break;
         case 'links/remove': todo = todos.removeLink(id, login, b.url); break;
-        case 'hand-over': todo = todos.handOver(id, login, b.to ?? null, { note: b.note ?? '' }); break;
+        case 'hand-over': todo = todos.handOver(id, login, personOf(b.to ?? null, 'to'), { note: b.note ?? '' }); break;
         case 'take': todo = todos.take(id, login); break;
         case 'done': todo = todos.setDone(id, login, b.done); break;
         case 'remove': return reply(res, 200, todos.remove(id, login));
