@@ -78,7 +78,10 @@ test('a person\'s orchestrator gets its own rules, which no other session does',
   assert.match(rules, /This session is your person's orchestrator/);
   assert.match(rules, /Draft answers, do not send them/);
   assert.match(rules, /Never production data/);
-  assert.doesNotMatch(writePrompt({ attachments: false }).rules, /orchestrator/);
+  // Another session's rules name the orchestrator only as where a question goes when nothing started it.
+  const other = writePrompt({ attachments: false }).rules;
+  assert.doesNotMatch(other, /This session is your person's orchestrator|Draft answers, do not send them|While you were stopped/);
+  assert.match(other, /When nothing started this session \(your person did, from the console\) and they have an orchestrator on, also send the question to it with `woodshed-session reply --question/);
 });
 
 test('a session with no files attached still gets its prompt written, under the entrypoint\'s set -e', () => {

@@ -10,7 +10,7 @@ const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000 } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -42,7 +42,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -216,7 +216,6 @@ test('only a running session of a person\'s own, never tainted, a question, revi
   for (const [extra, why] of [
     [{ status: 'stopped' }, 'stopped'],
     [{ owner: null }, 'shared'],
-    [{ taintedAt: new Date(NOW).toISOString() }, 'tainted'],
     [{ kind: 'ask' }, 'a question'],
     [{ review: { base: 'main' } }, 'a review'],
     [{ qa: { base: 'main' } }, 'a QA run'],
@@ -231,6 +230,19 @@ test('only a running session of a person\'s own, never tainted, a question, revi
   const api = await serve({ sessions: [session] });
   t.after(api.close);
   assert.equal(api.starts.owns(token), true, 'a host routes the call to its installation by it (ownsSessionToken)');
+
+  // Tainted: every route refused, in words that say why, and still routed to its installation to say them.
+  const tainted = holder({ taintedAt: new Date(NOW).toISOString() });
+  const other = { id: 'babababa', owner: 'joel', status: 'running', state: 'done', createdAt: new Date(NOW).toISOString() };
+  const refusing = await serve({ sessions: [tainted.session, other] });
+  t.after(refusing.close);
+  for (const [method, path] of [['GET', '/sessions'], ['POST', '/sessions'], ['POST', `/sessions/${other.id}/messages`], ['GET', `/sessions/${other.id}/transcript`], ['POST', '/rename']]) {
+    const out = await refusing.call(method, path, { token: tainted.token, ...(method === 'POST' ? { body: { text: 'x', prompt: 'x', name: 'x' } } : {}) });
+    assert.equal(out.status, 403, `${method} ${path}`);
+    assert.match(out.body.error, /has seen production data/);
+  }
+  assert.equal(refusing.fleet.sent.length + refusing.asked.length, 0);
+  assert.equal(refusing.starts.owns(tainted.token), true);
 });
 
 // The session started from the holder, and one more of the same person's that neither started.
@@ -682,7 +694,7 @@ test('a session with no start token cannot show: shared, a question, a review, a
     const { asked, show } = shows();
     const api = await serve({ sessions: [session], show });
     t.after(api.close);
-    assert.equal((await api.call('POST', '/sessions/show', { token, body: { id: 'bbbb2222' } })).status, 401, why);
+    assert.equal((await api.call('POST', '/sessions/show', { token, body: { id: 'bbbb2222' } })).status, why === 'tainted' ? 403 : 401, why);
     assert.deepEqual(asked, [], why);
   }
 });
@@ -752,4 +764,91 @@ test('a wait ends on a not-answering notice raised after it began, though the no
   }, 40);
   const waited = await api.call('GET', `/sessions/${child.id}/wait?for=settled`, { token });
   assert.equal(waited.body.memory?.word, 'not answering');
+});
+
+// A person's orchestrator, on (orchestratorOf answers it) or off (null), beside a session they started themselves.
+function withOrchestrator(extra = {}) {
+  const { token, session } = holder({ title: 'Fix the sync', ...extra });
+  const orchestrator = { id: '0c0c0c0c', owner: 'joel', orchestrator: true, status: 'stopped', state: null, title: 'Orchestrator', createdAt: new Date(NOW - 86_400_000).toISOString() };
+  const theirs = { id: '0d0d0d0d', owner: 'mia', orchestrator: true, status: 'running', state: 'done', title: 'Orchestrator', createdAt: new Date(NOW).toISOString() };
+  const on = new Map([['joel', orchestrator], ['mia', theirs]]);
+  return { token, session, orchestrator, theirs, sessions: [session, orchestrator, theirs], orchestratorOf: (login) => on.get(login) ?? null, on };
+}
+
+test('a session its person started replies to their orchestrator while it is on, a question too', async (t) => {
+  const { token, session, orchestrator, sessions, orchestratorOf, on } = withOrchestrator();
+  const api = await serve({ sessions, orchestratorOf, send: async () => 'queued' });
+  t.after(api.close);
+  const listed = await api.call('GET', '/sessions', { token });
+  assert.equal(listed.body.startedFrom, null);
+  assert.equal(listed.body.orchestrator.id, orchestrator.id, 'no starter: its person\'s orchestrator');
+  const sent = await api.call('POST', `/sessions/${orchestrator.id}/messages`, { token, body: { text: 'Merge now, or after QA?', question: true } });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.held, true, 'held for a stopped orchestrator, typed in once it is at its prompt');
+  assert.deepEqual(api.fleet.sent, [{ id: orchestrator.id, text: `[Message from session ${session.id} "Fix the sync", another session of your person's. Answer it with: woodshed-session send ${session.id} "<answer>"]\n\nMerge now, or after QA?` }]);
+  assert.deepEqual(api.fleet.questions, [['asked', session.id, orchestrator.id]], 'the session reads as asking, and the watch wakes the orchestrator for it');
+
+  // Off: none named, so `reply` says what it always said.
+  on.delete('joel');
+  assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator, null);
+});
+
+test('a session with a starter replies to it; the orchestrator itself, and another person\'s, are never named', async (t) => {
+  const { token, session, orchestrator, theirs, sessions, orchestratorOf, on } = withOrchestrator();
+  const starter = { id: 'eeee0001', owner: 'joel', status: 'running', state: 'done', title: 'Plan', createdAt: new Date(NOW).toISOString() };
+  sessions.push(starter);
+  session.startedFrom = starter.id;
+  const api = await serve({ sessions, orchestratorOf });
+  t.after(api.close);
+  const listed = await api.call('GET', '/sessions', { token });
+  assert.equal(listed.body.startedFrom.id, starter.id);
+  assert.equal(listed.body.orchestrator, null, 'its starter follows it');
+
+  // A starter gone from the list: back to the orchestrator.
+  session.startedFrom = 'ffff0001';
+  assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator.id, orchestrator.id);
+
+  // Another person's orchestrator, even handed over by mistake, is not reached.
+  on.set('joel', theirs);
+  assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator, null);
+  assert.equal((await api.call('POST', `/sessions/${theirs.id}/messages`, { token, body: { text: 'x' } })).status, 404);
+  // A session of the person's that is not their orchestrator is not taken for it.
+  on.set('joel', starter);
+  assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator, null);
+
+  // The orchestrator replies to nobody: it has no orchestrator of its own.
+  on.set('joel', orchestrator);
+  const orchestratorToken = newStartToken();
+  Object.assign(orchestrator, { status: 'running', state: 'done', startTokenHash: startTokenHash(orchestratorToken) });
+  assert.equal((await api.call('GET', '/sessions', { token: orchestratorToken })).body.orchestrator, null);
+  assert.equal(api.fleet.sent.length, 0);
+});
+
+test('a tainted session sends its person\'s orchestrator nothing, a reply or a question', async (t) => {
+  const { token, orchestrator, sessions, orchestratorOf } = withOrchestrator({ taintedAt: new Date(NOW).toISOString() });
+  const api = await serve({ sessions, orchestratorOf });
+  t.after(api.close);
+  assert.equal((await api.call('GET', '/sessions', { token })).status, 403, '`reply` cannot even learn where it would go');
+  for (const body of [{ text: 'The prod row says 42' }, { text: 'Is 42 right?', question: true }]) {
+    const out = await api.call('POST', `/sessions/${orchestrator.id}/messages`, { token, body });
+    assert.equal(out.status, 403);
+    assert.match(out.body.error, /has seen production data/);
+  }
+  assert.deepEqual(api.fleet.sent, []);
+  assert.deepEqual(api.fleet.questions, []);
+});
+
+test('a session the orchestrator started, separate or not, replies to it as any started session does', async (t) => {
+  const { orchestrator, sessions, orchestratorOf } = withOrchestrator();
+  Object.assign(orchestrator, { status: 'running', state: 'done' });
+  const childToken = newStartToken();
+  const apart = { id: 'c1c1c1c1', owner: 'joel', status: 'running', state: 'done', title: 'Its own work', startedFrom: orchestrator.id, startedApart: true,
+    startTokenHash: startTokenHash(childToken), createdAt: new Date(NOW).toISOString() };
+  sessions.push(apart);
+  const api = await serve({ sessions, orchestratorOf });
+  t.after(api.close);
+  const listed = await api.call('GET', '/sessions', { token: childToken });
+  assert.equal(listed.body.startedFrom.id, orchestrator.id, '--separate keeps startedFrom: reply reaches the orchestrator');
+  await api.call('POST', `/sessions/${orchestrator.id}/messages`, { token: childToken, body: { text: 'PR #12 is open.' } });
+  assert.match(api.fleet.sent[0].text, /^\[Message from session c1c1c1c1 "Its own work", which this session started\. Answer it with: woodshed-session send c1c1c1c1 "<answer>"\]/);
 });

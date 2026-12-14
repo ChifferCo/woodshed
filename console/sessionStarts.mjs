@@ -6,8 +6,11 @@
 //                         the same person, as New session starts one, with `startedFrom` naming this session. A piece of
 //                         this session's work nests under it on the rail and is in its list; `separate: true` is work
 //                         of its own (`startedApart`), at the top level and in no list but `?all=1`
-//   GET  /sessions[?all=1]  ->  {"sessions": [<summary>], "startedFrom": <summary>|null}: the sessions this one started
-//                         (all=1: every private session of the person's it reaches), newest first, and its starter
+//   GET  /sessions[?all=1]  ->  {"sessions": [<summary>], "startedFrom": <summary>|null, "orchestrator": <summary>|null}:
+//                         the sessions this one started (all=1: every private session of the person's it reaches),
+//                         newest first, and its starter. A session with no starter (its person started it themselves)
+//                         gets its person's orchestrator instead, while they have it on: `woodshed-session reply` goes
+//                         to whichever is given
 //   GET  /sessions/<id>   ->  {"session": <summary>}: one of them; 404 for any other
 //
 // And between a session and the others it reaches: every private session of the same person's (a coding session of
@@ -49,6 +52,10 @@
 //   POST /agents/<agent-N>/send     {"text"}  typed in at its prompt, held while it works
 //   GET  /agents/<agent-N>/transcript?limit=<n>   its conversation, as statusd reads it
 //   POST /agents/<agent-N>/stop
+//
+// A session that has seen production data calls none of these: its token is refused with 403 from the moment it is
+// tainted (its words could carry that data to a session with no lockdown, its person's orchestrator above all), and
+// `message` refuses it again, should a tainted session ever hold a token that works.
 //
 // The token is its own, not SESSION_TOKEN, which the app's environment holds (statusd starts the app): it is made
 // for each run of a private session at its launch (fleet.mjs), kept here only as its hash, and does nothing once the
@@ -109,12 +116,23 @@ export function mayStartSessions(session) {
   return Boolean(session.owner) && !session.taintedAt && !isAsk(session) && !isQa(session) && !isReview(session);
 }
 
-/** @returns {object|null}  the active session whose start token `given` is */
-export function sessionForStartToken(given, sessions) {
+/**
+ * @returns {object|null}  the active session that was handed the start token `given`, tainted since or not: a host routes
+ *   the call to its installation by it, which then refuses a tainted one in words of its own. Never a session of a kind
+ *   that gets no token (a shared one, a question, a review or QA run), whatever it holds
+ */
+export function startTokenHolder(given, sessions) {
   if (typeof given !== 'string' || !given.startsWith(START_TOKEN_PREFIX)) return null;
   const hash = Buffer.from(startTokenHash(given));
   return sessions.find((s) => ACTIVE_STATUSES.has(s.status) && typeof s.startTokenHash === 'string'
-    && s.startTokenHash.length === hash.length && timingSafeEqual(Buffer.from(s.startTokenHash), hash) && mayStartSessions(s)) ?? null;
+    && s.startTokenHash.length === hash.length && timingSafeEqual(Buffer.from(s.startTokenHash), hash)
+    && mayStartSessions({ ...s, taintedAt: null })) ?? null;
+}
+
+/** @returns {object|null}  the active session whose start token `given` is, and that may use it */
+export function sessionForStartToken(given, sessions) {
+  const holder = startTokenHolder(given, sessions);
+  return holder && mayStartSessions(holder) ? holder : null;
 }
 
 /**
@@ -196,15 +214,18 @@ async function readJson(req) {
  * @param {{fleet: {sessions: () => object[], find: (id: string) => object|null},
  *          config: {publicUrl: string, linkQuery?: object|null},
  *          startMine: (login: string, body: object) => Promise<{status: number, body: object}>,
+ *          orchestratorOf?: (login: string) => object|null,
  *          allowed?: (login: string) => Promise<boolean>|boolean, canWrite?: (login: string) => Promise<boolean>|boolean}} deps
  *   `startMine` is New session's own start, with its checks (server.mjs); `allowed` whether the person may still use
  *   the console, and `canWrite` whether GitHub still lets them write to the console's repo, as a command line token's
  *   person must (cliSignIn.mjs, createWriteAccess). New session's project check asks nothing of the default project,
  *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
- *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}
+ *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}. `orchestratorOf` is the person's
+ *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
+  orchestratorOf = () => null,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -228,6 +249,12 @@ export function createSessionStarts({
     }
     const given = /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ''))?.[1];
     const session = sessionForStartToken(given, fleet.sessions());
+    const holder = session ? null : startTokenHolder(given, fleet.sessions());
+    if (holder?.taintedAt) {
+      req.resume();
+      console.warn('sessionStarts: refused, the session has seen production data', { from: holder.id, pathname });
+      return reply(res, 403, { error: 'this session has seen production data: it sends nothing to, and starts nothing in, another session. Ask your person here' });
+    }
     if (!session) {
       req.resume();
       console.warn('sessionStarts: refused, no running session has that start token', { pathname });
@@ -262,8 +289,9 @@ export function createSessionStarts({
       if (req.method === 'GET') {
         req.resume();
         const starter = session.startedFrom ? reached(session, session.startedFrom) : null;
+        const orchestrator = starter ? null : orchestratorFor(session);
         const all = new URL(req.url, 'http://console').searchParams.get('all') === '1';
-        return reply(res, 200, { sessions: (all ? allOf(session) : startedBy(session)).map(summary), startedFrom: starter ? summary(starter) : null });
+        return reply(res, 200, { sessions: (all ? allOf(session) : startedBy(session)).map(summary), startedFrom: starter ? summary(starter) : null, orchestrator: orchestrator ? summary(orchestrator) : null });
       }
       if (req.method !== 'POST') return notFound(req, res);
       const read = await readJson(req);
@@ -379,6 +407,17 @@ export function createSessionStarts({
     return isAsk(other) || isQa(other) || isReview(other) ? null : other;
   }
 
+  /**
+   * @returns {object|null}  the person's orchestrator, for a session of theirs to reply to: while they have it on, and
+   *   only one `reached` reaches (their own private session), never the orchestrator itself, nor any session's but theirs
+   */
+  function orchestratorFor(from) {
+    if (from.orchestrator || from.taintedAt) return null;
+    const orchestrator = orchestratorOf(from.owner);
+    if (!orchestrator?.orchestrator) return null;
+    return reached(from, orchestrator.id);
+  }
+
   /** @returns {object[]}  every private session of the person's but this one, newest first */
   function allOf(session) {
     return fleet.sessions().filter((s) => s.owner === session.owner && reached(session, s.id))
@@ -386,6 +425,11 @@ export function createSessionStarts({
   }
 
   async function message(res, from, to, body) {
+    // Never reached: a tainted session's token is refused above. Kept so no later route to here forgets it.
+    if (from.taintedAt) {
+      console.warn('sessionStarts: refused, the session has seen production data', { from: from.id, to: to.id });
+      return reply(res, 403, { error: 'this session has seen production data: it sends nothing to another session' });
+    }
     const said = typeof body.text === 'string' ? body.text.trim() : '';
     if (!said) return reply(res, 400, { error: 'nothing to send' });
     if (said.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
@@ -570,8 +614,8 @@ export function createSessionStarts({
   return {
     isPath: isStartsPath,
     handle,
-    /** @returns {boolean}  whether the token is the start token of one of this console's running sessions */
-    owns: (token) => Boolean(sessionForStartToken(token, fleet.sessions())),
+    /** @returns {boolean}  whether the token is the start token of one of this console's running sessions, a tainted one's too */
+    owns: (token) => Boolean(startTokenHolder(token, fleet.sessions())),
     /** @returns {number}  how many waits are open, for the tests */
     openWaits: () => waits.size,
   };

@@ -472,8 +472,11 @@ URL on top of each env file's Repo settings values
 - **`woodshed-session` in a session refuses, or the session it started is missing.** It says why (console/README.md,
   "Sessions that start sessions"): `only a My Woodshed session can` is no `/tmp/woodshed-start-token` (a shared session,
   a question, review or QA run, a tainted one, or an image from before it; the session's log says `Session starts on`
-  when it got one), `its start token is not one the console knows` a token from a run that stopped, and `no longer has
-  write access to the repo on GitHub` its person's write access gone while they stay on People. The console
+  when it got one), `its start token is not one the console knows` a token from a run that stopped, `has seen production
+  data` a session tainted since its start (`sessionStarts: refused, the session has seen production data`), and `no
+  longer has write access to the repo on GitHub` its person's write access gone while they stay on People. `reply`
+  saying `no session started this one, and your person has no orchestrator on` is a session its person started, with
+  their orchestrator off on My settings (or a console from before replies went to it). The console
   logs `sessionStarts: session started` or `start refused` with `why`, and for `start checks` the `status` New session's
   own checks answered with, then the start's usual `fleet: session created` with `startedFrom`. A message between two sessions logs
   `sessionStarts: message` with its `outcome`: `queued` is held until the other is at its prompt (it works, waits in
@@ -488,13 +491,15 @@ URL on top of each env file's Repo settings values
   hours` with `until`, then at the end `working hours ended, stopping once its turn is over` while it works and
   `stopping, its working hours ended`. One its person stopped, or that failed to start, is left until their next hours.
   `userSettings: orchestrator changed` gives what was saved, its time zone among it.
-- **A person's orchestrator was not woken when something needed them.** Only with When it runs `needed`, or outside
-  the hours with `wake` (console/README.md, "The orchestrator"). The console logs `orchestrator: something needs its
-  person` with the session and its `kinds` as it notices, then 30 s later `woken, something needs its person`,
-  `started, something needs its person` or `told while it starts`, with the ids and the send's `outcome`; or `not
-  woken` with `why` (`it is running, and follows them itself`, `it is in its working hours`, `it stays off outside its
-  hours`, `its last start was refused`), `not woken, its start was refused` with New session's refusal, or `not woken,
-  nothing still needs its person` when it was answered meanwhile. No `something needs its person` line: the session is
+- **A person's orchestrator was not told, or not woken, when something needed them.** A running one is told at any
+  hour; a stopped one is woken only with When it runs `needed`, or outside the hours with `wake` (console/README.md,
+  "The orchestrator"). The console logs `orchestrator: something needs its person` with the session and its `kinds` as
+  it notices, then 30 s later `told, something needs its person` (running: `outcome` `queued` is the note held until
+  its turn is over), `woken, something needs its person`, `started, something needs its person` or `told while it
+  starts`, with the ids and the send's `outcome`; or `not woken` with `why` (`it is in its working hours`, `it stays
+  off outside its hours`, `its last start was refused`), `not woken, its start was refused` with New session's
+  refusal, `not woken, nothing still needs its person` when it was answered meanwhile, or `not told, its messages say it
+  already` for a running one asked a question by a session, whose message reached it. No `something needs its person` line: the session is
   not the person's own private one, or the change happened before the console last started.
 - **A private session starts without its MCP logins, or Resume opens a blank
   claude.** The session's log says `Claude home restored`, `No Claude home

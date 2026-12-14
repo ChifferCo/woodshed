@@ -1278,28 +1278,43 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   started once per stretch of hours: one its person stopped, or one that failed to start, waits for the next; one that
   stopped by itself starts again, three times at most. A start the console refused is tried again after 10 minutes,
   and Right now says why. Turned off, it starts no more, and one running goes back on its person's own limits.
-- **Woken when something needs its person.** With **When it runs** `needed`, or outside the hours with `wake`, the
-  console watches the person's own private sessions (`watch`: each change to one as the fleet saves it, and each tick
-  for its pull requests' chips, `prChips.mjs`): one that starts to ask them something (`needs-you`), fails to start, or
-  stops with its work unfinished (not by a person, not an idle pause, not after its turn was done), and a pull request
-  of theirs that becomes ready to merge (approved, no check failing or running), gets a failing check, or has changes
-  asked for. Their orchestrator and review and QA runs never count. What happens in 30 seconds (`WAKE_BATCH_MS`) is
-  gathered, anything no longer true by then (a question answered) is left out, and the orchestrator is resumed, or
-  started if it never ran, by the same start as its hours, and sent one note: `[Woodshed] While you were stopped: "Fix
-  the sync" (a1b2c3d4) asks a question or waits for an approval · PR #12 checks failed, from "…" (…)`. It names ids,
-  titles, pull request numbers and the console's stop reasons only, so a session that has seen production data is
-  named and nothing more. One running is sent nothing (its rules have it follow the sessions), one starting gets the
-  note once it is at its prompt, and one stopping is woken once it has stopped. A woken one is not held for hours: it
-  pauses on its person's own limits. A refused start is shown on My settings, as in the hours, and not asked again for
-  10 minutes. In the hours nothing is woken (one its person stopped stays stopped), nor with `off` outside them. A
-  console that just started has seen nothing change yet, so what was already waiting wakes nothing: a pull request a
-  session already had is read for the first time after the start, and that read is where it stands, not a change. Shared sessions
-  assigned to the person are not watched.
+- **Told when something needs its person, and woken for it.** While it is on, the console watches the person's own
+  private sessions (`watch`: each change to one as the fleet saves it, and each tick for its pull requests' chips,
+  `prChips.mjs`): one that starts to ask them something (`needs-you`), asks the orchestrator itself a question (`reply
+  --question`, below), fails to start, or stops with its work unfinished (not by a person, not an idle pause, not after
+  its turn was done), and a pull request of theirs that becomes ready to merge (approved, no check failing or running),
+  gets a failing check, or has changes asked for. Their orchestrator and review and QA runs never count, and nothing
+  else is said: a session that works, waits in line or is done tells it nothing. What happens in 30 seconds
+  (`WAKE_BATCH_MS`) is gathered, anything no longer true by then (a question answered) is left out, and the
+  orchestrator is sent one note. One running gets `[Woodshed] Needs your person: "Fix the sync" (a1b2c3d4) asks a
+  question or waits for an approval · PR #12 checks failed, from "…" (…)`, at any hour, held as any message until its
+  turn is over and it is at its prompt, never typed mid-turn; a question asked of it is left out of its note, since the
+  question's own message reaches it. One starting gets the note once it is at its prompt. One not running is woken for
+  it, with **When it runs** `needed`, or outside the hours with `wake`: resumed, or started if it never ran, by the same
+  start as its hours, with `[Woodshed] While you were stopped: …`; one stopping is woken once it has stopped. The note
+  names ids, titles, pull request numbers and the console's stop reasons only, so a session that has seen production
+  data is named and nothing more. A woken one is not held for hours: it pauses on its person's own limits. A refused
+  start is shown on My settings, as in the hours, and not asked again for 10 minutes. In the hours nothing is woken (one
+  its person stopped stays stopped, and a question's message to it waits, held, for their Resume), nor with `off`
+  outside them. A console that just started has seen nothing change yet, so
+  what was already waiting wakes nothing: a pull request a session already had is read for the first time after the
+  start, and that read is where it stands, not a change. Shared sessions assigned to the person are not watched.
+- **Sessions reply to it.** A session its person started themselves (New session, the command line) has no starter:
+  while their orchestrator is on, the session API names it to the session (`GET /sessions`'s `orchestrator`), and
+  `woodshed-session reply` and `reply --question` go to it, as a message from any session of theirs does (Sessions that
+  start sessions, below). The session's rules (`session/prompt.md`) have it send a question there as well as asking in
+  its own terminal. With the orchestrator off, `reply` says `no session started this one, and your person has no
+  orchestrator on: ask your person here` and sends nothing. A session the orchestrator started, `--separate` or not,
+  keeps it as its starter (`startedFrom`) and replies to it as any started session does. A session with a starter
+  replies to that starter, which follows it. A session that has seen production data sends nothing: its start token
+  is refused with 403 from its taint on, so neither its words nor its question reach the orchestrator, and its note
+  says only its state.
 - Not built yet, and kept for it: `send`, sending the answers it is sure of. Its rules say to draft.
 - The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,
   `working hours ended, stopping once its turn is over`, `stopping, its working hours ended` and `back on its person's
-  session limits`; for a wake, `something needs its person` with the session and its kinds, then `woken, something needs
-  its person`, `started, something needs its person`, `told while it starts`, or `not woken` with `why`; and
+  session limits`; for a note, `something needs its person` with the session and its kinds, then `told, something needs
+  its person` (running), `woken, something needs its person`, `started, something needs its person`, `told while it
+  starts`, `not told, its messages say it already` (running, with only questions asked of it), or `not woken` with `why`; and
   `userSettings: orchestrator changed` with what was saved.
 
 ### Sessions that start sessions
@@ -1323,7 +1338,8 @@ stopping one does nothing to the other.
   token's.
 - **Who gets one**: a running private session, never a shared one, a question from Slack, a review or QA run, or a
   session that has seen production data (its prompt could carry that data to an untainted session; a taint after the
-  launch makes the token do nothing).
+  launch makes the token do nothing: every route answers 403 `this session has seen production data`, and the console
+  logs `sessionStarts: refused, the session has seen production data`).
 - **The start** is New session's own (`startMine` in `server.mjs`), as the session's owner: their Claude token (or Codex
   sign-in, or for `--agent grok` or `opencode` their own Grok Build or OpenCode sign-in saved on My settings, the same
   `signInRefusal`; Resume asks it the same way), their databases, write access to the project's repo (the session's own unless `--repo` names another
@@ -1361,7 +1377,8 @@ session's log says `Session starts on` when it got a token.
 shared one, a question from Slack, a review or a QA run), on the same token and the same session API: nothing goes from
 one session's machine to another's. `list --all` lists them; `list` alone the ones this session started.
 
-- `woodshed-session send <id> "<message>"` (`reply "<message>"` for the session's starter) types it in at the other's
+- `woodshed-session send <id> "<message>"` (`reply "<message>"` for the session's starter, or with none, the person's
+  orchestrator while it is on: The orchestrator, above) types it in at the other's
   prompt as the Chat tab's message is (`fleet.send`), headed `[Message from session <id> "<title>", …]` with how to
   answer and, on a line of its own, the sender's page (`Its page: <console>/s/<id>`), so the agent and its person tell
   it from what the person typed. It is held while that session works, waits in line or is paused, and typed once it is

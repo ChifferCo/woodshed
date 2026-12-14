@@ -122,7 +122,23 @@ test('reply answers the session that started this one, and says when none did', 
 
   const orphan = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { sessions: [], startedFrom: null }]] });
   assert.equal(await run({ ...orphan.args, argv: ['reply', 'hi'] }), 1);
-  assert.match(orphan.out.stderr, /no session started this one/);
+  assert.match(orphan.out.stderr, /no session started this one, and your person has no orchestrator on: ask your person here/);
+  assert.equal(orphan.out.calls.filter((c) => c.method === 'POST').length, 0);
+});
+
+test('reply from a session its person started goes to their orchestrator, a question too; a starter comes first', async () => {
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [
+    [200, { sessions: [], startedFrom: null, orchestrator: { id: '0c0c0c0c' } }], [200, { held: true, session: { status: 'stopped', state: null } }],
+  ] });
+  assert.equal(await run({ ...args, argv: ['reply', '--question', 'Merge', 'now', 'or', 'after', 'QA?'] }), 0);
+  assert.equal(out.calls[1].url, 'http://10.8.0.1:7691/sessions/0c0c0c0c/messages');
+  assert.deepEqual(out.calls[1].body, { text: 'Merge now or after QA?', question: true });
+  assert.match(out.stdout, /^Held for your person's orchestrator \(session 0c0c0c0c\): it gets it once it is at its prompt \(stopped\)/);
+
+  const both = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { sessions: [], startedFrom: { id: 'aaaa0001' }, orchestrator: { id: '0c0c0c0c' } }], [200, { sent: true }]] });
+  assert.equal(await run({ ...both.args, argv: ['reply', 'Done'] }), 0);
+  assert.equal(both.out.calls[1].url, 'http://10.8.0.1:7691/sessions/aaaa0001/messages');
+  assert.match(both.out.stdout, /^Sent to session aaaa0001\n/);
 });
 
 test('read prints the conversation, wait says when nothing took up a message, stop and resume say the state', async () => {

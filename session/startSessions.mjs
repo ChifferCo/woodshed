@@ -68,7 +68,8 @@ Commands:
                          works, waits in line or is paused. It sees who sent it and how to answer
       --wait             then wait for it to work on it, and print what it said
   reply ("<message>" | --prompt-file <file> | -) [--wait]
-                         the same, to the session that started this one
+                         the same, to the session that started this one; for a session your person started
+                         themselves, to their orchestrator while they have it on
       --question         (send or reply) it asks something and waits for the answer: the console shows this session
                          as asking its person until it is sent a message or works again
   wait <id> [--reply]    until it is done, needs its person, or stopped (--reply: until it has worked on what was sent)
@@ -378,14 +379,18 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     }
     if (command === 'send' || command === 'reply') {
       let to;
+      let toOrchestrator = false;
       let words = args;
       if (command === 'send') {
         [to, ...words] = args;
         if (!ID_RE.test(to ?? '')) throw new Refused('give the id of a session of your person\'s: woodshed-session send <id> "<message>" (list --all shows them)');
       } else {
-        const { startedFrom } = await call('GET', '/sessions');
-        if (!startedFrom) throw new Refused('no session started this one: reply answers the session that started it');
-        to = startedFrom.id;
+        // The starter, or with none (the person started this session), their orchestrator while it is on (a console from
+        // before it names none).
+        const { startedFrom, orchestrator = null } = await call('GET', '/sessions');
+        if (!startedFrom && !orchestrator) throw new Refused('no session started this one, and your person has no orchestrator on: ask your person here, and end your turn');
+        to = (startedFrom ?? orchestrator).id;
+        toOrchestrator = !startedFrom;
       }
       // A question waits for its answer with the turn ended, which shows this session as asking; waiting in the turn
       // would not, and the answer comes typed in either way.
@@ -393,8 +398,9 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       const said = await words2text(words, 'give the message: in quotes, --prompt-file <file>, or - to read it from stdin');
       const sent = await call('POST', `/sessions/${to}/messages`, { text: said, ...(flags.question ? { question: true } : {}) });
       if (flags.json && !flags.wait) return say(JSON.stringify(sent)), 0;
-      say(sent.held ? `Held for session ${to}: it gets it once it is at its prompt (${sent.session?.status}${sent.session?.state ? `, ${sent.session.state}` : ''})`
-        : `Sent to session ${to}${sent.unknown ? ' (the console did not hear back in time: it may have gone in)' : ''}`);
+      const named = toOrchestrator ? `your person's orchestrator (session ${to})` : `session ${to}`;
+      say(sent.held ? `Held for ${named}: it gets it once it is at its prompt (${sent.session?.status}${sent.session?.state ? `, ${sent.session.state}` : ''})`
+        : `Sent to ${named}${sent.unknown ? ' (the console did not hear back in time: it may have gone in)' : ''}`);
       // A reply answers what the other session asked: it may be waiting for this very answer, so it is not waited on.
       if (command === 'reply') return 0;
       if (!flags.wait) return say(`Wait for it with: woodshed-session wait ${to} --reply`), 0;

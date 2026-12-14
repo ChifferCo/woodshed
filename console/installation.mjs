@@ -47,7 +47,7 @@ import { createGrokModels } from './grokModels.mjs';
 import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
-import { createSessionStarts, sessionForStartToken } from './sessionStarts.mjs';
+import { createSessionStarts, startTokenHolder } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
 import { createConsoleSettings, liveConfig } from './consoleSettings.mjs';
 import { CHECK_EVERY_MS, createWoodshedUpdate } from './woodshedUpdate.mjs';
@@ -697,6 +697,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     show: (login, caller, body) => handle.showOnPage(login, caller, body),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
     canWrite: (login) => startsWriteAccess.allowed(login),
+    // A session its person started themselves replies to their orchestrator, while they have it on.
+    orchestratorOf: (login) => (orchestrators && userSettings.orchestrator(login).on ? orchestrators.sessionOf(login) : null),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,
@@ -791,8 +793,11 @@ export async function createInstallation({ config: loaded, store, provider, trus
      * are connected.
      */
     sessionSignIns: sessionSignInsOf(userSettings),
-    /** @returns {boolean}  whether an active session of this installation holds `token` (the session API's bearer) */
-    ownsSessionToken: (token) => Boolean(sessionForToken(token, fleet.sessions()) || sessionForStartToken(token, fleet.sessions())),
+    /**
+     * @returns {boolean}  whether an active session of this installation holds `token` (the session API's bearer), a
+     *   tainted session's start token too: its installation refuses that in words of its own (sessionStarts.mjs)
+     */
+    ownsSessionToken: (token) => Boolean(sessionForToken(token, fleet.sessions()) || startTokenHolder(token, fleet.sessions())),
     /** One GitHub or Slack message, as the provider's webhook source hands it (webhookDispatch.mjs). */
     dispatchWebhook: (message) => webhookDispatch.dispatch(message),
     /**

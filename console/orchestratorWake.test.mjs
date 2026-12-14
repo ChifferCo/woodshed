@@ -36,8 +36,14 @@ test('a wake resumes a stopped orchestrator, starts one that never ran, and leav
     'the reason follows the clock, not only the setting');
   assert.deepEqual(wakePlan({ settings: { ...HOURS, outside: 'off' }, session: stopped, now: OUT_OF_HOURS }), { do: null, why: 'it stays off outside its hours' });
   assert.deepEqual(wakePlan({ settings: { ...NEEDED, on: false }, session: stopped, now: IN_HOURS }), { do: null, why: 'it is off' });
-  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'running' }, now: IN_HOURS }), { do: null, why: 'it is running, and follows them itself' });
-  assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'starting' }, now: IN_HOURS }), { do: 'send' });
+  // Up already: told at any hour, whatever waking allows; turned off, never.
+  for (const settings of [NEEDED, HOURS, { ...HOURS, outside: 'off' }]) {
+    for (const now of [IN_HOURS, OUT_OF_HOURS]) {
+      assert.deepEqual(wakePlan({ settings, session: { ...stopped, status: 'running' }, now }), { do: 'send', running: true });
+      assert.deepEqual(wakePlan({ settings, session: { ...stopped, status: 'starting' }, now }), { do: 'send' });
+    }
+  }
+  assert.equal(wakePlan({ settings: { ...NEEDED, on: false }, session: { ...stopped, status: 'running' }, now: IN_HOURS }).do, null);
   assert.deepEqual(wakePlan({ settings: NEEDED, session: { ...stopped, status: 'stopping' }, now: IN_HOURS }), { do: 'later' });
   // A refused start is not asked again for ten minutes.
   assert.deepEqual(wakePlan({ settings: NEEDED, session: null, now: IN_HOURS, refusedAt: IN_HOURS - 60_000 }), { do: null, why: 'its last start was refused' });
@@ -99,6 +105,19 @@ test('the note is one line of ids and titles, in the shape its rules expect', ()
     + ' · "A session" (f3a4b5c6) did not start.');
   const many = noteFor(Array.from({ length: 11 }, (_, i) => ({ kind: 'failed', id: `id${i}`, title: `S${i}` })));
   assert.match(many, / · and 3 more\.$/);
+  assert.equal(noteFor([{ kind: 'asked', id: 'a1b2c3d4', title: 'Fix the sync', of: 'o1' }], { running: true }),
+    '[Woodshed] Needs your person: "Fix the sync" (a1b2c3d4) asked you a question, in its message typed in here.');
+});
+
+test('a question asked of the orchestrator itself is a change; one asked of another session is that one\'s', () => {
+  const s = (fields) => ({ id: 's1', title: 'Fix the sync', owner: 'joel', status: 'running', state: 'done', ...fields });
+  const before = snapshotOf(s({}), () => null);
+  const asking = s({ askedAt: '2026-12-09T20:00:00Z', askedOf: 'o1' });
+  const after = snapshotOf(asking, () => null, before);
+  assert.deepEqual(changesOf(asking, before, after, { orchestratorId: 'o1' }), [{ id: 's1', title: 'Fix the sync', kind: 'asked', of: 'o1' }]);
+  assert.deepEqual(changesOf(asking, before, after, { orchestratorId: 'o2' }), [], 'asked of another session');
+  assert.deepEqual(changesOf(asking, before, after), [], 'no orchestrator');
+  assert.deepEqual(changesOf(asking, after, snapshotOf(asking, () => null, after), { orchestratorId: 'o1' }), [], 'the same question is not asked again');
 });
 
 test('Right now shows a refused wake and a failed one with only when needed', () => {
@@ -129,6 +148,8 @@ function watchOnClock(start, { startAnswer = null, chips = new Map() } = {}) {
   };
   const statusd = async (session, method, path, opts = {}) => {
     if (path === '/status') return { state: states.get(session.id) ?? 'done', safeSend: true, agentOnlySend: true };
+    // As statusd: nothing is typed while the agent works or has a prompt of its own on screen.
+    if (path === '/send' && ['working', 'needs-you'].includes(states.get(session.id))) throw Object.assign(new Error('busy'), { status: 409, body: { why: states.get(session.id) } });
     if (path === '/send') typed.push({ id: session.id, text: opts.body.text });
     return { ok: true, committed: false, head: 'abc' };
   };
@@ -208,7 +229,7 @@ test('with only when needed, a session that asks its person resumes the stopped 
   assert.equal(notes[0].text, `[Woodshed] While you were stopped: "Retry Xero sync" (${a.id}) asks a question or waits for an approval · "Migrate" (${b.id}) asks a question or waits for an approval.`);
 });
 
-test('an orchestrator that never ran is started; one running is told nothing; its own changes wake nothing', async () => {
+test('an orchestrator that never ran is started; one running is told too; its own changes wake nothing', async () => {
   const run = watchOnClock('2026-12-09T20:00:00Z');
   run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
   const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it' });
@@ -225,13 +246,16 @@ test('an orchestrator that never ran is started; one running is told nothing; it
   assert.equal(o.status, 'running');
   assert.equal(run.typed.filter((t) => t.id === o.id).length, 1);
 
-  // Running: it follows the sessions itself.
+  // Running: told as well, with nothing started or resumed.
   run.states.set(a.id, 'working');
   await run.read();
   run.states.set(a.id, 'needs-you');
   await run.read();
   await run.elapse();
-  assert.equal(run.typed.filter((t) => t.id === o.id).length, 1, 'nothing more typed into it');
+  await run.read();
+  const told = run.typed.filter((t) => t.id === o.id);
+  assert.equal(told.length, 2);
+  assert.match(told[1].text, /^\[Woodshed\] Needs your person: ".*" \(\w+\) asks a question or waits for an approval\.$/);
   assert.equal(run.calls.start + run.calls.resume, 1);
 
   // Its own question, and its own stop, are not something that needs its person.
@@ -352,4 +376,82 @@ test('a pull request opened after the session was first seen wakes on its first 
   assert.equal(run.timers.length, 1);
   await run.elapse();
   assert.equal(run.calls.resume, 1);
+});
+
+test('a running orchestrator, in its hours, gets the note held until its turn is over, never mid-turn', async () => {
+  const run = watchOnClock('2026-12-09T10:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon' });
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Retry the sync', name: 'Retry Xero sync' });
+  run.states.set(o.id, 'working');
+  run.states.set(a.id, 'working');
+  await run.read();
+  assert.equal(o.status, 'running');
+
+  // Moves that need nobody: no batch, nothing typed.
+  run.states.set(a.id, 'done');
+  await run.read();
+  run.states.set(a.id, 'working');
+  await run.read();
+  assert.equal(run.timers.length, 0);
+
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  await run.elapse();
+  assert.equal(run.calls.resume + run.calls.start, 0, 'it is up: nothing started');
+  assert.equal(run.typed.filter((t) => t.id === o.id).length, 0, 'mid-turn: held');
+  assert.equal(o.pendingMessages.length, 1);
+  await run.read();
+  assert.equal(run.typed.filter((t) => t.id === o.id).length, 0, 'still working: still held');
+  run.states.set(o.id, 'done');
+  await run.read();
+  const told = run.typed.filter((t) => t.id === o.id);
+  assert.deepEqual(told.map((t) => t.text), [`[Woodshed] Needs your person: "Retry Xero sync" (${a.id}) asks a question or waits for an approval.`]);
+});
+
+test('a question a session asks the stopped orchestrator wakes it; asked of a running one, its message is enough', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const o = await stoppedOrchestrator(run);
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  // As sessionStarts does for `reply --question`: the message held for the orchestrator's prompt, the question noted.
+  await run.fleet.send(o, '[Message from session …]\n\nMerge now, or after QA?');
+  run.fleet.noteQuestion(a, { to: o.id });
+  assert.equal(run.timers.length, 1);
+  await run.elapse();
+  assert.equal(run.calls.resume, 1);
+  await run.read();
+  const told = run.typed.filter((t) => t.id === o.id).map((t) => t.text);
+  assert.deepEqual(told, ['[Message from session …]\n\nMerge now, or after QA?',
+    `[Woodshed] While you were stopped: "Fix the sync" (${a.id}) asked you a question, in its message typed in here.`]);
+
+  // Running now: the next question needs no note on top of its message.
+  run.states.set(a.id, 'working');
+  await run.read();
+  run.states.set(a.id, 'done');
+  await run.read();
+  await run.fleet.send(o, '[Message from session …]\n\nAnd the changelog?');
+  run.fleet.noteQuestion(a, { to: o.id });
+  await run.elapse();
+  await run.read();
+  assert.equal(run.typed.filter((t) => t.id === o.id && t.text.startsWith('[Woodshed]')).length, 1, 'no second note');
+  assert.equal(run.calls.resume + run.calls.start, 1);
+});
+
+test('a tainted session\'s note names its state only, never what its agent said', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Check prod', name: 'Check prod' });
+  run.states.set(a.id, 'working');
+  await run.read();
+  Object.assign(a, { taintedAt: '2026-12-09T20:00:00Z', lastMessage: { role: 'claude', text: 'Customer 42 owes 1,234.56', at: '2026-12-09T20:00:00Z' } });
+  run.states.set(a.id, 'needs-you');
+  await run.read();
+  await run.elapse();
+  await run.read();
+  const told = run.typed.filter((t) => t.id === o.id).map((t) => t.text);
+  assert.deepEqual(told, [`[Woodshed] Needs your person: "Check prod" (${a.id}) asks a question or waits for an approval.`]);
+  assert.doesNotMatch(told[0], /42|1,234/);
 });
