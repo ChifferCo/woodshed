@@ -603,6 +603,23 @@ test('an Answer box takes up what was typed in the session\'s Chat in the panel 
   assert.equal(field.value, 'Fail it');
 });
 
+test('with storage blocked, an unsent answer stays in its box when the list is drawn again', () => {
+  const asks = mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' });
+  const { home, find, window } = pane();
+  const blocked = () => { throw new Error('SecurityError: the operation is insecure'); };
+  window.sessionStorage = { getItem: blocked, setItem: blocked, removeItem: blocked };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it queued';
+  field.listeners.input();
+  // Out of the box, then its Chat opened and closed in the panel: the list is drawn again.
+  find(home.el, 'home-open').listeners.click();
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(find(home.el, 'home-answer-field'), field);
+  assert.equal(field.value, 'Keep it queued');
+});
+
 test('an Answer the console refuses comes back to the box', async () => {
   const { home, find } = pane({ answer: (path) => (path === '/api/sessions/a/send' ? { status: 409, body: { error: 'try again in a few seconds' } } : null) });
   home.show(true);

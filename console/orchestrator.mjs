@@ -548,6 +548,8 @@ export function createOrchestrators({
   // note, and whether its timer is set.
   const seen = new Map();
   const gathered = new Map();
+  // By sender's id: held messages being typed into the orchestrator now (deliverHeld).
+  const sending = new Set();
 
   /** Looks at one session for what changed since it was last seen, and gathers what needs its person. */
   function observe(session, { starting = false } = {}) {
@@ -563,7 +565,7 @@ export function createOrchestrators({
     const of = !after.asked ? null : session.askedOf === UNSTARTED_ORCHESTRATOR ? UNSTARTED_ORCHESTRATOR : sessionOf(session.owner)?.id ?? null;
     // A console that starts sees no change in what was already there, but a question held for an orchestrator that has
     // never run is still waiting for the watch to start one: a restart in its batch's 30 s would otherwise lose it.
-    const held = starting && !before && of === UNSTARTED_ORCHESTRATOR ? [{ id: session.id, title: session.title ?? '', kind: 'asked', of }] : [];
+    const held = starting && !before && of === UNSTARTED_ORCHESTRATOR && !session.taintedAt ? [{ id: session.id, title: session.title ?? '', kind: 'asked', of }] : [];
     const changes = [...changesOf(session, before, after, { orchestratorId: of }), ...held];
     if (!changes.length) return;
     // Gathered only for someone whose orchestrator is on: the setting is read again when the note is written.
@@ -658,22 +660,33 @@ export function createOrchestrators({
   /**
    * Types into an orchestrator that is up (or on its way) the messages its person's sessions held for one while none had
    * run, each from its sender, in the order sent: the fleet holds them until it is at its prompt. Whoever started it (the
-   * watch for a question, its hours, its person), it gets them. Taken off the sender first, so a change that comes while
-   * one is sent sends nothing twice. A sender that has seen production data since sends nothing.
+   * watch for a question, its hours, its person), it gets them. Each stays on its sender until it went (fleet.send holds
+   * or types it), so a console that stops midway loses none; `sending` keeps a change that comes meanwhile from sending
+   * the same one again. A sender that has seen production data since sends nothing, and its question no longer waits for
+   * the orchestrator to start.
    */
   async function deliverHeld(target) {
     if (!target?.orchestrator || !target.owner || !UP.has(target.status) || !fleet.takeForOrchestrator) return;
     for (const from of fleet.sessions()) {
       if (!from.forOrchestrator?.length || from.orchestrator || !from.owner || loginKey(from.owner) !== loginKey(target.owner)) continue;
-      const held = fleet.takeForOrchestrator(from);
+      if (sending.has(from.id)) continue;
       if (from.taintedAt) {
+        const held = fleet.takeForOrchestrator(from);
         console.log('orchestrator: held messages dropped, the session has seen production data since', { id: from.id, held: held.length });
+        if (from.askedOf === UNSTARTED_ORCHESTRATOR) fleet.questionReached?.(from, target.id);
         continue;
       }
-      for (const m of held) {
-        const outcome = await fleet.send(target, m.text, m.whole ? { whole: m.whole, fileName: m.fileName } : {});
-        fleet.noteMessage?.({ from, to: target, text: m.said, question: m.question, unconfirmed: outcome === 'unknown' });
-        console.log('orchestrator: held message sent, it runs now', { login: target.owner, id: target.id, from: from.id, question: m.question, outcome });
+      sending.add(from.id);
+      try {
+        while (from.forOrchestrator?.length) {
+          const [m] = from.forOrchestrator;
+          const outcome = await fleet.send(target, m.text, m.whole ? { whole: m.whole, fileName: m.fileName } : {});
+          fleet.sentForOrchestrator(from, m);
+          fleet.noteMessage?.({ from, to: target, text: m.said, question: m.question, unconfirmed: outcome === 'unknown' });
+          console.log('orchestrator: held message sent, it runs now', { login: target.owner, id: target.id, from: from.id, question: m.question, outcome });
+        }
+      } finally {
+        sending.delete(from.id);
       }
       if (from.askedOf === UNSTARTED_ORCHESTRATOR) fleet.questionReached?.(from, target.id);
     }

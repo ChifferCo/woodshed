@@ -1165,6 +1165,11 @@ export function createFleet({
     update(session, { forOrchestrator: [...(session.forOrchestrator ?? []), message] });
     console.log('fleet: message held for an orchestrator that has not run', { id: session.id, held: session.forOrchestrator.length });
   }
+  /** One held message typed into the orchestrator, or held there by its fleet.send: taken off the session that sent it. */
+  function sentForOrchestrator(session, message) {
+    const left = (session.forOrchestrator ?? []).filter((m) => m !== message);
+    update(session, { forOrchestrator: left.length ? left : null });
+  }
   /** @returns {object[]}  the messages it held for the orchestrator, taken off it */
   function takeForOrchestrator(session) {
     const held = session.forOrchestrator ?? [];
@@ -4373,7 +4378,7 @@ export function createFleet({
   }
 
   return {
-    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator,
+    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,

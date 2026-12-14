@@ -71,11 +71,12 @@
   const chattable = (s) => s.status === 'running'
     || (Boolean(s.conversationSavedAt) && !s.taintedAt && !['queued', 'starting', 'running', 'stopping'].includes(s.status));
 
+  // null when the browser lets the page read none (storage blocked): not an empty draft, which a box would take up.
   function readDraft(id) {
     try {
       return window.sessionStorage.getItem(DRAFT_KEY(id)) || '';
     } catch {
-      return '';
+      return null;
     }
   }
   function keepDraft(id, text) {
@@ -317,7 +318,7 @@
           button.disabled = false;
           refresh();
         }
-        field.value = readDraft(id);
+        field.value = readDraft(id) ?? '';
         box = { el: h('div', { class: 'home-answer' }, h('div', { class: 'home-answer-line' }, field, button), note), field, note, session: s };
         answerBoxes.set(id, box);
       }
@@ -326,7 +327,8 @@
       // since this box was made is in it now. Not under the person's own typing here, nor while a send is on its way.
       if (document.activeElement !== box.field && !sending.has(s.id)) {
         const draft = readDraft(s.id);
-        if (box.field.value !== draft) {
+        // With storage blocked there is no draft to follow: what is in the box stays, as in a private window.
+        if (draft !== null && box.field.value !== draft) {
           box.field.value = draft;
           W.fitField?.(box.field, 160);
         }

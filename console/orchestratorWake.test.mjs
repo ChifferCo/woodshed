@@ -586,3 +586,42 @@ test('a session that has seen production data since its message was held sends i
   assert.equal(a.forOrchestrator, null, 'and nothing left to send later');
   assert.deepEqual(o.pendingMessages, []);
 });
+
+test('a held message stays on its sender until it went: a delivery cut short loses none, and the next sends the rest once', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  for (const said of ['First', 'Second']) run.fleet.holdForOrchestrator(a, { at: 'x', said, text: `[Message from session …]\n\n${said}`, whole: null, fileName: null, question: false });
+  // The console goes down as the first is sent: its send never finishes.
+  const send = run.fleet.send;
+  let cut = true;
+  run.fleet.send = (...args) => (cut ? Promise.reject(new Error('the console stopped')) : send(...args));
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(a.forOrchestrator.map((m) => m.said), ['First', 'Second'], 'nothing taken off it that did not go');
+  cut = false;
+  await run.read();
+  await run.read();
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id).map((t) => t.text), ['[Message from session …]\n\nFirst', '[Message from session …]\n\nSecond'], 'each once, in order');
+  assert.equal(a.forOrchestrator, null);
+  assert.equal(a.messages.length, 2);
+});
+
+test('a tainted session\'s held question starts nothing at a restart, and no longer waits for the orchestrator once one runs', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Check prod', name: 'Check prod' });
+  await run.read();
+  run.fleet.holdForOrchestrator(a, { at: 'x', said: 'Harmless', text: '[Message from session …]\n\nHarmless', whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  a.taintedAt = new Date(at('2026-12-09T20:00:05Z')).toISOString();
+  const timers = [];
+  const again = createOrchestrators({ fleet: run.fleet, userSettings: run.userSettings, now: () => at('2026-12-09T20:00:20Z'), later: (fn, ms) => timers.push({ fn, ms }), start: async () => ({ status: 500, body: {} }), resume: async () => ({ status: 500, body: {} }) });
+  again.watch();
+  assert.equal(timers.length, 0, 'a restart gathers nothing for it');
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  assert.equal(a.forOrchestrator, null, 'dropped');
+  assert.equal(a.askedOf, o.id, 'its question names the one that runs: no restart starts one for it');
+});
