@@ -777,6 +777,8 @@
     const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
     const cancel = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => dialog.close() }, 'Cancel');
     const go = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Make shared');
+    // The name it goes out under, shown and editable: one nobody gave is its first prompt's first line.
+    const name = h('input', { id: 'make-shared-name', class: 'field', type: 'text', maxlength: '80', required: true, value: s.title || '', autocomplete: 'off' });
     const form = h('form', { method: 'dialog' },
       h('p', null, h('strong', null, 'The whole conversation becomes visible to every member of this console'),
         ', as claude recorded it: everything your own tools and MCP sign-ins returned in it, and every file it read, including what Chat does not show.'),
@@ -785,6 +787,7 @@
         : ['Its work is on ', h('code', null, s.branch), '. '],
       `It goes on as a shared session on that branch, ${data.assignable ? 'assigned to you' : 'unassigned (People does not let you be assigned sessions)'}, picking the conversation up where it was, on the shared session's Claude. Anyone who can be assigned can then take it or be handed it with Assign.`),
       h('p', { class: 'hint' }, 'Nothing else of yours moves: not your Claude login, memory or settings, your databases, the app or its shares. There is no way back: this session is not resumed again.'),
+      h('label', { class: 'field-label' }, h('span', null, 'Name everyone sees'), name),
       error,
       h('div', { class: 'dialog-actions' }, cancel, go));
     const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'make-shared-title' }, h('h2', { id: 'make-shared-title' }, 'Make this session shared?'), form);
@@ -794,13 +797,17 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (pending) return;
+      if (!name.value.trim()) {
+        name.focus();
+        return;
+      }
       pending = true;
       go.disabled = true;
       cancel.disabled = true;
       go.textContent = running ? 'Stopping and sharing\u2026' : 'Sharing\u2026';
       error.hidden = true;
       try {
-        const next = await W.postJson(`/api/my/sessions/${s.id}/make-shared`, { confirm: true });
+        const next = await W.postJson(`/api/my/sessions/${s.id}/make-shared`, { confirm: true, title: name.value.trim() });
         pending = false;
         dialog.close();
         W.shell.toast(next.assignee && W.sameLogin(next.assignee, data.login) ? 'Made shared: it goes on here, assigned to you' : 'Made shared: it goes on here, unassigned');

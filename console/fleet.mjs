@@ -12,7 +12,7 @@ import { DEFAULT_CONSOLE_NAME } from './config.mjs';
 import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
 import { sameLabel } from './repoTriggers.mjs';
-import { conversationKey, privateSessionHomeName, sharedHomeName } from './homes.mjs';
+import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { transcriptOnlyHome } from './homeSeed.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer } from './prAnnouncer.mjs';
@@ -37,10 +37,11 @@ import {
 } from './sessions.mjs';
 import logins from './public/logins.cjs';
 import agents from '../shared/agents.cjs';
-import { parseSavedConversation } from '../shared/savedConversation.mjs';
 const { findLogin, sameLogin } = logins;
 
 const CHECKPOINT_TIMEOUT_MS = 90_000;
+// A shared session made from a private one (makeShared) is named as its owner confirmed it, or this when no name came.
+export const SHARED_FALLBACK_TITLE = 'Made shared from a private session';
 // A shared session made from a private one (makeShared) reopens the conversation; this is its prompt only when it cannot.
 export const SHARED_FALLBACK_PROMPT = 'This session was made shared from a private one, and its conversation could not be reopened. Read the branch\'s git log and its pull request, if it has one, to see where the work is, then ask what to do next.';
 // Reading a session's conversation for a hand-off: a long one is megabytes of transcript to read and shape.
@@ -2812,7 +2813,7 @@ export function createFleet({
    * @param {{owner: string, id: string, project?: object}} args
    * @returns {Promise<object>}  the new shared session
    */
-  async function makeShared({ owner, id, project: given = null }) {
+  async function makeShared({ owner, id, title: givenTitle = null, project: given = null }) {
     const from = find(id);
     if (!from || from.owner !== owner) throw shown('no session you can open with that id');
     if (from.sharedAs) throw shown('it was made shared already');
@@ -2839,6 +2840,9 @@ export function createFleet({
         ? `a shared session already works on ${from.branch}: Assign that one instead`
         : `a stopped shared session is kept on ${from.branch}: Resume or Assign that one, or delete it first`);
     }
+    // The name every member sees: the one its owner confirmed in the dialog. Never the private session's own unasked:
+    // with no name given at its start, that is its first prompt's first line, which may be an earlier conversation's.
+    const sharedTitle = String(givenTitle ?? '').replace(/\s+/g, ' ').trim().slice(0, TITLE_CHARS) || SHARED_FALLBACK_TITLE;
     sharesInFlight.add(id);
     const ownHome = privateSessionHomeName(owner, id);
     try {
@@ -2900,12 +2904,9 @@ export function createFleet({
         throw shown('its conversation is not in its saved Claude home: Resume it, then try again');
       }
       console.log('fleet: conversation read for the shared session', { id, files: seedHome.files.length, bytes: seedHome.archive.length, leftOut: seedHome.skipped });
-      // What its Chat draws until the shared session saves its own: the private one's, as it stopped.
-      const conversationText = await homes.getText?.(conversationKey(ownHome)).catch((err) => {
-        console.warn('fleet: saved conversation not read, the shared session\'s Chat starts empty', { id, message: firstLine(err) });
-        return null;
-      }) ?? null;
-      const conversation = conversationText ? parseSavedConversation(conversationText) : null;
+      // The private session's saved Chat (conversation.json) is not copied: it names no conversation, and after a /clear it
+      // can be an earlier one's, saved before a stop whose own save failed. The shared session's Chat is read from the
+      // transcript above, which is checked to be this conversation's, once it runs.
       const assignTo = members?.isAssignable(owner) ? { login: assignableSpelling(owner), how: 'shared' } : null;
       if (!assignTo) console.log('fleet: shared session starts unassigned, its owner cannot be assigned', { id, owner });
       // Its model and effort go with it; its permission mode is a shared session's own, auto, which every member's runs in.
@@ -2925,7 +2926,7 @@ export function createFleet({
       let seeded = null;
       try {
         next = await createSession({
-          ...target, title: from.title, startedBy: owner, trigger: 'console', signedIn: true,
+          ...target, title: sharedTitle, startedBy: owner, trigger: 'console', signedIn: true,
           // Never the private session's own prompt: it may be an earlier conversation's, before a /clear, which every member
           // would read on the list and the session would be given. Used only when the conversation cannot be reopened.
           prompt: SHARED_FALLBACK_PROMPT, branch: from.branch, resumeClaude: claudeSession, assignTo, project, options, background: true,
@@ -2935,12 +2936,11 @@ export function createFleet({
             seeded = newId;
             try {
               await homes.put(name, Readable.from([seedHome.archive]));
-              if (conversation) await homes.putText(conversationKey(name), conversationText);
             } catch (err) {
               await homes.remove(name).catch(() => {});
               throw err;
             }
-            console.log('fleet: shared session\'s Claude home written', { id: newId, from: id, bytes: seedHome.archive.length, conversation: Boolean(conversation) });
+            console.log('fleet: shared session\'s Claude home written', { id: newId, from: id, bytes: seedHome.archive.length });
           },
         });
       } catch (err) {
@@ -2951,8 +2951,7 @@ export function createFleet({
       }
       // It waits on nobody from now on: a stopped one that paused by itself moves out of Needs you and Idle to Stopped.
       update(from, { sharedAs: next.id, stopReason: 'made shared', stoppedBy: from.stoppedBy ?? owner });
-      if (conversation) update(next, { conversationSavedAt: conversation.savedAt ?? nowIso() });
-      console.log('fleet: session made shared', { id, to: next.id, owner, branch: next.branch, assignee: next.assignee ?? null, conversation: Boolean(conversation) });
+      console.log('fleet: session made shared', { id, to: next.id, owner, branch: next.branch, assignee: next.assignee ?? null, named: Boolean(givenTitle) });
       return next;
     } finally {
       sharesInFlight.delete(id);

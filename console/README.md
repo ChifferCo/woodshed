@@ -968,7 +968,7 @@ to and from with its product name in `handoff.mjs`'s `AGENT_NAMES`.
 **Make shared…**, in a private Claude Code session's ⋯ menu, turns its work over to the team: a new shared session
 starts on its branch with its conversation, assigned to you, and everyone on the console sees it and can take it or be
 handed it with Assign, as any shared session (issue #553; `fleet.makeShared`, `POST /api/my/sessions/<id>/make-shared`
-with `{"confirm": true}`). It goes one way: there is no "make private".
+with `{"confirm": true, "title": "…"}`). It goes one way: there is no "make private".
 - The private session is never turned shared itself: its `owner` also decides whose Claude plan, sign-ins and databases it
   runs on, and anyone who opens a shared session gets its terminal. It stops instead (a running one saves its home, then
   commits and pushes, and goes no further when the push is refused, as Hand off's stop; a home that was not saved at
@@ -980,14 +980,18 @@ with `{"confirm": true}`). It goes one way: there is no "make private".
   reads it entry by entry (`homeSeed.mjs`, no tar program) and writes the shared session's home (`_sessions/<id>`) with
   one file, the transcript `.claude/projects/<checkout's folder>/<claudeSession>.jsonl`, as a regular file (a link of
   that name is left out) that reads as that conversation's (`isTranscriptOf`: lines of JSON, its `sessionId` on them,
-  since a hard link stored under that name holds another file's bytes; a home with two copies is refused), plus the
-  `conversation.json` its Chat draws while it is stopped. A seeded home whose session never joined the list is deleted. The shared session reopens it
+  since a hard link stored under that name holds another file's bytes; a home with two copies is refused). The private
+  session's saved Chat (`conversation.json`) is not copied: it names no conversation, and after a `/clear` it can be an
+  earlier one's. The shared session's Chat is read from the transcript once it runs. A seeded home whose session never
+  joined the list is deleted. The shared session reopens it
   with `--resume` (`RESUME_SESSION`), as a resumed shared session does.
 - It is a console start by the person signed in (`trigger: 'console'`, `signedIn`), so it runs on the team's key unless
   they turned on their own Claude for shared sessions on My settings. It keeps the private session's model and effort,
   and runs in auto mode as every shared session does. Its prompt is never the private session's, which may be an earlier
   conversation's (before a `/clear`) and would be on the list every member reads: it is `SHARED_FALLBACK_PROMPT`, used only
-  when the conversation cannot be reopened. A session started on a pull request goes on on it (`PR`) while
+  when the conversation cannot be reopened. Its name is the one the owner confirms in the dialog (`title`, required by
+  the route): a private session started with no name is named after its first prompt's first line, which may be an
+  earlier conversation's. With none given, the fleet names it `SHARED_FALLBACK_TITLE`. A session started on a pull request goes on on it (`PR`) while
   it is still on the pull request's head, and on its branch (`BRANCH`) once its agent moved to another. Assigned to them when People lets them be assigned, unassigned
   otherwise (`fleet: shared session starts unassigned, its owner cannot be assigned`).
 - Nothing else moves: the private session's databases, its app and its app shares stay behind, and the shared session

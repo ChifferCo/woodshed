@@ -74,7 +74,7 @@
 //   POST /api/my/sessions/<id>/handoff  {"agent": "codex", "model"?, "effort"?, "permissionMode"?, "note"?: "...",
 //                                       "conversation"?: true}   a running private session's work into a new one run by
 //                                       that agent, on its branch, with its conversation attached; it stops (handoff.mjs)
-//   POST /api/my/sessions/<id>/make-shared   {"confirm": true}   a private Claude Code session's work and conversation into a
+//   POST /api/my/sessions/<id>/make-shared   {"confirm": true, "title": "…"}   a private Claude Code session's work and conversation into a
 //                                       new shared session on its branch, assigned to you; it stops, and is not resumed
 //                                       again (fleet.makeShared). Its whole conversation becomes every member's to read
 //   POST /api/my/sessions/<id>/remove   a private session (a running one is stopped first) off the list, with the Claude home it kept
@@ -2100,6 +2100,8 @@ export function createHandler({
     const from = fleet.find(id);
     if (!from || from.owner !== login) return reply(res, 409, { error: 'no session you can open with that id' });
     if (body.confirm !== true) return reply(res, 400, { error: 'confirm must be true: the whole conversation becomes visible to every member' });
+    // The name every member will see, as the dialog showed it: a private session's own may be its first prompt's first line.
+    if (typeof body.title !== 'string' || !body.title.trim()) return reply(res, 400, { error: 'title must be the name every member will see' });
     // The shared session would be one they could not open themselves.
     if (!seesShared(login)) {
       console.log('console: make shared refused, the person sees no shared sessions', { login, sessionId: id });
@@ -2110,7 +2112,7 @@ export function createHandler({
       console.log('console: make shared refused, project not open to the person', { login, sessionId: id, project: from.project ?? null });
       return reply(res, 403, { error: `you can no longer start sessions on ${from.project}: you have no write access to its repo, or it is not one of this console's` });
     }
-    const next = await fleet.makeShared({ owner: login, id, ...(project ? { project } : {}) });
+    const next = await fleet.makeShared({ owner: login, id, title: body.title, ...(project ? { project } : {}) });
     return reply(res, 201, publicSession(next));
   }
 

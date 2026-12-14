@@ -6,7 +6,7 @@ import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
-import { SHARED_FALLBACK_PROMPT, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
+import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 import { publicSession } from './sessions.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
@@ -5850,7 +5850,7 @@ test('Make shared stops a running private session, pushing its work, and starts 
   await assert.rejects(fleet.makeShared({ owner: 'mia', id: first.id }), /no session you can open/);
   assert.equal(first.status, 'running', 'someone else\'s call stops nothing');
 
-  const next = await fleet.makeShared({ owner: 'joel', id: first.id });
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id, title: 'Fix the login, for the team' });
   assert.equal(first.status, 'stopped');
   assert.equal(first.stopReason, 'made shared');
   assert.ok(calls.statusd.some((c) => c.id === first.id && c.path === '/checkpoint'), 'its work pushed and its home saved first');
@@ -5859,7 +5859,7 @@ test('Make shared stops a running private session, pushing its work, and starts 
   assert.equal(next.sharedFrom, first.id);
   assert.equal(next.owner, null, 'shared');
   assert.equal(next.branch, 'joel/fix');
-  assert.equal(next.title, 'Fix the login');
+  assert.equal(next.title, 'Fix the login, for the team', 'the name its owner confirmed');
   assert.equal(next.kind, 'task');
   assert.equal(next.resumeClaude, CONVERSATION);
   assert.equal(next.assignee, 'joel');
@@ -5867,7 +5867,7 @@ test('Make shared stops a running private session, pushing its work, and starts 
   assert.equal(next.trigger, 'console');
   assert.equal(next.startedBy, 'joel');
   assert.deepEqual(next.options, { agent: 'claude', model: 'opus', effort: '', permissionMode: 'auto' });
-  assert.equal(next.conversationSavedAt, '2026-10-21T10:01:00.000Z');
+  assert.equal(next.conversationSavedAt, undefined, 'no saved Chat copied: it names no conversation');
   // Launched in the background, as New session's starts are.
   for (let i = 0; i < 5 && !calls.started.some((s) => s.id === next.id); i++) await new Promise((r) => setImmediate(r));
   const env = calls.started.find((s) => s.id === next.id).env;
@@ -5884,11 +5884,27 @@ test('Make shared stops a running private session, pushing its work, and starts 
   assert.deepEqual(names, [`.claude/projects/-work-r/${CONVERSATION}.jsonl`]);
   for (const secret of ['OWNERS-LOGIN', 'OWNERS-MCP', 'joel@example.com', 'OWNERS-MEMORY', 'ANOTHER-CONVERSATION']) assert.ok(!text.includes(secret), secret);
   const { conversationKey } = await import('./homes.mjs');
-  assert.match(await homes.getText(conversationKey(sharedHomeName(next.id))), /Half done\./);
+  assert.equal(await homes.getText(conversationKey(sharedHomeName(next.id))), null, 'the private session\'s saved Chat stays behind');
 
   // One way, once: the private one is not resumed, nor made shared again.
   await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /made shared already/);
   await assert.rejects(fleet.resumePrivate({ owner: 'joel', id: first.id }), /made shared/);
+});
+
+test('Make shared never names the shared session after a first prompt nobody confirmed: a session with no name given gets the one its owner confirms, or a neutral one', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses } = setup({ homes, assignables: ['joel'] });
+  for (const [given, expected] of [[undefined, SHARED_FALLBACK_TITLE], ['Refund timing', 'Refund timing'], ['   ', SHARED_FALLBACK_TITLE]]) {
+    // No name at its start: its title is its first prompt's first line, from an earlier conversation since a /clear.
+    const first = await fleet.startPrivate({ owner: 'joel', prompt: 'MARKER-TITLE-4e2 payroll for Acme\nand more', workOn: `joel/t-${expected.length}-${String(given).length}` });
+    assert.match(first.title, /MARKER-TITLE-4e2/);
+    statuses[first.id] = { state: 'done', branch: first.branch, claudeSession: CONVERSATION };
+    await fleet.tick();
+    await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+    const next = await fleet.makeShared({ owner: 'joel', id: first.id, ...(given === undefined ? {} : { title: given }) });
+    assert.equal(next.title, expected);
+    assert.ok(!JSON.stringify(publicSession(next)).includes('MARKER-TITLE-4e2'), 'not on the record members read');
+  }
 });
 
 test('Make shared on a stopped session uses the home its stop saved; one whose owner cannot be assigned starts unassigned', async () => {
