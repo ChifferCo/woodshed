@@ -232,6 +232,30 @@ function pastConversation() {
   ran('Edit', edit('[2_000, 4_000, 8_000]', '[5_000, 15_000, 45_000]'));
   ran('Bash', 'node --test console/webhookDispatch.test.mjs');
   said('assistant', 'Changed the backoff to 5 s, 15 s and 45 s (`console/webhookDispatch.mjs:42`). The tests pass.');
+  said('user', 'how does the redaction in the other PR work?');
+  ran('Bash', 'gh pr view 128 --repo example-org/example-repo');
+  // A long reply as agents write them: bold leads, a link inside bold, a list nested under an item, code in prose.
+  said('assistant', [
+    'It is [example-org/example-repo#128](https://github.com/example-org/example-repo/pull/128). **It is open, approved, and its checks passed.**',
+    '',
+    '**What it does:** the agent can still read env files and variables, but secret values are swapped for `[redacted NAME]` before they reach the conversation or the saved transcript.',
+    '',
+    '- **An output hook on every tool** (`.claude/hooks/redactSecrets.mjs`) redacts what the tool printed before the agent sees it. It treats these as secrets:',
+    '  - values from the repo\'s real env files, such as `api/.env`, but not the `.example` files;',
+    '  - environment variables with secret-style names (`*TOKEN*`, `*SECRET*`, `*_KEY`);',
+    '  - passwords inside URLs, and known token shapes such as `sk-ant-…` and PEM private keys.',
+    '- **A hook before each Bash command** adds `echo "[exit status $?]"` to the end. Without it, the output of a command that fails would skip the output hook.',
+    '- It blocks nothing and adds no deny rules.',
+    '',
+    '**The proof in the PR:** real `claude -p` runs used a fake token. On main the token appeared in the transcript; on the branch it appeared 0 times. See **[the proof section](https://github.com/example-org/example-repo/pull/128)** for the runs.',
+    '',
+    '**What it doesn\'t do:**',
+    '',
+    '- It doesn\'t rotate the key; that\'s still yours to do.',
+    '- It isn\'t the complete fix. The agent can still *use* the key, for example by sending it somewhere.',
+    '',
+    'Should I start the session for the proxy, so the key never enters a session at all?',
+  ].join('\n'));
   // A session that ends on a question it asks (devChatSession.mjs, lastSaid), as Home's Needs you shows one.
   if (process.env.DEV_CHAT_AGENT_LAST_SAID) said('assistant', process.env.DEV_CHAT_AGENT_LAST_SAID);
 }

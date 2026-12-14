@@ -85,8 +85,8 @@
   function inlineNodes(tokens) {
     return tokens.map((t) => {
       if (t.t === 'code') return h('code', null, t.v);
-      if (t.t === 'b') return h('strong', null, t.v);
-      if (t.t === 'i') return h('em', null, t.v);
+      if (t.t === 'b') return h('strong', null, t.in ? inlineNodes(t.in) : t.v);
+      if (t.t === 'i') return h('em', null, t.in ? inlineNodes(t.in) : t.v);
       if (t.t === 'a') return h('a', { href: t.href, target: '_blank', rel: 'noopener noreferrer' }, t.v);
       return t.v;
     });
@@ -102,12 +102,13 @@
       h('pre', null, h('code', null, block.text)));
   }
 
+  // From the text, or from blocks already read (a list's nested ones).
   function markdownNodes(text) {
-    return T.markdown(text).map((b) => {
+    return (typeof text === 'string' ? T.markdown(text) : text).map((b) => {
       if (b.type === 'p') return h('p', null, inlineNodes(b.inline));
       if (b.type === 'h') return h(`h${Math.min(6, b.level + 2)}`, { class: 'chat-h' }, inlineNodes(b.inline));
       if (b.type === 'code') return codeBlock(b);
-      if (b.type === 'ul' || b.type === 'ol') return h(b.type, b.start !== undefined ? { start: String(b.start) } : null, b.items.map((item) => h('li', null, inlineNodes(item))));
+      if (b.type === 'ul' || b.type === 'ol') return h(b.type, b.start !== undefined ? { start: String(b.start) } : null, b.items.map((item, n) => h('li', null, inlineNodes(item), b.nested?.[n] ? markdownNodes(b.nested[n]) : null)));
       if (b.type === 'quote') return h('blockquote', null, inlineNodes(b.inline));
       if (b.type === 'hr') return h('hr');
       if (b.type === 'table') {
