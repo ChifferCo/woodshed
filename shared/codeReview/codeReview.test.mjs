@@ -144,6 +144,15 @@ test('on a pull request an app opened, the repository\'s owners, members and col
   assert.doesNotMatch(own, /An app opened/);
 });
 
+test('when who opened the pull request was not read, the answers say so, and name the title line that may', () => {
+  const body = { user: { login: 'pat', type: 'User' }, created_at: '1', body: 'Declined: by design.' };
+  const unknown = answersMarkdown({ discussion: [body] }).replace(/\s+/g, ' ');
+  assert.match(unknown, /## @pat, in the discussion, 1/);
+  assert.match(unknown, /Who opened this pull request was not read .* so no answer is marked \(the author\): the line above it names who opened it/);
+  assert.doesNotMatch(answersMarkdown({ author: 'pat', discussion: [body] }), /was not read/);
+  assert.doesNotMatch(answersMarkdown({ author: 'app/x', authorIsBot: true, discussion: [body] }), /was not read/);
+});
+
 test('the answers command reads the records review.sh wrote, a line each, and skips a line that is not one', (t) => {
   const d = dir(t);
   fs.writeFileSync(path.join(d, 'discussion.jsonl'), `not json\n${JSON.stringify({ user: { login: 'bob', type: 'User' }, created_at: 'x', body: 'Won\'t fix: out of scope.' })}\n`);

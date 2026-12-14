@@ -411,6 +411,7 @@ gatherContext() {
   # The pull request's author, and whether an app opened it (a shared session's), whose answers its collaborators give.
   local author authorKind
   read -r author authorKind < <(gh pr view "$PR" --json author --jq '"\(.author.login) \(if .author.is_bot then "bot" else "person" end)"' 2>/dev/null)
+  [ -n "$author" ] || say "The pull request's author was not read, so no answer is marked as theirs"
   {
     echo "# Pull request #$PR"
     gh pr view "$PR" --json title,author --template '{{.title}} (by {{.author.login}}){{"\n\n"}}'

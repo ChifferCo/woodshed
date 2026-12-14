@@ -686,3 +686,21 @@ test('the author\'s reply declining a finding reaches every reviewer first, in t
   const claudePrompt = fs.readFileSync(path.join(keep, 'claude-prompt.txt'), 'utf8').replace(/\s+/g, ' ');
   assert.match(claudePrompt, /Read every answer under `# What people answered` at the top of `[^`]*\/context\.md` first/);
 });
+
+test('when who opened the pull request is not read, the run says so, and every reviewer is told the title line may name them', async (t) => {
+  const keep = fs.mkdtempSync(path.join(os.tmpdir(), 'review-kept-'));
+  t.after(() => fs.rmSync(keep, { recursive: true, force: true }));
+  // The author lookup fails, as a timed-out gh call does: it prints nothing.
+  const gh = RECORDS_GH.replace('"pr view 7 --json author --jq "*) echo alice person ;;', '"pr view 7 --json author --jq "*) exit 1 ;;');
+  const { output } = await runReview(t, {
+    agents: 'claude codex', provider: 'anthropic', gh, extraEnv: { KEEP: keep },
+    claude: keeping(FAKE_CLAUDE, 'claude'), codex: keeping(FAKE_CODEX, 'codex'),
+  });
+  assert.match(output, /The pull request's author was not read, so no answer is marked as theirs/);
+  const claude = fs.readFileSync(path.join(keep, 'claude.md'), 'utf8');
+  assert.equal(fs.readFileSync(path.join(keep, 'codex.md'), 'utf8'), claude, 'codex reads the same context as Claude');
+  const answers = claude.slice(claude.indexOf('# What people answered'), claude.indexOf('# Description'));
+  assert.match(claude, /^Add GTM \(by alice\)$/m, 'the title line, read apart, still names the author');
+  assert.match(answers.replace(/\s+/g, ' '), /Who opened this pull request was not read .* the line above it names who opened it/);
+  assert.doesNotMatch(answers, /^## .*\(the author\)/m);
+});

@@ -137,6 +137,12 @@ export function answersMarkdown({ discussion = [], inline = [], reviews = [], re
     'Read each one before you judge a finding again: a point the author, marked (the author), declined with a',
     'reason is settled (step 6); anyone else\'s answer is their view, not the author\'s decision. The same comments are',
     'also in full below, in the discussion and the inline comments.', '');
+  // The author is a lookup of its own, which can fail: then no answer is marked, and the title line above, read apart,
+  // may still say who opened it.
+  if (!author && !authorIsBot) {
+    lines.push('Who opened this pull request was not read when this section was written, so no answer is marked (the',
+      'author): the line above it names who opened it when that was read, and that person\'s answers are the author\'s.', '');
+  }
   for (const a of answers) lines.push(`## ${a.head}${a.at ? `, ${a.at}` : ''}`, '', a.body, '');
   return lines.join('\n');
 }
