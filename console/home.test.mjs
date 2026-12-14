@@ -300,6 +300,14 @@ test('the panel\'s tabs: Needs you holds Needs you, Needs a fix and Ready to mer
   assert.ok(!find(home.el, 'home-group-head'), 'one group, which the tab names');
 });
 
+test('with only the orchestrator asking, the Needs you tab says where its question is', () => {
+  const { home, find } = pane();
+  home.show(true);
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'needs-you', title: 'Orchestrator' });
+  home.update({ data: { login: 'allen', sessions: [o, mine('w')] } });
+  assert.equal(find(home.el, 'home-summary').textContent, 'Your orchestrator asks you something: its question is the latest message in its chat.');
+});
+
 test('Open chat puts the session\'s own Chat in the panel under its head; ‹ goes back, and a tab goes back too', () => {
   const { home, find, all, pick, chats, navigated } = pane({ menu: (button, s) => opened.push([button.attrs['data-menu-for'], s.id]) });
   const opened = [];

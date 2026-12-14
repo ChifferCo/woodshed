@@ -482,7 +482,8 @@
           h('p', { class: 'home-clear-head' }, h('span', { class: 'home-ok', 'aria-hidden': 'true' }, '✓'), ' Nothing needs you'),
           h('p', { class: 'home-clear-sub' }, `${working ? `${working === 1 ? 'One session is' : `${working} sessions are`} at work.` : 'None of your sessions is at work.'} This tab changes as soon as one needs you.`)));
       } else if (!sections.length) {
-        parts.push(h('p', { class: 'home-talk-note' }, tab === 'progress' ? 'None of your sessions is at work.' : 'You have no sessions.'));
+        parts.push(h('p', { class: 'home-talk-note' }, tab === 'needs' ? 'Your orchestrator asks you something: its question is the latest message in its chat.'
+          : tab === 'progress' ? 'None of your sessions is at work.' : 'You have no sessions.'));
       }
       if (sections.length) {
         parts.push(h('div', { class: 'home-card' }, sections.map((section) => h('section', { class: `home-group is-${section.key}` },
