@@ -441,7 +441,7 @@
         : step.key === 'reviewer' ? h('a', { class: 'btn btn-plain btn-sm', href: '/setup/github#reviewer' }, 'Set up')
         // Equal choices, each to its own box on My settings: no agent is the default.
         : step.key === 'token' && !step.done ? h('span', { class: 'setup-choices' },
-          window.WoodshedAgents.AGENT_IDS.map((id) => h('a', { class: 'btn btn-plain btn-sm', href: `/settings#${id}` }, window.WoodshedAgents.agent(id).name)))
+          window.WoodshedAgents.AGENT_IDS.map((id) => h('a', { class: 'btn btn-plain btn-sm', href: `/settings#${id}`, title: `Sets up ${window.WoodshedAgents.agent(id).product}` }, window.WoodshedAgents.setupGuide(id, 'mac').pays)))
         : step.todo ? h('a', { class: 'btn btn-plain btn-sm', href: '/settings' }, 'Open My settings') : null));
     return h('section', { class: `setup-card${compact ? ' is-compact' : ''}` },
       h('h3', null, after ? 'Finish setting up your Woodshed' : 'Set up your Woodshed'),

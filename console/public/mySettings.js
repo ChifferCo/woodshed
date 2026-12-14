@@ -137,22 +137,16 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const pill = set
       ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(me.codexAuth.savedAt)}`)
       : h('span', { class: 'pill' }, 'Not set');
-    const how = [
-      steps(
-        { text: 'Sign in to Codex on your laptop:', command: 'codex login' },
-        { text: 'Print the sign-in it saved:', command: 'cat ~/.codex/auth.json' },
-        { text: 'Paste all of it below and press Save. A ChatGPT login is saved back when a session stops.' },
-      ),
-      h('p', { class: 'form-note' }, 'Or paste an OpenAI API key (', h('code', null, 'sk-…'), ') instead.'),
-    ];
+    const how = guide('codex', 'A ChatGPT login is saved back when a session stops, so you do this once.');
     return row({
       id: 'codex', title: 'Codex', pill,
       value: set ? `Your own sign-in, for Codex sessions${me.ownCodexForReviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
       h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
-      set ? howTo('How to get a sign-in', how) : how,
+      set ? keptOpen('codex', howTo('How to get a sign-in', how)) : how,
       h('label', { class: 'field-label', for: 'codex-auth' }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       codexInput,
+      checkNote('codex', codexInput),
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('codex'), onclick: () => codexChange('/api/my/codex-auth', { value: codexInput.value }, 'Saved. Your next Codex session uses it.') }, 'Save'),
         revealButtonFor(codexInput),
@@ -223,9 +217,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       : set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(saved.savedAt)}`) : h('span', { class: 'pill' }, 'Not set');
     // An agent with a team credential too (Antigravity) runs on that with no sign-in saved: a sign-in here is the plan to use.
     const optional = Boolean(a.signIn.optional);
-    const how = [
-      steps(...a.signIn.steps, { text: `Paste it below and press Save.${a.signIn.rotates ? ` A login ${a.product} refreshes is saved back when a session stops.` : ''}` }),
-    ];
+    const how = guide(id, a.signIn.rotates ? `A login ${a.product} refreshes is saved back when a session stops, so you do this once.` : '');
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
@@ -236,9 +228,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, optional
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
-      set ? howTo('How to get a sign-in', how) : how,
+      set ? keptOpen(id, howTo('How to get a sign-in', how)) : how,
       h('label', { class: 'field-label', for: `${id}-auth` }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       agentInputs[id],
+      checkNote(id, agentInputs[id]),
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has(id), onclick: () => agentChange(id, `/api/my/agent-auth/${id}`, { value: agentInputs[id].value }, `Saved. Your next ${a.name} session uses it.`) }, 'Save'),
         revealButtonFor(agentInputs[id]),
@@ -273,9 +266,60 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // Numbered steps for a card, each { text, command }: a command gets its own box and Copy, so copying one never
   // runs another (designSystem/README.md, "Commands to copy").
   function steps(...items) {
-    return h('ol', { class: 'cmd-steps' }, items.map(({ text, command }) => h('li', null,
+    return h('ol', { class: 'cmd-steps' }, items.map(({ title, text, command, see }) => h('li', null,
+      title && h('p', { class: 'cmd-step-title' }, title),
       h('p', null, text),
-      command && h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)))));
+      command && h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
+      see && h('p', { class: 'form-note' }, see))));
+  }
+
+  // The steps to set an agent up on this computer, for someone who has never opened a terminal (shared/agents.cjs,
+  // setupGuide; designSystem/components/SetupGuide): which computer first, then open the terminal, install, sign in, copy
+  // and paste, each with what they should see. The computer is guessed from the browser and kept once picked.
+  let setupOs = (() => {
+    try { const kept = localStorage.getItem('woodshed-setup-os'); if (A.SETUP_OS.includes(kept)) return kept; } catch { /* no storage */ }
+    return A.setupOsOf(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
+  })();
+  function guide(id, after = '') {
+    const g = A.setupGuide(id, setupOs);
+    const pick = (os) => {
+      setupOs = os;
+      try { localStorage.setItem('woodshed-setup-os', os); } catch { /* no storage */ }
+      render();
+    };
+    return h('div', { class: 'setup-guide' },
+      h('div', { class: 'setup-guide-os' },
+        h('span', { class: 'setup-guide-label' }, 'Your computer'),
+        seg('Your computer', A.SETUP_OS.map((os) => [os, { mac: 'Mac', windows: 'Windows', linux: 'Linux' }[os], `Steps for ${{ mac: 'a Mac', windows: 'Windows', linux: 'Linux' }[os]}`]), setupOs, pick)),
+      steps(...g.steps),
+      (g.alt || after) && h('p', { class: 'form-note' }, [g.alt, after].filter(Boolean).join(' ')));
+  }
+
+  // A saved sign-in folds its guide under How to…; it stays open across draws (a pick of computer redraws the page), as
+  // the person left it.
+  const openGuides = new Set();
+  function keptOpen(id, details) {
+    details.open = openGuides.has(id);
+    details.addEventListener('toggle', () => { if (details.open) openGuides.add(id); else openGuides.delete(id); });
+    return details;
+  }
+
+  // Under a paste box: whether what was pasted looks like the sign-in, and the usual mistake in words if not (shared/
+  // agents.cjs, pasteCheck). It reads the box as typed and never holds back Save: the console checks again.
+  const checkNotes = {};
+  function checkNote(id, input) {
+    if (!checkNotes[id]) {
+      const note = h('p', { class: 'paste-check', role: 'status', hidden: true });
+      const update = () => {
+        const check = A.pasteCheck(id, input.value);
+        note.hidden = !check;
+        note.replaceChildren(...(check ? [h('span', { class: `pill ${check.ok ? 'is-ok' : 'is-warn'}` }, check.ok ? '✓ Looks right' : 'Check this'), ' ', check.text] : []));
+      };
+      input.addEventListener('input', update);
+      checkNotes[id] = { note, update };
+    }
+    checkNotes[id].update();
+    return checkNotes[id].note;
   }
 
   function tokenCard() {
@@ -283,17 +327,15 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const pill = set
       ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(me.claudeToken.savedAt)}`)
       : h('span', { class: 'pill is-warn' }, 'Not set');
-    const how = steps(
-      { text: 'Make a token on your laptop:', command: 'claude setup-token' },
-      { text: 'Paste the token it prints below and press Save. Sessions already running keep the one they started with.' },
-    );
+    const how = guide('claude', 'Sessions already running keep the token they started with.');
     return row({
       id: 'claude', title: 'Claude', pill,
       value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
     },
-      set ? howTo('How to make a token', how) : how,
+      set ? keptOpen('claude', howTo('How to make a token', how)) : how,
       h('label', { class: 'field-label', for: 'claude-token' }, h('span', null, set ? 'Replace the token' : 'Paste your token')),
       tokenInput,
+      checkNote('claude', tokenInput),
       h('div', { class: 'set-actions' },
         h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('token'), onclick: () => change('/api/my/claude-token', { value: tokenInput.value }, 'Saved. Your next session uses it.') }, 'Save'),
         revealButton(),
@@ -1358,7 +1400,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       // A repo sessions cannot start on is said first: it is what stops the person, whatever else is set.
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
-      group({ id: 'set-signins', label: 'Sign-ins' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
+      group({ id: 'set-signins', label: 'Sign-ins', note: 'Pick the AI you already pay for: one is enough. Each row walks you through it on your computer, a step at a time.' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
       group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), slackPostCard(), reviewsCard(), limitsCard()),
       orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
