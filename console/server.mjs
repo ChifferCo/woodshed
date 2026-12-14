@@ -1684,7 +1684,7 @@ export function createHandler({
     const todoOf = todos?.bySession() ?? new Map();
     const todoFor = (id) => {
       const t = todoOf.get(id);
-      return t && (t.owner === null || t.owner === login) ? { id: t.id, title: t.title } : null;
+      return t && (t.owner === null || logins.sameLogin(t.owner, login)) ? { id: t.id, title: t.title } : null;
     };
     return {
       repo: defaultProject(config).repo,

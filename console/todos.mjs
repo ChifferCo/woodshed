@@ -12,6 +12,11 @@
 import { randomBytes } from 'node:crypto';
 
 import { parseLink } from './todoLinks.mjs';
+import logins from './public/logins.cjs';
+
+// A todo's owner as the person, whatever case each side spells the handle in: GitHub's handles ignore case, and
+// People keeps its own spelling (logins.cjs). null, the team, is only ever the team.
+const sameOwner = (a, b) => (a === null || b === null ? a === b : logins.sameLogin(a, b));
 
 export const MAX_TITLE = 300;
 export const MAX_NOTES = 4000;
@@ -78,7 +83,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   function canSee(todo, login) {
-    return todo.owner === null || todo.owner === (login ?? null);
+    return todo.owner === null || sameOwner(todo.owner, login ?? null);
   }
 
   // system: the console itself acts (a session's pull request merged), not a person, so any todo is in reach.
@@ -91,7 +96,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   function openCount(owner) {
-    return Object.values(all()).filter((t) => t.owner === owner && !t.doneAt).length;
+    return Object.values(all()).filter((t) => sameOwner(t.owner, owner) && !t.doneAt).length;
   }
 
   function note(todo, by, what) {
@@ -155,7 +160,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
    */
   function list(login, { scope = 'all' } = {}) {
     prune();
-    const mine = (t) => t.owner === (login ?? null);
+    const mine = (t) => sameOwner(t.owner, login ?? null);
     const team = (t) => t.owner === null;
     const pick = scope === 'mine' ? mine : scope === 'team' ? team : (t) => mine(t) || team(t);
     return Object.values(all())
@@ -200,7 +205,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
       doneBy: null,
       history: [],
     };
-    note(todo, by, owner === by ? 'added it' : owner ? `added it for @${owner}` : 'added it for the team');
+    note(todo, by, sameOwner(owner, by) ? 'added it' : owner ? `added it for @${owner}` : 'added it for the team');
     all()[id] = todo;
     store.save();
     console.log('todos: added', { id, by, owner, source: todo.source.kind, links: todo.links.map((l) => l.kind) });
@@ -274,7 +279,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   function handOver(id, by, to, { note: message = '' } = {}) {
     const todo = find(id, by);
     if (to !== null) checkLogin(to, 'person to hand it to');
-    if (todo.owner === to) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
+    if (sameOwner(todo.owner, to)) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
     if (openCount(to) >= MAX_OPEN && !todo.doneAt) throw shown(`${to ? `@${to} has` : 'the team has'} ${MAX_OPEN} open todos already`, 409);
     const from = todo.owner;
     todo.owner = to;
@@ -289,7 +294,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   function take(id, by) {
     checkLogin(by);
     const todo = find(id, by);
-    if (todo.owner !== null) throw shown(todo.owner === by ? 'you have it already' : 'only a team todo can be taken', 409);
+    if (todo.owner !== null) throw shown(sameOwner(todo.owner, by) ? 'you have it already' : 'only a team todo can be taken', 409);
     if (openCount(by) >= MAX_OPEN && !todo.doneAt) throw shown(`you have ${MAX_OPEN} open todos already`, 409);
     todo.owner = by;
     note(todo, by, 'took it');
@@ -311,6 +316,9 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     if (!done && openCount(todo.owner) >= MAX_OPEN) throw shown(`${MAX_OPEN} open todos already`, 409);
     todo.doneAt = done ? now() : null;
     todo.doneBy = done ? by : null;
+    // Opened again: the work its sessions merged did not finish it, so their merges no longer tick it (todoWatch.mjs).
+    // A session started from it after this one still does.
+    if (!done) todo.settledSessions = [...todo.sessions];
     note(todo, by, done ? (why ? `done: ${why}` : 'marked it done') : 'opened it again');
     store.save();
     console.log(done ? 'todos: done' : 'todos: opened again', { id, by, why });
@@ -324,7 +332,8 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     const todo = find(id, by, { system });
     if (todo.sessions.includes(sessionId)) return copy(todo);
     todo.sessions = [...todo.sessions, sessionId].slice(-MAX_SESSIONS);
-    note(todo, by, `started session ${sessionId}`);
+    // The id stays out of the history, which everyone who sees the todo reads: the session may be its starter's alone.
+    note(todo, by, 'started a session');
     store.save();
     console.log('todos: session linked', { id, by, session: sessionId });
     tell('sessionLinked', todo, by, { sessionId });
