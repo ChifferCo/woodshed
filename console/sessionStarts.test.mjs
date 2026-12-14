@@ -830,6 +830,60 @@ test('an orchestrator on but never run is named with no id; a message for it wai
   assert.equal((await api.call('POST', '/orchestrator/messages', { token, body: { text: 'x' } })).status, 404);
 });
 
+test('POST /orchestrator/messages: only the person\'s own untainted private session reaches it, their orchestrator alone', async (t) => {
+  const { token, session, sessions, on } = withOrchestrator();
+  // Neither person's orchestrator has run yet.
+  on.delete('joel');
+  on.delete('mia');
+  const turnedOn = new Set(['joel', 'mia']);
+  const call = (api, tok, body = { text: 'Merge now?', question: true }) => api.call('POST', '/orchestrator/messages', { token: tok, body });
+  // Each kind of session that gets no start token (a shared one, a question from Slack, a review, a QA run) holds none
+  // that works: as with a token the console never made, or none at all.
+  const shared = { id: 'bbbb0001', status: 'running', kind: 'task', startTokenHash: startTokenHash(newStartToken()), createdAt: new Date(NOW).toISOString() };
+  const askToken = newStartToken();
+  const ask = { id: 'bbbb0002', owner: 'joel', status: 'running', kind: 'ask', startTokenHash: startTokenHash(askToken), createdAt: new Date(NOW).toISOString() };
+  const reviewToken = newStartToken();
+  const review = { id: 'bbbb0003', owner: 'joel', status: 'running', kind: 'task', trigger: 'review', review: { pr: 3 }, startTokenHash: startTokenHash(reviewToken), createdAt: new Date(NOW).toISOString() };
+  const qaToken = newStartToken();
+  const qa = { id: 'bbbb0004', owner: 'joel', status: 'running', kind: 'task', trigger: 'qa', qa: { pr: 3 }, startTokenHash: startTokenHash(qaToken), createdAt: new Date(NOW).toISOString() };
+  const stoppedToken = newStartToken();
+  const stopped = { id: 'bbbb0005', owner: 'joel', status: 'stopped', kind: 'task', startTokenHash: startTokenHash(stoppedToken), createdAt: new Date(NOW).toISOString() };
+  const taintedToken = newStartToken();
+  const tainted = { id: 'bbbb0006', owner: 'joel', status: 'running', kind: 'task', taintedAt: new Date(NOW).toISOString(), startTokenHash: startTokenHash(taintedToken), createdAt: new Date(NOW).toISOString() };
+  // Mia's own session, whose person has an orchestrator on too.
+  const miaToken = newStartToken();
+  const mias = { id: 'bbbb0007', owner: 'mia', status: 'running', kind: 'task', startTokenHash: startTokenHash(miaToken), createdAt: new Date(NOW).toISOString() };
+  sessions.push(shared, ask, review, qa, stopped, tainted, mias);
+  const api = await serve({ sessions, orchestratorOf: (login) => on.get(login) ?? null, orchestratorOn: (login) => turnedOn.has(login), send: async () => 'queued' });
+  t.after(api.close);
+
+  for (const [who, tok] of [['no token', null], ['a token the console never made', newStartToken()], ['a shared session', null], ['a question from Slack', askToken],
+    ['a review', reviewToken], ['a QA run', qaToken], ['a stopped session', stoppedToken]]) {
+    const out = await call(api, tok);
+    assert.equal(out.status, 401, who);
+  }
+  const refused = await call(api, taintedToken);
+  assert.equal(refused.status, 403, 'a tainted session');
+  assert.match(refused.body.error, /has seen production data/);
+  for (const s of [shared, ask, review, qa, stopped, tainted]) assert.equal(s.forOrchestrator, undefined, `nothing held on ${s.id}`);
+  assert.deepEqual(api.fleet.questions, [], 'nothing noted as asked');
+
+  // Its person's own private session: held on it, for its own person's orchestrator.
+  assert.equal((await call(api, token)).status, 200);
+  assert.equal(session.forOrchestrator.length, 1);
+  // Mia's, held on hers, and her orchestrator, once it runs, is the one it reaches: never joel's.
+  assert.equal((await call(api, miaToken)).status, 200);
+  assert.equal(mias.forOrchestrator.length, 1);
+  const theirs = sessions.find((s) => s.id === '0d0d0d0d');
+  on.set('mia', theirs);
+  assert.equal((await call(api, miaToken, { text: 'Done.' })).status, 200);
+  assert.deepEqual(api.fleet.sent.map((m) => m.id), [theirs.id]);
+  // An orchestrator of another person's handed over by mistake is never reached.
+  on.set('joel', theirs);
+  assert.equal((await call(api, token, { text: 'x' })).status, 404);
+  assert.deepEqual(api.fleet.sent.map((m) => m.id), [theirs.id]);
+});
+
 test('a session with a starter replies to it; the orchestrator itself, and another person\'s, are never named', async (t) => {
   const { token, session, orchestrator, theirs, sessions, orchestratorOf, on } = withOrchestrator();
   const starter = { id: 'eeee0001', owner: 'joel', status: 'running', state: 'done', title: 'Plan', createdAt: new Date(NOW).toISOString() };
