@@ -62,10 +62,12 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   foot (off, one line says where to turn it on); on the right a 520px panel of their sessions, from the session list
   alone, with no model call. The panel's tabs are **Needs you** (Needs you, Needs a fix and Ready to merge, in that
   order), **In progress** and **All sessions**; **⤢** opens what it shows as a page, and **▸|** hides it, remembered in
-  the browser. A row acts on its own session, never through a model: **Answer** on Needs you, **Tell it to fix** on
-  Needs a fix, **Resume** on one stopped that can start again, and **Open chat**, which puts that session's own Chat in
-  the panel under `‹`, its name and `⋯`: all quiet (`btn-plain`), never orange, since the orchestrator's Send is the
-  view's one primary. Groups, most urgent first, each session in one: Needs
+  the browser. A row is one button, its name stretched over the whole row: pressed anywhere, it puts that session's own
+  Chat in the panel under `‹`, its name and `⋯`, where **Resume** is for a stopped one that can start again. A row's
+  only other controls act on its own session, never through a model: **Answer** on Needs you and **Tell it to fix** on
+  Needs a fix, quiet (`btn-plain`), never orange, since the orchestrator's Send is the view's one primary. In progress
+  and All sessions end with **Stopped**, their ended sessions folded until opened (`Stopped · 14 ▸`), its rows quiet as
+  a stopped rail card. Groups, most urgent first, each session in one: Needs
   you, Needs a fix, Ready to merge, In progress · nothing for you yet; an empty group is left out. Within each group,
   rows nest under the session they were started from as the rail's cards do (a head line with `2 of 7 sessions` for a
   parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three,

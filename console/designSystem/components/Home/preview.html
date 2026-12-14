@@ -1,4 +1,4 @@
-<!-- @dsCard group="Pages" height=980 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the panel of your sessions: its tabs, the rows with their actions, and a session's own Chat opened in it" -->
+<!-- @dsCard group="Pages" height=1400 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the panel of your sessions: its tabs, its rows (each one button that opens its Chat), All sessions with its Stopped group folded and open, and a session's own Chat opened in it" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5;display:flex;flex-direction:column;gap:16px}
@@ -44,6 +44,13 @@
  .smeta{padding-left:30px;font:400 11.5px/1.6 "Red Hat Mono",monospace;color:var(--meta)}
  .smeta a{color:var(--slate)} .smeta b{font:600 12.5px "Red Hat Display",sans-serif;color:var(--wait)}
  .said{font-size:13.5px}
+ .row.c{padding:6px 10px;gap:4px 8px;flex-wrap:nowrap}
+ .row.c .name{font-size:13px} .row.c .text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .row.stopped{background:var(--stopped)} .row.stopped .name{font-size:12px;font-weight:500}
+ .row.hover{background:var(--slate-tint)}
+ .fold{display:flex;align-items:center;padding:6px 10px;background:var(--stopped);border-top:1px solid var(--line-soft);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
+ .fold .caret{margin-left:6px;font-size:10px;color:var(--meta)}
+ .smeta .q{margin-left:4px;border:1px solid var(--line);border-radius:4px;padding:1px 8px;font:600 11.5px "Red Hat Display",sans-serif;color:var(--ink)}
 </style>
 <div class="frame">
  <div class="rail"><div class="entry">Home <span class="count">2 need you</span></div></div>
@@ -63,13 +70,13 @@
   <div class="bar"><span class="tab on">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">1</span></span><span class="tab">All sessions<span class="pill">9</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
   <div class="body"><div class="box">
    <div class="head">Needs you<span>2</span></div>
-   <div class="row"><div class="rbody"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome?</span></div><button class="btn">Open chat</button>
+   <div class="row"><div class="rbody"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome?</span></div>
     <div class="answer"><span>Answer claude</span><button class="btn">Send</button></div></div>
-   <div class="row"><div class="rbody"><span class="name">Skip-if-running setting</span><span class="text">Paused on its question</span></div><button class="btn">Resume</button><button class="btn">Open</button></div>
+   <div class="row"><div class="rbody"><span class="name">Skip-if-running setting</span><span class="text">Paused on its question</span></div></div>
    <div class="head">Needs a fix<span>2</span></div>
-   <div class="row"><div class="rbody"><span class="name"><span class="chip bad">PR #26343 ✗</span>Keep the time zone</span><span class="text">2 of 46 checks failing</span></div><button class="btn">Tell it to fix</button><button class="btn">Open chat</button></div>
+   <div class="row"><div class="rbody"><span class="name"><span class="chip bad">PR #26343 ✗</span>Keep the time zone</span><span class="text">2 of 46 checks failing</span></div><button class="btn">Tell it to fix</button></div>
    <div class="head">Ready to merge<span>1</span></div>
-   <div class="row moved"><div class="rbody"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer</span><span class="text">Approved, 46 checks passed</span><span class="moved-mark">moved from Needs a fix · 15:41</span></div><button class="btn">Open chat</button></div>
+   <div class="row moved"><div class="rbody"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer</span><span class="text">Approved, 46 checks passed</span><span class="moved-mark">moved from Needs a fix · 15:41</span></div></div>
   </div></div>
  </div>
 </div>
@@ -103,8 +110,43 @@
   <div class="bar" style="padding:6px 6px 0"><span class="tab on" style="padding:7px 4px 8px">Needs you<span class="pill w">5</span></span><span class="tab" style="padding:7px 4px 8px">In progress<span class="pill">1</span></span><span class="tab" style="padding:7px 4px 8px">All<span class="pill">9</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
   <div class="body"><div class="box">
    <div class="head">Needs you<span>2</span></div>
-   <div class="row"><div class="rbody"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome?</span></div><button class="btn">Open chat</button>
+   <div class="row"><div class="rbody"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome?</span></div>
     <div class="answer" style="min-width:0"><span>Answer claude</span><button class="btn">Send</button></div></div>
   </div></div>
  </div>
+</div>
+<!-- All sessions: the live, queued and paused ones in the list, each row one button that opens its Chat (the first as the
+     pointer is over it); the stopped and failed ones in Stopped at the foot, folded until opened, which the browser
+     remembers for the person. Open, a stopped row is quiet, as the rail's stopped card: the stopped fill, its name at
+     12px 500, its status word. -->
+<div style="display:flex;gap:16px;align-items:flex-start">
+ <div class="frame" style="height:auto"><div class="panel" style="border-left:0">
+  <div class="bar"><span class="tab">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">3</span></span><span class="tab on">All sessions<span class="pill">18</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
+  <div class="body"><div class="box">
+   <div class="row c hover"><span class="name">Invoice PDF export</span><span class="text">Needs you</span></div>
+   <div class="row c"><span class="chip" style="background:var(--ground);border-color:var(--line);color:var(--sub)">PR #26351</span><span class="name">Retry the webhook</span><span class="text">Awaiting review, 40 of 46 checks passed, 6 running</span></div>
+   <div class="row c"><span class="name">Map the billing tables</span><span class="text">Working, no pull request yet</span></div>
+   <div class="row c"><span class="name">Skip-if-running setting</span><span class="text">Paused</span></div>
+   <div class="fold">Stopped · 14<span class="caret">▸</span></div>
+  </div></div>
+ </div></div>
+ <div class="frame" style="height:auto"><div class="panel" style="border-left:0">
+  <div class="bar"><span class="tab">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">3</span></span><span class="tab on">All sessions<span class="pill">18</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
+  <div class="body"><div class="box">
+   <div class="row c"><span class="name">Invoice PDF export</span><span class="text">Needs you</span></div>
+   <div class="row c"><span class="chip" style="background:var(--ground);border-color:var(--line);color:var(--sub)">PR #26351</span><span class="name">Retry the webhook</span><span class="text">Awaiting review, 40 of 46 checks passed, 6 running</span></div>
+   <div class="row c"><span class="name">Map the billing tables</span><span class="text">Working, no pull request yet</span></div>
+   <div class="row c"><span class="name">Skip-if-running setting</span><span class="text">Paused</span></div>
+   <div class="fold">Stopped · 14<span class="caret">▾</span></div>
+   <div class="row c stopped"><span class="chip" style="background:#f1ecfb;border-color:#d6c8f2;color:#6941c6">PR #26322</span><span class="name">Export the audit log</span><span class="text">Merged</span></div>
+   <div class="row c stopped"><span class="name">Try the new importer</span><span class="text">Stopped</span></div>
+   <div class="row c stopped"><span class="name">Upgrade the queue client</span><span class="text">Failed</span></div>
+  </div></div>
+ </div></div>
+ <div class="frame" style="height:auto;width:360px"><div class="panel" style="border-left:0">
+  <div class="bar"><span class="tab">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">3</span></span><span class="tab on">All sessions<span class="pill">18</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
+  <div class="shead"><div class="stop"><span class="icon" style="margin:0">‹</span><span class="t">Try the new importer</span><span class="icon" style="margin:0">⋯</span></div>
+   <div class="smeta"><b style="color:var(--sub)">Stopped</b><span class="q">Resume</span></div></div>
+  <div class="body"><span class="text">Its conversation shows here once it runs. Its page says where it stands.</span></div>
+ </div></div>
 </div>

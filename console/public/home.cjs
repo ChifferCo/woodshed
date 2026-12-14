@@ -2,7 +2,8 @@
 // things live here, both plain functions over the list as GET /api/sessions and its live stream give it:
 //
 // - summarize: the person's sessions sorted into Needs you, Needs a fix, Ready to merge and In progress, each session
-//   once, in the first of those that holds it. The rail's Home entry counts the same summary.
+//   once, in the first of those that holds it. The rail's Home entry counts the same summary. In progress and All
+//   sessions put their ended sessions apart (folds), for the panel's folded Stopped group.
 //   Each section also has a `tree`, its rows as the rail nests them (W.railGroups): under the session they were
 //   started from, with sessions that share a pull request made one row.
 // - changes: what moved between two lists, as one line each (asks you something, checks passed, opened draft PR
@@ -55,7 +56,9 @@
    * @returns {{key: 'fix'|'ready'|'progress', text: string}|null}  null for a merged or closed one
    */
   function prStanding({ pr, runs }, W) {
-    if (!pr) return { key: 'progress', text: 'State not read from GitHub yet' };
+    // Not read from GitHub yet, as a pull request just opened is for a minute: nothing is said of it until GitHub
+    // answers, since nothing is known yet (its chip says so on hover).
+    if (!pr) return { key: 'progress', text: '' };
     if (pr.state === 'merged' || pr.state === 'closed') return null;
     const checks = checksText(pr.checks);
     if (pr.state === 'draft') return { key: 'progress', text: ['Draft', checks].filter(Boolean).join(', ') };
@@ -187,11 +190,34 @@
   }
 
   /**
+   * Whether a session goes in the panel's folded Stopped group: it ended (stopped, failed, merged, deleted) and has
+   * nothing for the person to act on. A live one never does, nor a paused one, which picks up again by itself when sent
+   * a message, nor one in Needs you, Needs a fix or Ready to merge, which are the person's to act on.
+   * @param {string|null} key  its place on Home (placeOf), null for none
+   */
+  function folds(s, key, W) {
+    if (W.isLive(s) || key === 'needs' || key === 'fix' || key === 'ready') return false;
+    const { key: status, word } = W.displayStatus(s);
+    return !(status === 'paused' && word === 'paused');
+  }
+
+  /**
+   * A tree's top nodes split in two: those that stay in the list, and those that fold into its Stopped group (a row
+   * whose sessions all fold). A stopped session never nests nor has a row under it (W.railGroups nests live ones
+   * alone), so a node with kids always stays.
+   * @returns {{tree: object[], stopped: object[]}}
+   */
+  function foldTree(tree, keyOf, W) {
+    const folded = (node) => Boolean(node.row) && !node.kids.length && [node.row.s, ...node.row.also].every((s) => folds(s, keyOf(s), W));
+    return { tree: tree.filter((n) => !folded(n)), stopped: tree.filter(folded) };
+  }
+
+  /**
    * @param {object[]} sessions  the whole list
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
-   * @returns {{total: number, all: {rows: object[], tree: object[]}, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
+   * @returns {{total: number, all: {rows: object[], tree: object[], stopped: object[]}, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
    *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  each section
-   *   with its `tree` too (treeOf)  `total`: how
+   *   with its `tree` too (treeOf), less the nodes that fold, which are its `stopped` (foldTree)  `total`: how
    *   many sessions are the person's at all, so a first visit can be told from a quiet one; `sections` leaves out an
    *   empty one; `orchestratorAsks`: their running orchestrator asks them something
    */
@@ -199,8 +225,10 @@
     const { W } = opts;
     const own = mine(sessions, opts);
     const rows = Object.fromEntries(SECTIONS.map((x) => [x.key, []]));
+    const places = new Map(own.map((s) => [s.id, placeOf(s, W)]));
+    const keyOf = (s) => places.get(s.id)?.key ?? null;
     for (const s of own) {
-      const place = placeOf(s, W);
+      const place = places.get(s.id);
       if (place) rows[place.key].push({ s, text: place.text, prs: place.prs });
     }
     // Live first in Needs you: one paused on a question waits for Resume before it can be answered.
@@ -212,17 +240,21 @@
     // Every session of the person's, for the panel's All sessions: its place on Home where it has one, else its status
     // word, in the list's order.
     const allRows = own.map((s) => {
-      const place = placeOf(s, W);
+      const place = places.get(s.id);
       if (place) return { s, text: place.text, prs: place.prs };
       const { word } = W.displayStatus(s);
       return { s, text: `${word.charAt(0).toUpperCase()}${word.slice(1)}`, prs: W.shownPrs(s) };
     });
     return {
       total: own.length,
-      all: { rows: allRows, tree: treeOf(allRows, 'all', groups, W) },
+      all: { rows: allRows, ...foldTree(treeOf(allRows, 'all', groups, W), keyOf, W) },
       orchestratorAsks,
       // `rows`: a session each, which the counts, the rail's word and the moves are of; `tree`: what the page draws.
-      sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => ({ ...x, rows: rows[x.key], tree: treeOf(rows[x.key], x.key, groups, W) })),
+      // Only In progress folds: the other three are what the person acts on.
+      sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => {
+        const tree = treeOf(rows[x.key], x.key, groups, W);
+        return { ...x, rows: rows[x.key], ...(x.key === 'progress' ? foldTree(tree, keyOf, W) : { tree, stopped: [] }) };
+      }),
       counts: Object.fromEntries(SECTIONS.map((x) => [x.key, rows[x.key].length])),
     };
   }
@@ -423,5 +455,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, summarize, badge, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, summarize, folds, badge, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });
