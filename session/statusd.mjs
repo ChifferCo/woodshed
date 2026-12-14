@@ -15,6 +15,8 @@
 //   POST /checkpoint  commit whatever is uncommitted and push the branch, after saving the Claude home
 //                     (~/.claude and ~/.claude.json) to the console, for the session's next run, and before it the
 //                     conversation as the Chat tab draws it, for its Chat while it is stopped (saveConversation)
+//                     Answers {committed, head, homeSaved, claudeSession}: claudeSession is claude's conversation open
+//                     as the home was saved (newestTranscript), which a /clear since the last /status changed
 //   POST /taint       {"proxy", "ca", "message"}: the console locked this session down (console/mcpRelay.mjs). Every tool
 //                     is pointed at the console's egress proxy, the settings sync stops, the rules gain tainted.md, and
 //                     claude reopens its conversation on the console's Anthropic proxy once its turn ends, with
@@ -1890,16 +1892,19 @@ async function checkpointNow() {
   // it is what the stopped session's Chat shows.
   await saveConversationInTurn('stop');
   const home = CONSOLE_URL ? await saveHomeInTurn('stop') : { saved: false };
+  // The conversation open as the home was saved, read here rather than left to the console's last status read: a /clear
+  // since that read started another, which is the one the console's Make shared must move (console/fleet.mjs).
+  const claudeSession = !CLAUDE ? null : (await newestTranscript().catch(() => null))?.name.replace(/\.jsonl$/, '') ?? null;
   if (ASK || QA || ORCHESTRATOR) {
     console.log('statusd: a session that changes no branch pushes nothing', { mode: ORCHESTRATOR ? 'orchestrator' : process.env.SESSION_MODE });
-    return { committed: false, head: await git('rev-parse', '--short', 'HEAD'), homeSaved: home.saved };
+    return { committed: false, head: await git('rev-parse', '--short', 'HEAD'), homeSaved: home.saved, claudeSession };
   }
   await git('add', '-A');
   const staged = await git('diff', '--cached', '--name-only');
   if (staged) await git('commit', '-m', 'WIP: Woodshed checkpoint before stop');
   await git('push', '-u', 'origin', 'HEAD');
   console.log('statusd: checkpoint pushed', { committed: Boolean(staged) });
-  return { committed: Boolean(staged), head: await git('rev-parse', '--short', 'HEAD'), homeSaved: home.saved };
+  return { committed: Boolean(staged), head: await git('rev-parse', '--short', 'HEAD'), homeSaved: home.saved, claudeSession };
 }
 
 // The session's side of its taint (taint.mjs), then claude reopened on the console's proxy. Answers at once: the

@@ -2120,6 +2120,16 @@ test('the stop sends the conversation before the home, only when it changed, and
   assert.ok(again, 'a change is sent');
   assert.equal(JSON.parse(again.body).entries.at(-1).text, 'And the logout one?');
 
+  // The checkpoint names the conversation open as the home was saved (newestTranscript): after a /clear, the new one,
+  // whatever the console last read. A question's checkpoint pushes nothing, so it answers here, where a push cannot.
+  const question = await session('ask', { SESSION_MODE: 'ask' });
+  const first = await question.call('POST', '/checkpoint');
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.claudeSession, 'a1b2c3d4-0000-4000-8000-000000000000');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await fs.writeFile(path.join(question.projects, 'b1b2c3d4-0000-4000-8000-000000000000.jsonl'), line({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'After /clear' } }));
+  assert.equal((await question.call('POST', '/checkpoint')).body.claudeSession, 'b1b2c3d4-0000-4000-8000-000000000000', 'the conversation begun since');
+
   // Tainted: its own home only, never a copy the console keeps.
   const tainted = await session('tainted', {});
   await fs.writeFile(path.join(tainted.taintDir, 'tainted'), '');

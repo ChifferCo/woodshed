@@ -975,6 +975,11 @@ with `{"confirm": true, "title": "…"}`). It goes one way: there is no "make pr
   that stop, which leaves an older periodic one, shares nothing: `homeSaved` from statusd's checkpoint), keeps its own home, and from
   then on says where it went (`sharedAs`; its card says `made shared`, its page links to the shared one, Resume is
   refused). The shared session says where it came from on Details (`sharedFrom`).
+- The conversation that moves is the one open as its home was saved: statusd's checkpoint names it (`claudeSession`),
+  and the console keeps it with the stop (`stopConversation`), never its last status read, which a `/clear` since makes an
+  earlier, private conversation of its own. A stopped session whose stop named none (a crash, an image from before) is
+  refused until it is resumed and stopped again (`fleet: not made shared, its last stop did not say which conversation it
+  saved`).
 - Only the conversation moves. Its saved home is the owner's whole `~/.claude` (their Claude login and MCP sign-ins in
   `.credentials.json`, `~/.claude.json`, memory, settings, every other conversation), so it is never copied: the console
   reads it entry by entry (`homeSeed.mjs`, no tar program) and writes the shared session's home (`_sessions/<id>`) with

@@ -31,7 +31,7 @@ import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
 import {
-  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
+  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
@@ -1447,6 +1447,12 @@ export function createFleet({
       try {
         result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(requireCheckpoint ? { body: { keepRunningOnFailure: true } } : {}) });
         console.log('fleet: checkpoint pushed', { id: session.id, committed: result?.committed, head: result?.head });
+        // The conversation its home was saved with, as statusd read it then (a /clear since the last status read changed
+        // it): what a Make shared of this stop moves, and nothing else (makeShared).
+        if (session.owner) {
+          const open = CLAUDE_SESSION_RE.test(result?.claudeSession ?? '') ? result.claudeSession : null;
+          update(session, { stopConversation: open, ...(open ? { claudeSession: open } : {}) });
+        }
       } catch (err) {
         if (requireCheckpoint) {
           // Its container and checkout stay: what it could not push is still there, and it runs on as it did.
@@ -2884,9 +2890,17 @@ export function createFleet({
         }
         console.log('fleet: session to share stopped, its work pushed and its home saved', { id });
       }
+      // The conversation the home was saved with, as statusd read it at the stop, never the console's last status read: a
+      // /clear since started another, and the earlier one, a private conversation of its own, still passes the transcript
+      // check. A stop that did not say (a crash, a session image from before, a stop from before the console kept it) is
+      // refused rather than guessed.
+      if (!from.stopConversation) {
+        console.warn('fleet: not made shared, its last stop did not say which conversation it saved', { id });
+        throw shown('its last stop did not say which conversation it saved: Resume it, then make it shared from there');
+      }
       // A lockdown that won the race while it stopped: nothing of it goes anywhere.
       if (isLocked(from)) throw shown('it has seen production data: nothing it holds goes to a shared session');
-      const claudeSession = from.claudeSession;
+      const claudeSession = from.stopConversation;
       const saved = await homes.get(ownHome);
       if (!saved) {
         console.warn('fleet: not made shared, no Claude home saved', { id });
@@ -3031,6 +3045,8 @@ export function createFleet({
       // A Resume starts its own agent alone: what the agents of the last run were allowed (a Codex one's sign-in) is
       // not this run's, and the last run's list is not either.
       extraAgents: null, agents: null, credentialsGiven: null, startupCodeRuns: null,
+      // Its next stop says which conversation it saved; until then none is known (makeShared).
+      stopConversation: null,
       // Its pull request's watch ended when it stopped: it is watched again once statusd reports it.
       announcedPrUrl: null,
       // A tainted session starts locked down, its entrypoint told so (WOODSHED_TAINTED): its statusd needs no notice.

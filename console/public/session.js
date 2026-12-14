@@ -2645,6 +2645,7 @@
     if (W.agentOf(s) !== 'claude') return `Not offered yet for ${W.agentTitle(s)} sessions: only Claude Code's conversation can move`;
     if (!s.branch) return 'Offered once it has a branch';
     if (!s.claudeSession) return 'Offered once it has a conversation';
+    if (s.status === 'stopped' || s.status === 'failed') return 'Its last stop did not say which conversation it saved: Resume it, then make it shared from there';
     return 'Offered once it runs or has stopped';
   }
 

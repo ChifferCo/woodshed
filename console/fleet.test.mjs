@@ -106,7 +106,8 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     }
     if (answers[path]) return answers[path];
     // statusd's checkpoint answer, its home saved before the push as it is (session/statusd.mjs, checkpointNow).
-    if (path === '/checkpoint') return { ok: true, committed: false, head: 'abc', homeSaved: true };
+    // The conversation open as it saved: here the one its status last gave, unless a test says otherwise.
+    if (path === '/checkpoint') return answers['/checkpoint'] ?? { ok: true, committed: false, head: 'abc', homeSaved: true, claudeSession: statuses[session.id]?.claudeSession ?? null };
     return { ok: true, committed: false, head: 'abc' };
   }
   const store = { state: { sessions: [], github: null }, save() {} };
@@ -5787,7 +5788,7 @@ test('the launcher is not told of a removed private session while its stop is st
 });
 
 // Make shared (issue #553): a private Claude Code session's work and conversation go on in a new shared session.
-async function ownersHomeIn(homes, login, id, claudeSession) {
+async function ownersHomeIn(homes, login, id, claudeSession, { also = null } = {}) {
   const { execFileSync } = await import('node:child_process');
   const fs = await import('node:fs');
   const os = await import('node:os');
@@ -5803,6 +5804,7 @@ async function ownersHomeIn(homes, login, id, claudeSession) {
   write('.claude/projects/-work-r/memory/MEMORY.md', 'OWNERS-MEMORY');
   write('.claude/projects/-work-r/99999999-0000-4000-8000-000000000000.jsonl', 'ANOTHER-CONVERSATION\n');
   if (claudeSession) write(`.claude/projects/-work-r/${claudeSession}.jsonl`, `{"type":"user","sessionId":"${claudeSession}","message":"Fix it"}\n`);
+  if (also) write(`.claude/projects/-work-r/${also}.jsonl`, `{"type":"user","sessionId":"${also}","message":"the next conversation"}\n`);
   const archive = `${home}.tgz`;
   const { isolatedEnv } = await import('../test/isolatedEnv.mjs');
   execFileSync('tar', ['czf', archive, '-C', home, '.claude', '.claude.json'], { env: isolatedEnv() });
@@ -5907,6 +5909,47 @@ test('Make shared never names the shared session after a first prompt nobody con
   }
 });
 
+test('Make shared moves the conversation the stop saved, not the one the console last read: a /clear since starts another', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, answers } = setup({ homes, assignables: ['joel'] });
+  const A = '0a0a0a0a-0000-4000-8000-00000000000a';
+  const B = '0b0b0b0b-0000-4000-8000-00000000000b';
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: A };
+  await fleet.tick();
+  assert.equal(first.claudeSession, A, 'the last status read');
+  // /clear, and B begun, with no status read since: the home holds both, and the checkpoint says B.
+  await ownersHomeIn(homes, 'joel', first.id, A, { also: B });
+  answers['/checkpoint'] = { ok: true, committed: true, head: 'abc', homeSaved: true, claudeSession: B };
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id, title: 'B' });
+  assert.equal(first.stopConversation, B);
+  assert.equal(next.resumeClaude, B);
+  const { names, text } = await sharedHomeNames(homes, next.id);
+  assert.deepEqual(names, [`.claude/projects/-work-r/${B}.jsonl`]);
+  assert.ok(!text.includes(`"sessionId":"${A}"`), 'nothing of the earlier conversation');
+});
+
+test('Make shared refuses a stopped session whose stop did not say which conversation it saved, until a Resume and a stop that does', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, answers, store } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  // A session image from before: its checkpoint names no conversation.
+  answers['/checkpoint'] = { ok: true, committed: false, head: 'abc', homeSaved: true };
+  await fleet.stop(first, 'stopped from the console', { by: 'joel' });
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  assert.equal(first.stopConversation, null);
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id, title: 'x' }), /its last stop did not say which conversation it saved: Resume it/);
+  assert.equal(store.state.sessions.filter((s) => !s.owner).length, 0);
+  delete answers['/checkpoint'];
+  await fleet.resumePrivate({ owner: 'joel', id: first.id });
+  for (let i = 0; i < 20 && !first.endpoint; i++) await new Promise((r) => setImmediate(r));
+  await fleet.tick();
+  const next = await fleet.makeShared({ owner: 'joel', id: first.id, title: 'x' });
+  assert.equal(next.resumeClaude, CONVERSATION);
+});
+
 test('Make shared on a stopped session uses the home its stop saved; one whose owner cannot be assigned starts unassigned', async () => {
   const homes = await homeStoreIn();
   const { fleet, statuses } = setup({ homes, assignables: [] });
@@ -5982,7 +6025,7 @@ test('a lockdown is refused while a session is being made shared, and so are its
   first.mayUseProduction = true;
   await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
   let release;
-  answers['/checkpoint'] = new Promise((resolve) => { release = () => resolve({ ok: true, committed: false, head: 'abc', homeSaved: true }); });
+  answers['/checkpoint'] = new Promise((resolve) => { release = () => resolve({ ok: true, committed: false, head: 'abc', homeSaved: true, claudeSession: CONVERSATION }); });
   const sharing = fleet.makeShared({ owner: 'joel', id: first.id });
   await new Promise((r) => setImmediate(r));
   await assert.rejects(fleet.taint(first, { why: 'test' }), /being made shared/);

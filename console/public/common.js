@@ -810,7 +810,9 @@
    */
   function canMakeShared(s, me) {
     return isPrivate(s) && Boolean(me) && sameLogin(s.owner, me) && !s.sharedAs && !s.taintedAt && !s.orchestrator && s.kind !== 'ask'
-      && agentOf(s) === 'claude' && Boolean(s.branch) && Boolean(s.claudeSession) && ['running', 'stopped', 'failed'].includes(s.status);
+      && agentOf(s) === 'claude' && Boolean(s.branch) && Boolean(s.claudeSession)
+      // A stopped one only when its stop said which conversation it saved (fleet.mjs stopConversation).
+      && (s.status === 'running' || (['stopped', 'failed'].includes(s.status) && Boolean(s.stopConversation)));
   }
 
   function issueUrl(repo, s) {

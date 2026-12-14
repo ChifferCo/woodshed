@@ -431,12 +431,12 @@ Verdict: APPROVE
   // Make shared (fleet.mjs makeShared). The shared session it makes is queued for the launcher, which starts nothing here.
   session(SHAREABLE.id, null, 'Why refunds take a week', {
     kind: 'task', trigger: 'my-woodshed', owner: SHAREABLE.owner, startedBy: 'local', stopReason: 'idle for 1 h', prUrl: null, branch: `woodshed/local-${SHAREABLE.id}`,
-    claudeSession: SHAREABLE.claudeSession, conversationSavedAt: savedConversations[SHAREABLE.id],
+    claudeSession: SHAREABLE.claudeSession, stopConversation: SHAREABLE.claudeSession, conversationSavedAt: savedConversations[SHAREABLE.id],
   }),
   // Not offered, and refused by the console if asked: one that saw production data, and someone else's.
   session('5a0ed002', null, 'Refund totals from production', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', startedBy: 'local', stopReason: 'idle for 1 h', prUrl: null, branch: 'woodshed/local-5a0ed002',
-    claudeSession: '5a0ed002-0000-4000-8000-00000000c1a0', taintedAt: now,
+    claudeSession: '5a0ed002-0000-4000-8000-00000000c1a0', stopConversation: '5a0ed002-0000-4000-8000-00000000c1a0', taintedAt: now,
   }),
   session('5a0ed003', null, 'Someone else\'s private session', {
     kind: 'task', trigger: 'my-woodshed', owner: 'octocat', stopReason: 'idle for 1 h', prUrl: null, branch: 'woodshed/octocat-5a0ed003',

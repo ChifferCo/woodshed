@@ -52,7 +52,7 @@ function takesSharedSlot(session) {
 /** The start steps a session's entrypoint reports, in order. The console adds `machine` itself, before them. */
 export const START_STEPS = ['container', 'settings', 'home', 'branch', 'databases', 'env', 'claude'];
 
-const CLAUDE_SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const CLAUDE_SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // `none`: the project file has no app, so the page offers Set up app instead of Start app.
 export const APP_STATES = new Set(['running', 'api-down', 'frontend-down', 'starting', 'stopping', 'failed', 'stopped', 'none']);
