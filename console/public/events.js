@@ -10,7 +10,7 @@ window.Woodshed.settingsPage('/events', (app, life) => {
     { id: 'acted', label: 'Acted on' },
     { id: 'problems', label: 'Ignored or failed' },
   ];
-  const ACTED = new Set(['started', 'sent', 'resumed', 'refreshed']);
+  const ACTED = new Set(['started', 'sent', 'resumed', 'refreshed', 'todo']);
 
   let data = null;
   let loadError = null;
