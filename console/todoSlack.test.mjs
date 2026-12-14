@@ -77,7 +77,7 @@ test('titleFromSlack reads Slack\'s markup back into words, first line only', ()
 test('a todo mention adds a todo for the asker, links the thread and starts no session', async () => {
   const { todos, todoSlack, calls } = setup();
   const result = await todoSlack.fromMention(mention({ text: '<@UBOT> todo rotate the Bedrock key' }));
-  assert.equal(result.outcome, 'added');
+  assert.equal(result.outcome, 'todo');
   const [todo] = todos.list('ana');
   assert.equal(todo.owner, 'ana');
   assert.equal(todo.title, 'rotate the Bedrock key');
@@ -87,7 +87,7 @@ test('a todo mention adds a todo for the asker, links the thread and starts no s
   assert.deepEqual(calls.permalinks, [{ channel: 'C0123456', ts: '1765000000.000100' }], 'the thread\'s parent');
   assert.equal(calls.replies.length, 1);
   assert.equal(calls.replies[0].threadTs, '1765000000.000100');
-  assert.match(calls.replies[0].markdown, /^Added to your todos: rotate the Bedrock key · \[Open it in Woodshed\]\(https:\/\/console\.example\/todos\/00000001\)$/);
+  assert.match(calls.replies[0].markdown, /^Added to your todos: rotate the Bedrock key · \[Open it in Woodshed\]\(https:\/\/console\.example\/\?todo=00000001\)$/);
 });
 
 test('the same mention twice adds one todo', async () => {
@@ -163,7 +163,7 @@ test('the shortcut adds the message as the asker\'s todo and answers only them',
     eventId: 'shortcut:t1', team: 'T1', channel: 'C0123456', user: 'U1', ts: '1765000000.000300', threadTs: '1765000000.000100',
     text: 'Can someone look at the flaky test?\nIt fails on Mondays', responseUrl: 'https://hooks.slack.com/actions/T1/1/abc',
   });
-  assert.equal(result.outcome, 'added');
+  assert.equal(result.outcome, 'todo');
   const [todo] = todos.list('ana');
   assert.equal(todo.title, 'Can someone look at the flaky test?');
   assert.deepEqual(calls.permalinks, [{ channel: 'C0123456', ts: '1765000000.000300' }], 'the message itself');
@@ -194,7 +194,7 @@ test('a hand-over is told in the thread by title alone, and the new owner gets a
   assert.deepEqual(calls.replies.map((r) => [r.channel, r.threadTs, r.markdown]), [['C0123456', '1765000000.000100', '@ana handed rotate the key to @sam']]);
   assert.equal(calls.dms.length, 1);
   assert.equal(calls.dms[0].user, 'U2');
-  assert.match(calls.dms[0].markdown, /^@ana handed you a todo: rotate the key\n> you know the console better\n\[The Slack thread it came from\]\(https:\/\/acme\.slack\.com\/archives\/C0123456\/p1765000000000100\)\n\[Open it in Woodshed\]\(https:\/\/console\.example\/todos\/00000001\)$/);
+  assert.match(calls.dms[0].markdown, /^@ana handed you a todo: rotate the key\n> you know the console better\n\[The Slack thread it came from\]\(https:\/\/acme\.slack\.com\/archives\/C0123456\/p1765000000000100\)\n\[Open it in Woodshed\]\(https:\/\/console\.example\/\?todo=00000001\)$/);
   assert.ok(!calls.replies.some((r) => r.markdown.includes('private notes') || r.markdown.includes('console better')), 'no notes in the channel');
 
   calls.replies.length = 0;
@@ -272,7 +272,7 @@ test('the direct message goes only to a confirmed Slack link that is the new own
 test('a reply Slack fails on after the todo is added does not add it again when the queue hands the event back', async () => {
   let fail = true;
   const { todos, todoSlack } = setup({ reply: async () => { if (fail) { fail = false; throw new Error('slack: rate limited'); } return true; } });
-  assert.equal((await todoSlack.fromMention(mention({ text: '<@UBOT> todo once only' }))).outcome, 'added');
+  assert.equal((await todoSlack.fromMention(mention({ text: '<@UBOT> todo once only' }))).outcome, 'todo');
   assert.equal((await todoSlack.fromMention(mention({ text: '<@UBOT> todo once only' }))).outcome, 'duplicate');
   assert.equal(todos.list('ana').length, 1);
 });

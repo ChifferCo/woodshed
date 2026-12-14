@@ -337,6 +337,11 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return todo ? copy(todo) : null;
   }
 
+  /** @returns {object[]}  every open todo with a session linked, whoever owns it: for the console's own watch (todoWatch.mjs) */
+  function openWithSessions() {
+    return Object.values(all()).filter((t) => !t.doneAt && t.sessions.length).map(copy);
+  }
+
   /** @returns {Map<string, {id: string, title: string}>}  each linked session's todo, for the rail's cards */
   function bySession() {
     const map = new Map();
@@ -359,5 +364,5 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return () => subscribers.delete(fn);
   }
 
-  return { list, get, add, update, addLink, removeLink, handOver, take, setDone, linkSession, forSession, bySession, remove, subscribe, prune };
+  return { list, get, add, update, addLink, removeLink, handOver, take, setDone, linkSession, forSession, bySession, openWithSessions, remove, subscribe, prune };
 }

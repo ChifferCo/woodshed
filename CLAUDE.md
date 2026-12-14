@@ -1238,6 +1238,11 @@ URL on top of each env file's Repo settings values
   merge risk checks not read, the labels only` when that failed), else the tier its review session reported: one no
   review has seen says `not reviewed` (console/README.md, "Analytics"). A person with no sessions though they used Woodshed started them before their sessions were kept in
   `usageKept`, which only sessions leaving the list since then are.
+- **A todo was not ticked when its session's pull request merged, or Start session on a todo is refused.** The tick
+  reads what the pull request chips last read (`todoWatch.mjs`, every tick): `todos: done` with `by: null` and the
+  `why` says it did; a pull request the chips never read (a console with no GitHub App) is never seen merged. A start
+  answers with New session's own refusal; one that went logs `todos: session started from a todo` with both ids
+  (console/README.md, "Todos").
 - **The `/` list in New session is empty.** The console logs `console: skills
   read` with the count, or `console: skills not readable` with gh's error.
 - **A pin or rename does not stick.** The page says `Not saved` with the

@@ -121,8 +121,8 @@ test('a todo mention and the todo shortcut go to todoSlack, any other mention to
   const asks = { async handleMention(b) { seen.push(['ask', b.eventId]); return { outcome: 'started', sessionId: 's1' }; } };
   const todoSlack = {
     isCommand: (text) => /^<@B1> todo\b/.test(text),
-    async fromMention(b) { seen.push(['todo mention', b.eventId]); return { outcome: 'added', reason: 'added todo 0000000a' }; },
-    async fromShortcut(b) { seen.push(['todo shortcut', b.eventId]); return { outcome: 'added', reason: 'added todo 0000000b' }; },
+    async fromMention(b) { seen.push(['todo mention', b.eventId]); return { outcome: 'todo', reason: 'added todo 0000000a' }; },
+    async fromShortcut(b) { seen.push(['todo shortcut', b.eventId]); return { outcome: 'todo', reason: 'added todo 0000000b' }; },
   };
   const dispatch = createWebhookDispatch({ label: 'woodshed', fleet, asks, todoSlack, events: { record: (b, r) => recorded.push(r.outcome) } });
   const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
@@ -130,7 +130,7 @@ test('a todo mention and the todo shortcut go to todoSlack, any other mention to
   await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how do retries work?' }) });
   await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:1', text: 'x' }) });
   assert.deepEqual(seen, [['todo mention', 'E1'], ['ask', 'E2'], ['todo shortcut', 'shortcut:1']]);
-  assert.deepEqual(recorded, ['added', 'started', 'added']);
+  assert.deepEqual(recorded, ['todo', 'started', 'todo']);
 
   const without = createWebhookDispatch({ label: 'woodshed', fleet, asks, events: { record: (b, r) => recorded.push(r.reason) } });
   assert.equal(await without.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:2' }) }), true);
@@ -139,7 +139,7 @@ test('a todo mention and the todo shortcut go to todoSlack, any other mention to
 
 test('a todo\'s words never reach the events log, switched off or not; a question\'s still do', async () => {
   const details = [];
-  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'added' }; }, async fromShortcut() { return { outcome: 'added' }; } };
+  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'todo' }; }, async fromShortcut() { return { outcome: 'todo' }; } };
   const asks = { async handleMention() { return { outcome: 'started' }; } };
   let off = false;
   const webhookSwitch = { off: () => off, dropped() {} };

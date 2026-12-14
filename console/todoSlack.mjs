@@ -94,10 +94,11 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     store.save();
   }
 
-  /** A todo's own page on the console. */
+  /** The console opened on a todo: any page opens its drawer on `?todo=<id>` (public/todos.js). */
   function todoUrl(id) {
-    const query = linkQueryString(linkQuery);
-    return publicUrl ? `${publicUrl}/todos/${id}${query ? `?${query}` : ''}` : null;
+    const query = new URLSearchParams(linkQueryString(linkQuery));
+    query.set('todo', id);
+    return publicUrl ? `${publicUrl}/?${query}` : null;
   }
 
   const nameOf = (slackId) => store.state.slackPeople?.[`slack:${slackId}`] ?? null;
@@ -185,7 +186,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
   /**
    * `@woodshed todo …` in a thread.
    * @param {{eventId?: string, team?: string|null, channel: string, user: string, ts: string, threadTs: string|null, text: string}} mention
-   * @returns {Promise<{outcome: 'added'|'ignored'|'duplicate', reason?: string}>}
+   * @returns {Promise<{outcome: 'todo'|'ignored'|'duplicate', reason?: string}>}
    */
   async function fromMention(mention) {
     return once(mention.eventId, () => mentionNew(mention));
@@ -267,7 +268,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     } catch (err) {
       console.warn('asks: todo added, Slack not told', { id: todo.id, from, error: String(err?.message ?? err).split('\n')[0] });
     }
-    return { outcome: 'added', todoId: todo.id, reason: `added todo ${todo.id}` };
+    return { outcome: 'todo', todoId: todo.id, reason: `added to ${owner === null ? 'the team' : `@${owner}`}'s todos` };
   }
 
   async function once(eventId, work) {

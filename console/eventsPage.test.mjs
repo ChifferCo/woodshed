@@ -123,3 +123,10 @@ test('with nothing to list the page says which kind of nothing, and a source swi
   const failed = await loadPage(new Error('only an admin can do this'));
   assert.match(textOf(failed.app), /Could not load events: only an admin can do this/);
 });
+
+test('a todo added from a /woodshed todo comment is acted on, and says whose list it went to', async () => {
+  const { app } = await loadPage({ ...ANSWER, events: [event({ outcome: 'todo', type: 'comment', detail: '/woodshed todo', reason: 'added to @mia-dev\'s todos' })] });
+  const [line] = lines(app);
+  assert.equal(textOf(part(line, 'set-name')), 'Added to @mia-dev\'s todos');
+  assert.deepEqual(pillOf(line), ['Acted on', 'pill is-ok']);
+});
