@@ -1,25 +1,31 @@
-// Home's pane (/home), beside the rail: what needs the person, at a glance, kept current as the list changes. A summary
-// grouped as Needs you, Needs a fix, Ready to merge and In progress (home.cjs, summarize), and on the right the Live
-// column: one line per change, newest first (home.cjs, changes), written down here as the lists come in, so it holds
-// what happened while the page was open, wherever in the console it was. Nothing here calls a model.
+// Home's pane (/home), beside the rail: the person's orchestrator (console/orchestrator.mjs) on the left, filling the
+// width, and on the right a panel of their sessions, kept current as the list changes. Nothing here calls a model.
 //
-// Under the summary, the person's orchestrator (console/orchestrator.mjs): its status on the head (GET
-// /api/my/orchestrator), with Resume when it is stopped, and its conversation, which is its own Chat (chat.js) in Home's
-// column: what is sent there goes to it, as from its page. Off, Home says where to turn it on and holds no conversation.
+// The left column is the orchestrator's own Chat (chat.js): its status on the head (GET /api/my/orchestrator), with
+// Resume when it is stopped, and its conversation, its box pinned at the foot: what is sent there goes to it, as from
+// its page. Off, Home says where to turn it on and holds no conversation. Among its messages, in time order, quiet marks
+// of what moved among the person's sessions (home.cjs, changes: `12:03 · Fix login asks you something`), written down
+// here as the lists come in, so they hold what happened while the page was open, wherever in the console it was. The
+// page draws them alone: they are never sent to the orchestrator, which a message for each move would wake, and cost.
 //
-// A row acts on its own session, straight from here and never through the orchestrator: Open; on a stopped one that can
-// start again, Resume (the rail's own button, handed in by session.js as `resume`); a Needs you row whose session runs
-// has an Answer box, and a Needs a fix row Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both
+// The panel has three tabs: Needs you (Home's Needs you, Needs a fix and Ready to merge groups, in that order), In
+// progress, and All sessions (the person's own), each group's rows nested as the rail nests them (home.cjs, summarize).
+// A row's Open chat puts that session's own Chat (the same createChat as its page's Chat tab) in the panel's place, under
+// one head row: ‹ back to the list, its name, its ⋯ menu, and its pull request, status word and links to its page's tabs.
+// ⤢ opens what the panel shows as a page (the list alone, /home?view=list, or the session's own page), and ▸| hides the
+// panel, remembered in this browser for the person. On a phone the panel is a sheet over the chat, opened from its head.
+//
+// A row acts on its own session, straight from here and never through the orchestrator: Open chat; on a stopped one that
+// can start again, Resume (the rail's own button, handed in by session.js as `resume`); a Needs you row whose session
+// runs has an Answer box, and a Needs a fix row Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both
 // send as the session's own message box does (POST /api/sessions/<id>/send), with its checks and its outcomes.
 (function () {
   'use strict';
   const W = window.Woodshed;
   const { h } = W;
   const Home = window.WoodshedHome;
-  // The most lines the Live column keeps: it is what happened while the page was open, not a history.
+  // The most marks of what moved the page keeps: it is what happened while the page was open, not a history.
   const MAX_LINES = 200;
-  // A line this new is tinted, so what just happened stands out from the rest.
-  const FRESH_MS = 60_000;
   // How long a row that changed group says where it came from.
   const MOVED_MS = 2 * 60_000;
   // The tint and the marks are redrawn this often while Home shows, so they go when their time is up.
@@ -32,6 +38,37 @@
   // The same draft as the session's own Chat and message box: an answer begun here is in its box on its page.
   const DRAFT_KEY = (id) => `woodshed-draft:${id}`;
   const MY_SETTINGS = '/settings#my-orchestrator';
+  // The panel's tabs, and the groups of Home's each holds, in Home's order.
+  const TABS = [
+    { key: 'needs', label: 'Needs you', groups: ['needs', 'fix', 'ready'] },
+    { key: 'progress', label: 'In progress', groups: ['progress'] },
+    { key: 'all', label: 'All sessions', groups: [] },
+  ];
+  // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
+  const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
+  const PHONE = '(max-width: 720px)';
+
+  function readHidden(login) {
+    try {
+      return window.localStorage.getItem(HIDDEN_KEY(login)) === '1';
+    } catch {
+      return false;
+    }
+  }
+  function keepHidden(login, on) {
+    try {
+      if (on) window.localStorage.setItem(HIDDEN_KEY(login), '1');
+      else window.localStorage.removeItem(HIDDEN_KEY(login));
+    } catch {
+      // A private window keeps it for this page only.
+    }
+  }
+  const phone = () => Boolean(window.matchMedia?.(PHONE)?.matches);
+  // /home?view=list: the panel's list as a page of its own, with no chat (its ⤢).
+  const listPage = () => new URLSearchParams(window.location?.search ?? '').get('view') === 'list';
+  // A session whose own Chat can show: running, or stopped with the conversation it kept (session.js, showsSavedChat).
+  const chattable = (s) => s.status === 'running'
+    || (Boolean(s.conversationSavedAt) && !s.taintedAt && !['queued', 'starting', 'running', 'stopping'].includes(s.status));
 
   function readDraft(id) {
     try {
@@ -55,57 +92,157 @@
 
   /**
    * @param {{resume?: (s: object, opts: {small: boolean}) => Element|null, navigate?: (href: string) => void,
-   *   refresh?: () => void, orchestratorChanged?: () => void}} [opts]  session.js's: `resume`, the rail's own Resume
-   *   button for a session that can start again, or null (`small` for a compact In progress row), so it does on Home
-   *   what it does on the rail; a move within the page; a new read of the list (after the orchestrator's Resume); and a
-   *   redraw of the rail, whose Home entry carries the orchestrator's mark (orchestratorMark), once its status is read
+   *   refresh?: () => void, orchestratorChanged?: () => void, menu?: (button: Element, s: object) => void}} [opts]
+   *   session.js's: `resume`, the rail's own Resume button for a session that can start again, or null (`small` for a
+   *   compact row), so it does on Home what it does on the rail; a move within the page; a new read of the list (after
+   *   the orchestrator's Resume); a redraw of the rail, whose Home entry carries the orchestrator's mark
+   *   (orchestratorMark), once its status is read; and the session's ⋯ menu, the rail's own, by the button it opens at
    */
-  function createHome({ resume = () => null, navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {} } = {}) {
+  function createHome({ resume = () => null, navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {}, menu = () => {} } = {}) {
     const lines = [];
+    // How many marks were written down: each one's key, which the chat tells them apart by.
+    let marked = 0;
     let groups = null;
     const moved = new Map();
     let last = null;
     let timer = 0;
-    // Each Live line's element, kept once drawn: a new line is put in above them, never the list drawn again, so a
-    // screen reader reads out only the new line, not the whole column at every tick.
-    const drawn = new Map();
-    // What the summary showed last: it is drawn again only when that changes, so the keyboard's place on an Open or a
-    // name is not lost at every tick and every list.
+    // What the panel's list showed last: it is drawn again only when that changes, so the keyboard's place on an Open
+    // chat or a name is not lost at every tick and every list.
     let shownKey = null;
     // Whether the groups compared with came from the list kept from the last visit.
     let baseKept = false;
+    // The panel: the tab picked, the session whose Chat it shows (or null for the tab's list), whether the person hid
+    // it (read once their login is known), and on a phone whether its sheet is open.
+    let tab = 'needs';
+    let openId = null;
+    let hidden = null;
+    let hiddenFor = undefined;
+    let sheet = false;
+    let sum = null;
 
-    const live = h('ol', { class: 'home-lines', 'aria-live': 'polite' });
-    const quiet = h('p', { class: 'home-quiet' }, 'Nothing has changed since this page opened. A line shows here each time one of your sessions moves.');
-    const summary = h('div', { class: 'home-summary' });
     const count = h('span', { class: 'home-count' });
-    // The orchestrator: its status on the head, and under the summary its conversation, or a line saying why there is
-    // none. Hidden until GET /api/my/orchestrator answers, and for good on a console that has none.
+    // The orchestrator: its status on the head, and under it its conversation, or a line saying why there is none.
+    // Hidden until GET /api/my/orchestrator answers, and for good on a console that has none.
     const orchLine = h('p', { class: 'home-orch', hidden: true });
     const talkNote = h('p', { class: 'home-talk-note', hidden: true });
-    const talk = h('section', { class: 'home-talk', 'aria-label': 'Your orchestrator', hidden: true }, talkNote);
-    const el = h('div', { class: 'home-page', hidden: true },
-      h('section', { class: 'home-main', 'aria-labelledby': 'home-title' },
-        h('a', { class: 'home-back', href: '/' }, '‹ Sessions'),
-        h('div', { class: 'home-head' }, h('h1', { class: 'title', id: 'home-title' }, 'Home'), count, orchLine),
-        summary,
-        talk),
-      h('aside', { class: 'home-live', 'aria-label': 'Live' },
-        h('h2', { class: 'home-live-head' }, 'Live'),
-        quiet,
-        live));
+    // With no conversation to put them in, the marks of what moved are a quiet list of their own under the note.
+    const marksList = h('ol', { class: 'home-marks', 'aria-label': 'What moved', hidden: true });
+    const talk = h('section', { class: 'home-talk', 'aria-label': 'Your orchestrator', hidden: true }, talkNote, marksList);
+    // The way to the panel when it is not beside the chat: hidden on a desktop, and always on a phone, its sheet. It
+    // carries the Needs you tab's count.
+    const panelCount = h('span', { class: 'home-panel-count' });
+    const showPanel = h('button', {
+      type: 'button', class: 'btn btn-plain btn-sm home-panel-show', 'aria-label': 'Show your sessions',
+      onclick: () => {
+        if (phone()) sheet = true;
+        else setHidden(false);
+        draw();
+      },
+    }, 'Needs you', panelCount);
+    const main = h('section', { class: 'home-main', 'aria-labelledby': 'home-title' },
+      h('a', { class: 'home-back', href: '/' }, '‹ Sessions'),
+      h('div', { class: 'home-head' }, h('h1', { class: 'title', id: 'home-title' }, 'Home'), count, showPanel, orchLine),
+      talk);
+
+    // ---- The panel.
+    const tabPills = new Map(TABS.map((t) => [t.key, h('span', { class: 'home-tab-count' })]));
+    const tabButtons = new Map(TABS.map((t) => [t.key, h('button', {
+      type: 'button', role: 'tab', class: 'home-tab', 'data-tab': t.key,
+      onclick: () => pickTab(t.key),
+    }, t.label, tabPills.get(t.key))]));
+    // ‹ on the bar: on a phone it closes the sheet, and on the list's own page it goes back to Home.
+    const barBack = h('button', {
+      type: 'button', class: 'home-panel-icon home-panel-close', 'aria-label': 'Back to your orchestrator',
+      onclick: () => {
+        if (listPage()) return navigate('/home');
+        sheet = false;
+        draw();
+      },
+    }, '‹');
+    const expand = h('a', {
+      class: 'home-panel-icon home-panel-expand', href: '/home?view=list', title: 'Open as a page', 'aria-label': 'Open as a page',
+      onclick: (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+        e.preventDefault();
+        navigate(expand.getAttribute('href'));
+      },
+    }, '⤢');
+    const hide = h('button', {
+      type: 'button', class: 'home-panel-icon home-panel-hide', title: 'Hide the panel', 'aria-label': 'Hide the panel',
+      onclick: () => {
+        setHidden(true);
+        draw();
+      },
+    }, '▸|');
+    const summary = h('div', { class: 'home-summary', role: 'tabpanel' });
+    const sessHead = h('div', { class: 'home-sess-head' });
+    const sessNote = h('p', { class: 'home-talk-note', hidden: true });
+    const sessView = h('div', { class: 'home-sess', hidden: true }, sessHead, sessNote);
+    const panel = h('aside', { class: 'home-panel', 'aria-label': 'Your sessions' },
+      h('div', { class: 'home-panel-bar' },
+        barBack,
+        h('div', { class: 'home-tabs', role: 'tablist', 'aria-label': 'Your sessions' }, [...tabButtons.values()]),
+        expand, hide),
+      h('div', { class: 'home-panel-body' }, summary, sessView));
+    const el = h('div', { class: 'home-page', hidden: true }, main, panel);
+
+    function setHidden(on) {
+      hidden = on;
+      keepHidden(last?.login, on);
+    }
+
+    function pickTab(key) {
+      tab = key;
+      // A tab picked over a session's Chat goes back to the list: the tabs stay for that.
+      openId = null;
+      shownKey = null;
+      draw();
+    }
+
+    function openChat(s) {
+      openId = s.id;
+      draw();
+    }
+
+    function back() {
+      openId = null;
+      shownKey = null;
+      draw();
+    }
 
     /**
      * Writes down what moved between the list the page had and the one it has now. Called on every new list, whether
-     * Home shows or not, so the Live column has what happened while another page was open.
+     * Home shows or not, so the marks hold what happened while another page was open. Drawn by the page alone: nothing
+     * of them is sent to the orchestrator.
      */
     function note(before, after, opts) {
       const at = Date.now();
       const found = Home.changes(before, after, { W, ...opts });
-      // Newest first, and the lines of one list in the order they were found.
-      lines.unshift(...found.map((line) => ({ ...line, at })));
-      lines.splice(MAX_LINES);
-      if (found.length && !el.hidden) drawLines();
+      lines.push(...found.map((line) => ({ ...line, at, key: String(++marked) })));
+      lines.splice(0, Math.max(0, lines.length - MAX_LINES));
+      if (found.length && !el.hidden) drawMarks();
+    }
+
+    // A mark of what moved: the time, the session's name (a link to it) and what happened, in its tone.
+    function markOf(line) {
+      return h('p', { class: 'home-mark' },
+        h('time', { class: 'home-mark-at', datetime: new Date(line.at).toISOString() }, clock(line.at)), ' · ',
+        h('a', { class: 'home-mark-who', href: `/s/${line.id}` }, line.title), ' ',
+        h('span', { class: `home-mark-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text));
+    }
+
+    const marks = () => lines.map((line) => ({ at: line.at, key: line.key, build: () => markOf(line) }));
+
+    // The newest mark drawn, and where: drawn again only when a new one came, or they moved between the two.
+    let marksDrawn = null;
+    function drawMarks() {
+      const inChat = Boolean(chat && !chat.el.hidden);
+      const key = `${inChat}:${lines.at(-1)?.key ?? ''}:${lines.length}`;
+      if (key === marksDrawn) return;
+      marksDrawn = key;
+      if (inChat) chat.redraw?.();
+      marksList.hidden = !lines.length || inChat;
+      marksList.replaceChildren(...(marksList.hidden ? [] : lines.map((line) => h('li', null, markOf(line)))));
     }
 
     function chips(row) {
@@ -228,18 +365,30 @@
       return group && h('span', { class: 'home-group-count' }, `${group.shown} of ${group.total} ${group.total === 1 ? 'session' : 'sessions'}`);
     }
 
+    // Open chat, which puts the session's own Chat in the panel; a session with none to show (starting, or stopped
+    // with no conversation kept) has Open, to its page. Quiet either way: the orchestrator's Send is the view's primary.
+    function openOf(s, { small }) {
+      if (chattable(s)) {
+        return h('button', {
+          type: 'button', class: `btn btn-plain${small ? ' btn-sm' : ''} home-open`, 'aria-label': `Open the chat of ${s.title}`,
+          onclick: () => openChat(s),
+        }, 'Open chat');
+      }
+      return h('a', { class: `btn btn-plain${small ? ' btn-sm' : ''} home-open`, href: `/s/${s.id}`, 'aria-label': `Open ${s.title}` }, 'Open');
+    }
+
     function rowOf(row, key, group = null) {
       const mark = movedMark(row.s.id);
-      const href = `/s/${row.s.id}`;
-      const cls = `home-row${key === 'progress' ? ' is-compact' : ''}${mark ? ' is-moved' : ''}`;
-      if (key === 'progress') {
+      const compact = key === 'progress' || key === 'all';
+      const cls = `home-row${compact ? ' is-compact' : ''}${mark ? ' is-moved' : ''}`;
+      if (compact) {
         return h('li', { class: cls, 'data-session': row.s.id },
           chips(row),
           titlesOf(row),
           groupCount(group),
           h('span', { class: 'home-row-text' }, row.text),
           mark,
-          resume(row.s, { small: true }));
+          h('span', { class: 'home-actions is-compact' }, resume(row.s, { small: true }), openOf(row.s, { small: true })));
       }
       const answering = key === 'needs' ? Home.canAnswer(row.s, W) : null;
       return h('li', { class: `${cls}${answering ? ' is-answer' : ''}`, 'data-session': row.s.id },
@@ -250,7 +399,7 @@
         h('div', { class: 'home-actions' },
           resume(row.s, { small: false }),
           key === 'fix' && fixButton(row),
-          h('a', { class: 'btn btn-plain home-open', href, 'aria-label': `Open ${row.s.title}` }, 'Open')),
+          openOf(row.s, { small: false })),
         answering && answerBox(row.s, answering));
     }
 
@@ -273,52 +422,78 @@
     // The tree's shape, for the key below: who is under whom, and who shares a row.
     const shapeOf = (nodes) => nodes.map((n) => [n.row ? [n.row.s.id, ...n.row.also.map((o) => [o.id, o.title])] : ['head', n.head.id, n.head.title], n.group, shapeOf(n.kids)]);
 
-    // Everything the summary shows, as one string, to tell whether it changed since it was drawn.
-    function summaryKey(sum) {
+    // The sections a tab shows: Home's groups it holds, or for All sessions every session of the person's as one.
+    function sectionsOf(sm, key) {
+      if (key === 'all') return sm.all.rows.length ? [{ key: 'all', title: 'All sessions', rows: sm.all.rows, tree: sm.all.tree }] : [];
+      const keys = TABS.find((t) => t.key === key).groups;
+      return sm.sections.filter((section) => keys.includes(section.key));
+    }
+    const tabCount = (sm, key) => (key === 'all' ? sm.all.rows.length : TABS.find((t) => t.key === key).groups.reduce((n, g) => n + sm.counts[g], 0));
+
+    // Everything the list shows, as one string, to tell whether it changed since it was drawn.
+    function summaryKey(sm) {
       const now = Date.now();
-      return JSON.stringify([sum.total, sum.counts, sum.orchestratorAsks, sum.sections.map((section) => [section.key, shapeOf(section.tree ?? []), section.rows.map((row) => [
-        row.s.id, row.s.title, row.text, row.s.status, row.s.state, fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
+      return JSON.stringify([tab, sm.total, sm.counts, sm.orchestratorAsks, sectionsOf(sm, tab).map((section) => [section.key, shapeOf(section.tree ?? []), section.rows.map((row) => [
+        row.s.id, row.s.title, row.text, row.s.status, row.s.state, chattable(row.s), fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
     }
 
-    function drawSummary(sum) {
-      const key = summaryKey(sum);
+    function drawTabs(sm) {
+      for (const t of TABS) {
+        const button = tabButtons.get(t.key);
+        const n = tabCount(sm, t.key);
+        button.setAttribute('aria-selected', String(t.key === tab));
+        button.classList.toggle('is-on', t.key === tab);
+        const pill = tabPills.get(t.key);
+        pill.textContent = String(n);
+        pill.className = `home-tab-count${t.key === 'needs' && sm.counts.needs ? ' is-wait' : ''}`;
+      }
+      const needs = tabCount(sm, 'needs');
+      panelCount.textContent = needs ? String(needs) : '';
+      panelCount.hidden = !needs;
+      panelCount.className = `home-panel-count${sm.counts.needs ? ' is-wait' : ''}`;
+      showPanel.setAttribute('aria-label', needs ? `Show your sessions, ${needs} for you` : 'Show your sessions');
+    }
+
+    function drawSummary(sm) {
+      const key = summaryKey(sm);
       if (key === shownKey) return;
       shownKey = key;
-      // The keyboard's place, an Open, a name or an Answer box, is put back on the same session's, where it still is: an
-      // Answer box is the same element, so where its caret was too. Read before any row is built: building one moves its
-      // Answer box into the new row, out of the page, which takes the focus with it.
+      // The keyboard's place, an Open chat, a name or an Answer box, is put back on the same session's, where it still
+      // is: an Answer box is the same element, so where its caret was too. Read before any row is built: building one
+      // moves its Answer box into the new row, out of the page, which takes the focus with it.
       const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
       const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
-      const badge = Home.badge(sum);
-      count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
-      count.textContent = badge?.text ?? '';
-      if (!sum.total) {
+      if (!sm.total) {
         summary.replaceChildren(h('div', { class: 'home-first' },
           h('p', { class: 'home-first-lead' }, 'Home keeps track of your sessions, so you don’t have to open each one.'),
           h('ol', { class: 'home-first-steps' },
             h('li', null, h('b', null, 'What needs you comes first.'), ' A session asking you something, a pull request ready to merge, a check that fails.'),
-            h('li', null, h('b', null, 'The rest waits below.'), ' Drafts and sessions at work, a line each.'),
-            h('li', null, h('b', null, 'Live says what just moved.'), ' A line for each change, newest first, without opening a session.')),
+            h('li', null, h('b', null, 'Open chat answers it here.'), ' Its own conversation, beside your orchestrator’s.'),
+            h('li', null, h('b', null, 'What moved shows in the chat.'), ' A line for each change, among your orchestrator’s messages.')),
           h('p', { class: 'home-first-start' }, h('a', { class: 'btn btn-plain', href: '/?new=1' }, 'New session'), ' Your first session shows here once it starts.')));
         return;
       }
       const parts = [];
-      if (!sum.counts.needs && !sum.orchestratorAsks && !sum.counts.fix && !sum.counts.ready) {
-        const working = sum.counts.progress;
+      const sections = sectionsOf(sm, tab);
+      if (tab === 'needs' && !sections.length && !sm.orchestratorAsks) {
+        const working = sm.counts.progress;
         parts.push(h('div', { class: 'home-clear' },
           h('p', { class: 'home-clear-head' }, h('span', { class: 'home-ok', 'aria-hidden': 'true' }, '✓'), ' Nothing needs you'),
-          h('p', { class: 'home-clear-sub' }, `${working ? `${working === 1 ? 'One session is' : `${working} sessions are`} at work.` : 'None of your sessions is at work.'} This page changes as soon as one needs you.`)));
+          h('p', { class: 'home-clear-sub' }, `${working ? `${working === 1 ? 'One session is' : `${working} sessions are`} at work.` : 'None of your sessions is at work.'} This tab changes as soon as one needs you.`)));
+      } else if (!sections.length) {
+        parts.push(h('p', { class: 'home-talk-note' }, tab === 'progress' ? 'None of your sessions is at work.' : 'You have no sessions.'));
       }
-      if (sum.sections.length) {
-        parts.push(h('div', { class: 'home-card' }, sum.sections.map((section) => h('section', { class: `home-group is-${section.key}` },
-          h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
+      if (sections.length) {
+        parts.push(h('div', { class: 'home-card' }, sections.map((section) => h('section', { class: `home-group is-${section.key}` },
+          // All sessions is one group, which the tab names already.
+          section.key !== 'all' && h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
           h('ol', { class: 'home-rows' }, (section.tree ?? section.rows.map((row) => ({ row, kids: [] }))).map((node) => nodeOf(node, section.key)))))));
       }
       summary.replaceChildren(...parts);
       // A box whose row left Needs you is forgotten, its draft kept for its session's own box.
-      const shown = new Set(sum.sections.find((x) => x.key === 'needs')?.rows.map((row) => row.s.id) ?? []);
-      for (const id of answerBoxes.keys()) if (!shown.has(id)) answerBoxes.delete(id);
+      const shown = new Set(sm.sections.find((x) => x.key === 'needs')?.rows.map((row) => row.s.id) ?? []);
+      for (const id of answerBoxes.keys()) if (!shown.has(id) || tab !== 'needs') answerBoxes.delete(id);
       if (place?.id) {
         const again = summary.querySelector(`[data-session="${place.id}"] [class="${place.cls}"]`);
         again?.focus();
@@ -326,31 +501,117 @@
       }
     }
 
-    function lineOf(line) {
-      return h('li', { class: 'home-line' },
-        h('time', { class: 'home-line-at', datetime: new Date(line.at).toISOString() }, clock(line.at)),
-        h('span', { class: 'home-line-body' },
-          h('a', { class: 'home-line-who', href: `/s/${line.id}` }, line.title), ' ',
-          h('span', { class: `home-line-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text)));
+    // ---- A session's own Chat in the panel.
+
+    let panelChat = null;
+    let sessKey = null;
+
+    function panelChatOf() {
+      if (!panelChat) {
+        const tabOf = (name) => () => openId && navigate(`/s/${openId}?tab=${name}`);
+        panelChat = W.createChat({ openTerminal: tabOf('tui'), openDiff: tabOf('diff'), ended: panelEnded });
+        // One conversation on a page with more: not a tab's panel.
+        panelChat.el.removeAttribute('role');
+        panelChat.el.classList.add('home-chat', 'home-sess-chat');
+        sessView.append(panelChat.el);
+      }
+      return panelChat;
     }
 
-    function drawLines() {
-      const now = Date.now();
-      quiet.hidden = lines.length > 0;
-      const kept = new Set(lines);
-      for (const [line, li] of drawn) {
-        if (kept.has(line)) continue;
-        li.remove();
-        drawn.delete(line);
+    // Under a stopped session's kept conversation, in its box's place: how it ended, and its Resume.
+    function panelEnded(s) {
+      const word = s.status === 'failed' ? 'Failed' : W.isPaused(s) ? 'Paused' : 'Stopped';
+      return [h('span', { class: 'chat-ended-text' }, h('b', null, word), ' · Read-only.'),
+        h('span', { class: 'chat-needs-actions' }, resume(s, { small: true }))];
+    }
+
+    // A link to a tab of the session's own page, moved to within the page.
+    function tabLink(s, name, label) {
+      const href = `/s/${s.id}?tab=${name}`;
+      return h('a', {
+        href, 'aria-label': `Open the ${label} of ${s.title}`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+          e.preventDefault();
+          navigate(href);
+        },
+      }, label);
+    }
+
+    // The head over a session's Chat: ‹ back to the list, its name and ⋯; under them its pull request, status word,
+    // and its page's other tabs.
+    function drawSession(s) {
+      const st = W.displayStatus(s);
+      const running = s.status === 'running';
+      const prs = W.shownPrs(s);
+      const tabs = [...(running ? [['tui', 'TUI'], ['terminal', 'Terminal']] : []), ...(running || prs.length ? [['review', 'Review']] : [])];
+      const key = JSON.stringify([s.id, s.title, st, tabs, prs.map(({ url, pr, runs }) => [url, pr, runs])]);
+      if (key !== sessKey) {
+        sessKey = key;
+        const tone = st.key === 'needs-you' ? 'wait' : st.key === 'working' ? 'work' : '';
+        sessHead.replaceChildren(
+          h('div', { class: 'home-sess-top' },
+            h('button', { type: 'button', class: 'home-panel-icon home-sess-back', 'aria-label': 'Back to the list', onclick: back }, '‹'),
+            h('a', { class: 'home-sess-title', href: `/s/${s.id}`, title: s.title }, s.title),
+            h('button', {
+              type: 'button', class: 'home-panel-icon home-sess-menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `More for ${s.title}`,
+              'data-session': s.id, 'data-menu-for': `home:${s.id}`,
+              onclick: (e) => { e.preventDefault(); e.stopPropagation(); menu(e.currentTarget, s); },
+            }, '⋯')),
+          h('div', { class: 'home-sess-meta' },
+            prs.map(({ url, pr, runs }) => W.prChip({ prUrl: url, pr, runs, branch: s.branch, repo: s.repo }, { asLink: true })),
+            h('span', { class: `home-sess-word${tone ? ` is-${tone}` : ''}` }, st.word.charAt(0).toUpperCase() + st.word.slice(1)),
+            tabs.length ? h('span', { class: 'home-sess-tabs' }, tabs.flatMap(([name, label], i) => [i ? ' · ' : '', tabLink(s, name, label)])) : null));
       }
-      // The lines not drawn yet are the newest, at the top: put in above the rest, in their order.
-      const fresh = lines.filter((line) => !drawn.has(line));
-      for (const line of [...fresh].reverse()) {
-        const li = lineOf(line);
-        drawn.set(line, li);
-        live.prepend(li);
+      const shows = chattable(s);
+      sessNote.hidden = shows;
+      sessNote.textContent = shows ? '' : 'Its conversation shows here once it runs. Its page says where it stands.';
+      if (shows) panelChatOf().show(s);
+      else panelChat?.show(null);
+    }
+
+    // The panel as it stands: hidden, the tab's list, or a session's Chat.
+    function drawPanel() {
+      if (!sum) return;
+      const asPage = listPage();
+      if (hiddenFor !== last?.login) {
+        hiddenFor = last?.login;
+        hidden = readHidden(hiddenFor);
       }
-      for (const [line, li] of drawn) li.classList.toggle('is-fresh', now - line.at < FRESH_MS);
+      const onPhone = phone();
+      const away = !asPage && (onPhone ? !sheet : hidden);
+      el.classList.toggle('is-list-page', asPage);
+      el.classList.toggle('is-panel-hidden', !asPage && !onPhone && hidden);
+      el.classList.toggle('is-sheet', !asPage && onPhone && sheet);
+      main.hidden = asPage;
+      // The word on Home's head, whatever the panel shows, or whether it shows at all.
+      const badge = Home.badge(sum);
+      count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
+      count.textContent = badge?.text ?? '';
+      drawTabs(sum);
+      const s = openId ? last?.sessions?.find((x) => x.id === openId) : null;
+      if (openId && !s) openId = null;
+      expand.setAttribute('href', s ? `/s/${s.id}` : '/home?view=list');
+      expand.hidden = asPage && !s;
+      expand.setAttribute('aria-label', s ? `Open ${s.title} as a page` : 'Open the list as a page');
+      if (away || !s) {
+        panelChat?.show(null);
+        sessView.hidden = true;
+        sessKey = null;
+      }
+      if (away) return;
+      summary.hidden = Boolean(s);
+      if (s) {
+        sessView.hidden = false;
+        drawSession(s);
+      } else drawSummary(sum);
+    }
+
+    // Everything Home draws, from the list it has.
+    function draw() {
+      if (el.hidden || !last) return;
+      drawPanel();
+      drawOrchestrator();
     }
 
     /**
@@ -358,10 +619,10 @@
      * row's group between lists, so a row that moved group while another page was open is marked too.
      * @param {{data: object, summary?: object, kept?: boolean}} args  `summary`: home.cjs's for this list, when the page
      *   has it already; `kept`: the list is the one kept from the last visit (session.js readLast), so what changed
-     *   between it and the next is no move to mark, as the Live column says nothing of it either
+     *   between it and the next is no move to mark, as the chat's marks say nothing of it either
      */
     function update({ data, summary = null, kept = false }) {
-      const sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
+      sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
       const sameList = data === last;
       last = data;
       const { now, moved: found } = Home.moves(baseKept && !sameList ? null : groups, sum);
@@ -379,12 +640,9 @@
         orchAsked = asked;
         if (!first) readOrchestrator();
       }
-      drawOrchestrator();
       // A mark whose time is up, or whose session left Home, is forgotten.
       for (const [id, mark] of moved) if (!now.has(id) || Date.now() - mark.at >= MOVED_MS) moved.delete(id);
-      if (el.hidden) return;
-      drawSummary(sum);
-      drawLines();
+      draw();
     }
 
     // ---- The orchestrator.
@@ -465,21 +723,29 @@
           ended: endedFoot,
           placeholder: () => 'Ask about your sessions, answer for you, start one…',
           focusOnShow: false,
+          marks,
         });
         // One conversation on a page with more: not a tab's panel.
         chat.el.removeAttribute('role');
         chat.el.classList.add('home-chat');
-        talk.append(chat.el);
+        talk.prepend(chat.el);
       }
       return chat;
     }
 
     function drawOrchestrator() {
+      drawTalk();
+      if (!el.hidden) drawMarks();
+    }
+
+    function drawTalk() {
       if (el.hidden || !orch) return;
       if (orch.none) {
         orchLine.hidden = true;
-        talk.hidden = true;
         chat?.show(null);
+        // No conversation: the marks of what moved alone, once there is one.
+        talkNote.hidden = true;
+        talk.hidden = !lines.length;
         return;
       }
       const on = orch.settings?.on === true;
@@ -490,15 +756,16 @@
       orchLine.hidden = false;
       // Drawn again only when it changed, so the keyboard keeps its place on the link or Resume between lists.
       // Its own page's tabs, which Home does not show: its rail card is gone, and /s/<its id> alone opens Home.
-      const tabs = s ? [['chat', 'Chat'], ...(s.status === 'running' ? [['tui', 'TUI'], ['terminal', 'Terminal']] : [])] : [];
+      // Its Chat is here: its TUI and Terminal while it runs.
+      const tabs = s?.status === 'running' ? [['tui', 'TUI'], ['terminal', 'Terminal']] : [];
       const lineKey = JSON.stringify([words, resumable && s.id, s?.id, tabs.length]);
       if (lineKey !== orchLineKey) {
         orchLineKey = lineKey;
         orchLine.replaceChildren('Your orchestrator · ',
           h('a', { class: `home-orch-word${words.tone ? ` is-${words.tone}` : ''}`, href: MY_SETTINGS, title: 'Its settings, in My settings' }, words.text),
           ...(resumable ? [resumeButton(s)] : []),
-          ...(on && tabs.length ? [h('span', { class: 'home-orch-tabs' }, ' · Open its ', tabs.flatMap(([tab, label], i) => [
-            i ? ' · ' : '', h('a', { href: `/s/${s.id}?tab=${tab}`, 'aria-label': `Open your orchestrator's ${label}` }, label)]))] : []));
+          ...(on && tabs.length ? [h('span', { class: 'home-orch-tabs' }, tabs.flatMap(([name, label]) => [
+            ' · ', h('a', { href: `/s/${s.id}?tab=${name}`, 'aria-label': `Open your orchestrator's ${label}` }, label)]))] : []));
       }
       talk.hidden = false;
       if (!on) {
@@ -530,7 +797,13 @@
       clearInterval(timer);
       clearTimeout(orchTimer);
       timer = on ? setInterval(() => { if (last) update({ data: last }); }, TICK_MS) : 0;
-      if (!on) chat?.show(null);
+      if (!on) {
+        chat?.show(null);
+        panelChat?.show(null);
+        sessKey = null;
+        sheet = false;
+        marksDrawn = null;
+      }
       if (on) readOrchestrator();
       if (on && last) update({ data: last });
     }

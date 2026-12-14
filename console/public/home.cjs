@@ -5,10 +5,11 @@
 //   once, in the first of those that holds it. The rail's Home entry counts the same summary.
 //   Each section also has a `tree`, its rows as the rail nests them (W.railGroups): under the session they were
 //   started from, with sessions that share a pull request made one row.
-// - changes: what moved between two lists, as one line each for Home's Live column (asks you something, checks passed,
-//   opened draft PR #26700). The console keeps no log of them: the page writes them down as the lists come in.
+// - changes: what moved between two lists, as one line each (asks you something, checks passed, opened draft PR
+//   #26700), which Home draws as quiet marks in its orchestrator's chat. The console keeps no log of them: the page
+//   writes them down as the lists come in.
 // - What a person does from a row (canAnswer, fixMessage), and the words for their orchestrator's state (orchestratorWords),
-//   whose conversation Home holds under the summary.
+//   whose conversation fills Home's left column.
 //
 // One file for the page (a script that sets `WoodshedHome`) and the tests (required), as openPulls.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -30,7 +31,7 @@
 
   /**
    * @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs, nor
-   *   their orchestrator (console/orchestrator.mjs), whose conversation Home holds itself: a row and Live lines for it
+   *   their orchestrator (console/orchestrator.mjs), whose conversation Home holds itself: a row and marks of what moved for it
    *   would say again what it says there
    */
   function mine(sessions, { W, login, onePerson = false }) {
@@ -188,7 +189,7 @@
   /**
    * @param {object[]} sessions  the whole list
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
-   * @returns {{total: number, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
+   * @returns {{total: number, all: {rows: object[], tree: object[]}, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
    *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  each section
    *   with its `tree` too (treeOf)  `total`: how
    *   many sessions are the person's at all, so a first visit can be told from a quiet one; `sections` leaves out an
@@ -208,8 +209,17 @@
     // but it needs them all the same: Home's word counts it.
     const orchestratorAsks = (sessions ?? []).some((s) => s.orchestrator && (opts.onePerson || W.inMine(s, opts.login)) && W.asksPerson(s) && W.isLive(s));
     const groups = W.railGroups(own);
+    // Every session of the person's, for the panel's All sessions: its place on Home where it has one, else its status
+    // word, in the list's order.
+    const allRows = own.map((s) => {
+      const place = placeOf(s, W);
+      if (place) return { s, text: place.text, prs: place.prs };
+      const { word } = W.displayStatus(s);
+      return { s, text: `${word.charAt(0).toUpperCase()}${word.slice(1)}`, prs: W.shownPrs(s) };
+    });
     return {
       total: own.length,
+      all: { rows: allRows, tree: treeOf(allRows, 'all', groups, W) },
       orchestratorAsks,
       // `rows`: a session each, which the counts, the rail's word and the moves are of; `tree`: what the page draws.
       sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => ({ ...x, rows: rows[x.key], tree: treeOf(rows[x.key], x.key, groups, W) })),
@@ -231,7 +241,7 @@
     return summary.total ? { text: 'all clear', tone: 'done' } : null;
   }
 
-  // A status word's change, as the Live column says it. A change to any other word is not news on its own: a session
+  // A status word's change, as Home's marks say it. A change to any other word is not news on its own: a session
   // going from working to waiting on a job, say.
   const STATUS_LINES = {
     done: { text: 'done with its turn' },

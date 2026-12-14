@@ -177,6 +177,18 @@ test('only http, https and mailto become links: a reply cannot make a javascript
   assert.deepEqual(chat.inline('snake_case_name and 2*3*4'), [{ t: 'text', v: 'snake_case_name and 2*3*4' }], 'no emphasis inside words');
 });
 
+test('a link inside bold or emphasis is a link, not its brackets and address as text', () => {
+  const url = 'https://github.com/o/r/pull/205';
+  assert.deepEqual(chat.inline(`**Merge [r#205](${url}).**`), [
+    { t: 'b', v: `Merge [r#205](${url}).`, in: [{ t: 'text', v: 'Merge ' }, { t: 'a', v: 'r#205', href: url }, { t: 'text', v: '.' }] },
+  ]);
+  assert.deepEqual(chat.inline('*see `x` and https://example.com/a*'), [
+    { t: 'i', v: 'see `x` and https://example.com/a', in: [{ t: 'text', v: 'see ' }, { t: 'code', v: 'x' }, { t: 'text', v: ' and ' }, { t: 'a', v: 'https://example.com/a', href: 'https://example.com/a' }] },
+  ]);
+  assert.deepEqual(chat.inline('**[bad](javascript:alert(1))**')[0].in[0], { t: 'text', v: '[bad](javascript:alert(1)' }, 'the same links only, inside bold too');
+  assert.deepEqual(chat.inline('**plain**'), [{ t: 'b', v: 'plain' }], 'bold with nothing inside it stays one word');
+});
+
 test('a sent message waits until the record holds it, then goes; one never seen goes after ten minutes', () => {
   const now = Date.parse(at);
   // A file's path goes in the message itself (chat.js send), so the record holds the message as sent, its spaces aside.
