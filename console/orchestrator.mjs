@@ -9,19 +9,27 @@
 //                   pauses it for being idle nor stops it at its lifetime (`scheduledUntil`, fleet.holdForHours). At the
 //                   end it is stopped once its turn is over, never while it works (a turn still going 4 hours on is
 //                   stuck, and stopped all the same); the hold lasts until then. Outside them, `outside` says whether
-//                   it may be woken when something needs its person (`wake`) or stays off (`off`)
-//   only when needed  nothing here starts it: it runs when its person resumes it, on their own session limits
+//                   it is woken when something needs its person (`wake`) or stays off (`off`)
+//   only when needed  it is woken when something needs its person, and its person may resume it any time
 //
-// Waking it when something needs its person, outside its hours or in `needed`, is not built yet: the choice is kept for
-// it. Nor is `answering`: whether it sends the answers it drafts to its person's sessions (`send`) or leaves them for its
-// person to send (`draft`, the default) is kept, and its rules say to draft.
+// Woken (orchestratorWake.mjs): when one of its person's private sessions starts to ask them something, fails or stops
+// mid-work, or one of their pull requests turns ready to merge or to a failing check or changes asked for, and it is
+// not running, the console gathers what happened for WAKE_BATCH_MS, then resumes it (or starts it, if it never ran)
+// and types one note into it with what happened. A running one is sent nothing: it follows the sessions itself. A
+// woken one runs on its person's own idle pause, as any of their sessions does: the schedule holds it only in hours.
+//
+// Not built: `answering`. Whether it sends the answers it drafts to its person's sessions (`send`) or leaves them for
+// its person to send (`draft`, the default) is kept, and its rules say to draft.
 //
 // The schedule (createOrchestrators) runs on the console's tick. In working hours it starts the person's orchestrator, or
 // resumes it, once per stretch of hours: one its person stopped, or one that failed to start, is left until the next,
 // and one that stopped by itself (its container ended) is started again, a few times at most. A start the console
 // refuses (no Claude token yet, databases not made) is tried again after a while, and its reason is shown on My settings.
+// A wake the console refuses is shown there the same way, and not asked again until something else needs its person
+// after REFUSED_RETRY_MS.
 
 import logins from './public/logins.cjs';
+import { createWakeGatherer, wakeAllowed, wakeNote, WAKE_BATCH_MS } from './orchestratorWake.mjs';
 
 const { loginKey } = logins;
 
@@ -39,7 +47,7 @@ export const ORCHESTRATOR_TITLE = 'Orchestrator';
 export const ORCHESTRATOR_PROMPT = 'You are my orchestrator. Look at my sessions now, and tell me in a few lines what needs me, if anything. Then wait for me, or for something that needs me.';
 // A container that ended by itself in the hours is started again, at most this many times in one stretch of them.
 const RESTARTS_PER_STRETCH = 3;
-// A start the console refused is asked again after this.
+// A start the console refused is asked again after this; a wake, only for something that needs its person after it.
 const REFUSED_RETRY_MS = 10 * 60_000;
 // Days are looked at this far ahead for the next start: a week and the overnight stretch before it.
 const LOOK_AHEAD_DAYS = 8;
@@ -218,7 +226,8 @@ export function planFor({ settings, session, now, refusedAt = null }) {
 /**
  * What My settings' Right now row says.
  * @returns {{state: 'off'|'running'|'starting'|'failed'|'outside'|'paused'|'refused', until?: string, finishing?: boolean,
- *   next?: number|null, why?: string, sessionId: string|null}}
+ *   next?: number|null, why?: string, wake?: boolean, sessionId: string|null}}  wake: a refusal or failure of a wake, which
+ *   the next thing that needs its person tries again
  */
 export function statusOf({ settings, session, now, refused = null }) {
   const sessionId = session?.id ?? null;
@@ -231,25 +240,32 @@ export function statusOf({ settings, session, now, refused = null }) {
     return { state: 'running', ...(held && hours?.inHours ? { until: settings.to } : {}), sessionId };
   }
   if (['queued', 'starting'].includes(status)) return { state: 'starting', sessionId };
-  // A start that failed in these hours is left until the next (planFor): its reason is the session's.
-  if (status === 'failed' && hours?.inHours) return { state: 'failed', why: shortWhy(session.error ?? 'it did not start'), sessionId };
-  if (hours?.inHours && refused) return { state: 'refused', why: refused, sessionId };
+  // A start that failed in these hours is left until the next (planFor): its reason is the session's. Outside them, one
+  // a wake started is tried again at the next wake.
+  const wakes = wakeAllowed(settings, hours);
+  if (status === 'failed' && (hours?.inHours || wakes)) return { state: 'failed', why: shortWhy(session.error ?? 'it did not start'), ...(hours?.inHours ? {} : { wake: true }), sessionId };
+  if (refused && (hours?.inHours || wakes)) return { state: 'refused', why: refused, ...(hours?.inHours ? {} : { wake: true }), sessionId };
   if (settings.when === 'needed') return { state: 'paused', sessionId };
   if (hours && !hours.inHours) return { state: 'outside', next: hours.nextStart, sessionId };
   return { state: 'paused', sessionId };
 }
 
 /**
- * @param {{fleet: object, userSettings: object, start: (login: string) => Promise<{status: number, body: object}>,
+ * @param {{fleet: object, userSettings: object, start: (login: string, opts?: {note?: string}) => Promise<{status: number, body: object}>,
  *   resume: (login: string, id: string) => Promise<{status: number, body: object}>, allowed?: (login: string) => boolean,
- *   now?: () => number}} deps
- *   start and resume are New session's and Resume's own, with their checks (server.mjs startMine, resumeMine). `allowed`
- *   says whether the person may still use the console (a member): their setting outlives their removal from People, and
- *   neither they nor an admin could see or stop a private session started for them after it
+ *   prView?: (url: string) => object|null, now?: () => number, wakeBatchMs?: number}} deps
+ *   start and resume are New session's and Resume's own, with their checks (server.mjs startMine, resumeMine); a start
+ *   for a wake gives the note, which follows its first prompt. `allowed` says whether the person may still use the
+ *   console (a member): their setting outlives their removal from People, and neither they nor an admin could see or
+ *   stop a private session started for them after it. `prView` is the pull request chips' read (prChips.mjs view)
  */
-export function createOrchestrators({ fleet, userSettings, start, resume, allowed = () => true, now = Date.now }) {
+export function createOrchestrators({ fleet, userSettings, start, resume, allowed = () => true, prView = () => null, now = Date.now, wakeBatchMs = WAKE_BATCH_MS }) {
   // By login key: when a start was last refused, and why, so it is not asked again every tick.
   const refused = new Map();
+  // What of each person's needs them, looked at on every tick, and the changes gathered for a wake.
+  const gatherer = createWakeGatherer({ fleet, prView, now, batchMs: wakeBatchMs });
+  // Logins whose things the gatherer remembers: forgotten once their orchestrator is off.
+  const watched = new Set();
   // Once per stretch, by session: that it waits for its turn to end.
   const waitLogged = new Set();
   let ticking = false;
@@ -312,6 +328,61 @@ export function createOrchestrators({ fleet, userSettings, start, resume, allowe
     }
   }
 
+  const ACTIVE = new Set(['queued', 'starting', 'running', 'stopping']);
+  // By login key: the last note sent to a woken orchestrator, and what it said, while it may still be held for it.
+  const heldNotes = new Map();
+  const saidKey = (e) => `${e.what}:${e.id}:${e.number ?? ''}`;
+
+  /**
+   * One look at what needs the person, and a wake once what changed has been gathered long enough: their orchestrator
+   * resumed (or started, if it never ran) with one note of it. Nothing while it runs, or while the setting allows none.
+   */
+  async function wake(login) {
+    const key = loginKey(login);
+    const settings = userSettings.orchestrator(login);
+    const hours = runsOnHours(settings) ? hoursAt(settings, now()) : null;
+    const session = sessionOf(login);
+    const running = Boolean(session && ACTIVE.has(session.status));
+    const wakes = wakeAllowed(settings, hours) && !running;
+    gatherer.look(login, { wakes });
+    // It runs again (its hours began, or its person resumed it), or a wake is not allowed now: it sees for itself.
+    if (!wakes) {
+      if (gatherer.drop(login)) console.log('orchestrator: not woken, it runs or its setting wakes it no more', { login, running });
+      return;
+    }
+    const events = gatherer.due(login);
+    if (!events) return;
+    const last = refused.get(key);
+    if (last && now() - last.at < REFUSED_RETRY_MS) {
+      console.log('orchestrator: not woken, its last start was refused', { login, why: last.why, events: events.length });
+      return;
+    }
+    // A note from a wake whose start failed is still held for it, and goes in at its next start: what it says already is
+    // not said twice.
+    const held = new Set((session?.pendingMessages ?? []).map((m) => (typeof m === 'string' ? m : m?.text)));
+    const told = heldNotes.get(key);
+    const already = told && held.has(told.text) ? told.said : new Set();
+    const fresh = events.filter((e) => !already.has(saidKey(e)));
+    const note = fresh.length ? wakeNote(fresh, { started: !session }) : null;
+    // What it is about, without the titles: a session that has seen production data is named by its id alone.
+    const about = events.map((e) => ({ what: e.what, id: e.id, ...(e.number ? { number: e.number } : {}) }));
+    const answer = session ? await resume(login, session.id) : await start(login, { note: note ?? wakeNote(events, { started: true }) });
+    if (answer.status >= 300) {
+      const why = String(answer.body?.error ?? 'the console refused it');
+      console.log('orchestrator: not woken, the console refused its start', { login, why, events: about });
+      refused.set(key, { at: now(), why });
+      return;
+    }
+    refused.delete(key);
+    const woken = fleet.find(answer.body.id);
+    // A new one has the note after its first prompt; a resumed one gets it typed in once it is at its prompt.
+    if (session && woken && note) {
+      await fleet.send(woken, note);
+      heldNotes.set(key, { text: note, said: new Set([...already, ...fresh.map(saidKey)]) });
+    }
+    console.log(session ? 'orchestrator: resumed, something needs its person' : 'orchestrator: started, something needs its person', { login, id: answer.body.id, events: about });
+  }
+
   /** One look at every person with an orchestrator on, and every orchestrator the schedule holds. */
   async function tick() {
     if (ticking) return;
@@ -332,6 +403,23 @@ export function createOrchestrators({ fleet, userSettings, start, resume, allowe
         } catch (err) {
           console.error('orchestrator: schedule check failed', { login, message: String(err?.message ?? err).split('\n')[0] });
         }
+      }
+      // Waking, for everyone whose orchestrator is on and who may still use the console.
+      const on = new Set();
+      for (const login of userSettings.orchestratorLogins()) {
+        if (!allowed(login)) continue;
+        on.add(loginKey(login));
+        watched.add(loginKey(login));
+        try {
+          await wake(login);
+        } catch (err) {
+          console.error('orchestrator: wake check failed', { login, message: String(err?.message ?? err).split('\n')[0] });
+        }
+      }
+      for (const key of [...watched]) {
+        if (on.has(key)) continue;
+        gatherer.forget(key);
+        watched.delete(key);
       }
     } finally {
       ticking = false;

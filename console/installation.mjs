@@ -635,11 +635,12 @@ export async function createInstallation({ config: loaded, store, provider, trus
   }) : null;
   // Behind a hosting proxy nobody's write access is asked: the host says who is in.
   projectAccess = createProjectAccess({ config, githubFor, viewPrefs, signIn: () => !trusted && Boolean(auth?.enabled()), hosted: () => Boolean(trusted) });
-  // Each person's orchestrator, on their working hours (orchestrator.mjs): started and resumed with New session's and
-  // Resume's own checks, by the handler made just below, which it is first called through on a tick.
+  // Each person's orchestrator, on their working hours or woken when something needs them (orchestrator.mjs): started and
+  // resumed with New session's and Resume's own checks, by the handler made just below, which it is first called
+  // through on a tick. A start for a wake has the wake's note after its first prompt.
   const orchestrators = userSettings ? createOrchestrators({
-    fleet, userSettings,
-    start: (login) => handle.startMine(login, { prompt: ORCHESTRATOR_PROMPT, name: ORCHESTRATOR_TITLE, agent: 'claude' }, { orchestrator: true }),
+    fleet, userSettings, prView: (url) => prChips.view(url),
+    start: (login, { note = null } = {}) => handle.startMine(login, { prompt: note ? `${ORCHESTRATOR_PROMPT}\n\n${note}` : ORCHESTRATOR_PROMPT, name: ORCHESTRATOR_TITLE, agent: 'claude' }, { orchestrator: true }),
     resume: (login, id) => handle.resumeMine(login, id),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
   }) : null;

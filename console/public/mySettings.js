@@ -1245,13 +1245,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       return { word: now.until ? `Running · until ${now.until}` : 'Running', cls: 'pill is-work', help: 'It runs on your Claude plan, like your other private sessions, and uses it only while it works.' };
     }
     if (now.state === 'starting') return { word: 'Starting', cls: 'pill is-work', help: 'It is starting, as any of your sessions does.' };
-    if (now.state === 'failed') return { word: 'Did not start', cls: 'pill is-bad', help: `${sentence(now.why)} It is tried again when your hours next begin, or Resume it from its page.` };
-    if (now.state === 'refused') return { word: 'Not started', cls: 'pill is-warn', help: `${sentence(now.why)} It is tried again in a few minutes.` };
+    if (now.state === 'failed') return { word: 'Did not start', cls: 'pill is-bad', help: `${sentence(now.why)} ${now.wake ? 'It is tried again when something next needs you' : 'It is tried again when your hours next begin'}, or Resume it from its page.` };
+    if (now.state === 'refused') return { word: 'Not started', cls: 'pill is-warn', help: `${sentence(now.why)} ${now.wake ? 'It is tried again when something next needs you, after a few minutes.' : 'It is tried again in a few minutes.'}` };
     if (now.state === 'outside') {
       const next = now.next ? new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: o.timeZone }).format(now.next) : null;
       return { word: 'Outside your hours', cls: 'pill', help: next ? `It starts ${next}.` : 'It starts when your hours begin.' };
     }
-    return { word: 'Paused', cls: 'pill', help: 'Resume it from its page when you want it.' };
+    return { word: 'Paused', cls: 'pill', help: o.when === 'needed' ? 'It wakes when something needs you. Resume it from its page any time.' : 'Resume it from its page when you want it.' };
   }
   function orchestratorGroup() {
     if (!orch) return null;
@@ -1259,7 +1259,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const disabled = busy.has('orchestrator') || !me.available;
     const zone = o.timeZone ?? browserZone;
     const rows = [line('Orchestrator', [
-      o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It runs when you resume it, and pauses as your other sessions do.')
+      o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It wakes when something needs you, and pauses as your other sessions do.')
         : 'Off. Home still shows what needs you and the Live feed, worked out by the console, with no conversation.',
       ' ', orchStatus,
     ], seg('Orchestrator', [['on', 'on', 'Turn your orchestrator on'], ['off', 'off', 'Turn your orchestrator off']], o.on ? 'on' : 'off',
@@ -1267,8 +1267,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     if (o.on) {
       rows.push(line('When it runs', o.when === 'hours'
         ? 'Always running in your hours, so it answers in seconds. Outside them, as you choose below.'
-        : 'Nothing starts it by itself: resume it when you want it. Waking it when something needs you is not built yet.',
-      seg('When it runs', [['hours', 'working hours', 'Always running in your working hours'], ['needed', 'only when needed', 'Running only when you resume it']], o.when,
+        : 'It wakes when one of your sessions asks you something, fails or stops mid-work, or a pull request of yours is ready to merge or needs a fix, and tells you what. Resume it any time too.',
+      seg('When it runs', [['hours', 'working hours', 'Always running in your working hours'], ['needed', 'only when needed', 'Running when something needs you, or when you resume it']], o.when,
         (v) => saveOrchestrator({ when: v }, 'Saved.'), disabled), { id: 'my-orchestrator-when' }));
       if (o.when === 'hours') {
         if (!orchTyped) {
@@ -1293,7 +1293,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           hoursStatus));
         rows.push(line('Outside those hours', o.outside === 'off'
           ? 'Nothing wakes it. Home still lists what happened, and it catches you up when your hours start.'
-          : 'Kept for waking it when something needs you, which is not built yet: until then it stays off outside your hours.',
+          : 'It wakes when one of your sessions asks you something, fails or stops mid-work, or a pull request of yours is ready to merge or needs a fix, and tells you what.',
         seg('Outside those hours', [['wake', 'wake when something needs me', 'Wake it outside your hours when something needs you'], ['off', 'stay off', 'Keep it off outside your hours']], o.outside,
           (v) => saveOrchestrator({ outside: v }, 'Saved.'), disabled), { id: 'my-orchestrator-outside' }));
       }

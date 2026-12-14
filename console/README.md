@@ -1251,11 +1251,28 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   started once per stretch of hours: one its person stopped, or one that failed to start, waits for the next; one that
   stopped by itself starts again, three times at most. A start the console refused is tried again after 10 minutes,
   and Right now says why. Turned off, it starts no more, and one running goes back on its person's own limits.
-- Not built yet, and kept for it: waking it when something needs its person (outside the hours with `wake`, or with
-  `needed`), and `send`, sending the answers it is sure of. Its rules say to draft.
+- **Woken when something needs its person** (`console/orchestratorWake.mjs`), with `needed`, or with `hours` and
+  **Outside those hours** `wake` while outside them; `off` outside them, or the orchestrator off, wakes nothing. What
+  counts is what its rules tell it to speak about: one of the person's private sessions starts to ask them something
+  (on its screen, or a question to the session that started it), fails, or stops by itself mid-work (its container
+  ended, or a limit paused it while it worked; not one its person stopped), or one of their pull requests (the chips'
+  read, `prChips.mjs`) turns ready to merge, or to a failing check or changes requested. Each is a change against the
+  last look, so what was already so at the console's start or when it was turned on is no news; the orchestrator's own
+  changes never count. What changes is gathered for 30 seconds (`WAKE_BATCH_MS`) and what is still so then is told in
+  one note: the stopped orchestrator is resumed and the note typed in once it is at its prompt, or, if it never ran,
+  started with the note after its first prompt, e.g. `[Woodshed] While you were stopped: "Retry sync" (a1b2c3d4) asks
+  you something · "Fix login" (e5f6a7b8): PR #26352 checks failed.` A session that has seen production data is named
+  by its title and id alone. A running orchestrator is sent nothing: it follows the sessions itself. A woken one is not
+  held: it pauses on its person's own idle pause (My session timeouts). A refused start (no Claude token, databases not
+  ready) is shown in Right now, and no wake is tried again until something needs the person 10 minutes after it.
+  Shared sessions assigned to the person do not wake it.
+- Not built yet, and kept for it: `send`, sending the answers it is sure of. Its rules say to draft.
 - The console logs `orchestrator: started for working hours`, `resumed for working hours`, `not started` with `why`,
   `working hours ended, stopping once its turn is over`, `stopping, its working hours ended` and `back on its person's
-  session limits`, and `userSettings: orchestrator changed` with what was saved.
+  session limits`, and `userSettings: orchestrator changed` with what was saved. A wake logs `orchestrator: resumed,
+  something needs its person` or `started, something needs its person` with the `events` (what and the session's id,
+  never a title), `not woken, the console refused its start` with `why`, `not woken, its last start was refused`, and
+  `not woken, it runs or its setting wakes it no more` for changes gathered when it ran again or the setting changed.
 
 ### Sessions that start sessions
 
