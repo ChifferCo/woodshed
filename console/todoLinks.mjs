@@ -55,7 +55,9 @@ export function parseLink(raw) {
   if (notion) {
     const id = NOTION_ID_RE.exec(notion[1].split(/[?#]/)[0])?.[1] ?? null;
     if (id) {
-      const slug = notion[1].split(/[?#]/)[0].split('/').pop().replace(new RegExp(`-?${id}$`), '');
+      // The page's title words come before its id in the last segment: Title-words-<id>.
+      const last = notion[1].split(/[?#]/)[0].split('/').pop();
+      const slug = last.endsWith(id) ? last.slice(0, -id.length) : '';
       const words = slug.replace(/-/g, ' ').trim();
       return { url, kind: 'notion', label: words ? `Notion: ${words}` : 'Notion page', ref: { pageId: id } };
     }
