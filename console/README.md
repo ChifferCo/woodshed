@@ -12,7 +12,9 @@ one row: a **Mine | Everyone** switch, **+ New session**, and on Everyone a **Pe
 of its own: `/all` (Everyone) shows the shared sessions in the pane, with a status filter, and `/` (Mine) shows New
 session. **People** filters Everyone by who started a session (it takes several people; `?by=<login>,<login>` in
 the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
-`all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, with a **Live**
+`all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, each nested as
+the rail nests them (under the session they were started from, `2 of 7 sessions`, and one row for sessions sharing a
+pull request), with a **Live**
 column of what changed while the page was open, all from the session list and its live stream, with no model call
 (`public/home.cjs`, designSystem/components/Home). A Needs you row whose session runs has an **Answer** box and a Needs
 a fix row **Tell it to fix** (fixed words: what failed and where to read why), each sent to that session as its own

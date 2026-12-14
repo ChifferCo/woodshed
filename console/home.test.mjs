@@ -511,3 +511,105 @@ test('a row whose session can start again shows the Resume it is handed, beside 
   assert.ok(find(find(home.el, 'is-compact'), 'resume-it'));
   assert.ok(asked.includes('d'));
 });
+
+// Home's sections nest as the rail does (home.cjs treeOf): a parent of allen's, live, with pieces of its work in several
+// sections, two of which share a pull request.
+function family() {
+  const kid = (id, fields) => mine(id, { startedFrom: 'p', ...fields });
+  return [
+    mine('p', { title: 'Plan the billing page' }),
+    kid('asks', { state: 'needs-you' }),
+    kid('fails', { state: 'done', prs: [pr(7, { checks: { pass: 44, fail: 2, pending: 0, total: 46 } })] }),
+    kid('ready1', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    kid('ready2', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    kid('works'),
+    mine('alone', { state: 'done', prs: [pr(9, { review: 'approved' })] }),
+  ];
+}
+const shape = (nodes) => nodes.map((n) => ({ [n.row ? 'row' : 'head']: n.row ? [n.row.s.id, ...n.row.also.map((o) => o.id)] : n.head.id, ...(n.group && { group: n.group }), ...(n.kids.length && { kids: shape(n.kids) }) }));
+
+test('each section nests its rows under the session they were started from, with a head line for a parent not in it', () => {
+  const summary = Home.summarize(family(), opts);
+  const tree = Object.fromEntries(summary.sections.map((x) => [x.key, shape(x.tree)]));
+  assert.deepEqual(tree.needs, [{ head: 'p', group: { shown: 1, total: 5 }, kids: [{ row: ['asks'] }] }]);
+  assert.deepEqual(tree.fix, [{ head: 'p', group: { shown: 1, total: 5 }, kids: [{ row: ['fails'] }] }]);
+  assert.deepEqual(tree.ready, [{ head: 'p', group: { shown: 2, total: 5 }, kids: [{ row: ['ready1', 'ready2'] }] }, { row: ['alone'] }],
+    'the two on #8 are one row, counted as both');
+  assert.deepEqual(tree.progress, [{ row: ['p'], group: { shown: 1, total: 5 }, kids: [{ row: ['works'] }] }], 'the parent\'s own row heads its group');
+  // The counts, the rail's word and the moves are of sessions, as before.
+  assert.deepEqual(summary.counts, { needs: 1, fix: 1, ready: 3, progress: 2 });
+  assert.equal(summary.sections.find((x) => x.key === 'ready').rows.length, 3);
+});
+
+test('sessions that share a pull request are one row under the one that started the other, never in Needs you', () => {
+  const both = [
+    mine('k', { startedFrom: 'p', state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    mine('p', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
+  ];
+  const ready = Home.summarize(both, opts).sections.find((x) => x.key === 'ready');
+  assert.deepEqual(shape(ready.tree), [{ row: ['p', 'k'] }], 'the parent leads the row, though the child came first');
+  const asking = [mine('a', { state: 'needs-you', prs: [pr(8)] }), mine('b', { state: 'needs-you', prs: [pr(8)] })];
+  assert.deepEqual(shape(Home.summarize(asking, opts).sections[0].tree), [{ row: ['a'] }, { row: ['b'] }], 'each asks its own question');
+});
+
+test('a parent that is not live, or someone else\'s, nests nothing, as on the rail', () => {
+  const stopped = [mine('p', { status: 'stopped', state: null, stoppedAt: '2026-12-01T10:00:00Z' }), mine('k', { startedFrom: 'p' })];
+  assert.deepEqual(shape(Home.summarize(stopped, opts).sections.find((x) => x.key === 'progress').tree), [{ row: ['k'] }]);
+  const apart = [mine('p'), mine('k', { startedFrom: 'p', startedApart: true })];
+  assert.deepEqual(shape(Home.summarize(apart, opts).sections[0].tree), [{ row: ['p'] }, { row: ['k'] }]);
+});
+
+test('the page draws a section\'s tree: a head line with its count, rows indented under it, and both names on a shared row', () => {
+  const { home, find } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: family() } });
+  const ready = find(home.el, 'is-ready');
+  const head = find(ready, 'is-head');
+  assert.equal(head.attrs['data-session'], 'p');
+  assert.equal(find(head, 'home-group-count').textContent, '2 of 5 sessions');
+  const sub = find(ready, 'home-sub');
+  assert.equal(sub.attrs['aria-label'], 'Started from Plan the billing page');
+  const titles = [];
+  const walk = (n) => { if (typeof n !== 'object') return; if (n.className === 'home-row-title') titles.push(n.textContent); n.children.forEach(walk); };
+  walk(sub);
+  assert.deepEqual(titles, ['Session ready1', 'Session ready2']);
+  // The parent's own row carries the count when it is in the section.
+  const progress = find(home.el, 'is-progress');
+  assert.equal(find(progress, 'home-group-count').textContent, '1 of 5 sessions');
+  assert.ok(!find(progress, 'is-head'));
+});
+
+test('a session on two pull requests joins both their rows, so each pull request is drawn once', () => {
+  const draft = (n) => pr(n, { state: 'draft' });
+  const sessions = [mine('a', { prs: [draft(1)] }), mine('b', { prs: [draft(2)] }), mine('c', { prs: [draft(1), draft(2)] })];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['a', 'b', 'c'] }]);
+  assert.deepEqual(tree[0].row.prs.map((p) => p.url).sort(), [url(1), url(2)]);
+});
+
+test('a shared row\'s count is of its own sessions\' pieces, never of one merely on the same pull request', () => {
+  // c was started from q on #2; p and q are unrelated, both on #1. The p · q row heads c, which is q's alone.
+  const sessions = [
+    mine('c', { startedFrom: 'q', prs: [pr(2, { state: 'draft' })] }),
+    mine('p', { prs: [pr(1, { state: 'draft' })] }),
+    mine('q', { prs: [pr(1, { state: 'draft' })] }),
+  ];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['p', 'q'], group: { shown: 1, total: 1 }, kids: [{ row: ['c'] }] }], 'one of q\'s, not 1 of 0');
+  // A head over a row shared with a session that is not its own piece counts its piece alone.
+  const mixed = [
+    mine('h'),
+    mine('k', { startedFrom: 'h', state: 'done', prs: [pr(3, { review: 'approved' })] }),
+    mine('x', { state: 'done', prs: [pr(3, { review: 'approved' })] }),
+  ];
+  const ready = Home.summarize(mixed, opts).sections.find((x) => x.key === 'ready').tree;
+  assert.deepEqual(shape(ready), [{ head: 'h', group: { shown: 1, total: 1 }, kids: [{ row: ['k', 'x'] }] }]);
+});
+
+test('three generations on one pull request are one row, led by the eldest, and drawn', () => {
+  const draft = () => [pr(5, { state: 'draft' })];
+  // Listed child first: the middle one must not lead, or the row would sit under itself and never be drawn.
+  const sessions = [mine('c', { startedFrom: 'm', prs: draft() }), mine('m', { startedFrom: 'g', prs: draft() }), mine('g', { prs: draft() })];
+  const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
+  assert.deepEqual(shape(tree), [{ row: ['g', 'c', 'm'] }]);
+});

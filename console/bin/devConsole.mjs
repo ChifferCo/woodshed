@@ -16,7 +16,8 @@
 // session on that codex, whose pane bar's agent switch starts a stand-in claude or codex beside it (session/agents.mjs).
 // /home holds @local's orchestrator's conversation, a stand-in claude at /s/c1a0de0c (DEV_CONSOLE_ORCHESTRATOR=off turns
 // it off), and acts on two more: /s/c1a0de0a asked a question (Answer), /s/c1a0de0f fails a check with
-// DEV_CONSOLE_PR_STATES=1 (Tell it to fix).
+// DEV_CONSOLE_PR_STATES=1 (Tell it to fix). Both are pieces of /s/5747ed01's work, as are /s/5747ed02 and /s/5747ed05,
+// which share pull request #26329 with the states on: Home nests each section's rows under it, as the rail does.
 // DEV_CONSOLE_APP_PORTS=7701-7703 puts session apps on those ports of localhost, in place of `<id>.apps.localhost`.
 // DEV_CONSOLE_SESSION_APP=1, in a session (SESSION_ID set), also answers under the session's app name,
 // `<SESSION_ID>.<SESSION_APP_DOMAIN>`, as Woodshed's own app does behind the console's app proxy (scripts/devConsoleApp.sh).
@@ -382,6 +383,17 @@ Verdict: APPROVE
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, hasShell: true,
     branch: 'woodshed/local-5747ed04', startedFrom: '5747ed01', startedApart: true,
   }),
+  // Another piece of 5747ed01's, on the same pull request as 5747ed02 once DEV_CONSOLE_PR_STATES gives that one #26329:
+  // Home makes the two one row, under 5747ed01 (home.cjs, treeOf).
+  session('5747ed05', null, 'Cover the invoice totals with tests', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, hasShell: true,
+    branch: 'woodshed/local-5747ed05', startedFrom: '5747ed01',
+  }),
+  // At work under 5747ed01, which is at work too: on Home, 5747ed01's own In progress row heads its group.
+  session('5747ed06', null, 'Write the billing page copy', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, hasShell: true,
+    branch: 'woodshed/local-5747ed06', startedFrom: '5747ed01',
+  }),
   session('7a1e7ed1', null, 'Why order 42 shows as unpaid', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'working', stoppedAt: null, stopReason: null, prUrl: null, hasShell: true, editor: true,
     taintedAt: new Date(Date.now() - 12 * 60_000).toISOString(), taintNoticedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
@@ -466,13 +478,13 @@ Verdict: APPROVE
   })] : []),
   // Done with its turn on a question it asked (fleet.mjs noteQuestion): Needs you on Home, with an Answer box.
   ...(asksChat ? [session(ASKS_CHAT_ID, null, 'Retry webhook deliveries on a 429', {
-    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, startedFrom: '5747ed01',
     askedAt: now, askedOf: '5747ed01', askedSettled: false, askedLastAt: null,
     lastMessage: { role: 'assistant', at: now, text: ASKS_QUESTION },
     ref: asksChat.ref, endpoint: { host: '127.0.0.1', statusPort: asksChat.port, termPort: asksChat.termPort ?? asksChat.port },
   })] : []),
   ...(fixChat ? [session(FIX_CHAT_ID, null, 'Keep the time zone on recurring invoices', {
-    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, startedFrom: '5747ed01',
     ref: fixChat.ref, endpoint: { host: '127.0.0.1', statusPort: fixChat.port, termPort: fixChat.termPort ?? fixChat.port },
   })] : []),
   ...(realClaude ? [session(REAL_ID, null, 'Real claude on a clone of this checkout', {
@@ -559,6 +571,9 @@ if (prStates) {
     const number = byTitle.get(s.title);
     if (number) s.prUrl = `https://github.com/example-org/example-repo/pull/${number}`;
   }
+  // 5747ed05 works on 5747ed02's pull request, so the two share it.
+  const shares = sessions.find((s) => s.id === '5747ed05');
+  if (shares) shares.prUrl = sessions.find((s) => s.id === '5747ed02')?.prUrl ?? null;
   console.log('dev console: made-up pull request states, change one with devPrStates.mjs', { file: prStates.statesFile });
 }
 // The Analytics page's made-up history: sessions taken off the list over 90 days, and the pull requests GitHub's search

@@ -57,8 +57,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   fix, **Resume** on one stopped that can start again, all quiet (`btn-plain`), and **Open**. Under the summary, the
   person's orchestrator's own Chat, with its word on the head (a link to My settings) and a quiet **Resume** when it
   is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs
-  you, Needs a fix,
-  Ready to merge, In progress · nothing for you yet; an empty group is left out. With nothing in the first three, a
+  you, Needs a fix, Ready to merge, In progress · nothing for you yet; an empty group is left out. Within each group,
+  rows nest under the session they were started from as the rail's cards do (a head line with `2 of 7 sessions` for a
+  parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three, a
   `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
 - The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest
   first, said in words with its tone (`wait`, `bad`, `green`), the last minute's on `amber-tint`. A row that moved group
