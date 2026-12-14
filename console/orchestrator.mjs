@@ -27,6 +27,11 @@
 // The note carries none of a session's words, and a session that has seen production data sends it nothing: its start
 // token, which every message needs, does nothing once it is tainted.
 //
+// One that is on but has never run has no session to send to: a message for it is held on the session that sent it
+// (sessionStarts.mjs, POST /orchestrator/messages), and typed into the first one to run (deliverHeld), whoever starts
+// it. A question held so is an `asked` change like any (of UNSTARTED_ORCHESTRATOR), so the watch starts one for it,
+// as its When it runs setting lets a wake.
+//
 // Not built yet: `answering`: whether it sends the answers it drafts to its person's sessions (`send`) or leaves them
 // for its person to send (`draft`, the default) is kept, and its rules say to draft.
 //
@@ -50,6 +55,9 @@ export const ORCHESTRATOR_DEFAULTS = Object.freeze({
 });
 // Its title on the rail, and the name it starts with: no Haiku naming for a session that does one job.
 export const ORCHESTRATOR_TITLE = 'Orchestrator';
+// Whom a question is asked of when it is the person's orchestrator and none has run yet (fleet.noteQuestion's `to`):
+// no session id, which is eight hex digits.
+export const UNSTARTED_ORCHESTRATOR = 'orchestrator';
 // What it is told at its first start. Its rules (session/orchestrator.md) say the rest.
 export const ORCHESTRATOR_PROMPT = 'You are my orchestrator. Look at my sessions now, and tell me in a few lines what needs me, if anything. Then wait for me, or for something that needs me.';
 // A container that ended by itself in the hours is started again, at most this many times in one stretch of them.
@@ -294,6 +302,8 @@ export function prStandingOf(pr) {
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'stopping']);
 // The console's idle pause (sessions.mjs): a session paused for having nothing to do left no work unfinished.
+// An orchestrator a held message can be typed into: the fleet holds it until it is at its prompt.
+const UP = new Set(['queued', 'starting', 'running']);
 const IDLE_PAUSE_RE = /^idle for /;
 
 /**
@@ -302,7 +312,7 @@ const IDLE_PAUSE_RE = /^idle for /;
  * @param {(url: string) => object|null} prView  prChips' view: null for one not read yet
  * @param {object|null} before  the last snapshot, whose pull requests not read now keep their standing
  * @returns {{status: string, state: string|null, ranAs: string|null, prs: Record<string, string|null>, unread: string[],
- *   asked: string|null}}  `asked`: the question it has open (fleet.noteQuestion), of whom and since when
+ *   asked: string|null}}  `asked`: since when it has a question open (fleet.noteQuestion), of anyone
  *   `unread`: pull requests the session already had when the watch first saw it, not read yet: their first read is
  *   where they stand, not a change (a console that just started has read none)
  */
@@ -318,7 +328,9 @@ export function snapshotOf(session, prView, before = null) {
   // The agent's state while it ran: kept across its stop, which clears it, to tell a stop mid-turn from one at rest.
   // A run that starts again forgets the last one's: a stop before this run's agent came up left its work unfinished.
   const ranAs = session.status === 'queued' ? null : session.status === 'running' && session.state ? session.state : before?.ranAs ?? null;
-  const asked = session.askedAt && session.askedOf ? `${session.askedOf}@${session.askedAt}` : null;
+  // By when it was asked: a held question typed into the orchestrator once one runs then names it (fleet.questionReached),
+  // the same question still.
+  const asked = session.askedAt && session.askedOf ? session.askedAt : null;
   return { status: session.status, state: session.state ?? null, ranAs, prs, unread, asked };
 }
 
@@ -548,7 +560,8 @@ export function createOrchestrators({
     const before = seen.get(session.id) ?? null;
     const after = snapshotOf(session, prView, before);
     seen.set(session.id, after);
-    const changes = changesOf(session, before, after, { orchestratorId: after.asked ? sessionOf(session.owner)?.id ?? null : null });
+    const of = !after.asked ? null : session.askedOf === UNSTARTED_ORCHESTRATOR ? UNSTARTED_ORCHESTRATOR : sessionOf(session.owner)?.id ?? null;
+    const changes = changesOf(session, before, after, { orchestratorId: of });
     if (!changes.length) return;
     // Gathered only for someone whose orchestrator is on: the setting is read again when the note is written.
     if (!userSettings.orchestrator(session.owner).on) return;
@@ -609,6 +622,8 @@ export function createOrchestrators({
       refused.delete(key);
       target = fleet.find(answer.body.id);
       if (!target) return;
+      // Before the note, which says a question is in its message: the watch below may have typed it in already.
+      await deliverHeld(target);
     }
     // Held by the fleet until its agent is at its prompt, as any message: while it starts, works, or asks its person.
     const outcome = await fleet.send(target, noteFor(told, { running: plan.running }));
@@ -623,12 +638,42 @@ export function createOrchestrators({
    * @returns {() => void}  stops it
    */
   function watch() {
-    for (const session of fleet.sessions()) observe(session);
+    const delivering = (session) => deliverHeld(session).catch((err) => console.error('orchestrator: held messages not sent', { id: session.id, message: String(err?.message ?? err).split('\n')[0] }));
+    for (const session of fleet.sessions()) {
+      observe(session);
+      delivering(session);
+    }
     return fleet.onChange((id) => {
       const session = fleet.find(id);
-      if (session) observe(session);
-      else seen.delete(id);
+      if (session) {
+        observe(session);
+        delivering(session);
+      } else seen.delete(id);
     });
+  }
+
+  /**
+   * Types into an orchestrator that is up (or on its way) the messages its person's sessions held for one while none had
+   * run, each from its sender, in the order sent: the fleet holds them until it is at its prompt. Whoever started it (the
+   * watch for a question, its hours, its person), it gets them. Taken off the sender first, so a change that comes while
+   * one is sent sends nothing twice. A sender that has seen production data since sends nothing.
+   */
+  async function deliverHeld(target) {
+    if (!target?.orchestrator || !target.owner || !UP.has(target.status) || !fleet.takeForOrchestrator) return;
+    for (const from of fleet.sessions()) {
+      if (!from.forOrchestrator?.length || from.orchestrator || !from.owner || loginKey(from.owner) !== loginKey(target.owner)) continue;
+      const held = fleet.takeForOrchestrator(from);
+      if (from.taintedAt) {
+        console.log('orchestrator: held messages dropped, the session has seen production data since', { id: from.id, held: held.length });
+        continue;
+      }
+      for (const m of held) {
+        const outcome = await fleet.send(target, m.text, m.whole ? { whole: m.whole, fileName: m.fileName } : {});
+        fleet.noteMessage?.({ from, to: target, text: m.said, question: m.question, unconfirmed: outcome === 'unknown' });
+        console.log('orchestrator: held message sent, it runs now', { login: target.owner, id: target.id, from: from.id, question: m.question, outcome });
+      }
+      if (from.askedOf === UNSTARTED_ORCHESTRATOR) fleet.questionReached?.(from, target.id);
+    }
   }
 
   /** The tick's look at every session's pull requests. */

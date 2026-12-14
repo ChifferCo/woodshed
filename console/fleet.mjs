@@ -1152,6 +1152,26 @@ export function createFleet({
     update(session, { askedAt: nowIso(), askedOf: to, askedSettled: false, askedLastAt: null });
     console.log('fleet: session asked a question', { id: session.id, of: to });
   }
+  // A question to the person's orchestrator, made before it ever ran, is noted as asked of `orchestrator.mjs`'s
+  // UNSTARTED_ORCHESTRATOR; once one runs and the question is typed into it, it names that session, from the same time.
+  function questionReached(session, to) {
+    if (!session.askedAt || session.askedOf === to) return;
+    update(session, { askedOf: to });
+  }
+
+  // Messages for the person's orchestrator, sent before it ever ran (sessionStarts.mjs): kept on the session that sent
+  // them, a stop of it included, until one runs and they are typed into it (orchestrator.mjs, deliverHeld).
+  function holdForOrchestrator(session, message) {
+    update(session, { forOrchestrator: [...(session.forOrchestrator ?? []), message] });
+    console.log('fleet: message held for an orchestrator that has not run', { id: session.id, held: session.forOrchestrator.length });
+  }
+  /** @returns {object[]}  the messages it held for the orchestrator, taken off it */
+  function takeForOrchestrator(session) {
+    const held = session.forOrchestrator ?? [];
+    if (held.length) update(session, { forOrchestrator: null });
+    return held;
+  }
+
   function answered(session, why) {
     if (!session.askedAt) return;
     update(session, { askedAt: null, askedOf: null, askedSettled: null, askedLastAt: null });
@@ -4353,7 +4373,7 @@ export function createFleet({
   }
 
   return {
-    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'),
+    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,

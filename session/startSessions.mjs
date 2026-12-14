@@ -69,7 +69,8 @@ Commands:
       --wait             then wait for it to work on it, and print what it said
   reply ("<message>" | --prompt-file <file> | -) [--wait]
                          the same, to the session that started this one; for a session your person started
-                         themselves, to their orchestrator while they have it on
+                         themselves, to their orchestrator while they have it on (held for one that has not run yet,
+                         which a --question starts)
       --question         (send or reply) it asks something and waits for the answer: the console shows this session
                          as asking its person until it is sent a message or works again
   wait <id> [--reply]    until it is done, needs its person, or stopped (--reply: until it has worked on what was sent)
@@ -380,6 +381,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     if (command === 'send' || command === 'reply') {
       let to;
       let toOrchestrator = false;
+      let unstarted = false;
       let words = args;
       if (command === 'send') {
         [to, ...words] = args;
@@ -391,13 +393,20 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
         if (!startedFrom && !orchestrator) throw new Refused('no session started this one, and your person has no orchestrator on: ask your person here, and end your turn');
         to = (startedFrom ?? orchestrator).id;
         toOrchestrator = !startedFrom;
+        // On, but it has never run: no session to name yet. The console keeps the message for it.
+        unstarted = toOrchestrator && !to;
       }
       // A question waits for its answer with the turn ended, which shows this session as asking; waiting in the turn
       // would not, and the answer comes typed in either way.
       if (flags.question && flags.wait) throw new Refused('--question asks and ends the turn: leave out --wait, and the answer comes typed in here');
       const said = await words2text(words, 'give the message: in quotes, --prompt-file <file>, or - to read it from stdin');
-      const sent = await call('POST', `/sessions/${to}/messages`, { text: said, ...(flags.question ? { question: true } : {}) });
+      const sent = await call('POST', unstarted ? '/orchestrator/messages' : `/sessions/${to}/messages`, { text: said, ...(flags.question ? { question: true } : {}) });
       if (flags.json && !flags.wait) return say(JSON.stringify(sent)), 0;
+      if (sent.notStarted) {
+        return say(`Held for your person's orchestrator, which has not run yet: it gets it as it starts. ${flags.question
+          ? 'Your question starts it, when its When it runs setting on My settings lets it be woken; the answer comes typed in here.'
+          : 'A message alone does not start it: send it with --question to ask it something and have it started.'}`), 0;
+      }
       const named = toOrchestrator ? `your person's orchestrator (session ${to})` : `session ${to}`;
       say(sent.held ? `Held for ${named}: it gets it once it is at its prompt (${sent.session?.status}${sent.session?.state ? `, ${sent.session.state}` : ''})`
         : `Sent to ${named}${sent.unknown ? ' (the console did not hear back in time: it may have gone in)' : ''}`);

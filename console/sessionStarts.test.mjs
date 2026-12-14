@@ -10,7 +10,7 @@ const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -21,6 +21,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
     noted: [],
     noteMessage({ from, to, text, question, unconfirmed }) { fleet.noted.push([from.id, to.id, text, Boolean(question), ...(unconfirmed ? ['unconfirmed'] : [])]); },
     noteQuestion(session, { to }) { fleet.questions.push(['asked', session.id, to]); session.askedAt = 'now'; },
+    holdForOrchestrator(session, message) { session.forOrchestrator = [...(session.forOrchestrator ?? []), message]; },
     clearQuestion(session) { if (session.askedAt) fleet.questions.push(['answered', session.id]); session.askedAt = null; },
     // As the fleet's send: a message that went in, or is held to, answers a question it asked; one left in its box not.
     answerOnSend(session, outcome) { if (outcome !== 'in-box') fleet.clearQuestion(session); },
@@ -42,7 +43,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -791,6 +792,42 @@ test('a session its person started replies to their orchestrator while it is on,
   // Off: none named, so `reply` says what it always said.
   on.delete('joel');
   assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator, null);
+});
+
+test('an orchestrator on but never run is named with no id; a message for it waits on the session, a question noted', async (t) => {
+  const { token, session, sessions, on } = withOrchestrator();
+  on.delete('joel');
+  const turnedOn = new Set(['joel']);
+  const api = await serve({ sessions, orchestratorOf: (login) => on.get(login) ?? null, orchestratorOn: (login) => turnedOn.has(login), send: async () => 'queued' });
+  t.after(api.close);
+  const listed = await api.call('GET', '/sessions', { token });
+  assert.deepEqual(listed.body.orchestrator, { id: null, title: 'Orchestrator', status: 'not started', notStarted: true });
+
+  const asked = await api.call('POST', '/orchestrator/messages', { token, body: { text: 'Merge now, or after QA?', question: true } });
+  assert.equal(asked.status, 200);
+  assert.equal(asked.body.notStarted, true);
+  assert.deepEqual(api.fleet.sent, [], 'nothing to type it into yet');
+  assert.deepEqual(api.fleet.questions, [['asked', session.id, 'orchestrator']], 'asked of the one to come, which the watch starts');
+  assert.equal(session.forOrchestrator.length, 1);
+  assert.match(session.forOrchestrator[0].text, new RegExp(`^\\[Message from session ${session.id} "Fix the sync", another session of your person's\\.`));
+  assert.deepEqual([session.forOrchestrator[0].said, session.forOrchestrator[0].question], ['Merge now, or after QA?', true]);
+
+  for (let i = 1; i < 5; i += 1) assert.equal((await api.call('POST', '/orchestrator/messages', { token, body: { text: `Note ${i}` } })).status, 200);
+  const more = await api.call('POST', '/orchestrator/messages', { token, body: { text: 'One too many' } });
+  assert.equal(more.status, 429, 'five at most wait on one session');
+
+  // Once one runs, the same route sends to it as to any session.
+  const o = { id: '0e0e0e0e', owner: 'joel', orchestrator: true, status: 'running', state: 'done', title: 'Orchestrator', createdAt: new Date(NOW).toISOString() };
+  sessions.push(o);
+  on.set('joel', o);
+  assert.equal((await api.call('POST', '/orchestrator/messages', { token, body: { text: 'Done.' } })).status, 200);
+  assert.equal(api.fleet.sent.at(-1).id, o.id);
+
+  // Off: neither named nor sent to.
+  on.delete('joel');
+  turnedOn.delete('joel');
+  assert.equal((await api.call('GET', '/sessions', { token })).body.orchestrator, null);
+  assert.equal((await api.call('POST', '/orchestrator/messages', { token, body: { text: 'x' } })).status, 404);
 });
 
 test('a session with a starter replies to it; the orchestrator itself, and another person\'s, are never named', async (t) => {
