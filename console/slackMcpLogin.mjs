@@ -55,12 +55,15 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     while (pending.size > MAX_PENDING) pending.delete(pending.keys().next().value);
   }
 
-  async function readOwnApp() {
+  // `retryable`: a store that cannot be read is an error to try again, not an app that is gone (a sign-in is never marked
+  // ended for it). Beginning a sign-in falls back to the paste flow instead.
+  async function readOwnApp({ retryable = false } = {}) {
     if (!ownApp) return null;
     try {
       return (await ownApp()) ?? null;
     } catch (err) {
       console.warn('slackMcp: the console\'s Slack app not read', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) });
+      if (retryable) throw refused('the console could not read its Slack app just now: try again', 503);
       return null;
     }
   }
@@ -152,7 +155,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     if (!code) throw refused(noCode);
     let token;
     if (own) {
-      const app = await readOwnApp();
+      const app = await readOwnApp({ retryable: true });
       if (!app) throw refused('this console\'s Slack app is not set up any more. Start again.', 409);
       const answer = await slackJson(SLACK_MCP.ownTokenUrl, {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -224,7 +227,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   async function renew(login, entry) {
     let token;
     if (entry.own) {
-      const app = await readOwnApp();
+      const app = await readOwnApp({ retryable: true });
       const answer = app ? await slackJson(SLACK_MCP.ownTokenUrl, {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: entry.refreshToken, client_id: app.clientId, client_secret: app.clientSecret }).toString(),

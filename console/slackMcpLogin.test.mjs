@@ -215,3 +215,23 @@ test('an own app\'s expiring token is renewed at its own endpoint with its clien
   assert.equal(await login.accessToken('joel'), 'xoxp-NEW', 'a second renewal still goes to the own endpoint');
   assert.equal(calls.filter((c) => c.body.includes('grant_type=refresh_token')).every((c) => c.url === SLACK_MCP.ownTokenUrl), true);
 });
+
+test('an own app\'s credentials that cannot be read at renewal are a retryable error, not an ended sign-in', async () => {
+  let failing = false;
+  const own = { clientId: '111111.222222', clientSecret: 'abcdef0123456789abcdef', redirectUri: 'https://console.example/auth/slack/callback' };
+  const vault = new Map();
+  const secrets = { configured: () => true, read: async (k) => vault.get(k) ?? null, save: async (k, v) => { vault.set(k, v); }, remove: async (k) => { vault.delete(k); } };
+  const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets });
+  let clock = Date.parse('2026-12-10T12:00:00Z');
+  const fetchImpl = async (url, init) => ({ json: async () => (String(url).includes('auth.test') ? { ok: true, user: 'joel' }
+    : String(init.body).includes('grant_type=refresh_token') ? { ok: true, access_token: 'xoxp-NEW', refresh_token: 'xoxe-NEW', expires_in: 43200 }
+      : { ok: true, authed_user: { access_token: 'xoxp-OLD', refresh_token: 'xoxe-OLD', expires_in: 43200 } }) });
+  const login = createSlackMcpLogin({ userSettings, fetchImpl, now: () => clock, ownApp: async () => { if (failing) throw new Error('store down'); return own; } });
+  await login.callback('joel', { code: 'c', state: new URL((await login.begin('joel')).url).searchParams.get('state'), error: null });
+  clock += 43_200_000;
+  failing = true;
+  await assert.rejects(login.accessToken('joel'), /try again/);
+  assert.equal(userSettings.slackPost('joel').expired, false, 'not marked ended');
+  failing = false;
+  assert.equal(await login.accessToken('joel'), 'xoxp-NEW', 'the next renewal works with no reconnecting');
+});

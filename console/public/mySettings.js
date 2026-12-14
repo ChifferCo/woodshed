@@ -1393,9 +1393,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // #my-display) opens it, scrolls to it once its group is drawn, and puts the caret in the box of those that have one.
   // Once per page load.
   const FOCUS = { claude: 'claude-token', codex: 'codex-auth', ...Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, `${id}-auth`])) };
-  let asked = window.location.hash.slice(1) || null;
+  // Back from Slack's Allow page: the Slack row is shown, since its message is the answer.
+  let asked = window.location.hash.slice(1) || (['connected', 'failed'].includes(slackReturned) ? 'my-slack-post' : null);
   if (new URLSearchParams(window.location.search).get('connected')) open.add('my-github');
-  if (new URLSearchParams(window.location.search).get('slack')) open.add('my-slack-post');
+  if (['connected', 'failed'].includes(slackReturned)) open.add('my-slack-post');
   function showAsked() {
     // The rows above Display (reviews, the default project) come in their own answers: scrolling before they are drawn
     // leaves it pushed down the page once they are.
