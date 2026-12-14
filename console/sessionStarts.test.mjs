@@ -785,7 +785,7 @@ test('a session its person started replies to their orchestrator while it is on,
   const sent = await api.call('POST', `/sessions/${orchestrator.id}/messages`, { token, body: { text: 'Merge now, or after QA?', question: true } });
   assert.equal(sent.status, 200);
   assert.equal(sent.body.held, true, 'held for a stopped orchestrator, typed in once it is at its prompt');
-  assert.deepEqual(api.fleet.sent, [{ id: orchestrator.id, text: `[Message from session ${session.id} "Fix the sync", another session of your person's. Answer it with: woodshed-session send ${session.id} "<answer>"]\n\nMerge now, or after QA?` }]);
+  assert.deepEqual(api.fleet.sent, [{ id: orchestrator.id, text: `[Message from session ${session.id} "Fix the sync", another session of your person's. Answer it with: woodshed-session send ${session.id} "<answer>"]\nIts page: https://console.example/s/${session.id}\n\nMerge now, or after QA?` }]);
   assert.deepEqual(api.fleet.questions, [['asked', session.id, orchestrator.id]], 'the session reads as asking, and the watch wakes the orchestrator for it');
 
   // Off: none named, so `reply` says what it always said.
