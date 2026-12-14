@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createTodos, DONE_KEPT_MS, MAX_OPEN } from './todos.mjs';
+import { parseLink } from './todoLinks.mjs';
+
+function setup() {
+  let clock = 1_800_000_000_000;
+  let n = 0;
+  const store = { state: {}, saves: 0, save() { this.saves += 1; } };
+  const todos = createTodos(store, { now: () => clock, newId: () => (n += 1).toString(16).padStart(8, '0') });
+  const events = [];
+  todos.subscribe((e) => events.push(e));
+  return { store, todos, events, tick: (ms) => { clock += ms; } };
+}
+
+test('a link says what it points at from its URL alone', () => {
+  assert.deepEqual(parseLink('https://github.com/acme/web/issues/4133'),
+    { url: 'https://github.com/acme/web/issues/4133', kind: 'github', label: 'acme/web #4133', ref: { repo: 'acme/web', number: 4133, type: 'issue' } });
+  assert.equal(parseLink('https://github.com/acme/web/pull/7#discussion_r1').ref.type, 'pull');
+  const thread = parseLink('https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159?thread_ts=1796845871.538769&cid=C02NHKYB4D9');
+  assert.equal(thread.kind, 'slack');
+  assert.deepEqual(thread.ref, { workspace: 'acme', channel: 'C02NHKYB4D9', ts: '1797280094.200159', threadTs: '1796845871.538769' });
+  assert.equal(parseLink('https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159').ref.threadTs, '1797280094.200159', 'a message is its own thread');
+  const page = parseLink('https://www.notion.so/acme/Q1-plan-0123456789abcdef0123456789abcdef');
+  assert.equal(page.kind, 'notion');
+  assert.equal(page.label, 'Notion: Q1 plan');
+  assert.equal(page.ref.pageId, '0123456789abcdef0123456789abcdef');
+  assert.equal(parseLink('https://app.notion.com/p/0123456789abcdef0123456789abcdef').label, 'Notion page');
+  assert.deepEqual(parseLink('https://example.com/x'), { url: 'https://example.com/x', kind: 'web', label: 'example.com', ref: {} });
+  assert.throws(() => parseLink('javascript:alert(1)'), /https/);
+  assert.throws(() => parseLink('https://me:secret@example.com/'), /password/);
+  assert.throws(() => parseLink('not a url'), /URL/);
+});
+
+test('a todo is its owner\'s alone, and a team todo is everyone\'s', () => {
+  const { todos, events } = setup();
+  const mine = todos.add({ by: 'mia', title: '  Rotate the Bedrock key  ', links: ['https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159'], source: { kind: 'slack', url: 'https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159' } });
+  assert.equal(mine.title, 'Rotate the Bedrock key');
+  assert.equal(mine.owner, 'mia');
+  assert.equal(mine.links[0].kind, 'slack');
+  assert.equal(mine.source.kind, 'slack');
+  const team = todos.add({ by: 'mia', owner: null, title: 'Renew the staging certificate' });
+
+  assert.deepEqual(todos.list('mia').map((t) => t.id).sort(), [mine.id, team.id].sort(), 'mia sees hers and the team\'s');
+  assert.deepEqual(todos.list('mia', { scope: 'mine' }).map((t) => t.id), [mine.id]);
+  assert.deepEqual(todos.list('sam').map((t) => t.id), [team.id], 'sam sees the team\'s, not mia\'s');
+  assert.throws(() => todos.get(mine.id, 'sam'), (err) => err.status === 404);
+  assert.throws(() => todos.update(mine.id, 'sam', { title: 'x' }), (err) => err.status === 404);
+  assert.deepEqual(events.map((e) => e.kind), ['added', 'added']);
+});
+
+test('handing over and taking move the owner, and tell subscribers', () => {
+  const { todos, events } = setup();
+  const t = todos.add({ by: 'mia', title: 'Rotate the key' });
+  const handed = todos.handOver(t.id, 'mia', 'sam', { note: 'Step 1 is done.' });
+  assert.equal(handed.owner, 'sam');
+  assert.throws(() => todos.get(t.id, 'mia'), (err) => err.status === 404, 'no longer mia\'s');
+  const last = events.at(-1);
+  assert.equal(last.kind, 'handedOver');
+  assert.deepEqual([last.from, last.to, last.note, last.by], ['mia', 'sam', 'Step 1 is done.', 'mia']);
+
+  todos.handOver(t.id, 'sam', null);
+  assert.throws(() => todos.take(t.id, 'sam') && todos.take(t.id, 'sam'), /you have it already/);
+  const team = todos.add({ by: 'sam', owner: null, title: 'Team one' });
+  assert.equal(todos.take(team.id, 'octocat').owner, 'octocat');
+  assert.throws(() => todos.take(team.id, 'mia'), (err) => err.status === 404, 'a taken todo is the taker\'s alone');
+});
+
+test('steps, links and done keep a history, and done ones leave after a month', () => {
+  const { todos, events, tick } = setup();
+  const t = todos.add({ by: 'mia', title: 'Onboarding checklist', steps: ['Make the key', 'Save it'] });
+  todos.update(t.id, 'mia', { steps: [{ text: 'Make the key', done: true }, { text: 'Save it' }] });
+  todos.addLink(t.id, 'mia', 'https://github.com/acme/web/issues/4133');
+  todos.addLink(t.id, 'mia', 'https://github.com/acme/web/issues/4133');
+  assert.equal(todos.get(t.id, 'mia').links.length, 1, 'the same link once');
+  const done = todos.setDone(t.id, 'mia', true);
+  assert.ok(done.doneAt);
+  assert.deepEqual(done.history.map((h) => h.what), ['added it', '1 of 2 steps done', 'linked acme/web #4133', 'marked it done']);
+  assert.equal(todos.list('mia')[0].id, t.id);
+
+  const open = todos.add({ by: 'mia', title: 'Still open' });
+  assert.deepEqual(todos.list('mia').map((x) => x.id), [open.id, t.id], 'open first');
+  tick(DONE_KEPT_MS + 1);
+  assert.deepEqual(todos.list('mia').map((x) => x.id), [open.id]);
+  assert.deepEqual(events.map((e) => e.kind), ['added', 'changed', 'linked', 'done', 'added']);
+});
+
+test('a session started from a todo is linked both ways, and the console can close it', () => {
+  const { todos } = setup();
+  const t = todos.add({ by: 'mia', title: 'Fix the importer' });
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  assert.deepEqual(todos.get(t.id, 'mia').sessions, ['aaaa1111']);
+  assert.equal(todos.forSession('aaaa1111').id, t.id);
+  assert.deepEqual(todos.bySession().get('aaaa1111'), { id: t.id, title: 'Fix the importer', owner: 'mia' });
+  assert.throws(() => todos.linkSession(t.id, 'mia', '../x'), /8 hex/);
+
+  assert.throws(() => todos.setDone(t.id, null, true), (err) => err.status === 404, 'nobody signed in cannot');
+  const done = todos.setDone(t.id, null, true, { why: 'its pull request merged', system: true });
+  assert.equal(done.doneBy, null);
+  assert.equal(done.history.at(-1).what, 'done: its pull request merged');
+});
+
+test('what a todo takes is checked', () => {
+  const { todos } = setup();
+  assert.throws(() => todos.add({ by: 'mia', title: '   ' }), /title/);
+  assert.throws(() => todos.add({ by: 'mia', title: 'x'.repeat(301) }), /300/);
+  assert.throws(() => todos.add({ by: 'mia', title: 'x', owner: 'not a login!' }), /login/);
+  assert.throws(() => todos.add({ by: 'mia', title: 'x', source: { kind: 'email' } }), /source/);
+  assert.throws(() => todos.add({ by: 'mia', title: 'x', links: 'https://x.dev' }), /list/);
+  assert.throws(() => todos.update('zzzz', 'mia', { title: 'x' }), (err) => err.status === 404);
+  const t = todos.add({ by: 'mia', title: 'x' });
+  assert.throws(() => todos.update(t.id, 'mia', {}), /give title/);
+  assert.throws(() => todos.removeLink(t.id, 'mia', 'https://nope.dev'), (err) => err.status === 404);
+  assert.deepEqual(todos.remove(t.id, 'mia'), { removed: t.id });
+  assert.equal(todos.list('mia').length, 0);
+});
+
+test('open todos are bounded for each owner', () => {
+  const { todos } = setup();
+  for (let i = 0; i < MAX_OPEN; i += 1) todos.add({ by: 'mia', title: `t${i}` });
+  assert.throws(() => todos.add({ by: 'mia', title: 'one more' }), (err) => err.status === 409);
+  assert.equal(todos.add({ by: 'sam', title: 'sam has room' }).owner, 'sam');
+});
+
+test('a subscriber that throws does not stop the change', () => {
+  const store = { state: {}, save() {} };
+  const todos = createTodos(store);
+  todos.subscribe(() => { throw new Error('boom'); });
+  const t = todos.add({ by: 'mia', title: 'still added' });
+  assert.equal(todos.get(t.id, 'mia').title, 'still added');
+});

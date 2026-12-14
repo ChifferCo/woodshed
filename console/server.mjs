@@ -307,6 +307,7 @@ import projectColorsShared from './public/projectColors.cjs';
 import { allProjects, defaultProject, hasRepo, projectFor, projectNamed } from './projects.mjs';
 import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
+import { createTodosApi, todosRoute } from './todosApi.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
 import { createPageLayout } from './pageLayout.mjs';
@@ -1017,6 +1018,7 @@ export function createHandler({
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
   cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null, slackMcpLogin = null,
+  todos = null,
 }) {
   // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
   const hostScope = hostScopeOf(hostSettings);
@@ -1025,6 +1027,8 @@ export function createHandler({
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
+  // Each person's todos and the team's (todos.mjs, todosApi.mjs): the Todos drawer, a todo's page, `woodshed todo`.
+  const todosApi = todos ? createTodosApi({ todos, readJson, reply }) : null;
   const hosts = knownHosts(config);
   const soloLogin = soloLoginOf(config);
   // A config made in a test or by a program embedding the console may not have been through loadConfig.
@@ -3367,6 +3371,8 @@ export function createHandler({
     if (pathname === '/api/my/databases/restore') return restoreUpload(req, res, login);
     const repoRoute = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRoute) return repoSettingsApi(req, res, { route: repoRoute, login });
+    const todoWrite = todosRoute(pathname);
+    if (todoWrite) return todosApi ? todosApi.handle({ req, res, route: todoWrite, login }) : reply(res, 404, { error: 'this console keeps no todos' });
     const terminalWrite = TERMINAL_RE.exec(pathname);
     if (terminalWrite && ['upload', 'scroll', 'send', 'interrupt', 'answer'].includes(terminalWrite[2])) return terminalAction(req, res, terminalWrite, login);
     const agentWrite = AGENTS_RE.exec(pathname);
@@ -3921,6 +3927,8 @@ export function createHandler({
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'method not allowed' });
     const repoRead = repoSettingsApi && repoSettingsRoute(pathname);
     if (repoRead) return repoSettingsApi(req, res, { route: repoRead, login: user.login });
+    const todoRead = todosRoute(pathname);
+    if (todoRead) return todosApi ? todosApi.handle({ req, res, route: todoRead, login: user.login }) : reply(res, 404, { error: 'this console keeps no todos' });
     // One page for the four: session.js moves between them in place, so each loads what any of them needs.
     if (pathname === '/' || pathname === '/all' || pathname === '/home' || SESSION_PAGE_RE.test(pathname)) {
       // A tile of the page's tiling is this same page, framed by it (tileHost.js).

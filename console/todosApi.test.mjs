@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createTodos } from './todos.mjs';
+import { createTodosApi, todosRoute } from './todosApi.mjs';
+
+function setup({ startSession = null } = {}) {
+  const todos = createTodos({ state: {}, save() {} });
+  const sessions = { aaaa1111: { id: 'aaaa1111', title: 'Fix it', status: 'running', owner: 'mia' } };
+  const api = createTodosApi({
+    todos,
+    sessionView: (id, login) => (sessions[id]?.owner === login ? { id, title: sessions[id].title, status: sessions[id].status } : null),
+    startSession,
+    readJson: async (req) => req.body ?? {},
+    reply: (res, code, body) => { res.answer = { code, body }; },
+  });
+  const ask = async (login, method, path, body) => {
+    const route = todosRoute(path.split('?')[0]);
+    assert.ok(route, `${path} is a todos route`);
+    const res = {};
+    await api.handle({ req: { method, url: path, body }, res, route, login });
+    return res.answer;
+  };
+  return { todos, ask };
+}
+
+test('the routes it answers, and none other', () => {
+  assert.deepEqual(todosRoute('/api/my/todos'), { id: null, action: null });
+  assert.deepEqual(todosRoute('/api/my/todos/0a1b2c3d/hand-over'), { id: '0a1b2c3d', action: 'hand-over' });
+  assert.deepEqual(todosRoute('/api/my/todos/0a1b2c3d/links/remove'), { id: '0a1b2c3d', action: 'links/remove' });
+  assert.equal(todosRoute('/api/my/todos/../x'), null);
+  assert.equal(todosRoute('/api/my/todos/0a1b2c3d/delete'), null);
+  assert.equal(todosRoute('/api/my/todosx'), null);
+});
+
+test('a person adds, changes, hands over and finishes a todo through the routes', async () => {
+  const { ask, todos } = setup();
+  const added = await ask('mia', 'POST', '/api/my/todos', { title: 'Rotate the key', links: ['https://github.com/acme/web/issues/12'] });
+  assert.equal(added.code, 201);
+  assert.equal(added.body.links[0].kind, 'github');
+  const id = added.body.id;
+
+  assert.equal((await ask('mia', 'GET', '/api/my/todos')).body.todos.length, 1);
+  assert.equal((await ask('sam', 'GET', '/api/my/todos')).body.todos.length, 0);
+  assert.equal((await ask('sam', 'GET', `/api/my/todos/${id}`)).code, 404);
+  assert.equal((await ask('mia', 'GET', '/api/my/todos?scope=nope')).code, 400);
+
+  assert.equal((await ask('mia', 'POST', `/api/my/todos/${id}`, { steps: ['Make it', 'Save it'] })).body.steps.length, 2);
+  assert.equal((await ask('mia', 'POST', `/api/my/todos/${id}/links`, { url: 'nope' })).code, 400);
+  todos.linkSession(id, 'mia', 'aaaa1111');
+  const read = await ask('mia', 'GET', `/api/my/todos/${id}`);
+  assert.deepEqual(read.body.sessionViews, [{ id: 'aaaa1111', title: 'Fix it', status: 'running' }]);
+
+  const handed = await ask('mia', 'POST', `/api/my/todos/${id}/hand-over`, { to: 'sam', note: 'yours' });
+  assert.equal(handed.body.owner, 'sam');
+  assert.deepEqual((await ask('sam', 'GET', `/api/my/todos/${id}`)).body.sessionViews, [], 'sam cannot see mia\'s session');
+  assert.equal((await ask('mia', 'GET', `/api/my/todos/${id}`)).code, 404, 'no longer mia\'s');
+  assert.equal((await ask('sam', 'POST', `/api/my/todos/${id}/done`, { done: true })).body.doneBy, 'sam');
+  assert.equal((await ask('sam', 'POST', `/api/my/todos/${id}/remove`, {})).body.removed, id);
+});
+
+test('start is refused where the console cannot start one, and answers with the start\'s own answer', async () => {
+  const none = setup();
+  const t = await none.ask('mia', 'POST', '/api/my/todos', { title: 'x' });
+  assert.equal((await none.ask('mia', 'POST', `/api/my/todos/${t.body.id}/start`, {})).code, 404);
+
+  const seen = [];
+  const withStart = setup({ startSession: async (login, todo, body) => { seen.push([login, todo.id, body.agent]); return { status: 201, body: { id: 'bbbb2222' } }; } });
+  const u = await withStart.ask('mia', 'POST', '/api/my/todos', { title: 'y' });
+  const started = await withStart.ask('mia', 'POST', `/api/my/todos/${u.body.id}/start`, { agent: 'claude' });
+  assert.deepEqual(started, { code: 201, body: { id: 'bbbb2222' } });
+  assert.deepEqual(seen, [['mia', u.body.id, 'claude']]);
+});
