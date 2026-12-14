@@ -329,3 +329,32 @@ test('a first look whose read hangs says so after 15 s, with the TUI tab, not a 
   assert.match(textOf(find(chat.el, 'chat-stale')), /^Not up to date · not read yet: the session is slow to answer/);
   assert.match(textOf(find(chat.el, 'chat-stale')), /TUI tab/);
 });
+
+test('a plan approval over a kept copy that its read finds unchanged offers Approve plan at once', async () => {
+  const { chat, reads, fire } = load({ promptAnswer: PLAN_PROMPT });
+  chat.show({ ...session, state: 'needs-you' });
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Plan it'), planEntry({})], partial: false, writtenAt: 1 });
+  await settle();
+  chat.show({ ...session, id: 'dddd4444' });
+  await settle();
+  chat.show({ ...session, state: 'needs-you' });
+  await settle();
+  assert.match(textOf(chat.el), /Reading what claude asks…/);
+  await fire(0);
+  reads.findLast((r) => r.path.includes('c1a0de00')).answer({ agent: 'claude', unchanged: true, writtenAt: 1 });
+  await settle();
+  assert.match(textOf(chat.el), /Approve plan/, 'not left on Reading until a reload');
+});
+
+test('a first read that fails says why once, over the composer, and the thread goes on reading', async () => {
+  const { chat, reads, fire } = load();
+  chat.show(session);
+  await fire(0);
+  reads[0].answer(Promise.reject(new Error('the session did not answer: try again in a moment')));
+  await settle();
+  const all = textOf(chat.el);
+  assert.equal(all.split('the session did not answer').length - 1, 1, 'said once');
+  assert.match(textOf(find(chat.el, 'chat-stale')), /^Not up to date · not read yet: the session did not answer/);
+  assert.match(textOf(find(chat.el, 'chat-thread')), /Reading the conversation…/);
+});

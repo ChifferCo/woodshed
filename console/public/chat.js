@@ -711,8 +711,9 @@
 
     function messageSpecs() {
       const specs = [];
-      if (readError && !record) {
-        const text = ended() ? `Nothing to show: ${readError}.` : `Could not read the conversation: ${readError}`;
+      // A running session's says why over the composer (Not up to date, with the TUI tab), and goes on reading.
+      if (readError && !record && ended()) {
+        const text = `Nothing to show: ${readError}.`;
         return [{ sig: `err:${text}`, build: () => h('p', { class: 'chat-empty' }, text) }];
       }
       if (!record) return [{ sig: 'loading', build: () => h('p', { class: 'chat-empty' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Reading the conversation…') }];
@@ -1010,10 +1011,13 @@
         const since = record?.id === id && record.writtenAt ? `&since=${record.writtenAt}` : '';
         const answer = await W.getJson(`${apiOf(session)}/transcript?limit=${LIMIT}${since}`, { signal: controller.signal });
         if (id !== session?.id) return;
+        const wasCurrent = current;
         readError = null;
         readAt = Date.now();
         current = true;
         if (answer.unchanged && record?.id === id) {
+          // A copy kept from an earlier look, found current: what waited on it (a plan approval's buttons) shows now.
+          if (!wasCurrent) drawStatus();
           // A stopped session's copy is the record the page already has: only when it was kept is new.
           if (answer.savedAt && record.savedAt !== answer.savedAt) {
             record = { ...record, savedAt: answer.savedAt };
