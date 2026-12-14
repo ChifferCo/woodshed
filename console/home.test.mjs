@@ -866,17 +866,21 @@ test('a row clicked with cmd, ctrl or shift, or the middle button, is the link\'
   const q = mine('q', { state: 'needs-you', prs: [pr(4)] });
   home.update({ data: { login: 'allen', sessions: [q, mine('w')] } });
   const open = find(home.el, 'home-row-open');
-  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+  // A middle click is an `auxclick`, not a `click`: the browser follows the link with no listener asked.
+  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
     assert.equal(clickOn(open, mods).followed, true, `${JSON.stringify(mods)}: the browser follows /s/q, in a new tab or window`);
   }
   assert.equal(open.attrs.href, '/s/q');
   assert.equal(find(home.el, 'home-sess').hidden, true, 'the panel keeps its list');
   assert.equal(chats.length, 0, 'no Chat made');
   assert.deepEqual(navigated, [], 'nor does Home navigate this tab');
-  // A shared row's other names are links to their own pages, too.
-  home.update({ data: { login: 'allen', sessions: [q, mine('p', { state: 'needs-you', prs: [pr(4)] })] } });
-  const names = all(home.el).filter((n) => n.className.split(' ').includes('home-row-title'));
-  assert.deepEqual(names.map((n) => [n.tag, n.attrs.href]), [['a', '/s/q'], ['a', '/s/p']]);
+  // A shared row's other names are links to their own pages, too: two sessions on one approved pull request are one row.
+  const shared = pr(5, { review: 'approved' });
+  home.update({ data: { login: 'allen', sessions: [mine('r', { state: 'done', prs: [shared] }), mine('p', { state: 'done', prs: [shared] })] } });
+  const row = all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === 'r');
+  assert.ok(find(row, 'home-row-and'), 'one row, its names joined');
+  const names = all(row).filter((n) => n.className.split(' ').includes('home-row-title'));
+  assert.deepEqual(names.map((n) => [n.tag, n.attrs.href, n.className.includes('home-row-open')]), [['a', '/s/r', true], ['a', '/s/p', false]]);
   assert.equal(clickOn(names[1], { metaKey: true }).followed, true);
   assert.equal(clickOn(names[1]).followed, false);
   assert.equal(find(home.el, 'home-sess-title').textContent, 'Session p', 'a plain click opens that one\'s Chat');
