@@ -1033,6 +1033,14 @@ button.set-fold-head:hover { background: var(--slate-tint); }
 .cmd-steps li::marker { color: var(--meta); font-weight: 600; }
 .cmd-steps p { margin: 0; }
 .cmd-steps .value-box { flex: 0 1 auto; white-space: pre; overflow-x: auto; }
+.cmd-steps .cmd-step-title { font-weight: 600; }
+.cmd-steps li > .form-note { margin-top: 4px; }
+.setup-guide { display: flex; flex-direction: column; gap: 12px; }
+.setup-guide-os { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setup-guide-label { font-size: 12.5px; font-weight: 600; color: var(--sub); }
+.setup-guide .cmd-steps li + li { padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.paste-check { margin: 6px 0 0; font-size: 13px; color: var(--ink); line-height: 1.5; }
+.paste-check .pill { margin-right: 4px; }
 .restore-cmd { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .restore-cmd-title { margin: 0; font-size: 12.5px; color: var(--meta); }
 .restore-cmd .value-box { white-space: pre; overflow-x: auto; }

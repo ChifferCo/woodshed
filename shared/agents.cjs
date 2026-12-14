@@ -23,7 +23,8 @@
    *   kinds: string, optional?: boolean}} SignIn
    *   secret: the name under `users/<login>/`. optional: the agent also has a team credential, so a session with no
    *   sign-in saved runs on that instead of being refused. rotates: the agent refreshes a login and its refresh token works once, so a
-   *   session sends the refreshed one back at stop (sessionApi.mjs, /agent-auth). kinds: what the card says it takes.
+   *   session sends the refreshed one back at stop (sessionApi.mjs, /agent-auth). kinds: what the card says it takes. steps:
+   *   the command line's own (cli/setup.mjs); My settings walks people through `setupGuide` below instead.
    * @typedef {{id: string, name: string, product: string, command: string, processNames: string[], quit: string,
    *   teamCredential: boolean, signIn: SignIn|null, permissionModes: string[], modeRanks: Record<string, number>,
    *   modeWords?: Record<string, string>, efforts: string[]|null, modelHint: string, modelRe: RegExp|null, reviews: boolean,
@@ -136,6 +137,145 @@
       usageUrl: 'https://antigravity.google/', docsUrl: 'https://antigravity.google/docs/cli/reference/',
     },
   };
+
+  // How a person who has never opened a terminal sets each agent up on their own computer (My settings' sign-in rows,
+  // console/designSystem/components/SetupGuide): what they pay for, each tool's own one-line installer from its docs, the
+  // sign-in, and a line that copies the saved sign-in without printing it. `file` is where the agent saves it under the
+  // home folder; Claude Code prints its token instead. `win: null` is no installer line for Windows.
+  const SETUP = {
+    claude: {
+      pays: 'Claude Pro or Max',
+      install: { mac: 'curl -fsSL https://claude.ai/install.sh | bash', linux: 'curl -fsSL https://claude.ai/install.sh | bash', windows: 'irm https://claude.ai/install.ps1 | iex' },
+      signIn: () => 'claude setup-token',
+      signInText: 'Your browser opens claude.ai: sign in with the account that has your plan, then press Authorize. You don’t need the Claude desktop app.',
+      signInSee: (t) => `${t.term} then prints a long line starting sk-ant-oat01-: that is your token.`,
+      file: null,
+    },
+    codex: {
+      pays: 'ChatGPT Plus or Pro',
+      install: { mac: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', linux: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', windows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"' },
+      signIn: () => 'codex login',
+      signInText: 'Your browser opens chatgpt.com: sign in with the account that has your plan. You don’t need the ChatGPT app.',
+      signInSee: (t) => `Done when ${t.term} says you are logged in.`,
+      file: ['.codex', 'auth.json'],
+      alt: 'Or paste an OpenAI API key (sk-…) instead: no terminal needed.',
+    },
+    grok: {
+      pays: 'xAI (Grok)',
+      install: { mac: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash', linux: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash', windows: 'irm https://x.ai/cli/unified/install.ps1 | iex' },
+      signIn: () => 'grok login',
+      signInText: 'Your browser opens xAI: sign in with the account you use for Grok.',
+      signInSee: (t) => `Done when ${t.term} says you are signed in.`,
+      file: ['.grok', 'auth.json'],
+      alt: 'Or paste an xAI API key (xai-…) from console.x.ai instead: no terminal needed.',
+    },
+    opencode: {
+      pays: 'OpenCode',
+      install: { mac: 'curl -fsSL https://opencode.ai/install | bash', linux: 'curl -fsSL https://opencode.ai/install | bash', windows: null },
+      windowsInstall: 'OpenCode has no one-line installer for Windows: download it from opencode.ai/download and run the installer.',
+      signIn: () => 'opencode auth login',
+      signInText: 'Pick a provider from the list (Anthropic, OpenAI, …) and finish its sign-in in the browser. Do it again for each provider you want.',
+      signInSee: () => 'Done when it lists the provider as signed in.',
+      file: ['.local', 'share', 'opencode', 'auth.json'],
+    },
+    antigravity: {
+      pays: 'Google AI Pro or Ultra',
+      install: { mac: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', linux: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', windows: 'irm https://antigravity.google/cli/install.ps1 | iex' },
+      // Without the setting agy keeps the login in the operating system's keyring, which has no file to copy.
+      signIn: (os) => (os === 'windows' ? '$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"; agy' : 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy'),
+      signInText: 'Choose Google OAuth and sign in with your personal Google account in the browser, then type /exit. The start of the line has agy save the login to a file this page can take.',
+      signInSee: () => 'A work account (Google Workspace) has no Antigravity plan: use a personal one.',
+      file: ['.gemini', 'antigravity-cli', 'antigravity-oauth-token'],
+    },
+  };
+  /** The computers the setup steps are written for. */
+  const SETUP_OS = Object.freeze(['mac', 'windows', 'linux']);
+  const TERMINAL = {
+    mac: { label: 'Mac', term: 'Terminal', open: 'Press ⌘ Command and Space together, type Terminal, and press Return.', paste: '⌘ V', copy: '⌘ C', enter: 'Return' },
+    windows: { label: 'Windows', term: 'PowerShell', open: 'Press the Windows key, type PowerShell, and press Enter.', paste: 'Ctrl V', copy: 'Ctrl C', enter: 'Enter' },
+    linux: { label: 'Linux', term: 'Terminal', open: 'Press Ctrl, Alt and T together, or open Terminal from your apps.', paste: 'Ctrl Shift V', copy: 'Ctrl Shift C', enter: 'Enter', pasteHere: 'Ctrl V' },
+  };
+
+  /**
+   * The steps to set an agent up on one computer, in plain words: open the terminal, install, sign in, copy, paste.
+   * @param {string} id  the agent
+   * @param {string} os  mac, windows or linux
+   * @returns {{pays: string, term: string, steps: {title: string, text: string, command?: string, see?: string}[], alt?: string}}
+   */
+  function setupGuide(id, os) {
+    const a = agent(id);
+    const s = SETUP[a.id];
+    const t = TERMINAL[os] ?? TERMINAL.mac;
+    const sys = TERMINAL[os] ? os : 'mac';
+    const install = s.install[sys];
+    const steps = [
+      { title: `Open ${t.term}`, text: t.open, see: `A window opens with a blinking cursor. The next steps happen there: keep it open. Done this for another agent already? Use the same window.` },
+      install
+        ? { title: `Install ${a.product}`, text: `Press Copy, click in ${t.term}, paste with ${t.paste} and press ${t.enter}. Already installed? Skip this.`, command: install, see: `It takes about a minute. It is done when the cursor is back on an empty line. If the next step says ${a.command} is not found, close ${t.term}, open it again and go on.` }
+        : { title: `Install ${a.product}`, text: s.windowsInstall },
+      { title: 'Sign in', text: `Paste this the same way and press ${t.enter}. ${s.signInText}`, command: s.signIn(sys), see: s.signInSee(t) },
+      s.file
+        ? { title: 'Copy your sign-in', text: `${a.product} saved your sign-in in a file. This line copies it for you, without showing it on screen:`, command: copyCommand(s.file, sys), see: `Nothing appears in ${t.term}. That is right: it is on your clipboard now.${sys === 'linux' ? ' Says xclip is not found? Use wl-copy in its place, or install xclip.' : ''}` }
+        : { title: 'Copy the token', text: `Drag across the whole line starting sk-ant-oat01- to select it, and copy with ${t.copy}. It can wrap onto a second line: copy that too.`, see: 'Treat it like a password: paste it only here.' },
+      { title: 'Paste it below and press Save', text: `Click in the box below and paste with ${t.pasteHere ?? t.paste}. The box says whether it looks right before you save.` },
+    ];
+    return { pays: s.pays, term: t.term, steps, ...(s.alt ? { alt: s.alt } : {}) };
+  }
+
+  function copyCommand(file, os) {
+    if (os === 'windows') return `Get-Content "$HOME\\${file.join('\\')}" -Raw | Set-Clipboard`;
+    const path = `~/${file.join('/')}`;
+    return os === 'linux' ? `xclip -selection clipboard < ${path}` : `pbcopy < ${path}`;
+  }
+
+  /** The computer a browser runs on, for the steps' first tab: mac, windows or linux. */
+  function setupOsOf(platform) {
+    const p = String(platform ?? '').toLowerCase();
+    return /win/.test(p) ? 'windows' : /linux|x11|cros|android/.test(p) && !/mac/.test(p) ? 'linux' : 'mac';
+  }
+
+  /**
+   * What the paste box says of what was pasted, before Save: whether it looks like the sign-in, and if not, the usual
+   * mistake in words (a command pasted for its output, half a wrapped token, an API key where a plan's token goes). It
+   * never holds back Save: the console's own check decides.
+   * @param {string} id  the agent
+   * @param {string} value
+   * @returns {{ok: boolean, text: string}|null}  null for an empty box
+   */
+  function pasteCheck(id, value) {
+    const a = agent(id);
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    const bad = (t) => ({ ok: false, text: t });
+    if (/^(?:\$env:|[A-Z_]+=\S*\s+)?(?:claude|codex|grok|opencode|agy|pbcopy|xclip|wl-copy|cat|curl|irm|powershell|Get-Content)\b/i.test(text) && !text.startsWith('{')) {
+      return bad('That is one of the lines to type in the terminal, not what it gives you. Run it there, then paste here what it gives you.');
+    }
+    const truncated = () => bad('Only part of it came through. Copy it again with the line in step 4, and paste here once.');
+    if (a.id === 'claude') {
+      const token = text.replace(/\s+/g, '');
+      if (/^sk-ant-api/.test(token)) return bad('That is an Anthropic API key, not a token from claude setup-token. Do step 3 to make one.');
+      if (!/^sk-ant-oat/.test(token)) return bad('A Claude token starts with sk-ant-oat01-. Copy the line that starts so.');
+      if (token.length < 80) return bad('Only the start of the token came through. It wraps onto a second line in the terminal: select both lines and copy again.');
+      return { ok: true, text: 'That looks like a Claude token.' };
+    }
+    if (a.id === 'codex') {
+      if (/^sk-\S+$/.test(text)) return { ok: true, text: 'That looks like an OpenAI API key.' };
+      let json;
+      try { json = JSON.parse(text.replace(/\}\s*%$/, '}')); } catch { return text.startsWith('{') ? truncated() : bad('Paste an OpenAI API key (sk-…), or the sign-in that step 4 copies.'); }
+      if (json?.tokens?.refresh_token) return { ok: true, text: 'That looks like a ChatGPT sign-in.' };
+      if (json?.OPENAI_API_KEY) return { ok: true, text: 'That looks like a Codex sign-in with an API key.' };
+      return bad('That is not a Codex sign-in: do step 3 again, then step 4.');
+    }
+    try {
+      checkSignIn(a.id, text);
+    } catch (err) {
+      if (text.startsWith('{')) {
+        try { JSON.parse(text.replace(/\}\s*%$/, '}')); } catch { return truncated(); }
+      }
+      return bad(`${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}.`);
+    }
+    return { ok: true, text: a.id === 'grok' && text.startsWith('xai-') ? 'That looks like an xAI API key.' : `That looks like your ${a.product} sign-in.` };
+  }
 
   /** Every agent's id, Claude Code first: the order menus offer them in. */
   const AGENT_IDS = Object.freeze(Object.keys(AGENTS));
@@ -349,5 +489,5 @@
     return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
   }
 
-  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
+  return { AGENTS, AGENT_IDS, RANKS, modeForStartedSession, OWN_SIGN_IN_AGENTS, OWN_ONLY_AGENTS, REVIEW_AGENT_IDS, OWN_SIGN_IN_REVIEWERS, OWN_LOGIN_REVIEWERS, OPENCODE_REVIEW_PROVIDERS, REVIEW_PRESETS, reviewersOf, reviewChoiceOf, REVIEW_DEFAULT_MODELS, REVIEW_CLAUDE_MODELS, reviewModelOk, looksLikeSecret, SETUP_OS, setupGuide, setupOsOf, pasteCheck, reviewModelsOf, reviewModelsText, parseReviewModels, PROCESS_NAMES, isAgent, agent, agentOfSession, modelShapeOk, checkSignIn, signInDigest };
 });

@@ -108,6 +108,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   A saved one's row has a quiet **Test**, whose answer is a line under the row.
 - A secret a person pastes (a token, a key, a signing secret) goes in a secret field (`components/SecretField`):
   masked as it is typed, with **Show** beside it, and always empty when drawn. Never a plain text field.
+- Steps a person runs on their own computer to get that secret are a setup guide (`components/SetupGuide`): written for
+  someone who has never opened a terminal, which computer first, then what to type, where, and what they should see.
+  Its paste box says whether a paste looks right before Save, and never holds Save back.
 - An HTTP header's name is shown in Title-Case (`Authorization`, `X-Api-Key`), whatever case it is kept in.
 - Each settings page has a quiet `Only you` or `Everyone` tag beside its title, and the settings rail has a search at its top (`components/SettingsSearch`).
   Name a card by whose it is when the same thing exists on both sides: "My repo settings", "My session timeouts".

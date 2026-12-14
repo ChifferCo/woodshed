@@ -149,3 +149,63 @@ test('review models: Claude Code takes its named models, the others a model name
   assert.equal(agents.parseReviewModels('claude'), null);
   assert.deepEqual(agents.REVIEW_DEFAULT_MODELS, { claude: 'opus' });
 });
+
+test('setup steps: every agent, on every computer, opens the terminal, installs, signs in, copies and pastes', () => {
+  for (const id of agents.AGENT_IDS) {
+    for (const os of agents.SETUP_OS) {
+      const g = agents.setupGuide(id, os);
+      assert.equal(g.steps.length, 5, `${id} on ${os}`);
+      assert.match(g.steps[0].title, os === 'windows' ? /PowerShell/ : /Terminal/);
+      assert.ok(g.pays, `${id} names what you pay for`);
+      // A step a person types into the terminal is a command of its own, with nothing else in its box.
+      for (const step of g.steps) if (step.command) assert.doesNotMatch(step.command, /\n/);
+    }
+  }
+  const mac = agents.setupGuide('codex', 'mac').steps.map((s) => s.command);
+  assert.deepEqual(mac, [undefined, 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex login', 'pbcopy < ~/.codex/auth.json', undefined]);
+  assert.equal(agents.setupGuide('codex', 'linux').steps[3].command, 'xclip -selection clipboard < ~/.codex/auth.json');
+  assert.equal(agents.setupGuide('codex', 'windows').steps[3].command, 'Get-Content "$HOME\\.codex\\auth.json" -Raw | Set-Clipboard');
+  // Claude Code prints its token: the copy step says how to select it, with no command.
+  assert.equal(agents.setupGuide('claude', 'mac').steps[3].command, undefined);
+  assert.equal(agents.setupGuide('claude', 'windows').steps[1].command, 'irm https://claude.ai/install.ps1 | iex');
+  // OpenCode has no Windows installer line: the step says where to get it instead.
+  assert.equal(agents.setupGuide('opencode', 'windows').steps[1].command, undefined);
+  assert.match(agents.setupGuide('opencode', 'windows').steps[1].text, /opencode\.ai\/download/);
+  // agy keeps its login in the keyring unless told to write the file this page takes.
+  assert.equal(agents.setupGuide('antigravity', 'windows').steps[2].command, '$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"; agy');
+  // The paste into this page is the browser's keys, not the terminal's.
+  assert.match(agents.setupGuide('grok', 'linux').steps[4].text, /Ctrl V\./);
+  assert.equal(agents.setupGuide('grok', 'nonsense').steps[0].title, 'Open Terminal');
+});
+
+test('the computer a browser runs on', () => {
+  assert.equal(agents.setupOsOf('MacIntel'), 'mac');
+  assert.equal(agents.setupOsOf('macOS'), 'mac');
+  assert.equal(agents.setupOsOf('Win32'), 'windows');
+  assert.equal(agents.setupOsOf('Windows'), 'windows');
+  assert.equal(agents.setupOsOf('Linux x86_64'), 'linux');
+  assert.equal(agents.setupOsOf(''), 'mac');
+});
+
+test('the paste box says whether a paste looks like the sign-in, and names the usual mistakes', () => {
+  assert.equal(agents.pasteCheck('claude', '  '), null);
+  const token = `sk-ant-oat01-${'a'.repeat(95)}`;
+  assert.equal(agents.pasteCheck('claude', token).ok, true);
+  // A token wrapped across the terminal's lines still reads as one.
+  assert.equal(agents.pasteCheck('claude', `${token.slice(0, 50)}\n${token.slice(50)}`).ok, true);
+  assert.match(agents.pasteCheck('claude', 'sk-ant-oat01-abc').text, /second line/);
+  assert.match(agents.pasteCheck('claude', `sk-ant-api03-${'a'.repeat(90)}`).text, /API key/);
+  for (const [id, line] of [['claude', 'claude setup-token'], ['codex', 'pbcopy < ~/.codex/auth.json'], ['grok', 'grok login'], ['antigravity', 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy'], ['codex', 'Get-Content "$HOME\\.codex\\auth.json" -Raw | Set-Clipboard']]) {
+    const check = agents.pasteCheck(id, line);
+    assert.equal(check.ok, false, line);
+    assert.match(check.text, /lines to type in the terminal/, line);
+  }
+  assert.equal(agents.pasteCheck('codex', 'sk-proj-abc').ok, true);
+  assert.equal(agents.pasteCheck('codex', '{"auth_mode":"chatgpt","tokens":{"refresh_token":"r"}}').ok, true);
+  assert.match(agents.pasteCheck('codex', '{"auth_mode":"chatgpt","tok').text, /Only part of it/);
+  assert.equal(agents.pasteCheck('grok', `xai-${'a'.repeat(40)}`).ok, true);
+  assert.equal(agents.pasteCheck('opencode', '{"anthropic":{"type":"oauth","refresh":"r"}}').ok, true);
+  assert.match(agents.pasteCheck('opencode', '{"anthropic":').text, /Only part of it/);
+  assert.equal(agents.pasteCheck('antigravity', '{"token":{"refresh_token":"r"}}').ok, true);
+  assert.equal(agents.pasteCheck('antigravity', '{"other":1}').ok, false);
+});
