@@ -14,7 +14,8 @@ it is stopped and can start again, Answer, Tell it to fix), and Open chat puts t
   person something counts in the word (`2 need you`) with no row: its question is the conversation's latest message.
 - **The pane**: two columns. On the left, filling the width, the `title` `Home` with the same word beside it, the
   orchestrator's line under them, then its conversation (`home-talk`) down to the foot, its box pinned there. On the
-  right the **panel** (`home-panel`), 520px on `ground` with a `line-soft` rule on its left.
+  right the **panel** (`home-panel`), 520px on `ground` with a `line-soft` rule on its left. On a narrow pane the panel
+  gives way first, down to 300px, before the chat goes under 320px.
 - **The orchestrator's line** (`home-orch`), in `meta` mono 11px, the chat's header: `Your orchestrator · ` and its
   word, a link to My settings' Home orchestrator group: `Running · until 18:00, your working hours` (or `Running`,
   `Starting`) in `slate`, `Outside your hours`, `Paused` and `Off` in `sub`, `Did not start` in `bad`, `Not started` in
