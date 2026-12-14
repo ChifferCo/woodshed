@@ -9,12 +9,19 @@
 //                   pauses it for being idle nor stops it at its lifetime (`scheduledUntil`, fleet.holdForHours). At the
 //                   end it is stopped once its turn is over, never while it works (a turn still going 4 hours on is
 //                   stuck, and stopped all the same); the hold lasts until then. Outside them, `outside` says whether
-//                   it may be woken when something needs its person (`wake`) or stays off (`off`)
-//   only when needed  nothing here starts it: it runs when its person resumes it, on their own session limits
+//                   it is woken when something needs its person (`wake`) or stays off (`off`)
+//   only when needed  nothing starts it on a clock: it is woken when something needs its person, or resumed by them
 //
-// Waking it when something needs its person, outside its hours or in `needed`, is not built yet: the choice is kept for
-// it. Nor is `answering`: whether it sends the answers it drafts to its person's sessions (`send`) or leaves them for its
-// person to send (`draft`, the default) is kept, and its rules say to draft.
+// Waking it (the watch below): when something needs its person, the same things its rules tell it to speak about (one
+// of their private sessions asks them something, fails, or stops with its work unfinished; one of its pull requests
+// becomes ready to merge, or gets a failing check or changes asked for), and it is on but not running, and its setting
+// lets it be woken, the console resumes it (or starts it, if it never ran) and types one note into it that says what
+// happened. Notes are gathered for WAKE_BATCH_MS first, so a burst wakes it once. One running is told nothing: it follows
+// the sessions itself. A woken one is not held: it runs on its person's own session limits and pauses as any of theirs.
+// A wake the console refuses is shown on My settings, and not asked again for REFUSED_RETRY_MS.
+//
+// Not built yet: `answering`: whether it sends the answers it drafts to its person's sessions (`send`) or leaves them
+// for its person to send (`draft`, the default) is kept, and its rules say to draft.
 //
 // The schedule (createOrchestrators) runs on the console's tick. In working hours it starts the person's orchestrator, or
 // resumes it, once per stretch of hours: one its person stopped, or one that failed to start, is left until the next,
@@ -22,6 +29,7 @@
 // refuses (no Claude token yet, databases not made) is tried again after a while, and its reason is shown on My settings.
 
 import logins from './public/logins.cjs';
+import { prUrlsOf } from './sessions.mjs';
 
 const { loginKey } = logins;
 
@@ -46,6 +54,13 @@ const LOOK_AHEAD_DAYS = 8;
 const DAY_MS = 86_400_000;
 // A turn still going this long after the hours ended is stopped all the same.
 const STUCK_TURN_MS = 4 * 3_600_000;
+// Things that need its person are gathered this long before it is woken, so a burst of them wakes it once, in one note.
+export const WAKE_BATCH_MS = 30_000;
+// An orchestrator still stopping is looked at again this many times, a batch apart, before what was gathered is let go.
+const STOPPING_TRIES = 10;
+// A note names at most this many things; the rest are counted, and `woodshed-session list --all` shows them.
+const NOTE_ITEMS = 8;
+const NOTE_TITLE_CHARS = 80;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 // A reason's first line, cut at a word to fit the row.
@@ -231,23 +246,176 @@ export function statusOf({ settings, session, now, refused = null }) {
     return { state: 'running', ...(held && hours?.inHours ? { until: settings.to } : {}), sessionId };
   }
   if (['queued', 'starting'].includes(status)) return { state: 'starting', sessionId };
-  // A start that failed in these hours is left until the next (planFor): its reason is the session's.
-  if (status === 'failed' && hours?.inHours) return { state: 'failed', why: shortWhy(session.error ?? 'it did not start'), sessionId };
-  if (hours?.inHours && refused) return { state: 'refused', why: refused, sessionId };
+  // A start that failed in these hours is left until the next (planFor), and one a wake made until the next wake: its
+  // reason is the session's.
+  const wakes = wakeAllowed(settings, now);
+  if (status === 'failed' && (hours?.inHours || wakes)) return { state: 'failed', why: shortWhy(session.error ?? 'it did not start'), sessionId };
+  if ((hours?.inHours || wakes) && refused) return { state: 'refused', why: refused, sessionId };
   if (settings.when === 'needed') return { state: 'paused', sessionId };
   if (hours && !hours.inHours) return { state: 'outside', next: hours.nextStart, sessionId };
   return { state: 'paused', sessionId };
 }
 
 /**
+ * Whether something that needs its person may wake their orchestrator now: on, and only when needed, or outside its
+ * working hours with `wake`. In its hours the schedule runs it, and one its person stopped there stays stopped.
+ * @returns {boolean}
+ */
+export function wakeAllowed(settings, now) {
+  if (!settings?.on) return false;
+  if (settings.when === 'needed') return true;
+  if (settings.outside !== 'wake') return false;
+  return !(runsOnHours(settings) && hoursAt(settings, now).inHours);
+}
+
+/**
+ * What a pull request asks of its person, as Home sorts it (public/home.cjs, prStanding): `failing` (a check failed),
+ * `changes` (changes were asked for), `ready` (approved with no check failing or running), or null for anything else: a
+ * draft, one in the merge queue, merged or closed, or still in review. A review or QA run of Woodshed's still going on
+ * it, which Home also waits for, is not known here: an approved pull request with its checks passed is ready.
+ * @param {object|null} pr  prChips.mjs describePr's
+ * @returns {'failing'|'changes'|'ready'|null}
+ */
+export function prStandingOf(pr) {
+  if (!pr || !['open', 'queued'].includes(pr.state)) return null;
+  if (pr.checks?.fail) return 'failing';
+  if (pr.review === 'changes') return 'changes';
+  if (pr.state === 'queued') return null;
+  if (pr.review === 'approved' && !pr.checks?.pending) return 'ready';
+  return null;
+}
+
+const ACTIVE = new Set(['queued', 'starting', 'running', 'stopping']);
+// The console's idle pause (sessions.mjs): a session paused for having nothing to do left no work unfinished.
+const IDLE_PAUSE_RE = /^idle for /;
+
+/**
+ * What the watch remembers of one of its person's sessions, to tell what changed.
+ * @param {object} session
+ * @param {(url: string) => object|null} prView  prChips' view: null for one not read yet
+ * @param {object|null} before  the last snapshot, whose pull requests not read now keep their standing
+ * @returns {{status: string, state: string|null, ranAs: string|null, prs: Record<string, string|null>, unread: string[]}}
+ *   `unread`: pull requests the session already had when the watch first saw it, not read yet: their first read is
+ *   where they stand, not a change (a console that just started has read none)
+ */
+export function snapshotOf(session, prView, before = null) {
+  const prs = {};
+  const unread = [];
+  for (const url of prUrlsOf(session)) {
+    const pr = prView(url);
+    if (pr) prs[url] = prStandingOf(pr);
+    else if (before?.prs && url in before.prs) prs[url] = before.prs[url];
+    else if (!before || before.unread?.includes(url)) unread.push(url);
+  }
+  // The agent's state while it ran: kept across its stop, which clears it, to tell a stop mid-turn from one at rest.
+  // A run that starts again forgets the last one's: a stop before this run's agent came up left its work unfinished.
+  const ranAs = session.status === 'queued' ? null : session.status === 'running' && session.state ? session.state : before?.ranAs ?? null;
+  return { status: session.status, state: session.state ?? null, ranAs, prs, unread };
+}
+
+/**
+ * The things that came to need its person between two snapshots of one session. A session first seen (a console that
+ * just started) has no before, and tells of nothing.
+ * @returns {{kind: 'asks'|'failed'|'stopped'|'pr', id: string, title: string, url?: string, standing?: string, why?: string}[]}
+ */
+export function changesOf(session, before, after) {
+  if (!before) return [];
+  const base = { id: session.id, title: session.title ?? '' };
+  const out = [];
+  if (after.status === 'running' && after.state === 'needs-you' && before.state !== 'needs-you') out.push({ ...base, kind: 'asks' });
+  if (after.status === 'failed' && before.status !== 'failed') out.push({ ...base, kind: 'failed' });
+  // Stopped by the console, mid-turn or with its container gone: not by a person (its own Stop, a hand-off, the end of
+  // working hours), nor paused for having nothing to do, nor one that was done or already asking (told of then).
+  if (after.status === 'stopped' && ACTIVE.has(before.status) && !session.stoppedBy && !session.handedOffTo
+    && !IDLE_PAUSE_RE.test(session.stopReason ?? '') && !['done', 'needs-you'].includes(before.ranAs)) {
+    out.push({ ...base, kind: 'stopped', why: session.stopReason ?? null });
+  }
+  for (const [url, standing] of Object.entries(after.prs)) {
+    // One it had when first seen, read now for the first time, is where it stands: nothing changed.
+    if (!(url in before.prs) && before.unread?.includes(url)) continue;
+    // A pull request it did not have before starts with nothing asked of anyone.
+    const was = url in before.prs ? before.prs[url] : null;
+    if (standing && standing !== was) out.push({ ...base, kind: 'pr', url, standing });
+  }
+  return out;
+}
+
+const prNumber = (url) => /\/pull\/(\d+)$/.exec(String(url ?? ''))?.[1] ?? '?';
+
+// A title as the note quotes it: one line, its quotes made single, cut to fit.
+function quoted(title) {
+  const line = String(title || 'A session').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+  return `"${line.length > NOTE_TITLE_CHARS ? `${line.slice(0, NOTE_TITLE_CHARS - 1)}…` : line}"`;
+}
+
+/**
+ * The note typed into a woken orchestrator: what happened, one item each, with each session's id for `woodshed-session
+ * read`. Only ids, titles, pull request numbers and the console's own stop reasons: nothing a session said or saw, so a
+ * session that has seen production data is named and nothing more.
+ * @param {ReturnType<typeof changesOf>} items
+ * @returns {string}
+ */
+export function noteFor(items) {
+  const said = items.slice(0, NOTE_ITEMS).map((c) => {
+    const who = `${quoted(c.title)} (${c.id})`;
+    if (c.kind === 'asks') return `${who} asks a question or waits for an approval`;
+    if (c.kind === 'failed') return `${who} did not start`;
+    if (c.kind === 'stopped') return `${who} stopped with its work unfinished${c.why ? ` (${c.why})` : ''}`;
+    const what = { failing: 'checks failed', changes: 'changes requested', ready: 'ready to merge' }[c.standing];
+    return `PR #${prNumber(c.url)} ${what}, from ${who}`;
+  });
+  const more = items.length - said.length;
+  return `[Woodshed] While you were stopped: ${said.join(' · ')}${more > 0 ? ` · and ${more} more` : ''}.`;
+}
+
+/**
+ * Whether a gathered change still needs its person when the note is written: a question answered, a session resumed
+ * or a pull request moved on in the meantime is left out.
+ */
+export function stillTrue(change, session, prView) {
+  if (!session) return false;
+  if (change.kind === 'asks') return session.status === 'running' && session.state === 'needs-you';
+  if (change.kind === 'failed') return session.status === 'failed';
+  if (change.kind === 'stopped') return session.status === 'stopped';
+  const pr = prView(change.url);
+  return !pr || prStandingOf(pr) === change.standing;
+}
+
+/**
+ * What a wake does with one person's orchestrator. Pure, for the tests: the watch carries it out.
+ * @param {{settings: object, session: object|null, now: number, refusedAt?: number|null}} args
+ * @returns {{do: 'start'|'resume'|'send'|'later'|null, why?: string}}  send: it is starting, the note waits for its
+ *   prompt; later: it is stopping, so it is woken once it has stopped
+ */
+export function wakePlan({ settings, session, now, refusedAt = null }) {
+  if (!settings?.on) return { do: null, why: 'it is off' };
+  if (!wakeAllowed(settings, now)) {
+    // In the hours the schedule runs it, whatever `outside` says; out of them only `off` keeps it off.
+    const inHours = runsOnHours(settings) && hoursAt(settings, now).inHours;
+    return { do: null, why: inHours ? 'it is in its working hours' : 'it stays off outside its hours' };
+  }
+  const status = session?.status;
+  if (status === 'running') return { do: null, why: 'it is running, and follows them itself' };
+  if (status === 'queued' || status === 'starting') return { do: 'send' };
+  if (status === 'stopping') return { do: 'later' };
+  if (refusedAt !== null && now - refusedAt < REFUSED_RETRY_MS) return { do: null, why: 'its last start was refused' };
+  return { do: session ? 'resume' : 'start' };
+}
+
+/**
  * @param {{fleet: object, userSettings: object, start: (login: string) => Promise<{status: number, body: object}>,
  *   resume: (login: string, id: string) => Promise<{status: number, body: object}>, allowed?: (login: string) => boolean,
- *   now?: () => number}} deps
+ *   now?: () => number, prView?: (url: string) => object|null, later?: (fn: Function, ms: number) => void,
+ *   batchMs?: number}} deps
  *   start and resume are New session's and Resume's own, with their checks (server.mjs startMine, resumeMine). `allowed`
  *   says whether the person may still use the console (a member): their setting outlives their removal from People, and
- *   neither they nor an admin could see or stop a private session started for them after it
+ *   neither they nor an admin could see or stop a private session started for them after it. `prView` is the pull
+ *   request chips' view (prChips.mjs), for the watch: without it, pull requests wake nothing
  */
-export function createOrchestrators({ fleet, userSettings, start, resume, allowed = () => true, now = Date.now }) {
+export function createOrchestrators({
+  fleet, userSettings, start, resume, allowed = () => true, now = Date.now, prView = () => null,
+  later = (fn, ms) => setTimeout(fn, ms).unref?.(), batchMs = WAKE_BATCH_MS,
+}) {
   // By login key: when a start was last refused, and why, so it is not asked again every tick.
   const refused = new Map();
   // Once per stretch, by session: that it waits for its turn to end.
@@ -317,6 +485,7 @@ export function createOrchestrators({ fleet, userSettings, start, resume, allowe
     if (ticking) return;
     ticking = true;
     try {
+      watchPulls();
       const people = new Map(userSettings.orchestratorLogins().map((login) => [loginKey(login), login]));
       for (const s of fleet.sessions()) if (s.orchestrator && s.scheduledUntil && s.owner && !people.has(loginKey(s.owner))) people.set(loginKey(s.owner), s.owner);
       for (const login of people.values()) {
@@ -343,5 +512,109 @@ export function createOrchestrators({ fleet, userSettings, start, resume, allowe
     refused.delete(loginKey(login));
   }
 
-  return { tick, status, sessionOf, changed };
+  // The watch. By session id: what it was last seen as (snapshotOf). By login key: the changes gathered for the next
+  // note, and whether its timer is set.
+  const seen = new Map();
+  const gathered = new Map();
+
+  /** Looks at one session for what changed since it was last seen, and gathers what needs its person. */
+  function observe(session) {
+    if (!session) return;
+    // Only a person's own private sessions; never their orchestrator, nor a review or QA run of a pull request.
+    if (!session.owner || session.orchestrator || session.trigger === 'review' || session.trigger === 'qa') {
+      seen.delete(session.id);
+      return;
+    }
+    const before = seen.get(session.id) ?? null;
+    const after = snapshotOf(session, prView, before);
+    seen.set(session.id, after);
+    const changes = changesOf(session, before, after);
+    if (!changes.length) return;
+    // Gathered only for someone whose orchestrator is on: the setting is read again when the note is written.
+    if (!userSettings.orchestrator(session.owner).on) return;
+    const key = loginKey(session.owner);
+    const batch = gathered.get(key) ?? { login: session.owner, changes: [], timer: false };
+    gathered.set(key, batch);
+    for (const change of changes) {
+      // The newest of each kind for each session and pull request: a session that asks twice in the batch is one line.
+      const same = (c) => c.id === change.id && c.kind === change.kind && c.url === change.url;
+      batch.changes = [...batch.changes.filter((c) => !same(c)), change];
+    }
+    console.log('orchestrator: something needs its person', { login: session.owner, id: session.id, kinds: changes.map((c) => c.standing ?? c.kind).join(',') });
+    if (!batch.timer) {
+      batch.timer = true;
+      later(() => wake(key).catch((err) => console.error('orchestrator: wake failed', { login: batch.login, message: String(err?.message ?? err).split('\n')[0] })), batchMs);
+    }
+  }
+
+  /** The batch's time is up: the orchestrator is woken with one note, or nothing is done, and the log says why. */
+  async function wake(key) {
+    const batch = gathered.get(key);
+    if (!batch) return;
+    const { login } = batch;
+    const changes = batch.changes.filter((c) => stillTrue(c, fleet.find(c.id), prView));
+    const session = sessionOf(login);
+    const plan = allowed(login) ? wakePlan({ settings: userSettings.orchestrator(login), session, now: now(), refusedAt: refused.get(key)?.at ?? null })
+      : { do: null, why: 'its person is no longer a member' };
+    if (plan.do === 'later' && (batch.tries ?? 0) < STOPPING_TRIES) {
+      // Stopping: woken once it has stopped, with all that was gathered meanwhile.
+      batch.tries = (batch.tries ?? 0) + 1;
+      later(() => wake(key).catch((err) => console.error('orchestrator: wake failed', { login, message: String(err?.message ?? err).split('\n')[0] })), batchMs);
+      return;
+    }
+    gathered.delete(key);
+    if (!changes.length) {
+      console.log('orchestrator: not woken, nothing still needs its person', { login, gathered: batch.changes.length });
+      return;
+    }
+    if (!plan.do || plan.do === 'later') {
+      console.log('orchestrator: not woken', { login, why: plan.why ?? 'it did not finish stopping', changes: changes.length });
+      return;
+    }
+    let target = session;
+    if (plan.do === 'start' || plan.do === 'resume') {
+      const answer = plan.do === 'start' ? await start(login) : await resume(login, session.id);
+      if (answer.status >= 300) {
+        const why = String(answer.body?.error ?? 'the console refused it');
+        console.log('orchestrator: not woken, its start was refused', { login, why });
+        refused.set(key, { at: now(), why });
+        return;
+      }
+      refused.delete(key);
+      target = fleet.find(answer.body.id);
+      if (!target) return;
+    }
+    // Held by the fleet until its agent is at its prompt, as any message to a session that is starting.
+    const outcome = await fleet.send(target, noteFor(changes));
+    console.log(plan.do === 'send' ? 'orchestrator: told while it starts' : plan.do === 'start' ? 'orchestrator: started, something needs its person' : 'orchestrator: woken, something needs its person',
+      { login, id: target.id, changes: changes.length, ids: [...new Set(changes.map((c) => c.id))].join(','), outcome });
+  }
+
+  /**
+   * Starts the watch: every change to a session is looked at as it is saved, and the tick looks at every session for
+   * its pull requests, whose chips change without the session changing.
+   * @returns {() => void}  stops it
+   */
+  function watch() {
+    for (const session of fleet.sessions()) observe(session);
+    return fleet.onChange((id) => {
+      const session = fleet.find(id);
+      if (session) observe(session);
+      else seen.delete(id);
+    });
+  }
+
+  /** The tick's look at every session's pull requests. */
+  function watchPulls() {
+    for (const session of fleet.sessions()) {
+      if (!prUrlsOf(session).length) continue;
+      try {
+        observe(session);
+      } catch (err) {
+        console.error('orchestrator: pull request check failed', { id: session.id, message: String(err?.message ?? err).split('\n')[0] });
+      }
+    }
+  }
+
+  return { tick, status, sessionOf, changed, watch, watchPulls, observe };
 }

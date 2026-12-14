@@ -36,12 +36,26 @@ const RULE = /^\s*─{10,}\s*$/;
 const DASHED = /^\s*╌{10,}\s*$/;
 const ROW = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*?)\s*$/;
 const TABS = /[☐☒]/;
-const TAB_LINE = /^\s*(?:←\s+)?[☐☒]/;
-const PICKER_FOOT = /Enter to select\b.*Esc to cancel/;
+const TAB_LINE = /^\s*(?:←\s+)?[☐☒]|^\s*Ask(?:\s+·\s+|\s{2,})\S/;
+// From Claude Code 2.1.341 (shared/__fixtures__/pane-ask-341-*.txt) the picker's head is `Ask · Draft store` (one
+// question) or `Ask  Colour ✔   Sizes   Submit` (several, ✔ once answered), its own row is the last numbered one, `Type
+// something else` until text is typed into it, with no `Chat about this`, and its key hint starts `↑/↓ to navigate`.
+const HEADED_TABS = /^\s*Ask(?:\s+·\s+|\s{2,})\S/;
+const PICKER_FOOT = /Enter to select\b.*Esc to cancel|↑\/↓ to navigate\b.*\besc to cancel/i;
 const REVIEW_HEAD = /^\s*Review your answers\s*$/;
 const CLAUDE_TITLE = /^\s*Do you want to .+\?\s*$/;
 const CODEX_TITLE = /^\s*Would you like to .+\?\s*$/;
-const CLAUDE_APPROVAL_FOOT = /^\s*Esc to cancel\b/;
+// Its key hint, `Esc to cancel · Tab to amend` up to 2.1.328, `tab to amend · ctrl+x r to report unwanted prompt · esc to
+// cancel` from 2.1.341 on (shared/__fixtures__/pane-permission-bash-2.1.341.txt): Esc to cancel first, or last after a `·`.
+// Never the question picker's (`Enter to select · … · Esc to cancel`).
+const CLAUDE_APPROVAL_FOOT = /^(?![^\n]*(?:\benter to select\b|↑\/↓ to navigate\b))\s*(?:[^\n]*·\s*)?esc to cancel\b/i;
+// claude's plan approval (ExitPlanMode, 2.1.341: shared/__fixtures__/pane-plan-approval.txt): the plan between dashed
+// rules, a rule, `Would you like to proceed?` over its numbered options, and `esc to cancel` alone under them. Esc leaves
+// the plan unapproved and claude waits for the person, who says what to change.
+const CLAUDE_PLAN_TITLE = /^\s*Would you like to proceed\?\s*$/;
+const CLAUDE_PLAN_FOOT = /^\s*esc to cancel\s*$/i;
+// The plan's own lines that go into its key: what tells this plan from another drawn the same way.
+const PLAN_KEY_LINES = 12;
 const CODEX_APPROVAL_FOOT = /Press enter to confirm/i;
 // Grok Build's approval (its source, xai-grok-pager's permissions.rs and prompter.rs at 1.0.45, and the 1.0.92 binary's
 // strings; not captured from a pane): `Allow \`git\`?`, `Allow Edit to src/a.ts?`, `Allow Execute?`, over numbered options,
@@ -61,9 +75,9 @@ const OPENCODE_CHOICES = /^\s*Allow once\s{2,}Allow always\s{2,}Reject\b/;
 const AGY_FOOT = /^\s*↑\/↓ Navigate\b/;
 const AGY_QUESTION = /^\s*Question \d+\/\d+:/;
 // What a row that is the picker's own says: no answer from the page picks these.
-const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Chat about this|Next)$/;
+const OWN_ROW = /^(\[.\]\s*)?(Type something\.?|Type something else|Chat about this|Next)$/;
 // The own row while nothing is typed in it.
-const TYPE_ROW = /^Type something\.?$/;
+const TYPE_ROW = /^Type something(?: else|\.)?$/;
 // A multi-select question's row that ends it, unnumbered: `Next`, or `Submit` when it is the only question.
 const NEXT_ROW = /^(❯)?\s*(Next|Submit)$/;
 const CHECKBOX = /^\[(.)\]\s+/;
@@ -156,6 +170,16 @@ function rowsOf(lines, from, to) {
 
 /** The tabs of claude's picker: `←  ☒ Colour  ☐ Size  ✔ Submit  →`, or ` ☐ Colour` for one question. */
 export function readTabs(line) {
+  if (HEADED_TABS.test(String(line))) {
+    const rest = String(line).trim().replace(/^Ask\s*/, '');
+    if (rest.startsWith('·')) return { questions: [{ name: rest.slice(1).trim(), answered: false }], submit: false };
+    const names = rest.split(/\s{2,}/).map((t) => t.trim()).filter(Boolean);
+    const submit = names.at(-1) === 'Submit';
+    return {
+      questions: (submit ? names.slice(0, -1) : names).map((t) => ({ name: t.replace(/\s*✔$/, ''), answered: /✔$/.test(t) })),
+      submit,
+    };
+  }
   const tabs = [];
   for (const m of String(line).matchAll(/([☐☒✔])\s+(.+?)(?=\s{2,}|\s*[☐☒✔→]|\s*$)/g)) {
     tabs.push({ mark: m[1], name: m[2].trim() });
@@ -192,10 +216,12 @@ export function readQuestionPicker(pane) {
   if (tabLine === -1) return null;
   // Chat about this sits under a rule of its own, and the row right above that rule is the one an answer is typed
   // into: once typed, it shows the text in place of `Type something.`, so only where it is tells it from an option.
-  const ownRule = lastIndex(lines, RULE, foot);
+  const headed = HEADED_TABS.test(lines[tabLine]);
+  const ownRule = headed ? -1 : lastIndex(lines, RULE, foot);
   const ownBlock = ownRule > tabLine && rowsOf(lines, ownRule + 1, foot).some((r) => /^Chat about this$/.test(r.text));
   const rows = trailingOptions(rowsOf(lines, tabLine + 1, ownBlock ? ownRule : foot));
   if (!rows.length) return null;
+  if (headed && rows.some((r) => r.text === 'Submit answers')) return readHeadedReview(lines, tabLine, rows);
   const question = squash(lines.slice(tabLine + 1, rows[0].line).map((l) => l.replace(/^\s*│\s?/, '')).join(' '));
   if (!question) return null;
   // A multi-select question's Next (Submit with one question) is drawn under its last row with no number.
@@ -210,7 +236,9 @@ export function readQuestionPicker(pane) {
   let own = null;
   // A question drawn with checkboxes takes several options; its own row has one too, as does its Next row under it.
   let multiSelect = Boolean(next);
-  if (ownBlock) {
+  // From 2.1.341 the own row is the last numbered one, whatever it shows: an answer typed into it replaces `Type
+  // something else`, and only its place tells it from an option.
+  if (ownBlock || headed) {
     const row = rows.pop();
     const box = CHECKBOX.exec(row.text);
     if (box) multiSelect = true;
@@ -243,6 +271,27 @@ export function readQuestionPicker(pane) {
   return {
     step: 'question', question: question.slice(0, MAX_QUESTION + 1), multiSelect, tabs: readTabs(lines[tabLine]), options: answers, own, next,
     rows: walk, highlighted: at === -1 ? null : at,
+  };
+}
+
+// 2.1.341's review, under its tabs: each question's header and its answer (`Colour:  Red`), then `1. Submit answers`
+// and `2. Cancel`. It names each by its header, which the agent's record does not keep: matchReview reads it by answers.
+function readHeadedReview(lines, tabLine, rows) {
+  const answers = [];
+  for (let i = tabLine + 1; i < rows[0].line; i++) {
+    const text = lines[i].trim();
+    if (!text) continue;
+    const m = /^([^:]{1,60}):\s+(.*)$/.exec(text);
+    if (m) answers.push({ question: m[1].trim(), answer: m[2] });
+    else if (answers.length) answers[answers.length - 1].answer += ` ${text}`;
+  }
+  const options = rows.map((r) => ({ n: r.n, label: r.text, highlighted: r.highlighted, chosen: false }));
+  const at = options.findIndex((o) => o.highlighted);
+  return {
+    step: 'review', byHeader: true,
+    answers: answers.map((a) => ({ question: squash(a.question), answer: squash(a.answer) })),
+    options,
+    highlighted: at === -1 ? null : at,
   };
 }
 
@@ -349,6 +398,10 @@ export function readApproval(pane, agent) {
     const read = numberedApproval(who, lines, title, from, rows, what, detail);
     if (read) return read;
   }
+  if (!agent || agent === 'claude') {
+    const read = claudePlanApproval(lines, end);
+    if (read) return read;
+  }
   if (!agent || agent === 'grok') {
     const read = grokApproval(lines, end);
     if (read) return read;
@@ -384,6 +437,44 @@ function numberedApproval(agent, lines, title, from, rows, what, detail, extra =
     approve,
     deny,
     ...extra,
+  };
+}
+
+// claude's plan approval: the page shows the plan itself from claude's record (the ExitPlanMode call's `plan`), so the
+// Needs you line asks only whether to go ahead. Approve picks `Yes, manually approve edits`, which leaves each edit to
+// ask as before (never the row that switches the mode); Deny is Esc, which keeps claude planning (`escDenies`). With no
+// such row it is not one the page answers.
+function claudePlanApproval(lines, paneEnd) {
+  const foot = lastIndex(lines, CLAUDE_PLAN_FOOT, paneEnd + 1);
+  // At most one line (the pane's bottom rule) under it.
+  if (foot === -1 || lines.slice(foot + 1, paneEnd + 1).filter((l) => l.trim()).length > 1) return null;
+  const title = lastIndex(lines, CLAUDE_PLAN_TITLE, foot);
+  if (title === -1) return null;
+  // The plan's closing dashed rule, then a rule, right over the title.
+  const rule = lastNonEmpty(lines, title);
+  const dashed = rule === -1 ? -1 : lastNonEmpty(lines, rule);
+  if (rule === -1 || dashed === -1 || !RULE.test(lines[rule]) || !DASHED.test(lines[dashed])) return null;
+  const rows = rowsOf(lines, title + 1, foot);
+  if (!rows.length || rows.some((r, i) => r.n !== i + 1)) return null;
+  const options = rows.map((r) => ({ n: r.n, label: r.text.replace(SHORTCUT, '').slice(0, MAX_LINE), highlighted: r.highlighted }));
+  const approve = options.findIndex((o) => /^Yes\b.*\bmanually approve\b/i.test(o.label));
+  if (approve === -1) return null;
+  const at = options.findIndex((o) => o.highlighted);
+  const from = Math.max(0, dashed - PLAN_KEY_LINES);
+  return {
+    agent: 'claude',
+    plan: true,
+    key: approvalKey('claude-plan', lines.slice(from, rows[0].line)),
+    complete: true,
+    what: null,
+    title: 'Go ahead with the plan above?',
+    detail: [],
+    // Deny's own row: Esc, which no row on screen is.
+    options: [...options, { n: 0, label: 'Keep planning', highlighted: false }],
+    highlighted: at === -1 ? null : at,
+    approve,
+    deny: options.length,
+    escDenies: true,
   };
 }
 
@@ -549,7 +640,7 @@ export function hasPromptBottom(pane, agent, kind) {
     if (reviewRows.some((r) => r.text === 'Submit answers')) return true;
   }
   if (wantApproval) {
-    if ((!agent || agent === 'claude') && CLAUDE_APPROVAL_FOOT.test(foot.text)) return true;
+    if ((!agent || agent === 'claude') && (CLAUDE_APPROVAL_FOOT.test(foot.text) || CLAUDE_PLAN_FOOT.test(foot.text))) return true;
     if ((!agent || agent === 'codex') && CODEX_APPROVAL_FOOT.test(foot.text)) return true;
     if (!agent || agent === 'antigravity') {
       const agyFoot = lastIndex(lines, AGY_FOOT, end + 1);
@@ -638,7 +729,8 @@ export function answerText(want) {
 export function matchReview(screen, wants) {
   if (!screen || screen.step !== 'review') return { ok: false, why: 'no-review' };
   if (screen.answers.length !== wants.length) return { ok: false, why: 'other-answers' };
-  const same = wants.every((w, i) => squash(screen.answers[i].question) === squash(w.question) && squash(screen.answers[i].answer) === squash(answerText(w)));
+  // 2.1.341's names each by its header, which the record does not keep: its answers, in order, are what is checked.
+  const same = wants.every((w, i) => (screen.byHeader || squash(screen.answers[i].question) === squash(w.question)) && squash(screen.answers[i].answer) === squash(answerText(w)));
   return same ? { ok: true } : { ok: false, why: 'other-answers' };
 }
 
@@ -838,7 +930,10 @@ export async function answerApproval(io, want) {
   if (!same.ok) throw new Refusal(same.why);
   const index = want.decision === 'approve' ? screen.approve : screen.deny;
   let moves = 0;
-  if (screen.keys && want.decision === 'approve') {
+  if (screen.escDenies && want.decision === 'deny') {
+    // claude's plan: Esc, whatever is highlighted.
+    await io.keys('Escape');
+  } else if (screen.keys && want.decision === 'approve') {
     // OpenCode's: Left as many times as Allow once is from the pick its colours show, then Enter once they show it
     // picked. A pane read without colours (Herdr's) cannot say, so the answer is left to the TUI tab.
     if (!io.colored) throw new Refusal('no-highlight');

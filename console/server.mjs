@@ -393,6 +393,7 @@ const STATIC_FILES = {
   // The terminal page's (terminalPageHtml): xterm.js as ttyd 1.7.7 bundles it (public/vendor/xterm/README.md), and the
   // page's own script.
   'terminalPage.js': 'text/javascript; charset=utf-8',
+  'terminalEcho.cjs': 'text/javascript; charset=utf-8',
   'vendor/xterm/xterm.css': 'text/css; charset=utf-8',
   'vendor/xterm/xterm.js': 'text/javascript; charset=utf-8',
   'vendor/xterm/addon-fit.js': 'text/javascript; charset=utf-8',
@@ -421,7 +422,8 @@ for (const face of FONT_FACES) STATIC_FILES[face.file] = 'font/woff2';
 // by hash: /static/term.html, the same for every session (its fragment names which), kept by the browser.
 const TERMINAL_PAGE = 'term.html';
 const TERMINAL_PAGE_SCRIPTS = ['vendor/xterm/xterm.js', 'vendor/xterm/addon-fit.js', 'vendor/xterm/addon-web-links.js',
-  'vendor/xterm/addon-unicode11.js', 'vendor/xterm/addon-webgl.js', 'vendor/xterm/addon-canvas.js', 'terminalPage.js'];
+  'vendor/xterm/addon-unicode11.js', 'vendor/xterm/addon-webgl.js', 'vendor/xterm/addon-canvas.js', 'terminalScroll.cjs',
+  'terminalEcho.cjs', 'terminalPage.js'];
 const MAX_BODY_BYTES = 16 * 1024;
 // Four max-size questions with options, descriptions and JSON escaping can pass 64 KB (matches session/statusd.mjs).
 const MAX_ANSWER_BODY_BYTES = 256 * 1024;
@@ -693,6 +695,9 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #14171d; }
 #overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 10; padding: 10px 16px;
   border-radius: 8px; background: rgba(27, 34, 50, .92); color: #e8ecf5; font: 500 15px/1.4 system-ui, sans-serif;
   pointer-events: none; text-align: center; max-width: 80%; }
+.echo-layer { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.echo-cell, .echo-cursor { position: absolute; white-space: pre; overflow: hidden; text-align: center; }
+.echo-cell { text-decoration: underline; }
 </style>
 </head>
 <body>

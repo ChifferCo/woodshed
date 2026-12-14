@@ -1033,12 +1033,23 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   }
   // The models New session offers, as it reads them: Codex's from OpenAI's catalog and Grok Build's from the person's own
   // sign-in (GET /api/my/codex-models, /api/my/grok-models). Claude Code's is a fixed list; OpenCode's is typed, as there.
+  // `notes` is the console's word on a list that is not the fresh one (codexModels.mjs: the built-in list, or the team's
+  // in place of an own sign-in it could not use), shown under the grid.
   const reviewCatalogs = { codex: null, grok: null };
+  const reviewCatalogNotes = { codex: null, grok: null };
   const loadReviewCatalogs = () => {
     for (const id of ['codex', 'grok']) {
-      W.getJson(`/api/my/${id}-models`).then((answer) => { reviewCatalogs[id] = answer?.models ?? []; if (me && !document.activeElement?.classList?.contains('onoff-model')) render(); }, () => { reviewCatalogs[id] = []; });
+      W.getJson(`/api/my/${id}-models`).then((answer) => {
+        reviewCatalogs[id] = answer?.models ?? [];
+        reviewCatalogNotes[id] = typeof answer?.note === 'string' && answer.note ? answer.note : null;
+        if (me && !document.activeElement?.classList?.contains('onoff-model')) render();
+      }, () => { reviewCatalogs[id] = []; });
     }
   };
+  // The reviewers whose model is being typed in place of the list's: a model the list does not offer yet, such as one
+  // OpenAI shipped after the list was read. The console takes any model name of the right shape for them.
+  const typingModel = new Set();
+  const OTHER_MODEL = '__other__';
   function modelControl(id, label) {
     const picks = reviews.models ?? {};
     const change = (value) => saveReviewModels({ ...picks, [id]: value.trim() });
@@ -1046,19 +1057,38 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const own = { claude: `Default (${reviews.modelDefaults?.claude ?? 'opus'})`, codex: 'Default (Codex\u2019s own)', grok: 'Default (Grok Build\u2019s own)', opencode: 'Default (OpenCode\u2019s own)' }[id];
     const listed = id === 'claude' ? (reviews.claudeModels ?? []).map((m) => [m, m])
       : (reviewCatalogs[id] ?? []).map((m) => [m.slug, m.slug, m.description || m.name]);
-    if (listed.length) {
+    if (listed.length && !typingModel.has(id)) {
       // A pick the list no longer has stays on it, so the box never shows a model other than the one saved.
       if (picks[id] && !listed.some(([value]) => value === picks[id])) listed.push([picks[id], picks[id]]);
-      return h('select', { class: 'field onoff-model', 'aria-label': aria, disabled: busy.has('reviews'), onchange: (e) => change(e.target.value) },
+      // Claude Code takes only its own list; the others any model their sign-in has, so Other… lets one be typed.
+      const typeable = id !== 'claude';
+      return h('select', {
+        class: 'field onoff-model', 'aria-label': aria, disabled: busy.has('reviews'),
+        onchange: (e) => {
+          if (e.target.value !== OTHER_MODEL) return change(e.target.value);
+          typingModel.add(id);
+          render();
+          document.querySelector(`input.onoff-model[data-reviewer="${id}"]`)?.focus();
+        },
+      },
         h('option', { value: '', selected: !picks[id] }, own),
-        ...listed.map(([value, text, title]) => h('option', { value, title: title || null, selected: picks[id] === value }, text)));
+        ...listed.map(([value, text, title]) => h('option', { value, title: title || null, selected: picks[id] === value }, text)),
+        typeable ? h('option', { value: OTHER_MODEL, title: 'Type a model name the list does not have' }, 'Other\u2026') : null);
     }
-    // No list to pick from (OpenCode's models are the person's own providers', and Grok Build's needs their sign-in): typed,
-    // and empty is the default.
+    // No list to pick from (OpenCode's models are the person's own providers', and Grok Build's needs their sign-in), or
+    // Other… picked: typed, and empty is the default. Escape, or leaving it unchanged, goes back to the list.
+    const back = () => { if (typingModel.delete(id)) render(); };
     const input = h('input', {
-      class: 'field mono onoff-model', type: 'text', value: picks[id] ?? '', placeholder: 'Default', title: `${own}: leave it empty${A.agent(id).modelHint ? `, or type a model such as ${A.agent(id).modelHint}` : ''}`, 'aria-label': aria,
-      maxlength: '200', autocomplete: 'off', spellcheck: 'false', disabled: busy.has('reviews'),
-      onchange: () => { if (input.value.trim() !== (picks[id] ?? '')) change(input.value); },
+      class: 'field mono onoff-model', type: 'text', value: picks[id] ?? '', placeholder: typingModel.has(id) ? 'Model name' : 'Default', title: `${own}: leave it empty${A.agent(id).modelHint ? `, or type a model such as ${A.agent(id).modelHint}` : ''}`, 'aria-label': aria,
+      'data-reviewer': id, maxlength: '200', autocomplete: 'off', spellcheck: 'false', disabled: busy.has('reviews'),
+      onchange: () => {
+        if (input.value.trim() === (picks[id] ?? '')) return back();
+        typingModel.delete(id);
+        change(input.value);
+      },
+      // Put back first: the box leaving the page with a typed value would fire its change, and save it.
+      onkeydown: (e) => { if (e.key === 'Escape') { input.value = picks[id] ?? ''; back(); } },
+      onblur: () => { if (input.value.trim() === (picks[id] ?? '')) back(); },
     });
     return input;
   }
@@ -1117,6 +1147,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           h('td', null, radio(agent, label, false)),
           h('td', null, radio(agent, label, true)),
           h('td', null, modelControl(agent, label)))))),
+      ...['codex', 'grok'].filter((id) => reviewCatalogNotes[id] && (reviewCatalogs[id] ?? []).length)
+        .map((id) => h('p', { class: 'form-note' }, `${A.agent(id).product}\u2019s models: ${reviewCatalogNotes[id]}.`)),
       h('p', { class: 'form-note' }, choice
         ? (nothingElse ? 'None of what you chose can run now, and nothing else can, so there is no code review.'
           : noneLeft && !widened && best === 'none' ? 'None of what you chose can run now. Claude Code and Codex cannot either, so there is no code review until you include every reviewer that can run.'
@@ -1162,7 +1194,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   }
 
   // Home orchestrator (console/orchestrator.mjs): one private session of yours that follows your other sessions and
-  // tells you what needs you. Off by default; on, it runs in your working hours or only when needed. Its own answer
+  // tells you what needs you. Off by default; on, it runs in your working hours or is woken when something needs you. Its own answer
   // (GET /api/my/orchestrator), read again every half minute for Right now while the page is shown.
   const DAY_NAMES = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
   const browserZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
@@ -1213,13 +1245,14 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       return { word: now.until ? `Running · until ${now.until}` : 'Running', cls: 'pill is-work', help: 'It runs on your Claude plan, like your other private sessions, and uses it only while it works.' };
     }
     if (now.state === 'starting') return { word: 'Starting', cls: 'pill is-work', help: 'It is starting, as any of your sessions does.' };
-    if (now.state === 'failed') return { word: 'Did not start', cls: 'pill is-bad', help: `${sentence(now.why)} It is tried again when your hours next begin, or Resume it from its page.` };
-    if (now.state === 'refused') return { word: 'Not started', cls: 'pill is-warn', help: `${sentence(now.why)} It is tried again in a few minutes.` };
+    if (now.state === 'failed') return { word: 'Did not start', cls: 'pill is-bad', help: `${sentence(now.why)} It is tried again ${o.when === 'needed' ? 'when something next needs you' : 'when your hours next begin'}, or Resume it from its page.` };
+    if (now.state === 'refused') return { word: 'Not started', cls: 'pill is-warn', help: `${sentence(now.why)} It is tried again ${o.when === 'needed' ? 'when something needs you, after a few minutes' : 'in a few minutes'}.` };
     if (now.state === 'outside') {
       const next = now.next ? new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: o.timeZone }).format(now.next) : null;
-      return { word: 'Outside your hours', cls: 'pill', help: next ? `It starts ${next}.` : 'It starts when your hours begin.' };
+      const woken = o.outside === 'wake' ? ' Until then it is woken when something needs you.' : '';
+      return { word: 'Outside your hours', cls: 'pill', help: `${next ? `It starts ${next}.` : 'It starts when your hours begin.'}${woken}` };
     }
-    return { word: 'Paused', cls: 'pill', help: 'Resume it from its page when you want it.' };
+    return { word: 'Paused', cls: 'pill', help: o.when === 'needed' ? 'It is woken when something needs you, or Resume it from its page.' : 'Resume it from its page when you want it.' };
   }
   function orchestratorGroup() {
     if (!orch) return null;
@@ -1227,7 +1260,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const disabled = busy.has('orchestrator') || !me.available;
     const zone = o.timeZone ?? browserZone;
     const rows = [line('Orchestrator', [
-      o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It runs when you resume it, and pauses as your other sessions do.')
+      o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It is woken when something needs you, and pauses as your other sessions do.')
         : 'Off. Home still shows what needs you and the Live feed, worked out by the console, with no conversation.',
       ' ', orchStatus,
     ], seg('Orchestrator', [['on', 'on', 'Turn your orchestrator on'], ['off', 'off', 'Turn your orchestrator off']], o.on ? 'on' : 'off',
@@ -1235,8 +1268,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     if (o.on) {
       rows.push(line('When it runs', o.when === 'hours'
         ? 'Always running in your hours, so it answers in seconds. Outside them, as you choose below.'
-        : 'Nothing starts it by itself: resume it when you want it. Waking it when something needs you is not built yet.',
-      seg('When it runs', [['hours', 'working hours', 'Always running in your working hours'], ['needed', 'only when needed', 'Running only when you resume it']], o.when,
+        : 'It is woken when something needs you: a session asks you something, fails or stops unfinished, or a pull request is ready or failing. It pauses again as your other sessions do.',
+      seg('When it runs', [['hours', 'working hours', 'Always running in your working hours'], ['needed', 'only when needed', 'Woken when something needs you']], o.when,
         (v) => saveOrchestrator({ when: v }, 'Saved.'), disabled), { id: 'my-orchestrator-when' }));
       if (o.when === 'hours') {
         if (!orchTyped) {
@@ -1261,7 +1294,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           hoursStatus));
         rows.push(line('Outside those hours', o.outside === 'off'
           ? 'Nothing wakes it. Home still lists what happened, and it catches you up when your hours start.'
-          : 'Kept for waking it when something needs you, which is not built yet: until then it stays off outside your hours.',
+          : 'It is woken when something needs you, and pauses again as your other sessions do.',
         seg('Outside those hours', [['wake', 'wake when something needs me', 'Wake it outside your hours when something needs you'], ['off', 'stay off', 'Keep it off outside your hours']], o.outside,
           (v) => saveOrchestrator({ outside: v }, 'Saved.'), disabled), { id: 'my-orchestrator-outside' }));
       }

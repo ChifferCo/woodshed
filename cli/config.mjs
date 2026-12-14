@@ -14,7 +14,7 @@
 
 import { printable } from './sessions.mjs';
 
-// `default` is every reviewer's own; else `claude=sonnet,codex=gpt-5.5`, sent as the console's models object. A word that
+// `default` is every reviewer's own; else `claude=sonnet,codex=gpt-6.3-astra`, sent as the console's models object. A word that
 // is not reviewer=model is sent as it is, for the console to refuse as it does the page's (it never echoes a value back).
 function reviewModelsBody(value) {
   if (value === 'default') return {};
@@ -63,7 +63,7 @@ export const CONFIG_KEYS = Object.freeze({
   },
   'review-models': {
     values: null,
-    hint: 'default, or reviewer=model words such as claude=sonnet,codex=gpt-5.5',
+    hint: 'default, or reviewer=model words such as claude=sonnet,codex=gpt-6.3-astra',
     about: 'the model each reviewer runs on in reviews of your pull requests; a reviewer you name no model for runs on its default (Claude Code on opus, the others on their own). Claude Code takes opus, sonnet, haiku or fable; the others a model name their sign-in has, OpenCode as provider/model',
     path: '/api/my/reviews',
     body: (value) => ({ models: reviewModelsBody(value) }),
@@ -197,7 +197,7 @@ export async function configCommand({ origin, rest }, ctx) {
   // Set by a confirmed change's answer: whether its Confirm changed anything.
   let confirmedChanged = null;
   if (sub === 'set' && myScope && key === 'review-models' && reviewModelsBody(value) === null) {
-    throw refused(`review-models takes default, or reviewer=model words such as claude=sonnet,codex=gpt-5.5`);
+    throw refused(`review-models takes default, or reviewer=model words such as claude=sonnet,codex=gpt-6.3-astra`);
   }
   // A switch's on or off is turned into true or false here, so it is checked here, and so is a value of a fixed list
   // (terminal): the person is never asked to confirm one the console would refuse. Every other value the console checks,

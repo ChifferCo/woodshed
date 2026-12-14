@@ -217,14 +217,26 @@
       return button;
     }
 
-    function rowOf(row, key) {
+    // A row's names: its session's, then each other session that shares its pull request, a link each.
+    function titlesOf(row) {
+      return [h('a', { class: 'home-row-title', href: `/s/${row.s.id}` }, row.s.title),
+        ...(row.also ?? []).flatMap((o) => [h('span', { class: 'home-row-and', 'aria-hidden': 'true' }, '·'), h('a', { class: 'home-row-title', href: `/s/${o.id}` }, o.title)])];
+    }
+
+    // `5 of 6 sessions`: how many of a group's sessions are in this section, against the rail's count of them.
+    function groupCount(group) {
+      return group && h('span', { class: 'home-group-count' }, `${group.shown} of ${group.total} ${group.total === 1 ? 'session' : 'sessions'}`);
+    }
+
+    function rowOf(row, key, group = null) {
       const mark = movedMark(row.s.id);
       const href = `/s/${row.s.id}`;
       const cls = `home-row${key === 'progress' ? ' is-compact' : ''}${mark ? ' is-moved' : ''}`;
       if (key === 'progress') {
         return h('li', { class: cls, 'data-session': row.s.id },
           chips(row),
-          h('a', { class: 'home-row-title', href }, row.s.title),
+          titlesOf(row),
+          groupCount(group),
           h('span', { class: 'home-row-text' }, row.text),
           mark,
           resume(row.s, { small: true }));
@@ -232,7 +244,7 @@
       const answering = key === 'needs' ? Home.canAnswer(row.s, W) : null;
       return h('li', { class: `${cls}${answering ? ' is-answer' : ''}`, 'data-session': row.s.id },
         h('div', { class: 'home-row-body' },
-          h('div', { class: 'home-row-top' }, chips(row), h('a', { class: 'home-row-title', href }, row.s.title)),
+          h('div', { class: 'home-row-top' }, chips(row), titlesOf(row), groupCount(group)),
           h('p', { class: 'home-row-text', title: row.text }, row.text),
           mark),
         h('div', { class: 'home-actions' },
@@ -242,10 +254,29 @@
         answering && answerBox(row.s, answering));
     }
 
+    // A session no row of the section is for, with rows of its under it: its name, a link to it, and its count.
+    function headOf(s, group) {
+      return h('li', { class: 'home-row is-head', 'data-session': s.id },
+        h('a', { class: 'home-row-title', href: `/s/${s.id}` }, s.title),
+        groupCount(group));
+    }
+
+    // A node of the section's tree (home.cjs, treeOf): its row or head, then its rows under it, indented as the rail's.
+    function nodeOf(node, key) {
+      const s = node.row?.s ?? node.head;
+      const self = node.row ? rowOf(node.row, key, node.group) : headOf(node.head, node.group);
+      if (!node.kids.length) return self;
+      return [self, h('li', { class: 'home-kids' },
+        h('ol', { class: 'home-rows home-sub', 'aria-label': `Started from ${s.title}` }, node.kids.map((k) => nodeOf(k, key))))];
+    }
+
+    // The tree's shape, for the key below: who is under whom, and who shares a row.
+    const shapeOf = (nodes) => nodes.map((n) => [n.row ? [n.row.s.id, ...n.row.also.map((o) => [o.id, o.title])] : ['head', n.head.id, n.head.title], n.group, shapeOf(n.kids)]);
+
     // Everything the summary shows, as one string, to tell whether it changed since it was drawn.
     function summaryKey(sum) {
       const now = Date.now();
-      return JSON.stringify([sum.total, sum.counts, sum.orchestratorAsks, sum.sections.map((section) => [section.key, section.rows.map((row) => [
+      return JSON.stringify([sum.total, sum.counts, sum.orchestratorAsks, sum.sections.map((section) => [section.key, shapeOf(section.tree ?? []), section.rows.map((row) => [
         row.s.id, row.s.title, row.text, row.s.status, row.s.state, fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
     }
@@ -282,7 +313,7 @@
       if (sum.sections.length) {
         parts.push(h('div', { class: 'home-card' }, sum.sections.map((section) => h('section', { class: `home-group is-${section.key}` },
           h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
-          h('ol', { class: 'home-rows' }, section.rows.map((row) => rowOf(row, section.key)))))));
+          h('ol', { class: 'home-rows' }, (section.tree ?? section.rows.map((row) => ({ row, kids: [] }))).map((node) => nodeOf(node, section.key)))))));
       }
       summary.replaceChildren(...parts);
       // A box whose row left Needs you is forgotten, its draft kept for its session's own box.

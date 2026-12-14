@@ -338,3 +338,11 @@ test('every state has a label and a tooltip', () => {
   // with a word but no explanation, or the reverse.
   assert.deepEqual(Object.keys(STATUS_LABEL).sort(), Object.keys(STATUS_TIP).sort());
 });
+
+// Claude Code 2.1.341: the dialog's key hint in lower case and last (`tab to amend · … · esc to cancel`), a rule with
+// the session's name closing the dialog at the very bottom, and the plan approval's `esc to cancel` alone. Each is
+// claude waiting on the person, never a claude that exited.
+test('claude 2.1.341\'s permission dialog and plan approval read as needs-you', () => {
+  assert.equal(classifyPane(fixture('pane-permission-bash-2.1.341.txt')), 'needs-you');
+  assert.equal(classifyPane(fixture('pane-plan-approval.txt')), 'needs-you');
+});

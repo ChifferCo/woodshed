@@ -24,6 +24,8 @@ export const TAIL_BYTES = 4 * 1024 * 1024;
 export const MAX_ENTRIES = 300;
 // One entry's text is cut here: a pasted log or a long plan is still readable, and the answer stays small.
 export const MAX_TEXT = 8000;
+// A plan claude asks to approve is kept whole up to this, past what a message keeps.
+export const MAX_PLAN = 32_000;
 // A compressed rollout is read whole, so one past this is left alone.
 const MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
 // And one that unpacks past this is left alone too: zstd packs repeated tool output many times over, and statusd
@@ -31,10 +33,13 @@ const MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
 export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
- * @typedef {{role: 'user'|'assistant'|'tool', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   at: string|null}} Entry
+ * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
+ *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, at: string|null}} Entry
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
- *   file (transcriptDiff.mjs); an edit that failed has none.
+ *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
+ *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
+ *   summed up what came before to go on (a console from before events leaves them out). command: a slash command
+ *   the person typed, as claude's record wraps one, never a message that only starts with a slash.
  */
 
 const cut = (text) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
@@ -134,7 +139,14 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
   // Each tool run by its id, for the result claude files in the next turn: is_error says it failed.
   const tools = new Map();
   for (const r of records(text, partial)) {
-    if ((r.type !== 'user' && r.type !== 'assistant') || r.isSidechain || r.isMeta || !r.message) continue;
+    // A compaction: claude goes on from a summary of what came before, in the same transcript (measured on Claude Code
+    // 2.1.341, auto and /compact alike). The summary is filed as the person's message; it is claude's own, and the Chat
+    // shows a line for the compaction instead.
+    if (r.type === 'system' && r.subtype === 'compact_boundary' && !r.isSidechain) {
+      entries.push({ role: 'event', event: 'compacted', text: '', at: typeof r.timestamp === 'string' ? r.timestamp : null });
+      continue;
+    }
+    if ((r.type !== 'user' && r.type !== 'assistant') || r.isSidechain || r.isMeta || r.isCompactSummary || !r.message) continue;
     const at = typeof r.timestamp === 'string' ? r.timestamp : null;
     const content = typeof r.message.content === 'string' ? [{ type: 'text', text: r.message.content }] : r.message.content;
     if (!Array.isArray(content)) continue;
@@ -144,7 +156,8 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
         // know it arrived.
         const command = r.type === 'user' ? typedCommand(block.text) : null;
         if (command) {
-          entries.push({ role: 'user', text: cut(command), at });
+          // `command`: claude runs it itself, so it starts no turn of the agent's (chatThread.cjs, midTurn).
+          entries.push({ role: 'user', text: cut(command), command: true, at });
           continue;
         }
         if (r.type === 'user' && NOT_TYPED.test(block.text)) continue;
@@ -153,6 +166,15 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
         const entry = { role: 'tool', tool: String(block.name || 'tool'), text: toolLine(block.input), at };
         const questions = askedQuestions(block);
         if (questions) Object.assign(entry, { text: questions[0].question, questions });
+        // The plan claude asks the person to approve (plan mode's ExitPlanMode): the Chat shows it whole, over the
+        // approval it answers.
+        if (block.name === 'ExitPlanMode' && typeof block.input?.plan === 'string' && block.input.plan.trim()) {
+          const plan = block.input.plan.trim();
+          // Kept whole up to MAX_PLAN: the person approves what Chat shows. One past it is cut, and says so (`planCut`),
+          // and Chat leaves its approval to the TUI tab.
+          entry.plan = plan.length > MAX_PLAN ? `${plan.slice(0, MAX_PLAN)}…` : plan;
+          if (plan.length > MAX_PLAN) entry.planCut = true;
+        }
         const diffs = claudeInputDiffs(entry.tool, block.input, { root });
         if (diffs) entry.diffs = diffs;
         if (typeof block.id === 'string') tools.set(block.id, entry);
@@ -163,7 +185,7 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
           entry.error = true;
           // An edit that failed changed nothing.
           delete entry.diffs;
-        } else if (entry?.questions) entry.answered = true;
+        } else if (entry?.questions || entry?.plan) entry.answered = true;
         else if (entry?.diffs) {
           // The result's own hunks, when it is this edit's: a record holds one result's toolUseResult.
           const single = content.filter((b) => b?.type === 'tool_result').length === 1;
@@ -220,23 +242,49 @@ function scriptValue(literal) {
   return literal.slice(1, -1).replace(/\\(['"`\\])/g, '$1');
 }
 
+// codex 0.177's models also keep a helper between scripts and call it by its key (measured with gpt-6.3-astra):
+//   store("", "async (cmd,max_output_tokens)=>text((await tools.exec_command({cmd,max_output_tokens})).output)")
+//   await eval(load(""))(`git diff --stat`)
+// The tool in a stored helper is not called where it is stored; each `eval(load(key))(…)` is a call of that tool, its
+// first argument the command. A key stored in an earlier script of the same rollout is known through `helpers`; one
+// never seen is taken for exec_command, the one such helpers were seen to wrap.
+const LITERAL = '"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|`[^`]*`';
+const SCRIPT_STORE = new RegExp(String.raw`\bstore\s*\(\s*(${LITERAL})\s*,\s*(${LITERAL})\s*\)`, 'g');
+const SCRIPT_HELPER_CALL = new RegExp(String.raw`\beval\s*\(\s*load\s*\(\s*(${LITERAL})\s*\)\s*\)\s*\(\s*(${LITERAL})?`, 'g');
+const HELPER_DEFAULT_TOOL = 'exec_command';
+
 /**
+ * @param {{root?: string, quiet?: boolean, helpers?: Map<string, string>}} [opts]  `helpers`: the stored helpers' keys
+ *   and the tool each wraps, kept across the scripts of one rollout
  * @returns {{tool: string, text: string, diffs?: object[]}[]|null}  the tools an `exec` script calls, or null for any
  *   other input. Its apply_patch calls take the script's patches in order, each named by its files
  */
-export function codexScriptCalls(name, input, { root, quiet = false } = {}) {
+export function codexScriptCalls(name, input, { root, quiet = false, helpers = new Map() } = {}) {
   if (name !== 'exec' || typeof input !== 'string') return null;
-  const starts = [...input.matchAll(SCRIPT_CALL)];
+  const stored = [];
+  for (const m of input.matchAll(SCRIPT_STORE)) {
+    stored.push([m.index, m.index + m[0].length]);
+    const wraps = [...scriptValue(m[2]).matchAll(SCRIPT_CALL)][0]?.[1];
+    if (wraps) helpers.set(scriptValue(m[1]), wraps);
+  }
+  const insideStore = (at) => stored.some(([from, to]) => at >= from && at < to);
+  const starts = [
+    ...[...input.matchAll(SCRIPT_CALL)].filter((m) => !insideStore(m.index)).map((m) => ({ at: m.index, end: m.index + m[0].length, tool: m[1] })),
+    ...[...input.matchAll(SCRIPT_HELPER_CALL)].filter((m) => !insideStore(m.index)).map((m) => ({
+      at: m.index, tool: helpers.get(scriptValue(m[1])) ?? HELPER_DEFAULT_TOOL, text: m[2] ? scriptValue(m[2]).split('\n')[0].slice(0, 300) : '',
+    })),
+  ].sort((x, y) => x.at - y.at);
   if (!starts.length) return null;
   const patches = scriptPatches(input);
   return starts.map((m, i) => {
-    if (m[1] === 'apply_patch' && patches.length) {
+    if (m.text !== undefined) return { tool: m.tool, text: m.text };
+    if (m.tool === 'apply_patch' && patches.length) {
       const diffs = parsePatch(patches.shift(), { root });
-      return { tool: m[1], text: diffs.map((d) => d.path).join(' ').slice(0, 300), ...(diffs.length && { diffs }) };
+      return { tool: m.tool, text: diffs.map((d) => d.path).join(' ').slice(0, 300), ...(diffs.length && { diffs }) };
     }
-    const args = input.slice(m.index + m[0].length, starts[i + 1]?.index ?? input.length);
+    const args = input.slice(m.end, starts[i + 1]?.at ?? input.length);
     const arg = SCRIPT_ARG.exec(args);
-    return { tool: m[1], text: arg ? scriptValue(arg[2]).split('\n')[0].slice(0, 300) : '' };
+    return { tool: m.tool, text: arg ? scriptValue(arg[2]).split('\n')[0].slice(0, 300) : '' };
   }).filter((c) => quiet || !SCRIPT_QUIET.has(c.tool));
 }
 
@@ -304,6 +352,8 @@ function codexInterrupt(at, denied) {
 export function parseCodexRollout(text, { partial = false, root } = {}) {
   const entries = [];
   const tools = new Map();
+  // The helpers the rollout's scripts stored, by key: what a later `eval(load(key))(…)` calls (codexScriptCalls).
+  const helpers = new Map();
   // The call whose output said it was cut short, since the last thing after it: an approval refused when it asked to
   // run outside the sandbox.
   let aborted = null;
@@ -337,7 +387,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
       if (said) entries.push({ role: item.role, text: cut(said), at });
     } else if (item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call') {
       const input = item.arguments ?? item.input ?? item.action;
-      const calls = codexScriptCalls(item.name, input, { root });
+      const calls = codexScriptCalls(item.name, input, { root, helpers });
       const diffs = calls ? null : codexDiffs(input, root);
       // A shell call that ran apply_patch is the patch: named by its files, and an edit in the work log.
       const one = diffs ? { tool: 'apply_patch', text: diffs.map((d) => d.path).join(' ').slice(0, 300), diffs } : { tool: String(item.name || 'shell'), text: toolLine(input) };
@@ -346,7 +396,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
       // reads a command started before, maybe in another script, so its code is no entry's here.
       if (calls) {
         const left = [...made];
-        made.execs = codexScriptCalls(item.name, input, { quiet: true })
+        made.execs = codexScriptCalls(item.name, input, { quiet: true, helpers })
           .filter((c) => SCRIPT_EXEC.has(c.tool))
           .map((c) => {
             if (!SCRIPT_STARTS.has(c.tool)) return null;

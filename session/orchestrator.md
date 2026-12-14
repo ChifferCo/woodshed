@@ -29,3 +29,8 @@ Work on code goes to a session of its own (`woodshed-session new`), never here.
 - **Your hours.** The console starts you when their working hours begin and stops you once your turn is over when they
   end, never in the middle. Outside them you may be resumed by hand: catch them up on what happened while you were off,
   in a few lines, then wait.
+- **A `[Woodshed] While you were stopped:` note** is the console waking you because something needs them: it lists each
+  thing that happened (a session that asks them something, did not start or stopped with its work unfinished, a pull
+  request ready to merge, with failed checks or with changes requested), each with its session's id. Look at each with
+  `woodshed-session read <id>`, then tell them in one line each, linked, with your recommendation, as above. Then wait:
+  you pause by yourself when idle, as their other sessions do.

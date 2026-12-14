@@ -53,7 +53,7 @@
 //                     its own record of its conversation, a message typed into its pane (held while it works, and typed
 //                     once it is back at its prompt), Esc, what it asks and the answer; stop ends it
 //   GET  /prompt      what the agent's pane asks now, read from the screen (panePrompt.mjs): claude's AskUserQuestion
-//                     picker, or an approval (claude's permission dialog, codex's approval), or {prompt: null}
+//                     picker, or an approval (claude's permission dialog or plan approval, codex's approval), or {prompt: null}
 //   POST /answer      the Chat tab's answer to it, typed as keys only once the pane shows that same prompt, and checked
 //                     again after each key (panePrompt.mjs); 409 with the reason when the pane is not what was answered:
 //                     {"kind": "question", "questions": [{"question", "options": [...], "descriptions": [...], "pick": <index>}]}
@@ -88,7 +88,7 @@ import { readPlanUsage } from './planUsage.mjs';
 import { readCodexPlanUsage } from './codexPlanUsage.mjs';
 import { readGrokPlanUsage } from './grokPlanUsage.mjs';
 import { TAINTED_CLAUDE_FLAGS, applyTaint, isTaintSetUp, isTainted, markTaintSetUp } from './taint.mjs';
-import { lastInterruptAt, openToolCalls, paneState, stateReader } from './agentState.mjs';
+import { lastInterruptAt, openToolCalls, paneState, stateReader, takenInRecord } from './agentState.mjs';
 import { AGENT_ID_RE, createAgents, openRollout } from './agents.mjs';
 import { agentPane } from './agentPane.mjs';
 import { MAX_QUESTION, Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
@@ -382,8 +382,9 @@ export function answerPicks(questions) {
 export function promptReply(prompt) {
   if (!prompt) return { prompt: null };
   if (prompt.kind === 'approval') {
-    const { agent, key, complete, what, title, detail, options, approve, deny } = prompt;
-    return { prompt: { kind: 'approval', agent, key, complete, what, title, detail, approve: options[approve].label, deny: options[deny].label } };
+    const { agent, key, complete, what, title, detail, options, approve, deny, plan } = prompt;
+    // plan: claude's plan approval, whose plan the page shows from the record (panePrompt.mjs, claudePlanApproval).
+    return { prompt: { kind: 'approval', agent, key, complete, what, title, detail, approve: options[approve].label, deny: options[deny].label, ...(plan && { plan: true }) } };
   }
   if (prompt.step === 'review') return { prompt: { kind: 'question', step: 'review' } };
   return {
@@ -1424,7 +1425,7 @@ async function startClaudeLogin() {
       const { state } = now;
       const working = state === 'working' || (state === 'done' && !atPrompt(now));
       if (working || (state !== 'done' && state !== 'needs-you')) throw new Error(`claude is ${working ? 'working' : `not at its prompt (${state})`}: sign in once its turn ends`);
-      if (!lastTaken(state, now.hook, now.pane)) throw new Error('claude has not started on the last message yet: sign in once its turn ends');
+      if (!lastTaken(state, now.hook, now.pane, now.tail)) throw new Error('claude has not started on the last message yet: sign in once its turn ends');
       if (agentIo().colours && !(await boxEmpty())) throw new Error('claude\'s box holds text, unsent: send or clear it in the TUI tab first');
       const done = await send('/woodshed:remote-control', { ownAtPrompt: overruled(now) });
       if (!done.sent) throw new Error(done.typed ? 'the command is in claude\'s box, not sent: send it from the TUI tab' : 'claude is asking something: answer it first, then sign in again');
@@ -1543,8 +1544,11 @@ const paneIo = {
 async function send(text, { ownAtPrompt = false } = {}) {
   // hc types text only as a paste with its Enter, and only while the agent says it is idle: its own send, which also
   // holds for a person's draft in an attached client, stands for typeMessage's reads of the box.
+  // Timed before it is typed: claude can record it (takenInRecord) before the checks after its Enter are over.
+  const typedAt = Date.now();
   const done = agentIo().typesText ? await typeMessage(paneIo, text) : await sendThroughHerdr(text, ownAtPrompt);
-  if (done.sent) lastSent = { at: Date.now(), seenWorking: false };
+  // `at`: when it was sent, for a hook or TAKEN_MS; `typedAt`, for its record.
+  if (done.sent) lastSent = { at: Date.now(), typedAt, seenWorking: false };
   if (done.sent) console.log('statusd: text sent to claude', { chars: text.length, paste: !CLAUDE, agent: AGENT });
   else console.log('statusd: text not sent, a prompt is open', { kind: done.kind, typed: done.typed, chars: text.length });
   return done;
@@ -1579,7 +1583,8 @@ const TAKEN_MS = 20_000;
 // claim cannot be split.
 // Whatever types into the agent's pane, one at a time (paneLock.mjs).
 const paneLock = createPaneLock();
-// The last message sent, until the agent is seen taking it: a hook since its Enter, a pane seen working, or TAKEN_MS.
+// The last message sent, until the agent is seen taking it: a hook since its Enter, a pane seen working, the message in
+// claude's transcript, or TAKEN_MS.
 let lastSent = null;
 // Nothing is typed into an input box that holds text: a draft someone is writing in the TUI tab, or one left with no
 // Enter (a prompt came up, the Enter failed). Its own text would be sent with the message, or the message typed onto
@@ -1614,9 +1619,12 @@ function atPrompt({ state, pane }) {
   return shown !== 'working' && shown !== 'needs-you';
 }
 
-function lastTaken(state, hook, pane) {
+function lastTaken(state, hook, pane, tail = null) {
   if (!lastSent) return true;
   if (state !== 'done' || (CLAUDE && paneState(pane) === 'working')) lastSent.seenWorking = true;
+  // claude recorded it (takenInRecord): a command it ran itself is taken, though it fired no hook and showed no turn.
+  const typedAt = lastSent.typedAt ?? lastSent.at;
+  if (CLAUDE && tail && (tail.writtenAt ?? 0) >= typedAt && takenInRecord(tail, typedAt)) lastSent.seenWorking = true;
   if (lastSent.seenWorking || (hook?.at ?? 0) > lastSent.at || Date.now() - lastSent.at > TAKEN_MS) {
     lastSent = null;
     return state === 'done' || state === 'needs-you';
@@ -2206,7 +2214,7 @@ async function handle(req, res) {
       }
       // Mid-turn (its state, or its screen behind a stale hook), or the last message not yet taken (its turn may be
       // starting): it waits, to go in between turns.
-      if (state === 'working' || (state === 'done' && !atPrompt(now)) || !lastTaken(state, now.hook, now.pane)) {
+      if (state === 'working' || (state === 'done' && !atPrompt(now)) || !lastTaken(state, now.hook, now.pane, now.tail)) {
         return busy('working', `${agentName} is working: this goes in when its turn ends`);
       }
       if (state !== 'done' && state !== 'needs-you') {

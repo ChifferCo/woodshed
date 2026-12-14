@@ -47,6 +47,8 @@ function entryBlock(entry) {
   const when = entry.at ? ` (${entry.at})` : '';
   if (entry.role === 'user') return `### The person${when}\n\n${entry.text}`;
   if (entry.role === 'assistant') return `### The agent${when}\n\n${entry.text}`;
+  if (entry.role === 'event') return entry.event === 'compacted' ? `_The agent compacted the conversation here, and went on from a summary of what came before${when}._` : null;
+  if (entry.plan) return `### The agent's plan${when}${entry.error ? ' (not approved)' : entry.answered ? ' (approved)' : ''}\n\n${entry.plan}`;
   const files = (entry.diffs ?? []).map((d) => d?.path).filter(Boolean);
   const marks = [entry.error && 'failed', entry.denied && `approval refused: ${entry.denied}`].filter(Boolean);
   return [
@@ -77,7 +79,7 @@ export function handoffDocument({ from, to, entries, at }) {
     '',
     '',
   ].join('\n');
-  const blocks = (entries ?? []).map(entryBlock);
+  const blocks = (entries ?? []).map(entryBlock).filter(Boolean);
   let kept = blocks;
   const size = (list) => Buffer.byteLength(head) + list.reduce((n, b) => n + Buffer.byteLength(b) + 2, 0) + 200;
   while (kept.length && size(kept) > MAX_DOCUMENT_BYTES) kept = kept.slice(1);

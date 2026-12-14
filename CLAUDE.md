@@ -487,6 +487,14 @@ URL on top of each env file's Repo settings values
   hours` with `until`, then at the end `working hours ended, stopping once its turn is over` while it works and
   `stopping, its working hours ended`. One its person stopped, or that failed to start, is left until their next hours.
   `userSettings: orchestrator changed` gives what was saved, its time zone among it.
+- **A person's orchestrator was not woken when something needed them.** Only with When it runs `needed`, or outside
+  the hours with `wake` (console/README.md, "The orchestrator"). The console logs `orchestrator: something needs its
+  person` with the session and its `kinds` as it notices, then 30 s later `woken, something needs its person`,
+  `started, something needs its person` or `told while it starts`, with the ids and the send's `outcome`; or `not
+  woken` with `why` (`it is running, and follows them itself`, `it is in its working hours`, `it stays off outside its
+  hours`, `its last start was refused`), `not woken, its start was refused` with New session's refusal, or `not woken,
+  nothing still needs its person` when it was answered meanwhile. No `something needs its person` line: the session is
+  not the person's own private one, or the change happened before the console last started.
 - **A private session starts without its MCP logins, or Resume opens a blank
   claude.** The session's log says `Claude home restored`, `No Claude home
   saved yet` or `WARNING: Claude home not restored` with the status. Every 5
@@ -1181,10 +1189,14 @@ URL on top of each env file's Repo settings values
   session's own hooks from it. A Grok session that fails at start with `the repo's <file> points outside the checkout` is a
   branch whose rules file (`AGENTS.md`, `CLAUDE.md`, a rules folder) is a symlink out of the repo, which Grok would read into
   its first request: make it a file, or a link inside the repo.
-- **New session's Codex models are old, or say `codex's built-in list`.** The line under the menus says why. The console
-  logs `codexModels: catalog read` with `source` (`own` or `team`) and how many `models`, `OpenAI refused the catalog`
-  with the `status` (a 401 is a sign-in OpenAI no longer takes), `catalog not read`, `own sign-in expired, not read`
-  (a Codex session refreshes it at its stop) or `credential not read`. It tries again a minute after a failure.
+- **New session's or the Reviews card's Codex models are old, or say `codex's built-in list` or `the team's list`.** The
+  line under the menus says why. The console logs `codexModels: catalog read` with `source` (`own` or `team`) and how
+  many `models`, `OpenAI refused the catalog` with the `status` (a 401 is a sign-in OpenAI no longer takes), `catalog
+  not read`, `own sign-in not usable, the team key reads the catalog` or, with no team key, `own sign-in out of date,
+  not read`: the access token in the console's copy of a ChatGPT login has run out, while the login itself may still work
+  (the console never renews it; saving it again or a Codex session's stop does), or `credential not read`. It tries
+  again a minute after a failure. The built-in list is `codex debug models --bundled` of the image's codex
+  (`BUILT_IN`, refreshed with each `CODEX_VERSION`), and the catalog lists only the models that codex can run.
 - **New session's Grok Build Model is a box to type in, not a menu.** The console has no list of the person's models:
   the line under the menus says why. It logs `grokModels: catalog read` with `source` (`login` or `key`) and how many
   `models`, `xAI refused the catalog` with the `status` (a 401 is a sign-in xAI no longer takes), `catalog not read`

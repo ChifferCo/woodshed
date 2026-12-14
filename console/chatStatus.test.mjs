@@ -53,7 +53,7 @@ function load() {
   const window = { Woodshed: W, WoodshedChatThread: thread, matchMedia: () => ({ matches: false }), sessionStorage: storage };
   // Nothing is read from the session: the line is drawn from what the console said alone, as before the first read.
   const context = {
-    window, document: { hidden: false, addEventListener() {} }, navigator: {}, console,
+    window, document: { hidden: false, addEventListener() {} }, navigator: {}, console, AbortController, AbortSignal, DOMException,
     fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
   };
   vm.runInNewContext(source, context);

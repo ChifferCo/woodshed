@@ -57,8 +57,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   fix, **Resume** on one stopped that can start again, all quiet (`btn-plain`), and **Open**. Under the summary, the
   person's orchestrator's own Chat, with its word on the head (a link to My settings) and a quiet **Resume** when it
   is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs
-  you, Needs a fix,
-  Ready to merge, In progress · nothing for you yet; an empty group is left out. With nothing in the first three, a
+  you, Needs a fix, Ready to merge, In progress · nothing for you yet; an empty group is left out. Within each group,
+  rows nest under the session they were started from as the rail's cards do (a head line with `2 of 7 sessions` for a
+  parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three, a
   `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
 - The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest
   first, said in words with its tone (`wait`, `bad`, `green`), the last minute's on `amber-tint`. A row that moved group
@@ -368,7 +369,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - claude's question is answered in its card: options are `line` buttons, the pick on `slate-tint` with a `slate` ✓, and
   **Send answers** is a quiet `btn-plain`. An approval is answered on the Needs you line: **Approve** outlined in
   `wait`, **Deny** and **TUI tab** quiet. Neither is ever orange or green, and a refusal is a `bad` line saying
-  `Not answered: …` with a way to the TUI tab.
+  `Not answered: …` with a way to the TUI tab. claude's plan shows whole in the thread, and its approval on the Needs
+  you line says **Keep planning** and **Approve plan**.
+- Chat never falls silent: a thread it could not read lately says `Not up to date` over the status line, neutral, with
+  since when, why and a way to the TUI tab; an agent at work whose record it cannot read says the conversation continues
+  in the TUI tab.
 
 ## Tiles
 
@@ -391,6 +396,9 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A terminal whose connection dropped says so in words, centred over it (`public/terminalPage.js`): `Reconnecting…`,
   `Reconnected`, `Connection closed. Press ⏎ to reconnect`. Dark like the terminal in both themes: light `ink` at 92%
   as its ground and dark `ink` as its text, in the system sans. Never orange or red, and no spinner.
+- A key drawn before the session echoed it (the TUI tab's local echo, `public/terminalEcho.cjs`) is the terminal's own
+  type and colours, underlined, with a block in the terminal's cursor colour after it: no colour of its own, and nothing
+  that says so in words, since the echo takes its place a moment later.
 
 ## The review page's Q&A
 

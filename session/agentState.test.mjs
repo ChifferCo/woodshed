@@ -141,3 +141,21 @@ test('Antigravity CLI: its screen first, its hooks where the screen says nothing
   assert.deepEqual(agy(input({ paneText: 'agy is drawing', agentOpen: true, hook: hook('working') })), { state: 'working', source: 'hook' });
   assert.deepEqual(agy(input({ paneText: 'agy is drawing', agentOpen: true, hook: hook('working'), startedAt: NOW })), { state: 'done', source: 'pane' });
 });
+
+// A message is taken once claude's transcript holds it: a slash command it runs itself (/compact, /model) fires no hook
+// and may show no turn, and without this the next message waited out TAKEN_MS.
+test('takenInRecord: a message or command of the person\'s recorded since the Enter, and nothing older', async () => {
+  const { takenInRecord } = await import('./agentState.mjs');
+  const sentAt = Date.parse('2026-12-11T10:00:00.000Z');
+  const record = (at, content) => JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content } });
+  const compact = '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>';
+  assert.equal(takenInRecord({ text: record('2026-12-11T10:00:00.400Z', compact), partial: false }, sentAt), true);
+  assert.equal(takenInRecord({ text: record('2026-12-11T10:00:01.000Z', 'Make it faster'), partial: false }, sentAt), true);
+  // The previous turn's message, and claude's own bookkeeping after it, are not this one.
+  const older = [record('2026-12-11T09:58:00.000Z', 'Earlier message'),
+    JSON.stringify({ type: 'system', subtype: 'turn_duration', timestamp: '2026-12-11T10:00:00.500Z' })].join('\n');
+  assert.equal(takenInRecord({ text: older, partial: false }, sentAt), false);
+  assert.equal(takenInRecord(null, sentAt), false);
+  // The previous message, recorded a moment before this one was typed, is not this one.
+  assert.equal(takenInRecord({ text: record('2026-12-11T09:59:59.500Z', 'Earlier message'), partial: false }, sentAt), false);
+});
