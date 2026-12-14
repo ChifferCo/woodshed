@@ -14,6 +14,32 @@
 //                                              session on it, linked to it (startSession)
 
 export const TODOS_PATH = '/api/my/todos';
+const MAX_PROMPT = 20_000;
+
+// What a session read from each kind of link, for its prompt: it reads the link itself, with what it has.
+const HOW_TO_READ = {
+  github: (l) => `GitHub ${l.ref.type === 'pull' ? 'pull request' : 'issue'} ${l.label}: read it and its comments with \`gh ${l.ref.type === 'pull' ? 'pr' : 'issue'} view ${l.ref.number} --repo ${l.ref.repo} --comments\``,
+  slack: (l) => `Slack thread: ${l.url} (you cannot read Slack: ask your person if it matters)`,
+  notion: (l) => `Notion page: ${l.url} (read it with the Notion MCP server if you have one signed in)`,
+  web: (l) => `Link: ${l.url}`,
+};
+
+/**
+ * The first prompt of a session started from a todo: what the person typed, else the todo itself, then its steps and
+ * links, and a line saying a todo started it, which `Closes #n` in its pull request ties back.
+ * @param {object} todo
+ * @param {string} [typed]  the prompt the person wrote in Start session's dialog
+ */
+export function todoPrompt(todo, typed = '') {
+  const lines = [typed.trim() || todo.title];
+  if (!typed.trim() && todo.notes) lines.push('', todo.notes);
+  const open = todo.steps.filter((st) => !st.done);
+  if (open.length) lines.push('', 'Steps still open:', ...open.map((st) => `- ${st.text}`));
+  if (todo.links.length) lines.push('', 'Linked:', ...todo.links.map((l) => `- ${(HOW_TO_READ[l.kind] ?? HOW_TO_READ.web)(l)}`));
+  const issues = todo.links.filter((l) => l.kind === 'github' && l.ref.type === 'issue');
+  lines.push('', `This session was started from the todo "${todo.title}".${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`Closes ${issues.map((l) => `${l.ref.repo}#${l.ref.number}`).join(', ')}\`).` : ''}`);
+  return lines.join('\n').slice(0, MAX_PROMPT);
+}
 const ROUTE_RE = /^\/api\/my\/todos(?:\/([0-9a-f]{8})(?:\/(links|links\/remove|hand-over|take|done|remove|start))?)?$/;
 
 /** @returns {{id: string|null, action: string|null}|null}  the route a path names, or null for any other path */
