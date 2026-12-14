@@ -213,7 +213,7 @@
       install
         ? { title: `Install ${a.product}`, text: `Press Copy, click in ${t.term}, paste with ${t.paste} and press ${t.enter}. Already installed? Skip this.`, command: install, see: `It takes about a minute. It is done when the cursor is back on an empty line. If the next step says ${a.command} is not found, close ${t.term}, open it again and go on.` }
         : { title: `Install ${a.product}`, text: s.windowsInstall },
-      { title: 'Sign in', text: `Paste this the same way and press ${t.enter}. ${s.signInText}`, command: s.signIn(sys), see: s.signInSee(t) },
+      { title: 'Sign in', text: `${install ? 'Paste this the same way' : `Press Copy, click in ${t.term}, paste with ${t.paste}`} and press ${t.enter}. ${s.signInText}`, command: s.signIn(sys), see: s.signInSee(t) },
       s.file
         ? { title: 'Copy your sign-in', text: `${a.product} saved your sign-in in a file. This line copies it for you, without showing it on screen:`, command: copyCommand(s.file, sys), see: `Nothing appears in ${t.term}. That is right: it is on your clipboard now.${sys === 'linux' ? ` Says xclip is not found? Run wl-copy < ~/${s.file.join('/')} instead, or install xclip.` : ''}` }
         : { title: 'Copy the token', text: `Drag across the whole line starting sk-ant-oat01- to select it, and copy with ${t.copy}. It can wrap onto a second line: copy that too.`, see: 'Treat it like a password: paste it only here.' },
