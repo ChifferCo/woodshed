@@ -526,7 +526,7 @@ Verdict: APPROVE
     startTokenHash: crypto.createHash('sha256').update(devChildToken).digest('hex'),
   })] : []),
   // @local's orchestrator, running in their working hours (people.local.orchestrator below), on a stand-in claude.
-  ...(orchChat ? [session(ORCH_CHAT_ID, null, 'Orchestrator', {
+  ...(orchChat && process.env.DEV_CONSOLE_ORCHESTRATOR !== 'unstarted' ? [session(ORCH_CHAT_ID, null, 'Orchestrator', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', orchestrator: true, status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
     ref: orchChat.ref, endpoint: { host: '127.0.0.1', statusPort: orchChat.port, termPort: orchChat.termPort ?? orchChat.port },
   })] : []),
@@ -634,10 +634,14 @@ if (prStates) {
 // answers with (devAnalytics.mjs).
 const analytics = devAnalytics(Date.now());
 // @local's orchestrator is on, in working hours that cover every minute of every day, so Home shows its conversation
-// whenever this runs. DEV_CONSOLE_ORCHESTRATOR=off leaves it off, as everyone's is by default.
+// whenever this runs. DEV_CONSOLE_ORCHESTRATOR=off leaves it off, as everyone's is by default; =unstarted turns it on
+// (only when needed) with none on the list, as one that has never run: `woodshed-session reply --question` from
+// /s/5747ed01 is held for it and starts one (orchestrator.mjs), on this console's made-up compute.
 const orchestratorOn = process.env.DEV_CONSOLE_ORCHESTRATOR !== 'off' && Boolean(orchChat);
+const unstartedOrchestrator = process.env.DEV_CONSOLE_ORCHESTRATOR === 'unstarted';
 const orchestratorPeople = orchestratorOn ? {
-  local: { ...people.people?.local, orchestrator: { on: true, when: 'hours', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '00:00', to: '23:59', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' } },
+  local: { ...people.people?.local, orchestrator: unstartedOrchestrator ? { on: true, when: 'needed', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' }
+    : { on: true, when: 'hours', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '00:00', to: '23:59', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' } },
 } : {};
 fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople } }));
 
