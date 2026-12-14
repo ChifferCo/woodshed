@@ -550,7 +550,7 @@ export function createOrchestrators({
   const gathered = new Map();
 
   /** Looks at one session for what changed since it was last seen, and gathers what needs its person. */
-  function observe(session) {
+  function observe(session, { starting = false } = {}) {
     if (!session) return;
     // Only a person's own private sessions; never their orchestrator, nor a review or QA run of a pull request.
     if (!session.owner || session.orchestrator || session.trigger === 'review' || session.trigger === 'qa') {
@@ -561,7 +561,10 @@ export function createOrchestrators({
     const after = snapshotOf(session, prView, before);
     seen.set(session.id, after);
     const of = !after.asked ? null : session.askedOf === UNSTARTED_ORCHESTRATOR ? UNSTARTED_ORCHESTRATOR : sessionOf(session.owner)?.id ?? null;
-    const changes = changesOf(session, before, after, { orchestratorId: of });
+    // A console that starts sees no change in what was already there, but a question held for an orchestrator that has
+    // never run is still waiting for the watch to start one: a restart in its batch's 30 s would otherwise lose it.
+    const held = starting && !before && of === UNSTARTED_ORCHESTRATOR ? [{ id: session.id, title: session.title ?? '', kind: 'asked', of }] : [];
+    const changes = [...changesOf(session, before, after, { orchestratorId: of }), ...held];
     if (!changes.length) return;
     // Gathered only for someone whose orchestrator is on: the setting is read again when the note is written.
     if (!userSettings.orchestrator(session.owner).on) return;
@@ -640,7 +643,7 @@ export function createOrchestrators({
   function watch() {
     const delivering = (session) => deliverHeld(session).catch((err) => console.error('orchestrator: held messages not sent', { id: session.id, message: String(err?.message ?? err).split('\n')[0] }));
     for (const session of fleet.sessions()) {
-      observe(session);
+      observe(session, { starting: true });
       delivering(session);
     }
     return fleet.onChange((id) => {
