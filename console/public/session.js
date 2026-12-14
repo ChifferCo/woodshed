@@ -429,7 +429,13 @@
   let sharedHome = null;
   // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
   // pages is open (noteChanges). A tile has none.
-  const home = EMBED ? null : W.createHome();
+  // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is. Its
+  // rows act on their sessions and its orchestrator's Resume reads the list again; its conversation's links to the
+  // orchestrator's TUI or Diff move within the page.
+  const home = EMBED ? null : W.createHome({
+    resume: (s, { small }) => resumeAction(s, { quiet: true, small }),
+    navigate: (href) => navigate(href), refresh: () => refresh(), orchestratorChanged: () => { if (data && !EMBED) renderRail(); },
+  });
   // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
   // news: what changed since then happened while nobody watched, and would all be stamped now.
   let notedList = null;
@@ -453,10 +459,14 @@
   }
   // Home's entry, first on the rail under its head: the count of what needs the person, or all clear, and outlined as
   // the open item while Home shows.
+  // The person's orchestrator has no card of its own: its state is a dot and a word beside Home's name.
   function railHome() {
     const badge = window.WoodshedHome.badge(homeSummary());
+    const mark = home?.orchestratorMark();
     return h('a', { class: 'rail-home', href: '/home', 'aria-current': onHome ? 'page' : null },
       h('span', { class: 'rail-home-name' }, 'Home'),
+      mark && h('span', { class: `rail-home-orch is-${mark.tone}`, title: `Your orchestrator: ${mark.word}` },
+        h('span', { class: 'rail-home-dot', 'aria-hidden': 'true' }), h('span', { class: 'rail-home-orch-word' }, mark.word)),
       badge && h('span', { class: `rail-home-count is-${badge.tone}` }, badge.text));
   }
 
@@ -769,10 +779,11 @@
     return W.agentOf(s) !== 'claude' ? `Start it again on its branch, in a new ${W.agentTitle(s)} conversation` : 'Start it again on its branch, with claude\'s conversation';
   }
 
-  // Resume, as the shed has it: a stopped private session again, on its branch, with claude's conversation.
-  function resumeButton(s, small) {
+  // Resume, as the shed has it: a stopped private session again, on its branch, with claude's conversation. `quiet`:
+  // outlined, where orange is not this view's one primary action (Home).
+  function resumeButton(s, small, { quiet = false } = {}) {
     const button = h('button', {
-      type: 'button', class: `btn btn-primary${small ? ' btn-sm' : ''}`, title: resumeNote(s),
+      type: 'button', class: `btn ${quiet ? 'btn-plain' : 'btn-primary'}${small ? ' btn-sm' : ''}`, title: resumeNote(s),
       onclick: async (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1483,8 +1494,7 @@
         W.hasPrs(s) ? W.prChips(s, { asLink: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, W.ref(s)),
         W.isUnassigned(s) && data.assignable && takeButton(s),
         live && W.canExtend(s, data) && extendButton(s),
-        !live && W.canResumePrivate(s) && resumeButton(s, true),
-        W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh })),
+        resumeAction(s)),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       group && group.count > 0 && groupToggle(s, group));
   }
@@ -1505,6 +1515,14 @@
     };
   }
 
+  // Resume on a rail card, a row or Home: a stopped private session, or a shared one that can still pick up where it was.
+  // `quiet` on Home, whose buttons are never orange.
+  function resumeAction(s, { quiet = false, small = true } = {}) {
+    return (!W.isLive(s) && W.canResumePrivate(s) && resumeButton(s, small, { quiet }))
+      || (W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small, quiet, onDone: refresh }))
+      || null;
+  }
+
   // The rail's one-line layout, picked with Cards | Rows at its foot: the dot, the title, the ownership tag, the status
   // word (with the countdown in its last 15 minutes), then the newest pull request (older ones fold into +N), the issue,
   // or Take it or Resume, and the star and ⋯. What a card's line two says besides (who started it, how far its start
@@ -1517,8 +1535,7 @@
     const project = projectsShown() && s.project ? projectList().find((p) => p.name === s.project) ?? { name: s.project, color: null } : null;
     const href = sessionHref(s);
     const action = (W.isUnassigned(s) && data.assignable && takeButton(s))
-      || (!live && W.canResumePrivate(s) && resumeButton(s, true))
-      || (W.isResumable(s) && W.group(s) !== 'merged' && W.resumeSharedButton(s, { small: true, onDone: refresh }));
+      || resumeAction(s);
     return h('div', {
       class: `rcard is-row is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
       'aria-current': s.id === id ? 'true' : null,
@@ -2046,10 +2063,12 @@
 
   // Mine is your private sessions and the shared ones you started or that are assigned to you (W.inMine); Everyone is
   // every shared session, with the ones nobody has first. A console one person uses has one list: all of them.
+  // A person's orchestrator is on no list: Home's entry stands for it (railHome), and Home holds its conversation.
   function railListing() {
-    if (data.onePerson === true) return data.sessions;
-    if (railMine()) return data.sessions.filter((s) => W.inMine(s, data.login));
-    return data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    const listed = data.sessions.filter(window.WoodshedHome.onRail);
+    if (data.onePerson === true) return listed;
+    if (railMine()) return listed.filter((s) => W.inMine(s, data.login));
+    return listed.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
@@ -2071,7 +2090,7 @@
     const checks = listed.filter(W.isPullCheck);
     const work = listed.filter((s) => !W.isPullCheck(s));
     const unassigned = railMine() ? [] : work.filter(W.isUnassigned);
-    // On Mine, a session started as a piece of another's work sits under it while that one is live (W.railGroups); one
+    // On Mine, a session started as a piece of another's work sits under it while both are live (W.railGroups); one
     // that asks the person something (W.asksPerson) shows on Needs you too, so a folded group never hides it.
     const groups = railMine() ? W.railGroups(work) : null;
     const rest = railMine() ? groups.top : work.filter((s) => !W.isUnassigned(s));
@@ -3742,6 +3761,13 @@
     // address opens Mine.
     if (onShared && oneList()) {
       window.history.replaceState(null, '', '/');
+      readRoute();
+    }
+    // The person's own orchestrator opens on Home, which holds its conversation, unless a link asks for one of its tabs
+    // (Home's own Chat · TUI · Terminal): its address keeps that ?tab whichever tab is picked after.
+    const named = id && !EMBED && !tiles ? data.sessions.find((x) => x.id === id) : null;
+    if (named && window.WoodshedHome.opensHome(named, { W, login: data.login, tab: new URLSearchParams(window.location.search).get('tab') })) {
+      window.history.replaceState(null, '', '/home');
       readRoute();
     }
     layout();

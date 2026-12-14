@@ -106,6 +106,19 @@ test('a message goes in through hc only while claude says it is idle or done, an
     assert.deepEqual(await hcPane(run).send('hi'), { sent: false, why: 'status_mismatch' }, state);
     assert.deepEqual(sends(calls), [], state);
   }
+  // At its prompt with a background shell running, claude's record says working: sent when the caller's own reading
+  // (its hooks and its screen) says it is at its prompt, with no --if, and only while the screen shows that prompt.
+  const background = { ...CLAUDE_RUNNING, status: { app: 'claude-code', state: 'working', msg: '1 shell still running' } };
+  ({ run, calls } = fakeRun({ 'hc get': background, 'hc read': read(fixture('pane-done.txt')) }));
+  assert.deepEqual(await hcPane(run).send('and then?', { ownAtPrompt: true }), { sent: true });
+  assert.deepEqual(calls.at(-1), ['hc', 'send', '--json', '--', 'claude', 'and then?']);
+  ({ run, calls } = fakeRun({ 'hc get': background, 'hc read': read(fixture('pane-working.txt')) }));
+  assert.deepEqual(await hcPane(run).send('hi', { ownAtPrompt: true }), { sent: false, why: 'not-at-prompt' }, 'a turn on screen');
+  assert.deepEqual(sends(calls), []);
+  for (const state of ['blocked', 'error']) {
+    ({ run, calls } = fakeRun({ 'hc get': { ...CLAUDE_RUNNING, status: { app: 'claude-code', state } }, 'hc read': read(fixture('pane-done.txt')) }));
+    assert.deepEqual(await hcPane(run).send('hi', { ownAtPrompt: true }), { sent: false, why: 'status_mismatch' }, state);
+  }
   ({ run, calls } = fakeRun({ 'hc get': CODEX, 'hc read': read(CODEX_AT_PROMPT) }));
   assert.deepEqual(await hcPane(run).send('go on'), { sent: true });
   assert.deepEqual(calls.at(-1), ['hc', 'send', '--json', '--', 'claude', 'go on'], 'no record: codex read at its prompt');

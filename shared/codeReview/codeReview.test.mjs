@@ -49,7 +49,7 @@ test('the prompt blocks only on likely, harmful bugs, security, rules and missin
   const p = reviewPrompt({ dir: '/D', pr: 7, head: 'abc123', server: 'https://github.com', repo: 'acme/app' }).replace(/\s+/g, ' ');
   assert.match(p, /A bug blocks when all of these hold: it happens on a path people actually take/);
   assert.match(p, /not one that needs two unlikely things at once/);
-  assert.match(p, /A security problem blocks when you can show how it happens, even when it is unlikely/);
+  assert.match(p, /A security problem blocks when you can show how it happens through the product as people use it, even when it is unlikely/);
   assert.match(p, /Everything else is optional/);
   assert.match(p, /On a re-review, block only on an earlier blocking finding the head does not fix/);
   assert.match(p, /what triggers it, how often, what it costs/);
@@ -67,10 +67,20 @@ test('the prompt blocks only on likely, harmful bugs, security, rules and missin
   // Codex also gave one or two findings a round and the rest later: every finding goes in the round it is found.
   assert.match(p, /Give all your feedback in this review: go through the whole change before you write/);
   assert.match(p, /If you would call it rare, unlikely or a corner case, or it fits one of the optional cases above, it is optional/);
-  // The settling rules never let a security problem through: it blocks however rare, declined or narrow it is.
-  assert.match(p, /it is optional, unless it is a security problem: that still blocks however rare it is/);
-  assert.match(p, /is not raised again, not even as optional, unless it is a security problem/);
-  assert.match(p, /narrower than they were and not a security problem, approve/);
+  // The settling rules never let a real security problem through: it blocks however rare, declined or narrow it is.
+  assert.match(p, /it is optional, unless it is a security problem that meets the bar above: that still blocks however rare it is/);
+  assert.match(p, /unless the reason does not answer a security problem that meets the bar above/);
+  assert.match(p, /approve, unless what is left is a security problem that meets the bar above/);
+  // Codex then blocked on security findings no one could reach by using the product (an attacker already on the
+  // unlocked computer, an admin's own misconfiguration, a few seconds before a lock check), a new variation each
+  // round: those are optional, and a variation of a discussed case blocks only by a different and easier path.
+  assert.match(p, /Name that someone and the access they start with/);
+  assert.match(p, /an attacker who already holds as much as the finding protects, or more/);
+  assert.match(p, /an admin or owner setting up their own line, tool, route or sharing against what the product tells them/);
+  assert.match(p, /a window of seconds that a lock, an expiry, a timer or the next check closes/);
+  assert.match(p, /Do not raise a new variation of a case already discussed, security included/);
+  assert.match(p, /a different and easier path than the one discussed/);
+  assert.match(p, /if you cannot, it is optional/);
   assert.doesNotMatch(p, /REQUEST_CHANGES: a bug, a security problem/, 'a bug of any size no longer blocks');
 });
 

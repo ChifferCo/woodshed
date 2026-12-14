@@ -27,7 +27,7 @@ const mine = (id, extra = {}) => ({ id, title: id, kind: 'task', owner: 'me', st
 // The page's arrays and objects are another realm's: copied here before they are compared.
 const ids = (list) => Array.from(list, (s) => s.id);
 
-test('a piece of a live session\'s work nests under it, needing you first, then live, then newest', () => {
+test('a live piece of a live session\'s work nests under it, needing you first, then newest', () => {
   const main = mine('main');
   const listed = [
     main,
@@ -39,12 +39,20 @@ test('a piece of a live session\'s work nests under it, needing you first, then 
     mine('alone'),
   ];
   const g = W.railGroups(listed);
-  assert.deepEqual(ids(g.top), ['main', 'apart', 'alone'], 'a separate session and one nobody started stay at the top');
-  assert.deepEqual(ids(g.kids.get('main')), ['asks', 'newer', 'done', 'stopped']);
+  assert.deepEqual(ids(g.top), ['main', 'stopped', 'apart', 'alone'], 'a stopped piece, a separate session and one nobody started stay at the top');
+  assert.deepEqual(ids(g.kids.get('main')), ['asks', 'newer', 'done']);
   assert.equal(W.needsYou(listed[1]), true, 'the console\'s needsYou counts a live session that is done');
   assert.equal(W.asksPerson(listed[1]), false, 'a group does not: a finished piece is no call for the person');
   assert.equal(g.parentOf.get('asks').id, 'main');
-  assert.deepEqual(JSON.parse(JSON.stringify(W.groupCounts('main', g.kids))), { count: 4, needs: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(W.groupCounts('main', g.kids))), { count: 3, needs: 1 });
+  assert.equal(g.parentOf.has('stopped'), false);
+});
+
+test('a piece that stops leaves its group for the zone its status puts it in, Stopped on Mine', () => {
+  const g = W.railGroups([mine('main'), mine('kid', { startedFrom: 'main', status: 'stopped', state: null, stoppedAt: at(5) })]);
+  assert.deepEqual(ids(g.top), ['main', 'kid']);
+  assert.equal(g.kids.has('main'), false, 'the running one keeps no group of stopped pieces');
+  assert.equal(W.mineZone(g.top[1]), 'stopped');
 });
 
 test('groups nest all the way down, and the counts with them', () => {

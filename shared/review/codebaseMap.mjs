@@ -363,79 +363,140 @@ function resolveCandidate(base, fileSet) {
  * Decide which logical module ("district") a file belongs to.
  *
  * Goals:
- *  - Keep a clean, scannable number of top-down modules (typically 4–24) across
- *    both small repos and large multi-folder repos.
- *  - Promote immediate children of wrapper folders (`src/webhooks`, `src/api`)
- *    into first-class modules so `src` is not one giant monolith.
- *  - Split rich subdirectories (those with multiple files or a changed file)
- *    under top-level folders (e.g. `shared/review`, `console/public`) while
- *    keeping tiny leaf folders neatly folded into their parent module.
+ *  - Keep a clean, scannable number of top-down modules across both small
+ *    repos and large multi-folder repos: splitting stops at MAX_DISTRICTS.
+ *    Every top-level folder is a module whatever the budget, as it always was,
+ *    so a repo with more top-level folders than that has as many modules.
+ *  - Spend that budget where the code and the change are: a folder is split
+ *    into its subfolders, level after level, biggest and most-changed first,
+ *    so a `server/src` holding most of a repo becomes `server/src/api`,
+ *    `server/src/components/jobs/queue`, ... instead of one giant box.
+ *  - Promote every child of a top-level wrapper folder (`src/webhooks`,
+ *    `src/api`) so `src` is never a monolith, and split other folders only
+ *    once they keep MIN_SPLIT_FILES files of their own.
+ *  - Keep tiny leaf folders (under 3 files, none changed) folded into their
+ *    parent module.
  */
-function assignModules(fileEntries) {
-  // Count files & changed files per 2-segment prefix to decide which level-2
-  // folders earn their own district.
-  const l1Count = new Map();
-  const l2Count = new Map();
-  const l2Changed = new Map();
-  const l1Subdirs = new Map();
+const MAX_DISTRICTS = 32;
+const MIN_SPLIT_FILES = 14;
+const MIN_CHILD_FILES = 3;
 
+/**
+ * The module (a folder, or '(root)') of every file.
+ * @param {{path: string, changed: boolean}[]} fileEntries
+ * @returns {Map<string, string>} path -> module id
+ */
+export function pickModuleDirs(fileEntries, maxDistricts = MAX_DISTRICTS) {
+  // Every folder's file and changed-file counts, and its child folders.
+  const dirs = new Map();
+  const dirOf = (id) => {
+    let d = dirs.get(id);
+    if (!d) {
+      d = { files: 0, changed: 0, children: new Set() };
+      dirs.set(id, d);
+    }
+    return d;
+  };
   for (const f of fileEntries) {
     const parts = f.path.split('/');
-    if (parts.length <= 1) continue;
-    const l1 = parts[0];
-    l1Count.set(l1, (l1Count.get(l1) || 0) + 1);
-    if (parts.length >= 3) {
-      const l2 = `${parts[0]}/${parts[1]}`;
-      l2Count.set(l2, (l2Count.get(l2) || 0) + 1);
-      if (f.changed) l2Changed.set(l2, (l2Changed.get(l2) || 0) + 1);
-      if (!l1Subdirs.has(l1)) l1Subdirs.set(l1, new Set());
-      l1Subdirs.get(l1).add(l2);
+    for (let depth = 1; depth < parts.length; depth++) {
+      const id = parts.slice(0, depth).join('/');
+      const d = dirOf(id);
+      d.files += 1;
+      if (f.changed) d.changed += 1;
+      if (depth + 1 < parts.length) d.children.add(parts.slice(0, depth + 1).join('/'));
     }
   }
 
-  // Decide which level-2 paths become districts of their own.
-  const promotedL2 = new Set();
-  for (const [l2, count] of l2Count.entries()) {
-    const l1 = l2.split('/')[0];
-    const parentTotal = l1Count.get(l1) || 0;
-    const isWrapper = WRAPPER_DIRS.has(l1);
-    const hasChanges = (l2Changed.get(l2) || 0) > 0;
-    if (isWrapper) {
-      promotedL2.add(l2);
-    } else if (parentTotal >= 14 && (count >= 3 || hasChanges)) {
-      promotedL2.add(l2);
+  // A file's module is the deepest chosen folder above it.
+  const chosen = new Set();
+  const hasRoot = fileEntries.some((f) => !f.path.includes('/'));
+  for (const id of dirs.keys()) if (!id.includes('/')) chosen.add(id);
+  // Files a module keeps itself: those not under any of its chosen subfolders.
+  const ownCount = (id) => {
+    let n = dirs.get(id).files;
+    for (const c of dirs.get(id).children) if (chosen.has(c)) n -= dirs.get(c).files;
+    return n;
+  };
+  const count = () => chosen.size + (hasRoot ? 1 : 0);
+  // Only a top-level wrapper (`src/`) splits whatever its size; deeper ones (`console/designSystem/components`) split
+  // by the rules of any folder, or a few dozen two-file folders would take the whole budget.
+  const isWrapper = (id) => !id.includes('/') && WRAPPER_DIRS.has(id);
+  const rank = (a, b) => {
+    const da = dirs.get(a);
+    const db = dirs.get(b);
+    if ((db.changed > 0) !== (da.changed > 0)) return db.changed > 0 ? 1 : -1;
+    return db.files - da.files || a.localeCompare(b);
+  };
+
+  const done = new Set();
+  for (;;) {
+    // The next folder to split: one keeping a changed file before any that keeps none, so unchanged folders never
+    // take the budget from the change's own (a `lib/` of 40 folders sorting before `src/`); then wrappers; then by
+    // the files it keeps, a changed one counting four times since the review reads those.
+    let best = null;
+    let bestScore = null;
+    for (const id of chosen) {
+      if (done.has(id)) continue;
+      const d = dirs.get(id);
+      const kids = [...d.children].filter((c) => !chosen.has(c));
+      if (!kids.length) { done.add(id); continue; }
+      const own = ownCount(id);
+      // A pass-through (no files of its own, one subfolder) collapses whatever its size.
+      const passThrough = kids.length === 1 && own === d.files && dirs.get(kids[0]).files === own;
+      if (!isWrapper(id) && !passThrough && own < MIN_SPLIT_FILES) { done.add(id); continue; }
+      let ownChanged = d.changed;
+      for (const c of d.children) if (chosen.has(c)) ownChanged -= dirs.get(c).changed;
+      const score = [ownChanged > 0 ? 1 : 0, isWrapper(id) ? 1 : 0, own + 3 * ownChanged];
+      const better = !bestScore || score[0] - bestScore[0] || score[1] - bestScore[1] || score[2] - bestScore[2];
+      if (better === true || better > 0) { best = id; bestScore = score; }
+    }
+    if (!best) break;
+    done.add(best);
+
+    const d = dirs.get(best);
+    const kids = [...d.children].filter((c) => !chosen.has(c));
+    const ownFiles = ownCount(best) - kids.reduce((n, c) => n + dirs.get(c).files, 0);
+    // A folder that keeps nothing of its own and has one subfolder is a
+    // pass-through (`app/src`): the subfolder takes its place at no cost, however small.
+    if (kids.length === 1 && ownFiles === 0) {
+      chosen.delete(best);
+      chosen.add(kids[0]);
+      continue;
+    }
+    const earning = kids
+      .filter((c) => isWrapper(best) || dirs.get(c).files >= MIN_CHILD_FILES || dirs.get(c).changed > 0)
+      .sort(rank);
+    const folded = kids.length - earning.length;
+    const keepsParent = ownFiles > 0 || folded > 0;
+    for (let i = 0; i < earning.length; i++) {
+      // Splitting all of a folder replaces it; a partial split keeps it for the rest.
+      const leftover = i + 1 < earning.length || keepsParent;
+      if (count() + (leftover ? 1 : 0) > maxDistricts) break;
+      chosen.add(earning[i]);
+      if (i === earning.length - 1 && !keepsParent) chosen.delete(best);
     }
   }
 
-  // Avoid exploding into 50+ micro-districts on huge repos: if promotedL2 has
-  // too many entries, keep the ones with changes or the largest file counts.
-  const MAX_DISTRICTS = 28;
-  if (promotedL2.size > MAX_DISTRICTS) {
-    const ranked = [...promotedL2].sort((a, b) => {
-      const ca = l2Changed.get(a) || 0;
-      const cb = l2Changed.get(b) || 0;
-      if ((cb > 0) !== (ca > 0)) return cb > 0 ? 1 : -1;
-      return (l2Count.get(b) || 0) - (l2Count.get(a) || 0) || a.localeCompare(b);
-    });
-    promotedL2.clear();
-    for (const id of ranked.slice(0, MAX_DISTRICTS)) promotedL2.add(id);
+  const fileToModule = new Map();
+  for (const f of fileEntries) {
+    const parts = f.path.split('/');
+    let modId = '(root)';
+    for (let depth = parts.length - 1; depth >= 1; depth--) {
+      const id = parts.slice(0, depth).join('/');
+      if (chosen.has(id)) { modId = id; break; }
+    }
+    fileToModule.set(f.path, modId);
   }
+  return fileToModule;
+}
 
+function assignModules(fileEntries) {
+  const moduleOf = pickModuleDirs(fileEntries);
   const modulesById = new Map();
   for (const f of fileEntries) {
-    const parts = f.path.split('/');
-    let modId;
-    let group;
-    if (parts.length <= 1) {
-      modId = '(root)';
-      group = '(root)';
-    } else if (parts.length >= 3 && promotedL2.has(`${parts[0]}/${parts[1]}`)) {
-      modId = `${parts[0]}/${parts[1]}`;
-      group = parts[0];
-    } else {
-      modId = parts[0];
-      group = parts[0];
-    }
+    const modId = moduleOf.get(f.path);
+    const group = modId === '(root)' ? '(root)' : modId.split('/')[0];
     let mod = modulesById.get(modId);
     if (!mod) {
       mod = {

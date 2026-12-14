@@ -28,6 +28,8 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - **Home** is the rail's first entry, under its head and above the project chips and the groups (`components/Home`):
   `Home` and its word at the right end, `2 need you` in `wait`, `1 to merge` in `green`, `1 to fix` in `bad` or `all
   clear` in `green`, outlined in `amber` as the open card is while Home shows. It opens Home (`/home`) in the pane.
+  It stands for the person's orchestrator, which has no card: a dot and a word after `Home` (`working` `slate`,
+  `running` `green`, an empty ring paused or outside hours, nothing off).
 - With more than one project, a row of filter chips sits under the head: All with its count, then one per project with its `proj-*` swatch, name and count. They are the legend of the cards' edges, and picking one shows only that project's sessions (the zone counts follow); the pick is kept in the browser.
 - A card has two lines. Line one: the title, an ownership tag, then the star and ⋯ marks. Line two: the status word first, then a name only when the card does not already say it, with the PR chips (at most two, older ones folded into a grey `+N` chip; RailCard) or the issue number and Resume or Take it at the right end. Resume is the only filled button on a card. How long a session ran is under its Details, not on the card. With more than one project, the card's left edge is 3px of its project's `proj-*` colour, and the project's name is in its hover card (or its tooltip without hover) and its link's accessible name.
 - **Rows**, the other layout (RailCard): one line a session, flush with a `line-soft` hairline between, as a phone lists them: the dot, the title, the ownership tag (an assignee's name as plain `slate` mono), the status word (and `12m` in `amber-ink` in its last 15 minutes before it pauses or stops), then the newest PR chip by its number alone (older ones in `+N`), the issue, or Take it or Resume, and ⋯ (the star only when pinned or hovered). What a card's line two says besides is in the hover card, and Extend in ⋯. The open session is `amber-tint` with a 3px `amber` inset edge.
@@ -51,7 +53,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 ## Home
 
 - Home (`/home`, `components/Home`) answers what needs the person at a glance, from the session list alone: no model
-  call, and no action but **Open**. One box of groups, most urgent first, each session in one: Needs you, Needs a fix,
+  call. A row acts on its own session, never through a model: **Answer** on Needs you, **Tell it to fix** on Needs a
+  fix, **Resume** on one stopped that can start again, all quiet (`btn-plain`), and **Open**. Under the summary, the
+  person's orchestrator's own Chat, with its word on the head (a link to My settings) and a quiet **Resume** when it
+  is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs
+  you, Needs a fix,
   Ready to merge, In progress · nothing for you yet; an empty group is left out. With nothing in the first three, a
   `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
 - The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest
