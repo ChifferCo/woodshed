@@ -1451,7 +1451,9 @@ export function createFleet({
         // it): what a Make shared of this stop moves, and nothing else (makeShared).
         if (session.owner) {
           const open = CLAUDE_SESSION_RE.test(result?.claudeSession ?? '') ? result.claudeSession : null;
-          update(session, { stopConversation: open, ...(open ? { claudeSession: open } : {}) });
+          // Kept only with a home that was saved: one that was not leaves an earlier periodic save, without that
+          // conversation's last turns, which nothing may share.
+          update(session, { stopConversation: result?.homeSaved === true ? open : null, ...(open ? { claudeSession: open } : {}) });
         }
       } catch (err) {
         if (requireCheckpoint) {

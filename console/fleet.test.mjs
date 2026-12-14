@@ -6044,8 +6044,11 @@ test('Make shared shares nothing when the home was not saved as the session stop
   await fleet.tick();
   // A periodic save's home, with the same conversation: its last turns are missing.
   await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
-  answers['/checkpoint'] = { ok: true, committed: true, head: 'abc', homeSaved: false };
+  answers['/checkpoint'] = { ok: true, committed: true, head: 'abc', homeSaved: false, claudeSession: CONVERSATION };
   await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /its conversation was not saved as it stopped: Resume it/);
+  assert.equal(first.stopConversation, null, 'a stop whose home was not saved names no conversation to share');
+  // Asked again at once: refused, not shared from the older home.
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id, title: 'x' }), /its last stop did not say which conversation it saved: Resume it/);
   assert.equal(first.status, 'stopped', 'stopped, its work pushed');
   assert.equal(first.sharedAs, undefined);
   assert.equal(store.state.sessions.filter((s) => !s.owner).length, 0);
