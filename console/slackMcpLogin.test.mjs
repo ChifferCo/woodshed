@@ -183,3 +183,35 @@ test('a callback of someone else\'s state, a pasted address for an own-app sign-
   await assert.rejects(refused.login.callback('joel', { code: 'c', state: new URL((await refused.login.begin('joel')).url).searchParams.get('state'), error: null }), /did not accept/);
   assert.ok(own.clientId);
 });
+
+test('an own app\'s expiring token is renewed at its own endpoint with its client credentials, and the rotated tokens keep the own flag', async () => {
+  const own = { clientId: '111111.222222', clientSecret: 'abcdef0123456789abcdef', redirectUri: 'https://console.example/auth/slack/callback' };
+  const vault = new Map();
+  const secrets = { configured: () => true, read: async (k) => vault.get(k) ?? null, save: async (k, v) => { vault.set(k, v); }, remove: async (k) => { vault.delete(k); } };
+  const userSettings = createUserSettings({ store: { state: {}, save() {} }, secrets });
+  let clock = Date.parse('2026-12-10T12:00:00Z');
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), body: String(init.body ?? '') });
+    if (String(url).includes('auth.test')) return { json: async () => ({ ok: true, user: 'joel' }) };
+    if (String(init.body).includes('grant_type=refresh_token')) return { json: async () => ({ ok: true, access_token: 'xoxp-NEW', refresh_token: 'xoxe-NEW', expires_in: 43200 }) };
+    return { json: async () => ({ ok: true, team: { name: 'Acme' }, authed_user: { access_token: 'xoxp-OLD', refresh_token: 'xoxe-OLD', expires_in: 43200 } }) };
+  };
+  const login = createSlackMcpLogin({ userSettings, fetchImpl, now: () => clock, ownApp: async () => own });
+  const state = new URL((await login.begin('joel')).url).searchParams.get('state');
+  await login.callback('joel', { code: 'c', state, error: null });
+  assert.equal(await login.accessToken('joel'), 'xoxp-OLD', 'still good');
+  clock += 43_200_000;
+  assert.equal(await login.accessToken('joel'), 'xoxp-NEW');
+  const renewal = calls.find((c) => c.body.includes('grant_type=refresh_token'));
+  assert.equal(renewal.url, SLACK_MCP.ownTokenUrl);
+  const sent = new URLSearchParams(renewal.body);
+  assert.equal(sent.get('refresh_token'), 'xoxe-OLD');
+  assert.equal(sent.get('client_id'), own.clientId);
+  assert.equal(sent.get('client_secret'), own.clientSecret);
+  const kept = JSON.parse(await userSettings.slackMcp('joel'));
+  assert.deepEqual([kept.accessToken, kept.refreshToken, kept.own], ['xoxp-NEW', 'xoxe-NEW', true]);
+  clock += 43_200_000;
+  assert.equal(await login.accessToken('joel'), 'xoxp-NEW', 'a second renewal still goes to the own endpoint');
+  assert.equal(calls.filter((c) => c.body.includes('grant_type=refresh_token')).every((c) => c.url === SLACK_MCP.ownTokenUrl), true);
+});

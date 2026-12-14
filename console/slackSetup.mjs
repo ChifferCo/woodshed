@@ -106,7 +106,8 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
   // Only a store that makes a secret when it is first written can lose one and make it again. One whose secrets its
   // infrastructure made (Terraform, on AWS) would be left without the secret the webhook receiver reads. Asked each time:
   // a store chosen on the Secrets page after the console starts answers only from then on.
-  const redirectUrl = publicUrl ? `${String(publicUrl).replace(/\/+$/, '')}${SLACK_SIGN_IN_PATH}` : null;
+  // Slack registers only https redirects: an http console (the local default) keeps the bot's manifest and the paste flow.
+  const redirectUrl = publicUrl && /^https:\/\//i.test(String(publicUrl)) ? `${String(publicUrl).replace(/\/+$/, '')}${SLACK_SIGN_IN_PATH}` : null;
   const canDisconnect = () => Boolean(secrets?.createsOnWrite && typeof secrets.remove === 'function');
 
   async function readEventsUrl() {
@@ -288,7 +289,7 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
     if (!canDisconnect()) throw shown('This console\'s secret store keeps its Slack secrets: replace the keys instead.', 409);
     await secrets.remove(SLACK_TOKEN_SECRET);
     await secrets.remove(SLACK_SIGNING_SECRET);
-    await secrets.remove(SLACK_CLIENT_SECRET).catch(() => {});
+    await secrets.remove(SLACK_CLIENT_SECRET);
     slack.forgetChannels();
     delete store.state.slackBot;
     delete store.state.slackApp;

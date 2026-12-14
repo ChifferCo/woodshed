@@ -302,3 +302,12 @@ test('the app\'s client id and secret: checked, kept apart, never handed back, a
   assert.ok(secrets.values.has('slack-client-secret'), 'a later save keeps them');
   assert.ok(store.state.slackApp.clientId);
 });
+
+test('an http console gets no redirect in its manifest and no own sign-in, so its bot setup and the paste flow stay usable', async () => {
+  const { slackSetup } = setup({ publicUrl: 'http://localhost:7690' });
+  const view = await slackSetup.view();
+  assert.equal(view.redirectUrl, null);
+  assert.doesNotMatch(view.manifest, /redirect_urls|\n {4}user:/);
+  await slackSetup.save({ botToken: TOKEN, clientId: '1234567890.0987654321', clientSecret: 'abcdef0123456789abcdef0123456789', by: 'sam' });
+  assert.equal(await slackSetup.oauthApp(), null);
+});

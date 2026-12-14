@@ -784,7 +784,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // Back from Slack's Allow page on this console's own address (slackMcpLogin.mjs `callback`): the console saw to the sign-in.
   const slackReturned = new URLSearchParams(window.location.search).get('slack');
   if (slackReturned === 'connected' || slackReturned === 'failed') {
-    slackPostStatus.textContent = slackReturned === 'connected' ? 'Slack is connected.' : `Slack wasn\u2019t connected. ${new URLSearchParams(window.location.search).get('reason') || 'Try again.'}`;
+    slackPostStatus.textContent = slackReturned === 'connected' ? 'Slack is connected. Turn it On to post your pull requests there.' : `Slack wasn\u2019t connected. ${new URLSearchParams(window.location.search).get('reason') || 'Try again.'}`;
     slackPostStatus.classList.toggle('is-error', slackReturned === 'failed');
     window.history.replaceState(null, '', window.location.pathname + window.location.hash);
   }
