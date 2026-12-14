@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Todos</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../../public/style.css">
+<style>body { padding: 24px; background: var(--stopped); } .todos-drawer { position: static; height: 620px; box-shadow: none; border: 1px solid var(--line); }</style>
+</head>
+<body>
+<button type="button" class="todos-btn" aria-expanded="true">Todos <span class="todos-count">3</span></button>
+<br><br>
+<aside class="todos-drawer" aria-label="Todos">
+  <div class="todos-head"><h2 class="todos-title">Todos</h2>
+    <div class="todos-scope"><button aria-pressed="true">Mine</button><button aria-pressed="false">Team</button></div>
+    <span class="todos-gap"></span><button class="todos-close" aria-label="Close">✕</button></div>
+  <div class="todos-body">
+    <form class="todos-add"><input class="field" placeholder="Add a todo, or paste a Slack, Notion or GitHub link" aria-label="Add a todo"></form>
+    <div class="todos-group">Started · 1</div>
+    <div class="todo-row"><input type="checkbox" class="todo-check" aria-label="Done"><div class="todo-main">
+      <button class="todo-name">Onboarding checklist from the Q1 plan</button>
+      <div class="todo-links"><a class="todo-link" href="#">Notion: Q1 plan ↗</a><a class="todo-link" href="#">acme/web #4133 ↗</a></div>
+      <div class="todo-meta">2 days ago</div>
+      <div class="todo-sessions"><div class="todo-session"><span class="status is-working"><span class="dot"></span><b>Working</b></span><a class="todo-session-name" href="#">Onboarding checklist from the Q1 plan</a><a class="todo-session-pr" href="#">#26431</a><a class="btn btn-plain btn-sm" href="#">Open</a></div></div>
+      <div class="todo-actions"><button class="btn btn-plain btn-sm">Start another session</button><button class="btn btn-plain btn-sm">Hand over…</button></div>
+    </div></div>
+    <div class="todos-group">To do · 1</div>
+    <div class="todo-row"><input type="checkbox" class="todo-check" aria-label="Done"><div class="todo-main">
+      <button class="todo-name">Rotate the Bedrock API key</button>
+      <div class="todo-links"><a class="todo-link" href="#">Slack C0DEVTODO ↗</a></div>
+      <div class="todo-meta">1 of 3 steps · 5 days ago</div>
+      <div class="todo-actions"><button class="btn btn-plain btn-sm">Start session</button><button class="btn btn-plain btn-sm">Hand over…</button></div>
+    </div></div>
+    <button class="todos-fold" aria-expanded="false">▸ Done · 1</button>
+  </div>
+</aside>
+</body>
+</html>

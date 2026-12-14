@@ -307,7 +307,7 @@ import projectColorsShared from './public/projectColors.cjs';
 import { allProjects, defaultProject, hasRepo, projectFor, projectNamed } from './projects.mjs';
 import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
-import { createTodosApi, todosRoute } from './todosApi.mjs';
+import { createTodosApi, todoPrompt, todosRoute } from './todosApi.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
 import { createPageLayout } from './pageLayout.mjs';
@@ -333,10 +333,10 @@ const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, fil
 // address names, then moves between them in place (settingsPage), so switching pages never reloads.
 // The most one message to an agent may be: statusd's own limit (session/statusd.mjs, MAX_SEND_CHARS).
 export const MAX_MESSAGE_CHARS = 8000;
-const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
+const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js', 'todos.js'];
 // What every page of the console loads, in order, before its own scripts.
 const PAGE_SCRIPTS = ['logins.cjs', 'agents.cjs', 'setupSteps.cjs', 'inviteLink.cjs', 'openPulls.cjs', 'projectColors.cjs', 'settingsIndex.cjs', 'common.js', 'settingsSearch.js', 'keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js', 'configConfirm.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -372,6 +372,7 @@ const STATIC_FILES = {
   'attention.mjs': 'text/javascript; charset=utf-8',
   'tiles.cjs': 'text/javascript; charset=utf-8',
   'tileHost.js': 'text/javascript; charset=utf-8',
+  'todos.js': 'text/javascript; charset=utf-8',
   'session.js': 'text/javascript; charset=utf-8',
   'events.js': 'text/javascript; charset=utf-8',
   'analytics.js': 'text/javascript; charset=utf-8',
@@ -1028,7 +1029,28 @@ export function createHandler({
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
   // Each person's todos and the team's (todos.mjs, todosApi.mjs): the Todos drawer, a todo's page, `woodshed todo`.
-  const todosApi = todos ? createTodosApi({ todos, readJson, reply }) : null;
+  const todosApi = todos ? createTodosApi({
+    todos, readJson, reply,
+    // A session linked to a todo as the rail shows it, for whoever may open it: null for anyone else, or once it is gone.
+    sessionView: (id, login) => {
+      const s = fleet.find(id);
+      if (!s || !canOpen(s, login, access)) return null;
+      return { ...publicSession(s), project: projectFor(config, s).name, prs: prUrlsOf(s).map((url) => ({ url, pr: prChips?.view(url) ?? null })) };
+    },
+    // New session's own start, with the todo as its prompt, then linked to it. Its refusal is the route's answer.
+    startSession: async (login, todo, body) => {
+      const started = await startMine(login, {
+        prompt: todoPrompt(todo, typeof body.prompt === 'string' ? body.prompt : ''),
+        name: typeof body.name === 'string' && body.name.trim() ? body.name : todo.title.slice(0, 80),
+        project: body.project ?? todo.project ?? undefined,
+        agent: body.agent, model: body.model, effort: body.effort, permissionMode: body.permissionMode, workOn: body.workOn,
+      });
+      if (started.status !== 201) return started;
+      const linked = todos.linkSession(todo.id, login, started.body.id);
+      console.log('todos: session started from a todo', { login, todo: todo.id, session: started.body.id });
+      return { status: 201, body: { session: started.body, todo: linked } };
+    },
+  }) : null;
   const hosts = knownHosts(config);
   const soloLogin = soloLoginOf(config);
   // A config made in a test or by a program embedding the console may not have been through loadConfig.
@@ -1652,6 +1674,12 @@ export function createHandler({
     const sessions = all.filter((s) => canOpen(s, login, access));
     const runsOn = woodshedRunsOn(all);
     const slackWaiting = fleet.slackWaiting?.() ?? new Set();
+    // The todo each session was started from, for its card and pane bar, when the person may see that todo.
+    const todoOf = todos?.bySession() ?? new Map();
+    const todoFor = (id) => {
+      const t = todoOf.get(id);
+      return t && (t.owner === null || t.owner === login) ? { id: t.id, title: t.title } : null;
+    };
     return {
       repo: defaultProject(config).repo,
       // The rail marks each session's project, in its colour, only when there is more than one to tell apart.
@@ -1683,7 +1711,7 @@ export function createHandler({
       // The slots are shared sessions' alone: My Woodshed's start at once.
       running: sharedRunningCount(all),
       queued: all.filter((s) => s.status === 'queued' && !s.owner).length,
-      sessions: sessions.map((s) => ({ ...publicSession(s), ...limitView(s), project: projectFor(config, s).name, slackWaiting: slackWaiting.has(s.id), pr: prChips?.view(s.prUrl) ?? null,
+      sessions: sessions.map((s) => ({ ...publicSession(s), ...limitView(s), project: projectFor(config, s).name, slackWaiting: slackWaiting.has(s.id), pr: prChips?.view(s.prUrl) ?? null, todo: todoFor(s.id),
         // A port is lent once the app is up or starting; until then `appUrl` is null and the page opens it through
         // /auth/app, which lends one.
         ...(appPorts && s.status === 'running' && s.kind !== 'ask' ? { appUrl: APP_HOLDS_PORT.has(s.app) ? appPorts.urlFor(s.id) : null } : {}),

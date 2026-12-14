@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createTodos } from './todos.mjs';
+import { createTodoWatch } from './todoWatch.mjs';
+import { todoPrompt } from './todosApi.mjs';
+
+test('a todo is ticked once a pull request of its session merges, and only then', () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const events = [];
+  todos.subscribe((e) => events.push(e.kind));
+  const t = todos.add({ by: 'mia', title: 'Fix the importer' });
+  const other = todos.add({ by: 'mia', title: 'No session yet' });
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  const sessions = { aaaa1111: { id: 'aaaa1111', prUrl: 'https://github.com/acme/api/pull/7' } };
+  const states = { 'https://github.com/acme/api/pull/7': 'open' };
+  const watch = createTodoWatch({ todos, find: (id) => sessions[id] ?? null, prView: (url) => (states[url] ? { state: states[url] } : null) });
+
+  assert.deepEqual(watch.tick(), []);
+  states['https://github.com/acme/api/pull/7'] = 'merged';
+  assert.deepEqual(watch.tick(), [t.id]);
+  const done = todos.get(t.id, 'mia');
+  assert.equal(done.doneBy, null);
+  assert.match(done.history.at(-1).what, /pull request https:\/\/github.com\/acme\/api\/pull\/7 merged/);
+  assert.equal(todos.get(other.id, 'mia').doneAt, null);
+  assert.deepEqual(watch.tick(), [], 'once');
+  assert.equal(events.filter((k) => k === 'done').length, 1);
+});
+
+test('a session started from a todo is told the todo, its open steps and how to read each link', () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const t = todos.add({
+    by: 'mia', title: 'Onboarding checklist', notes: 'Leave the emails for later.',
+    steps: [{ text: 'Plan it', done: true }, 'Build it'],
+    links: ['https://github.com/acme/web/issues/4133', 'https://www.notion.so/acme/Q1-plan-0123456789abcdef0123456789abcdef', 'https://acme.slack.com/archives/C0123ABCD/p1797280094200159'],
+  });
+  const prompt = todoPrompt(t);
+  assert.match(prompt, /^Onboarding checklist\n\nLeave the emails for later\./);
+  assert.match(prompt, /Steps still open:\n- Build it\n/);
+  assert.doesNotMatch(prompt, /Plan it/);
+  assert.match(prompt, /gh issue view 4133 --repo acme\/web --comments/);
+  assert.match(prompt, /Notion MCP/);
+  assert.match(prompt, /cannot read Slack/);
+  assert.match(prompt, /Closes acme\/web#4133/);
+  const typed = todoPrompt(t, 'Only the first step, please');
+  assert.match(typed, /^Only the first step, please\n/);
+  assert.doesNotMatch(typed, /Leave the emails/, 'what was typed replaces the notes');
+});

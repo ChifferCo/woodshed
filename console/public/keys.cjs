@@ -33,6 +33,8 @@
     { id: 'tileClose', mod: '⌃⌥W', what: 'Close the tile', page: 'tileKey' },
     // Only where there is a list (notificationBell.js): a page with no one signed in leaves it off the sheet.
     { id: 'notifications', mod: '⌘J', what: 'Notifications', bell: true },
+    // The Todos drawer over any page (todos.js): where it is loaded, as the bell's is.
+    { id: 'todos', bare: 'T', what: 'Todos', todos: true },
     { id: 'settings', mod: '⇧⌘,', what: 'Display settings: theme, review files, Chat or TUI' },
     // Read by the New session form itself (launcher.js), from any of its fields: `where` says so on the sheet.
     { id: 'start', mod: '⌘↵', what: 'Start the session', where: 'New session' },
@@ -201,6 +203,7 @@
     if (k === '/') return 'palette';
     if (e.shiftKey) return null;
     if (k === 'n' || k === 'N') return 'new';
+    if (k === 't' || k === 'T') return 'todos';
     if (k === 'g' || k === 'G') return 'g';
     return null;
   }

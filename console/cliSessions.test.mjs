@@ -408,9 +408,10 @@ test('woodshed todo: the token lists, shows, adds, ticks off and starts on its p
   const done = await call(`/api/my/todos/${added.body.id}/done`, { method: 'POST', body: { done: true } });
   assert.equal(done.status, 200);
   assert.ok(done.body.doneAt);
-  const start = await call(`/api/my/todos/${added.body.id}/start`, { method: 'POST', body: {} });
-  assert.equal(start.status, 404);
-  assert.match(start.body.error, /cannot start a session from a todo/);
+  const start = await call(`/api/my/todos/${added.body.id}/start`, { method: 'POST', body: { agent: 'claude' } });
+  assert.equal(start.status, 201, JSON.stringify(start.body));
+  assert.equal(start.body.session.id, 'dddd0004');
+  assert.deepEqual(todos.get(added.body.id, 'mia-dev').sessions, ['dddd0004'], 'the session is linked to the todo');
   assert.equal((await call(`/api/my/todos/${added.body.id}/remove`, { method: 'POST', body: {} })).status, 403);
   const octocats = todos.list('octocat')[0].id;
   assert.equal((await call(`/api/my/todos/${octocats}`)).status, 404, 'another person\'s todo answers as none');

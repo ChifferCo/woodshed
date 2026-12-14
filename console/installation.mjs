@@ -64,6 +64,7 @@ import { createRepoTriggers } from './repoTriggers.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createTodos } from './todos.mjs';
+import { createTodoWatch } from './todoWatch.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
 import { createSlackPeople } from './slackPeople.mjs';
 import { createAssigneePings } from './assigneePings.mjs';
@@ -618,6 +619,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
   });
   await dbRestore.recover();
   const viewPrefs = createViewPrefs(store);
+  // Ticks a todo off when its session's pull request merges (todoWatch); `todos` itself is made before the fleet.
+  const todoWatch = createTodoWatch({ todos, find: (id) => fleet.find(id), prView: (url) => prChips.view(url) });
   // The Review tab reads the session's branch on its project's repo.
   const reviewSources = new Map();
   const projectReview = (session) => {
@@ -764,6 +767,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // Every 10 seconds, so a chip a webhook marked due changes soon; only due pull requests are asked for.
     if (tokens) loops.every(10_000, 'pull request chips', () => prChips.refresh(fleet.sessions().filter((s) => prUrlsOf(s).length)));
     loops.every(config.tickMs, 'tick', () => fleet.tick());
+    // A todo whose session's pull request merged is ticked (todoWatch.mjs), from what the chips last read.
+    loops.every(config.tickMs, 'todos', () => todoWatch.tick());
     if (orchestrators) {
       // Wakes a person's orchestrator when something needs them (orchestrator.mjs, the watch).
       orchestrators.watch();
