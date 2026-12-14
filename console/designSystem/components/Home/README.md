@@ -18,8 +18,7 @@ it is stopped and can start again, Answer, Tell it to fix), and Open chat puts t
   gives way first, down to 300px, before the chat goes under 320px. Under 620px of pane on a desktop (a container
   query on `home-page`, so a wide rail counts too) the two share it half and half, the chat's padding 14px on top and
   16px at its sides, and a row's buttons and Answer box wrap under its text, the box shrinking to the row: neither
-  column runs past the pane's edge. The tabs scroll sideways when they do not fit. A phone's panel is the sheet,
-  whatever the pane.
+  column runs past the pane's edge. A phone's panel is the sheet, whatever the pane.
 - **The orchestrator's line** (`home-orch`), in `meta` mono 11px, the chat's header: `Your orchestrator · ` and its
   word, a link to My settings' Home orchestrator group: `Running · until 18:00, your working hours` (or `Running`,
   `Starting`) in `slate`, `Outside your hours`, `Paused` and `Off` in `sub`, `Did not start` in `bad`, `Not started` in
@@ -47,7 +46,8 @@ it is stopped and can start again, Answer, Tell it to fix), and Open chat puts t
   in that order, under their own heads, and counts their rows together: they are all the person's to act on, and three
   more tabs would crowd 520px. On a panel under 420px (beside a wide rail, half of a narrow pane, a phone's sheet) All
   sessions reads `All`, and the tabs (4px) and the bar (6px) come in at their sides, so the three show whole beside the
-  bar's icons, never cut at its edge. All sessions is every session of the person's, the idle and stopped ones too, as one
+  bar's icons, never cut at its edge; under 340px closer still, with 26px icons, down to a 300px panel. Narrower, the
+  tabs scroll sideways. All sessions is every session of the person's, the idle and stopped ones too, as one
   group with no head (the tab names it), each row's text its place on Home or its status word. On the bar's right,
   square quiet icon buttons (`home-panel-icon`, never orange): **⤢** opens what the panel shows as a page (the list
   alone at `/home?view=list`, whose bar starts with **‹** back to Home; an open session's own page), and **▸|** hides

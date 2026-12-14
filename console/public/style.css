@@ -1372,6 +1372,15 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-panel .home-tab-more { display: none; }
   .home-panel .home-tab-count { padding: 0 5px; }
 }
+/* Half of a 600px pane and narrower: closer still, and the bar's icons 26px, so they fit down to a 300px panel. Under
+   that, the tabs scroll sideways. */
+@container homepanel (max-width: 339px) {
+  .home-panel .home-panel-bar { gap: 2px; }
+  .home-panel .home-tabs { gap: 0; }
+  .home-panel .home-tab { padding-left: 3px; padding-right: 3px; }
+  .home-panel .home-tab-count { padding: 0 4px; }
+  .home-panel .home-panel-icon { width: 26px; }
+}
 /* ‹, ⤢, ▸| and ⋯: square quiet buttons, never orange. ‹ on the bar shows on a phone's sheet and the list's page alone. */
 .home-panel-icon { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--sub); font: 600 15px/1 "Red Hat Display", system-ui, sans-serif; letter-spacing: -0.04em; text-decoration: none; cursor: pointer; }
 .home-panel-icon:hover { background: var(--stopped); color: var(--ink); }
