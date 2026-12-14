@@ -1239,7 +1239,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   }
   const sentence = (text) => `${text.replace(/^./, (c) => c.toUpperCase())}${/[.!?\u2026]$/.test(text) ? '' : '.'}`;
   function nowWord(now, o) {
-    if (!now || now.state === 'off') return { word: 'Off', cls: 'pill', help: 'Home still shows what needs you and the Live feed, worked out by the console, with no conversation.' };
+    if (!now || now.state === 'off') return { word: 'Off', cls: 'pill', help: 'Home still shows what needs you and what moved, worked out by the console, with no conversation.' };
     if (now.state === 'running') {
       if (now.finishing) return { word: 'Running · finishing its turn', cls: 'pill is-work', help: 'Your hours are over: it stops once this turn is done.' };
       return { word: now.until ? `Running · until ${now.until}` : 'Running', cls: 'pill is-work', help: 'It runs on your Claude plan, like your other private sessions, and uses it only while it works.' };
@@ -1261,7 +1261,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const zone = o.timeZone ?? browserZone;
     const rows = [line('Orchestrator', [
       o.on ? (o.when === 'hours' ? `On. Always running ${dayRange(o.days)}, ${o.from}–${o.to} (${zone}).` : 'On. It is woken when something needs you, and pauses as your other sessions do.')
-        : 'Off. Home still shows what needs you and the Live feed, worked out by the console, with no conversation.',
+        : 'Off. Home still shows what needs you and what moved, worked out by the console, with no conversation.',
       ' ', orchStatus,
     ], seg('Orchestrator', [['on', 'on', 'Turn your orchestrator on'], ['off', 'off', 'Turn your orchestrator off']], o.on ? 'on' : 'off',
       (v) => saveOrchestrator({ on: v === 'on' }, v === 'on' ? 'Saved. It is on.' : 'Saved. It starts no more; one running pauses as your other sessions do.'), disabled), { id: 'my-orchestrator' })];

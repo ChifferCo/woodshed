@@ -125,7 +125,10 @@
   // A Chat that is not a session page's own (Home's, of the person's orchestrator: home.js) says what its box is for
   // (`placeholder(agent)`), and leaves the focus where it is when it shows (`focusOnShow: false`): the page it is on
   // has more than the conversation.
-  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true }) {
+  // `marks()`: lines the page draws among the messages, in time order, which are no part of the conversation and are
+  // never sent to the agent (Home's, of what moved among the person's sessions): {at: ms, key, build: () => Element}
+  // each. `redraw()` draws them again once they changed.
+  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [] }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.
     let record = null;
@@ -780,7 +783,18 @@
       const changes = T.turnChanges(list);
       // The turn still running: everything after the person's last message.
       const lastTurn = list.findLastIndex((item) => item.kind === 'user');
+      // The page's marks, each before the first item written after it, and the rest after the last.
+      const shownMarks = [...marks()].sort((a, b) => a.at - b.at);
+      let nextMark = 0;
+      const marksUntil = (at) => {
+        while (nextMark < shownMarks.length && shownMarks[nextMark].at <= at) {
+          const mark = shownMarks[nextMark++];
+          specs.push({ sig: `m:${mark.key}`, build: mark.build });
+        }
+      };
       list.forEach((item, i) => {
+        const at = Date.parse(item.at ?? '');
+        if (!Number.isNaN(at)) marksUntil(at);
         const from = item.kind === 'user' ? T.sessionMessage(item.text) : null;
         if (from) specs.push({ sig: `f:${item.text}`, build: () => fromSession(from) });
         else if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
@@ -806,6 +820,7 @@
           }
         }
       });
+      marksUntil(Infinity);
       for (const p of waiting) {
         specs.push({
           sig: `p:${p.id ?? ''}:${p.state}:${who}:${p.text}`,
@@ -1205,7 +1220,7 @@
       }
     }
 
-    return { el, show, focus: () => field.focus() };
+    return { el, show, focus: () => field.focus(), redraw: () => drawThread(false) };
   }
 
   W.createChat = createChat;

@@ -1464,7 +1464,7 @@ stand-in `gh` answers the page's search with, through Woodshed and without, with
 console a token so its chip reader runs, and the stand-in `gh` answers it from a states file
 (`console/bin/devPrStates.mjs`), where @local's sessions have an approved, a failing, a changes-requested and a draft
 pull request. `node console/bin/devPrStates.mjs <file> 26340 approved` (the file is in the start's log) changes one while
-it runs: its chip, Home and Home's Live column follow within a minute.
+it runs: its chip, Home and the marks in Home's chat follow within a minute.
 `DEV_CONSOLE_PEOPLE=1` gives the People page four made-up members, with their switches every way, and two people asking
 to join.
 A Woodshed session on this repo has it as its app: **Start app** runs `scripts/devConsoleApp.sh`, which serves it on

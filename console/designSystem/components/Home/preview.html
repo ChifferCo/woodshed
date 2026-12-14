@@ -1,79 +1,93 @@
-<!-- @dsCard group="Pages" height=880 subtitle="Home: the rail's entry, the summary grouped by what needs you with its actions, the orchestrator's conversation, and Live" -->
+<!-- @dsCard group="Pages" height=980 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the panel of your sessions: its tabs, the rows with their actions, and a session's own Chat opened in it" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
- body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5}
- .frame{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
- .rail{width:220px;flex:none;border-right:1px solid var(--line);padding:10px}
+ body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5;display:flex;flex-direction:column;gap:16px}
+ .frame{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;height:440px}
+ .rail{width:180px;flex:none;border-right:1px solid var(--line);padding:10px}
  .entry{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--amber);box-shadow:inset 0 0 0 1px var(--amber);border-radius:7px;font-size:13px;font-weight:600}
- .mono{font-family:"Red Hat Mono",monospace}
  .count{margin-left:auto;font:600 11px "Red Hat Mono",monospace;color:var(--wait)}
- .main{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
+ .main{flex:1;min-width:0;padding:16px 20px 0;display:flex;flex-direction:column;gap:8px}
  h1{margin:0;font-size:26px;font-weight:700;display:flex;align-items:baseline;gap:10px}
- .box{border:1px solid var(--line);border-radius:8px;overflow:hidden}
- .head{display:flex;padding:7px 12px;background:var(--stopped);font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
- .head span{margin-left:auto;padding:0 7px;border-radius:999px;background:var(--chip-count);color:var(--sub);font:500 11px/1.6 "Red Hat Mono",monospace;letter-spacing:0}
- .row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-top:1px solid var(--line-soft)}
- .row.moved{background:var(--amber-tint)}
- .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
- .name{font-size:14px;font-weight:600} .text{font-size:13px;color:var(--sub)}
- .mark{font:400 11px "Red Hat Mono",monospace;color:var(--amber-ink)}
- .open{flex:none;border:1px solid var(--line);background:var(--ground);color:var(--ink);border-radius:4px;padding:5px 12px;font:600 12.5px "Red Hat Display",sans-serif}
- .chip{padding:0 5px;border:1px solid #a8ddc0;border-radius:4px;background:#e8f6ee;color:#1a7f4b;font:600 10.5px/1.6 "Red Hat Mono",monospace;margin-right:6px}
- .chip.draft{border-color:#d8d3ca;background:#f1f0ed;color:#6e7681}
- .fail{color:#b3261e}
- .live{width:240px;flex:none;padding:18px 14px;background:var(--stopped);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;gap:4px}
- .live .h{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label);margin-bottom:4px}
- .line{display:flex;gap:8px;padding:3px 6px;margin:0 -6px;border-radius:4px;font-size:12.5px;line-height:1.4}
- .line.fresh{background:var(--amber-tint)}
- .line time{flex:none;width:36px;font:400 11px/1.7 "Red Hat Mono",monospace;color:var(--meta)}
- .line b{font-weight:600} .w{color:var(--wait)} .g{color:var(--green)} .s{color:var(--sub)}
- .orch{margin:0;font:400 11px/1.6 "Red Hat Mono",monospace;color:var(--meta);display:flex;align-items:center;gap:6px}
+ .orch{margin:0;font:400 11px/1.6 "Red Hat Mono",monospace;color:var(--meta)}
  .orch a{color:var(--slate)}
- .resume{border:1px solid var(--line);border-radius:4px;background:var(--ground);color:var(--ink);padding:2px 8px;font:600 11.5px "Red Hat Display",sans-serif}
- .answer{flex:1 1 100%;display:flex;gap:6px;align-items:flex-end}
- .answer textarea{flex:1;min-height:34px;border:1px solid var(--line);border-radius:4px;padding:6px 10px;font:14px/20px "Red Hat Display",sans-serif;color:var(--ink);background:var(--ground);resize:none}
- .fixing{font:400 11.5px "Red Hat Mono",monospace;color:var(--slate)}
- .talk{border-top:1px solid var(--line-soft);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+ .talk{flex:1;min-height:0;border-top:1px solid var(--line-soft);padding-top:12px;display:flex;flex-direction:column;gap:12px}
  .bubble{align-self:flex-end;padding:8px 14px;border:1px solid var(--line);border-radius:14px 14px 4px 14px;background:var(--slate-tint);font-size:14px}
  .work{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--stopped);font-size:13px}
- .composer{border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--meta);font-size:15px}
- .quiet{margin:0;font-size:13px;color:var(--sub)}
- .sub{margin-left:22px;border-left:2px solid var(--line)}
- .gc{font:400 11px "Red Hat Mono",monospace;color:var(--meta);margin-left:8px}
+ .mark{align-self:center;font:400 11.5px/1.5 "Red Hat Mono",monospace;color:var(--meta)}
+ .mark b{font:600 11.5px "Red Hat Display",sans-serif;color:var(--sub)} .w{color:var(--wait)} .g{color:var(--green)}
+ .composer{margin-top:auto;margin-bottom:12px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--meta);font-size:14px}
+ .panel{width:360px;flex:none;border-left:1px solid var(--line-soft);display:flex;flex-direction:column}
+ .bar{display:flex;align-items:center;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line-soft)}
+ .tab{padding:7px 8px 8px;font-size:12.5px;font-weight:600;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+ .tab.on{color:var(--ink);border-bottom-color:var(--ink)}
+ .pill{padding:0 6px;border-radius:999px;background:var(--chip-count);color:var(--sub);font:500 11px/1.6 "Red Hat Mono",monospace;margin-left:4px}
+ .pill.w{color:var(--wait)}
+ .icon{margin-left:auto;width:26px;text-align:center;color:var(--sub);font-weight:600}
+ .icon + .icon{margin-left:0}
+ .body{flex:1;min-height:0;overflow:hidden;padding:10px}
+ .box{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+ .head{display:flex;padding:6px 10px;background:var(--stopped);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
+ .head span{margin-left:auto;padding:0 7px;border-radius:999px;background:var(--chip-count);color:var(--sub);font:500 11px/1.6 "Red Hat Mono",monospace;letter-spacing:0}
+ .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 10px;border-top:1px solid var(--line-soft)}
+ .row.moved{background:var(--amber-tint)}
+ .rbody{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+ .name{font-size:13.5px;font-weight:600} .text{font-size:12.5px;color:var(--sub)}
+ .moved-mark{font:400 11px "Red Hat Mono",monospace;color:var(--amber-ink)}
+ .btn{flex:none;border:1px solid var(--line);background:var(--ground);color:var(--ink);border-radius:4px;padding:4px 10px;font:600 12px "Red Hat Display",sans-serif}
+ .chip{padding:0 5px;border:1px solid #a8ddc0;border-radius:4px;background:#e8f6ee;color:#1a7f4b;font:600 10.5px/1.6 "Red Hat Mono",monospace;margin-right:6px}
+ .chip.bad{border-color:#f0bdb8;background:#fbeceb;color:#b3261e}
+ .answer{flex:1 1 100%;display:flex;gap:6px}
+ .answer span{flex:1;border:1px solid var(--line);border-radius:4px;padding:5px 10px;font-size:13px;color:var(--meta)}
+ .shead{padding:6px 8px;border-bottom:1px solid var(--line-soft)}
+ .stop{display:flex;align-items:center;gap:4px;font-size:14px;font-weight:600}
+ .stop .t{flex:1}
+ .smeta{padding-left:30px;font:400 11.5px/1.6 "Red Hat Mono",monospace;color:var(--meta)}
+ .smeta a{color:var(--slate)} .smeta b{font:600 12.5px "Red Hat Display",sans-serif;color:var(--wait)}
+ .said{font-size:13.5px}
 </style>
 <div class="frame">
- <div class="rail"><div class="entry">Home <span style="display:inline-flex;align-items:center;gap:5px;font:400 11px 'Red Hat Mono',monospace;color:var(--slate)"><span style="width:7px;height:7px;border-radius:50%;background:var(--slate)"></span>working</span><span class="count">1 needs you</span></div></div>
+ <div class="rail"><div class="entry">Home <span class="count">2 need you</span></div></div>
  <div class="main">
-  <h1>Home <span class="count" style="margin-left:0">1 needs you</span></h1>
-  <p class="orch">Your orchestrator · <a href="#">Running · until 18:00, your working hours</a> · Open its <a href="#">Chat</a> · <a href="#">TUI</a> · <a href="#">Terminal</a></p>
-  <p class="orch">Your orchestrator · <a href="#">Paused</a> <button class="resume">Resume</button></p>
-  <div class="box">
-   <div class="head">Needs you<span>2</span></div>
-   <div class="row" style="flex-wrap:wrap"><div class="body"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome the app already has?</span></div><button class="open">Open</button>
-    <div class="answer"><textarea rows="1" placeholder="Answer claude"></textarea><button class="open" style="padding:3px 8px;font-size:11.5px">Send</button></div></div>
-   <div class="row"><div class="body"><span class="name">Skip-if-running setting</span><span class="text">Paused on its question: The re-run passed. Merging?</span></div><button class="open">Resume</button><button class="open">Open</button></div>
-   <div class="head">Needs a fix<span>2</span></div>
-   <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26343 ✗</span>Keep the time zone on recurring invoices</span><span class="text">2 of 46 checks failing</span></div><button class="open">Tell it to fix</button><button class="open">Open</button></div>
-   <div class="row"><div class="body"><span class="name"><span class="chip" style="border-color:#f0bdb8;background:#fbeceb;color:#b3261e">PR #26352 ✗</span>Session names on Codex</span><span class="text">Changes requested</span></div><span class="fixing">fixing…</span><button class="open">Open</button></div>
-   <div class="head">Ready to merge<span>3</span></div>
-   <div class="row" style="padding:7px 12px"><span class="name" style="font-size:13px">Plan the billing page</span><span class="gc">2 of 7 sessions</span></div>
-   <div class="sub"><div class="row"><div class="body"><span class="name"><span class="chip">PR #26329 ✓</span>Cover the invoice totals with tests <span class="s">·</span> Move invoice totals to the server</span><span class="text">Approved, 46 checks passed</span></div><button class="open">Open</button></div></div>
-   <div class="row moved"><div class="body"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer when the queue drains</span><span class="text">Approved, 46 checks passed</span><span class="mark">moved from Needs a fix · 15:41</span></div><button class="open">Open</button></div>
-   <div class="head">In progress · nothing for you yet<span>1</span></div>
-   <div class="row" style="padding:7px 12px"><span class="chip draft">PR #26700</span><span class="name" style="font-size:13px">Crowded pane bar</span><span class="text" style="font-size:12.5px">Draft, 31 of 46 checks passed, 15 running</span></div>
-  </div>
+  <h1>Home <span class="count" style="margin-left:0">2 need you</span></h1>
+  <p class="orch">Your orchestrator · <a href="#">Running · until 18:00, your working hours</a> · <a href="#">TUI</a> · <a href="#">Terminal</a></p>
   <div class="talk">
    <span class="bubble">What needs me right now?</span>
    <div class="work">▸ Ran 2 commands</div>
-   <span style="font-size:14px">Invoice PDF export asks which PDF library to use. Two pull requests need a fix; I'd tell both.</span>
+   <span class="said">Invoice PDF export asks which PDF library to use. Two pull requests need a fix; I'd tell both.</span>
+   <span class="mark">15:31 · <b>Invoice PDF export</b> <span class="w">asks you something</span></span>
+   <span class="mark">15:41 · <b>Pause the importer</b> <span class="g">PR #26340 approved</span></span>
    <div class="composer">Ask about your sessions, answer for you, start one…</div>
   </div>
-  <p class="quiet">Off: <span class="s">Turn on the orchestrator in <a href="#" style="color:var(--slate)">My settings</a> to talk to your sessions from here.</span></p>
  </div>
- <div class="live">
-  <div class="h">Live</div>
-  <div class="line fresh"><time>15:41</time><span><b>Pause the importer</b> <span class="g">PR #26340 approved</span></span></div>
-  <div class="line"><time>15:31</time><span><b>Invoice PDF export</b> <span class="w">asks you something</span></span></div>
-  <div class="line"><time>15:09</time><span><b>Crowded pane bar</b> <span class="s">opened draft PR #26700</span></span></div>
+ <div class="panel">
+  <div class="bar"><span class="tab on">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">1</span></span><span class="tab">All sessions<span class="pill">9</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
+  <div class="body"><div class="box">
+   <div class="head">Needs you<span>2</span></div>
+   <div class="row"><div class="rbody"><span class="name">Invoice PDF export</span><span class="text">Should I add pdfkit, or use the headless Chrome?</span></div><button class="btn">Open chat</button>
+    <div class="answer"><span>Answer claude</span><button class="btn">Send</button></div></div>
+   <div class="row"><div class="rbody"><span class="name">Skip-if-running setting</span><span class="text">Paused on its question</span></div><button class="btn">Resume</button><button class="btn">Open</button></div>
+   <div class="head">Needs a fix<span>2</span></div>
+   <div class="row"><div class="rbody"><span class="name"><span class="chip bad">PR #26343 ✗</span>Keep the time zone</span><span class="text">2 of 46 checks failing</span></div><button class="btn">Tell it to fix</button><button class="btn">Open chat</button></div>
+   <div class="head">Ready to merge<span>1</span></div>
+   <div class="row moved"><div class="rbody"><span class="name"><span class="chip">PR #26340 ✓</span>Pause the importer</span><span class="text">Approved, 46 checks passed</span><span class="moved-mark">moved from Needs a fix · 15:41</span></div><button class="btn">Open chat</button></div>
+  </div></div>
+ </div>
+</div>
+<div class="frame" style="height:380px">
+ <div class="main">
+  <h1>Home <span class="count" style="margin-left:0">2 need you</span></h1>
+  <p class="orch">Your orchestrator · <a href="#">Running · until 18:00, your working hours</a> · <a href="#">TUI</a> · <a href="#">Terminal</a></p>
+  <div class="talk"><span class="said">Invoice PDF export asks which PDF library to use.</span><div class="composer">Ask about your sessions, answer for you, start one…</div></div>
+ </div>
+ <div class="panel">
+  <div class="bar"><span class="tab on">Needs you<span class="pill w">5</span></span><span class="tab">In progress<span class="pill">1</span></span><span class="tab">All sessions<span class="pill">9</span></span><span class="icon">⤢</span><span class="icon">▸|</span></div>
+  <div class="shead"><div class="stop"><span class="icon" style="margin:0">‹</span><span class="t">Invoice PDF export</span><span class="icon" style="margin:0">⋯</span></div>
+   <div class="smeta"><b>Needs you</b> <a href="#">TUI</a> · <a href="#">Terminal</a> · <a href="#">Review</a></div></div>
+  <div class="body" style="display:flex;flex-direction:column;gap:10px">
+   <span class="bubble">Add a PDF export to invoices</span>
+   <div class="work">▸ Read 3 files, ran 1 command</div>
+   <span class="said">Should I add pdfkit, or use the headless Chrome the app already has?</span>
+   <div class="composer" style="margin-bottom:0">Message claude</div>
+  </div>
  </div>
 </div>

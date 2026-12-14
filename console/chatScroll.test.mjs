@@ -13,7 +13,7 @@ const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'ut
 
 const asChild = (c) => (c && typeof c === 'object' ? c : { textContent: String(c) });
 
-function makeDom() {
+function makeDom(chatOpts = {}) {
   const observers = [];
   const docListeners = new Map();
   const fontListeners = new Map();
@@ -138,7 +138,7 @@ function makeDom() {
     clearInterval() {},
   };
   vm.runInNewContext(source, context);
-  const chat = W.createChat({ openTerminal() {}, openDiff() {} });
+  const chat = W.createChat({ openTerminal() {}, openDiff() {}, ...chatOpts });
   const scroller = find(chat.el, 'chat-scroll');
   const threadEl = find(chat.el, 'chat-thread');
 
@@ -390,6 +390,29 @@ test('preserves unchanged leading message nodes across transcript updates', asyn
   assert.equal(threadEl.children.length, 3);
   assert.equal(threadEl.children[0], firstNode);
   assert.equal(threadEl.children[1], secondNode);
+});
+
+test('the page\'s marks are drawn among the messages in time order, and again once they changed', async () => {
+  let marks = [];
+  const mark = (iso, text) => ({ at: Date.parse(iso), key: text, build: () => ({ className: 'mark', textContent: text, children: [] }) });
+  const env = makeDom({ marks: () => marks });
+  const { chat, threadEl, posted } = env;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Question 1', at: '2026-01-01T00:00:00Z' },
+      { role: 'assistant', text: 'Answer 1', at: '2026-01-01T00:00:10Z' },
+    ],
+  });
+  marks = [mark('2026-01-01T00:00:20Z', 'after'), mark('2026-01-01T00:00:05Z', 'between')];
+  chat.show({ id: 's9', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const shown = () => threadEl.children.map((c) => (c.className === 'mark' ? c.textContent : c.className));
+  assert.deepEqual(shown(), ['chat-user', 'between', 'chat-said', 'after']);
+  marks = [...marks, mark('2026-01-01T00:00:30Z', 'newest')];
+  chat.redraw();
+  assert.deepEqual(shown(), ['chat-user', 'between', 'chat-said', 'after', 'newest']);
+  assert.deepEqual(posted, [], 'a mark is never sent');
 });
 
 test('re-pins to the bottom when web fonts finish loading', async () => {

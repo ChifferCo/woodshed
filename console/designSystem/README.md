@@ -57,18 +57,24 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 
 ## Home
 
-- Home (`/home`, `components/Home`) answers what needs the person at a glance, from the session list alone: no model
-  call. A row acts on its own session, never through a model: **Answer** on Needs you, **Tell it to fix** on Needs a
-  fix, **Resume** on one stopped that can start again, all quiet (`btn-plain`), and **Open**. Under the summary, the
-  person's orchestrator's own Chat, with its word on the head (a link to My settings) and a quiet **Resume** when it
-  is stopped; off, one line says where to turn it on. One box of groups, most urgent first, each session in one: Needs
+- Home (`/home`, `components/Home`) is two columns: on the left, filling the width, the person's orchestrator's own
+  Chat, its word on the head (a link to My settings), a quiet **Resume** when it is stopped, and its box pinned at the
+  foot (off, one line says where to turn it on); on the right a 520px panel of their sessions, from the session list
+  alone, with no model call. The panel's tabs are **Needs you** (Needs you, Needs a fix and Ready to merge, in that
+  order), **In progress** and **All sessions**; **⤢** opens what it shows as a page, and **▸|** hides it, remembered in
+  the browser. A row acts on its own session, never through a model: **Answer** on Needs you, **Tell it to fix** on
+  Needs a fix, **Resume** on one stopped that can start again, and **Open chat**, which puts that session's own Chat in
+  the panel under `‹`, its name and `⋯`: all quiet (`btn-plain`), never orange, since the orchestrator's Send is the
+  view's one primary. Groups, most urgent first, each session in one: Needs
   you, Needs a fix, Ready to merge, In progress · nothing for you yet; an empty group is left out. Within each group,
   rows nest under the session they were started from as the rail's cards do (a head line with `2 of 7 sessions` for a
-  parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three, a
-  `green` ✓ `Nothing needs you` heads it; with no session at all, a first visit says what Home will show.
-- The **Live** column, 320px on `stopped` at the right (under the summary on a phone), is a line per change, newest
-  first, said in words with its tone (`wait`, `bad`, `green`), the last minute's on `amber-tint`. A row that moved group
-  says `moved from …` on `amber-tint` for two minutes. Neither is ever orange: nothing there is an action.
+  parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three,
+  a `green` ✓ `Nothing needs you` fills the Needs you tab; with no session at all, a first visit says what Home will show.
+- What moved among the person's sessions is a quiet `meta` mono mark in the orchestrator's chat, in time order among its
+  messages (`15:41 · Pause the importer PR #26340 approved`, in its tone: `wait`, `bad`, `green`), drawn by the page and
+  never sent to the orchestrator. A row that moved group says `moved from …` on `amber-tint` for two minutes. Neither
+  is ever orange: nothing there is an action.
+- On a phone, one column: the chat, and the panel as a full-screen sheet opened from **Needs you** on its head.
 - `/` stays New session: Home is a place to look, and New session the console's one primary action, so a person lands
   where they land today and the rail's entry is one click away.
 

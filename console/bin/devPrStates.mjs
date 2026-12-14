@@ -6,7 +6,7 @@
 // - the stand-in gh's answer to that reader's query (github.mjs pullStatuses), from a states file read at each call.
 //
 // The file is the made-up GitHub: change a pull request's state while the dev console runs and its chip, Home's
-// summary and its Live column follow within a minute, as for a real one (prChips.mjs reads an open one each minute):
+// summary and the marks in its chat follow within a minute, as for a real one (prChips.mjs reads an open one each minute):
 //
 //   node console/bin/devPrStates.mjs <states file> <number> draft|running|failing|changes|approved|merged
 //

@@ -427,7 +427,7 @@
   }
   // Made the first time /all shows, which may be after a move from another of these pages.
   let sharedHome = null;
-  // Home, made with the page rather than when it first shows: its Live column writes down what moves while any of these
+  // Home, made with the page rather than when it first shows: the marks in its chat write down what moves while any of these
   // pages is open (noteChanges). A tile has none.
   // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is. Its
   // rows act on their sessions and its orchestrator's Resume reads the list again; its conversation's links to the
@@ -435,8 +435,10 @@
   const home = EMBED ? null : W.createHome({
     resume: (s, { small }) => resumeAction(s, { quiet: true, small }),
     navigate: (href) => navigate(href), refresh: () => refresh(), orchestratorChanged: () => { if (data && !EMBED) renderRail(); },
+    // The ⋯ over a session's Chat in Home's panel: the rail card's own menu.
+    menu: (button, s) => openCardMenu(button, s),
   });
-  // The list the Live column last compared, and whether it was the one kept from the last visit (readLast), which is no
+  // The list Home's marks last compared, and whether it was the one kept from the last visit (readLast), which is no
   // news: what changed since then happened while nobody watched, and would all be stamped now.
   let notedList = null;
   let notedFromLast = false;
