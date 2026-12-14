@@ -970,36 +970,40 @@ starts on its branch with its conversation, assigned to you, and everyone on the
 handed it with Assign, as any shared session (issue #553; `fleet.makeShared`, `POST /api/my/sessions/<id>/make-shared`
 with `{"confirm": true}`). It goes one way: there is no "make private".
 - The private session is never turned shared itself: its `owner` also decides whose Claude plan, sign-ins and databases it
-  runs on, and anyone who opens a shared session gets its terminal. It stops instead (a running one commits, pushes and
-  saves its home first, and goes no further when the push is refused, as Hand off's stop), keeps its own home, and from
+  runs on, and anyone who opens a shared session gets its terminal. It stops instead (a running one saves its home, then
+  commits and pushes, and goes no further when the push is refused, as Hand off's stop; a home that was not saved at
+  that stop, which leaves an older periodic one, shares nothing: `homeSaved` from statusd's checkpoint), keeps its own home, and from
   then on says where it went (`sharedAs`; its card says `made shared`, its page links to the shared one, Resume is
   refused). The shared session says where it came from on Details (`sharedFrom`).
 - Only the conversation moves. Its saved home is the owner's whole `~/.claude` (their Claude login and MCP sign-ins in
   `.credentials.json`, `~/.claude.json`, memory, settings, every other conversation), so it is never copied: the console
   reads it entry by entry (`homeSeed.mjs`, no tar program) and writes the shared session's home (`_sessions/<id>`) with
   one file, the transcript `.claude/projects/<checkout's folder>/<claudeSession>.jsonl`, as a regular file (a link of
-  that name is left out), plus the `conversation.json` its Chat draws while it is stopped. The shared session reopens it
+  that name is left out) that reads as that conversation's (`isTranscriptOf`: lines of JSON, its `sessionId` on them,
+  since a hard link stored under that name holds another file's bytes; a home with two copies is refused), plus the
+  `conversation.json` its Chat draws while it is stopped. A seeded home whose session never joined the list is deleted. The shared session reopens it
   with `--resume` (`RESUME_SESSION`), as a resumed shared session does.
 - It is a console start by the person signed in (`trigger: 'console'`, `signedIn`), so it runs on the team's key unless
   they turned on their own Claude for shared sessions on My settings. It keeps the private session's model and effort,
-  and runs in auto mode as every shared session does. Assigned to them when People lets them be assigned, unassigned
+  and runs in auto mode as every shared session does. A session started on a pull request goes on on it (`PR`) while
+  it is still on the pull request's head, and on its branch (`BRANCH`) once its agent moved to another. Assigned to them when People lets them be assigned, unassigned
   otherwise (`fleet: shared session starts unassigned, its owner cannot be assigned`).
 - Nothing else moves: the private session's databases, its app and its app shares stay behind, and the shared session
   starts its own.
 - Refused, with nothing stopped: someone else's session, one that has seen production data or whose lockdown is under way
   (and a lockdown is refused while one is being made shared), a question from Slack, an orchestrator, an agent other than
   Claude Code (each keeps its conversation differently), one with no branch or no conversation yet, one starting or
-  stopping, a branch another shared session is already working on, a console that keeps no Claude homes, and a person
+  stopping, a branch another shared session works on or is kept on for its Resume, a console that keeps no Claude homes, and a person
   who cannot open shared sessions (Sessions from GitHub off on People) or start sessions on the repo. A second Make
   shared, at once or later, makes no second session (`it is being made shared already`, `it was made shared already`).
 - The dialog says the whole conversation becomes visible to every member, including what the owner's own tools and MCP
   sign-ins returned in it, and that the session stops; the page then opens the shared session.
 
 The console logs `fleet: making a session shared` with its status and branch, `fleet: session to share stopped, its work
-pushed`, `fleet: conversation read for the shared session` with the files kept and how many entries were `leftOut`,
+pushed and its home saved`, `fleet: conversation read for the shared session` with the files kept and how many entries were `leftOut`,
 `fleet: shared session's Claude home written`, then `fleet: session created` and `fleet: session made shared` with both
 ids and the assignee. A refusal after the stop says why and leaves the private session stopped, with its work pushed,
-for Resume: `fleet: not made shared, no Claude home saved`, `its Claude home not read`, `the conversation is not in its
+for Resume: `fleet: not made shared, no Claude home saved`, `its Claude home was not saved at the stop`, `its Claude home not read`, `the conversation is not in its
 Claude home` or `the shared session did not start`. The server logs `console: make shared refused, the person sees no
 shared sessions` and `project not open to the person`.
 

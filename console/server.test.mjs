@@ -4037,3 +4037,65 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.doesNotMatch(JSON.stringify(other.body), /SECRET|secret|places/, 'an unrelated write never carries destinations or what was agreed to');
   assert.doesNotMatch(JSON.stringify(await my()), /SECRET|secret/, 'and the next read is of what they may use now');
 });
+
+test('Make shared reaches the fleet only confirmed, for the owner, who opens shared sessions and may start on the repo', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { createProjectAccess } = await import('./projectAccess.mjs');
+  const { createViewPrefs } = await import('./viewPrefs.mjs');
+  const sessions = {
+    aaaa0001: { id: 'aaaa0001', owner: 'mia-dev', project: 'tools', status: 'stopped', branch: 'mia/fix' },
+    aaaa0002: { id: 'aaaa0002', owner: 'mia-dev', project: 'secret', status: 'stopped', branch: 'mia/other' },
+    aaaa0003: { id: 'aaaa0003', owner: 'ana', project: 'tools', status: 'stopped', branch: 'ana/fix' },
+  };
+  const made = [];
+  const fleet = {
+    sessions: () => Object.values(sessions), find: (id) => sessions[id] ?? null,
+    makeShared: async (args) => {
+      made.push(args);
+      return { id: 'bbbb0001', owner: null, branch: sessions[args.id].branch, sharedFrom: args.id, assignee: args.owner, token: 'shared-secret', terminalToken: 'term-secret', status: 'queued' };
+    },
+  };
+  const githubSessions = new Set(['mia-dev', 'ana']);
+  const members = {
+    isMember: () => true, isAdmin: () => false, hasAdmin: () => true, hasGithubSessions: (login) => githubSessions.has(login),
+    isAssignable: () => true, assignables: () => [], currentRole: () => 'member',
+  };
+  const userSettings = { view: () => ({ claudeToken: { set: true, savedAt: null }, setUp: true, available: true }) };
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => ({ login: /woodshed_session=([\w-]+)/.exec(cookie)[1] }) };
+  const projects = [
+    { name: 'app', repo: 'acme/app', default: true },
+    { name: 'tools', repo: 'acme/tools', default: false },
+    { name: 'secret', repo: 'acme/secret', default: false },
+  ];
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], projects, label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const githubFor = (project) => ({ canWrite: async () => project.name !== 'secret' });
+  const viewPrefs = createViewPrefs({ state: {}, save() {} });
+  const handle = createHandler({ config, fleet, auth, members, userSettings, viewPrefs, projectAccess: createProjectAccess({ config, githubFor, viewPrefs }) });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const as = (login) => ({ cookie: `woodshed_session=${login}` });
+  const call = (id, body, login = 'mia-dev') => post(port, `/api/my/sessions/${id}/make-shared`, body, as(login));
+
+  const unconfirmed = await call('aaaa0001', {});
+  assert.equal(unconfirmed.status, 400);
+  assert.match(unconfirmed.body.error, /confirm must be true: the whole conversation becomes visible to every member/);
+  assert.equal((await call('aaaa0001', { confirm: 'yes' })).status, 400, 'only true confirms');
+  assert.deepEqual(await call('aaaa0003', { confirm: true }), { status: 409, body: { error: 'no session you can open with that id' } }, 'someone else\'s');
+  const noRepo = await call('aaaa0002', { confirm: true });
+  assert.equal(noRepo.status, 403);
+  assert.match(noRepo.body.error, /no longer start sessions on secret/);
+  githubSessions.delete('mia-dev');
+  const cannotOpen = await call('aaaa0001', { confirm: true });
+  assert.equal(cannotOpen.status, 403);
+  assert.match(cannotOpen.body.error, /cannot open shared sessions on this console/);
+  assert.deepEqual(made, [], 'no refused call reached the fleet');
+
+  githubSessions.add('mia-dev');
+  const ok = await call('aaaa0001', { confirm: true });
+  assert.equal(ok.status, 201);
+  assert.deepEqual([ok.body.id, ok.body.sharedFrom, ok.body.owner], ['bbbb0001', 'aaaa0001', null]);
+  assert.equal(ok.body.token, undefined, 'the shared session\'s tokens stay at the console');
+  assert.equal(ok.body.terminalToken, undefined);
+  assert.deepEqual(made.map((m) => [m.owner, m.id, m.project?.name]), [['mia-dev', 'aaaa0001', 'tools']]);
+});

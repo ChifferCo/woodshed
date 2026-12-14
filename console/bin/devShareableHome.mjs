@@ -18,8 +18,8 @@ export function writeShareableHome(homesDir) {
   const mtime = Math.floor(Date.now() / 1000);
   const file = (name, text) => ({ name, body: Buffer.from(text), mtime });
   const transcript = [
-    { type: 'user', message: { role: 'user', content: 'Customers ask why a refund takes a week. Find out where it waits.' } },
-    { type: 'assistant', message: { role: 'assistant', content: 'It waits in the nightly batch: refunds are sent once a day, then the bank takes 5 days.' } },
+    { type: 'user', sessionId: SHAREABLE.claudeSession, message: { role: 'user', content: 'Customers ask why a refund takes a week. Find out where it waits.' } },
+    { type: 'assistant', sessionId: SHAREABLE.claudeSession, message: { role: 'assistant', content: 'It waits in the nightly batch: refunds are sent once a day, then the bank takes 5 days.' } },
   ].map((l) => JSON.stringify(l)).join('\n');
   const archive = gzipSync(tarOf([
     file('.claude/.credentials.json', JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-owners-claude-login' }, mcpOAuth: { notion: { accessToken: 'made-up-owners-mcp-sign-in' } } })),

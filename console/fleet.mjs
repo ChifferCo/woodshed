@@ -1341,6 +1341,7 @@ export function createFleet({
   /**
    * @param {{by?: string|null, requireCheckpoint?: boolean}} [opts]  requireCheckpoint: a hand-off's stop, which goes on
    *   only once the work is pushed; a checkpoint that fails leaves the session running and throws
+   * @returns {Promise<object|null>}  statusd's answer to the stop's checkpoint (`homeSaved` among it), when it made one
    */
   async function stop(session, reason, { by = null, requireCheckpoint = false } = {}) {
     if (session.status === 'queued' || (session.status === 'starting' && !session.ref)) {
@@ -1367,12 +1368,14 @@ export function createFleet({
     update(session, { status: 'stopping', stoppingAt: nowIso(), stopReason: reason, stoppedBy: by });
     console.log('fleet: stopping session', { id: session.id, reason, by });
     stopsInFlight.add(session.id);
+    let checkpoint;
     try {
-      await checkpointAndRemove(session, { requireCheckpoint });
+      checkpoint = await checkpointAndRemove(session, { requireCheckpoint });
     } finally {
       stopsInFlight.delete(session.id);
     }
     await startQueued();
+    return checkpoint;
   }
 
   async function checkpointAndRemove(session, { requireCheckpoint = false } = {}) {
@@ -1380,9 +1383,10 @@ export function createFleet({
       update(session, { status: 'running', stoppingAt: null, stopReason: null, stoppedBy: null });
       throw shown('the console cannot reach it to push its work: it keeps running');
     }
+    let result = null;
     if (session.endpoint) {
       try {
-        const result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(requireCheckpoint ? { body: { keepRunningOnFailure: true } } : {}) });
+        result = await statusd(session, 'POST', '/checkpoint', { timeoutMs: CHECKPOINT_TIMEOUT_MS, ...(requireCheckpoint ? { body: { keepRunningOnFailure: true } } : {}) });
         console.log('fleet: checkpoint pushed', { id: session.id, committed: result?.committed, head: result?.head });
       } catch (err) {
         if (requireCheckpoint) {
@@ -1396,6 +1400,7 @@ export function createFleet({
     }
     await launcher.stop(session.ref);
     update(session, { status: 'stopped', stoppedAt: nowIso(), endpoint: null, ...keptFields(session) });
+    return result;
   }
 
   // A shared session that ran keeps its conversation and databases once stopped, however it stopped. A QA or review
@@ -2765,8 +2770,14 @@ export function createFleet({
     if (!from.claudeSession) throw shown('it has no conversation to share yet');
     if (!['running', 'stopped', 'failed'].includes(from.status)) throw shown(`it is ${from.status}: try again once it runs or has stopped`);
     if (from.status === 'running' && !from.endpoint) throw shown('the console cannot reach it to push its work: try again in a moment');
-    const busy = state.sessions.find((s) => !s.owner && s.branch === from.branch && ACTIVE_STATUSES.has(s.status) && s.repo === from.repo);
-    if (busy) throw shown(`a shared session already works on ${from.branch}: Assign that one instead`);
+    // Another shared session on the branch, running or kept for its Resume, would push to it beside this one.
+    const busy = state.sessions.find((s) => !s.owner && s.branch === from.branch && s.repo === from.repo && !isQa(s) && !isReview(s)
+      && (ACTIVE_STATUSES.has(s.status) || s.status === 'stopping' || s.kept));
+    if (busy) {
+      throw shown(ACTIVE_STATUSES.has(busy.status) || busy.status === 'stopping'
+        ? `a shared session already works on ${from.branch}: Assign that one instead`
+        : `a stopped shared session is kept on ${from.branch}: Resume or Assign that one, or delete it first`);
+    }
     sharesInFlight.add(id);
     const ownHome = privateSessionHomeName(owner, id);
     try {
@@ -2779,8 +2790,9 @@ export function createFleet({
       if (from.status === 'running') {
         // Stopped only once its work is pushed and its home saved (statusd's checkpoint saves it first): a push refused
         // leaves it running, its work in its checkout, and nothing shared.
+        let checkpoint;
         try {
-          await stop(from, 'made shared', { by: owner, requireCheckpoint: true });
+          checkpoint = await stop(from, 'made shared', { by: owner, requireCheckpoint: true });
         } catch (err) {
           const asked = stopsAskedMidHandoff.get(id);
           if (asked) {
@@ -2792,7 +2804,13 @@ export function createFleet({
           throw err;
         }
         if (from.status !== 'stopped') throw shown('it did not stop: try again in a moment');
-        console.log('fleet: session to share stopped, its work pushed', { id });
+        // statusd saves the home before it pushes, and a save that failed does not stop the push: the home kept is then an
+        // earlier one (a periodic save), without the last turns. Nothing is shared from it.
+        if (checkpoint?.homeSaved !== true) {
+          console.warn('fleet: not made shared, its Claude home was not saved at the stop', { id, homeSaved: checkpoint?.homeSaved ?? null });
+          throw shown('it stopped with its work pushed, but its conversation was not saved as it stopped: Resume it, then try again');
+        }
+        console.log('fleet: session to share stopped, its work pushed and its home saved', { id });
       }
       // A lockdown that won the race while it stopped: nothing of it goes anywhere.
       if (isLocked(from)) throw shown('it has seen production data: nothing it holds goes to a shared session');
@@ -2825,14 +2843,26 @@ export function createFleet({
       // Its model and effort go with it; its permission mode is a shared session's own, auto, which every member's runs in.
       const options = from.options?.model || from.options?.effort
         ? { agent: 'claude', model: from.options.model ?? '', effort: from.options.effort ?? '', permissionMode: 'auto' } : null;
+      // A session started on a pull request runs on its head (sessionEnv's PR). One whose agent moved to another branch
+      // goes on on that branch, as the branch it is: its pull request, if it has one, is found from its push.
+      let target = { kind: from.kind, number: from.number ?? null };
+      if (from.kind === 'pr') {
+        const head = await githubOf(project).pull(from.number).then((p) => p?.head?.ref ?? null).catch((err) => {
+          console.warn('fleet: pull request head not read, the shared session starts on the branch', { id, number: from.number, message: firstLine(err) });
+          return null;
+        });
+        if (head !== from.branch) target = { kind: 'task', number: null };
+      }
       let next;
+      let seeded = null;
       try {
         next = await createSession({
-          kind: from.kind, number: from.number ?? null, title: from.title, startedBy: owner, trigger: 'console', signedIn: true,
+          ...target, title: from.title, startedBy: owner, trigger: 'console', signedIn: true,
           prompt: from.prompt ?? '', branch: from.branch, resumeClaude: claudeSession, assignTo, project, options, background: true,
           sharedFrom: id,
           seed: async (newId) => {
             const name = sharedHomeName(newId);
+            seeded = newId;
             try {
               await homes.put(name, Readable.from([seedHome.archive]));
               if (conversation) await homes.putText(conversationKey(name), conversationText);
@@ -2844,6 +2874,8 @@ export function createFleet({
           },
         });
       } catch (err) {
+        // A home written for a session that never joined the list: nothing would ever delete it.
+        if (seeded && !find(seeded)) await homes.remove(sharedHomeName(seeded)).catch(() => {});
         console.warn('fleet: not made shared, the shared session did not start', { id, message: firstLine(err) });
         throw shown(`${from.status === 'stopped' ? 'it stopped with its work pushed, but ' : ''}the shared session did not start (${err.message}): Resume picks it up again`);
       }

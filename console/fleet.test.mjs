@@ -104,6 +104,8 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
       return Promise.resolve(statuses[session.id]).then((status) => ({ safeSend: true, agentOnlySend: true, ...status }));
     }
     if (answers[path]) return answers[path];
+    // statusd's checkpoint answer, its home saved before the push as it is (session/statusd.mjs, checkpointNow).
+    if (path === '/checkpoint') return { ok: true, committed: false, head: 'abc', homeSaved: true };
     return { ok: true, committed: false, head: 'abc' };
   }
   const store = { state: { sessions: [], github: null }, save() {} };
@@ -5792,9 +5794,10 @@ async function ownersHomeIn(homes, login, id, claudeSession) {
   write('.claude/CLAUDE.md', 'OWNERS-MEMORY');
   write('.claude/projects/-work-r/memory/MEMORY.md', 'OWNERS-MEMORY');
   write('.claude/projects/-work-r/99999999-0000-4000-8000-000000000000.jsonl', 'ANOTHER-CONVERSATION\n');
-  if (claudeSession) write(`.claude/projects/-work-r/${claudeSession}.jsonl`, '{"type":"user","message":"Fix it"}\n');
+  if (claudeSession) write(`.claude/projects/-work-r/${claudeSession}.jsonl`, `{"type":"user","sessionId":"${claudeSession}","message":"Fix it"}\n`);
   const archive = `${home}.tgz`;
-  execFileSync('tar', ['czf', archive, '-C', home, '.claude', '.claude.json']);
+  const { isolatedEnv } = await import('../test/isolatedEnv.mjs');
+  execFileSync('tar', ['czf', archive, '-C', home, '.claude', '.claude.json'], { env: isolatedEnv() });
   const { privateSessionHomeName, conversationKey } = await import('./homes.mjs');
   await homes.put(privateSessionHomeName(login, id), fs.createReadStream(archive));
   await homes.putText(conversationKey(privateSessionHomeName(login, id)), JSON.stringify({
@@ -5812,13 +5815,14 @@ async function homeStoreIn() {
 
 async function sharedHomeNames(homes, id) {
   const { execFileSync } = await import('node:child_process');
+  const { isolatedEnv } = await import('../test/isolatedEnv.mjs');
   const saved = await homes.get(sharedHomeName(id));
   const chunks = [];
   for await (const c of saved.stream) chunks.push(c);
   const gz = Buffer.concat(chunks);
   return {
-    names: execFileSync('tar', ['tzf', '-'], { input: gz, encoding: 'utf8' }).split('\n').filter(Boolean),
-    text: execFileSync('tar', ['xzOf', '-'], { input: gz, encoding: 'utf8' }),
+    names: execFileSync('tar', ['tzf', '-'], { input: gz, encoding: 'utf8', env: isolatedEnv() }).split('\n').filter(Boolean),
+    text: execFileSync('tar', ['xzOf', '-'], { input: gz, encoding: 'utf8', env: isolatedEnv() }),
   };
 }
 
@@ -5958,6 +5962,89 @@ test('a lockdown is refused while a session is being made shared, and so are its
   const next = await sharing;
   assert.equal(first.sharedAs, next.id);
   assert.equal(first.taintedAt, undefined);
+});
+
+test('Make shared shares nothing when the home was not saved as the session stopped: the home kept is an older one', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, answers, store } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  // A periodic save's home, with the same conversation: its last turns are missing.
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  answers['/checkpoint'] = { ok: true, committed: true, head: 'abc', homeSaved: false };
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /its conversation was not saved as it stopped: Resume it/);
+  assert.equal(first.status, 'stopped', 'stopped, its work pushed');
+  assert.equal(first.sharedAs, undefined);
+  assert.equal(store.state.sessions.filter((s) => !s.owner).length, 0);
+  assert.equal((await homes.listShared()).length, 0);
+  // Its Resume is as ever.
+  await fleet.resumePrivate({ owner: 'joel', id: first.id });
+  assert.equal(first.status === 'queued' || first.status === 'starting' || first.status === 'running', true);
+});
+
+test('Make shared on a pull request session starts on the pull request while it is on its head, and on the branch once it moved to another', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, calls, statuses } = setup({ homes, assignables: ['joel'], issues: { 7: { title: 'A PR', pull_request: {} } } });
+  const started = async (id) => {
+    for (let i = 0; i < 5 && !calls.started.some((s) => s.id === id); i++) await new Promise((r) => setImmediate(r));
+    return calls.started.find((s) => s.id === id).env;
+  };
+  // The fake GitHub's pull requests have head joel/pr-branch.
+  const onHead = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: '#7' });
+  assert.deepEqual([onHead.kind, onHead.number, onHead.branch], ['pr', 7, 'joel/pr-branch']);
+  statuses[onHead.id] = { state: 'done', branch: 'joel/pr-branch', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await ownersHomeIn(homes, 'joel', onHead.id, CONVERSATION);
+  const shared = await fleet.makeShared({ owner: 'joel', id: onHead.id });
+  assert.deepEqual([shared.kind, shared.number, shared.branch], ['pr', 7, 'joel/pr-branch']);
+  assert.equal((await started(shared.id)).PR, '7');
+
+  const moved = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: '#7' });
+  statuses[moved.id] = { state: 'done', branch: 'joel/other-fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  assert.equal(moved.branch, 'joel/other-fix', 'the console follows the branch checked out');
+  await ownersHomeIn(homes, 'joel', moved.id, CONVERSATION);
+  const next = await fleet.makeShared({ owner: 'joel', id: moved.id });
+  assert.deepEqual([next.kind, next.number, next.branch], ['task', null, 'joel/other-fix']);
+  const env = await started(next.id);
+  assert.equal(env.BRANCH, 'joel/other-fix');
+  assert.equal(env.PR, undefined, 'not the pull request\'s head');
+});
+
+test('Make shared is refused while a stopped shared session is kept on the same branch', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, store } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  store.state.sessions.push({ id: 'abcd0001', owner: null, kind: 'issue', number: 3, repo: first.repo, branch: 'joel/fix', status: 'stopped', kept: true, createdAt: '2026-10-21T09:00:00.000Z' });
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /a stopped shared session is kept on joel\/fix/);
+  assert.equal(first.status, 'running', 'refused before anything stopped');
+});
+
+test('a shared session that never joined the list leaves no Claude home behind', async () => {
+  const homes = await homeStoreIn();
+  const { fleet, statuses, store } = setup({ homes, assignables: ['joel'] });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await fleet.tick();
+  await fleet.stop(first, 'stopped from the console', { by: 'joel' });
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  // The save after the seed fails once: the record is not kept.
+  const save = store.save;
+  let failed = false;
+  store.save = () => {
+    if (!failed && store.state.sessions.some((s) => s.sharedFrom === first.id)) {
+      failed = true;
+      store.state.sessions = store.state.sessions.filter((s) => s.sharedFrom !== first.id);
+      throw new Error('disk full');
+    }
+    return save.call(store);
+  };
+  await assert.rejects(fleet.makeShared({ owner: 'joel', id: first.id }), /the shared session did not start \(disk full\)/);
+  assert.equal((await homes.listShared()).length, 0, 'its seeded home went with it');
+  assert.equal(first.sharedAs, undefined);
 });
 
 // Out of memory (memoryNotice.mjs): a process killed in the container, the whole container killed, and a statusd that

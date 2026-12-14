@@ -3,13 +3,14 @@
 // A private session's saved home is its owner's whole ~/.claude: their Claude login and MCP sign-ins
 // (.credentials.json), ~/.claude.json, memory, settings, plugins and every other conversation. None of that may reach a
 // session every member opens. So the home is never copied: it is read here, entry by entry, and a new archive is written
-// that holds one kind of file only, the conversation's transcript, `.claude/projects/<checkout's folder>/<id>.jsonl`,
-// as a regular file (a link of that name is left out: it could point anywhere in the owner's home). claude reopens it
+// that holds one file only, the conversation's transcript, `.claude/projects/<checkout's folder>/<id>.jsonl`, as a
+// regular file (a link of that name is left out: it could point anywhere in the owner's home) that reads as that
+// conversation's (isTranscriptOf: a hard link stored under that name holds another file's bytes). claude reopens it
 // with `--resume <id>` (session/entrypoint.sh, resumable).
 //
 // No tar program reads the owner's archive: what it would write for a link, a device or a `..` is never in question,
 // since nothing is written to disk and only the bytes of a matching regular file are kept.
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { createGunzip, gzipSync } from 'node:zlib';
 
 import { MAX_HOME_BYTES } from './homes.mjs';
@@ -70,35 +71,55 @@ function paxRecords(body) {
  * @returns {AsyncGenerator<{name: string, type: string, size: number, mtime: number, body: Buffer|null}>}
  */
 export async function* tarEntries(source, keep, { maxBytes = MAX_HOME_BYTES } = {}) {
-  let pending = Buffer.alloc(0);
+  // What has been read and not yet taken, as the chunks it came in: joined only for what is taken, so a large body is
+  // copied once, not once for each chunk after it.
+  const chunks = [];
+  let length = 0;
   let ended = false;
   const iterator = source[Symbol.asyncIterator]();
   // Enough bytes for the next step, or fewer at the end of the stream.
   async function fill(count) {
-    while (pending.length < count && !ended) {
+    while (length < count && !ended) {
       const next = await iterator.next();
       if (next.done) ended = true;
-      else pending = pending.length ? Buffer.concat([pending, next.value]) : Buffer.from(next.value);
+      else if (next.value.length) {
+        chunks.push(Buffer.from(next.value));
+        length += next.value.length;
+      }
     }
-    return pending.length >= count;
+    return length >= count;
   }
-  function take(count) {
-    const out = pending.subarray(0, count);
-    pending = pending.subarray(count);
-    return out;
+  // The first `count` bytes, kept (a copy) or dropped.
+  function take(count, kept = true) {
+    const parts = [];
+    let left = count;
+    while (left > 0) {
+      const head = chunks[0];
+      if (head.length <= left) {
+        if (kept) parts.push(head);
+        chunks.shift();
+        left -= head.length;
+      } else {
+        if (kept) parts.push(head.subarray(0, left));
+        chunks[0] = head.subarray(left);
+        left = 0;
+      }
+    }
+    length -= count;
+    return kept ? Buffer.concat(parts, count) : null;
   }
   async function skip(count) {
     let left = count;
     while (left > 0) {
-      if (!pending.length && !(await fill(1))) throw new Error('the archive ends in the middle of a file');
-      const n = Math.min(left, pending.length);
-      take(n);
+      if (!length && !(await fill(1))) throw new Error('the archive ends in the middle of a file');
+      const n = Math.min(left, length);
+      take(n, false);
       left -= n;
     }
   }
   async function body(size) {
     if (!(await fill(size))) throw new Error('the archive ends in the middle of a file');
-    const out = Buffer.from(take(size));
+    const out = take(size);
     await skip((BLOCK - (size % BLOCK)) % BLOCK);
     return out;
   }
@@ -106,10 +127,10 @@ export async function* tarEntries(source, keep, { maxBytes = MAX_HOME_BYTES } = 
   let pax = {};
   for (;;) {
     if (!(await fill(BLOCK))) {
-      if (pending.length) throw new Error('the archive ends in the middle of a header');
+      if (length) throw new Error('the archive ends in the middle of a header');
       return;
     }
-    const header = Buffer.from(take(BLOCK));
+    const header = take(BLOCK);
     if (header.every((b) => b === 0)) return;
     if (!checksumOk(header)) throw new Error('not a tar archive: a header\'s checksum is wrong');
     const type = String.fromCharCode(header[156]);
@@ -195,6 +216,29 @@ export function tarOf(files) {
   return Buffer.concat(parts);
 }
 
+/**
+ * Whether a file reads as claude's transcript of conversation `id`: lines of JSON objects, the conversation's id on
+ * those that carry one (claude writes `sessionId` on each message), and on one at least.
+ * @returns {boolean}
+ */
+export function isTranscriptOf(body, id) {
+  let named = false;
+  for (const line of body.toString('utf8').split('\n')) {
+    if (!line.trim()) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    if (entry.sessionId === undefined) continue;
+    if (entry.sessionId !== id) return false;
+    named = true;
+  }
+  return named;
+}
+
 /** @returns {RegExp}  the transcript of conversation `id`, in any checkout's folder */
 function transcriptPattern(id) {
   return new RegExp(`^\\.claude/projects/([^/]+)/${id}\\.jsonl$`);
@@ -215,7 +259,10 @@ export async function transcriptOnlyHome(home, conversationId, { maxBytes = MAX_
     const match = pattern.exec(name);
     return Boolean(match && SEGMENT.test(match[1]) && REGULAR.has(type));
   };
-  const source = Readable.from(home).pipe(createGunzip());
+  // A read of the home that fails ends the gunzip with its error, which the loop below throws: never left unhandled.
+  const input = Readable.from(home);
+  const source = createGunzip();
+  pipeline(input, source, () => {});
   const files = [];
   let skipped = 0;
   let total = 0;
@@ -234,6 +281,14 @@ export async function transcriptOnlyHome(home, conversationId, { maxBytes = MAX_
     }
   } finally {
     source.destroy();
+    input.destroy();
+  }
+  // A name says nothing of what is in the file: a hard link under the transcript's name holds whatever it links to (tar
+  // stores the first name it meets as the file), and nothing stops a second copy in another folder. So one file alone,
+  // and only one that reads as that conversation's transcript.
+  if (files.length > 1) throw new Error('the home holds that conversation more than once');
+  for (const f of files) {
+    if (!isTranscriptOf(f.body, conversationId)) throw new Error(`${f.name} is not that conversation's transcript`);
   }
   return {
     archive: gzipSync(tarOf(files)),

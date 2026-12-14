@@ -779,11 +779,11 @@
     const go = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Make shared');
     const form = h('form', { method: 'dialog' },
       h('p', null, h('strong', null, 'The whole conversation becomes visible to every member of this console'),
-        ', including what your own tools and MCP sign-ins returned in it. Read it on Chat first if you are not sure.'),
+        ', as claude recorded it: everything your own tools and MCP sign-ins returned in it, and every file it read, including what Chat does not show.'),
       h('p', null, running
         ? ['This session stops here, its work committed and pushed to ', h('code', null, s.branch), '. ']
         : ['Its work is on ', h('code', null, s.branch), '. '],
-      'It goes on as a shared session on that branch, assigned to you, picking the conversation up where it was, on the shared session\'s Claude. Anyone can then take it or be handed it with Assign.'),
+      `It goes on as a shared session on that branch, ${data.assignable ? 'assigned to you' : 'unassigned (People does not let you be assigned sessions)'}, picking the conversation up where it was, on the shared session's Claude. Anyone who can be assigned can then take it or be handed it with Assign.`),
       h('p', { class: 'hint' }, 'Nothing else of yours moves: not your Claude login, memory or settings, your databases, the app or its shares. There is no way back: this session is not resumed again.'),
       error,
       h('div', { class: 'dialog-actions' }, cancel, go));
@@ -803,7 +803,7 @@
         const next = await W.postJson(`/api/my/sessions/${s.id}/make-shared`, { confirm: true });
         pending = false;
         dialog.close();
-        W.shell.toast('Made shared: it goes on here, assigned to you');
+        W.shell.toast(next.assignee && W.sameLogin(next.assignee, data.login) ? 'Made shared: it goes on here, assigned to you' : 'Made shared: it goes on here, unassigned');
         openStarted(next.id);
       } catch (err) {
         pending = false;
@@ -1268,7 +1268,7 @@
         label: 'Hand off…', note: 'Carry its work on in a new session with another agent, such as Codex or Claude Code', run: () => handOff(s),
       },
       W.canMakeShared(s, data.login) && {
-        label: 'Make shared…', note: 'Carry its work and conversation on in a shared session everyone sees, assigned to you. One way', run: () => makeShared(s),
+        label: 'Make shared…', note: `Carry its work and conversation on in a shared session everyone sees${data.assignable ? ', assigned to you' : ''}. One way`, run: () => makeShared(s),
       },
       { label: 'Rename…', note: 'Give it a new name, the one the rail and its page show', run: () => rename(s) },
       ...groupActions(s),
