@@ -403,13 +403,13 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 @container panebar (max-width: 1080px) { .pane-bar .pmeter:not(.is-warn):not(.is-hot) { display: none; } }
 @container panebar (max-width: 960px) { .pane-bar .pinvite { display: none; } }
 .pane-bar > .ptitle { min-width: min(9em, 22cqi); }
-/* Narrower still, Details, Open, Share and the PR chip fold into the phone's ⋯, which holds them all (Open PR ↗), at the bar's
+/* Narrower still, Details, Open, Share, who sees it (Private ▾) and the PR chip fold into the phone's ⋯, which holds them all (Open PR ↗), at the bar's
    right end, and the gaps and tabs tighten. */
 @container panebar (max-width: 780px) {
   .pane-bar { gap: 4px 6px; }
   .pane-bar .ptab { padding: 2px 8px; }
   .pane-bar > .ptitle { min-width: min(7em, 18cqi); }
-  .pane-bar .pdetails, .pane-bar .popen, .pane-bar .pshare, .pane-bar > .prchip { display: none; }
+  .pane-bar .pdetails, .pane-bar .popen, .pane-bar .pshare, .pane-bar .pvisible, .pane-bar > .prchip { display: none; }
   .pane-bar .pmore { display: grid; place-items: center; order: 1; width: 28px; height: 24px; margin: 0; padding: 0; font: inherit; font-size: 14px; color: var(--bar-ink); background: none; border: 1px solid var(--bar-well-line); border-radius: 4px; cursor: pointer; }
 }
 /* Narrower than that (a small window with the rail open), the name and its status take a row of their own over the tabs

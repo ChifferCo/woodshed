@@ -2593,6 +2593,54 @@
   }
 
   // A bar button that opens the page's one menu under its own key.
+  // Who sees the session, on the bar beside its status, apart from Share (the app's) and Invite (a link to start one's own):
+  // on its owner's private session **Private ▾**, whose menu offers Make shared (one way, so a menu and its confirm, never a
+  // switch); on a shared one who has it, whose menu is Assign. A question, a review or a QA run has none.
+  function visibilityButton(s) {
+    if (s.kind === 'ask' || W.isPullCheck(s)) return null;
+    if (W.isPrivate(s)) {
+      if (!W.sameLogin(s.owner, data.login)) return null;
+      return barMenuButton(s, {
+        key: 'visible', label: 'Private ▾', className: 'pvisible',
+        title: s.sharedAs ? 'Only you see this session: it was made shared, and goes on in the shared session'
+          : 'Only you see this session. Make it shared from here: one way, after a confirm',
+        open: () => ({ body: visibilityBody(s), items: visibilityItems(s) }),
+      });
+    }
+    return barMenuButton(s, {
+      key: 'visible', label: `${s.assignee ? W.personText(s.assignee) : 'Unassigned'} ▾`, className: 'pvisible',
+      title: `Everyone on the console sees this session. ${s.assignee ? `${W.personText(s.assignee)} has it` : 'Nobody has it'}${data.assignable ? ': assign it from here' : ''}`,
+      open: () => ({ body: visibilityBody(s), items: visibilityItems(s) }),
+    });
+  }
+
+  function visibilityBody(s) {
+    const row = (term, value) => value && [h('dt', null, term), h('dd', null, value)];
+    const sharedAs = s.sharedAs && data.sessions.find((x) => x.id === s.sharedAs);
+    return h('dl', { class: 'card-menu-dl' },
+      row('Visible to', W.isPrivate(s) ? 'Only you' : 'Everyone on the console'),
+      !W.isPrivate(s) && row('Assigned to', assignedLine(s)),
+      sharedAs && row('Made shared as', h('a', { href: sessionHref(sharedAs) }, sharedAs.title)),
+      W.isPrivate(s) && !s.sharedAs && !W.canMakeShared(s, data.login) && row('Make shared', makeSharedOff(s)));
+  }
+
+  function visibilityItems(s) {
+    if (!W.isPrivate(s)) return assignActions(s);
+    return [W.canMakeShared(s, data.login) && {
+      label: 'Make shared…', note: `Its work and conversation go on in a shared session everyone sees${data.assignable ? ', assigned to you' : ''}. One way`, run: () => makeShared(s),
+    }].filter(Boolean);
+  }
+
+  // Why a private session of its owner's cannot be made shared now, as the console would refuse it (fleet.makeShared).
+  function makeSharedOff(s) {
+    if (s.taintedAt) return 'Not offered: it has seen production data, and nothing it holds goes to a shared session';
+    if (s.orchestrator) return 'Not offered: your orchestrator stays yours';
+    if (W.agentOf(s) !== 'claude') return `Not offered yet for ${W.agentTitle(s)} sessions: only Claude Code's conversation can move`;
+    if (!s.branch) return 'Offered once it has a branch';
+    if (!s.claudeSession) return 'Offered once it has a conversation';
+    return 'Offered once it runs or has stopped';
+  }
+
   function barMenuButton(s, { key, label, title, open, className = '' }) {
     const menuKey = `${s.id}:${key}`;
     return h('button', {
@@ -2745,6 +2793,7 @@
         h('span', { class: 'ptitle-text' }, s.title), h('span', { class: 'prename', 'aria-hidden': 'true' }, '✎')),
       W.statusBadge(s),
       s.taintedAt && W.productionTag(s, { long: true }),
+      visibilityButton(s),
       s.number && h('a', { class: 'pref', href: W.issueUrl(s.repo ?? data.repo, s), target: '_blank', rel: 'noopener', title: s.kind === 'pr' ? 'Open the pull request' : 'Open the issue' }, W.ref(s)),
       W.hasPrs(s) && s.kind !== 'pr' && W.prChips(s, { asLink: true }),
       barMenuButton(s, {
