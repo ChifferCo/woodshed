@@ -60,6 +60,14 @@ resource "aws_secretsmanager_secret" "slack_bot_token" {
   recovery_window_in_days = 0
 }
 
+# Console only: the client secret of the Slack app's OAuth credentials. With it the console signs a person in to Slack
+# on its own address, to post their pull requests as them (console/slackMcpLogin.mjs).
+resource "aws_secretsmanager_secret" "slack_client_secret" {
+  name                    = "${local.p}/slack-client-secret"
+  description             = "The Slack app's client secret (Basic Information, App Credentials). The console signs a person in to Slack with it, to post their pull requests as them"
+  recovery_window_in_days = 0
+}
+
 # Mongo's root, made once on the base box (<name_prefix>-mongo-root in baseBoxStack.sh.tftpl), which may write it
 # but never read it. Outside the console's <name_prefix>/ prefix, like RDS's own master secret: only the db-admin
 # task's execution role reads either. Only with mongo in var.databases.

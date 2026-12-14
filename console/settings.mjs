@@ -6,15 +6,15 @@
 import { createTokenSource } from './githubApp.mjs';
 import { REVIEWER_KEY_SECRET } from './reviewerApp.mjs';
 import { checkValue, newWebhookSecret, secretSpecs } from './secrets.mjs';
-import { SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slack.mjs';
+import { SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slack.mjs';
 import { defaultProject } from './projects.mjs';
 
 export const WEBHOOK_SECRET = 'github-webhook-secret';
 export const APP_KEY_SECRET = 'github-app-key';
 // The GitHub App's own secrets, which a console that borrows its GitHub access has none of.
 const APP_SECRETS = [APP_KEY_SECRET, WEBHOOK_SECRET, 'github-app-client-secret'];
-// Slack's two keys (slackSetup.mjs): never removed from the Secrets page.
-const SLACK_SECRETS = [SLACK_TOKEN_SECRET, SLACK_SIGNING_SECRET];
+// Slack's keys (slackSetup.mjs): never removed from the Secrets page.
+const SLACK_SECRETS = [SLACK_TOKEN_SECRET, SLACK_SIGNING_SECRET, SLACK_CLIENT_SECRET];
 // What the console acts on; the webhook receiver drops every other event. Without the last two, pull requests are still read,
 // on the polls' full speed (pullWebhooks.mjs).
 export const WEBHOOK_EVENTS = ['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'workflow_run'];

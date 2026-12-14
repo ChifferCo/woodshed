@@ -21,7 +21,7 @@ function memorySecrets({ createsOnWrite = false } = {}) {
   return {
     values, createsOnWrite,
     async list() {
-      return ['slack-bot-token', 'slack-signing-secret'].map((name) => ({ name, set: values.has(name), changedAt: changed.get(name) ?? null }));
+      return ['slack-bot-token', 'slack-signing-secret', 'slack-client-secret'].map((name) => ({ name, set: values.has(name), changedAt: changed.get(name) ?? null }));
     },
     async read(name) { return values.get(name) ?? null; },
     async write(name, value) { values.set(name, value); changed.set(name, `2026-11-19T10:00:0${n++}.000Z`); },
@@ -54,11 +54,11 @@ function fakeSlack({ scopes = BOT_SCOPES, channels = null } = {}) {
   return { calls, fetchImpl };
 }
 
-function setup({ secrets = memorySecrets(), scopes, install = null, eventsUrl = async () => 'https://hooks.example/slack' } = {}) {
+function setup({ secrets = memorySecrets(), scopes, install = null, eventsUrl = async () => 'https://hooks.example/slack', publicUrl = 'https://console.example/' } = {}) {
   const store = { state: {}, saves: 0, save() { this.saves += 1; } };
   const fake = fakeSlack({ scopes });
   const slack = createSlack({ store, secrets, fetchImpl: fake.fetchImpl });
-  const slackSetup = createSlackSetup({ store, secrets, slack, consoleName: 'Team Shed', eventsUrl, install });
+  const slackSetup = createSlackSetup({ store, secrets, slack, consoleName: 'Team Shed', eventsUrl, install, publicUrl });
   return { store, secrets, slack, slackSetup, calls: fake.calls };
 }
 
@@ -275,4 +275,30 @@ test('the routes: the view with the last mention, the save, the check, the chann
   assert.deepEqual((await get('/api/console-settings/slack/channels?q=rel')).body.found.map((c) => c.name), ['releases']);
   assert.equal((await post(port, '/api/console-settings/slack/disconnect', { confirm: 'yes' })).status, 400);
   assert.equal((await post(port, '/api/console-settings/slack/disconnect', { confirm: 'slack' })).body.connected, false);
+});
+
+test('the manifest has the redirect and the person\'s chat:write scope only with this console\'s address', () => {
+  const yaml = slackManifest({ name: 'Team Shed', eventsUrl: null, redirectUrl: 'https://console.example/auth/slack/callback' });
+  assert.match(yaml, /oauth_config:\n {2}redirect_urls:\n {4}- "https:\/\/console\.example\/auth\/slack\/callback"\n {2}scopes:\n {4}bot:\n/);
+  assert.match(yaml, /\n {4}user:\n {6}- chat:write\n/);
+  assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /redirect_urls|\n {4}user:/);
+});
+
+test('the app\'s client id and secret: checked, kept apart, never handed back, and oauthApp needs all three', async () => {
+  const { slackSetup, secrets, store } = setup();
+  await slackSetup.save({ botToken: TOKEN, by: 'sam' });
+  assert.equal(await slackSetup.oauthApp(), null, 'nothing saved yet');
+  await assert.rejects(slackSetup.save({ clientId: 'nope', by: 'sam' }), /not a client ID/);
+  await assert.rejects(slackSetup.save({ clientSecret: 'short', by: 'sam' }), /not a client secret/);
+  const saved = await slackSetup.save({ clientId: '1234567890.0987654321', clientSecret: 'abcdef0123456789abcdef0123456789', by: 'sam' });
+  assert.deepEqual(saved.changed.sort(), ['clientId', 'clientSecret']);
+  assert.deepEqual(await slackSetup.oauthApp(), { clientId: '1234567890.0987654321', clientSecret: 'abcdef0123456789abcdef0123456789', redirectUri: 'https://console.example/auth/slack/callback' });
+  const view = await slackSetup.view();
+  assert.equal(view.clientId, '1234567890.0987654321');
+  assert.equal(view.clientSecret, true);
+  assert.equal(view.redirectUrl, 'https://console.example/auth/slack/callback');
+  assert.doesNotMatch(JSON.stringify(view), /abcdef0123456789abcdef0123456789/);
+  await slackSetup.save({ botToken: TOKEN, by: 'sam' });
+  assert.ok(secrets.values.has('slack-client-secret'), 'a later save keeps them');
+  assert.ok(store.state.slackApp.clientId);
 });

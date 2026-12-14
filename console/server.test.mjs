@@ -4027,6 +4027,27 @@ test('Post my sessions\' PRs to Slack: connect, finish with the address Slack se
   assert.equal(await userSettings.slackMcp('sam-ops'), null, 'disconnecting removes it');
   assert.ok(slackCalls.some((u) => u.includes('auth.revoke')));
   assert.equal((await post(port, '/api/my/slack-post/connect', {}, { cookie: 'woodshed_session=nobody' })).status === 200, false, 'signed in only');
+  // The redirect Slack sends the browser to, with an app of the console's own: finished by the person signed in who began it.
+  const ownLogin = createSlackMcpLogin({
+    userSettings,
+    ownApp: async () => ({ clientId: '111111.222222', clientSecret: 'abcdef0123456789abcdef', redirectUri: 'https://console.example/auth/slack/callback' }),
+    fetchImpl: async (url) => ({ json: async () => (String(url).includes('auth.test') ? { ok: true, user: 'sam' } : { ok: true, access_token: 'xoxb-bot', authed_user: { access_token: 'xoxp-own' }, team: { name: 'Acme' } }) }),
+  });
+  const ownHandle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members: createMembers({ store }), userSettings, slackMcpLogin: ownLogin, slack: slackBoth, projectAccess });
+  const ownServer = http.createServer((req, res) => { ownHandle(req, res); });
+  const ownPort = await listen(ownServer);
+  t.after(() => ownServer.close());
+  const ownBegun = await post(ownPort, '/api/my/slack-post/connect', {}, sam);
+  assert.equal(ownBegun.body.redirect, true);
+  const ownState = new URL(ownBegun.body.url).searchParams.get('state');
+  const back = (state, cookie = sam.cookie) => fetch(`http://127.0.0.1:${ownPort}/auth/slack/callback?code=c&state=${state}`, { headers: { cookie }, redirect: 'manual' });
+  const elsewhere = await back(ownState, 'woodshed_session=nobody');
+  assert.notEqual(elsewhere.headers.get('location'), '/settings?slack=connected', 'a browser that is not signed in connects nothing');
+  const returned = await back(ownState);
+  assert.equal(returned.status, 302);
+  assert.equal(returned.headers.get('location'), '/settings?slack=connected');
+  assert.ok((await userSettings.slackMcp('sam-ops')).includes('xoxp-own'));
+  assert.match((await back(ownState)).headers.get('location'), /^\/settings\?slack=failed&reason=/, 'a state is one use');
 
   // Access to a project is lost after the list was read: no other write brings its channel back, and the next read drops it.
   projectAccess.view = async () => ({ projects: [{ name: 'app', repo: 'o/r' }, { name: 'secret', repo: 'o/secret' }], defaultProject: 'app', saved: false });

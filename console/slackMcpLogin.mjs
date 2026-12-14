@@ -7,6 +7,10 @@
 // Slack's plugin has a client of its own (a public one: PKCE, no secret, no dynamic registration), whose redirect is
 // `http://localhost:3118/callback`. Slack sends the browser there, which fails to load on any computer that is not
 // running claude, so the person pastes the address it landed on, and the console finishes the sign-in with it.
+//
+// Where the console has a Slack app of its own with its OAuth credentials saved (`ownApp`, slackSetup.mjs `oauthApp`),
+// it uses that instead: Slack sends the browser back to the console itself (SLACK_SIGN_IN_PATH), `callback` finishes the
+// sign-in there, and nobody pastes anything. The pasting way stays for a console with no such app.
 
 import crypto from 'node:crypto';
 
@@ -15,6 +19,9 @@ export const SLACK_MCP = {
   clientId: '1601185624273.8899143856786',
   redirectUri: 'http://localhost:3118/callback',
   authorizeUrl: 'https://slack.com/oauth/v2_user/authorize',
+  // An app of the console's own: Slack's ordinary OAuth, which asks for the person's scope as `user_scope`.
+  ownAuthorizeUrl: 'https://slack.com/oauth/v2/authorize',
+  ownTokenUrl: 'https://slack.com/api/oauth.v2.access',
   tokenUrl: 'https://slack.com/api/oauth.v2.user.access',
   // All the console asks Slack for: posting a message and its thread reply as the person. (auth.test and auth.revoke need none.)
   scopes: ['chat:write'],
@@ -32,10 +39,12 @@ function refused(message, status = 400) {
 }
 
 /**
- * @param {{userSettings: object, fetchImpl?: typeof fetch, now?: () => number, signInRefused?: string|null}} deps
- *   `userSettings` keeps the sign-in (slackMcp, saveSlackMcp, removeSlackMcp) and who it is
+ * @param {{userSettings: object, fetchImpl?: typeof fetch, now?: () => number, signInRefused?: string|null,
+ *          ownApp?: (() => Promise<{clientId: string, clientSecret: string, redirectUri: string}|null>)|null}} deps
+ *   `userSettings` keeps the sign-in (slackMcp, saveSlackMcp, removeSlackMcp) and who it is; `ownApp` the console's own
+ *   Slack app, when it has one
  */
-export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Date.now, signInRefused = null }) {
+export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Date.now, signInRefused = null, ownApp = null }) {
   // Sign-ins begun and not finished, by state: the verifier never leaves the console.
   const pending = new Map();
   // A renewal in flight per person, so two calls at once make one.
@@ -46,11 +55,33 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     while (pending.size > MAX_PENDING) pending.delete(pending.keys().next().value);
   }
 
-  /** @returns {{url: string}}  Slack's Allow page for this person; the sign-in is finished by `complete` */
-  function begin(login) {
+  async function readOwnApp() {
+    if (!ownApp) return null;
+    try {
+      return (await ownApp()) ?? null;
+    } catch (err) {
+      console.warn('slackMcp: the console\'s Slack app not read', { message: String(err?.message ?? err).split('\n')[0].slice(0, 120) });
+      return null;
+    }
+  }
+
+  /**
+   * @returns {Promise<{url: string, redirect: boolean}>}  Slack's Allow page for this person. `redirect`: Slack sends the
+   *   browser back to this console, which finishes with `callback`; otherwise the person pastes the address, for `complete`
+   */
+  async function begin(login) {
     if (!userSettings.view(login).available) throw refused('this console has no secret store to keep a Slack sign-in in', 409);
+    const app = await readOwnApp();
     sweep();
     for (const [state, p] of pending) if (p.login === login) pending.delete(state);
+    if (app) {
+      const state = b64url(crypto.randomBytes(24));
+      pending.set(state, { login, own: true, at: now() });
+      const own = new URL(SLACK_MCP.ownAuthorizeUrl);
+      own.search = new URLSearchParams({ client_id: app.clientId, user_scope: SLACK_MCP.scopes.join(','), redirect_uri: app.redirectUri, state }).toString();
+      console.log('slackMcp: sign-in begun', { login, own: true });
+      return { url: own.toString(), redirect: true };
+    }
     const verifier = b64url(crypto.randomBytes(48));
     const state = b64url(crypto.randomBytes(24));
     pending.set(state, { login, verifier, at: now() });
@@ -61,7 +92,7 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
       scope: SLACK_MCP.scopes.join(','),
     }).toString();
     console.log('slackMcp: sign-in begun', { login });
-    return { url: url.toString() };
+    return { url: url.toString(), redirect: false };
   }
 
   async function slackJson(url, init) {
@@ -95,25 +126,56 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     if (url.origin !== new URL(SLACK_MCP.redirectUri).origin || url.pathname !== new URL(SLACK_MCP.redirectUri).pathname) {
       throw refused(`that address does not start with ${SLACK_MCP.redirectUri}. Copy the one of the page that failed to load after you allowed Slack.`);
     }
-    const state = url.searchParams.get('state') ?? '';
+    return finish(login, {
+      state: url.searchParams.get('state') ?? '', error: url.searchParams.get('error'), code: url.searchParams.get('code'), own: false,
+      noCode: 'that address has no code in it. Copy the whole address, including what follows the ?.',
+    });
+  }
+
+  /**
+   * The sign-in finished where Slack sent the browser: this console's own address, by a person already signed in to it.
+   * @param {string} login
+   * @param {{code: string|null, state: string|null, error: string|null}} query  Slack's redirect's parameters
+   * @returns {Promise<{name: string|null, team: string|null}>}
+   */
+  async function callback(login, { code, state, error }) {
+    if (signInRefused) throw refused(signInRefused);
+    return finish(login, { state: state ?? '', error, code, own: true, noCode: 'Slack sent no code. Start again.' });
+  }
+
+  async function finish(login, { state, error, code, own, noCode }) {
     const found = pending.get(state);
-    if (!found || found.login !== login || now() - found.at > PENDING_MS) throw refused('this sign-in has ended or is not yours. Start again.');
+    if (!found || found.login !== login || now() - found.at > PENDING_MS || Boolean(found.own) !== own) throw refused('this sign-in has ended or is not yours. Start again.');
     // One use: a wrong paste never leaves the code open to another try.
     pending.delete(state);
-    if (url.searchParams.get('error')) throw refused('Slack was not allowed. Try again.');
-    const code = url.searchParams.get('code');
-    if (!code) throw refused('that address has no code in it. Copy the whole address, including what follows the ?.');
-    const token = await slackJson(SLACK_MCP.tokenUrl, {
-      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code', code, redirect_uri: SLACK_MCP.redirectUri, client_id: SLACK_MCP.clientId, code_verifier: found.verifier,
-      }).toString(),
-    });
+    if (error) throw refused('Slack was not allowed. Try again.');
+    if (!code) throw refused(noCode);
+    let token;
+    if (own) {
+      const app = await readOwnApp();
+      if (!app) throw refused('this console\'s Slack app is not set up any more. Start again.', 409);
+      const answer = await slackJson(SLACK_MCP.ownTokenUrl, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code, redirect_uri: app.redirectUri, client_id: app.clientId, client_secret: app.clientSecret }).toString(),
+      });
+      // The person's own token is under `authed_user`: the top level is the bot's, which this never keeps.
+      const user = answer?.authed_user;
+      token = answer?.ok && typeof user?.access_token === 'string'
+        ? { ok: true, access_token: user.access_token, refresh_token: user.refresh_token, expires_in: user.expires_in, team: answer.team }
+        : { ok: false, error: answer?.error };
+    } else {
+      token = await slackJson(SLACK_MCP.tokenUrl, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code', code, redirect_uri: SLACK_MCP.redirectUri, client_id: SLACK_MCP.clientId, code_verifier: found.verifier,
+        }).toString(),
+      });
+    }
     if (!token?.ok || typeof token.access_token !== 'string') {
-      console.warn('slackMcp: Slack refused the code', { login, error: String(token?.error ?? 'none').slice(0, 60) });
+      console.warn('slackMcp: Slack refused the code', { login, own, error: String(token?.error ?? 'none').slice(0, 60) });
       throw refused('Slack did not accept it. Start again.');
     }
-    const entry = entryFrom(token, null);
+    const entry = entryFrom(token, null, own);
     const who = { name: null, team: token.team?.name ?? null };
     try {
       const me = await slackJson('https://slack.com/api/auth.test', { method: 'POST', headers: { authorization: `Bearer ${token.access_token}` } });
@@ -126,14 +188,16 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     }
     await userSettings.saveSlackMcp(login, JSON.stringify(entry));
     userSettings.setSlackConnection(login, who);
-    console.log('slackMcp: signed in', { login, refresh: Boolean(entry.refreshToken), named: Boolean(who.name) });
+    console.log('slackMcp: signed in', { login, own, refresh: Boolean(entry.refreshToken), named: Boolean(who.name) });
     return who;
   }
 
   /** @returns {{accessToken: string, refreshToken?: string, expiresAt: number}} the entry Slack's answer makes */
-  function entryFrom(token, previous) {
+  function entryFrom(token, previous, own = Boolean(previous?.own)) {
     const expiresIn = Number(token.expires_in);
     return {
+      // Which client the token came from: its renewal goes back to the same one.
+      ...(own && { own: true }),
       accessToken: token.access_token,
       refreshToken: token.refresh_token ?? previous?.refreshToken ?? undefined,
       expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? now() + expiresIn * 1000 : 0,
@@ -158,10 +222,20 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
   }
 
   async function renew(login, entry) {
-    const token = await slackJson(SLACK_MCP.tokenUrl, {
-      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: entry.refreshToken, client_id: SLACK_MCP.clientId }).toString(),
-    });
+    let token;
+    if (entry.own) {
+      const app = await readOwnApp();
+      const answer = app ? await slackJson(SLACK_MCP.ownTokenUrl, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: entry.refreshToken, client_id: app.clientId, client_secret: app.clientSecret }).toString(),
+      }) : null;
+      token = answer;
+    } else {
+      token = await slackJson(SLACK_MCP.tokenUrl, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: entry.refreshToken, client_id: SLACK_MCP.clientId }).toString(),
+      });
+    }
     if (!token?.ok || typeof token.access_token !== 'string') {
       console.warn('slackMcp: Slack refused the renewal, the sign-in has ended', { login, error: String(token?.error ?? 'none').slice(0, 60) });
       userSettings.setSlackExpired(login, true);
@@ -230,5 +304,5 @@ export function createSlackMcpLogin({ userSettings, fetchImpl = fetch, now = Dat
     return userSettings.slackPost(login);
   }
 
-  return { begin, complete, disconnect, check, accessToken };
+  return { begin, complete, callback, disconnect, check, accessToken };
 }

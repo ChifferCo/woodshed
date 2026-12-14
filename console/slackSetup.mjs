@@ -4,15 +4,23 @@
 // so nothing that reads them changes. Neither value is ever handed back: the card shows who the token is, by
 // `auth.test`, and whether the signing secret is set.
 
-import { CHANNEL_SCOPES, SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slack.mjs';
+import { CHANNEL_SCOPES, SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slack.mjs';
 
 /** What the console asks of its bot: posts, replies and reactions, who an asker is, and listing channels to pick. */
 export const BOT_SCOPES = ['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email'];
+
+/** What a person allows the app to do as them. */
+export const USER_SCOPES = ['chat:write'];
 
 // A Bot User OAuth Token; a user token (xoxp-) would post as a person.
 const BOT_TOKEN_RE = /^xoxb-[A-Za-z0-9-]{10,}$/;
 // Slack's signing secret is a hex string, under the app's Basic Information.
 const SIGNING_SECRET_RE = /^[0-9a-f]{16,128}$/i;
+// Slack's client id is two numbers joined by a dot; its client secret a hex string, both under App Credentials.
+const CLIENT_ID_RE = /^\d{6,}\.\d{6,}$/;
+const CLIENT_SECRET_RE = /^[0-9a-f]{20,64}$/i;
+/** The path on this console Slack sends a person back to after Allow (server.mjs). */
+export const SLACK_SIGN_IN_PATH = '/auth/slack/callback';
 // A token saved somewhere this page does not see (a store that gives no change time) is asked about again after this.
 const RECHECK_MS = 10 * 60_000;
 // Slack's limits for an app's name and its bot's.
@@ -33,10 +41,11 @@ const TOKEN_ERRORS = {
 /**
  * The app manifest Slack's "Create New App → From a manifest" takes, in YAML: the bot's scopes, the Messages tab its
  * direct messages need, and, when the console knows it, its events Request URL for questions.
- * @param {{name: string, eventsUrl: string|null}} args
+ * @param {{name: string, eventsUrl: string|null, redirectUrl?: string|null}} args
+ *   `redirectUrl`: where Slack sends a person after they allow posting as them (this console's own address)
  * @returns {string}
  */
-export function slackManifest({ name, eventsUrl }) {
+export function slackManifest({ name, eventsUrl, redirectUrl = null }) {
   const appName = String(name || 'Woodshed').trim().slice(0, APP_NAME_MAX);
   // A bot's name takes lowercase letters, digits, dots, dashes and underscores.
   const botName = appName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, BOT_NAME_MAX) || 'woodshed';
@@ -55,9 +64,12 @@ export function slackManifest({ name, eventsUrl }) {
     `    display_name: ${q(botName)}`,
     '    always_online: true',
     'oauth_config:',
+    ...(redirectUrl ? ['  redirect_urls:', `    - ${q(redirectUrl)}`] : []),
     '  scopes:',
     '    bot:',
     ...BOT_SCOPES.map((s) => `      - ${s}`),
+    // A person's own token, to post their pull requests as them: only ever asked of them, on their Allow page.
+    ...(redirectUrl ? ['    user:', ...USER_SCOPES.map((s) => `      - ${s}`)] : []),
     'settings:',
     ...(eventsUrl ? ['  event_subscriptions:', `    request_url: ${q(eventsUrl)}`, '    bot_events:', '      - app_mention'] : []),
     '  org_deploy_enabled: false',
@@ -85,14 +97,16 @@ export function checkSlackInstall(install) {
 
 /**
  * @param {{store: {state: object, save: () => void}, secrets: object|null, slack: ReturnType<typeof import('./slack.mjs').createSlack>,
- *          consoleName?: string, eventsUrl?: (() => Promise<string|null>)|null, install?: object|null, now?: () => number}} deps
- *   `eventsUrl` is the embedding program's hook, else the provider's; `install` the program's `slackInstall`
+ *          consoleName?: string, eventsUrl?: (() => Promise<string|null>)|null, install?: object|null, publicUrl?: string|null, now?: () => number}} deps
+ *   `eventsUrl` is the embedding program's hook, else the provider's; `install` the program's `slackInstall`; `publicUrl`
+ *   the console's own address, which Slack sends people back to after they allow posting as them
  */
-export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshed', eventsUrl = null, install = null, now = Date.now }) {
+export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshed', eventsUrl = null, install = null, publicUrl = null, now = Date.now }) {
   checkSlackInstall(install);
   // Only a store that makes a secret when it is first written can lose one and make it again. One whose secrets its
   // infrastructure made (Terraform, on AWS) would be left without the secret the webhook receiver reads. Asked each time:
   // a store chosen on the Secrets page after the console starts answers only from then on.
+  const redirectUrl = publicUrl ? `${String(publicUrl).replace(/\/+$/, '')}${SLACK_SIGN_IN_PATH}` : null;
   const canDisconnect = () => Boolean(secrets?.createsOnWrite && typeof secrets.remove === 'function');
 
   async function readEventsUrl() {
@@ -124,7 +138,7 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
   async function keys() {
     const listed = await secrets.list();
     const of = (name) => listed.find((s) => s.name === name) ?? null;
-    return { token: of(SLACK_TOKEN_SECRET), signing: of(SLACK_SIGNING_SECRET) };
+    return { token: of(SLACK_TOKEN_SECRET), signing: of(SLACK_SIGNING_SECRET), client: of(SLACK_CLIENT_SECRET) };
   }
 
   // Who the saved token is, kept in state.json under `slackBot` until the secret changes, so the page does not ask
@@ -150,12 +164,13 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
    */
   async function view({ recheck = false } = {}) {
     const base = { eventsUrl: await readEventsUrl(), install: await installView(), canDisconnect: canDisconnect(), scopes: BOT_SCOPES, channelScopes: CHANNEL_SCOPES };
-    base.manifest = slackManifest({ name: consoleName, eventsUrl: base.eventsUrl });
+    base.manifest = slackManifest({ name: consoleName, eventsUrl: base.eventsUrl, redirectUrl });
+    base.redirectUrl = redirectUrl;
     const channel = slack.view().channel;
     if (!secrets || secrets.configured?.() === false) {
-      return { ...base, available: false, connected: false, bot: null, signingSecret: false, channel, channelName: null };
+      return { ...base, available: false, connected: false, bot: null, signingSecret: false, clientId: null, clientSecret: false, channel, channelName: null };
     }
-    const { token, signing } = await keys();
+    const { token, signing, client } = await keys();
     const connected = Boolean(token?.set);
     let bot = null;
     if (connected) {
@@ -179,6 +194,9 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
       bot: bot ? { ok: bot.ok, team: bot.team ?? null, name: bot.name ?? null, url: bot.url ?? null, error: bot.error ?? null, setBy: bot.setBy ?? null, setAt: bot.setAt ?? token?.changedAt ?? null } : null,
       missingScopes: bot?.ok && Array.isArray(bot.scopes) ? BOT_SCOPES.filter((s) => !bot.scopes.includes(s)) : null,
       signingSecret: Boolean(signing?.set),
+      // The app's OAuth credentials, for signing people in to post as them: the id is public, the secret never shown.
+      clientId: store.state.slackApp?.clientId ?? null,
+      clientSecret: Boolean(client?.set),
       channel,
       channelName,
     };
@@ -207,14 +225,18 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
   /**
    * The dialog's save, and Change channel's: each field that is given is changed, an empty one is kept. A new token is
    * checked with Slack before anything is written, and every value is checked before any is kept.
-   * @param {{botToken?: string, signingSecret?: string, channel?: string, by: string}} args
+   * @param {{botToken?: string, signingSecret?: string, clientId?: string, clientSecret?: string, channel?: string, by: string}} args
    * @returns {Promise<{changed: string[]}>}
    */
-  async function save({ botToken, signingSecret, channel, by }) {
+  async function save({ botToken, signingSecret, clientId, clientSecret, channel, by }) {
     if (!secrets || secrets.configured?.() === false) throw shown('This console has no secret store to keep Slack\'s keys in: choose one on Secrets & webhooks first.', 409);
     const token = tokenOf(botToken);
     const secret = String(signingSecret ?? '').trim();
     if (secret && !SIGNING_SECRET_RE.test(secret)) throw shown('That is not a signing secret: it is the string of letters and digits under App Credentials, on the app\'s Basic Information page.');
+    const id = String(clientId ?? '').trim();
+    if (id && !CLIENT_ID_RE.test(id)) throw shown('That is not a client ID: it is two numbers with a dot between them, under App Credentials on the app\'s Basic Information page.');
+    const clientKey = String(clientSecret ?? '').trim();
+    if (clientKey && !CLIENT_SECRET_RE.test(clientKey)) throw shown('That is not a client secret: it is the string of letters and digits under App Credentials, on the app\'s Basic Information page.');
     const nextChannel = channel === undefined ? undefined : slack.checkChannel(channel);
     if (!token && !(await keys()).token?.set) throw shown('Paste the bot token first: nothing is kept without one.');
     let who = null;
@@ -232,6 +254,14 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
       await secrets.write(SLACK_SIGNING_SECRET, secret);
       changed.push('signingSecret');
     }
+    if (clientKey) {
+      await secrets.write(SLACK_CLIENT_SECRET, clientKey);
+      changed.push('clientSecret');
+    }
+    if (id && id !== store.state.slackApp?.clientId) {
+      store.state.slackApp = { ...store.state.slackApp, clientId: id };
+      changed.push('clientId');
+    }
     if (nextChannel !== undefined && nextChannel !== slack.view().channel) {
       slack.setChannel({ channel: nextChannel, by });
       changed.push('channel');
@@ -245,8 +275,8 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
     } else if (secret && store.state.slackBot) {
       store.state.slackBot = { ...store.state.slackBot, setBy: by, setAt: new Date(now()).toISOString() };
     }
-    if (token || secret) store.save();
-    console.log('slack: keys saved', { team: who?.team ?? null, bot: who?.name ?? null, botToken: Boolean(token), signingSecret: Boolean(secret), channel: nextChannel === undefined ? 'kept' : nextChannel || null, by });
+    if (token || secret || clientKey || id) store.save();
+    console.log('slack: keys saved', { team: who?.team ?? null, bot: who?.name ?? null, botToken: Boolean(token), signingSecret: Boolean(secret), clientSecret: Boolean(clientKey), clientId: Boolean(id), channel: nextChannel === undefined ? 'kept' : nextChannel || null, by });
     return { changed };
   }
 
@@ -258,10 +288,23 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
     if (!canDisconnect()) throw shown('This console\'s secret store keeps its Slack secrets: replace the keys instead.', 409);
     await secrets.remove(SLACK_TOKEN_SECRET);
     await secrets.remove(SLACK_SIGNING_SECRET);
+    await secrets.remove(SLACK_CLIENT_SECRET).catch(() => {});
     slack.forgetChannels();
     delete store.state.slackBot;
+    delete store.state.slackApp;
     store.save();
     console.log('slack: disconnected', { by });
+  }
+
+  /**
+   * The app's OAuth credentials, for a person's sign-in that posts as them, with the address Slack sends them back to.
+   * @returns {Promise<{clientId: string, clientSecret: string, redirectUri: string}|null>}  null until all three are known
+   */
+  async function oauthApp() {
+    const clientId = store.state.slackApp?.clientId;
+    if (!clientId || !redirectUrl || !secrets || secrets.configured?.() === false) return null;
+    const clientSecret = (await secrets.read(SLACK_CLIENT_SECRET))?.trim();
+    return clientSecret ? { clientId, clientSecret, redirectUri: redirectUrl } : null;
   }
 
   /** @returns {Promise<object|null>}  as slack.channels, with the saved token or one pasted in the dialog */
@@ -285,5 +328,5 @@ export function createSlackSetup({ store, secrets, slack, consoleName = 'Woodshe
     return next;
   }
 
-  return { view, check, save, disconnect, channels, recheck, get canDisconnect() { return canDisconnect(); } };
+  return { view, check, save, disconnect, channels, recheck, oauthApp, get canDisconnect() { return canDisconnect(); } };
 }

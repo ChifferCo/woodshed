@@ -1225,8 +1225,14 @@ in their env file, use it directly.
 My settings → Sessions → "Post my sessions' PRs to Slack". Turning it On connects Slack from the page
 (`slackMcpLogin.mjs`): `POST /api/my/slack-post/connect` makes Slack's Allow page for the person (the Slack plugin's own
 public client, PKCE, redirect `http://localhost:3118/callback`, scope `chat:write` only), and since Slack sends the browser
-to an address that only a computer running claude answers, the person pastes the address it landed on (`/complete`). The
-console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
+to an address that only a computer running claude answers, the person pastes the address it landed on (`/complete`).
+**With a Slack app of the console's own** (the Slack card's client ID and secret, `slack-client-secret` and `slackApp.clientId`
+in the state file, and the manifest's `redirect_urls` and `chat:write` user scope), nothing is pasted: `connect` answers
+`{redirect: true}` with Slack's ordinary `oauth/v2/authorize` page (`user_scope=chat:write`, redirect `<console>/auth/slack/callback`),
+Slack sends the browser back there, and the console, which knows who is signed in and whose sign-in began with that state,
+finishes it and returns to My settings (`?slack=connected` or `failed`). An app made before this needs the redirect URL and the user
+scope added on OAuth & Permissions, then a reinstall. On AWS the secret is Terraform's (`slack_client_secret`): an apply comes first.
+The console trades its code for a sign-in and keeps it in its own secret store (`users/<login>/slack-mcp`), renewing it when it
 runs out (it is a rotating `xoxe-` token). **It never goes into a session, a Claude home or the shared Claude settings, and
 no session posts.** When a My Woodshed session's pull request passes its review and suites and its owner has posting On, the
 console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's token on `chat.postMessage`, to the bot's

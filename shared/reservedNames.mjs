@@ -20,7 +20,7 @@ export function isSessionVariable(name) {
 // of these names would be. Terraform's install_secrets repeats it.
 export const CONSOLE_SECRETS = Object.freeze([
   'anthropic-api-key', 'openai-api-key', 'gemini-api-key', 'antigravity-oauth-client-secret', 'github-app-key', 'github-app-client-secret', 'github-reviewer-app-key', 'github-webhook-secret',
-  'slack-bot-token', 'slack-signing-secret',
+  'slack-bot-token', 'slack-signing-secret', 'slack-client-secret',
 ]);
 
 // What listens inside a session besides the app (session/entrypoint.sh, statusd.mjs; the database viewers are each

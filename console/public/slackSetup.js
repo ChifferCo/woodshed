@@ -160,6 +160,8 @@
     const keep = replacing ? 'Leave it empty to keep the saved one.' : '';
     const token = h('input', { id: 'slack-bot-token', class: 'field mono', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: replacing ? 'Empty keeps the saved token' : 'xoxb-…' });
     const secret = h('input', { id: 'slack-signing-secret', class: 'field mono', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: replacing ? 'Empty keeps the saved secret' : 'Signing Secret' });
+    const clientId = h('input', { id: 'slack-client-id', class: 'field mono', autocomplete: 'off', spellcheck: 'false', value: view.clientId ?? '', placeholder: 'Client ID' });
+    const clientSecret = h('input', { id: 'slack-client-secret', class: 'field mono', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: view.clientSecret ? 'Empty keeps the saved secret' : 'Client Secret' });
     const checkLine = h('p', { class: 'sub', role: 'status' });
     let checkTimer = null;
     let checked = '';
@@ -238,6 +240,11 @@
             h('p', { class: 'sub' }, 'On ', h('b', null, 'Basic Information'), `, under App Credentials. ${keep}`),
             h('label', { class: 'sr-only', for: 'slack-signing-secret' }, 'Signing Secret'), secret,
             h('p', { class: 'sub' }, view.signingSecret ? 'One is saved.' : 'Needed for questions only. Without it, pull requests are still posted.')),
+          view.redirectUrl && step(++n, 'Paste its client ID and secret, to let people post as themselves',
+            h('p', { class: 'sub' }, 'Also under App Credentials. With them, a person who turns on posting their pull requests allows it on Slack and comes straight back to this console, with nothing to copy. Without them they paste an address instead. ', keep),
+            h('p', { class: 'sub' }, 'An app made before this: on ', h('b', null, 'OAuth & Permissions'), ' add the redirect URL ', h('code', null, view.redirectUrl), ' and the user token scope ', h('code', null, 'chat:write'), ', then reinstall it.'),
+            h('label', { class: 'sr-only', for: 'slack-client-id' }, 'Client ID'), clientId,
+            h('label', { class: 'sr-only', for: 'slack-client-secret' }, 'Client Secret'), clientSecret),
           step(++n, 'Choose a channel for pull requests',
             h('p', { class: 'sub' }, 'Shared sessions post pull requests here, unless the repo has its own channel. Invite the bot.'),
             picker.el)),
@@ -277,12 +284,15 @@
     async function save() {
       const botToken = token.value.trim();
       const signingSecret = secret.value.trim();
+      const appId = clientId.value.trim();
+      const appSecret = clientSecret.value.trim();
       const channel = picker.value().trim();
       const bad = picker.problem() ?? (botToken && !TOKEN_RE.test(botToken) ? 'A bot token starts with xoxb-.' : null)
         ?? (!botToken && !view.connected ? 'Paste the bot token first.' : null);
       if (bad) { state.error = bad; render(); return; }
       const change = {
-        ...(botToken && { botToken }), ...(signingSecret && { signingSecret }), ...(channel !== (view.channel ?? '') && { channel }),
+        ...(botToken && { botToken }), ...(signingSecret && { signingSecret }),
+        ...(appId && appId !== (view.clientId ?? '') && { clientId: appId }), ...(appSecret && { clientSecret: appSecret }), ...(channel !== (view.channel ?? '') && { channel }),
       };
       if (!Object.keys(change).length) { close(); return; }
       state.busy = true;
@@ -292,6 +302,7 @@
         const next = await W.postJson('/api/console-settings/slack', change);
         token.value = '';
         secret.value = '';
+        clientSecret.value = '';
         close();
         onSaved(next);
       } catch (err) {
