@@ -358,3 +358,17 @@ test('a first read that fails says why once, over the composer, and the thread g
   assert.match(textOf(find(chat.el, 'chat-stale')), /^Not up to date · not read yet: the session did not answer/);
   assert.match(textOf(find(chat.el, 'chat-thread')), /Reading the conversation…/);
 });
+
+test('a Chat hidden with show(null) makes no reads at all, however long, and reads at once when shown again', async () => {
+  const { chat, reads, fire } = load();
+  chat.show(session);
+  await fire(0);
+  reads[0].answer({ agent: 'claude', entries: [entry('user', 'Make it faster')], partial: false, writtenAt: 1 });
+  await settle();
+  chat.show(null);
+  for (const ms of [0, 1500, 5000, 15000]) await fire(ms);
+  assert.equal(reads.length, 1, 'nothing read while it is hidden');
+  chat.show(session);
+  await fire(0);
+  assert.equal(reads.length, 2, 'read at once when it is back');
+});

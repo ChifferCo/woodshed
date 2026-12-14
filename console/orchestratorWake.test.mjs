@@ -2,8 +2,11 @@
 // setting, and the real fleet with the batch's timer run by hand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 
-import { changesOf, createOrchestrators, noteFor, ORCHESTRATOR_DEFAULTS, prStandingOf, snapshotOf, statusOf, wakeAllowed, wakePlan, WAKE_BATCH_MS } from './orchestrator.mjs';
+import { changesOf, createOrchestrators, noteFor, ORCHESTRATOR_DEFAULTS, prStandingOf, snapshotOf, statusOf, UNSTARTED_ORCHESTRATOR, wakeAllowed, wakePlan, WAKE_BATCH_MS } from './orchestrator.mjs';
+import { createSessionStarts } from './sessionStarts.mjs';
+import { run as runCli } from '../session/startSessions.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createFleet } from './fleet.mjs';
 
@@ -134,11 +137,15 @@ function watchOnClock(start, { startAnswer = null, chips = new Map() } = {}) {
   const now = () => clock;
   const states = new Map();
   const typed = [];
+  // Each session's start token, as its container gets it (WOODSHED_START_TOKEN), for its `woodshed-session`.
+  const tokens = new Map();
   const launcher = {
     kind: 'fake',
     refFor: (id) => `c-${id}`,
     stopped: [],
-    async start() { return { ref: `c-${Math.random()}`, host: '127.0.0.1', termPort: 1, statusPort: 2 }; },
+    async start(id, env) {
+      if (env.WOODSHED_START_TOKEN) tokens.set(id, env.WOODSHED_START_TOKEN);
+      return { ref: `c-${Math.random()}`, host: '127.0.0.1', termPort: 1, statusPort: 2 }; },
     async find() { return null; },
     async taskState() { return { alive: true }; },
     async taskStates(refs) { return new Map(refs.map((ref) => [ref, { alive: !this.stopped.includes(ref) }])); },
@@ -186,7 +193,7 @@ function watchOnClock(start, { startAnswer = null, chips = new Map() } = {}) {
     await fleet.checkStarting();
     await fleet.tick();
   };
-  return { fleet, orchestrators, userSettings, states, typed, timers, calls, elapse, read, set: (when) => { clock = at(when); } };
+  return { fleet, orchestrators, userSettings, states, typed, tokens, timers, calls, elapse, read, set: (when) => { clock = at(when); } };
 }
 
 async function stoppedOrchestrator(run) {
@@ -454,4 +461,192 @@ test('a tainted session\'s note names its state only, never what its agent said'
   const told = run.typed.filter((t) => t.id === o.id).map((t) => t.text);
   assert.deepEqual(told, [`[Woodshed] Needs your person: "Check prod" (${a.id}) asks a question or waits for an approval.`]);
   assert.doesNotMatch(told[0], /42|1,234/);
+});
+
+test('an orchestrator on but never run gets a session\'s `reply --question`, and is started for it', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  // The console's session API on the same fleet, as installation.mjs makes it, and the session's own command line.
+  const starts = createSessionStarts({
+    fleet: run.fleet, config: { publicUrl: 'https://console.test' }, startMine: async () => ({ status: 403, body: {} }),
+    orchestratorOf: (login) => (run.userSettings.orchestrator(login).on ? run.orchestrators.sessionOf(login) : null),
+    orchestratorOn: (login) => run.userSettings.orchestrator(login).on,
+  });
+  const server = http.createServer((req, res) => starts.handle(req, res));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+    await run.read();
+    assert.equal(run.orchestrators.sessionOf('joel'), null, 'it has never run');
+    const cli = async (...argv) => {
+      const out = [];
+      const code = await runCli({
+        argv, env: { WOODSHED_CONSOLE_URL: `http://127.0.0.1:${server.address().port}` }, readFile: () => run.tokens.get(a.id),
+        stdout: { write: (t) => out.push(t) }, stderr: { write: (t) => out.push(t) },
+      });
+      return { code, out: out.join('') };
+    };
+
+    const asked = await cli('reply', '--question', 'Merge now, or after QA?');
+    assert.equal(asked.code, 0, asked.out);
+    assert.match(asked.out, /^Held for your person's orchestrator, which has not run yet: it gets it as it starts\. Your question starts it/);
+    assert.equal(a.askedOf, UNSTARTED_ORCHESTRATOR, 'the rail shows the session as asking');
+    assert.equal(run.timers.length, 1, 'the watch saw the question');
+
+    await run.elapse();
+    assert.equal(run.calls.start, 1, 'started for it, as When it runs `needed` lets it be');
+    const o = run.orchestrators.sessionOf('joel');
+    assert.ok(o && o.orchestrator);
+    assert.equal(a.askedOf, o.id, 'the question names it now');
+    assert.equal(a.forOrchestrator, null, 'nothing left held');
+    await run.read();
+    const told = run.typed.filter((t) => t.id === o.id).map((t) => t.text);
+    assert.equal(told.length, 2);
+    assert.match(told[0], new RegExp(`^\\[Message from session ${a.id} "Fix the sync", another session of your person's\\. Answer it with: woodshed-session send ${a.id} "<answer>"\\]\\nIts page: .*\\n\\nMerge now, or after QA\\?$`));
+    assert.equal(told[1], `[Woodshed] While you were stopped: "Fix the sync" (${a.id}) asked you a question, in its message typed in here.`);
+    assert.deepEqual(a.messages.map((m) => [m.dir, m.with, m.question, m.text]), [['out', o.id, true, 'Merge now, or after QA?']]);
+
+    // Once it runs, a reply goes to it as to any session.
+    const again = await cli('reply', 'And the changelog is done.');
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, new RegExp(`your person's orchestrator \\(session ${o.id}\\)`));
+    assert.equal(run.calls.start, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test('a message held for an orchestrator that never ran waits for its hours, and goes to the one they start', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  // Working hours with `off` outside them: a question at 20:00 starts nothing.
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  run.fleet.holdForOrchestrator(a, { at: 'x', said: 'Which branch?', text: '[Message from session …]\n\nWhich branch?', whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  await run.elapse();
+  assert.equal(run.calls.start, 0, 'outside its hours, with off: not started');
+  // Paused meanwhile: the question it had open goes, its message stays for the orchestrator.
+  await run.fleet.stop(a, 'idle for 1 h');
+  assert.equal(a.askedAt, null);
+  assert.equal(a.forOrchestrator.length, 1);
+  // Its person starts it (or its hours do): it gets the message.
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  await run.read();
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id).map((t) => t.text), ['[Message from session …]\n\nWhich branch?']);
+  assert.equal(a.forOrchestrator, null);
+});
+
+test('a console that restarts while a question waits for an orchestrator that never ran still starts one for it', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  run.fleet.holdForOrchestrator(a, { at: 'x', said: 'Which branch?', text: '[Message from session …]\n\nWhich branch?', whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  assert.equal(run.timers.length, 1);
+  // The console stops before the batch is up: its timer and what it gathered go with it. The next one's watch starts.
+  run.timers.length = 0;
+  const timers = [];
+  const calls = { start: 0 };
+  const again = createOrchestrators({
+    fleet: run.fleet, userSettings: run.userSettings, now: () => at('2026-12-09T20:00:20Z'), later: (fn, ms) => timers.push({ fn, ms }),
+    start: async (login) => {
+      calls.start += 1;
+      return { status: 201, body: await run.fleet.startPrivate({ owner: login, prompt: 'p', name: 'Orchestrator', orchestrator: true }) };
+    },
+    resume: async () => ({ status: 500, body: {} }),
+  });
+  again.watch();
+  assert.equal(timers.length, 1, 'the waiting question is gathered again');
+  for (const t of timers.splice(0)) await t.fn();
+  assert.equal(calls.start, 1);
+  // A question already asked of one that runs is not a change at a restart: its message is already in.
+  const once = createOrchestrators({ fleet: run.fleet, userSettings: run.userSettings, now: () => at('2026-12-09T20:01:00Z'), later: (fn, ms) => timers.push({ fn, ms }), start: async () => ({ status: 500, body: {} }), resume: async () => ({ status: 500, body: {} }) });
+  once.watch();
+  assert.equal(timers.length, 0);
+});
+
+test('a session that has seen production data since its message was held sends it nothing, and nothing stays held', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Check prod', name: 'Check prod' });
+  await run.read();
+  run.fleet.holdForOrchestrator(a, { at: 'x', said: 'Harmless', text: '[Message from session …]\n\nHarmless', whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  await run.elapse();
+  assert.equal(run.calls.start, 0, 'outside its hours, with off');
+  // Locked down afterwards (fleet.taint's record of it), then its person starts their orchestrator.
+  a.taintedAt = new Date(at('2026-12-09T20:05:00Z')).toISOString();
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  await run.read();
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id), [], 'nothing of it typed in');
+  assert.equal(a.forOrchestrator, null, 'and nothing left to send later');
+  assert.deepEqual(o.pendingMessages, []);
+});
+
+test('a held message stays on its sender until it went: a delivery cut short loses none, and the next sends the rest once', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  for (const said of ['First', 'Second']) run.fleet.holdForOrchestrator(a, { at: 'x', said, text: `[Message from session …]\n\n${said}`, whole: null, fileName: null, question: false });
+  // The console goes down as the first is sent: its send never finishes.
+  const send = run.fleet.send;
+  let cut = true;
+  run.fleet.send = (...args) => (cut ? Promise.reject(new Error('the console stopped')) : send(...args));
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(a.forOrchestrator.map((m) => m.said), ['First', 'Second'], 'nothing taken off it that did not go');
+  cut = false;
+  await run.read();
+  await run.read();
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id).map((t) => t.text), ['[Message from session …]\n\nFirst', '[Message from session …]\n\nSecond'], 'each once, in order');
+  assert.equal(a.forOrchestrator, null);
+  assert.equal(a.messages.length, 2);
+});
+
+test('a tainted session\'s held question starts nothing at a restart, and no longer waits for the orchestrator once one runs', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, when: 'needed' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Check prod', name: 'Check prod' });
+  await run.read();
+  run.fleet.holdForOrchestrator(a, { at: 'x', said: 'Harmless', text: '[Message from session …]\n\nHarmless', whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  a.taintedAt = new Date(at('2026-12-09T20:00:05Z')).toISOString();
+  const timers = [];
+  const again = createOrchestrators({ fleet: run.fleet, userSettings: run.userSettings, now: () => at('2026-12-09T20:00:20Z'), later: (fn, ms) => timers.push({ fn, ms }), start: async () => ({ status: 500, body: {} }), resume: async () => ({ status: 500, body: {} }) });
+  again.watch();
+  assert.equal(timers.length, 0, 'a restart gathers nothing for it');
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  assert.equal(a.forOrchestrator, null, 'dropped');
+  assert.equal(a.askedOf, o.id, 'its question names the one that runs: no restart starts one for it');
+});
+
+test('a held message a prompt left in the orchestrator\'s box is not taken as sent; the rest go after it', async () => {
+  const run = watchOnClock('2026-12-09T20:00:00Z');
+  run.userSettings.setOrchestrator('joel', { on: true, timeZone: 'Europe/Lisbon', outside: 'off' });
+  const a = await run.fleet.startPrivate({ owner: 'joel', prompt: 'Fix the sync', name: 'Fix the sync' });
+  await run.read();
+  for (const said of ['Which branch?', 'And the changelog?']) run.fleet.holdForOrchestrator(a, { at: 'x', said, text: `[Message from session …]\n\n${said}`, whole: null, fileName: null, question: true });
+  run.fleet.noteQuestion(a, { to: UNSTARTED_ORCHESTRATOR });
+  // As fleet.send answers when a prompt came up as the first was typed: it sits in the box, unsent. Then the prompt is gone.
+  const send = run.fleet.send;
+  let prompts = 1;
+  const outcomes = [];
+  run.fleet.send = async (...args) => {
+    const outcome = prompts-- > 0 ? 'in-box' : await send(...args);
+    outcomes.push(outcome);
+    return outcome;
+  };
+  const o = await run.fleet.startPrivate({ owner: 'joel', prompt: 'p', name: 'Orchestrator', orchestrator: true });
+  await run.read();
+  await run.read();
+  assert.equal(outcomes[0], 'in-box');
+  assert.deepEqual(run.typed.filter((t) => t.id === o.id).map((t) => t.text), ['[Message from session …]\n\nAnd the changelog?'], 'the first is in its box, not typed twice');
+  assert.deepEqual(a.messages.map((m) => m.text), ['And the changelog?'], 'only what went is noted as sent');
+  assert.equal(a.forOrchestrator, null);
 });

@@ -10,7 +10,12 @@
 //                         the sessions this one started (all=1: every private session of the person's it reaches),
 //                         newest first, and its starter. A session with no starter (its person started it themselves)
 //                         gets its person's orchestrator instead, while they have it on: `woodshed-session reply` goes
-//                         to whichever is given
+//                         to whichever is given. One that is on but has never run is named too, with `id: null` and
+//                         `notStarted: true`: there is no session yet to read or wait on, only to send to, below
+//   POST /orchestrator/messages  {"text", "question"?}: a message to the person's orchestrator, while they have it on.
+//                         One that has run is sent it as `/sessions/<id>/messages` would. One that never ran has it held
+//                         on the sending session (fleet.holdForOrchestrator), typed in once one runs; a question also
+//                         starts one, through the orchestrator's watch and by its When it runs setting (orchestrator.mjs)
 //   GET  /sessions/<id>   ->  {"session": <summary>}: one of them; 404 for any other
 //
 // And between a session and the others it reaches: every private session of the same person's (a coding session of
@@ -74,6 +79,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import agents from '../shared/agents.cjs';
 import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
 import { shownMemory } from './memoryNotice.mjs';
+import { ORCHESTRATOR_TITLE, UNSTARTED_ORCHESTRATOR } from './orchestrator.mjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -81,6 +87,11 @@ const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_PROMPT_CHARS = 20_000;
 const SESSION_PATH_RE = /^\/sessions\/([0-9a-f]{8})(?:\/(messages|wait|transcript|stop|resume|rename))?$/;
 const SHOW_PATH = '/sessions/show';
+const ORCHESTRATOR_MESSAGES_PATH = '/orchestrator/messages';
+// Messages one session holds for an orchestrator that has not run: a session that sends more is asking its person.
+export const MAX_HELD_FOR_ORCHESTRATOR = 5;
+// What a session is told of its person's orchestrator while it is on but has never run.
+const UNSTARTED_SUMMARY = Object.freeze({ id: null, title: ORCHESTRATOR_TITLE, status: 'not started', notStarted: true });
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
 // statusd types no more in one go (session/statusd.mjs, MAX_SEND_CHARS), less the line that says who sent it.
 export const MAX_MESSAGE_CHARS = 7500;
@@ -167,7 +178,7 @@ export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -221,11 +232,12 @@ async function readJson(req) {
  *   person must (cliSignIn.mjs, createWriteAccess). New session's project check asks nothing of the default project,
  *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
  *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}. `orchestratorOf` is the person's
- *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null
+ *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null; `orchestratorOn` whether they have it
+ *   on, run or not
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null,
+  orchestratorOf = () => null, orchestratorOn = () => false,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -290,14 +302,34 @@ export function createSessionStarts({
         req.resume();
         const starter = session.startedFrom ? reached(session, session.startedFrom) : null;
         const orchestrator = starter ? null : orchestratorFor(session);
+        const unstarted = !starter && !orchestrator && orchestratorUnstarted(session);
         const all = new URL(req.url, 'http://console').searchParams.get('all') === '1';
-        return reply(res, 200, { sessions: (all ? allOf(session) : startedBy(session)).map(summary), startedFrom: starter ? summary(starter) : null, orchestrator: orchestrator ? summary(orchestrator) : null });
+        return reply(res, 200, {
+          sessions: (all ? allOf(session) : startedBy(session)).map(summary), startedFrom: starter ? summary(starter) : null,
+          orchestrator: orchestrator ? summary(orchestrator) : unstarted ? UNSTARTED_SUMMARY : null,
+        });
       }
       if (req.method !== 'POST') return notFound(req, res);
       const read = await readJson(req);
       if (read.tooLarge) return reply(res, 413, { error: 'too large' });
       if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
       return start(res, session, read.body);
+    }
+    if (pathname === ORCHESTRATOR_MESSAGES_PATH) {
+      if (req.method !== 'POST') return notFound(req, res);
+      if (!(await allowed(session.owner)) || !(await canWrite(session.owner))) {
+        req.resume();
+        console.log('sessionStarts: refused', { from: session.id, action: 'orchestrator message', why: 'no longer allowed' });
+        return reply(res, 403, { error: `@${session.owner} can no longer use this console, or no longer writes to its repo` });
+      }
+      const read = await readJson(req);
+      if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+      if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+      // Read again here: one may have started since this session's GET /sessions.
+      const orchestrator = orchestratorFor(session);
+      if (orchestrator) return message(res, session, orchestrator, read.body);
+      if (!orchestratorUnstarted(session)) return reply(res, 404, { error: 'your person has no orchestrator on: ask your person here, and end your turn' });
+      return holdForOrchestrator(res, session, read.body);
     }
     const [, id, action = null] = SESSION_PATH_RE.exec(pathname);
     const other = reached(session, id);
@@ -416,6 +448,32 @@ export function createSessionStarts({
     const orchestrator = orchestratorOf(from.owner);
     if (!orchestrator?.orchestrator) return null;
     return reached(from, orchestrator.id);
+  }
+
+  /** @returns {boolean}  whether the person has their orchestrator on with none on the list: it has never run */
+  function orchestratorUnstarted(from) {
+    if (from.orchestrator || from.taintedAt) return false;
+    return Boolean(orchestratorOn(from.owner)) && !orchestratorOf(from.owner);
+  }
+
+  // To an orchestrator that has never run: kept on the sender, and typed in, in the order sent, once one runs
+  // (orchestrator.mjs, deliverHeld). A question is noted as asked of it, which the orchestrator's watch takes to start
+  // one, as its When it runs setting allows; until then the rail shows the sender as asking.
+  function holdForOrchestrator(res, from, body) {
+    const said = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!said) return reply(res, 400, { error: 'nothing to send' });
+    if (said.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
+    if ((from.forOrchestrator?.length ?? 0) >= MAX_HELD_FOR_ORCHESTRATOR) {
+      console.log('sessionStarts: refused', { from: from.id, action: 'orchestrator message', why: 'too many held' });
+      return reply(res, 429, { error: `${MAX_HELD_FOR_ORCHESTRATOR} messages already wait for your person's orchestrator, which has not run yet: ask your person here, and end your turn` });
+    }
+    const asks = body.question === true;
+    const typed = typedMessage({ from, to: { id: UNSTARTED_ORCHESTRATOR }, said, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
+    const at = new Date(now()).toISOString();
+    fleet.holdForOrchestrator(from, { at, said, text: typed.text, whole: typed.whole ?? null, fileName: typed.fileName ?? null, question: asks });
+    if (asks) fleet.noteQuestion?.(from, { to: UNSTARTED_ORCHESTRATOR });
+    console.log('sessionStarts: message', { from: from.id, to: UNSTARTED_ORCHESTRATOR, chars: said.length, outcome: 'held for an orchestrator that has not run', question: asks });
+    return reply(res, 200, { sentAt: at, held: true, notStarted: true, session: UNSTARTED_SUMMARY });
   }
 
   /** @returns {object[]}  every private session of the person's but this one, newest first */

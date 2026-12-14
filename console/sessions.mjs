@@ -682,7 +682,8 @@ export function statusUpdate(session, status, nowIso, { repos = [], memoryWords 
  * @returns {object}  the session as the browser sees it: no token, no endpoint
  */
 // The start token's hash too (sessionStarts.mjs): a page never needs it.
-export function publicSession({ token, terminalToken, startTokenHash, endpoint, pendingMessages, reportedPrUrl, agentOnlySend, ...rest }) {
+// What it holds for an orchestrator that has not run (fleet.holdForOrchestrator) is the session's words: the page gets none.
+export function publicSession({ token, terminalToken, startTokenHash, endpoint, pendingMessages, reportedPrUrl, agentOnlySend, forOrchestrator, ...rest }) {
   // Out of memory or near it, while it says so; the count the console keeps between notices is its own.
   rest.memory = shownMemory(rest);
   // A session whose image predates the Terminal tab has no shell ttyd to open.

@@ -484,7 +484,11 @@ URL on top of each env file's Repo settings values
   data` a session tainted since its start (`sessionStarts: refused, the session has seen production data`), and `no
   longer has write access to the repo on GitHub` its person's write access gone while they stay on People. `reply`
   saying `no session started this one, and your person has no orchestrator on` is a session its person started, with
-  their orchestrator off on My settings (or a console from before replies went to it). The console
+  their orchestrator off on My settings (or a console from before replies went to it). `Held for your person's
+  orchestrator, which has not run yet` is one that is on and never ran: the console logs `fleet: message held for an
+  orchestrator that has not run`, then once one runs `orchestrator: held message sent, it runs now` (or `held messages
+  dropped` for a sender tainted since); a question starts one through the watch (`started, something needs its
+  person`), unless its When it runs keeps it off (`not woken` with `why`), and waits for its hours then. The console
   logs `sessionStarts: session started` or `start refused` with `why`, and for `start checks` the `status` New session's
   own checks answered with, then the start's usual `fleet: session created` with `startedFrom`. A message between two sessions logs
   `sessionStarts: message` with its `outcome`: `queued` is held until the other is at its prompt (it works, waits in

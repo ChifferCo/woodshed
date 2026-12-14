@@ -42,7 +42,8 @@
   const TABS = [
     { key: 'needs', label: 'Needs you', groups: ['needs', 'fix', 'ready'] },
     { key: 'progress', label: 'In progress', groups: ['progress'] },
-    { key: 'all', label: 'All sessions', groups: [] },
+    // `All` alone on a narrow panel (the tab's `home-tab-more` gives way), so the three tabs show whole.
+    { key: 'all', label: 'All', more: ' sessions', groups: [] },
   ];
   // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
   const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
@@ -70,11 +71,12 @@
   const chattable = (s) => s.status === 'running'
     || (Boolean(s.conversationSavedAt) && !s.taintedAt && !['queued', 'starting', 'running', 'stopping'].includes(s.status));
 
+  // null when the browser lets the page read none (storage blocked): not an empty draft, which a box would take up.
   function readDraft(id) {
     try {
       return window.sessionStorage.getItem(DRAFT_KEY(id)) || '';
     } catch {
-      return '';
+      return null;
     }
   }
   function keepDraft(id, text) {
@@ -149,7 +151,7 @@
     const tabButtons = new Map(TABS.map((t) => [t.key, h('button', {
       type: 'button', role: 'tab', class: 'home-tab', 'data-tab': t.key,
       onclick: () => pickTab(t.key),
-    }, t.label, tabPills.get(t.key))]));
+    }, t.label, t.more ? h('span', { class: 'home-tab-more' }, t.more) : null, tabPills.get(t.key))]));
     // ‹ on the bar: on a phone it closes the sheet, and on the list's own page it goes back to Home.
     const barBack = h('button', {
       type: 'button', class: 'home-panel-icon home-panel-close', 'aria-label': 'Back to your orchestrator',
@@ -316,11 +318,21 @@
           button.disabled = false;
           refresh();
         }
-        field.value = readDraft(id);
+        field.value = readDraft(id) ?? '';
         box = { el: h('div', { class: 'home-answer' }, h('div', { class: 'home-answer-line' }, field, button), note), field, note, session: s };
         answerBoxes.set(id, box);
       }
       box.session = s;
+      // The draft is the session's, shared with its Chat (in this panel too) and its page's box: what was typed there
+      // since this box was made is in it now. Not under the person's own typing here, nor while a send is on its way.
+      if (document.activeElement !== box.field && !sending.has(s.id)) {
+        const draft = readDraft(s.id);
+        // With storage blocked there is no draft to follow: what is in the box stays, as in a private window.
+        if (draft !== null && box.field.value !== draft) {
+          box.field.value = draft;
+          W.fitField?.(box.field, 160);
+        }
+      }
       // A choice or an approval on its screen is answered there: a message sent now waits until it is.
       box.note.hidden = !screen;
       box.note.textContent = screen ? 'It shows a choice on its screen: Open it to pick one. A message sent here goes in after that.' : '';
@@ -741,6 +753,12 @@
 
     function drawTalk() {
       if (el.hidden || !orch) return;
+      // The list as a page of its own (⤢) hides the conversation: its Chat reads nothing while it is out of sight, and
+      // is shown again, read at once, when Home's two columns come back.
+      if (listPage()) {
+        chat?.show(null);
+        return;
+      }
       if (orch.none) {
         orchLine.hidden = true;
         chat?.show(null);

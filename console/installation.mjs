@@ -699,6 +699,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
     canWrite: (login) => startsWriteAccess.allowed(login),
     // A session its person started themselves replies to their orchestrator, while they have it on.
     orchestratorOf: (login) => (orchestrators && userSettings.orchestrator(login).on ? orchestrators.sessionOf(login) : null),
+    // On but never run: a session's message waits for it on the session, and a question starts it (orchestrator.mjs).
+    orchestratorOn: (login) => Boolean(orchestrators) && userSettings.orchestrator(login).on,
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,

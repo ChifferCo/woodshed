@@ -1368,7 +1368,12 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   while their orchestrator is on, the session API names it to the session (`GET /sessions`'s `orchestrator`), and
   `woodshed-session reply` and `reply --question` go to it, as a message from any session of theirs does (Sessions that
   start sessions, below). The session's rules (`session/prompt.md`) have it send a question there as well as asking in
-  its own terminal. With the orchestrator off, `reply` says `no session started this one, and your person has no
+  its own terminal. One that is on but has never run is named too, with no id (`notStarted: true`): `reply` sends to
+  `POST /orchestrator/messages`, which keeps the message on the sending session (`forOrchestrator`, five at most), and
+  types it into the first orchestrator to run, whoever starts it (`orchestrator: held message sent, it runs now`). A
+  question sent so reads as asked of the orchestrator, and the watch starts one for it as it wakes one (When it runs
+  `needed`, or outside the hours with `wake`); a message that is no question starts nothing. A console that restarts
+  with such a question open gathers it again as its watch starts, so the start is not lost with the batch's timer. With the orchestrator off, `reply` says `no session started this one, and your person has no
   orchestrator on: ask your person here` and sends nothing. A session the orchestrator started, `--separate` or not,
   keeps it as its starter (`startedFrom`) and replies to it as any started session does. A session with a starter
   replies to that starter, which follows it. A session that has seen production data sends nothing: its start token

@@ -163,7 +163,7 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const toasts = [];
   function element(tag) {
     const node = {
-      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false,
+      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false, style: {}, scrollHeight: 20,
       classList: {
         toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); },
         add(...names) { for (const name of names) this.toggle(name, true); },
@@ -203,6 +203,11 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const window = {
     WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), matchMedia: () => ({ matches: false }),
+    // The tab's drafts, which Home's Answer boxes share with each session's Chat (and its page's box).
+    sessionStorage: (() => {
+      const kept = new Map();
+      return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+    })(),
   };
   class Node { static [Symbol.hasInstance](x) { return typeof x === 'object' && x !== null && 'tag' in x; } }
   const fetch = (path, init = {}) => {
@@ -289,6 +294,8 @@ test('the panel\'s tabs: Needs you holds Needs you, Needs a fix and Ready to mer
   const tab = (key) => all(home.el).find((n) => n.attrs['data-tab'] === key);
   assert.equal(tab('needs').attrs['aria-selected'], 'true', 'Needs you is the tab Home opens on');
   assert.deepEqual(['needs', 'progress', 'all'].map((k) => tab(k).textContent), ['Needs you3', 'In progress1', 'All sessions5']);
+  // ` sessions` is a part of its own, which a narrow panel leaves out (style.css, homepanel): `All` and its count stay.
+  assert.deepEqual(tab('all').children.map((c) => (typeof c === 'object' ? [c.className, c.textContent] : c)), ['All', ['home-tab-more', ' sessions'], ['home-tab-count', '5']]);
   assert.deepEqual(all(find(home.el, 'home-summary')).filter((n) => n.className.startsWith('home-group is-')).map((n) => n.className), ['home-group is-needs', 'home-group is-fix', 'home-group is-ready']);
   assert.equal(find(home.el, 'home-panel-count').textContent, '3', 'the way to the panel carries the same count');
   pick('progress');
@@ -406,6 +413,24 @@ test('the list\'s own page shows the panel alone, its ‹ back to Home', () => {
   assert.equal(find(home.el, 'home-main').hidden, true, 'no chat');
   find(home.el, 'home-panel-close').listeners.click();
   assert.deepEqual(navigated, ['/home']);
+});
+
+test('the list\'s own page hides the orchestrator\'s Chat, so it reads nothing, and Home shows it again', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, chats, window } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  window.location = { search: '?view=list' };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you' })] } });
+  await settle();
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you' })] } });
+  const orchChat = chats.find((c) => c.shown.some((s) => s?.id === o.id));
+  assert.ok(!orchChat || orchChat.shown.at(-1) === null, 'never shown its conversation, or hidden: a hidden Chat (chat.js show(null)) reads nothing');
+  // Back to Home's two columns: its conversation, read again.
+  window.location = { search: '' };
+  home.update({ data: { login: 'allen', sessions: [o, mine('q', { state: 'needs-you', title: 'moved' })] } });
+  await settle();
+  const back = chats.find((c) => c.shown.some((s) => s?.id === o.id));
+  assert.equal(back?.shown.at(-1)?.id, o.id);
 });
 
 test('the summary is drawn again only when what it shows changed', () => {
@@ -545,6 +570,54 @@ test('an Answer box sends to the row\'s own session, as its message box does', a
   home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you' }), mine('b', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h' })] } });
   assert.equal(find(home.el, 'home-answer-note').hidden, false);
   assert.equal(find(home.el, 'home-answer-note').parent.parent.attrs['data-session'], 'a');
+});
+
+test('an Answer box takes up what was typed in the session\'s Chat in the panel since it was made', () => {
+  const asks = mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' });
+  const { home, find, window, doc } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it';
+  field.listeners.input();
+  assert.equal(window.sessionStorage.getItem('woodshed-draft:a'), 'Keep it', 'the session\'s draft');
+  // Open chat: its Chat (chat.js) reads the same draft as it shows, and keeps each change to it there.
+  find(home.el, 'home-open').listeners.click();
+  doc.activeElement = null;
+  window.sessionStorage.setItem('woodshed-draft:a', 'Keep it queued, and retry at six.');
+  // ‹ back to the list: the box shows the draft as it is now, not as it was when the box was made.
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
+  assert.equal(field.value, 'Keep it queued, and retry at six.');
+  // Sent from the Chat: the box is empty too.
+  find(home.el, 'home-open').listeners.click();
+  window.sessionStorage.removeItem('woodshed-draft:a');
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(field.value, '');
+  // Never under the person's own typing: a box with the focus keeps what is in it when the list is drawn again.
+  field.focus();
+  field.value = 'Fail it';
+  window.sessionStorage.setItem('woodshed-draft:a', 'something older');
+  home.update({ data: { login: 'allen', sessions: [asks, mine('b', { state: 'needs-you' })] } });
+  assert.equal(find(home.el, 'home-answer-field'), field);
+  assert.equal(field.value, 'Fail it');
+});
+
+test('with storage blocked, an unsent answer stays in its box when the list is drawn again', () => {
+  const asks = mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' });
+  const { home, find, window } = pane();
+  const blocked = () => { throw new Error('SecurityError: the operation is insecure'); };
+  window.sessionStorage = { getItem: blocked, setItem: blocked, removeItem: blocked };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it queued';
+  field.listeners.input();
+  // Out of the box, then its Chat opened and closed in the panel: the list is drawn again.
+  find(home.el, 'home-open').listeners.click();
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(find(home.el, 'home-answer-field'), field);
+  assert.equal(field.value, 'Keep it queued');
 });
 
 test('an Answer the console refuses comes back to the box', async () => {
