@@ -64,6 +64,7 @@ import { createRepoTriggers } from './repoTriggers.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createTodos } from './todos.mjs';
+import { createTodoSlack } from './todoSlack.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
 import { createSlackPeople } from './slackPeople.mjs';
 import { createAssigneePings } from './assigneePings.mjs';
@@ -616,6 +617,12 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const viewPrefs = createViewPrefs(store);
   // Each person's todos and the team's (todos.mjs), kept with the rest of the console's state.
   const todos = createTodos(store);
+  // Todos added from Slack, and their thread told when one is handed over or done (todoSlack.mjs): needs the bot token.
+  const todoSlack = slack.canReply ? createTodoSlack({
+    todos, slack, store, slackPeople, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null,
+    isMember: (login) => (members ? members.isMember(login) : true),
+  }) : null;
+  todoSlack?.start();
   // The Review tab reads the session's branch on its project's repo.
   const reviewSources = new Map();
   const projectReview = (session) => {
@@ -716,7 +723,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
     ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
   }) : null;
-  const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
+  const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, todoSlack, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
   const loops = createLoops();
 
   // Neither the poll nor the webhooks start without an App key: a message read then would fail its three tries and

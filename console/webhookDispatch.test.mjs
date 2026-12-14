@@ -112,3 +112,26 @@ test('messageToTrigger keeps the project of another project\'s message', () => {
   assert.equal(messageToTrigger({ ...label, project: 'tools' }, { label: 'woodshed' }).project, 'tools');
   assert.equal(messageToTrigger({ ...comment, project: 'tools' }, { label: 'woodshed' }).project, 'tools');
 });
+
+test('a todo mention and the todo shortcut go to todoSlack, any other mention to asks', async () => {
+  const seen = [];
+  const recorded = [];
+  const fleet = { webhooksAlive() {} };
+  const asks = { async handleMention(b) { seen.push(['ask', b.eventId]); return { outcome: 'started', sessionId: 's1' }; } };
+  const todoSlack = {
+    isCommand: (text) => /^<@B1> todo\b/.test(text),
+    async fromMention(b) { seen.push(['todo mention', b.eventId]); return { outcome: 'added', reason: 'added todo 0000000a' }; },
+    async fromShortcut(b) { seen.push(['todo shortcut', b.eventId]); return { outcome: 'added', reason: 'added todo 0000000b' }; },
+  };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet, asks, todoSlack, events: { record: (b, r) => recorded.push(r.outcome) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo rotate the key' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how do retries work?' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:1', text: 'x' }) });
+  assert.deepEqual(seen, [['todo mention', 'E1'], ['ask', 'E2'], ['todo shortcut', 'shortcut:1']]);
+  assert.deepEqual(recorded, ['added', 'started', 'added']);
+
+  const without = createWebhookDispatch({ label: 'woodshed', fleet, asks, events: { record: (b, r) => recorded.push(r.reason) } });
+  assert.equal(await without.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:2' }) }), true);
+  assert.equal(recorded.at(-1), 'Slack todos are off on this console');
+});

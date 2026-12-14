@@ -3251,12 +3251,13 @@ Console settings has one **Slack** group for all of it, a row each for the bot, 
 "Embedding the console"), the dialog first asks which way to connect; otherwise it opens on the own app's steps:
 
 1. **Create the app from this manifest**: the console makes a Slack app manifest (`slackManifest`) with the bot's
-   scopes (`app_mentions:read`, `channels:history`, `channels:read`, `chat:write`, `files:read`, `groups:read`,
-   `reactions:write`, `users:read`, `users:read.email`; the `channels:history` scope lets a question read the thread it was
+   scopes (`app_mentions:read`, `channels:history`, `channels:read`, `chat:write`, `commands`, `files:read`, `groups:read`,
+   `reactions:write`, `users:read`, `users:read.email`; `commands` is the "Add to Woodshed todos" message shortcut's
+   ("Todos from Slack" below); the `channels:history` scope lets a question read the thread it was
    asked in, and an app made before it is reinstalled with it: until then the console logs `slack: call refused`
    with `missing_scope` and `asks: thread not read`, and answers from the mention alone; `files:read` lets it pass on the
    thread's pictures, and without it each logs `asks: picture not fetched` with `Slack sent a page, not the file`), the Messages tab the assignee's direct messages need, and this console's events Request URL
-   with the `app_mention` bot event. The URL is the embedding program's (`slackEventsUrl`), else the provider's: the
+   with the `app_mention` bot event, which is its interactivity Request URL too, for the shortcut. The URL is the embedding program's (`slackEventsUrl`), else the provider's: the
    webhooks Lambda's function URL at `/slack` on AWS, the local receiver's `WOODSHED_LOCAL_WEBHOOK_URL` at `/slack`.
    With neither the manifest has no events, and the dialog says where the address comes from. Paste it at
    api.slack.com/apps, Create New App, From a manifest.
@@ -3663,6 +3664,47 @@ the Slack card"). An app made from its manifest already has the scopes (`app_men
 Request URL (on AWS, the `slack_events_url` Terraform output; Slack checks it at once) and the bot event
 `app_mention`; paste its **Signing Secret** in the dialog's third step. An app made by hand needs the same, then
 Replace keys with its signing secret. Invite the bot to the channels where people should ask.
+
+### Todos from Slack
+
+Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and its thread hears what became of it
+(`console/todoSlack.mjs`). It needs the bot token alone: no session API, and no session starts.
+
+- **`@woodshed todo …`** in any channel the bot is in. A mention whose text starts with `todo`, `add a todo` or `remind
+  me to` adds a todo instead of asking a question (`webhookDispatch.mjs` hands it to `todoSlack.mjs`, never to
+  `asks.mjs`). The title is the text after the command, or the thread's first message when there is none; Slack's
+  markup is read back into words (`titleFromSlack`). The owner is the asker's GitHub login, through the Slack link on
+  People, which must be confirmed, as for whose Claude a question spends (`slackPeople.mjs`, `askerFor`); `for @login`
+  or `for @slack-user` gives it to that person (a Slack user by their confirmed link), and `for the team` to the team.
+  Each owner must be on People. The todo links the thread, by `chat.getPermalink` (else a link built from the bot's
+  workspace), with `source: {kind: 'slack', url}`, and the bot replies in the thread: `Added to @x's todos: <title>`,
+  with a link to the todo's page (`<console>/todos/<id>`). Someone who is not a full member of the workspace gets the
+  sentence a question gets; someone not linked is told to have their Slack linked on People.
+- **"Add to Woodshed todos"**, a message shortcut on any message (the `commands` scope, and Interactivity with the same
+  Request URL as the events: the receiver tells a form post from an event). The Lambda, and the local receiver that
+  runs its handler, check it with the signing secret, answer Slack an empty 200 within its three seconds, and queue it
+  as `{source: 'slack', type: 'shortcut'}` (`toSlackInteraction`, callback id `woodshed_todo`, only this workspace's
+  people). The todo is the asker's, links the message, and is titled by the message's first line. The answer is a line
+  only the asker sees, through the shortcut's `response_url` (`hooks.slack.com` only), else `chat.postEphemeral`. An
+  app made before the shortcut has neither: add the `commands` scope, a message shortcut with callback id
+  `woodshed_todo` and Interactivity with the events Request URL, then reinstall it (the Slack card lists `commands` as
+  missing until then). A program that embeds the console with its own `slackEventsUrl` must take the form posts there
+  too.
+- **Back in the thread.** For a todo whose source, else its first Slack link, is a thread in the bot's own workspace
+  (the domain `auth.test` gives), the bot replies when it is handed over (`@a handed <title> to @b`, `… to the team`,
+  `@b took <title>`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
+  request merged). Only the title goes to the channel, never the notes or a hand-over's note. A todo linked to another
+  workspace is never posted about. Whoever a todo is handed to gets a direct message with the note, the thread's link
+  (own workspace only) and the todo's, when People links them to a Slack user (`slackUserFor`, as assignee pings do).
+  Each event is handled once (`state.json`'s `slackTodoEvents`); Slack's switch on Console settings drops these as it
+  drops questions.
+
+The console logs `webhooks: Slack todo received`, then `asks: todo added from Slack` with the todo's id, who added it,
+its owner and `from` (`mention` or `shortcut`), or `asks: todo refused` with `why`, and never the message's text. Back
+in the thread: `todoSlack: replied in the thread` with `what` (`handed over`, `done`), `todoSlack: new owner told`,
+`todoSlack: not posted` with Slack's error, `todoSlack: not posted, the thread is not in this console's workspace`,
+`todoSlack: no direct message, the new owner has no Slack link`, and `todoSlack: the bot's workspace not read`. The
+Lambda logs `webhooks: Slack shortcut queued` or `webhooks: Slack interaction ignored`.
 
 ## QA sessions
 

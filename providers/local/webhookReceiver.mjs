@@ -1,5 +1,6 @@
 // The local provider's way in for GitHub's webhooks and Slack's events: a small HTTP server of its own, beside the
-// console's, at the Lambda's paths (POST /github, POST /slack). It runs the Lambda's own handler
+// console's, at the Lambda's paths (POST /github, POST /slack, where Slack's interactivity, the todo shortcut, posts
+// too). It runs the Lambda's own handler
 // (../aws/webhooks/index.mjs, which stays there because Terraform zips that one file), so signatures, the events kept
 // and the messages made are the same, and hands each message to the console's dispatch (console/webhookDispatch.mjs)
 // as the SQS queue does on AWS.

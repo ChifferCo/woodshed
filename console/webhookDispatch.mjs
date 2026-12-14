@@ -38,8 +38,10 @@ export function messageToTrigger(message, { label }) {
 
 /**
  * @param {{label: string, config?: object|null, fleet: {handleWebhookTrigger: Function, handleQaLabel: Function, handleNeedsHuman: Function, webhooksAlive: Function},
- *          asks?: {handleMention: Function}|null, pulls?: {handle: Function}|null, events?: {record: Function},
+ *          asks?: {handleMention: Function}|null, todoSlack?: {fromMention: Function, fromShortcut: Function, isCommand: Function}|null,
+ *          pulls?: {handle: Function}|null, events?: {record: Function},
  *          appIdentity?: {available: boolean, login: () => Promise<string|null>}|null}} opts
+ *   `todoSlack` (todoSlack.mjs) takes a mention that starts with a todo command, and the todo shortcut, before `asks`.
  *   `events` keeps what happened to each message (webhookEvents.mjs); without `asks`, a Slack mention is dropped, and
  *   without `pulls` a pull request change; a result with `unrecorded` is left out of `events`. `appIdentity`
  *   (appIdentity.mjs) says whose comment a session's "Needs a human:" must be; without one, those are dropped.
@@ -68,7 +70,7 @@ export function pollMisses(body) {
 // The pull request events that may need the QA label added (fleet.qaAutoLabel).
 const AUTO_LABEL_EVENTS = new Set(['pull request opened', 'pull request ready_for_review']);
 
-export function createWebhookDispatch({ label, labelOf = null, config = null, fleet, asks = null, pulls = null, events = { record() {} }, appIdentity = null, webhookSwitch = null }) {
+export function createWebhookDispatch({ label, labelOf = null, config = null, fleet, asks = null, todoSlack = null, pulls = null, events = { record() {} }, appIdentity = null, webhookSwitch = null }) {
   // Every GitHub message below acts on an issue or pull request number, which means nothing without its repo: another
   // project's #12 is not the default project's #12. So a message about another project's repo carries that project's
   // name from here on (`project`), and one about a repo that is no project's is dropped. A message with no repo was
@@ -188,11 +190,21 @@ export function createWebhookDispatch({ label, labelOf = null, config = null, fl
   }
 
   function dispatchSlack(body, attempt) {
+    const forTodos = body.type === 'shortcut' || (body.type === 'mention' && Boolean(todoSlack?.isCommand(body.text)));
     // Kept in the events log: a mention is someone waiting for an answer that will not come.
-    if (body.type === 'mention' && webhookSwitch?.off('slack')) {
+    if ((body.type === 'mention' || body.type === 'shortcut') && webhookSwitch?.off('slack')) {
       webhookSwitch.dropped('slack');
       events.record(body, { outcome: 'ignored', reason: 'Slack questions are switched off on Console settings' });
       return true;
+    }
+    if (forTodos) {
+      if (!todoSlack) {
+        console.log('webhooks: Slack todo dropped, this console adds no todos from Slack', { type: body.type });
+        events.record(body, { outcome: 'ignored', reason: 'Slack todos are off on this console' });
+        return true;
+      }
+      console.log('webhooks: Slack todo received', { type: body.type, event: body.eventId ?? null, channel: body.channel ?? null });
+      return settle(body, () => (body.type === 'shortcut' ? todoSlack.fromShortcut(body) : todoSlack.fromMention(body)), body.eventId ?? null, attempt);
     }
     if (!asks || body.type !== 'mention') {
       console.log('webhooks: Slack message not for the console, deleted', { type: body.type ?? null, asks: Boolean(asks) });
