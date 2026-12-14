@@ -163,7 +163,7 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const toasts = [];
   function element(tag) {
     const node = {
-      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false,
+      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false, style: {}, scrollHeight: 20,
       classList: {
         toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); },
         add(...names) { for (const name of names) this.toggle(name, true); },
@@ -203,6 +203,11 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const window = {
     WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), matchMedia: () => ({ matches: false }),
+    // The tab's drafts, which Home's Answer boxes share with each session's Chat (and its page's box).
+    sessionStorage: (() => {
+      const kept = new Map();
+      return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+    })(),
   };
   class Node { static [Symbol.hasInstance](x) { return typeof x === 'object' && x !== null && 'tag' in x; } }
   const fetch = (path, init = {}) => {
@@ -545,6 +550,37 @@ test('an Answer box sends to the row\'s own session, as its message box does', a
   home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you' }), mine('b', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h' })] } });
   assert.equal(find(home.el, 'home-answer-note').hidden, false);
   assert.equal(find(home.el, 'home-answer-note').parent.parent.attrs['data-session'], 'a');
+});
+
+test('an Answer box takes up what was typed in the session\'s Chat in the panel since it was made', () => {
+  const asks = mine('a', { state: 'done', askedAt: '2026-12-09T10:00:00Z' });
+  const { home, find, window, doc } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [asks] } });
+  const field = find(home.el, 'home-answer-field');
+  field.value = 'Keep it';
+  field.listeners.input();
+  assert.equal(window.sessionStorage.getItem('woodshed-draft:a'), 'Keep it', 'the session\'s draft');
+  // Open chat: its Chat (chat.js) reads the same draft as it shows, and keeps each change to it there.
+  find(home.el, 'home-open').listeners.click();
+  doc.activeElement = null;
+  window.sessionStorage.setItem('woodshed-draft:a', 'Keep it queued, and retry at six.');
+  // ‹ back to the list: the box shows the draft as it is now, not as it was when the box was made.
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
+  assert.equal(field.value, 'Keep it queued, and retry at six.');
+  // Sent from the Chat: the box is empty too.
+  find(home.el, 'home-open').listeners.click();
+  window.sessionStorage.removeItem('woodshed-draft:a');
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(field.value, '');
+  // Never under the person's own typing: a box with the focus keeps what is in it when the list is drawn again.
+  field.focus();
+  field.value = 'Fail it';
+  window.sessionStorage.setItem('woodshed-draft:a', 'something older');
+  home.update({ data: { login: 'allen', sessions: [asks, mine('b', { state: 'needs-you' })] } });
+  assert.equal(find(home.el, 'home-answer-field'), field);
+  assert.equal(field.value, 'Fail it');
 });
 
 test('an Answer the console refuses comes back to the box', async () => {

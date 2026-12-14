@@ -321,6 +321,15 @@
         answerBoxes.set(id, box);
       }
       box.session = s;
+      // The draft is the session's, shared with its Chat (in this panel too) and its page's box: what was typed there
+      // since this box was made is in it now. Not under the person's own typing here, nor while a send is on its way.
+      if (document.activeElement !== box.field && !sending.has(s.id)) {
+        const draft = readDraft(s.id);
+        if (box.field.value !== draft) {
+          box.field.value = draft;
+          W.fitField?.(box.field, 160);
+        }
+      }
       // A choice or an approval on its screen is answered there: a message sent now waits until it is.
       box.note.hidden = !screen;
       box.note.textContent = screen ? 'It shows a choice on its screen: Open it to pick one. A message sent here goes in after that.' : '';
