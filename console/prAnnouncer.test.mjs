@@ -33,7 +33,7 @@ const UNEXPANDED_SKIP = {
 
 function setup({
   reviews = [verdict('APPROVED')], runs = allShards('success'), pull = {}, heard = false, files = ['app/page.tsx'], qaWaitMs, flowing = false,
-  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW }, ownApp = null, runsOnName = null,
+  gates = GATES, workflows = { '.github/workflows/e2e.yml': E2E_WORKFLOW }, ownApp = null, runsOnName = null, postedHere,
 } = {}) {
   let clock = Date.parse('2026-10-26T12:00:00.000Z');
   const github = {
@@ -83,7 +83,7 @@ function setup({
   const announcer = createPrAnnouncer({
     store, github, slack, gates: async (name, number) => (typeof holder.gates === 'function' ? holder.gates(name, number) : holder.gates), now: () => clock, events,
     ...(qaWaitMs && { qaWaitMs: () => qaWaitMs }), ...(ownApp && { ownApp: () => ownApp }), ...(runsOnName && { runsOnName: () => runsOnName }),
-    webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE,
+    webhooksFlowing: () => flowing, fallbackMs: 5 * MINUTE, ...(postedHere && { postedHere }),
   });
   const session = { id: 's1', prUrl: 'https://github.com/acme/app/pull/7', createdAt: '2026-10-26T11:00:00Z' };
   return { announcer, github, slack, store, session, told, dropped, gaveUp, holder, advance: (ms) => { clock += ms; } };
@@ -1868,3 +1868,52 @@ test('a sign-in that cannot be used posts nothing for the owner, and a post Slac
   assert.equal(posts.length, 2, 'the next commit that passes is tried');
   assert.equal(store.state.slackOwnerPosted.length, 1);
 });
+
+test('a reload\'s new announcer does not post again what the old one posted, though the old one\'s save was lost', async () => {
+  const postedHere = new Set();
+  const old = setup({ postedHere });
+  await old.announcer.track(old.session);
+  await old.announcer.check();
+  const reloaded = setup({ postedHere });
+  await reloaded.announcer.track(reloaded.session);
+  await reloaded.announcer.check();
+  assert.deepEqual([old.slack.posts.length, reloaded.slack.posts.length], [1, 0]);
+  assert.deepEqual(reloaded.store.state.slackPending, [], 'and the new copy stops waiting on it');
+});
+
+test('a reload\'s new announcer does not post an owner\'s pull request the old one posted', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const postedHere = new Set();
+  const posts = [];
+  const slack = { available: true, async postPr(pr) { posts.push(pr); return { channel: 'C0123ABCDEF', ts: '1.2' }; } };
+  const copy = async () => {
+    const { store, session, github } = setup({ reviews: [verdict('APPROVED')] });
+    const announcer = createPrAnnouncer({
+      store, github, slack, gates: async () => GATES, postedHere,
+      events: { feedback: () => true, ownerPost: () => ({ token: async () => 'xoxe-OWNER', channel: 'C0123ABCDEF' }), dropped: () => {} },
+    });
+    await announcer.track({ ...session, owner: 'joel' }, null, { watch: true });
+    await announcer.check();
+    return store;
+  };
+  await copy();
+  const reloaded = await copy();
+  assert.equal(posts.length, 1);
+  assert.equal(reloaded.state.slackOwnerPosted.length, 1, 'and the new copy keeps it, so it does not check again');
+});
+
+test('a post Slack throws on is posted at a later check, not taken as already posted', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const { announcer, slack, session, advance } = setup({ postedHere: new Set() });
+  const postPr = slack.postPr;
+  slack.postPr = async () => { throw new Error('ratelimited'); };
+  await announcer.track(session);
+  await announcer.check();
+  slack.postPr = postPr;
+  advance(5 * MINUTE);
+  await announcer.check();
+  assert.equal(slack.posts.length, 1);
+});
+
