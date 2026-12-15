@@ -151,3 +151,15 @@ test('a todo\'s words never reach the events log, switched off or not; a questio
   await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E3', text: '<@B1> todo the other secret' }) });
   assert.deepEqual(details, ['', 'how do retries work?', '']);
 });
+
+test('a todo dropped while Slack is switched off says todos, a question questions', async () => {
+  const reasons = [];
+  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'todo' }; }, async fromShortcut() { return { outcome: 'todo' }; } };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet: { webhooksAlive() {} }, asks: { async handleMention() { return { outcome: 'started' }; } }, todoSlack,
+    webhookSwitch: { off: () => true, dropped() {} }, events: { record: (b, r) => reasons.push(r.reason) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:1' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo x' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how?' }) });
+  assert.deepEqual(reasons, ['Slack todos are switched off on Console settings', 'Slack todos are switched off on Console settings', 'Slack questions are switched off on Console settings']);
+});

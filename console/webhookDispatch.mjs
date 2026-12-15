@@ -196,7 +196,7 @@ export function createWebhookDispatch({ label, labelOf = null, config = null, fl
     // Kept in the events log: a mention is someone waiting for an answer that will not come.
     if ((body.type === 'mention' || body.type === 'shortcut') && webhookSwitch?.off('slack')) {
       webhookSwitch.dropped('slack');
-      events.record(kept, { outcome: 'ignored', reason: 'Slack questions are switched off on Console settings' });
+      events.record(kept, { outcome: 'ignored', reason: `Slack ${forTodos ? 'todos' : 'questions'} are switched off on Console settings` });
       return true;
     }
     if (forTodos) {
