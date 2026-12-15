@@ -72,9 +72,13 @@ class Element extends Node {
     for (; n; n = n.parent) if (n === this) return true;
     return false;
   }
-  // Laid out unless it or a parent is hidden, as offsetParent says in a browser.
+  // Laid out unless it or a parent is hidden, or it is inside a closed <details> past its summary, as offsetParent
+  // says in a browser.
   get offsetParent() {
-    for (let n = this; n; n = n.parent) if (n.hidden) return null;
+    for (let n = this; n; n = n.parent) {
+      if (n.hidden) return null;
+      if (n.parent?.tag === 'details' && !n.parent.open && n.tag !== 'summary') return null;
+    }
     return this.doc.body;
   }
   all() { return this.children.flatMap((c) => (c instanceof Element ? [c, ...c.all()] : [])); }

@@ -2300,10 +2300,11 @@
         return;
       }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      // Opened first: a closed menu's rows are not laid out, so none would be found to go to.
+      if (!el.open) el.open = true;
       const rows = [...list.querySelectorAll('.filter-row')].filter((r) => r.offsetParent !== null);
       if (!rows.length) return;
       e.preventDefault();
-      if (!el.open) el.open = true;
       const at = rows.indexOf(document.activeElement);
       const next = at === -1 ? (e.key === 'ArrowUp' || e.key === 'End' ? rows.length - 1 : Math.max(0, rows.findIndex((r) => r.getAttribute('aria-pressed') === 'true')))
         : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
