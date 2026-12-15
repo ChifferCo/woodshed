@@ -1,6 +1,6 @@
 // Home (public/home.cjs), over the real common.js as the page loads it: the person's sessions sorted into Needs you,
-// Needs a fix, Ready to merge and In progress, the rail entry's word, and the marks for what moved
-// between two lists. All of it from the list alone, with no model call.
+// Ready to merge, Needs a fix and In progress, the first three the Inbox's cards, the rail entry's word, and the marks
+// for what moved between two lists. All of it from the list alone, with no model call.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,7 +44,8 @@ test('each session sits once, in the most urgent group that holds it', () => {
     { ...mine('review'), owner: null, trigger: 'review' },
   ];
   const summary = Home.summarize(sessions, opts);
-  assert.deepEqual(summary.sections.map((x) => x.key), ['needs', 'fix', 'ready', 'progress']);
+  assert.deepEqual(summary.sections.map((x) => x.key), ['needs', 'ready', 'fix', 'progress'], 'the Inbox\'s order: a question, what is one click from done, what needs a fix');
+  assert.equal(summary.inbox, 4, 'the Inbox holds the first three: In progress is the rail\'s');
   const where = Object.fromEntries(sessions.map((s) => [s.id, sectionOf(summary, s.id)]));
   assert.deepEqual(where, {
     asks: 'needs', failing: 'fix', changes: 'fix', ready: 'ready', draft: 'progress', working: 'progress',
@@ -52,9 +53,11 @@ test('each session sits once, in the most urgent group that holds it', () => {
   }, 'a question first even with an approved pull request; idle, merged, someone else\'s and a review run are left out');
   const row = (id) => summary.sections.flatMap((x) => x.rows).find((r) => r.s.id === id);
   assert.equal(row('asks').text, 'Keep it queued, or fail the sync?', 'what it waits on: its last message, on one line');
+  assert.equal(row('asks').question, 'Keep it queued, or fail the sync?', 'the question its card quotes');
+  assert.equal(row('asks').state, 'Needs you · asked you a question');
   assert.equal(row('failing').text, '2 of 46 checks failing');
   assert.equal(row('changes').text, 'Changes requested');
-  assert.equal(row('ready').text, 'Approved, 46 checks passed');
+  assert.equal(row('ready').text, 'Approved · 46 checks passed');
   assert.equal(row('draft').text, 'Draft, 31 of 46 checks passed, 15 running');
   assert.equal(row('working').text, 'Working, no pull request yet');
   assert.equal(summary.total, 8, 'every session of allen\'s but the review run counts towards a first visit');
@@ -76,7 +79,37 @@ test('a session paused on its question is in Needs you, after the live ones, and
   const paused = mine('paused', { status: 'stopped', state: 'needs-you', stopReason: 'idle for 1 h', stoppedAt: '2026-12-01T10:00:00Z' });
   const summary = Home.summarize([paused, mine('live', { state: 'needs-you' })], opts);
   assert.deepEqual(summary.sections[0].rows.map((r) => r.s.id), ['live', 'paused']);
-  assert.equal(summary.sections[0].rows[1].text, 'Paused on its question. Open its chat to resume it and answer.');
+  const [live, row] = summary.sections[0].rows;
+  assert.deepEqual([row.state, row.question, row.text], ['Paused · asked you a question', null, 'Open its chat to resume it and answer.']);
+  assert.deepEqual([live.state, live.question, live.text], ['Needs you · asks you something on its screen', null, 'It shows a choice or an approval on its screen: answer it in its chat.']);
+  const said = Home.summarize([{ ...paused, lastMessage: { role: 'claude', text: 'Fail it, or keep it queued?' } }], opts).sections[0].rows[0];
+  assert.deepEqual([said.state, said.question], ['Paused · asked you a question', 'Fail it, or keep it queued?'], 'a paused one quotes its question too');
+});
+
+test('a card quotes a few lines of a long question, the rest in its chat', () => {
+  const long = 'Should it retry? '.repeat(60).trim();
+  const row = Home.summarize([mine('a', { state: 'needs-you', lastMessage: { role: 'claude', text: long } })], opts).sections[0].rows[0];
+  assert.ok(row.question.length <= 360 && row.question.endsWith('…'), row.question.length);
+  assert.ok(long.startsWith(row.question.slice(0, -1)));
+});
+
+test('a card\'s age is of what it is about, and Needs a fix says whether its session is on it', () => {
+  const at = '2026-12-14T10:00:00Z';
+  assert.equal(Home.ageOf(mine('a', { lastMessage: { text: 'x', at } }), 'needs'), at);
+  assert.equal(Home.ageOf(mine('a', { askedAt: at }), 'needs'), at, 'a question asked of the session that started it');
+  assert.equal(Home.ageOf(mine('a', { stoppedAt: at }), 'needs'), null, 'a question\'s age is when it was asked, never a stop');
+  assert.equal(Home.ageOf(mine('a', { stoppedAt: at }), 'fix'), at);
+  assert.equal(Home.onIt(mine('a'), W), 'The session is on it: working');
+  assert.equal(Home.onIt(mine('a', { state: 'done' }), W), 'The session is not on it yet: done');
+});
+
+test('Home\'s address says which session its panel shows, and nothing else does', () => {
+  assert.equal(Home.inboxAddress('', '5747ed01'), '/home?session=5747ed01');
+  assert.equal(Home.inboxAddress('?view=list', '5747ed01'), '/home?view=list&session=5747ed01', 'the Inbox as a page keeps its view');
+  assert.equal(Home.inboxAddress('?session=5747ed01', null), '/home');
+  assert.equal(Home.openInAddress('?session=5747ed01'), '5747ed01');
+  assert.equal(Home.openInAddress('?session=../../x'), null, 'only a session id');
+  assert.equal(Home.openInAddress(''), null);
 });
 
 test('the rail\'s word: what needs you, then what is yours to merge or fix, then all clear, and nothing on a first visit', () => {
@@ -204,6 +237,8 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const window = {
     WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), matchMedia: () => ({ matches: false }),
+    // The page's address: Home's ?session says which session its panel shows. `navigate` (below) moves it.
+    location: new URL('http://console.test/home'),
     // The tab's drafts, which Home's Answer boxes share with each session's Chat (and its page's box).
     sessionStorage: (() => {
       const kept = new Map();
@@ -235,11 +270,20 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
     : typeof node === 'object' ? node.children.map((c) => find(c, cls)).find(Boolean) : null);
   const refreshed = [];
   const navigated = [];
-  const home = window.Woodshed.createHome({ refresh: () => refreshed.push(true), navigate: (href) => navigated.push(href), ...homeOpts });
-  // The panel's tab of that key, picked as a click does.
+  // A move within the page, as session.js's: the address changes, and Home is drawn again for it.
+  const navigate = (href) => {
+    navigated.push(href);
+    window.location = new URL(href, 'http://console.test/');
+    if (kept) home.update({ data: kept });
+  };
+  const home = window.Woodshed.createHome({ refresh: () => refreshed.push(true), navigate, ...homeOpts });
+  let kept = null;
+  const update = home.update;
+  home.update = (args) => { kept = args.data; update(args); };
   const all = (n) => (typeof n === 'object' ? [n, ...n.children.flatMap(all)] : []);
-  const pick = (key) => all(home.el).find((n) => n.attrs['data-tab'] === key).listeners.click();
-  return { home, find, all, pick, calls, chats, toasts, refreshed, navigated, doc, window, W: window.Woodshed };
+  // Home's address, as a link or a reload gives it.
+  const goTo = (href) => { window.location = new URL(href, 'http://console.test/'); if (kept) home.update({ data: kept }); };
+  return { home, find, all, goTo, calls, chats, toasts, refreshed, navigated, doc, window, W: window.Woodshed };
 }
 
 // A click on a node as the browser gives it: plain unless `mods` says (`metaKey`, `ctrlKey`, `shiftKey`, `button`).
@@ -289,31 +333,62 @@ test('with no conversation to put them in, the marks are a quiet list under the 
   assert.match(list.textContent, /Session a asks you something/);
 });
 
-test('the panel\'s tabs: Needs you holds Needs you, Needs a fix and Ready to merge, in that order, with their count', () => {
-  const { home, find, all, pick } = pane();
+test('the panel is the Inbox: Needs you, Ready to merge and Needs a fix as cards, in that order, each group with its count', () => {
+  const { home, find, all } = pane();
   home.show(true);
   const sessions = [
     mine('w'),
     mine('ok', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
     mine('f', { state: 'done', prs: [pr(7, { review: 'changes' })] }),
-    mine('q', { state: 'needs-you' }),
+    mine('q', { state: 'needs-you', lastMessage: { role: 'claude', text: 'Keep it queued?' } }),
     mine('idle', { state: 'done' }),
   ];
   home.update({ data: { login: 'allen', sessions } });
-  const tab = (key) => all(home.el).find((n) => n.attrs['data-tab'] === key);
-  assert.equal(tab('needs').attrs['aria-selected'], 'true', 'Needs you is the tab Home opens on');
-  assert.deepEqual(['needs', 'progress', 'all'].map((k) => tab(k).textContent), ['Needs you3', 'In progress1', 'All sessions5']);
-  // ` sessions` is a part of its own, which a narrow panel leaves out (style.css, homepanel): `All` and its count stay.
-  assert.deepEqual(tab('all').children.map((c) => (typeof c === 'object' ? [c.className, c.textContent] : c)), ['All', ['home-tab-more', ' sessions'], ['home-tab-count', '5']]);
-  assert.deepEqual(all(find(home.el, 'home-summary')).filter((n) => n.className.startsWith('home-group is-')).map((n) => n.className), ['home-group is-needs', 'home-group is-fix', 'home-group is-ready']);
+  assert.equal(find(home.el, 'home-inbox-title').textContent, 'Inbox3', 'its head: Inbox and its count');
+  assert.equal(find(home.el, 'home-inbox-count').className, 'home-inbox-count is-wait');
+  assert.ok(!all(home.el).some((n) => n.attrs?.role === 'tab' || n.attrs?.['data-tab']), 'no tabs');
+  const groups = all(find(home.el, 'home-summary')).filter((n) => n.className.startsWith('home-group is-'));
+  assert.deepEqual(groups.map((n) => [n.className, find(n, 'home-group-head').textContent]),
+    [['home-group is-needs', 'Needs you1'], ['home-group is-ready', 'Ready to merge1'], ['home-group is-fix', 'Needs a fix1']]);
+  assert.deepEqual(groups.map((n) => find(n, 'home-group-dot').className), ['home-group-dot is-needs', 'home-group-dot is-ready', 'home-group-dot is-fix']);
+  const cards = all(find(home.el, 'home-summary')).filter((n) => n.tag === 'li' && n.attrs['data-session']).map((n) => n.attrs['data-session']);
+  assert.deepEqual(cards, ['q', 'ok', 'f'], 'what is at work or idle is the rail\'s to list, not the Inbox\'s');
+  assert.equal(find(home.el, 'home-inbox-foot').textContent, 'That’s all that needs you. Everything else is in the list on the left.');
   assert.equal(find(home.el, 'home-panel-count').textContent, '3', 'the way to the panel carries the same count');
-  pick('progress');
-  assert.equal(tab('progress').attrs['aria-selected'], 'true');
-  assert.deepEqual(all(find(home.el, 'home-summary')).filter((n) => n.attrs['data-session']).map((n) => n.attrs['data-session']), ['w']);
-  pick('all');
-  const ids = all(find(home.el, 'home-summary')).filter((n) => n.attrs['data-session']).map((n) => n.attrs['data-session']);
-  assert.deepEqual(ids, ['w', 'ok', 'f', 'q', 'idle'], 'every session of the person\'s, the idle one too');
-  assert.ok(!find(home.el, 'home-group-head'), 'one group, which the tab names');
+});
+
+test('an empty Inbox is one line', () => {
+  const { home, find } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('w'), mine('idle', { state: 'done' })] } });
+  assert.equal(find(home.el, 'home-summary').textContent, 'Nothing needs you.');
+  assert.equal(find(home.el, 'home-inbox-count').hidden, true, 'no count');
+  assert.ok(!find(home.el, 'home-inbox-foot'));
+});
+
+test('each card says what to act on: the question quoted, what the review and checks say, what failed and whether its session is on it', () => {
+  const { home, find, all } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [
+    mine('q', { state: 'needs-you', lastMessage: { role: 'claude', text: 'Keep it queued,\n or fail the sync?', at: new Date(Date.now() - 12 * 60_000).toISOString() } }),
+    mine('ok', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    mine('f', { prs: [pr(7, { checks: { pass: 44, fail: 2, pending: 0, total: 46 } })] }),
+  ] } });
+  const card = (id) => all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === id);
+  const q = card('q');
+  assert.equal(find(q, 'home-item-state').textContent, 'Needs you · asked you a question');
+  const quote = find(q, 'home-quote');
+  assert.deepEqual([quote.tag, quote.textContent], ['blockquote', 'Keep it queued, or fail the sync?']);
+  assert.equal(find(q, 'home-item-age').textContent, '12 min ago');
+  assert.ok(!find(q, 'prchip'), 'a question has no chip to show');
+  const ok = card('ok');
+  assert.ok(find(ok, 'prchip'), 'its pull request\'s chip');
+  assert.equal(find(ok, 'home-item-meta').textContent, 'Approved · 46 checks passed', 'only what the console has read');
+  const link = find(ok, 'home-item-link');
+  assert.deepEqual([link.textContent, link.attrs.href, link.attrs.target], ['View on GitHub ↗', url(8), '_blank']);
+  const f = card('f');
+  assert.deepEqual(all(f).filter((n) => n.className?.startsWith('home-item-meta')).map((n) => [n.className, n.textContent]),
+    [['home-item-meta is-bad', '2 of 46 checks failing'], ['home-item-meta', 'The session is on it: working']]);
 });
 
 test('with only the orchestrator asking, the Needs you tab says where its question is', () => {
@@ -324,16 +399,18 @@ test('with only the orchestrator asking, the Needs you tab says where its questi
   assert.equal(find(home.el, 'home-summary').textContent, 'Your orchestrator asks you something: its question is the latest message in its chat.');
 });
 
-test('a row puts the session\'s own Chat in the panel under its head; ‹ goes back, and a tab goes back too', () => {
-  const { home, find, all, pick, chats, navigated } = pane({ menu: (button, s) => opened.push([button.attrs['data-menu-for'], s.id]) });
+test('a card\'s title puts the session\'s own Chat in the panel under its head, the address saying which; ‹ goes back', () => {
+  const { home, find, all, chats, navigated, window } = pane({ menu: (button, s) => opened.push([button.attrs['data-menu-for'], s.id]) });
   const opened = [];
   home.show(true);
   const q = mine('q', { state: 'needs-you', prs: [pr(4)] });
   home.update({ data: { login: 'allen', sessions: [q, mine('w')] } });
-  const open = find(home.el, 'home-row-open');
-  assert.deepEqual([open.tag, open.attrs.href, open.textContent], ['a', '/s/q', 'Session q'], 'the row\'s one link is its name, to its page');
-  clickOn(open);
-  assert.equal(find(home.el, 'home-summary').hidden, true, 'the list gives way');
+  const title = find(home.el, 'home-item-title');
+  assert.deepEqual([title.tag, title.attrs.href, title.textContent], ['a', '/s/q', 'Session q'], 'its title, a link to its page');
+  clickOn(title);
+  assert.deepEqual(navigated, ['/home?session=q'], 'the address says which session is open');
+  assert.equal(window.location.search, '?session=q');
+  assert.equal(find(home.el, 'home-summary').hidden, true, 'the Inbox gives way');
   assert.equal(find(home.el, 'home-sess').hidden, false);
   assert.equal(chats.length, 1, 'a Chat made for the panel (no orchestrator here)');
   assert.equal(chats[0].shown.at(-1).id, 'q', 'showing that session, as its Chat tab does');
@@ -346,34 +423,82 @@ test('a row puts the session\'s own Chat in the panel under its head; ‹ goes b
   assert.deepEqual(opened, [['home:q', 'q']], 'its ⋯ is the rail card\'s menu');
   assert.equal(find(home.el, 'home-panel-expand').attrs.href, '/s/q', '⤢ opens its page');
   chats[0].opts.openTerminal();
-  assert.deepEqual(navigated, ['/s/q?tab=tui'], 'its Chat\'s way to the TUI goes to its page');
+  assert.equal(navigated.at(-1), '/s/q?tab=tui', 'its Chat\'s way to the TUI goes to its page');
+  window.location = new URL('http://console.test/home?session=q');
   // Picked again with a new list: the same Chat, the session's new state.
   home.update({ data: { login: 'allen', sessions: [{ ...q, state: 'working' }, mine('w')] } });
   assert.equal(chats[0].shown.at(-1).state, 'working');
   find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(navigated.at(-1), '/home', '‹ takes the session out of the address');
   assert.equal(find(home.el, 'home-summary').hidden, false);
   assert.equal(chats[0].shown.at(-1), null, 'the Chat stops reading once it is not shown');
-  assert.equal(find(home.el, 'home-panel-expand').attrs.href, '/home?view=list', '⤢ opens the list as a page');
-  // At work now, it is under In progress; a tab picked over its Chat shows that tab's list.
-  pick('progress');
-  clickOn(find(home.el, 'home-row-open'));
+  assert.equal(find(home.el, 'home-panel-expand').attrs.href, '/home?view=list', '⤢ opens the Inbox as a page');
+});
+
+test('a session the address names opens in the panel, one in the Inbox or not: a pick from the rail, a reload, a shared link', () => {
+  const { home, find, chats, goTo } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' }), mine('w')] } });
+  goTo('/home?session=w');
   assert.equal(find(home.el, 'home-sess').hidden, false);
-  pick('needs');
-  assert.equal(find(home.el, 'home-sess').hidden, true);
-  assert.match(find(home.el, 'home-summary').textContent, /Nothing needs you/);
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session w', 'one at work, which the Inbox does not hold');
+  assert.equal(chats.at(-1).shown.at(-1).id, 'w');
+  goTo('/home?session=00000000');
+  assert.equal(find(home.el, 'home-sess').hidden, true, 'one not on the list: the Inbox');
+  goTo('/home');
+  assert.equal(find(home.el, 'home-summary').hidden, false);
+});
+
+test('a session picked while the panel is hidden shows it; back to the Inbox it is hidden again, as the person left it', () => {
+  const store = new Map([['woodshed-home-panel-hidden:allen', '1']]);
+  const { home, find, window, goTo } = pane();
+  window.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('w')] } });
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+  goTo('/home?session=w');
+  assert.ok(!home.el.className.includes('is-panel-hidden'));
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session w');
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+  assert.equal(store.get('woodshed-home-panel-hidden:allen'), '1', 'what the person picked is kept');
+  // ▸| with a session open hides the panel, the session out of the address with it.
+  store.delete('woodshed-home-panel-hidden:allen');
+  find(home.el, 'home-panel-show').listeners.click();
+  goTo('/home?session=w');
+  assert.ok(!home.el.className.includes('is-panel-hidden'));
+  find(home.el, 'home-panel-hide').listeners.click();
+  assert.equal(window.location.search, '', 'no session open');
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+  // An address naming no session on the list (a stale link) leaves a hidden panel hidden.
+  goTo('/home?session=00000000');
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+});
+
+test('on a phone a session the address names opens the sheet, and ‹ on its bar closes both', () => {
+  const { home, find, window, goTo, navigated } = pane();
+  window.matchMedia = () => ({ matches: true });
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('w')] } });
+  goTo('/home?session=w');
+  assert.ok(home.el.className.includes('is-sheet'));
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session w');
+  find(home.el, 'home-panel-close').listeners.click();
+  assert.equal(navigated.at(-1), '/home');
+  assert.ok(!home.el.className.includes('is-sheet'));
 });
 
 test('a session whose conversation cannot show opens its head, which says so, and an open one that stops says so', () => {
   const { home, find, chats } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [mine('s', { status: 'starting', state: null, prs: [pr(3, { review: 'changes' })] })] } });
-  clickOn(find(home.el, 'home-row-open'));
+  clickOn(find(home.el, 'home-item-title'));
   assert.equal(find(home.el, 'home-sess').hidden, false, 'its head, in the panel');
   assert.equal(find(home.el, 'home-sess-title').attrs.href, '/s/s', 'its name a link to its page');
   assert.match(find(find(home.el, 'home-sess'), 'home-talk-note').textContent, /shows here once it runs/);
   find(home.el, 'home-sess-back').listeners.click();
   home.update({ data: { login: 'allen', sessions: [mine('s', { state: 'needs-you' })] } });
-  clickOn(find(home.el, 'home-row-open'));
+  clickOn(find(home.el, 'home-item-title'));
   home.update({ data: { login: 'allen', sessions: [mine('s', { status: 'stopped', state: 'needs-you' })] } });
   assert.equal(chats[0].shown.at(-1), null);
   assert.equal(find(find(home.el, 'home-sess'), 'home-talk-note').hidden, false);
@@ -448,13 +573,13 @@ test('the summary is drawn again only when what it shows changed', () => {
   const { home, find } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you' })] } });
-  const card = find(home.el, 'home-card');
+  const card = find(home.el, 'home-items');
   assert.ok(card);
   // A list with only a reading the summary does not show (the machine's usage) leaves it as it was.
   home.update({ data: { login: 'allen', sessions: [mine('a', { state: 'needs-you', usage: { cpu: 3 } })] } });
-  assert.equal(find(home.el, 'home-card'), card, 'the same element: the keyboard keeps its place');
+  assert.equal(find(home.el, 'home-items'), card, 'the same element: the keyboard keeps its place');
   home.update({ data: { login: 'allen', sessions: [mine('a'), mine('b', { state: 'needs-you' })] } });
-  assert.notEqual(find(home.el, 'home-card'), card, 'a session that moved group is drawn');
+  assert.notEqual(find(home.el, 'home-items'), card, 'a session that moved group is drawn');
 });
 
 test('a row is not marked moved for what changed since the list kept from the last visit, only after', () => {
@@ -593,7 +718,7 @@ test('an Answer box takes up what was typed in the session\'s Chat in the panel 
   field.listeners.input();
   assert.equal(window.sessionStorage.getItem('woodshed-draft:a'), 'Keep it', 'the session\'s draft');
   // Open chat: its Chat (chat.js) reads the same draft as it shows, and keeps each change to it there.
-  clickOn(find(home.el, 'home-row-open'));
+  clickOn(find(home.el, 'home-item-title'));
   doc.activeElement = null;
   window.sessionStorage.setItem('woodshed-draft:a', 'Keep it queued, and retry at six.');
   // ‹ back to the list: the box shows the draft as it is now, not as it was when the box was made.
@@ -601,7 +726,7 @@ test('an Answer box takes up what was typed in the session\'s Chat in the panel 
   assert.equal(find(home.el, 'home-answer-field'), field, 'the same box');
   assert.equal(field.value, 'Keep it queued, and retry at six.');
   // Sent from the Chat: the box is empty too.
-  clickOn(find(home.el, 'home-row-open'));
+  clickOn(find(home.el, 'home-item-title'));
   window.sessionStorage.removeItem('woodshed-draft:a');
   find(home.el, 'home-sess-back').listeners.click();
   assert.equal(field.value, '');
@@ -625,7 +750,7 @@ test('with storage blocked, an unsent answer stays in its box when the list is d
   field.value = 'Keep it queued';
   field.listeners.input();
   // Out of the box, then its Chat opened and closed in the panel: the list is drawn again.
-  clickOn(find(home.el, 'home-row-open'));
+  clickOn(find(home.el, 'home-item-title'));
   find(home.el, 'home-sess-back').listeners.click();
   assert.equal(find(home.el, 'home-answer-field'), field);
   assert.equal(field.value, 'Keep it queued');
@@ -741,9 +866,9 @@ test('Resume is in a stopped session\'s Chat, never on its row: the head has it 
   home.update({ data: fixing() });
   assert.ok(!find(home.el, 'resume-it'), 'a running session has no Resume');
   home.update({ data: fixing({ status: 'stopped', stoppedAt: '2026-12-01T10:00:00Z' }) });
-  assert.ok(!find(find(home.el, 'home-summary'), 'resume-it'), 'no Resume on the row');
-  assert.ok(!find(home.el, 'home-actions'), 'nor anything else: Tell it to fix is for a running one');
-  clickOn(find(home.el, 'home-row-open'));
+  assert.ok(!find(find(home.el, 'home-summary'), 'resume-it'), 'no Resume on the card');
+  assert.ok(!find(home.el, 'home-fix'), 'nor Tell it to fix, which is for a running one');
+  clickOn(find(home.el, 'home-item-title'));
   const head = find(home.el, 'home-sess-head');
   assert.ok(find(head, 'resume-it'), 'its head has Resume, as it kept no conversation');
   assert.equal(find(head, 'home-sess-word').textContent, 'Stopped');
@@ -755,84 +880,8 @@ test('Resume is in a stopped session\'s Chat, never on its row: the head has it 
   assert.ok(foot.some((part) => find(part, 'resume-it')), 'its Chat\'s foot has Resume');
 });
 
-test('In progress and All sessions fold their ended sessions into Stopped; live, queued and paused ones stay, and what needs you never folds', () => {
-  const ago = { stoppedAt: '2026-12-01T10:00:00Z' };
-  const sessions = [
-    mine('live'),
-    mine('queued', { status: 'queued', state: null }),
-    mine('idle', { state: 'done' }),
-    mine('paused', { status: 'stopped', stopReason: 'idle for 2 h', ...ago }),
-    mine('stopped', { status: 'stopped', stoppedBy: 'allen', ...ago }),
-    mine('failed', { status: 'failed', ...ago }),
-    mine('draft', { status: 'stopped', stoppedBy: 'allen', prs: [pr(3, { state: 'draft' })], ...ago }),
-    mine('ready', { status: 'stopped', stoppedBy: 'allen', prs: [pr(4, { review: 'approved' })], ...ago }),
-  ];
-  const summary = Home.summarize(sessions, opts);
-  const ids = (nodes) => nodes.map((n) => n.row.s.id);
-  assert.deepEqual(ids(summary.all.tree), ['live', 'queued', 'idle', 'paused', 'ready']);
-  assert.deepEqual(ids(summary.all.stopped), ['stopped', 'failed', 'draft']);
-  assert.equal(summary.all.rows.length, 8, 'All sessions still counts every session');
-  const progress = summary.sections.find((x) => x.key === 'progress');
-  assert.deepEqual(ids(progress.tree), ['live', 'queued']);
-  assert.deepEqual(ids(progress.stopped), ['draft']);
-  assert.equal(summary.counts.progress, 3, 'In progress still counts its stopped ones');
-  assert.deepEqual(summary.sections.find((x) => x.key === 'ready').stopped, [], 'what is the person\'s to act on never folds');
-  // A shared session someone stopped folds; one the console paused stays, as a private one does.
-  const shared = (id, fields) => ({ id, title: id, startedBy: 'allen', assignee: 'allen', repo: 'acme/app', status: 'stopped', kept: true, prs: [], ...ago, ...fields });
-  const both = Home.summarize([shared('sp'), shared('ss', { stoppedBy: 'allen' })], opts);
-  assert.deepEqual([ids(both.all.tree), ids(both.all.stopped)], [['sp'], ['ss']]);
-});
-
-test('the Stopped group is closed at first, `Stopped · 3 ▸`, and opening it is remembered in the browser for the person', () => {
-  const store = new Map();
-  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
-  const { home, find, all, pick, doc, window } = pane();
-  window.localStorage = storage;
-  const ago = { stoppedAt: '2026-12-01T10:00:00Z', stoppedBy: 'allen' };
-  const data = { login: 'allen', sessions: [mine('live'), mine('s1', { status: 'stopped', ...ago }), mine('s2', { status: 'failed', ...ago }), mine('s3', { status: 'stopped', ...ago })] };
-  home.show(true);
-  home.update({ data });
-  pick('all');
-  assert.equal(find(home.el, 'home-tab-count') && all(home.el).find((n) => n.attrs['data-tab'] === 'all').textContent, 'All sessions4', 'the tab counts every session');
-  const fold = find(home.el, 'home-fold');
-  const head = find(fold, 'home-fold-head');
-  assert.deepEqual([head.tag, head.textContent, head.attrs['aria-expanded']], ['button', 'Stopped · 3▸', 'false']);
-  assert.ok(!find(fold, 'home-rows'), 'closed: no rows');
-  assert.deepEqual(all(find(home.el, 'is-all')).filter((n) => n.attrs['data-session']).map((n) => n.attrs['data-session']), ['live'], 'the live one alone above it');
-  head.listeners.click();
-  const open = find(find(home.el, 'home-fold'), 'home-fold-head');
-  assert.equal(open.attrs['aria-expanded'], 'true');
-  assert.equal(doc.activeElement, open, 'the keyboard stays on its head');
-  const rows = all(find(home.el, 'home-fold')).filter((n) => n.attrs['data-session']);
-  assert.deepEqual(rows.map((n) => n.attrs['data-session']), ['s1', 's2', 's3']);
-  assert.ok(rows.every((n) => n.className.split(' ').includes('is-stopped')), 'quiet, as the rail\'s stopped card');
-  assert.deepEqual(rows.map((n) => find(n, 'home-row-text').textContent), ['Stopped', 'Failed', 'Stopped'], 'each with its status word');
-  assert.deepEqual([...store], [['woodshed-home-stopped-open:allen', '1']]);
-  // Another page of the same browser opens it, for that person alone.
-  const again = pane();
-  again.window.localStorage = storage;
-  again.home.show(true);
-  again.home.update({ data });
-  again.pick('all');
-  assert.equal(again.find(again.home.el, 'home-fold-head').attrs['aria-expanded'], 'true');
-  const other = pane();
-  other.window.localStorage = storage;
-  other.home.show(true);
-  other.home.update({ data: { ...data, login: 'bea', onePerson: true } });
-  other.pick('all');
-  assert.equal(other.find(other.home.el, 'home-fold-head').attrs['aria-expanded'], 'false', 'someone else\'s is their own');
-  // Folding it again forgets it.
-  find(home.el, 'home-fold-head').listeners.click();
-  assert.equal(store.size, 0);
-  // In progress folds the same way, under its own group.
-  pick('progress');
-  home.update({ data: { login: 'allen', sessions: [mine('w'), mine('d', { status: 'stopped', prs: [pr(5, { state: 'draft' })], ...ago })] } });
-  assert.equal(find(find(home.el, 'home-fold'), 'home-fold-head').textContent, 'Stopped · 1▸');
-  assert.equal(find(find(home.el, 'is-progress'), 'count').textContent, '2', 'the group counts its stopped one too');
-});
-
-test('a row is one button, its name over the whole row; Needs you keeps Answer and Needs a fix Tell it to fix, and nothing says Open', () => {
-  const { home, find, all, pick } = pane();
+test('a card holds its controls: Open chat on each, Answer on Needs you, View on GitHub on Ready to merge, Tell it to fix on Needs a fix', () => {
+  const { home, find, all } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [
     mine('q', { state: 'needs-you' }),
@@ -840,47 +889,43 @@ test('a row is one button, its name over the whole row; Needs you keeps Answer a
     mine('r', { state: 'done', prs: [pr(2, { review: 'approved' })] }),
     mine('w'),
   ] } });
-  const buttons = (row) => all(row).filter((n) => n.tag === 'button' || n.className.split(' ').includes('home-row-open'));
-  const rowOf = (id) => all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === id);
-  assert.deepEqual(buttons(rowOf('q')).map((b) => b.textContent), ['Session q', 'Send'], 'Needs you: the row, and its Answer\'s Send');
-  assert.ok(find(rowOf('q'), 'home-answer-field'));
-  assert.deepEqual(buttons(rowOf('f')).map((b) => b.textContent), ['Session f', 'Tell it to fix']);
-  assert.deepEqual(buttons(rowOf('r')).map((b) => b.textContent), ['Session r']);
-  for (const id of ['q', 'f', 'r']) {
-    const open = find(rowOf(id), 'home-row-open');
-    assert.deepEqual([open.tag, open.attrs.href], ['a', `/s/${id}`], 'a real link: Tab reaches it and Enter follows it, as a click');
-  }
-  pick('progress');
-  assert.deepEqual(buttons(rowOf('w')).map((b) => b.textContent), ['Session w']);
-  pick('all');
-  assert.ok(!all(home.el).some((n) => typeof n === 'object' && /^Open( chat)?$/.test(n.textContent)), 'no Open or Open chat anywhere');
-  // Pressed as a keyboard does (a link's Enter is its plain click): the panel shows its Chat, not the page.
-  assert.equal(clickOn(find(rowOf('w'), 'home-row-open')).followed, false, 'the link is not followed');
-  assert.equal(find(home.el, 'home-sess').hidden, false);
-  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session w');
+  const controls = (card) => all(card).filter((n) => n.tag === 'button' || n.tag === 'a').map((b) => b.textContent);
+  const cardOf = (id) => all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === id);
+  assert.deepEqual(controls(cardOf('q')), ['Session q', 'Send', 'Open chat']);
+  assert.ok(find(cardOf('q'), 'home-answer-field'));
+  assert.deepEqual(controls(cardOf('f')), ['PR #1✗', 'Session f', 'Open chat', 'Tell it to fix']);
+  assert.deepEqual(controls(cardOf('r')), ['PR #2✓', 'Session r', 'Open chat', 'View on GitHub ↗']);
+  assert.ok(!cardOf('w'), 'one at work has no card');
+  assert.ok(!all(home.el).some((n) => n.className?.includes?.('home-row-open')), 'a card is not one button: it holds controls');
+  // Open chat, and its title pressed as a keyboard does (a link's Enter is its plain click): the panel shows its Chat.
+  find(cardOf('r'), 'home-open').listeners.click();
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session r');
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(clickOn(find(cardOf('f'), 'home-item-title')).followed, false, 'the link is not followed');
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session f');
 });
 
-test('a row clicked with cmd, ctrl or shift, or the middle button, is the link\'s own: the session\'s page, the panel as it was', () => {
+test('a card\'s title clicked with cmd, ctrl or shift, or the middle button, is the link\'s own: the session\'s page, the panel as it was', () => {
   const { home, find, all, chats, navigated } = pane();
   home.show(true);
   const q = mine('q', { state: 'needs-you', prs: [pr(4)] });
   home.update({ data: { login: 'allen', sessions: [q, mine('w')] } });
-  const open = find(home.el, 'home-row-open');
+  const open = find(home.el, 'home-item-title');
   // A middle click is an `auxclick`, not a `click`: the browser follows the link with no listener asked.
   for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
     assert.equal(clickOn(open, mods).followed, true, `${JSON.stringify(mods)}: the browser follows /s/q, in a new tab or window`);
   }
   assert.equal(open.attrs.href, '/s/q');
-  assert.equal(find(home.el, 'home-sess').hidden, true, 'the panel keeps its list');
+  assert.equal(find(home.el, 'home-sess').hidden, true, 'the panel keeps the Inbox');
   assert.equal(chats.length, 0, 'no Chat made');
   assert.deepEqual(navigated, [], 'nor does Home navigate this tab');
-  // A shared row's other names are links to their own pages, too: two sessions on one approved pull request are one row.
+  // A shared card's other names are links to their own pages, too: two sessions on one approved pull request are one card.
   const shared = pr(5, { review: 'approved' });
   home.update({ data: { login: 'allen', sessions: [mine('r', { state: 'done', prs: [shared] }), mine('p', { state: 'done', prs: [shared] })] } });
-  const row = all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === 'r');
-  assert.ok(find(row, 'home-row-and'), 'one row, its names joined');
-  const names = all(row).filter((n) => n.className.split(' ').includes('home-row-title'));
-  assert.deepEqual(names.map((n) => [n.tag, n.attrs.href, n.className.includes('home-row-open')]), [['a', '/s/r', true], ['a', '/s/p', false]]);
+  const card = all(home.el).find((n) => n.tag === 'li' && n.attrs['data-session'] === 'r');
+  assert.ok(find(card, 'home-row-and'), 'one card, its names joined');
+  const names = all(card).filter((n) => n.className === 'home-item-title');
+  assert.deepEqual(names.map((n) => [n.tag, n.attrs.href]), [['a', '/s/r'], ['a', '/s/p']]);
   assert.equal(clickOn(names[1], { metaKey: true }).followed, true);
   assert.equal(clickOn(names[1]).followed, false);
   assert.equal(find(home.el, 'home-sess-title').textContent, 'Session p', 'a plain click opens that one\'s Chat');
@@ -933,25 +978,16 @@ test('a parent that is not live, or someone else\'s, nests nothing, as on the ra
   assert.deepEqual(shape(Home.summarize(apart, opts).sections[0].tree), [{ row: ['p'] }, { row: ['k'] }]);
 });
 
-test('the page draws a section\'s tree: a head line with its count, rows indented under it, and both names on a shared row', () => {
-  const { home, find, pick } = pane();
+test('the Inbox draws a section\'s rows as cards, flat, and both names on a shared pull request\'s card', () => {
+  const { home, find, all } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: family() } });
   const ready = find(home.el, 'is-ready');
-  const head = find(ready, 'is-head');
-  assert.equal(head.attrs['data-session'], 'p');
-  assert.equal(find(head, 'home-group-count').textContent, '2 of 5 sessions');
-  const sub = find(ready, 'home-sub');
-  assert.equal(sub.attrs['aria-label'], 'Started from Plan the billing page');
-  const titles = [];
-  const walk = (n) => { if (typeof n !== 'object') return; if (n.className.split(' ').includes('home-row-title')) titles.push(n.textContent); n.children.forEach(walk); };
-  walk(sub);
+  assert.deepEqual(all(ready).filter((n) => n.tag === 'li').map((n) => n.attrs['data-session']), ['ready1', 'alone'], 'a card a pull request, unnested');
+  const titles = all(all(ready).find((n) => n.tag === 'li')).filter((n) => n.className === 'home-item-title').map((n) => n.textContent);
   assert.deepEqual(titles, ['Session ready1', 'Session ready2']);
-  // The parent's own row carries the count when it is in the section, under the In progress tab.
-  pick('progress');
-  const progress = find(home.el, 'is-progress');
-  assert.equal(find(progress, 'home-group-count').textContent, '1 of 5 sessions');
-  assert.ok(!find(progress, 'is-head'));
+  assert.equal(find(find(ready, 'home-group-head'), 'count').textContent, '3', 'the count is of sessions');
+  assert.ok(!find(home.el, 'is-progress'), 'In progress is the rail\'s');
 });
 
 test('a session on two pull requests joins both their rows, so each pull request is drawn once', () => {
@@ -987,4 +1023,23 @@ test('three generations on one pull request are one row, led by the eldest, and 
   const sessions = [mine('c', { startedFrom: 'm', prs: draft() }), mine('m', { startedFrom: 'g', prs: draft() }), mine('g', { prs: draft() })];
   const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
   assert.deepEqual(shape(tree), [{ row: ['g', 'c', 'm'] }]);
+});
+
+test('on Home a rail card opens its session in the panel, a modified click its page in a new tab, and off Home as ever', () => {
+  const plain = { metaKey: false, ctrlKey: false, shiftKey: false, button: 0 };
+  const pick = (event, onHome = true, search = '') => Home.railPick({ onHome, event: { ...plain, ...event }, id: '5747ed04', href: '/s/5747ed04', search });
+  assert.deepEqual(pick({}), { open: 'panel', href: '/home?session=5747ed04' });
+  assert.deepEqual(pick({}, true, '?view=list&session=5747ed01'), { open: 'panel', href: '/home?view=list&session=5747ed04' }, 'another one picked: it takes the place, the Inbox page kept');
+  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+    assert.deepEqual(pick(mods), { open: 'tab', href: '/s/5747ed04' }, JSON.stringify(mods));
+  }
+  assert.equal(pick({}, false), null, 'off Home the rail does as it always did');
+  assert.equal(pick({ metaKey: true }, false), null);
+  // session.js asks it for a card's click, its middle button, and its name's plain click, and outlines the open one.
+  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
+  assert.match(source, /const pick = window\.WoodshedHome\.railPick\(\{ onHome, event: e, id: s\.id, href, search: window\.location\.search \}\);/);
+  assert.equal(source.match(/if \(homePick\(e, s, href\)\)/g)?.length, 2, 'the card\'s click and its middle button');
+  assert.match(source, /link\.closest\('\.rcard\[data-session\]'\) && homePick\(e, \{ id: railId \}, url\.href\)/);
+  assert.equal(source.match(/'aria-current': s\.id === id \|\| s\.id === homeOpen \? 'true' : null,/g)?.length, 2, 'a card and a row alike');
+  assert.match(source, /homeOpen = onHome \? window\.WoodshedHome\.openInAddress\(search\) : null;/);
 });

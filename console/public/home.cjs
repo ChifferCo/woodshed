@@ -1,16 +1,17 @@
 // Home (/home): what needs the person, worked out from the session list the page already has, with no model call. Two
 // things live here, both plain functions over the list as GET /api/sessions and its live stream give it:
 //
-// - summarize: the person's sessions sorted into Needs you, Needs a fix, Ready to merge and In progress, each session
-//   once, in the first of those that holds it. The rail's Home entry counts the same summary. In progress and All
-//   sessions put their ended sessions apart (folds), for the panel's folded Stopped group.
+// - summarize: the person's sessions sorted into Needs you, Ready to merge, Needs a fix and In progress, each session
+//   once, in the first of those that holds it. The rail's Home entry counts the same summary, and Home's panel, its
+//   Inbox, shows the first three as cards (INBOX): In progress is the rail's to show, and is kept here only so a row
+//   that comes into the Inbox from it says where it came from (moves).
 //   Each section also has a `tree`, its rows as the rail nests them (W.railGroups): under the session they were
-//   started from, with sessions that share a pull request made one row.
+//   started from, with sessions that share a pull request made one row; `cards` is that tree flat, a card a row.
 // - changes: what moved between two lists, as one line each (asks you something, checks passed, opened draft PR
 //   #26700), which Home draws as quiet marks in its orchestrator's chat. The console keeps no log of them: the page
 //   writes them down as the lists come in.
-// - What a person does from a row (canAnswer, fixMessage), and the words for their orchestrator's state (orchestratorWords),
-//   whose conversation fills Home's left column.
+// - What a card says and what a person does from it (inboxAddress, railPick, ageOf, onIt, canAnswer, fixMessage), and
+//   the words for their orchestrator's state (orchestratorWords), whose conversation fills Home's left column.
 //
 // One file for the page (a script that sets `WoodshedHome`) and the tests (required), as openPulls.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -21,14 +22,19 @@
 })(typeof globalThis === 'undefined' ? this : globalThis, function () {
   'use strict';
 
-  // Home's groups, in the order the page shows them, the most urgent first. A session sits in the first that holds it.
+  // Home's groups, in the order the Inbox shows them: a question first, then what is one click from done, then what
+  // needs a fix. A session sits in the first that holds it.
   const SECTIONS = [
     { key: 'needs', title: 'Needs you' },
-    { key: 'fix', title: 'Needs a fix' },
     { key: 'ready', title: 'Ready to merge' },
-    { key: 'progress', title: 'In progress · nothing for you yet' },
+    { key: 'fix', title: 'Needs a fix' },
+    { key: 'progress', title: 'In progress' },
   ];
   const TITLES = Object.fromEntries(SECTIONS.map((s) => [s.key, s.title]));
+  // The groups the Inbox shows: what is the person's to act on.
+  const INBOX = ['needs', 'ready', 'fix'];
+  // How much of a question a card quotes: a few lines' worth, the rest in its chat.
+  const QUOTE_MAX = 360;
 
   /**
    * @returns {object[]}  the sessions Home is about: the person's own, as Mine lists them, without review and QA runs, nor
@@ -65,10 +71,10 @@
     const running = W.runsWord(runs);
     const level = W.prMarkLevel(pr, Boolean(running));
     if (level === 'fail' || level === 'changes') {
-      return { key: 'fix', text: [pr.review === 'changes' && 'Changes requested', pr.checks?.fail && checks].filter(Boolean).join(', ') };
+      return { key: 'fix', text: [pr.review === 'changes' && 'Changes requested', pr.checks?.fail && checks].filter(Boolean).join(' · ') };
     }
     if (pr.state === 'queued') return { key: 'progress', text: pr.queuePosition ? `In the merge queue, position ${pr.queuePosition}` : 'In the merge queue' };
-    if (pr.review === 'approved' && !running && !pr.checks?.pending) return { key: 'ready', text: `Approved, ${checks ?? 'no checks'}` };
+    if (pr.review === 'approved' && !running && !pr.checks?.pending) return { key: 'ready', text: `Approved · ${checks ?? 'no checks'}` };
     const review = { approved: 'Approved', pending: 'Awaiting review' }[pr.review] ?? 'Open';
     return { key: 'progress', text: [review, running?.tip, checks].filter(Boolean).join(', ') };
   }
@@ -84,14 +90,20 @@
     const standings = W.shownPrs(s).map((entry) => ({ entry, standing: prStanding(entry, W) })).filter((x) => x.standing);
     const prs = standings.map((x) => x.entry);
     if (W.asksPerson(s)) {
-      // What it waits on is its last message: the question, or what it said before the approval it asks for. One the
-      // console paused on it says so, and that Resume, which comes before the answer, is in its Chat.
-      // Out of memory or not answering says that, not what its agent said before it.
-      const said = (s.memory?.word ? s.memory.said : s.lastMessage?.text)?.replace(/\s+/g, ' ').trim();
+      // What it waits on is its last message: the question, or what it said before the approval it asks for, which its
+      // card quotes. Out of memory or not answering says that, not what its agent said before it.
+      const said = (s.memory?.word ? s.memory.said : s.lastMessage?.text)?.replace(/\s+/g, ' ').trim() || null;
+      const live = W.isLive(s);
       const asked = W.displayStatus(s).word === 'asked a question';
-      const text = !W.isLive(s) ? `Paused on its question${said ? `: ${said}` : '. Open its chat to resume it and answer.'}`
-        : said || (asked ? 'Asked the session that started it a question.' : 'Asks you something on its screen.');
-      return { key: 'needs', text, prs };
+      // Its state, the card's line in `wait`: one the console paused on its question says so, since Resume, in its
+      // Chat, comes before the answer.
+      const state = !live ? 'Paused · asked you a question'
+        : s.memory?.word ? `${s.memory.word.charAt(0).toUpperCase()}${s.memory.word.slice(1)}`
+          : asked ? 'Asked the session that started it a question' : said ? 'Needs you · asked you a question' : 'Needs you · asks you something on its screen';
+      const question = said && said.length > QUOTE_MAX ? `${said.slice(0, QUOTE_MAX - 1).trimEnd()}…` : said;
+      // With nothing it said to quote: where to answer.
+      const text = question || (!live ? 'Open its chat to resume it and answer.' : 'It shows a choice or an approval on its screen: answer it in its chat.');
+      return { key: 'needs', text, state, question, prs };
     }
     // The most urgent of its pull requests decides; the row says that one.
     const first = [...standings].sort((a, b) => RANK[a.standing.key] - RANK[b.standing.key])[0];
@@ -189,47 +201,27 @@
     return roots.map(finish);
   }
 
-  /**
-   * Whether a session goes in the panel's folded Stopped group: it ended (stopped, failed, merged, deleted) and has
-   * nothing for the person to act on. A live one never does, nor a paused one, which picks up again by itself when sent
-   * a message, nor one in Needs you, Needs a fix or Ready to merge, which are the person's to act on.
-   * @param {string|null} key  its place on Home (placeOf), null for none
-   */
-  function folds(s, key, W) {
-    if (W.isLive(s) || key === 'needs' || key === 'fix' || key === 'ready') return false;
-    const { key: status, word } = W.displayStatus(s);
-    return !(status === 'paused' && word === 'paused');
-  }
-
-  /**
-   * A tree's top nodes split in two: those that stay in the list, and those that fold into its Stopped group (a row
-   * whose sessions all fold). A stopped session never nests nor has a row under it (W.railGroups nests live ones
-   * alone), so a node with kids always stays.
-   * @returns {{tree: object[], stopped: object[]}}
-   */
-  function foldTree(tree, keyOf, W) {
-    const folded = (node) => Boolean(node.row) && !node.kids.length && [node.row.s, ...node.row.also].every((s) => folds(s, keyOf(s), W));
-    return { tree: tree.filter((n) => !folded(n)), stopped: tree.filter(folded) };
+  /** @returns {object[]}  a section's rows as the Inbox's cards, one a row of its tree, in the tree's order, unnested */
+  function cardsOf(tree) {
+    return tree.flatMap((node) => [...(node.row ? [node.row] : []), ...cardsOf(node.kids)]);
   }
 
   /**
    * @param {object[]} sessions  the whole list
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
-   * @returns {{total: number, all: {rows: object[], tree: object[], stopped: object[]}, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
+   * @returns {{total: number, inbox: number, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
    *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  each section
-   *   with its `tree` too (treeOf), less the nodes that fold, which are its `stopped` (foldTree)  `total`: how
-   *   many sessions are the person's at all, so a first visit can be told from a quiet one; `sections` leaves out an
-   *   empty one; `orchestratorAsks`: their running orchestrator asks them something
+   *   with its `tree` too (treeOf), and `cards`, the tree flat (cardsOf)  `total`: how many sessions are the person's
+   *   at all, so a first visit can be told from a quiet one; `inbox`: how many sessions the Inbox holds; `sections`
+   *   leaves out an empty one; `orchestratorAsks`: their running orchestrator asks them something
    */
   function summarize(sessions, opts) {
     const { W } = opts;
     const own = mine(sessions, opts);
     const rows = Object.fromEntries(SECTIONS.map((x) => [x.key, []]));
-    const places = new Map(own.map((s) => [s.id, placeOf(s, W)]));
-    const keyOf = (s) => places.get(s.id)?.key ?? null;
     for (const s of own) {
-      const place = places.get(s.id);
-      if (place) rows[place.key].push({ s, text: place.text, prs: place.prs });
+      const place = placeOf(s, W);
+      if (place) rows[place.key].push({ ...place, s });
     }
     // Live first in Needs you: one paused on a question waits for Resume before it can be answered.
     rows.needs.sort((a, b) => Number(W.isLive(b.s)) - Number(W.isLive(a.s)));
@@ -237,23 +229,15 @@
     // but it needs them all the same: Home's word counts it.
     const orchestratorAsks = (sessions ?? []).some((s) => s.orchestrator && (opts.onePerson || W.inMine(s, opts.login)) && W.asksPerson(s) && W.isLive(s));
     const groups = W.railGroups(own);
-    // Every session of the person's, for the panel's All sessions: its place on Home where it has one, else its status
-    // word, in the list's order.
-    const allRows = own.map((s) => {
-      const place = places.get(s.id);
-      if (place) return { s, text: place.text, prs: place.prs };
-      const { word } = W.displayStatus(s);
-      return { s, text: `${word.charAt(0).toUpperCase()}${word.slice(1)}`, prs: W.shownPrs(s) };
-    });
     return {
       total: own.length,
-      all: { rows: allRows, ...foldTree(treeOf(allRows, 'all', groups, W), keyOf, W) },
+      inbox: INBOX.reduce((n, key) => n + rows[key].length, 0),
       orchestratorAsks,
-      // `rows`: a session each, which the counts, the rail's word and the moves are of; `tree`: what the page draws.
-      // Only In progress folds: the other three are what the person acts on.
+      // `rows`: a session each, which the counts, the rail's word and the moves are of; `cards`: what the Inbox draws,
+      // a pull request once (treeOf joins the sessions that share one).
       sections: SECTIONS.filter((x) => rows[x.key].length).map((x) => {
         const tree = treeOf(rows[x.key], x.key, groups, W);
-        return { ...x, rows: rows[x.key], ...(x.key === 'progress' ? foldTree(tree, keyOf, W) : { tree, stopped: [] }) };
+        return { ...x, rows: rows[x.key], tree, cards: cardsOf(tree) };
       }),
       counts: Object.fromEntries(SECTIONS.map((x) => [x.key, rows[x.key].length])),
     };
@@ -376,6 +360,64 @@
     return { now, moved };
   }
 
+  // A session's id as ?session may name it: a plain token, never a path or anything else. The panel only shows a
+  // session the list has by that id, so one that is no session's shows the Inbox.
+  const ID_RE = /^[\w-]{1,64}$/;
+
+  /**
+   * Home's address with a session open in its panel, or with none: ?session=<id>, so a reload or a link shared keeps
+   * it. What else the address says (?view=list, the panel as a page) stays.
+   * @param {string} search  the address's query, `?view=list` or ``
+   * @param {string|null} id  the session to open, null for the Inbox
+   * @returns {string}  `/home?session=5747ed01`
+   */
+  function inboxAddress(search, id) {
+    const params = new URLSearchParams(search ?? '');
+    if (id) params.set('session', id);
+    else params.delete('session');
+    const query = params.toString();
+    return `/home${query ? `?${query}` : ''}`;
+  }
+
+  /** @returns {string|null}  the session Home's address opens in its panel (?session), null for none or a malformed one */
+  function openInAddress(search) {
+    const id = new URLSearchParams(search ?? '').get('session');
+    return id && ID_RE.test(id) ? id : null;
+  }
+
+  /**
+   * What a click on a rail card does while Home shows (session.js): a plain one opens that session in Home's panel,
+   * Home staying; one with cmd, ctrl or shift, or the middle button, its page in a new tab, as its name's link does.
+   * Off Home the rail does as it always did: null.
+   * @param {{onHome: boolean, event: {metaKey?: boolean, ctrlKey?: boolean, shiftKey?: boolean, button?: number},
+   *   id: string, href: string, search: string}} args  `href`: the session's page, `search`: Home's address's query
+   * @returns {{open: 'panel'|'tab', href: string}|null}
+   */
+  function railPick({ onHome, event, id, href, search }) {
+    if (!onHome) return null;
+    const modified = Boolean(event.metaKey || event.ctrlKey || event.shiftKey) || (event.button ?? 0) !== 0;
+    return modified ? { open: 'tab', href } : { open: 'panel', href: inboxAddress(search, id) };
+  }
+
+  /**
+   * When what a card is about last moved, for its age: a question from when it was asked (its last message, or the
+   * question a session asked the one that started it), anything else from the session's last message, stop or start.
+   * @returns {string|null}  an ISO time
+   */
+  function ageOf(s, key) {
+    if (key === 'needs') return s.lastMessage?.at ?? s.askedAt ?? null;
+    return s.lastMessage?.at ?? s.stoppedAt ?? s.startedAt ?? s.createdAt ?? null;
+  }
+
+  /**
+   * Whether a Needs a fix card's session is on it, as a line: `The session is on it: working`, or what it is doing
+   * instead, so the person can tell whether to tell it.
+   */
+  function onIt(s, W) {
+    const { key, word } = W.displayStatus(s);
+    return key === 'working' ? `The session is on it: ${word}` : `The session is not on it yet: ${word}`;
+  }
+
   /**
    * Whether a Needs you row gets an Answer box: its session runs, so a message reaches it as its own message box sends
    * one (POST /api/sessions/<id>/send). One paused on its question is resumed first, on its page.
@@ -455,5 +497,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, summarize, folds, badge, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, INBOX, summarize, badge, inboxAddress, openInAddress, railPick, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });

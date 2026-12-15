@@ -8,19 +8,21 @@
 // here as the lists come in, so they hold what happened while the page was open, wherever in the console it was. The
 // page draws them alone: they are never sent to the orchestrator, which a message for each move would wake, and cost.
 //
-// The panel has three tabs: Needs you (Home's Needs you, Needs a fix and Ready to merge groups, in that order), In
-// progress, and All sessions (the person's own), each group's rows nested as the rail nests them (home.cjs, summarize).
-// In progress and All sessions put their ended sessions in a Stopped group at the foot, folded until opened, which is
-// remembered in this browser for the person: live and paused ones stay in the list, so the ones at work are not lost
-// among the stopped. A row is one button, its name stretched over the whole row: it puts that session's own Chat (the same createChat as its page's Chat tab) in the panel's place, under
-// one head row: ‹ back to the list, its name, its ⋯ menu, and its pull request, status word and links to its page's tabs.
-// ⤢ opens what the panel shows as a page (the list alone, /home?view=list, or the session's own page), and ▸| hides the
-// panel, remembered in this browser for the person. On a phone the panel is a sheet over the chat, opened from its head.
+// The panel is the person's Inbox: what needs them, as cards in three groups, Needs you, Ready to merge and Needs a fix
+// (home.cjs, summarize), each card saying what to act on and holding the controls to act. Everything else is the rail's
+// to list: the rail is the list of everything, the orchestrator who the person talks to, the Inbox what needs them.
+// A card's title or Open chat puts that session's own Chat (the same createChat as its page's Chat tab) in the Inbox's
+// place, under one head row: ‹ back to the Inbox, its name, its ⋯ menu, and its pull request, status word and links to
+// its page's tabs. So does a session picked from the rail while Home shows (session.js). Which session is open is in
+// the address, /home?session=<id>, so a reload or a shared link keeps it. ⤢ opens what the panel shows as a page (the
+// Inbox alone, /home?view=list, or the session's own page), and ▸| hides the panel, remembered in this browser for the
+// person. On a phone the panel is a sheet over the chat, opened from its head.
 //
-// A row acts on its own session, straight from here and never through the orchestrator: the row opens its Chat, whose
-// head has Resume (the rail's own button, handed in by session.js as `resume`) for a stopped one that can start again
-// and shows no conversation (Chat's own foot has it under a kept one); a Needs you row whose session runs has an Answer box, and a Needs a fix row Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both
-// send as the session's own message box does (POST /api/sessions/<id>/send), with its checks and its outcomes.
+// A card acts on its own session, straight from here and never through the orchestrator: Open chat opens its Chat,
+// whose head has Resume (the rail's own button, handed in by session.js as `resume`) for a stopped one that can start
+// again and shows no conversation (Chat's own foot has it under a kept one); a Needs you card whose session runs has an
+// Answer box, and a Needs a fix card Tell it to fix, which sends it fixed words (home.cjs, fixMessage). Both send as the
+// session's own message box does (POST /api/sessions/<id>/send), with its checks and its outcomes.
 (function () {
   'use strict';
   const W = window.Woodshed;
@@ -40,17 +42,8 @@
   // The same draft as the session's own Chat and message box: an answer begun here is in its box on its page.
   const DRAFT_KEY = (id) => `woodshed-draft:${id}`;
   const MY_SETTINGS = '/settings#my-orchestrator';
-  // The panel's tabs, and the groups of Home's each holds, in Home's order.
-  const TABS = [
-    { key: 'needs', label: 'Needs you', groups: ['needs', 'fix', 'ready'] },
-    { key: 'progress', label: 'In progress', groups: ['progress'] },
-    // `All` alone on a narrow panel (the tab's `home-tab-more` gives way), so the three tabs show whole.
-    { key: 'all', label: 'All', more: ' sessions', groups: [] },
-  ];
   // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
   const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
-  // Whether the person opened the Stopped group, in this browser, by login as the hidden panel is.
-  const STOPPED_KEY = (login) => `woodshed-home-stopped-open:${login ?? ''}`;
   const PHONE = '(max-width: 720px)';
 
   function readHidden(login) {
@@ -68,24 +61,11 @@
       // A private window keeps it for this page only.
     }
   }
-  function readStoppedOpen(login) {
-    try {
-      return window.localStorage.getItem(STOPPED_KEY(login)) === '1';
-    } catch {
-      return false;
-    }
-  }
-  function keepStoppedOpen(login, on) {
-    try {
-      if (on) window.localStorage.setItem(STOPPED_KEY(login), '1');
-      else window.localStorage.removeItem(STOPPED_KEY(login));
-    } catch {
-      // A private window keeps it for this page only.
-    }
-  }
   const phone = () => Boolean(window.matchMedia?.(PHONE)?.matches);
   // /home?view=list: the panel's list as a page of its own, with no chat (its ⤢).
   const listPage = () => new URLSearchParams(window.location?.search ?? '').get('view') === 'list';
+  // The session the address opens in the panel (?session), or null for the Inbox.
+  const openInAddress = () => Home.openInAddress(window.location?.search ?? '');
   // A session whose own Chat can show: running, or stopped with the conversation it kept (session.js, showsSavedChat).
   const chattable = (s) => s.status === 'running'
     || (Boolean(s.conversationSavedAt) && !s.taintedAt && !['queued', 'starting', 'running', 'stopping'].includes(s.status));
@@ -108,8 +88,8 @@
   }
 
   const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  // A group's name in a moved row's mark: In progress's without its `· nothing for you yet`.
-  const groupName = (key) => Home.TITLES[key].split(' ·')[0];
+  // A group's name in a moved card's mark.
+  const groupName = (key) => Home.TITLES[key];
 
   /**
    * @param {{resume?: (s: object, opts: {small: boolean}) => Element|null, navigate?: (href: string) => void,
@@ -127,26 +107,17 @@
     const moved = new Map();
     let last = null;
     let timer = 0;
-    // What the panel's list showed last: it is drawn again only when that changes, so the keyboard's place on an Open
-    // chat or a name is not lost at every tick and every list.
+    // What the Inbox showed last: it is drawn again only when that changes, so the keyboard's place on an Open chat, a
+    // name or an Answer box is not lost at every tick and every list.
     let shownKey = null;
     // Whether the groups compared with came from the list kept from the last visit.
     let baseKept = false;
-    // The panel: the tab picked, the session whose Chat it shows (or null for the tab's list), whether the person hid
-    // it (read once their login is known), and on a phone whether its sheet is open.
-    let tab = 'needs';
-    let openId = null;
+    // The panel: whether the person hid it (read once their login is known), and on a phone whether its sheet is open.
+    // The session whose Chat it shows is the address's (openInAddress).
     let hidden = null;
     let hiddenFor = undefined;
     let sheet = false;
     let sum = null;
-    // Whether the Stopped group is open (read once the person's login is known), and the group whose head was just
-    // pressed, so the keyboard stays on it once the list is drawn again.
-    let stoppedOpen = false;
-    let stoppedFor = undefined;
-    let foldPressed = null;
-    // Each Stopped head as last drawn, by its section.
-    const foldHeads = new Map();
 
     const count = h('span', { class: 'home-count' });
     // The orchestrator: its status on the head, and under it its conversation, or a line saying why there is none.
@@ -157,33 +128,31 @@
     const marksList = h('ol', { class: 'home-marks', 'aria-label': 'What moved', hidden: true });
     const talk = h('section', { class: 'home-talk', 'aria-label': 'Your orchestrator', hidden: true }, talkNote, marksList);
     // The way to the panel when it is not beside the chat: hidden on a desktop, and always on a phone, its sheet. It
-    // carries the Needs you tab's count.
+    // carries the Inbox's count.
     const panelCount = h('span', { class: 'home-panel-count' });
     const showPanel = h('button', {
-      type: 'button', class: 'btn btn-plain btn-sm home-panel-show', 'aria-label': 'Show your sessions',
+      type: 'button', class: 'btn btn-plain btn-sm home-panel-show', 'aria-label': 'Show your inbox',
       onclick: () => {
         if (phone()) sheet = true;
         else setHidden(false);
         draw();
       },
-    }, 'Needs you', panelCount);
+    }, 'Inbox', panelCount);
     const main = h('section', { class: 'home-main', 'aria-labelledby': 'home-title' },
       h('a', { class: 'home-back', href: '/' }, '‹ Sessions'),
       h('div', { class: 'home-head' }, h('h1', { class: 'title', id: 'home-title' }, 'Home'), count, showPanel, orchLine),
       talk);
 
-    // ---- The panel.
-    const tabPills = new Map(TABS.map((t) => [t.key, h('span', { class: 'home-tab-count' })]));
-    const tabButtons = new Map(TABS.map((t) => [t.key, h('button', {
-      type: 'button', role: 'tab', class: 'home-tab', 'data-tab': t.key,
-      onclick: () => pickTab(t.key),
-    }, t.label, t.more ? h('span', { class: 'home-tab-more' }, t.more) : null, tabPills.get(t.key))]));
-    // ‹ on the bar: on a phone it closes the sheet, and on the list's own page it goes back to Home.
+    // ---- The panel: the Inbox, its head `Inbox` and its count.
+    const inboxCount = h('span', { class: 'home-inbox-count' });
+    // ‹ on the bar: on a phone it closes the sheet, and on the Inbox's own page it goes back to Home. Either way no
+    // session stays open in the panel: the address says none.
     const barBack = h('button', {
       type: 'button', class: 'home-panel-icon home-panel-close', 'aria-label': 'Back to your orchestrator',
       onclick: () => {
         if (listPage()) return navigate('/home');
         sheet = false;
+        if (openInAddress()) navigate(Home.inboxAddress(window.location.search, null));
         draw();
       },
     }, '‹');
@@ -197,19 +166,21 @@
     }, '⤢');
     const hide = h('button', {
       type: 'button', class: 'home-panel-icon home-panel-hide', title: 'Hide the panel', 'aria-label': 'Hide the panel',
+      // With a session open in it, hiding it closes the session too: an open one keeps the panel shown (drawPanel).
       onclick: () => {
         setHidden(true);
+        if (openInAddress()) navigate(Home.inboxAddress(window.location.search, null));
         draw();
       },
     }, '▸|');
-    const summary = h('div', { class: 'home-summary', role: 'tabpanel' });
+    const summary = h('div', { class: 'home-summary' });
     const sessHead = h('div', { class: 'home-sess-head' });
     const sessNote = h('p', { class: 'home-talk-note', hidden: true });
     const sessView = h('div', { class: 'home-sess', hidden: true }, sessHead, sessNote);
-    const panel = h('aside', { class: 'home-panel', 'aria-label': 'Your sessions' },
+    const panel = h('aside', { class: 'home-panel', 'aria-labelledby': 'home-inbox-title' },
       h('div', { class: 'home-panel-bar' },
         barBack,
-        h('div', { class: 'home-tabs', role: 'tablist', 'aria-label': 'Your sessions' }, [...tabButtons.values()]),
+        h('h2', { class: 'home-inbox-title', id: 'home-inbox-title' }, 'Inbox', inboxCount),
         expand, hide),
       h('div', { class: 'home-panel-body' }, summary, sessView));
     const el = h('div', { class: 'home-page', hidden: true }, main, panel);
@@ -219,21 +190,15 @@
       keepHidden(last?.login, on);
     }
 
-    function pickTab(key) {
-      tab = key;
-      // A tab picked over a session's Chat goes back to the list: the tabs stay for that.
-      openId = null;
-      shownKey = null;
-      draw();
-    }
-
+    // A session's Chat in the panel, and back to the Inbox: a move of the address (session.js draws the page again for
+    // it, the rail's open card with it), which the panel then follows.
     function openChat(s) {
-      openId = s.id;
+      navigate(Home.inboxAddress(window.location?.search ?? '', s.id));
       draw();
     }
 
     function back() {
-      openId = null;
+      navigate(Home.inboxAddress(window.location?.search ?? '', null));
       shownKey = null;
       draw();
     }
@@ -283,13 +248,13 @@
       return h('span', { class: 'home-moved' }, `moved from ${groupName(mark.from)} · ${clock(mark.at)}`);
     }
 
-    // ---- Acting from a row: each goes to the row's own session, as its message box sends.
+    // ---- Acting from a card: each goes to the card's own session, as its message box sends.
 
-    // Each Needs you row's Answer box, kept across redraws by session, so what is typed in it is never lost to one.
+    // Each Needs you card's Answer box, kept across redraws by session, so what is typed in it is never lost to one.
     const answerBoxes = new Map();
     // The sessions with a message on its way from here: one session's send never holds another's.
     const sending = new Set();
-    // The Needs a fix rows told to fix, by session: {at, url}, until the row leaves the group or FIXING_MS passes.
+    // The Needs a fix cards told to fix, by session: {at, url}, until the card leaves the group or FIXING_MS passes.
     const fixing = new Map();
 
     /**
@@ -375,7 +340,7 @@
       const text = entry && window.WoodshedHome.fixMessage(entry, label);
       if (!text || s.status !== 'running') return null;
       const button = h('button', {
-        type: 'button', class: 'btn btn-plain home-fix', title: text, 'aria-label': `Tell ${s.title} to fix ${label}`,
+        type: 'button', class: 'btn btn-plain btn-sm home-fix', title: text, 'aria-label': `Tell ${s.title} to fix ${label}`,
         onclick: async () => {
           if (sending.has(s.id)) return;
           sending.add(s.id);
@@ -394,11 +359,11 @@
 
     // A session's name as a link to its page whose plain click opens its Chat in the panel instead: a click with cmd,
     // ctrl or shift, or the middle button, is the browser's, and opens the page in a new tab or window as any link's.
-    // The row's own (`stretch`) covers the whole row (style.css, `home-row-open`), so a click anywhere on it opens it,
-    // and Tab and Enter reach it as one stop; the links and buttons inside the row sit over it and keep their own.
-    function opener(s, { stretch = false } = {}) {
+    // A card holds controls, so it is not one button as a row of the list was: its title opens the chat, and so does
+    // its Open chat.
+    function opener(s) {
       return h('a', {
-        class: `home-row-title${stretch ? ' home-row-open' : ''}`, href: `/s/${s.id}`, title: `Open the chat of ${s.title}`,
+        class: 'home-item-title', href: `/s/${s.id}`, title: `Open the chat of ${s.title}`,
         onclick: (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
           e.preventDefault();
@@ -407,120 +372,78 @@
       }, s.title);
     }
 
-    // A row's names: its session's, then each other session that shares its pull request, each opening its own Chat.
+    // A card's names: its session's, then each other session that shares its pull request, each opening its own Chat.
     function titlesOf(row) {
-      return [opener(row.s, { stretch: true }),
-        ...(row.also ?? []).flatMap((o) => [h('span', { class: 'home-row-and', 'aria-hidden': 'true' }, '·'), opener(o)])];
+      return [opener(row.s), ...(row.also ?? []).flatMap((o) => [h('span', { class: 'home-row-and', 'aria-hidden': 'true' }, '·'), opener(o)])];
     }
 
-    // `5 of 6 sessions`: how many of a group's sessions are in this section, against the rail's count of them.
-    function groupCount(group) {
-      return group && h('span', { class: 'home-group-count' }, `${group.shown} of ${group.total} ${group.total === 1 ? 'session' : 'sessions'}`);
+    // How long ago what the card is about moved (home.cjs, ageOf): `12 min ago`.
+    function ageText(row, key) {
+      const at = Home.ageOf(row.s, key);
+      return at ? W.ago(at) : '';
     }
 
-    // A status word as a row says it: `Stopped`, `Failed`, `Merged`.
-    const wordOf = (s) => {
-      const { word } = W.displayStatus(s);
-      return `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
-    };
+    const openButton = (s) => h('button', {
+      type: 'button', class: 'btn btn-plain btn-sm home-open', 'aria-label': `Open the chat of ${s.title}`,
+      onclick: () => openChat(s),
+    }, 'Open chat');
 
-    // A row: the whole of it opens its session's Chat. Its one other button is Tell it to fix on Needs a fix, and a
-    // Needs you row whose session runs has its Answer box; Resume is in the Chat's head and foot.
-    function rowOf(row, key, group = null, { stopped = false } = {}) {
-      const mark = movedMark(row.s.id);
-      const compact = stopped || key === 'progress' || key === 'all';
-      const cls = `home-row${compact ? ' is-compact' : ''}${stopped ? ' is-stopped' : ''}${mark ? ' is-moved' : ''}`;
-      if (compact) {
-        // A stopped row is quiet, as the rail's stopped card: its status word, not where its pull request stood.
-        const text = stopped ? wordOf(row.s) : row.text;
-        return h('li', { class: cls, 'data-session': row.s.id },
-          chips(row),
-          titlesOf(row),
-          groupCount(group),
-          text && h('span', { class: 'home-row-text' }, text),
-          mark);
+    // A card: what the person acts on, and the controls to act. Needs you: its state in `wait`, the question quoted,
+    // the Answer box where a message reaches it, and Open chat. Ready to merge: its chip, what the review and checks
+    // say, Open chat and View on GitHub. Needs a fix: its chip, what failed, whether its session is on it, Open chat
+    // and Tell it to fix.
+    function cardOf(row, key) {
+      const s = row.s;
+      const mark = movedMark(s.id);
+      const age = ageText(row, key);
+      const entry = row.prs[0];
+      const top = h('div', { class: 'home-item-top' },
+        key !== 'needs' && chips(row),
+        h('span', { class: 'home-item-titles' }, titlesOf(row)),
+        age && h('span', { class: 'home-item-age' }, age));
+      let body = [];
+      let actions = [];
+      if (key === 'needs') {
+        const answering = Home.canAnswer(s, W);
+        body = [
+          h('p', { class: 'home-item-state' }, row.state),
+          row.question ? h('blockquote', { class: 'home-quote', title: row.question }, row.question) : h('p', { class: 'home-item-text' }, row.text),
+          answering && answerBox(s, answering),
+        ];
+        actions = [openButton(s)];
+      } else if (key === 'ready') {
+        body = [row.text && h('p', { class: 'home-item-meta' }, row.text)];
+        actions = [openButton(s), entry && h('a', { class: 'home-item-link', href: entry.url, target: '_blank', rel: 'noopener' }, 'View on GitHub ↗')];
+      } else {
+        body = [row.text && h('p', { class: 'home-item-meta is-bad' }, row.text), h('p', { class: 'home-item-meta' }, Home.onIt(s, W))];
+        actions = [openButton(s), fixButton(row)];
       }
-      const answering = key === 'needs' ? Home.canAnswer(row.s, W) : null;
-      const fix = key === 'fix' ? fixButton(row) : null;
-      return h('li', { class: `${cls}${answering ? ' is-answer' : ''}`, 'data-session': row.s.id },
-        h('div', { class: 'home-row-body' },
-          h('div', { class: 'home-row-top' }, chips(row), titlesOf(row), groupCount(group)),
-          row.text && h('p', { class: 'home-row-text', title: row.text }, row.text),
-          mark),
-        fix && h('div', { class: 'home-actions' }, fix),
-        answering && answerBox(row.s, answering));
+      return h('li', { class: `home-item is-${key}${mark ? ' is-moved' : ''}`, 'data-session': s.id },
+        top, ...body, mark, h('div', { class: 'home-actions' }, actions));
     }
 
-    // A session no row of the section is for, with rows of its under it: its name, which opens its Chat, and its count.
-    function headOf(s, group) {
-      return h('li', { class: 'home-row is-head', 'data-session': s.id },
-        opener(s, { stretch: true }),
-        groupCount(group));
-    }
-
-    // A node of the section's tree (home.cjs, treeOf): its row or head, then its rows under it, indented as the rail's.
-    function nodeOf(node, key) {
-      const s = node.row?.s ?? node.head;
-      const self = node.row ? rowOf(node.row, key, node.group) : headOf(node.head, node.group);
-      if (!node.kids.length) return self;
-      return [self, h('li', { class: 'home-kids' },
-        h('ol', { class: 'home-rows home-sub', 'aria-label': `Started from ${s.title}` }, node.kids.map((k) => nodeOf(k, key))))];
-    }
-
-    // The tree's shape, for the key below: who is under whom, and who shares a row.
-    const shapeOf = (nodes) => nodes.map((n) => [n.row ? [n.row.s.id, ...n.row.also.map((o) => [o.id, o.title])] : ['head', n.head.id, n.head.title], n.group, shapeOf(n.kids)]);
-
-    // A section's Stopped group, at its foot: its head a button that opens and folds it, `Stopped · 14 ▸`, and while
-    // open its rows, quiet. Its count is of sessions, as every count on Home is.
-    function stoppedOf(section) {
-      const n = section.stopped.reduce((sum, node) => sum + 1 + node.row.also.length, 0);
-      const head = h('button', {
-        type: 'button', class: 'home-fold-head', 'aria-expanded': String(stoppedOpen), 'data-fold': section.key,
-        onclick: () => {
-          stoppedOpen = !stoppedOpen;
-          keepStoppedOpen(last?.login, stoppedOpen);
-          foldPressed = section.key;
-          shownKey = null;
-          draw();
-        },
-      }, h('span', null, `Stopped · ${n}`), h('span', { class: 'caret', 'aria-hidden': 'true' }, stoppedOpen ? '▾' : '▸'));
-      foldHeads.set(section.key, head);
-      return h('section', { class: `home-group home-fold${stoppedOpen ? ' is-open' : ''}`, 'aria-label': `Stopped, ${n} ${n === 1 ? 'session' : 'sessions'}` },
-        head,
-        stoppedOpen && h('ol', { class: 'home-rows' }, section.stopped.map((node) => rowOf(node.row, section.key, null, { stopped: true }))));
-    }
-
-    // The sections a tab shows: Home's groups it holds, or for All sessions every session of the person's as one.
-    function sectionsOf(sm, key) {
-      if (key === 'all') return sm.all.rows.length ? [{ key: 'all', title: 'All sessions', rows: sm.all.rows, tree: sm.all.tree, stopped: sm.all.stopped }] : [];
-      const keys = TABS.find((t) => t.key === key).groups;
-      return sm.sections.filter((section) => keys.includes(section.key));
-    }
-    const tabCount = (sm, key) => (key === 'all' ? sm.all.rows.length : TABS.find((t) => t.key === key).groups.reduce((n, g) => n + sm.counts[g], 0));
-
-    // Everything the list shows, as one string, to tell whether it changed since it was drawn.
+    // Everything the Inbox shows, as one string, to tell whether it changed since it was drawn.
     function summaryKey(sm) {
       const now = Date.now();
-      return JSON.stringify([tab, stoppedOpen, sm.total, sm.counts, sm.orchestratorAsks, sectionsOf(sm, tab).map((section) => [section.key, shapeOf(section.tree ?? []), shapeOf(section.stopped ?? []), section.rows.map((row) => [
-        row.s.id, row.s.title, row.text, row.s.status, row.s.state, chattable(row.s), fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
+      return JSON.stringify([sm.total, sm.counts, sm.orchestratorAsks, phone(), inboxOf(sm).map((section) => [section.key, section.cards.map((row) => [
+        row.s.id, row.s.title, row.text, row.state, row.question, row.also.map((o) => [o.id, o.title]), row.s.status, row.s.state, W.displayStatus(row.s).word,
+        ageText(row, section.key), fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
     }
 
-    function drawTabs(sm) {
-      for (const t of TABS) {
-        const button = tabButtons.get(t.key);
-        const n = tabCount(sm, t.key);
-        button.setAttribute('aria-selected', String(t.key === tab));
-        button.classList.toggle('is-on', t.key === tab);
-        const pill = tabPills.get(t.key);
-        pill.textContent = String(n);
-        pill.className = `home-tab-count${t.key === 'needs' && sm.counts.needs ? ' is-wait' : ''}`;
-      }
-      const needs = tabCount(sm, 'needs');
-      panelCount.textContent = needs ? String(needs) : '';
-      panelCount.hidden = !needs;
-      panelCount.className = `home-panel-count${sm.counts.needs ? ' is-wait' : ''}`;
-      showPanel.setAttribute('aria-label', needs ? `Show your sessions, ${needs} for you` : 'Show your sessions');
+    // The Inbox's sections: Home's groups that are the person's to act on, in its order, each left out when empty.
+    const inboxOf = (sm) => sm.sections.filter((section) => Home.INBOX.includes(section.key));
+
+    function drawCounts(sm) {
+      const n = sm.inbox;
+      inboxCount.textContent = n ? String(n) : '';
+      inboxCount.hidden = !n;
+      inboxCount.className = `home-inbox-count${n ? ' is-wait' : ''}`;
+      inboxCount.setAttribute('aria-label', `${n} for you`);
+      panelCount.textContent = n ? String(n) : '';
+      panelCount.hidden = !n;
+      panelCount.className = `home-panel-count${n ? ' is-wait' : ''}`;
+      showPanel.setAttribute('aria-label', n ? `Show your inbox, ${n} for you` : 'Show your inbox');
     }
 
     function drawSummary(sm) {
@@ -528,55 +451,45 @@
       if (key === shownKey) return;
       shownKey = key;
       // The keyboard's place, an Open chat, a name or an Answer box, is put back on the same session's, where it still
-      // is: an Answer box is the same element, so where its caret was too. Read before any row is built: building one
-      // moves its Answer box into the new row, out of the page, which takes the focus with it.
+      // is: an Answer box is the same element, so where its caret was too. Read before any card is built: building one
+      // moves its Answer box into the new card, out of the page, which takes the focus with it.
       const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
       const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
       if (!sm.total) {
         summary.replaceChildren(h('div', { class: 'home-first' },
           h('p', { class: 'home-first-lead' }, 'Home keeps track of your sessions, so you don’t have to open each one.'),
           h('ol', { class: 'home-first-steps' },
-            h('li', null, h('b', null, 'What needs you comes first.'), ' A session asking you something, a pull request ready to merge, a check that fails.'),
-            h('li', null, h('b', null, 'A row opens its chat here.'), ' Its own conversation, beside your orchestrator’s.'),
+            h('li', null, h('b', null, 'What needs you shows here.'), ' A session asking you something, a pull request ready to merge, a check that fails.'),
+            h('li', null, h('b', null, 'A session opens its chat here.'), ' Pick one on the left, or open one from here: its own conversation, beside your orchestrator’s.'),
             h('li', null, h('b', null, 'What moved shows in the chat.'), ' A line for each change, among your orchestrator’s messages.')),
           h('p', { class: 'home-first-start' }, h('a', { class: 'btn btn-plain', href: '/?new=1' }, 'New session'), ' Your first session shows here once it starts.')));
         return;
       }
+      const sections = inboxOf(sm);
       const parts = [];
-      const sections = sectionsOf(sm, tab);
-      if (tab === 'needs' && !sections.length && !sm.orchestratorAsks) {
-        const working = sm.counts.progress;
-        parts.push(h('div', { class: 'home-clear' },
-          h('p', { class: 'home-clear-head' }, h('span', { class: 'home-ok', 'aria-hidden': 'true' }, '✓'), ' Nothing needs you'),
-          h('p', { class: 'home-clear-sub' }, `${working ? `${working === 1 ? 'One session is' : `${working} sessions are`} at work.` : 'None of your sessions is at work.'} This tab changes as soon as one needs you.`)));
-      } else if (!sections.length) {
-        parts.push(h('p', { class: 'home-talk-note' }, tab === 'needs' ? 'Your orchestrator asks you something: its question is the latest message in its chat.'
-          : tab === 'progress' ? 'None of your sessions is at work.' : 'You have no sessions.'));
-      }
-      if (sections.length) {
-        parts.push(h('div', { class: 'home-card' }, sections.flatMap((section) => {
-          const tree = section.tree ?? section.rows.map((row) => ({ row, kids: [] }));
-          // All sessions is one group, which the tab names already, so it has no head; one with every session stopped is
-          // its Stopped group alone.
-          const head = section.key !== 'all' && h('h2', { class: 'home-group-head' }, h('span', null, section.title), h('span', { class: 'count' }, section.rows.length));
-          const list = tree.length ? h('ol', { class: 'home-rows' }, tree.map((node) => nodeOf(node, section.key))) : null;
-          return [(head || list) && h('section', { class: `home-group is-${section.key}` }, head, list),
-            section.stopped?.length ? stoppedOf(section) : null].filter(Boolean);
-        })));
+      if (!sections.length) {
+        parts.push(h('p', { class: 'home-inbox-empty' }, sm.orchestratorAsks
+          ? 'Your orchestrator asks you something: its question is the latest message in its chat.' : 'Nothing needs you.'));
+      } else {
+        for (const section of sections) {
+          parts.push(h('section', { class: `home-group is-${section.key}`, 'aria-label': `${section.title}, ${section.rows.length}` },
+            h('h3', { class: 'home-group-head' }, h('span', { class: `home-group-dot is-${section.key}`, 'aria-hidden': 'true' }),
+              h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
+            h('ol', { class: 'home-items' }, section.cards.map((row) => cardOf(row, section.key)))));
+        }
+        // Where the rest is: the rail, beside the panel, or behind ‹ Sessions on a phone.
+        parts.push(h('p', { class: 'home-inbox-foot' }, phone()
+          ? 'That’s all that needs you. Everything else is in your sessions list.'
+          : 'That’s all that needs you. Everything else is in the list on the left.'));
       }
       summary.replaceChildren(...parts);
-      // A box whose row left Needs you is forgotten, its draft kept for its session's own box.
+      // A box whose card left Needs you is forgotten, its draft kept for its session's own box.
       const shown = new Set(sm.sections.find((x) => x.key === 'needs')?.rows.map((row) => row.s.id) ?? []);
-      for (const id of answerBoxes.keys()) if (!shown.has(id) || tab !== 'needs') answerBoxes.delete(id);
+      for (const id of answerBoxes.keys()) if (!shown.has(id)) answerBoxes.delete(id);
       if (place?.id) {
         const again = summary.querySelector(`[data-session="${place.id}"] [class="${place.cls}"]`);
         again?.focus();
         if (again && typeof place.caret[0] === 'number') again.setSelectionRange?.(...place.caret);
-      }
-      // The Stopped head just pressed is a new element: the keyboard goes on from it.
-      if (foldPressed) {
-        foldHeads.get(foldPressed)?.focus();
-        foldPressed = null;
       }
     }
 
@@ -587,7 +500,7 @@
 
     function panelChatOf() {
       if (!panelChat) {
-        const tabOf = (name) => () => openId && navigate(`/s/${openId}?tab=${name}`);
+        const tabOf = (name) => () => openInAddress() && navigate(`/s/${openInAddress()}?tab=${name}`);
         panelChat = W.createChat({ openTerminal: tabOf('tui'), openDiff: tabOf('diff'), ended: panelEnded });
         // One conversation on a page with more: not a tab's panel.
         panelChat.el.removeAttribute('role');
@@ -630,7 +543,7 @@
         const tone = st.key === 'needs-you' ? 'wait' : st.key === 'working' ? 'work' : '';
         sessHead.replaceChildren(
           h('div', { class: 'home-sess-top' },
-            h('button', { type: 'button', class: 'home-panel-icon home-sess-back', 'aria-label': 'Back to the list', onclick: back }, '‹'),
+            h('button', { type: 'button', class: 'home-panel-icon home-sess-back', 'aria-label': 'Back to the inbox', onclick: back }, '‹'),
             h('a', { class: 'home-sess-title', href: `/s/${s.id}`, title: s.title }, s.title),
             h('button', {
               type: 'button', class: 'home-panel-icon home-sess-menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `More for ${s.title}`,
@@ -652,7 +565,7 @@
       else panelChat?.show(null);
     }
 
-    // The panel as it stands: hidden, the tab's list, or a session's Chat.
+    // The panel as it stands: hidden, the Inbox, or the Chat of the session the address names.
     function drawPanel() {
       if (!sum) return;
       const asPage = listPage();
@@ -660,27 +573,29 @@
         hiddenFor = last?.login;
         hidden = readHidden(hiddenFor);
       }
-      if (stoppedFor !== last?.login) {
-        stoppedFor = last?.login;
-        stoppedOpen = readStoppedOpen(stoppedFor);
-        shownKey = null;
-      }
+      const openId = openInAddress();
+      // One not on the list (gone, or never the person's to see) shows the Inbox: the address still names it, and the
+      // panel follows once the list has it.
+      const s = openId ? last?.sessions?.find((x) => x.id === openId) ?? null : null;
       const onPhone = phone();
-      const away = !asPage && (onPhone ? !sheet : hidden);
+      // On a phone a session the address opens (a reload, a link) is in the sheet: the panel is where it shows.
+      if (onPhone && s && !asPage) sheet = true;
+      // A session picked (from the rail, or a link) shows in the panel even while the person keeps it hidden: back to
+      // the Inbox, it is hidden again, as they left it. An address naming no session on the list leaves it hidden.
+      const panelHidden = hidden && !s;
+      const away = !asPage && (onPhone ? !sheet : panelHidden);
       el.classList.toggle('is-list-page', asPage);
-      el.classList.toggle('is-panel-hidden', !asPage && !onPhone && hidden);
+      el.classList.toggle('is-panel-hidden', !asPage && !onPhone && panelHidden);
       el.classList.toggle('is-sheet', !asPage && onPhone && sheet);
       main.hidden = asPage;
       // The word on Home's head, whatever the panel shows, or whether it shows at all.
       const badge = Home.badge(sum);
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
-      drawTabs(sum);
-      const s = openId ? last?.sessions?.find((x) => x.id === openId) : null;
-      if (openId && !s) openId = null;
+      drawCounts(sum);
       expand.setAttribute('href', s ? `/s/${s.id}` : '/home?view=list');
       expand.hidden = asPage && !s;
-      expand.setAttribute('aria-label', s ? `Open ${s.title} as a page` : 'Open the list as a page');
+      expand.setAttribute('aria-label', s ? `Open ${s.title} as a page` : 'Open the inbox as a page');
       if (away || !s) {
         panelChat?.show(null);
         sessView.hidden = true;

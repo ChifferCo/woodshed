@@ -1357,8 +1357,8 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 /* The way to the panel while it is not beside the chat: quiet, its count of what is for the person in `wait`. */
 .home-panel-show { display: none; align-self: center; margin-left: auto; gap: 6px; }
 .home-page.is-panel-hidden .home-panel-show { display: inline-flex; }
-.home-panel-count, .home-tab-count { padding: 0 6px; border-radius: 999px; background: var(--chip-count); color: var(--sub); font: 500 11px/1.6 var(--mono); }
-.home-panel-count.is-wait, .home-tab-count.is-wait { color: var(--wait); }
+.home-panel-count { padding: 0 6px; border-radius: 999px; background: var(--chip-count); color: var(--sub); font: 500 11px/1.6 var(--mono); }
+.home-panel-count.is-wait { color: var(--wait); }
 .home-panel-count[hidden] { display: none; }
 /* On a narrow pane the panel gives way down to 300px before the chat goes under 320px. */
 .home-panel { flex: 0 1 520px; min-width: 300px; display: flex; flex-direction: column; background: var(--ground); border-left: 1px solid var(--line-soft); container: homepanel / inline-size; }
@@ -1366,29 +1366,13 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 /* The list as a page of its own (⤢): the panel alone, the pane's width. */
 .home-page.is-list-page .home-panel { flex: 1 1 auto; border-left: 0; }
 .home-page.is-list-page .home-panel-body { width: 100%; max-width: 860px; box-sizing: border-box; }
-.home-panel-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line-soft); }
-.home-tabs { flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.home-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 8px 10px 9px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--sub); font: 600 13px/1.2 "Red Hat Display", system-ui, sans-serif; white-space: nowrap; cursor: pointer; }
-.home-tab:hover { color: var(--ink); }
-.home-tab.is-on { color: var(--ink); border-bottom-color: var(--ink); }
-/* A panel under 420px (beside a wide rail, half of a narrow pane, a phone's sheet): All sessions is `All`, and the tabs
-   and the bar come in closer at their sides, so the three tabs show whole beside the bar's icons, counts of three
-   digits included. Before the phone's rules, which keep their heights: these name the panel, so they win. */
-@container homepanel (max-width: 419px) {
-  .home-panel .home-panel-bar { padding-left: 6px; padding-right: 6px; }
-  .home-panel .home-tab { padding-left: 4px; padding-right: 4px; gap: 4px; }
-  .home-panel .home-tab-more { display: none; }
-  .home-panel .home-tab-count { padding: 0 5px; }
-}
-/* Half of a 600px pane and narrower: closer still, and the bar's icons 26px, so they fit down to a 300px panel. Under
-   that, the tabs scroll sideways. */
-@container homepanel (max-width: 339px) {
-  .home-panel .home-panel-bar { gap: 2px; }
-  .home-panel .home-tabs { gap: 0; }
-  .home-panel .home-tab { padding-left: 3px; padding-right: 3px; }
-  .home-panel .home-tab-count { padding: 0 4px; }
-  .home-panel .home-panel-icon { width: 26px; }
-}
+.home-panel-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--line-soft); }
+/* The Inbox's head: its name and how many sessions it holds, in `wait`. */
+.home-inbox-title { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; margin: 0; font: 600 15px/1.3 "Red Hat Display", system-ui, sans-serif; color: var(--ink); }
+.home-inbox-count { font: 600 12px/1.3 var(--mono); color: var(--meta); }
+.home-inbox-count.is-wait { color: var(--wait); }
+.home-inbox-count[hidden] { display: none; }
+.home-page.is-list-page .home-panel-bar, .home-page.is-sheet .home-panel-bar { padding-left: 10px; }
 /* ‹, ⤢, ▸| and ⋯: square quiet buttons, never orange. ‹ on the bar shows on a phone's sheet and the list's page alone. */
 .home-panel-icon { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--sub); font: 600 15px/1 "Red Hat Display", system-ui, sans-serif; letter-spacing: -0.04em; text-decoration: none; cursor: pointer; }
 .home-panel-icon:hover { background: var(--stopped); color: var(--ink); }
@@ -1422,57 +1406,42 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-marks { flex: 0 1 auto; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0 0 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .home-marks .home-mark { text-align: left; }
 .home-marks[hidden] { display: none; }
-/* The summary: one box of groups, each a head on the stopped ground over its rows. A group with nothing is left out. */
-.home-summary { display: flex; flex-direction: column; gap: 14px; }
-.home-card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.home-group + .home-group { border-top: 1px solid var(--line-soft); }
-.home-group-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--stopped); }
+/* The Inbox: a group per kind of thing that needs the person, each a `group-label` head with its dot and count over its
+   cards. A group with nothing is left out. */
+.home-summary { display: flex; flex-direction: column; gap: 16px; }
+.home-group { display: flex; flex-direction: column; gap: 8px; }
+.home-group-head { display: flex; align-items: center; gap: 7px; padding: 0 2px; }
 .home-group-head .count { margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--chip-count); color: var(--sub); font: 500 11px/1.6 var(--mono); letter-spacing: 0; }
-.home-rows { list-style: none; margin: 0; padding: 0; }
-.home-row { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line-soft); }
-.home-row-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.home-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.home-row-title { padding: 0; border: 0; background: none; font: 600 14px/1.35 "Red Hat Display", system-ui, sans-serif; color: var(--ink); text-align: left; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
-.home-row-title:hover { text-decoration: underline; }
-/* A row is one button: its name's, stretched over the whole row, so a click anywhere opens its Chat. What else the row
-   holds (its chips, the other names of a shared row, Tell it to fix, the Answer box) sits over it and keeps its own. */
-.home-row-open::after { content: ""; position: absolute; inset: 0; }
-.home-row-open:focus-visible { outline: none; }
-.home-row-open:focus-visible::after { outline: 2px solid var(--amber); outline-offset: -2px; }
-.home-row:has(.home-row-open:hover) { background: var(--slate-tint); }
-.home-row a:not(.home-row-open), .home-row .prchip, .home-row button:not(.home-row-open), .home-row .home-actions, .home-row .home-answer { position: relative; z-index: 1; }
-.home-row-text { margin: 0; font-size: 13px; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-/* A row's buttons: Resume, when its session can start again, before Open. */
-.home-actions { flex: none; display: flex; align-items: center; gap: 8px; }
-/* In progress is compact: a line each, its chips, its name and where it stands. */
-.home-row.is-compact { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; }
-.home-row.is-compact .home-row-title { font-size: 13px; }
-.home-row.is-compact .home-row-text { font-size: 12.5px; -webkit-line-clamp: 1; }
-/* A stopped row, in the folded Stopped group, as the rail's stopped card: the stopped fill, its name at 12px 500. */
-.home-row.is-stopped { background: var(--stopped); }
-.home-row.is-stopped .home-row-title { font-size: 12px; font-weight: 500; }
-.home-row.is-stopped:has(.home-row-open:hover) { background: var(--slate-tint); }
-.home-fold-head { width: 100%; display: flex; align-items: center; gap: 0; padding: 8px 12px; border: 0; background: var(--stopped); color: var(--label); font: 600 11.5px/1.4 "Red Hat Display", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; cursor: pointer; }
-.home-fold-head:hover { color: var(--ink); }
-.home-fold-head .caret { margin-left: 6px; color: var(--meta); font-size: 10px; }
-/* A row that changed group says where it came from for two minutes, on the amber tint of the open card. */
-.home-row.is-moved { background: var(--amber-tint); }
-.home-moved { font: 400 11px/1.4 var(--mono); color: var(--amber-ink); }
-.home-row.is-compact .home-moved { margin-left: auto; }
-/* A section's rows nest as the rail's do (home.cjs treeOf): under the session they were started from, a `line` rule down
-   their left. A parent no row is for is a head line: its name and its count. Sessions that share a pull request are one
-   row, their names joined by a `meta` dot. */
-.home-kids { list-style: none; margin: 0; padding: 0; }
-.home-sub { list-style: none; margin: 0 0 0 22px; padding: 0; border-left: 2px solid var(--line); }
-.home-row.is-head { gap: 8px; padding: 8px 12px; }
-.home-row.is-head .home-row-title { font-size: 13px; }
-.home-group-count { font: 400 11px/1.4 var(--mono); color: var(--meta); white-space: nowrap; }
+.home-group-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.home-group-dot.is-needs { background: var(--wait); }
+.home-group-dot.is-ready { background: var(--green); }
+.home-group-dot.is-fix { background: var(--bad); }
+.home-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* A card: what to act on, and the controls to act. It holds controls, so it is not one button: its title and Open chat
+   open the session's Chat. */
+.home-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; background: var(--stopped); border: 1px solid var(--line); border-radius: 7px; }
+.home-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.home-item-titles { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.home-item-title { font: 600 14px/1.35 "Red Hat Display", system-ui, sans-serif; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.home-item-title:hover { text-decoration: underline; }
+.home-item-age { margin-left: auto; font: 400 11px/1.4 var(--mono); color: var(--meta); white-space: nowrap; }
+.home-item-state { margin: 0; font: 600 12.5px/1.4 "Red Hat Display", system-ui, sans-serif; color: var(--wait); }
+/* The question, quoted: a short block on a `wait` rule, a few lines of it; the rest is in its chat. */
+.home-quote { margin: 0; padding: 1px 0 1px 10px; border-left: 2px solid var(--wait); font-size: 13px; line-height: 1.45; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.home-item-text { margin: 0; font-size: 13px; color: var(--sub); overflow-wrap: anywhere; }
+.home-item-meta { margin: 0; font: 400 11.5px/1.5 var(--mono); color: var(--meta); overflow-wrap: anywhere; }
+.home-item-meta.is-bad { color: var(--bad); }
+.home-item-link { font: 600 12.5px/1 "Red Hat Display", system-ui, sans-serif; color: var(--slate); text-decoration: none; }
+.home-item-link:hover { text-decoration: underline; }
 .home-row-and { color: var(--meta); }
-/* Nothing needs the person: one sentence with a green tick, and what is at work under it. */
-.home-clear { display: flex; flex-direction: column; gap: 4px; }
-.home-clear-head { margin: 0; font-size: 18px; font-weight: 600; }
-.home-ok { color: var(--green); }
-.home-clear-sub { margin: 0; font-size: 14px; color: var(--sub); }
+/* A card's controls: Open chat first, then what it does from here. */
+.home-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* A card that changed group says where it came from for two minutes, on the amber tint of the open card. */
+.home-item.is-moved { background: var(--amber-tint); }
+.home-moved { font: 400 11px/1.4 var(--mono); color: var(--amber-ink); }
+/* Under the groups, where the rest is; with nothing in them, one line. */
+.home-inbox-foot { margin: 0; font: 400 11.5px/1.5 var(--mono); color: var(--meta); }
+.home-inbox-empty { margin: 0; font-size: 14px; color: var(--sub); }
 /* A first visit, with no session yet: what Home will show, and a way to start one. */
 .home-first { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
 .home-first-lead { margin: 0; font-size: 18px; font-weight: 600; }
@@ -1480,11 +1449,10 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-first-steps b { color: var(--ink); font-weight: 600; }
 .home-first-steps li::marker { font: 600 11px var(--mono); color: var(--meta); }
 .home-first-start { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
-/* Acting from a row: Tell it to fix in `home-actions`, and a Needs you row's Answer box under its line. */
+/* Acting from a card: Tell it to fix in `home-actions`, and a Needs you card's Answer box under its question. */
 .home-head { flex-wrap: wrap; }
-.home-row.is-answer { flex-wrap: wrap; }
 .home-fixing { font: 400 11.5px/1.4 var(--mono); color: var(--slate); }
-.home-answer { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.home-answer { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .home-answer-line { display: flex; align-items: flex-end; gap: 6px; }
 .home-answer .home-answer-field { flex: 1 1 auto; min-width: 0; min-height: 34px; resize: none; font: 14px/20px "Red Hat Display", system-ui, sans-serif; }
 .home-answer-send { flex: none; }
@@ -1511,7 +1479,6 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 @container homepage (max-width: 619px) {
   .home-main { min-width: 0; padding: 14px 16px 0; }
   .home-panel { flex: 0 1 50%; min-width: 0; }
-  .home-row:not(.is-compact) { flex-wrap: wrap; }
 }
 @media (max-width: 720px) {
   .home-main { min-width: 0; padding: 12px 14px 0; }
@@ -1520,13 +1487,10 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-page.is-sheet .home-panel { display: flex; position: fixed; inset: 0; z-index: 35; padding-top: env(safe-area-inset-top, 0px); border-left: 0; }
   .home-page.is-list-page .home-panel { display: flex; }
   .home-panel-hide { display: none; }
-  .home-tab { padding: 10px 8px 11px; }
   .home-back { display: inline-flex; font-size: 14px; font-weight: 600; color: var(--slate); text-decoration: none; }
   .home-head .title { font-size: 24px; }
-  .home-row:not(.is-compact) { flex-wrap: wrap; }
-  .home-actions { flex: 1 1 100%; }
-  .home-row { min-height: 44px; box-sizing: border-box; }
   .home-actions .btn { flex: 1 1 0; min-height: 44px; justify-content: center; font-size: 14px; }
+  .home-item-link { padding: 12px 4px; font-size: 14px; }
   .home-answer .home-answer-field { min-height: 44px; font-size: 16px; }
   .home-answer-send { min-height: 44px; }
 }
