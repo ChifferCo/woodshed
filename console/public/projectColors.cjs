@@ -1,4 +1,4 @@
-// Each project's colour: the edge of its cards on the rail and the swatch on its filter chip. One file for the server
+// Each project's colour: the edge of its cards on the rail and the swatch in its Filter menu. One file for the server
 // (imported) and the pages (a script that sets `WoodshedProjectColors`), so both read the palette and the rail's
 // project filter the same way. A colour names a project and nothing else: none of them is a status colour
 // (console/designSystem/README.md).
@@ -62,5 +62,21 @@
     return counts;
   }
 
-  return { PALETTE, validColor, projectColors, railProject, countByProject };
+  /**
+   * What the rail head's Filter button says, and the meta line under the head, for the filters that are on: the
+   * project, and the people picked on Everyone. The button names them so a filtered rail is plain at a glance; the
+   * line says what is hidden and offers the way back.
+   * @param {{project: string|null, people: string[]}} on  `people` is how each one picked is shown (a name or @handle)
+   * @returns {{on: boolean, label: string, title: string, note: string|null, clear: string|null}}
+   */
+  function railFilterText({ project, people }) {
+    const who = people.length === 0 ? null : people.length === 1 ? people[0] : `${people.length} people`;
+    if (!project && !who) return { on: false, label: 'Filter', title: 'Filter the rail', note: null, clear: null };
+    const label = [project, who].filter(Boolean).join(' · ');
+    if (!who) return { on: true, label, title: `Filter: ${label}`, note: `Showing ${project} only`, clear: 'Show all projects' };
+    if (!project) return { on: true, label, title: `Filter: ${label}`, note: `Showing ${who}'s sessions only`, clear: 'Show everyone\'s' };
+    return { on: true, label, title: `Filter: ${label}`, note: `Showing ${who}'s sessions on ${project} only`, clear: 'Show all' };
+  }
+
+  return { PALETTE, validColor, projectColors, railProject, countByProject, railFilterText };
 });
