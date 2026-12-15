@@ -67,3 +67,10 @@ test('a todo opened again after its session merged stays open, until a session s
   states['https://github.com/acme/api/pull/8'] = 'merged';
   assert.deepEqual(watch.tick(), [t.id], 'a session started after the reopen still ticks it');
 });
+
+test('a prompt that would pass its limit is refused, never cut', () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const links = Array.from({ length: 11 }, (_, i) => `https://example.com/${i}/${'a'.repeat(1900)}`);
+  const t = todos.add({ by: 'mia', title: 'Too much', links });
+  assert.throws(() => todoPrompt(t), (err) => err.status === 400 && /over 20000/.test(err.message));
+});

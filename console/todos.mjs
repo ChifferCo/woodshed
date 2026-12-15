@@ -279,6 +279,8 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   function handOver(id, by, to, { note: message = '' } = {}) {
     const todo = find(id, by);
     if (to !== null) checkLogin(to, 'person to hand it to');
+    // Checked before anything moves: a refusal after the owner changed would leave it handed over all the same.
+    const line = text(message, 500, 'note');
     if (sameOwner(todo.owner, to)) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
     if (openCount(to) >= MAX_OPEN && !todo.doneAt) throw shown(`${to ? `@${to} has` : 'the team has'} ${MAX_OPEN} open todos already`, 409);
     const from = todo.owner;
@@ -286,7 +288,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     note(todo, by, to ? `handed it to @${to}` : 'handed it to the team');
     store.save();
     console.log('todos: handed over', { id, by, from, to });
-    tell('handedOver', todo, by, { from, to, note: text(message, 500, 'note') });
+    tell('handedOver', todo, by, { from, to, note: line });
     return copy(todo);
   }
 

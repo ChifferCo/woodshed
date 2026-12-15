@@ -1045,8 +1045,15 @@ export function createHandler({
     },
     // New session's own start, with the todo as its prompt, then linked to it. Its refusal is the route's answer.
     startSession: async (login, todo, body) => {
+      let prompt;
+      try {
+        prompt = todoPrompt(todo, typeof body.prompt === 'string' ? body.prompt : '');
+      } catch (err) {
+        if (!err?.shown) throw err;
+        return { status: err.status ?? 400, body: { error: err.message } };
+      }
       const started = await startMine(login, {
-        prompt: todoPrompt(todo, typeof body.prompt === 'string' ? body.prompt : ''),
+        prompt,
         name: typeof body.name === 'string' && body.name.trim() ? body.name : todo.title.slice(0, 80),
         project: body.project ?? todo.project ?? undefined,
         agent: body.agent, model: body.model, effort: body.effort, permissionMode: body.permissionMode, workOn: body.workOn,

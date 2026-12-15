@@ -145,3 +145,11 @@ test('an owner is the person whatever case either side spells the handle in', ()
   assert.throws(() => todos.take(team.id, 'Mia-Dev'), /you have it already/);
   assert.equal(todos.get(team.id, 'MIA-DEV').owner, 'mia-dev');
 });
+
+test('a hand-over whose note is refused moves nothing', () => {
+  const { todos, events } = setup();
+  const t = todos.add({ by: 'mia', title: 'Keep it mine' });
+  assert.throws(() => todos.handOver(t.id, 'mia', 'sam', { note: 'x'.repeat(501) }), /500/);
+  assert.equal(todos.get(t.id, 'mia').owner, 'mia');
+  assert.ok(!events.some((e) => e.kind === 'handedOver'));
+});

@@ -95,8 +95,14 @@
     }
   }
 
-  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. */
-  function openTodo(id) {
+  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. Mine or Team, whichever has it. */
+  async function openTodo(id) {
+    try {
+      const todo = await getJson(`/api/my/todos/${id}`);
+      state.scope = todo.owner === null ? 'team' : 'mine';
+    } catch {
+      // Gone, or not the person's: the drawer opens on its list, which does not have it.
+    }
     state.picked = id;
     state.starting = null;
     toggle(true);
@@ -350,11 +356,12 @@
   // ---- Start session ----
 
   async function startChoices() {
+    // A failed read is not kept: the form says so and starts nothing, and the next Start session asks again.
     if (!state.projects) {
       try {
         state.projects = await getJson('/api/my/projects');
-      } catch {
-        state.projects = { projects: [], defaultProject: null };
+      } catch (err) {
+        return { error: `Your repos could not be read: ${err.message}` };
       }
     }
     if (!state.agents) {
@@ -386,8 +393,20 @@
       t.links.length > 0 && h('p', { class: 'todos-note' }, `The session is told how to read ${t.links.length === 1 ? 'its link' : `its ${t.links.length} links`}. When its pull request merges, this todo is ticked.`),
       error,
       h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { state.starting = null; render(); } }, 'Cancel'), go));
-    startChoices().then(() => {
+    go.disabled = true;
+    startChoices().then((failed) => {
+      if (failed?.error) {
+        error.hidden = false;
+        error.textContent = failed.error;
+        return;
+      }
       const projects = state.projects.projects ?? [];
+      if (!projects.length) {
+        error.hidden = false;
+        error.textContent = 'You can start sessions on no repo of this console.';
+        return;
+      }
+      go.disabled = false;
       const pick = t.project || state.projects.defaultProject;
       project.replaceChildren(...projects.map((p) => h('option', { value: p.name, selected: p.name === pick }, p.name)));
       project.disabled = projects.length < 2;
