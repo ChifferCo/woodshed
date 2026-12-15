@@ -224,7 +224,7 @@ test('a failed or skipped suite is handed to the session once for each commit', 
   assert.match(skipped.told[0], /^The e2e suite was skipped on PR #7 at abc/);
   assert.match(skipped.told[0], /whose subject does not have \[e2e\]/);
   assert.match(skipped.told[0], /gh run list --workflow=e2e\.yml --branch/);
-  assert.match(skipped.told[0], /git commit --allow-empty -m "\[e2e\] Run the e2e suite"/);
+  assert.match(skipped.told[0], /git commit --allow-empty -m "\[review\]\[e2e\] Run the e2e suite"/);
   assert.match(skipped.told[0], /Needs a human:.*Started by @/s, 'a stuck session tags whoever started it');
 
   const draft = setup({ runs: [UNEXPANDED_SKIP] });

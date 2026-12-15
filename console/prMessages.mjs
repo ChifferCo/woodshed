@@ -72,9 +72,12 @@ function suiteFailed({ number, short, suite, runs, watch }) {
     + `If CI caused it or you cannot fix it, ${stuck(watch)}`;
 }
 
-function suiteSkipped({ number, short, suite, watch }) {
+function suiteSkipped({ number, short, suite, gates, watch }) {
   const { name, rerun } = suite;
-  const emptyCommit = `git commit --allow-empty -m "${rerun ? `${rerun} ` : ''}Run the ${name}"`;
+  // Every gate's tag, not the suite's alone: a commit with only the suite's moves the head off the one the review's tag
+  // was on, and no review runs on the new head, so the pull request could never pass its gates.
+  const tags = rerunTags(gates) || rerun;
+  const emptyCommit = `git commit --allow-empty -m "${tags ? `${tags} ` : ''}Run the ${name}"`;
   const giveUp = watch
     ? `if that is refused, or the job is cancelled again, do not keep pushing: ${ASK_OWNER} `
     : 'if that is refused, or the job is cancelled again, do not keep pushing: post a PR comment that opens with `Needs a human:`, '
@@ -100,7 +103,7 @@ export function feedbackFor({ number, sha, review, broken, runs, gates, watch = 
       ? `The review verdict on PR #${number} at ${short} asks for changes: ${review.html_url}. Read it with \`gh pr view ${number} --comments\`, `
         + `fix the blocking findings, and ${pushWith(rerunTags(gates))}. If you cannot, ${stuck(watch)}`
       : null,
-    ...broken.map(({ suite, outcome }) => (outcome === 'failed' ? suiteFailed({ number, short, suite, runs, watch }) : suiteSkipped({ number, short, suite, watch }))),
+    ...broken.map(({ suite, outcome }) => (outcome === 'failed' ? suiteFailed({ number, short, suite, runs, watch }) : suiteSkipped({ number, short, suite, gates, watch }))),
   ];
   return parts.filter(Boolean).join('\n\n');
 }
