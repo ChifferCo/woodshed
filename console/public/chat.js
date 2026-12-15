@@ -207,6 +207,8 @@
     field.addEventListener('scroll', () => { fieldMarks.scrollTop = field.scrollTop; });
     field.addEventListener('blur', () => setTimeout(hideMentions, 150));
     field.addEventListener('click', drawMentions);
+    // The caret moved by a key that types nothing (←, →, Home, End, a page key): the list follows it, or closes.
+    field.addEventListener('keyup', (e) => { if (/^(Arrow(Left|Right)|Home|End|Page(Up|Down))$/.test(e.key)) drawMentions(); });
     // The selection, drawn in the copy under the box while it holds a chip.
     if (typeof document !== 'undefined') document.addEventListener?.('selectionchange', () => { if (document.activeElement === field && pickedHere().length) drawMarks(); });
     field.addEventListener('blur', () => { if (pickedHere().length) drawMarks(); });
@@ -426,6 +428,8 @@
 
     // The list's keys, then Backspace and Delete taking a chip off whole. True when the key was one of these.
     function mentionKey(e) {
+      // A list left open as the caret moved off its `@` word is closed first, and the key does what it would.
+      if (!mentionMenu.hidden && (field.selectionStart !== field.selectionEnd || M.query(field.value.slice(0, field.selectionStart)) === null)) hideMentions();
       if (!mentionMenu.hidden && mentionMatches.length) {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           mentionActive = (mentionActive + (e.key === 'ArrowDown' ? 1 : -1) + mentionMatches.length) % mentionMatches.length;
