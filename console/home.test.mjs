@@ -197,14 +197,20 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
   const toasts = [];
   function element(tag) {
     const node = {
-      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false, style: {}, scrollHeight: 20,
+      tag, attrs: {}, children: [], className: '', hidden: false, parent: null, listeners: {}, value: '', disabled: false, scrollHeight: 20,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      // Its box as the layout gives it: none here, unless a test lays it out (`rect`).
+      rect: null,
+      getBoundingClientRect() { const r = node.rect ?? { left: 0, width: 0 }; return { ...r, right: r.left + r.width }; },
       classList: {
         toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); },
         add(...names) { for (const name of names) this.toggle(name, true); },
+        remove(...names) { for (const name of names) this.toggle(name, false); },
       },
       setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(k, f) { this.listeners[k] = f; },
+      removeEventListener(k, f) { if (this.listeners[k] === f) delete this.listeners[k]; },
       // Focus as a browser keeps it: on one element, lost when that element is moved (into a row not on the page yet).
       focus() { doc.activeElement = this; },
       setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
@@ -1042,4 +1048,163 @@ test('on Home a rail card opens its session in the panel, a modified click its p
   assert.match(source, /link\.closest\('\.rcard\[data-session\]'\) && homePick\(e, \{ id: railId \}, url\.href\)/);
   assert.equal(source.match(/'aria-current': s\.id === id \|\| s\.id === homeOpen \? 'true' : null,/g)?.length, 2, 'a card and a row alike');
   assert.match(source, /homeOpen = onHome \? window\.WoodshedHome\.openInAddress\(search\) : null;/);
+});
+
+test('the panel\'s width keeps both sides usable: the panel 300px at least, the chat 320px', () => {
+  assert.deepEqual(Home.panelLimits(1200), { min: 300, max: 880 });
+  assert.equal(Home.clampPanel(100, 1200), 300);
+  assert.equal(Home.clampPanel(2000, 1200), 880);
+  assert.equal(Home.clampPanel(640.4, 1200), 640);
+  // A pane with no room for both mins: the most is the least, and the container query shares it half and half.
+  assert.deepEqual(Home.panelLimits(560), { min: 300, max: 300 });
+});
+
+test('the divider\'s keys: ← widens the panel and → narrows it by 5% of the pane, Home and End to its limits', () => {
+  const at = { width: 520, pageWidth: 1200 };
+  assert.equal(Home.panelKey('ArrowLeft', at), 580);
+  assert.equal(Home.panelKey('ArrowRight', at), 460);
+  assert.equal(Home.panelKey('Home', at), 300);
+  assert.equal(Home.panelKey('End', at), 880);
+  assert.equal(Home.panelKey('ArrowLeft', { width: 860, pageWidth: 1200 }), 880, 'never past the chat\'s least');
+  assert.equal(Home.panelKey('ArrowRight', { width: 320, pageWidth: 1200 }), 300, 'never under the panel\'s least');
+  assert.equal(Home.panelKey('ArrowUp', at), null);
+  assert.equal(Home.panelKey('Enter', at), null);
+});
+
+test('the stored widths: one per kind, whole px no less than the panel\'s least, anything else dropped', () => {
+  assert.deepEqual(Home.readPanelWidths(null), {});
+  assert.deepEqual(Home.readPanelWidths('not json'), {});
+  assert.deepEqual(Home.readPanelWidths('[600]'), {});
+  assert.deepEqual(Home.readPanelWidths('{"inbox":640.6,"session":"800","other":700}'), { inbox: 641 });
+  assert.deepEqual(Home.readPanelWidths('{"inbox":120,"session":760}'), { session: 760 });
+  assert.equal(Home.keepPanelWidth(null, 'session', 760), '{"session":760}');
+  assert.equal(Home.keepPanelWidth('{"session":760}', 'inbox', 600), '{"session":760,"inbox":600}');
+  assert.equal(Home.keepPanelWidth('{"session":760,"inbox":600}', 'session', null), '{"inbox":600}');
+  assert.equal(Home.keepPanelWidth('{"inbox":600}', 'inbox', null), null, 'nothing left: the key goes');
+});
+
+// Home laid out in a 1200px pane: the panel as wide as its dragged width, else the default.
+function laidOut(store = new Map()) {
+  const p = pane();
+  p.window.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const panel = p.find(p.home.el, 'home-panel');
+  p.home.el.rect = { left: 0, width: 1200 };
+  panel.getBoundingClientRect = () => {
+    const w = Number.parseFloat(panel.style['--home-panel-w']) || 520;
+    return { left: 1200 - w, width: w, right: 1200 };
+  };
+  const split = p.find(p.home.el, 'home-split');
+  return { ...p, store, panel, split, width: () => panel.style['--home-panel-w'] ?? null };
+}
+const key = (split, k) => {
+  let prevented = false;
+  split.listeners.keydown({ key: k, preventDefault() { prevented = true; }, stopPropagation() {} });
+  return prevented;
+};
+
+test('the divider is a focusable separator whose value is the panel\'s width, between its limits', () => {
+  const { home, split } = laidOut();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [] } });
+  assert.equal(split.attrs.role, 'separator');
+  assert.equal(split.attrs.tabindex, '0');
+  assert.equal(split.attrs['aria-orientation'], 'vertical');
+  assert.ok(split.className.includes('tile-split'), 'the tiles\' own divider');
+  assert.deepEqual([split.attrs['aria-valuemin'], split.attrs['aria-valuemax'], split.attrs['aria-valuenow']], ['300', '880', '520']);
+});
+
+test('a drag moves the panel\'s edge with the pointer, held to its limits, and is kept for the person at its end', () => {
+  const { home, split, width, store } = laidOut();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [] } });
+  // Taken 2px right of the panel's edge: the edge follows the pointer from there, with no jump.
+  split.listeners.pointerdown({ button: 0, clientX: 682, pointerId: 1, preventDefault() {} });
+  assert.ok(home.el.className.includes('is-resizing'));
+  split.listeners.pointermove({ clientX: 402 });
+  assert.equal(width(), '800px');
+  assert.equal(split.attrs['aria-valuenow'], '800');
+  assert.equal(store.size, 0, 'nothing kept mid-drag');
+  split.listeners.pointermove({ clientX: 0 });
+  assert.equal(width(), '880px', 'the chat keeps its 320px');
+  split.listeners.pointermove({ clientX: 1190 });
+  assert.equal(width(), '300px', 'the panel keeps its 300px');
+  split.listeners.pointermove({ clientX: 502 });
+  split.listeners.pointerup({});
+  assert.ok(!home.el.className.includes('is-resizing'));
+  assert.equal(split.listeners.pointermove, undefined, 'the drag is over');
+  assert.deepEqual([...store], [['woodshed-home-panel-width:allen', '{"inbox":700}']]);
+  // A right or middle button is not a drag.
+  split.listeners.pointerdown({ button: 2, clientX: 500, preventDefault() { throw new Error('taken'); } });
+});
+
+test('the keyboard moves the divider: arrows step, Home and End go to the limits, other keys are left alone', () => {
+  const { home, split, width, store } = laidOut();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [] } });
+  assert.equal(key(split, 'ArrowLeft'), true);
+  assert.equal(width(), '580px');
+  assert.equal(split.attrs['aria-valuenow'], '580');
+  key(split, 'ArrowRight');
+  key(split, 'ArrowRight');
+  assert.equal(width(), '460px');
+  key(split, 'End');
+  assert.equal(width(), '880px');
+  key(split, 'Home');
+  assert.equal(width(), '300px');
+  assert.equal(key(split, 'Tab'), false, 'Tab still moves the focus on');
+  assert.equal(width(), '300px');
+  assert.deepEqual([...store], [['woodshed-home-panel-width:allen', '{"inbox":300}']]);
+});
+
+test('the Inbox and a session\'s chat keep a width each, restored on a reload; a double-click puts back the default', () => {
+  const store = new Map();
+  const { home, split, width, goTo } = laidOut(store);
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' })] } });
+  key(split, 'ArrowLeft');
+  assert.equal(width(), '580px');
+  goTo('/home?session=q');
+  assert.equal(width(), null, 'a session\'s chat has its own width, the default until dragged');
+  key(split, 'End');
+  assert.equal(width(), '880px');
+  assert.deepEqual(JSON.parse(store.get('woodshed-home-panel-width:allen')), { inbox: 580, session: 880 });
+
+  // A reload, or another page of the browser: each as it was left.
+  const again = laidOut(store);
+  again.home.show(true);
+  again.home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' })] } });
+  assert.equal(again.width(), '580px');
+  again.goTo('/home?session=q');
+  assert.equal(again.width(), '880px');
+  // Someone else on the same browser has their own.
+  const other = laidOut(store);
+  other.home.show(true);
+  other.home.update({ data: { login: 'betty', sessions: [] } });
+  assert.equal(other.width(), null);
+
+  again.split.listeners.dblclick();
+  assert.equal(again.width(), null, 'the session\'s chat back to the default');
+  assert.equal(again.split.attrs['aria-valuenow'], '520');
+  assert.deepEqual(JSON.parse(store.get('woodshed-home-panel-width:allen')), { inbox: 580 }, 'the Inbox\'s kept');
+});
+
+test('hiding the panel keeps its width: shown again, it is as wide as it was dragged', () => {
+  const { home, split, width, find } = laidOut();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' })] } });
+  key(split, 'ArrowLeft');
+  find(home.el, 'home-panel-hide').listeners.click();
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+  find(home.el, 'home-panel-show').listeners.click();
+  assert.ok(!home.el.className.includes('is-panel-hidden'));
+  assert.equal(width(), '580px');
+});
+
+test('with storage blocked, a dragged width lasts as long as the page', () => {
+  const { home, split, width, window } = laidOut();
+  window.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } };
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [] } });
+  key(split, 'ArrowLeft');
+  assert.equal(width(), '580px');
 });

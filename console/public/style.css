@@ -1361,7 +1361,13 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-panel-count.is-wait { color: var(--wait); }
 .home-panel-count[hidden] { display: none; }
 /* On a narrow pane the panel gives way down to 300px before the chat goes under 320px. */
-.home-panel { flex: 0 1 520px; min-width: 300px; display: flex; flex-direction: column; background: var(--ground); border-left: 1px solid var(--line-soft); container: homepanel / inline-size; }
+.home-panel { position: relative; flex: 0 1 var(--home-panel-w, 520px); min-width: 300px; display: flex; flex-direction: column; background: var(--ground); border-left: 1px solid var(--line-soft); container: homepanel / inline-size; }
+/* Its divider is the tiles' (.tile-split above, components/Splitter), on the panel's left rule. While it is dragged the
+   pane keeps its cursor and selects no text. A finger on it drags it rather than scrolling the page. */
+.home-split { top: 0; bottom: 0; left: 0; touch-action: none; }
+.home-page.is-resizing { cursor: col-resize; user-select: none; }
+.home-page.is-resizing .home-split::after { background: var(--slate); }
+.home-page.is-list-page .home-split { display: none; }
 .home-page.is-panel-hidden .home-panel { display: none; }
 /* The list as a page of its own (⤢): the panel alone, the pane's width. */
 .home-page.is-list-page .home-panel { flex: 1 1 auto; border-left: 0; }
@@ -1479,6 +1485,7 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 @container homepage (max-width: 619px) {
   .home-main { min-width: 0; padding: 14px 16px 0; }
   .home-panel { flex: 0 1 50%; min-width: 0; }
+  .home-split { display: none; }
 }
 @media (max-width: 720px) {
   .home-main { min-width: 0; padding: 12px 14px 0; }
@@ -1486,7 +1493,7 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-panel, .home-page.is-panel-hidden .home-panel { display: none; }
   .home-page.is-sheet .home-panel { display: flex; position: fixed; inset: 0; z-index: 35; padding-top: env(safe-area-inset-top, 0px); border-left: 0; }
   .home-page.is-list-page .home-panel { display: flex; }
-  .home-panel-hide { display: none; }
+  .home-panel-hide, .home-split { display: none; }
   .home-back { display: inline-flex; font-size: 14px; font-weight: 600; color: var(--slate); text-decoration: none; }
   .home-head .title { font-size: 24px; }
   .home-actions .btn { flex: 1 1 0; min-height: 44px; justify-content: center; font-size: 14px; }

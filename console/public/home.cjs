@@ -12,6 +12,8 @@
 //   writes them down as the lists come in.
 // - What a card says and what a person does from it (inboxAddress, railPick, ageOf, onIt, canAnswer, fixMessage), and
 //   the words for their orchestrator's state (orchestratorWords), whose conversation fills Home's left column.
+// - The panel's width, which its divider drags (panelLimits, panelKey), and how the browser keeps it per kind
+//   (readPanelWidths, keepPanelWidth).
 //
 // One file for the page (a script that sets `WoodshedHome`) and the tests (required), as openPulls.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -385,6 +387,83 @@
     return id && ID_RE.test(id) ? id : null;
   }
 
+  // The panel's width, which its divider drags. The panel and the chat each keep the least they stay usable at (the
+  // panel's cards and a session's head; the chat's composer), as style.css's min-widths say; the panel starts at
+  // DEFAULT, which a double-click on the divider puts back. A pane too narrow for both mins is the container query's
+  // half and half, with no divider.
+  const PANEL_WIDTH = { min: 300, chatMin: 320, default: 520 };
+  // What the panel shows, each with a width of its own: a session's chat wants more room than the Inbox's cards.
+  const PANEL_KINDS = ['inbox', 'session'];
+  // An arrow on the divider moves it by this much of the pane, as a tile divider's moves 5% of its room.
+  const PANEL_KEY_STEP = 0.05;
+
+  /**
+   * @param {number} pageWidth  Home's pane, chat and panel together, in px
+   * @returns {{min: number, max: number}}  the panel's widths that leave both sides usable; max is never under min
+   */
+  function panelLimits(pageWidth) {
+    const max = Math.floor((Number(pageWidth) || 0) - PANEL_WIDTH.chatMin);
+    return { min: PANEL_WIDTH.min, max: Math.max(PANEL_WIDTH.min, max) };
+  }
+
+  /** @returns {number}  `width` rounded and held to panelLimits(pageWidth) */
+  function clampPanel(width, pageWidth) {
+    const { min, max } = panelLimits(pageWidth);
+    return Math.min(max, Math.max(min, Math.round(Number(width) || PANEL_WIDTH.default)));
+  }
+
+  /**
+   * The divider's keys, as a window splitter's (WAI-ARIA): ← and → move it, so ← widens the panel on its right; Home
+   * gives the panel its least, End its most. Any other key is not the divider's.
+   * @param {string} key  the KeyboardEvent's key
+   * @param {{width: number, pageWidth: number}} at  the panel's width now and the pane's
+   * @returns {number|null}  the panel's new width, or null for a key it does not take
+   */
+  function panelKey(key, { width, pageWidth }) {
+    const { min, max } = panelLimits(pageWidth);
+    const step = Math.max(1, Math.round(pageWidth * PANEL_KEY_STEP));
+    if (key === 'ArrowLeft') return clampPanel(width + step, pageWidth);
+    if (key === 'ArrowRight') return clampPanel(width - step, pageWidth);
+    if (key === 'Home') return min;
+    if (key === 'End') return max;
+    return null;
+  }
+
+  /**
+   * The widths the person dragged, as the browser keeps them (one JSON value by login): each kind a whole number of px
+   * no less than the panel's least, anything else dropped, so a value from elsewhere puts back the default.
+   * @param {string|null} raw  localStorage's value
+   * @returns {{inbox?: number, session?: number}}
+   */
+  function readPanelWidths(raw) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw ?? '{}');
+    } catch {
+      return {};
+    }
+    const out = {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    for (const kind of PANEL_KINDS) {
+      const w = parsed[kind];
+      if (Number.isFinite(w) && w >= PANEL_WIDTH.min && w <= 10_000) out[kind] = Math.round(w);
+    }
+    return out;
+  }
+
+  /**
+   * @param {string|null} raw  localStorage's value as it is
+   * @param {'inbox'|'session'} kind
+   * @param {number|null} width  the width to keep, or null for the default (a double-click)
+   * @returns {string|null}  the value to keep, null when nothing is left to keep
+   */
+  function keepPanelWidth(raw, kind, width) {
+    const widths = readPanelWidths(raw);
+    if (width == null) delete widths[kind];
+    else widths[kind] = Math.round(width);
+    return Object.keys(widths).length ? JSON.stringify(widths) : null;
+  }
+
   /**
    * What a click on a rail card does while Home shows (session.js): a plain one opens that session in Home's panel,
    * Home staying; one with cmd, ctrl or shift, or the middle button, its page in a new tab, as its name's link does.
@@ -497,5 +576,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, INBOX, summarize, badge, inboxAddress, openInAddress, railPick, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, INBOX, PANEL_WIDTH, summarize, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, railPick, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });
