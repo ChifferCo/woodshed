@@ -11,7 +11,7 @@ function setup({ startSession = null } = {}) {
     todos,
     sessionView: (id, login) => (sessions[id]?.owner === login ? { id, title: sessions[id].title, status: sessions[id].status } : null),
     startSession,
-    readJson: async (req) => req.body ?? {},
+    readJson: async (req) => (req.body === undefined ? {} : req.body),
     reply: (res, code, body) => { res.answer = { code, body }; },
   });
   const ask = async (login, method, path, body) => {
@@ -70,4 +70,67 @@ test('start is refused where the console cannot start one, and answers with the 
   const started = await withStart.ask('mia', 'POST', `/api/my/todos/${u.body.id}/start`, { agent: 'claude' });
   assert.deepEqual(started, { code: 201, body: { id: 'bbbb2222' } });
   assert.deepEqual(seen, [['mia', u.body.id, 'claude']]);
+});
+
+test('a handle typed for an owner or a hand-over is kept as People has it, and one People lacks is refused', async () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const people = ['Mia-Dev', 'sam'];
+  const api = createTodosApi({
+    todos, personLogin: (typed) => people.find((p) => p.toLowerCase() === typed.toLowerCase()) ?? null,
+    readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; },
+  });
+  const ask = async (login, path, body) => {
+    const res = {};
+    await api.handle({ req: { method: 'POST', url: path, body }, res, route: todosRoute(path), login });
+    return res.answer;
+  };
+  const added = await ask('sam', '/api/my/todos', { title: 'For Mia', owner: '@mia-dev' });
+  assert.equal(added.body.owner, 'Mia-Dev');
+  assert.equal(todos.list('Mia-Dev').length, 1, 'Mia sees it');
+  assert.match((await ask('sam', '/api/my/todos', { title: 'x', owner: 'nobody-here' })).body.error, /not on this console's People list/);
+  const mine = await ask('sam', '/api/my/todos', { title: 'Mine' });
+  assert.equal((await ask('sam', `/api/my/todos/${mine.body.id}/hand-over`, { to: 'MIA-DEV' })).body.owner, 'Mia-Dev');
+  assert.equal((await ask('Mia-Dev', `/api/my/todos/${mine.body.id}/hand-over`, { to: null })).body.owner, null, 'the team as it is');
+});
+
+test('a todo shows only the sessions its reader may open, by id too', async () => {
+  const { ask, todos } = setup();
+  const t = await ask('mia', 'POST', '/api/my/todos', { title: 'Team one', owner: null });
+  todos.linkSession(t.body.id, 'mia', 'aaaa1111');
+  const forMia = (await ask('mia', 'GET', `/api/my/todos/${t.body.id}`)).body;
+  assert.deepEqual(forMia.sessions, ['aaaa1111']);
+  const forSam = (await ask('sam', 'GET', `/api/my/todos/${t.body.id}`)).body;
+  assert.deepEqual([forSam.sessions, forSam.sessionViews], [[], []], 'mia\'s private session is not sam\'s to know of');
+  assert.ok(!JSON.stringify(forSam).includes('aaaa1111'));
+  assert.equal(forSam.tickedPrs, undefined);
+});
+
+test('starting a session on a team todo answers with the todo as the starter may see it', async () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const owners = { aaaa1111: 'mia', bbbb2222: 'sam' };
+  const api = createTodosApi({
+    todos,
+    sessionView: (id, login) => (owners[id] === login ? { id, title: 'x', status: 'running' } : null),
+    startSession: async (login, todo) => ({ status: 201, body: { session: { id: 'bbbb2222' }, todo: todos.linkSession(todo.id, login, 'bbbb2222') } }),
+    readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; },
+  });
+  const t = todos.add({ by: 'mia', owner: null, title: 'Team one' });
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  todos.setDone(t.id, null, true, { system: true, why: 'its session\'s pull request merged', prs: ['https://github.com/acme/api/pull/7'] });
+  todos.setDone(t.id, 'mia', false);
+  const res = {};
+  const path = `/api/my/todos/${t.id}/start`;
+  await api.handle({ req: { method: 'POST', url: path, body: {} }, res, route: todosRoute(path), login: 'sam' });
+  assert.equal(res.answer.code, 201);
+  assert.deepEqual(res.answer.body.todo.sessions, ['bbbb2222']);
+  assert.ok(!JSON.stringify(res.answer.body).includes('aaaa1111'), 'mia\'s private session is not in sam\'s answer');
+  assert.ok(!JSON.stringify(res.answer.body).includes('pull/7'), 'nor the pull request that ticked it');
+});
+
+test('a body that is not a JSON object is answered with a 400, never left waiting', async () => {
+  const { ask } = setup();
+  for (const body of [null, [], 'text', 3]) {
+    const answer = await ask('mia', 'POST', '/api/my/todos', body);
+    assert.deepEqual(answer, { code: 400, body: { error: 'the body is a JSON object' } }, JSON.stringify(body));
+  }
 });

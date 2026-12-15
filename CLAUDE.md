@@ -1239,8 +1239,8 @@ URL on top of each env file's Repo settings values
   review has seen says `not reviewed` (console/README.md, "Analytics"). A person with no sessions though they used Woodshed started them before their sessions were kept in
   `usageKept`, which only sessions leaving the list since then are.
 - **A todo was not ticked when its session's pull request merged, or Start session on a todo is refused.** The tick
-  reads what the pull request chips last read (`todoWatch.mjs`, every tick): `todos: done` with `by: null` and the
-  `why` says it did; a pull request the chips never read (a console with no GitHub App) is never seen merged. A start
+  reads what the pull request chips last read (`todoWatch.mjs`, every tick): `todoWatch: todo ticked` with the pull
+  request says it did; a todo opened again by hand is not ticked again by the merge that ticked it, only by another; a pull request the chips never read (a console with no GitHub App) is never seen merged. A start
   answers with New session's own refusal; one that went logs `todos: session started from a todo` with both ids
   (console/README.md, "Todos").
 - **The `/` list in New session is empty.** The console logs `console: skills

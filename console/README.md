@@ -3191,8 +3191,9 @@ Each person's todos, and the team's: follow-ups that come out of conversations (
 Notion page, a session) and would otherwise fall through the cracks (`console/todos.mjs`). A todo is a line, an owner
 and any number of links; nothing on it is a secret, so it is kept in `state.json` under `todos`, with no secret store.
 
-- **Whose.** A todo with an owner is that person's alone: anyone else gets the answer for one that does not exist. One
-  with none is the team's: every member sees it on **Team**, and anyone may **Take it**. **Hand over…** moves one to
+- **Whose.** A todo with an owner is that person's alone, whatever case either side spells the handle in (`logins.cjs`;
+  a handle typed for an owner or a hand-over is kept as People spells it, and one People lacks is refused): anyone else
+  gets the answer for one that does not exist. One with none is the team's: every member sees it on **Team**, and anyone may **Take it**. **Hand over…** moves one to
   another person, or to the team.
 - **Links.** Each link's kind is read from its URL alone (`console/todoLinks.mjs`): a GitHub issue or pull request, a
   Slack message or thread, a Notion page, or any other page. The console reads none of them: they are shown, and a
@@ -3201,10 +3202,14 @@ and any number of links; nothing on it is a secret, so it is kept in `state.json
 - **Start session.** `POST /api/my/todos/<id>/start` is New session's own start (its checks, its refusals), with the
   todo, its notes, its open steps and its links as the prompt unless one is typed, and the session linked to the todo
   (`todos: session started from a todo`). The todo then lists it with its status word and pull request, and the
-  session's rail card says `Todo <title>`, a link that opens the drawer on it.
+  session's rail card says `Todo <title>`, a link that opens the drawer on it. A todo shows only the sessions its reader
+  may open, by id too: on a team todo, another member's private session is not there at all.
 - **Ticked when it merges.** Every tick (`todoWatch.mjs`) a todo with a session whose pull request the chips last read
-  as merged is marked done by the console itself (`todos: done` with `by: null` and `why: its pull request … merged`).
-  Its history says so.
+  as merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the
+  pull request). Its history says `done: its session's pull request merged`, never the address nor the session's id:
+  everyone who sees a team todo reads it, and the session may be its starter's alone. Opened again by hand, it stays
+  open: the merge that ticked it never ticks it again (`tickedPrs`), and another pull request of its sessions, one at
+  work when it was opened again included, still does.
 - **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page
   (`public/todos.js`); `?todo=<id>` on any page opens it on that todo. It polls every 10 s while open, and never draws
   over a box being typed in.

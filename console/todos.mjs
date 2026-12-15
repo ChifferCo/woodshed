@@ -12,6 +12,11 @@
 import { randomBytes } from 'node:crypto';
 
 import { parseLink } from './todoLinks.mjs';
+import logins from './public/logins.cjs';
+
+// A todo's owner as the person, whatever case each side spells the handle in: GitHub's handles ignore case, and
+// People keeps its own spelling (logins.cjs). null, the team, is only ever the team.
+const sameOwner = (a, b) => (a === null || b === null ? a === b : logins.sameLogin(a, b));
 
 export const MAX_TITLE = 300;
 export const MAX_NOTES = 4000;
@@ -41,7 +46,7 @@ function text(value, max, what, { required = false } = {}) {
     return '';
   }
   if (typeof value !== 'string') throw shown(`the ${what} is text`);
-  const trimmed = value.replace(/\s+$/u, '').replace(/^\s+/u, '');
+  const trimmed = value.trim();
   if (required && !trimmed) throw shown(`give the todo's ${what}`);
   if (trimmed.length > max) throw shown(`the ${what} is at most ${max} characters`);
   return trimmed;
@@ -78,7 +83,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   function canSee(todo, login) {
-    return todo.owner === null || todo.owner === (login ?? null);
+    return todo.owner === null || sameOwner(todo.owner, login ?? null);
   }
 
   // system: the console itself acts (a session's pull request merged), not a person, so any todo is in reach.
@@ -91,7 +96,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   function openCount(owner) {
-    return Object.values(all()).filter((t) => t.owner === owner && !t.doneAt).length;
+    return Object.values(all()).filter((t) => sameOwner(t.owner, owner) && !t.doneAt).length;
   }
 
   function note(todo, by, what) {
@@ -155,7 +160,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
    */
   function list(login, { scope = 'all' } = {}) {
     prune();
-    const mine = (t) => t.owner === (login ?? null);
+    const mine = (t) => sameOwner(t.owner, login ?? null);
     const team = (t) => t.owner === null;
     const pick = scope === 'mine' ? mine : scope === 'team' ? team : (t) => mine(t) || team(t);
     return Object.values(all())
@@ -200,7 +205,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
       doneBy: null,
       history: [],
     };
-    note(todo, by, owner === by ? 'added it' : owner ? `added it for @${owner}` : 'added it for the team');
+    note(todo, by, sameOwner(owner, by) ? 'added it' : owner ? `added it for @${owner}` : 'added it for the team');
     all()[id] = todo;
     store.save();
     console.log('todos: added', { id, by, owner, source: todo.source.kind, links: todo.links.map((l) => l.kind) });
@@ -215,27 +220,18 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
    */
   function update(id, by, patch) {
     const todo = find(id, by);
-    const changed = [];
-    if (patch?.title !== undefined) {
-      todo.title = text(patch.title, MAX_TITLE, 'title', { required: true });
-      changed.push('title');
-    }
-    if (patch?.notes !== undefined) {
-      todo.notes = text(patch.notes, MAX_NOTES, 'notes');
-      changed.push('notes');
-    }
-    if (patch?.project !== undefined) {
-      todo.project = patch.project === null ? null : text(patch.project, 100, 'project') || null;
-      changed.push('project');
-    }
-    if (patch?.steps !== undefined) {
-      const before = todo.steps.filter((s) => s.done).length;
-      todo.steps = stepsOf(patch.steps);
-      const after = todo.steps.filter((s) => s.done).length;
-      changed.push('steps');
-      if (after !== before) note(todo, by, `${after} of ${todo.steps.length} steps done`);
-    }
+    // Every field is checked before any is kept: a refused patch leaves the todo as it was.
+    const next = {};
+    if (patch?.title !== undefined) next.title = text(patch.title, MAX_TITLE, 'title', { required: true });
+    if (patch?.notes !== undefined) next.notes = text(patch.notes, MAX_NOTES, 'notes');
+    if (patch?.project !== undefined) next.project = patch.project === null ? null : text(patch.project, 100, 'project') || null;
+    if (patch?.steps !== undefined) next.steps = stepsOf(patch.steps);
+    const changed = Object.keys(next);
     if (!changed.length) throw shown('give title, notes, project or steps');
+    const before = todo.steps.filter((s) => s.done).length;
+    Object.assign(todo, next);
+    const after = todo.steps.filter((s) => s.done).length;
+    if (next.steps && after !== before) note(todo, by, `${after} of ${todo.steps.length} steps done`);
     todo.updatedAt = now();
     store.save();
     console.log('todos: changed', { id, by, changed });
@@ -274,14 +270,16 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   function handOver(id, by, to, { note: message = '' } = {}) {
     const todo = find(id, by);
     if (to !== null) checkLogin(to, 'person to hand it to');
-    if (todo.owner === to) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
+    // Checked before anything moves: a refusal after the owner changed would leave it handed over all the same.
+    const line = text(message, 500, 'note');
+    if (sameOwner(todo.owner, to)) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
     if (openCount(to) >= MAX_OPEN && !todo.doneAt) throw shown(`${to ? `@${to} has` : 'the team has'} ${MAX_OPEN} open todos already`, 409);
     const from = todo.owner;
     todo.owner = to;
     note(todo, by, to ? `handed it to @${to}` : 'handed it to the team');
     store.save();
     console.log('todos: handed over', { id, by, from, to });
-    tell('handedOver', todo, by, { from, to, note: text(message, 500, 'note') });
+    tell('handedOver', todo, by, { from, to, note: line });
     return copy(todo);
   }
 
@@ -289,7 +287,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   function take(id, by) {
     checkLogin(by);
     const todo = find(id, by);
-    if (todo.owner !== null) throw shown(todo.owner === by ? 'you have it already' : 'only a team todo can be taken', 409);
+    if (todo.owner !== null) throw shown(sameOwner(todo.owner, by) ? 'you have it already' : 'only a team todo can be taken', 409);
     if (openCount(by) >= MAX_OPEN && !todo.doneAt) throw shown(`you have ${MAX_OPEN} open todos already`, 409);
     todo.owner = by;
     note(todo, by, 'took it');
@@ -301,16 +299,21 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
 
   /**
    * @param {boolean} done
-   * @param {{why?: string, system?: boolean}} [options]  why it was done when not by a person's hand, such as `its pull
-   *   request merged`; system: the console does it (by is then null), whoever owns the todo
+   * @param {{why?: string, system?: boolean, prs?: string[]}} [options]  why it was done when not by a person's hand, such
+   *   as `its session's pull request merged`; system: the console does it (by is then null), whoever owns the todo;
+   *   prs: the merged pull requests of its sessions when it was done, which never do it again (todoWatch.mjs), so a
+   *   reopen sticks
    */
-  function setDone(id, by, done, { why = null, system = false } = {}) {
+  function setDone(id, by, done, { why = null, system = false, prs = [] } = {}) {
     if (typeof done !== 'boolean') throw shown('done is true or false');
     const todo = find(id, by, { system });
     if (Boolean(todo.doneAt) === done) return copy(todo);
     if (!done && openCount(todo.owner) >= MAX_OPEN) throw shown(`${MAX_OPEN} open todos already`, 409);
     todo.doneAt = done ? now() : null;
     todo.doneBy = done ? by : null;
+    // The merge that ticked it ticks it no more: opened again, it stays open until another pull request of its
+    // sessions merges, one still at work when it was opened again included.
+    if (done && prs.length) todo.tickedPrs = [...new Set([...(todo.tickedPrs ?? []), ...prs])].slice(-MAX_SESSIONS * 4);
     note(todo, by, done ? (why ? `done: ${why}` : 'marked it done') : 'opened it again');
     store.save();
     console.log(done ? 'todos: done' : 'todos: opened again', { id, by, why });
@@ -324,7 +327,8 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     const todo = find(id, by, { system });
     if (todo.sessions.includes(sessionId)) return copy(todo);
     todo.sessions = [...todo.sessions, sessionId].slice(-MAX_SESSIONS);
-    note(todo, by, `started session ${sessionId}`);
+    // The id stays out of the history, which everyone who sees the todo reads: the session may be its starter's alone.
+    note(todo, by, 'started a session');
     store.save();
     console.log('todos: session linked', { id, by, session: sessionId });
     tell('sessionLinked', todo, by, { sessionId });

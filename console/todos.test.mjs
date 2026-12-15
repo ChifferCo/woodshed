@@ -131,3 +131,32 @@ test('a subscriber that throws does not stop the change', () => {
   const t = todos.add({ by: 'mia', title: 'still added' });
   assert.equal(todos.get(t.id, 'mia').title, 'still added');
 });
+
+test('an owner is the person whatever case either side spells the handle in', () => {
+  const { todos } = setup();
+  const t = todos.add({ by: 'Mia-Dev', title: 'Spelled as People has it' });
+  assert.equal(todos.get(t.id, 'mia-dev').title, 'Spelled as People has it', 'GitHub\'s sign-in may spell it otherwise');
+  assert.deepEqual(todos.list('MIA-DEV', { scope: 'mine' }).map((x) => x.id), [t.id]);
+  assert.equal(todos.list('sam').length, 0);
+  assert.equal(todos.get(t.id, 'Mia-Dev').history[0].what, 'added it', 'added for yourself in another case is still yours');
+  assert.throws(() => todos.handOver(t.id, 'mia-dev', 'MIA-dev'), /has it already/);
+  const team = todos.add({ by: 'sam', owner: null, title: 'Team' });
+  todos.take(team.id, 'mia-dev');
+  assert.throws(() => todos.take(team.id, 'Mia-Dev'), /you have it already/);
+  assert.equal(todos.get(team.id, 'MIA-DEV').owner, 'mia-dev');
+});
+
+test('a hand-over whose note is refused moves nothing', () => {
+  const { todos, events } = setup();
+  const t = todos.add({ by: 'mia', title: 'Keep it mine' });
+  assert.throws(() => todos.handOver(t.id, 'mia', 'sam', { note: 'x'.repeat(501) }), /500/);
+  assert.equal(todos.get(t.id, 'mia').owner, 'mia');
+  assert.ok(!events.some((e) => e.kind === 'handedOver'));
+});
+
+test('a patch refused in one field keeps none of the others', () => {
+  const { todos } = setup();
+  const t = todos.add({ by: 'mia', title: 'As it was' });
+  assert.throws(() => todos.update(t.id, 'mia', { title: 'Changed', steps: [null] }), /step/);
+  assert.equal(todos.get(t.id, 'mia').title, 'As it was');
+});

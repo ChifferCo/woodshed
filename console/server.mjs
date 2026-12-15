@@ -915,6 +915,9 @@ function html(res, body, { framed = false } = {}) {
   res.end(body);
 }
 
+// A todo's routes (todosApi.mjs): its largest valid body, with room for JSON's escapes, and no more.
+const TODO_BODY_BYTES = 512 * 1024;
+
 function readJson(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -1030,7 +1033,16 @@ export function createHandler({
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
   // Each person's todos and the team's (todos.mjs, todosApi.mjs): the Todos drawer, a todo's page, `woodshed todo`.
   const todosApi = todos ? createTodosApi({
-    todos, readJson, reply,
+    todos, reply,
+    // Room for what a todo may hold (a 20,000-character prompt, 50 steps of 500, 20 links of 2,000), escaped as JSON:
+    // the default 16 KiB would refuse a valid one before its own checks say what is too long.
+    readJson: (req) => readJson(req, TODO_BODY_BYTES),
+    // A handle typed for a todo's owner, as People has it (logins.cjs: GitHub's handles ignore case). A console with no
+    // People list (one person's, or a host's whose list is its own) takes it as typed.
+    personLogin: (typed) => {
+      const people = members?.view?.().members.map((m) => m.login) ?? [];
+      return people.length ? logins.findLogin(people, typed) : typed;
+    },
     // A session linked to a todo as the rail shows it, for whoever may open it: null for anyone else, or once it is gone.
     sessionView: (id, login) => {
       const s = fleet.find(id);
@@ -1039,8 +1051,15 @@ export function createHandler({
     },
     // New session's own start, with the todo as its prompt, then linked to it. Its refusal is the route's answer.
     startSession: async (login, todo, body) => {
+      let prompt;
+      try {
+        prompt = todoPrompt(todo, typeof body.prompt === 'string' ? body.prompt : '');
+      } catch (err) {
+        if (!err?.shown) throw err;
+        return { status: err.status ?? 400, body: { error: err.message } };
+      }
       const started = await startMine(login, {
-        prompt: todoPrompt(todo, typeof body.prompt === 'string' ? body.prompt : ''),
+        prompt,
         name: typeof body.name === 'string' && body.name.trim() ? body.name : todo.title.slice(0, 80),
         project: body.project ?? todo.project ?? undefined,
         agent: body.agent, model: body.model, effort: body.effort, permissionMode: body.permissionMode, workOn: body.workOn,
@@ -1678,7 +1697,7 @@ export function createHandler({
     const todoOf = todos?.bySession() ?? new Map();
     const todoFor = (id) => {
       const t = todoOf.get(id);
-      return t && (t.owner === null || t.owner === login) ? { id: t.id, title: t.title } : null;
+      return t && (t.owner === null || logins.sameLogin(t.owner, login)) ? { id: t.id, title: t.title } : null;
     };
     return {
       repo: defaultProject(config).repo,

@@ -95,8 +95,14 @@
     }
   }
 
-  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. */
-  function openTodo(id) {
+  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. Mine or Team, whichever has it. */
+  async function openTodo(id) {
+    try {
+      const todo = await getJson(`/api/my/todos/${id}`);
+      state.scope = todo.owner === null ? 'team' : 'mine';
+    } catch {
+      // Gone, or not the person's: the drawer opens on its list, which does not have it.
+    }
     state.picked = id;
     state.starting = null;
     toggle(true);
@@ -126,7 +132,21 @@
     if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA') && drawer.contains(focused)) return;
     const picked = state.picked && state.todos.find((t) => t.id === state.picked);
     if (state.picked && !picked && state.loaded) state.picked = null;
+    // What is typed in a box (a step, a link, a new todo) outlives the redraw a save of another field brings: the
+    // boxes carry `data-draft`, and the one with the focus keeps it, caret and all.
+    const drafts = {};
+    for (const el of body.querySelectorAll('[data-draft]')) if (el.value) drafts[el.dataset.draft] = el.value;
+    const was = document.activeElement?.dataset?.draft ?? null;
+    // A url box has no caret (selectionStart is null, and setSelectionRange throws): only a text box keeps one.
+    const caret = was && typeof document.activeElement.selectionStart === 'number' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     body.replaceChildren(...(picked ? (state.starting === picked.id ? startForm(picked) : detail(picked)) : listView()).flat(Infinity).filter(Boolean));
+    for (const el of body.querySelectorAll('[data-draft]')) {
+      if (drafts[el.dataset.draft] && !el.value) el.value = drafts[el.dataset.draft];
+      if (el.dataset.draft === was) {
+        el.focus();
+        if (caret) el.setSelectionRange?.(caret[0], caret[1]);
+      }
+    }
   }
 
   // ---- the list ----
@@ -159,7 +179,7 @@
 
   function addBox() {
     const input = h('input', {
-      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo',
+      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo', 'data-draft': `add:${state.scope}`,
       placeholder: state.scope === 'team' ? 'Add a todo for the team' : 'Add a todo, or paste a Slack, Notion or GitHub link',
     });
     const form = h('form', { class: 'todos-add' }, input);
@@ -171,8 +191,10 @@
       // A pasted link alone becomes the todo's link, titled by what the link says it is until it is renamed.
       const link = URL_RE.test(text) ? text : null;
       try {
+        // A title made from a link's path may run past the 300 a title holds: the link's host is title enough then.
+        const made = link ? linkTitle(link) : text;
         await postJson('/api/my/todos', {
-          title: link ? linkTitle(link) : text,
+          title: link && made.length > 300 ? new URL(link).host : made,
           links: link ? [link] : [],
           ...(state.scope === 'team' ? { owner: null } : {}),
         });
@@ -260,14 +282,20 @@
         : h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'));
   }
 
-  async function act(t, action, payload, done) {
+  /** @returns {Promise<boolean>}  whether the console took the change */
+  async function act(t, action, payload, done, { before = null } = {}) {
+    let ok = true;
     try {
       await postJson(`/api/my/todos/${t.id}${action ? `/${action}` : ''}`, payload);
       if (done) notify(done);
+      // What was typed for it is done with: the redraw puts back no draft of it.
+      before?.();
     } catch (err) {
+      ok = false;
       notify(`Not changed: ${err.message}`, { ms: 6000 });
     }
     await load();
+    return ok;
   }
 
   async function handOver(t) {
@@ -296,18 +324,18 @@
     };
     title.addEventListener('change', save);
     notes.addEventListener('change', save);
-    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step' });
+    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step', 'data-draft': `step:${t.id}` });
     const stepForm = h('form', { class: 'todo-step-add' }, stepInput);
     stepForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!stepInput.value.trim()) return;
-      act(t, '', { steps: [...t.steps, { text: stepInput.value }] });
+      act(t, '', { steps: [...t.steps, { text: stepInput.value }] }, null, { before: () => { stepInput.value = ''; } });
     });
-    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link' });
+    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link', 'data-draft': `link:${t.id}` });
     const linkForm = h('form', { class: 'todo-step-add' }, linkInput);
     linkForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked');
+      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked', { before: () => { linkInput.value = ''; } });
     });
     return [
       h('button', { type: 'button', class: 'todos-back', onclick: () => { state.picked = null; render(); } }, '‹ All todos'),
@@ -350,11 +378,12 @@
   // ---- Start session ----
 
   async function startChoices() {
+    // A failed read is not kept: the form says so and starts nothing, and the next Start session asks again.
     if (!state.projects) {
       try {
         state.projects = await getJson('/api/my/projects');
-      } catch {
-        state.projects = { projects: [], defaultProject: null };
+      } catch (err) {
+        return { error: `Your repos could not be read: ${err.message}` };
       }
     }
     if (!state.agents) {
@@ -386,8 +415,20 @@
       t.links.length > 0 && h('p', { class: 'todos-note' }, `The session is told how to read ${t.links.length === 1 ? 'its link' : `its ${t.links.length} links`}. When its pull request merges, this todo is ticked.`),
       error,
       h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { state.starting = null; render(); } }, 'Cancel'), go));
-    startChoices().then(() => {
+    go.disabled = true;
+    startChoices().then((failed) => {
+      if (failed?.error) {
+        error.hidden = false;
+        error.textContent = failed.error;
+        return;
+      }
       const projects = state.projects.projects ?? [];
+      if (!projects.length) {
+        error.hidden = false;
+        error.textContent = 'You can start sessions on no repo of this console.';
+        return;
+      }
+      go.disabled = false;
       const pick = t.project || state.projects.defaultProject;
       project.replaceChildren(...projects.map((p) => h('option', { value: p.name, selected: p.name === pick }, p.name)));
       project.disabled = projects.length < 2;
