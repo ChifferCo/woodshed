@@ -1,13 +1,16 @@
-// A MOCK: `@` a session of the person's in Chat's message box (chat.js), to look at before it is built for real.
+// `@` a session of the person's in Chat's message box (chat.js).
 //
 // Typing `@` at the start of the box or after a space opens a list of the person's own sessions, the ones
 // `woodshed-session list --all` gives a session of theirs: their private sessions that run or are on their way to,
-// never a stopped one (a message to it would resume it), never the orchestrator, never the session the box is in. A pick puts `@<its name>` in the box, drawn as a chip, and Backspace at its end takes it off
-// whole. On Send each chip becomes a plain reference the agent can act on, with no conversation pasted in:
+// never a stopped one (a message to it would resume it), never the orchestrator, never the session the box is in. A
+// pick puts `@<its name>` in the box, drawn as a chip, and Backspace at its end takes it off whole. The picks are kept
+// with the draft (readPicks, keepPicks), so the box's other places (the phone's message box, Home's Answer) send them
+// too. On Send each chip becomes a plain reference the agent can act on, with no conversation pasted in:
 //
 //   @[Todos: Slack](https://<console>/s/ed39e251) (session ed39e251, PR #565)
 //
-// and the person's bubble draws that reference as the chip again (parts).
+// and the person's bubble draws that reference as the chip again (parts). session/prompt.md and orchestrator.md tell
+// the agent what it is.
 //
 // One file for the page (a script that sets `WoodshedMentions`) and the tests (required), as home.cjs is. It reads
 // sessions through common.js's helpers (the `W` passed in), so a status means here what it means on the rail.
@@ -163,5 +166,35 @@
     return out;
   }
 
-  return { STATES, stateOf, candidates, query, matching, token, ranges, chipBefore, chipAfter, kept, reference, expand, parts };
+  // The picks of a draft, kept beside it (chat.js's, messageBox.js's and Home's Answer boxes share `woodshed-draft:<id>`),
+  // so a reload, another session and back, or another box sends them as references too.
+  const PICKS_KEY = (id) => `woodshed-draft-mentions:${id}`;
+
+  /** The picks kept with a session's draft. @param {Storage} storage */
+  function readPicks(storage, id) {
+    try {
+      const list = JSON.parse(storage?.getItem(PICKS_KEY(id)) || '[]');
+      return Array.isArray(list) ? list.filter((c) => ID_RE.test(c?.id) && typeof c.title === 'string' && c.title) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Keeps the picks still in `text` with the draft, or none. */
+  function keepPicks(storage, id, text, picked) {
+    try {
+      const list = kept(text, picked).map(({ id: sid, title, pr }) => ({ id: sid, title, pr: pr ?? null }));
+      if (list.length) storage?.setItem(PICKS_KEY(id), JSON.stringify(list));
+      else storage?.removeItem(PICKS_KEY(id));
+    } catch {
+      // A private window keeps them for this page only.
+    }
+  }
+
+  /** A draft's text as it is sent from any box: each chip kept with it, its reference. */
+  function expandDraft(storage, id, text, origin) {
+    return expand(text, readPicks(storage, id), origin);
+  }
+
+  return { readPicks, keepPicks, expandDraft, STATES, stateOf, candidates, query, matching, token, ranges, chipBefore, chipAfter, kept, reference, expand, parts };
 });

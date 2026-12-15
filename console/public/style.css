@@ -2041,15 +2041,20 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-chip.is-busy { color: var(--meta); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
-/* MOCK: `@` a session (chat.js, mentions.cjs). A picked session is a chip in the box: the box's text is clear over a copy
+/* `@` a session (chat.js, mentions.cjs, components/SessionMention). A picked session is a chip in the box: the box's text is clear over a copy
    of it (.chat-field-marks), whose chips are slate on slate-tint, padded by a shadow so no letter moves. */
 .chat-composer { position: relative; }
 .chat-field-wrap { position: relative; display: flex; flex-direction: column; }
-.chat-field-marks { position: absolute; inset: 0; margin: 0; padding: 0 6px 0 0; overflow: hidden; pointer-events: none; color: var(--ink); font: 15px/22px "Red Hat Display", system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: break-word; }
+.chat-field-marks { position: absolute; top: 0; left: 0; right: 0; bottom: 0; margin: 0; padding: 0 6px 0 0; overflow: hidden; pointer-events: none; color: var(--ink); font: 15px/22px "Red Hat Display", system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: break-word; }
 .chat-field-marks[hidden] { display: none; }
 .chat-field.has-mentions { color: transparent; caret-color: var(--ink); }
-.chat-field.has-mentions::selection { color: var(--ink); }
-.chat-mention-mark { border-radius: 5px; background: var(--slate-tint); box-shadow: 0 0 0 2px var(--slate-tint); color: var(--slate); font-weight: 600; }
+.chat-field.has-mentions::selection { color: transparent; background: transparent; }
+/* A chip split by the selection is drawn as one: its ends alone are round and padded. */
+.chat-mention-mark { background: var(--slate-tint); color: var(--slate); font-weight: 600; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint); }
+.chat-mention-mark.is-first { border-top-left-radius: 5px; border-bottom-left-radius: 5px; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint), -2px 0 0 var(--slate-tint); }
+.chat-mention-mark.is-last { border-top-right-radius: 5px; border-bottom-right-radius: 5px; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint), 2px 0 0 var(--slate-tint); }
+.chat-mention-mark.is-first.is-last { box-shadow: 0 0 0 2px var(--slate-tint); }
+.chat-field-sel { background: color-mix(in srgb, var(--slate) 30%, transparent); }
 /* In the person's bubble (slate-tint), the chip it was sent from: a link to that session, on ground. */
 .chat-mention { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--slate); font-weight: 600; line-height: 1.45; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .chat-mention:hover { border-color: var(--slate); }

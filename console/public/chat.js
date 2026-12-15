@@ -22,7 +22,7 @@
   'use strict';
   const W = window.Woodshed;
   const T = window.WoodshedChatThread;
-  // A MOCK of `@` a session in the box (mentions.cjs): the list, the chips and the reference they are sent as.
+  // `@` a session in the box (mentions.cjs): the list, the chips and the reference they are sent as.
   const M = window.WoodshedMentions;
   const { h } = W;
   // How often the thread is read while the agent works or a message waits to show, and otherwise. A read of a record
@@ -207,9 +207,17 @@
     field.addEventListener('scroll', () => { fieldMarks.scrollTop = field.scrollTop; });
     field.addEventListener('blur', () => setTimeout(hideMentions, 150));
     field.addEventListener('click', drawMentions);
-    const mentionMenu = h('div', { class: 'mention-menu', role: 'listbox', 'aria-label': 'Your sessions', hidden: true });
+    // The selection, drawn in the copy under the box while it holds a chip.
+    if (typeof document !== 'undefined') document.addEventListener?.('selectionchange', () => { if (document.activeElement === field && pickedHere().length) drawMarks(); });
+    field.addEventListener('blur', () => { if (pickedHere().length) drawMarks(); });
+    // Its id is this Chat's own: Home has two Chats on one page.
+    const mentionMenu = h('div', { class: 'mention-menu', id: `mention-${Math.random().toString(36).slice(2, 10)}`, role: 'listbox', 'aria-label': 'Your sessions', hidden: true });
+    const mentionLive = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+    field.setAttribute('aria-autocomplete', 'list');
+    field.setAttribute('aria-controls', mentionMenu.id);
+    field.setAttribute('aria-expanded', 'false');
     const composer = h('div', { class: 'chat-composer', ondragover: (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }, ondrop: dropped },
-      mentionMenu, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
+      mentionMenu, mentionLive, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
       scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col' }, notice, status, composer)));
@@ -287,53 +295,89 @@
     function changed() {
       if (!session) return;
       keepDraft(session.id, field.value);
+      M.keepPicks(storage(), session.id, field.value, pickedHere());
       fit();
       drawComposer();
       mentionActive = 0;
       drawMentions();
     }
 
-    // ---- `@` a session (the mock): its list over the box, and its chips in it.
-    // Per session: the sessions picked into its box, as mentions.cjs's candidates.
+    // ---- `@` a session (mentions.cjs): its list over the box, and its chips in it.
+    // Per session: every session picked into its box since its last send, as mentions.cjs's candidates. One whose chip
+    // was taken off stays known here, so the browser's undo that puts the chip's text back puts the chip back too; only
+    // those still in the box are kept with the draft and sent.
     const picked = new Map();
     let mentionMatches = [];
     let mentionActive = 0;
+    let announced = '';
     const pickedHere = () => picked.get(session?.id) ?? [];
+    const storage = () => { try { return window.sessionStorage; } catch { return null; } };
 
+    // The copy under the box: its text, each chip marked, and the box's selection drawn here too, since the box's own
+    // text is clear while it holds a chip (a browser paints no selection over clear text). Its right edge follows the
+    // box's scrollbar, so both wrap their lines alike.
     function drawMarks() {
-      const list = M.kept(field.value, pickedHere());
-      picked.set(session?.id, list);
       const text = field.value;
+      const found = M.ranges(text, pickedHere());
+      const selecting = typeof document !== 'undefined' && document.activeElement === field && field.selectionStart !== field.selectionEnd;
+      const [selStart, selEnd] = selecting ? [field.selectionStart, field.selectionEnd] : [0, 0];
+      const cuts = [...new Set([0, text.length, selStart, selEnd, ...found.flatMap((r) => [r.start, r.end])])].filter((n) => n >= 0 && n <= text.length).sort((x, y) => x - y);
       const nodes = [];
-      let at = 0;
-      for (const r of M.ranges(text, list)) {
-        nodes.push(text.slice(at, r.start), h('mark', { class: 'chat-mention-mark' }, text.slice(r.start, r.end)));
-        at = r.end;
+      for (let i = 0; i < cuts.length - 1; i++) {
+        const [from, to] = [cuts[i], cuts[i + 1]];
+        if (from === to) continue;
+        let node = text.slice(from, to);
+        if (from >= selStart && to <= selEnd && selEnd > selStart) node = h('span', { class: 'chat-field-sel' }, node);
+        const chip = found.find((r) => from >= r.start && to <= r.end);
+        if (chip) {
+          const cls = `chat-mention-mark${from === chip.start ? ' is-first' : ''}${to === chip.end ? ' is-last' : ''}`;
+          node = h('mark', { class: cls }, node);
+        }
+        nodes.push(node);
       }
       // A last newline takes a line in a box, and none in a div without something after it.
-      nodes.push(`${text.slice(at)}\u200b`);
+      nodes.push('​');
       fieldMarks.replaceChildren(...nodes);
-      field.classList.toggle('has-mentions', list.length > 0);
-      fieldMarks.hidden = !list.length;
+      field.classList.toggle('has-mentions', found.length > 0);
+      fieldMarks.hidden = !found.length;
+      if (found.length) fieldMarks.style.right = `${Math.max(0, field.offsetWidth - field.clientWidth)}px`;
       fieldMarks.scrollTop = field.scrollTop;
     }
 
+    // What a screen reader is told, once each: how many sessions match, a pick, a chip taken off.
+    function announce(words) {
+      if (words === announced) return;
+      announced = words;
+      mentionLive.textContent = words;
+    }
+
     function hideMentions() {
+      if (!mentionMenu.hidden) announce('');
       mentionMenu.hidden = true;
       mentionMatches = [];
+      field.setAttribute('aria-expanded', 'false');
+      field.removeAttribute('aria-activedescendant');
     }
+
+    const optionId = (c) => `${mentionMenu.id}-${c.id}`;
 
     function drawMentions() {
       drawMarks();
-      const typed = field.selectionStart === field.selectionEnd ? M.query(field.value.slice(0, field.selectionStart)) : null;
+      const caret = field.selectionStart;
+      const typed = caret === field.selectionEnd ? M.query(field.value.slice(0, caret)) : null;
       if (typed === null || !session) return hideMentions();
-      const all = M.candidates(W.mentionData?.() ?? null, W, session.id).filter((c) => !pickedHere().some((p) => p.id === c.id));
+      // An `@` that begins a chip already there (just picked, or the caret put back into one) opens nothing.
+      const at = caret - typed.length - 1;
+      if (M.ranges(field.value, pickedHere()).some((r) => r.start === at)) return hideMentions();
+      const inBox = M.kept(field.value, pickedHere());
+      const all = M.candidates(W.mentionData?.() ?? null, W, session.id).filter((c) => !inBox.some((p) => p.id === c.id));
       mentionMatches = M.matching(all, typed);
       mentionActive = Math.min(mentionActive, Math.max(0, mentionMatches.length - 1));
       // Nothing matches what follows a space: that `@` was not a mention, and the list goes.
       if (!mentionMatches.length && /\s/.test(typed)) return hideMentions();
       const rows = mentionMatches.map((c, i) => h('div', {
-        class: 'mention-row', role: 'option', id: `mention-${c.id}`, 'aria-selected': String(i === mentionActive),
+        class: 'mention-row', role: 'option', id: optionId(c), 'aria-selected': String(i === mentionActive),
+        'aria-label': [c.title, c.state.word, c.pr && `pull request ${c.pr}`, `session ${c.id}`].filter(Boolean).join(', '),
         onmousedown: (e) => { e.preventDefault(); pickMention(c); },
         onmousemove: () => { if (mentionActive !== i) { mentionActive = i; drawMentions(); } },
       },
@@ -341,32 +385,43 @@
       h('span', { class: `status is-${c.state.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'word' }, c.state.word)),
       h('span', { class: 'mention-id' }, c.id),
       h('span', { class: 'mention-pr' }, c.pr ?? '')));
+      const empty = all.length ? `No session of yours matches “${typed}”.` : 'You have no other running session.';
       mentionMenu.replaceChildren(
-        h('div', { class: 'mention-head' }, h('b', null, 'Mention a session'), h('span', null, typed ? `“${typed}”` : 'Yours, needs you first')),
-        ...(rows.length ? rows : [h('p', { class: 'mention-note' }, all.length ? `No session of yours matches “${typed}”.` : 'You have no other session.')]),
-        narrow.matches ? null : h('p', { class: 'mention-keys' }, '↑↓ to move · Enter to pick · Esc to close'));
+        h('div', { class: 'mention-head', 'aria-hidden': 'true' }, h('b', null, 'Mention a session'), h('span', null, typed ? `“${typed}”` : 'Yours, needs you first')),
+        ...(rows.length ? rows : [h('p', { class: 'mention-note', role: 'presentation' }, empty)]),
+        narrow.matches ? null : h('p', { class: 'mention-keys', 'aria-hidden': 'true' }, '↑↓ to move · Enter to pick · Esc to close'));
       mentionMenu.hidden = false;
-      field.setAttribute('aria-activedescendant', mentionMatches[mentionActive] ? `mention-${mentionMatches[mentionActive].id}` : '');
+      field.setAttribute('aria-expanded', 'true');
+      const active = mentionMatches[mentionActive];
+      if (active) field.setAttribute('aria-activedescendant', optionId(active));
+      else field.removeAttribute('aria-activedescendant');
+      announce(rows.length ? `${rows.length} ${rows.length === 1 ? 'session matches' : 'sessions match'}. Up and down to move, Enter to pick.` : empty);
       mentionMenu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    // Replaces [start, end) of the box as typing would, so the browser's undo and redo take it back; where the browser
+    // will not, it is set, and undo does not reach it.
+    function edit(start, end, text) {
+      field.focus();
+      field.setSelectionRange(start, end);
+      const typed = typeof document !== 'undefined' && typeof document.execCommand === 'function' && document.execCommand('insertText', false, text);
+      if (typed) return;
+      field.value = field.value.slice(0, start) + text + field.value.slice(end);
+      field.setSelectionRange(start + text.length, start + text.length);
+      changed();
     }
 
     function pickMention(c) {
       const caret = field.selectionStart;
       const typed = M.query(field.value.slice(0, caret));
       if (typed === null) return;
-      const at = caret - typed.length - 1;
-      const chip = M.token(c);
-      field.value = `${field.value.slice(0, at)}${chip} ${field.value.slice(caret)}`;
-      const after = at + chip.length + 1;
-      field.setSelectionRange(after, after);
-      picked.set(session.id, [...pickedHere(), c]);
+      picked.set(session.id, [...pickedHere().filter((p) => p.id !== c.id), c]);
+      edit(caret - typed.length - 1, caret, `${M.token(c)} `);
       hideMentions();
-      changed();
-      hideMentions();
-      field.focus();
+      announce(`Added ${M.token(c)}`);
     }
 
-    // The list's keys, then Backspace and Delete taking a chip off whole. True when the key was the mock's.
+    // The list's keys, then Backspace and Delete taking a chip off whole. True when the key was one of these.
     function mentionKey(e) {
       if (!mentionMenu.hidden && mentionMatches.length) {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -386,9 +441,8 @@
       if ((e.key === 'Backspace' || e.key === 'Delete') && field.selectionStart === field.selectionEnd && pickedHere().length) {
         const r = (e.key === 'Backspace' ? M.chipBefore : M.chipAfter)(field.value, field.selectionStart, pickedHere());
         if (!r) return false;
-        field.value = field.value.slice(0, r.start) + field.value.slice(r.end);
-        field.setSelectionRange(r.start, r.start);
-        changed();
+        edit(r.start, r.end, '');
+        announce(`Removed ${M.token(r.c)}`);
         return true;
       }
       return false;
@@ -496,8 +550,11 @@
       const paths = mine().filter((f) => f.path).map((f) => f.path);
       // As statusd will type it (no control characters), so the bubble is the message the agent's record will hold.
       // Each `@` chip goes as its reference (mentions.cjs): name, link, id and pull request, never its conversation.
-      const text = T.typeable([M.expand(field.value.trim(), pickedHere(), location.origin), ...paths].filter(Boolean).join('\n'));
+      const sentPicks = M.kept(field.value, pickedHere());
+      const text = T.typeable([M.expand(field.value.trim(), sentPicks, location.origin), ...paths].filter(Boolean).join('\n'));
       if (!text) return;
+      // What goes back in the box if the console refuses it: the chips, not their references.
+      const asTyped = T.typeable([field.value.trim(), ...paths].filter(Boolean).join('\n'));
       sending.add(id);
       // `after`: the last message of the person's in the record now, by the session's clock; only a later one can be
       // this one arriving. Unknown while the record was never read.
@@ -510,6 +567,7 @@
       keepDraft(id, '');
       files.delete(id);
       picked.delete(id);
+      M.keepPicks(storage(), id, '', []);
       hideMentions();
       drawMarks();
       fit();
@@ -540,12 +598,22 @@
           // The session the person moved to meanwhile keeps its own box: the text goes to its session's draft, which
           // comes back with it.
           // Before any newer draft the person began meanwhile, a blank line between, so neither is lost.
-          const withDraft = (draft) => (draft.trim() ? `${text}\n\n${draft}` : text);
+          const withDraft = (draft) => (draft.trim() ? `${asTyped}\n\n${draft}` : asTyped);
+          const back = (known) => [...sentPicks, ...known.filter((c) => !sentPicks.some((p) => p.id === c.id))];
           if (id === session?.id) {
             field.value = withDraft(field.value);
             keepDraft(id, field.value);
+            picked.set(id, back(pickedHere()));
+            M.keepPicks(storage(), id, field.value, pickedHere());
+            drawMarks();
             fit();
-          } else keepDraft(id, withDraft(readDraft(id)));
+          } else {
+            const draft = withDraft(readDraft(id));
+            keepDraft(id, draft);
+            const known = back([...M.readPicks(storage(), id), ...(picked.get(id) ?? [])]);
+            picked.set(id, known);
+            M.keepPicks(storage(), id, draft, known);
+          }
         }
         W.shell.toast(`Not sent: ${err.message}`, { ms: 6000 });
       } finally {
@@ -1319,6 +1387,9 @@
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
         field.value = readDraft(s.id);
+        // The picks kept with its draft, from this box before a reload or from another box.
+        const known = new Map([...M.readPicks(storage(), s.id), ...(picked.get(s.id) ?? [])].map((c) => [c.id, c]));
+        picked.set(s.id, [...known.values()]);
         hideMentions();
         drawMarks();
         drawComposer();

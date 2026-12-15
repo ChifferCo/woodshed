@@ -399,7 +399,10 @@
         const button = h('button', { type: 'button', class: 'btn btn-sm btn-plain home-answer-send', onclick: () => send() }, 'Send');
         const note = h('p', { class: 'home-answer-note', hidden: true });
         async function send() {
-          const text = window.WoodshedChatThread.typeable(field.value.trim());
+          // Chips picked in its Chat and kept with the draft go as their references (mentions.cjs).
+          const storage = (() => { try { return window.sessionStorage; } catch { return null; } })();
+          const typedText = field.value.trim();
+          const text = window.WoodshedChatThread.typeable(window.WoodshedMentions?.expandDraft(storage, id, typedText, location.origin) ?? typedText);
           if (!text || sending.has(id)) return;
           const session = box.session;
           sending.add(id);
@@ -408,10 +411,11 @@
           keepDraft(id, '');
           const clear = await sendTo(session, text);
           // A refusal that typed nothing gives the words back, before anything written since, as the message box does.
+          // The chips' words go back, not their references; the picks stay kept with the draft until it is sent.
           if (!clear) {
-            field.value = field.value.trim() ? `${text}\n\n${field.value}` : text;
+            field.value = field.value.trim() ? `${typedText}\n\n${field.value}` : typedText;
             keepDraft(id, field.value);
-          }
+          } else window.WoodshedMentions?.keepPicks(storage, id, field.value, window.WoodshedMentions.readPicks(storage, id));
           sending.delete(id);
           button.disabled = false;
           refresh();

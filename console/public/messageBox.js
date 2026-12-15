@@ -160,7 +160,9 @@
       }
       const sentFiles = mine().filter((f) => f.path);
       const typed = field.value.trim();
-      const text = [typed, ...sentFiles.map((f) => f.path)].filter(Boolean).join('\n');
+      // Chips picked in its Chat and kept with the draft go as their references (mentions.cjs).
+      const storage = (() => { try { return window.sessionStorage; } catch { return null; } })();
+      const text = [window.WoodshedMentions?.expandDraft(storage, id, typed, location.origin) ?? typed, ...sentFiles.map((f) => f.path)].filter(Boolean).join('\n');
       if (!text) return draw();
       sending.add(id);
       // Out of the box as it goes, as Chat's: what the person writes meanwhile is a new draft, which no outcome of this
@@ -191,7 +193,8 @@
             keepDraft(id, field.value);
             fit();
           } else keepDraft(id, withDraft(readDraft(id)));
-        } else if (id === sessionId && !field.value) {
+        } else window.WoodshedMentions?.keepPicks(storage, id, readDraft(id), window.WoodshedMentions.readPicks(storage, id));
+        if (outcome.clear && id === sessionId && !field.value) {
           // The keyboard goes down, so the agent's answer has the screen.
           field.blur();
         }

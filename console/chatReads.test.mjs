@@ -19,6 +19,7 @@ function element(tag) {
     tag, attrs: {}, children: [], className: '', value: '', hidden: false, style: {}, scrollTop: 0, scrollHeight: 0, innerHTML: '',
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
     addEventListener() {},
     append(...c) { this.children.push(...c.map(asChild)); },
     replaceChildren(...c) { this.children = c.map(asChild); },

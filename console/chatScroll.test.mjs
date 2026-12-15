@@ -37,6 +37,7 @@ function makeDom(chatOpts = {}) {
       get lastChild() { return this.children[this.children.length - 1] ?? null; },
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
+      removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
       dispatch(type) { for (const fn of listeners.get(type) ?? []) fn({ target: this }); },
       append(...c) {

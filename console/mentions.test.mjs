@@ -1,4 +1,4 @@
-// The `@` a session mock (public/mentions.cjs): which sessions the list offers and in what order, what typing narrows it
+// `@` a session in Chat's box (public/mentions.cjs): which sessions the list offers and in what order, what typing narrows it
 // to, the chips in the box, and the reference each is sent as, over the real common.js as the page loads it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -78,4 +78,24 @@ test('on send each chip is a reference with its name, link, id and pull request,
   assert.deepEqual(M.parts('no reference [here](x)'), ['no reference [here](x)']);
   // A name's brackets are dropped, so the reference stays one.
   assert.equal(M.candidates({ login: 'local', sessions: [own('aaaa0009', 'Fix [WIP] thing')] }, W)[0].title, 'Fix WIP thing');
+});
+
+test('the picks are kept with the draft, those still in it alone, so another box sends them as references too', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const list = M.candidates(data, W);
+  const [page, short] = [list.find((c) => c.id === 'aaaa0001'), list.find((c) => c.id === 'aaaa0002')];
+  M.keepPicks(storage, 'ffff0001', 'Ask @Fix login page', [page, short]);
+  assert.deepEqual(M.readPicks(storage, 'ffff0001'), [{ id: 'aaaa0001', title: 'Fix login page', pr: '#565' }]);
+  assert.equal(M.expandDraft(storage, 'ffff0001', 'Ask @Fix login page', 'https://c.example'), 'Ask @[Fix login page](https://c.example/s/aaaa0001) (session aaaa0001, PR #565)');
+  // Another session's draft has none of them.
+  assert.equal(M.expandDraft(storage, 'ffff0002', 'Ask @Fix login page', 'https://c.example'), 'Ask @Fix login page');
+  M.keepPicks(storage, 'ffff0001', 'Ask', [page]);
+  assert.equal(store.size, 0);
+  // What is not a pick is not read as one.
+  store.set('woodshed-draft-mentions:ffff0003', '[{"id":"../x","title":"t"},{"id":"aaaa0002","title":""}, "nope"]');
+  assert.deepEqual(M.readPicks(storage, 'ffff0003'), []);
+  store.set('woodshed-draft-mentions:ffff0004', 'not json');
+  assert.deepEqual(M.readPicks(storage, 'ffff0004'), []);
+  assert.deepEqual(M.readPicks(null, 'ffff0004'), []);
 });
