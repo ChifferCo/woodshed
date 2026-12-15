@@ -22,6 +22,8 @@
   'use strict';
   const W = window.Woodshed;
   const T = window.WoodshedChatThread;
+  // A MOCK of `@` a session in the box (mentions.cjs): the list, the chips and the reference they are sent as.
+  const M = window.WoodshedMentions;
   const { h } = W;
   // How often the thread is read while the agent works or a message waits to show, and otherwise. A read of a record
   // that has not changed is a stat in the session (`since`).
@@ -199,8 +201,15 @@
     const sendButton = icon('send', { class: 'chat-send', title: 'Send', 'aria-label': 'Send', onclick: send });
     const agentName = h('span', { class: 'chat-agent' });
     const hint = h('span', { class: 'chat-hint' });
+    // The chips of the sessions `@` picked are drawn on a copy of the box's text under it (fieldMarks), the box's own
+    // text then clear over them, so a chip sits in the message where it was put and the caret still moves through it.
+    const fieldMarks = h('div', { class: 'chat-field-marks', 'aria-hidden': 'true' });
+    field.addEventListener('scroll', () => { fieldMarks.scrollTop = field.scrollTop; });
+    field.addEventListener('blur', () => setTimeout(hideMentions, 150));
+    field.addEventListener('click', drawMentions);
+    const mentionMenu = h('div', { class: 'mention-menu', role: 'listbox', 'aria-label': 'Your sessions', hidden: true });
     const composer = h('div', { class: 'chat-composer', ondragover: (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }, ondrop: dropped },
-      chips, field,
+      mentionMenu, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
       scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col' }, notice, status, composer)));
@@ -280,6 +289,109 @@
       keepDraft(session.id, field.value);
       fit();
       drawComposer();
+      mentionActive = 0;
+      drawMentions();
+    }
+
+    // ---- `@` a session (the mock): its list over the box, and its chips in it.
+    // Per session: the sessions picked into its box, as mentions.cjs's candidates.
+    const picked = new Map();
+    let mentionMatches = [];
+    let mentionActive = 0;
+    const pickedHere = () => picked.get(session?.id) ?? [];
+
+    function drawMarks() {
+      const list = M.kept(field.value, pickedHere());
+      picked.set(session?.id, list);
+      const text = field.value;
+      const nodes = [];
+      let at = 0;
+      for (const r of M.ranges(text, list)) {
+        nodes.push(text.slice(at, r.start), h('mark', { class: 'chat-mention-mark' }, text.slice(r.start, r.end)));
+        at = r.end;
+      }
+      // A last newline takes a line in a box, and none in a div without something after it.
+      nodes.push(`${text.slice(at)}\u200b`);
+      fieldMarks.replaceChildren(...nodes);
+      field.classList.toggle('has-mentions', list.length > 0);
+      fieldMarks.hidden = !list.length;
+      fieldMarks.scrollTop = field.scrollTop;
+    }
+
+    function hideMentions() {
+      mentionMenu.hidden = true;
+      mentionMatches = [];
+    }
+
+    function drawMentions() {
+      drawMarks();
+      const typed = field.selectionStart === field.selectionEnd ? M.query(field.value.slice(0, field.selectionStart)) : null;
+      if (typed === null || !session) return hideMentions();
+      const all = M.candidates(W.mentionData?.() ?? null, W, session.id).filter((c) => !pickedHere().some((p) => p.id === c.id));
+      mentionMatches = M.matching(all, typed);
+      mentionActive = Math.min(mentionActive, Math.max(0, mentionMatches.length - 1));
+      // Nothing matches what follows a space: that `@` was not a mention, and the list goes.
+      if (!mentionMatches.length && /\s/.test(typed)) return hideMentions();
+      const rows = mentionMatches.map((c, i) => h('div', {
+        class: 'mention-row', role: 'option', id: `mention-${c.id}`, 'aria-selected': String(i === mentionActive),
+        onmousedown: (e) => { e.preventDefault(); pickMention(c); },
+        onmousemove: () => { if (mentionActive !== i) { mentionActive = i; drawMentions(); } },
+      },
+      h('span', { class: 'mention-name' }, c.title),
+      h('span', { class: `status is-${c.state.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'word' }, c.state.word)),
+      h('span', { class: 'mention-id' }, c.id),
+      h('span', { class: 'mention-pr' }, c.pr ?? '')));
+      mentionMenu.replaceChildren(
+        h('div', { class: 'mention-head' }, h('b', null, 'Mention a session'), h('span', null, typed ? `“${typed}”` : 'Yours, needs you first')),
+        ...(rows.length ? rows : [h('p', { class: 'mention-note' }, all.length ? `No session of yours matches “${typed}”.` : 'You have no other session.')]),
+        narrow.matches ? null : h('p', { class: 'mention-keys' }, '↑↓ to move · Enter to pick · Esc to close'));
+      mentionMenu.hidden = false;
+      field.setAttribute('aria-activedescendant', mentionMatches[mentionActive] ? `mention-${mentionMatches[mentionActive].id}` : '');
+      mentionMenu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    function pickMention(c) {
+      const caret = field.selectionStart;
+      const typed = M.query(field.value.slice(0, caret));
+      if (typed === null) return;
+      const at = caret - typed.length - 1;
+      const chip = M.token(c);
+      field.value = `${field.value.slice(0, at)}${chip} ${field.value.slice(caret)}`;
+      const after = at + chip.length + 1;
+      field.setSelectionRange(after, after);
+      picked.set(session.id, [...pickedHere(), c]);
+      hideMentions();
+      changed();
+      hideMentions();
+      field.focus();
+    }
+
+    // The list's keys, then Backspace and Delete taking a chip off whole. True when the key was the mock's.
+    function mentionKey(e) {
+      if (!mentionMenu.hidden && mentionMatches.length) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          mentionActive = (mentionActive + (e.key === 'ArrowDown' ? 1 : -1) + mentionMatches.length) % mentionMatches.length;
+          drawMentions();
+          return true;
+        }
+        if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+          pickMention(mentionMatches[mentionActive]);
+          return true;
+        }
+      }
+      if (!mentionMenu.hidden && e.key === 'Escape') {
+        hideMentions();
+        return true;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && field.selectionStart === field.selectionEnd && pickedHere().length) {
+        const r = (e.key === 'Backspace' ? M.chipBefore : M.chipAfter)(field.value, field.selectionStart, pickedHere());
+        if (!r) return false;
+        field.value = field.value.slice(0, r.start) + field.value.slice(r.end);
+        field.setSelectionRange(r.start, r.start);
+        changed();
+        return true;
+      }
+      return false;
     }
 
     function fit() {
@@ -300,6 +412,7 @@
 
     // Enter sends and Shift+Enter makes a new line, on a keyboard; a phone's Return is a new line, and its Send sends.
     function keydown(e) {
+      if (!e.isComposing && mentionKey(e)) return e.preventDefault();
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || narrow.matches) return;
       e.preventDefault();
       send();
@@ -382,7 +495,8 @@
       }
       const paths = mine().filter((f) => f.path).map((f) => f.path);
       // As statusd will type it (no control characters), so the bubble is the message the agent's record will hold.
-      const text = T.typeable([field.value.trim(), ...paths].filter(Boolean).join('\n'));
+      // Each `@` chip goes as its reference (mentions.cjs): name, link, id and pull request, never its conversation.
+      const text = T.typeable([M.expand(field.value.trim(), pickedHere(), location.origin), ...paths].filter(Boolean).join('\n'));
       if (!text) return;
       sending.add(id);
       // `after`: the last message of the person's in the record now, by the session's clock; only a later one can be
@@ -395,6 +509,9 @@
       field.value = '';
       keepDraft(id, '');
       files.delete(id);
+      picked.delete(id);
+      hideMentions();
+      drawMarks();
       fit();
       drawComposer();
       drawThread(true);
@@ -797,7 +914,7 @@
         if (!Number.isNaN(at)) marksUntil(at);
         const from = item.kind === 'user' ? T.sessionMessage(item.text) : null;
         if (from) specs.push({ sig: `f:${item.text}`, build: () => fromSession(from) });
-        else if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, item.text)) });
+        else if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text))) });
         else if (item.kind === 'assistant') specs.push({ sig: `a:${item.text}`, build: () => h('div', { class: 'chat-said' }, markdownNodes(item.text)) });
         else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
         else if (item.kind === 'plan') {
@@ -825,11 +942,18 @@
         specs.push({
           sig: `p:${p.id ?? ''}:${p.state}:${who}:${p.text}`,
           build: () => h('div', { class: 'chat-user is-pending' },
-            h('div', { class: 'chat-bubble' }, p.text),
+            h('div', { class: 'chat-bubble' }, bubbleText(p.text)),
             h('span', { class: 'chat-sent' }, T.pendingLabel(p.state, who))),
         });
       }
       return specs;
+    }
+
+    // The person's words, each `@` reference in them drawn as the chip it was sent from, a link to that session.
+    function bubbleText(text) {
+      return M.parts(text).map((p) => (typeof p === 'string' ? p : h('a', {
+        class: 'chat-mention', href: `/s/${p.id}`, title: `Session ${p.id}${p.pr ? ` · PR ${p.pr}` : ''}`,
+      }, `@${p.title}`)));
     }
 
     function drawThread(follow) {
@@ -1195,6 +1319,8 @@
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
         field.value = readDraft(s.id);
+        hideMentions();
+        drawMarks();
         drawComposer();
         fit();
         drawThread(true);

@@ -1,0 +1,27 @@
+<!-- @dsCard group="Overlays" height=330 subtitle="A mock: @ a session of yours in Chat's message box" -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
+<style>
+ body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif}
+ .wrap{width:560px}
+ .menu{padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--ground);box-shadow:0 6px 20px rgba(27,34,50,.12)}
+ .head{display:flex;justify-content:space-between;padding:4px 8px 6px;margin-bottom:4px;border-bottom:1px solid var(--line-soft);font-size:12px}
+ .head span{color:var(--meta);font:11.5px "Red Hat Mono",monospace}
+ .row{display:grid;grid-template-columns:1fr 86px 72px 56px;gap:10px;align-items:center;padding:6px 8px;border-radius:5px}
+ .row.on{background:var(--slate-tint)}
+ .n{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .s{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600}
+ .s i{width:6px;height:6px;border-radius:50%;display:inline-block}
+ .id{color:var(--meta);font:11.5px "Red Hat Mono",monospace}
+ .pr{color:var(--slate);font:600 12px "Red Hat Mono",monospace;text-align:right}
+ .box{margin-top:6px;padding:10px 14px;border:1px solid var(--amber);border-radius:12px;font-size:15px;line-height:22px}
+ mark{border-radius:5px;background:var(--slate-tint);box-shadow:0 0 0 2px var(--slate-tint);color:var(--slate);font-weight:600}
+</style>
+<div class="wrap">
+ <div class="menu">
+  <div class="head"><b>Mention a session</b><span>“invoice”</span></div>
+  <div class="row on"><span class="n">Invoice PDF export</span><span class="s" style="color:var(--wait)"><i style="background:var(--wait)"></i>needs you</span><span class="id">5747ed03</span><span class="pr"></span></div>
+  <div class="row"><span class="n">Keep the time zone on recurring invoices</span><span class="s" style="color:var(--green)"><i style="background:var(--green)"></i>done</span><span class="id">c1a0de0f</span><span class="pr">#26343</span></div>
+  <div class="row"><span class="n">Cover the invoice totals with tests</span><span class="s" style="color:var(--green)"><i style="background:var(--green)"></i>done</span><span class="id">5747ed05</span><span class="pr">#26329</span></div>
+ </div>
+ <div class="box">Can you check where <mark>@Cover the invoice totals with tests</mark> landed?</div>
+</div>

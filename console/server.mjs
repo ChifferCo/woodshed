@@ -335,7 +335,7 @@ export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
 // What every page of the console loads, in order, before its own scripts.
 const PAGE_SCRIPTS = ['logins.cjs', 'agents.cjs', 'setupSteps.cjs', 'inviteLink.cjs', 'openPulls.cjs', 'projectColors.cjs', 'settingsIndex.cjs', 'common.js', 'settingsSearch.js', 'keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js', 'configConfirm.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -363,6 +363,7 @@ const STATIC_FILES = {
   'dictation.js': 'text/javascript; charset=utf-8',
   'messageBox.js': 'text/javascript; charset=utf-8',
   'chatThread.cjs': 'text/javascript; charset=utf-8',
+  'mentions.cjs': 'text/javascript; charset=utf-8',
   'chat.js': 'text/javascript; charset=utf-8',
   'appShare.js': 'text/javascript; charset=utf-8',
   'notificationBell.js': 'text/javascript; charset=utf-8',

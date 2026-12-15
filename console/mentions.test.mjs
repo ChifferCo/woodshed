@@ -1,0 +1,78 @@
+// The `@` a session mock (public/mentions.cjs): which sessions the list offers and in what order, what typing narrows it
+// to, the chips in the box, and the reference each is sent as, over the real common.js as the page loads it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const M = require('./public/mentions.cjs');
+
+function common() {
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const context = vm.createContext({
+    window, console, fetch: () => new Promise(() => {}),
+    document: { addEventListener() {}, querySelector() {}, createElement: () => ({}), createTextNode: () => ({}) },
+    matchMedia: () => ({}),
+  });
+  vm.runInContext(fs.readFileSync(new URL('./public/common.js', import.meta.url), 'utf8'), context);
+  return window.Woodshed;
+}
+const W = common();
+
+const at = (min) => new Date(Date.UTC(2026, 11, 15, 12, min)).toISOString();
+const own = (id, title, extra = {}) => ({ id, title, owner: 'local', kind: 'task', status: 'running', state: 'done', repo: 'example-org/example-repo', lastActiveAt: at(0), ...extra });
+
+const data = {
+  login: 'local',
+  sessions: [
+    own('aaaa0001', 'Fix login page', { prUrl: 'https://github.com/example-org/example-repo/pull/565', lastActiveAt: at(5) }),
+    own('aaaa0002', 'Fix login', { state: 'working' }),
+    own('aaaa0003', 'Invoice PDF export', { state: 'needs-you' }),
+    own('aaaa0004', 'Old work', { status: 'stopped', state: null, stopReason: 'idle for 1 h' }),
+    own('aaaa0005', 'Orchestrator', { orchestrator: true }),
+    own('aaaa0006', 'The box is in this one'),
+    { ...own('bbbb0001', 'Someone else\'s'), owner: 'octocat' },
+    { ...own('cccc0001', 'A shared session'), owner: null, assignee: 'local' },
+  ],
+};
+
+test('the list offers the person\'s own private sessions alone, needs you first and stopped last', () => {
+  const list = M.candidates(data, W, 'aaaa0006');
+  assert.deepEqual(list.map((c) => [c.id, c.state.word]), [
+    ['aaaa0003', 'needs you'], ['aaaa0002', 'working'], ['aaaa0001', 'done'], ['aaaa0004', 'stopped'],
+  ]);
+  assert.equal(list.find((c) => c.id === 'aaaa0001').pr, '#565');
+  assert.deepEqual(M.candidates({ ...data, login: null }, W), []);
+});
+
+test('what follows an @ at a word\'s start narrows the list by name or id', () => {
+  assert.equal(M.query('Look at @fix lo'), 'fix lo');
+  assert.equal(M.query('@'), '');
+  assert.equal(M.query('mail me@example'), null);
+  assert.equal(M.query('@fix\nmore'), null);
+  const list = M.candidates(data, W);
+  assert.deepEqual(M.matching(list, 'fix LOGIN').map((c) => c.id), ['aaaa0002', 'aaaa0001']);
+  assert.deepEqual(M.matching(list, 'aaaa0003').map((c) => c.id), ['aaaa0003']);
+});
+
+test('a chip is its name in the box, the longest first, and Backspace at its end takes it off whole', () => {
+  const [page, short] = [M.candidates(data, W).find((c) => c.id === 'aaaa0001'), M.candidates(data, W).find((c) => c.id === 'aaaa0002')];
+  const text = 'See @Fix login page and @Fix login now';
+  assert.deepEqual(M.ranges(text, [short, page]).map((r) => [r.start, r.end, r.c.id]), [[4, 19, 'aaaa0001'], [24, 34, 'aaaa0002']]);
+  assert.equal(M.chipBefore(text, 19, [short, page]).c.id, 'aaaa0001');
+  assert.equal(M.chipBefore(text, 20, [short, page]), null);
+  assert.equal(M.chipAfter(text, 24, [short, page]).c.id, 'aaaa0002');
+  assert.deepEqual(M.kept('See @Fix login now', [short, page]).map((c) => c.id), ['aaaa0002']);
+});
+
+test('on send each chip is a reference with its name, link, id and pull request, which the bubble reads back', () => {
+  const page = M.candidates(data, W).find((c) => c.id === 'aaaa0001');
+  const sent = M.expand('Ask @Fix login page about it', [page], 'https://console.example');
+  assert.equal(sent, 'Ask @[Fix login page](https://console.example/s/aaaa0001) (session aaaa0001, PR #565) about it');
+  assert.deepEqual(M.parts(sent), ['Ask ', { title: 'Fix login page', url: 'https://console.example/s/aaaa0001', id: 'aaaa0001', pr: '#565' }, ' about it']);
+  assert.deepEqual(M.parts('no reference [here](x)'), ['no reference [here](x)']);
+  // A name's brackets are dropped, so the reference stays one.
+  assert.equal(M.candidates({ login: 'local', sessions: [own('aaaa0009', 'Fix [WIP] thing')] }, W)[0].title, 'Fix WIP thing');
+});
