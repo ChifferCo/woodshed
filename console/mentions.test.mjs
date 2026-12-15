@@ -41,13 +41,26 @@ const data = {
   ],
 };
 
+// The box the list opens in: one of the person's own private sessions.
+const BOX = own('aaaa00ff', 'Where the box is');
+
+test('a box that is not the person\'s own private session lists nothing, and an agent\'s box leaves out its session', () => {
+  assert.deepEqual(M.candidates(data, W, { ...own('dddd0001', 'Shared'), owner: null }), []);
+  assert.deepEqual(M.candidates(data, W, { ...own('dddd0002', 'A teammate\'s'), owner: 'octocat' }), []);
+  assert.deepEqual(M.candidates(data, W, null), []);
+  assert.equal(M.offered(data, W, { ...own('dddd0001', 'Shared'), owner: null }), false);
+  assert.equal(M.offered(data, W, BOX), true);
+  const ids = M.candidates(data, W, { ...own('aaaa0001', 'Fix login page'), id: 'aaaa0001~agent-2~1765800000000' }).map((c) => c.id);
+  assert.ok(!ids.includes('aaaa0001') && ids.includes('aaaa0002'));
+});
+
 test('the list offers the person\'s own private sessions that are not stopped, needs you first', () => {
-  const list = M.candidates(data, W, 'aaaa0006');
+  const list = M.candidates(data, W, data.sessions.find((x) => x.id === 'aaaa0006'));
   assert.deepEqual(list.map((c) => [c.id, c.state.word]), [
     ['aaaa0003', 'needs you'], ['aaaa0002', 'working'], ['aaaa0007', 'waiting'], ['aaaa0001', 'done'],
   ]);
   assert.equal(list.find((c) => c.id === 'aaaa0001').pr, '#565');
-  assert.deepEqual(M.candidates({ ...data, login: null }, W), []);
+  assert.deepEqual(M.candidates({ ...data, login: null }, W, BOX), []);
 });
 
 test('what follows an @ at a word\'s start narrows the list by name or id', () => {
@@ -55,13 +68,13 @@ test('what follows an @ at a word\'s start narrows the list by name or id', () =
   assert.equal(M.query('@'), '');
   assert.equal(M.query('mail me@example'), null);
   assert.equal(M.query('@fix\nmore'), null);
-  const list = M.candidates(data, W);
+  const list = M.candidates(data, W, BOX);
   assert.deepEqual(M.matching(list, 'fix LOGIN').map((c) => c.id), ['aaaa0002', 'aaaa0001']);
   assert.deepEqual(M.matching(list, 'aaaa0003').map((c) => c.id), ['aaaa0003']);
 });
 
 test('a chip is its name in the box, the longest first, and Backspace at its end takes it off whole', () => {
-  const [page, short] = [M.candidates(data, W).find((c) => c.id === 'aaaa0001'), M.candidates(data, W).find((c) => c.id === 'aaaa0002')];
+  const [page, short] = [M.candidates(data, W, BOX).find((c) => c.id === 'aaaa0001'), M.candidates(data, W, BOX).find((c) => c.id === 'aaaa0002')];
   const text = 'See @Fix login page and @Fix login now';
   assert.deepEqual(M.ranges(text, [short, page]).map((r) => [r.start, r.end, r.c.id]), [[4, 19, 'aaaa0001'], [24, 34, 'aaaa0002']]);
   assert.equal(M.chipBefore(text, 19, [short, page]).c.id, 'aaaa0001');
@@ -71,19 +84,19 @@ test('a chip is its name in the box, the longest first, and Backspace at its end
 });
 
 test('on send each chip is a reference with its name, link, id and pull request, which the bubble reads back', () => {
-  const page = M.candidates(data, W).find((c) => c.id === 'aaaa0001');
+  const page = M.candidates(data, W, BOX).find((c) => c.id === 'aaaa0001');
   const sent = M.expand('Ask @Fix login page about it', [page], 'https://console.example');
   assert.equal(sent, 'Ask @[Fix login page](https://console.example/s/aaaa0001) (session aaaa0001, PR #565) about it');
   assert.deepEqual(M.parts(sent), ['Ask ', { title: 'Fix login page', url: 'https://console.example/s/aaaa0001', id: 'aaaa0001', pr: '#565' }, ' about it']);
   assert.deepEqual(M.parts('no reference [here](x)'), ['no reference [here](x)']);
   // A name's brackets are dropped, so the reference stays one.
-  assert.equal(M.candidates({ login: 'local', sessions: [own('aaaa0009', 'Fix [WIP] thing')] }, W)[0].title, 'Fix WIP thing');
+  assert.equal(M.candidates({ login: 'local', sessions: [own('aaaa0009', 'Fix [WIP] thing')] }, W, BOX)[0].title, 'Fix WIP thing');
 });
 
 test('the picks are kept with the draft, those still in it alone, so another box sends them as references too', () => {
   const store = new Map();
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
-  const list = M.candidates(data, W);
+  const list = M.candidates(data, W, BOX);
   const [page, short] = [list.find((c) => c.id === 'aaaa0001'), list.find((c) => c.id === 'aaaa0002')];
   M.keepPicks(storage, 'ffff0001', 'Ask @Fix login page', [page, short]);
   assert.deepEqual(M.readPicks(storage, 'ffff0001'), [{ id: 'aaaa0001', title: 'Fix login page', pr: '#565' }]);

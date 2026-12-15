@@ -50,14 +50,22 @@
 
   /**
    * The sessions the list offers: the person's own private ones (`owner` is them) that are not stopped or stopping,
-   * not the orchestrator and not `except` (the session the box is in), needs you first, then working and waiting, then
-   * done, the latest first in each.
+   * not the orchestrator and not the session the box is in, needs you first, then working and waiting, then done, the
+   * latest first in each. None at all in a box that is not one of the person's own private sessions (a shared one's
+   * Chat, which teammates read): their private sessions' names stay out of it.
    * @param {{sessions?: object[], login?: string}|null} data  the page's session list (GET /api/sessions)
+   * @param {{id: string, owner?: string|null}|null} box  the session the box is in (an agent beside one: `<id>~agent-N~…`)
    * @returns {{id: string, title: string, state: {key: string, word: string}, pr: string|null, prUrl: string|null}[]}
    */
-  function candidates(data, W, except = null) {
+  /** Whether the box offers the list at all: it is one of the person's own private sessions. */
+  function offered(data, W, box) {
+    return Boolean(data?.login && box?.owner && W.sameLogin(box.owner, data.login));
+  }
+
+  function candidates(data, W, box = null) {
     const login = data?.login;
-    if (!login) return [];
+    if (!offered(data, W, box)) return [];
+    const except = String(box.id).split('~')[0];
     const when = (s) => Date.parse(s.lastActiveAt ?? s.stoppedAt ?? s.startedAt ?? s.createdAt ?? '') || 0;
     return (data.sessions ?? [])
       .filter((s) => s.owner && W.sameLogin(s.owner, login) && LISTED.has(s.status) && !s.orchestrator && s.id !== except && ID_RE.test(s.id))
@@ -196,5 +204,5 @@
     return expand(text, readPicks(storage, id), origin);
   }
 
-  return { readPicks, keepPicks, expandDraft, STATES, stateOf, candidates, query, matching, token, ranges, chipBefore, chipAfter, kept, reference, expand, parts };
+  return { offered, readPicks, keepPicks, expandDraft, STATES, stateOf, candidates, query, matching, token, ranges, chipBefore, chipAfter, kept, reference, expand, parts };
 });

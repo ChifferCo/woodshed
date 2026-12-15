@@ -365,12 +365,13 @@
       drawMarks();
       const caret = field.selectionStart;
       const typed = caret === field.selectionEnd ? M.query(field.value.slice(0, caret)) : null;
-      if (typed === null || !session) return hideMentions();
+      // A shared session's box offers none: `@` there is a word, as before.
+      if (typed === null || !session || !M.offered(W.mentionData?.() ?? null, W, session)) return hideMentions();
       // An `@` that begins a chip already there (just picked, or the caret put back into one) opens nothing.
       const at = caret - typed.length - 1;
       if (M.ranges(field.value, pickedHere()).some((r) => r.start === at)) return hideMentions();
       const inBox = M.kept(field.value, pickedHere());
-      const all = M.candidates(W.mentionData?.() ?? null, W, session.id).filter((c) => !inBox.some((p) => p.id === c.id));
+      const all = M.candidates(W.mentionData?.() ?? null, W, session).filter((c) => !inBox.some((p) => p.id === c.id));
       mentionMatches = M.matching(all, typed);
       mentionActive = Math.min(mentionActive, Math.max(0, mentionMatches.length - 1));
       // Nothing matches what follows a space: that `@` was not a mention, and the list goes.
