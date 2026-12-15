@@ -3730,7 +3730,9 @@ Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and
 - **Back in the thread.** For a todo whose source, else its first Slack link, is a thread in the bot's own workspace
   (the domain `auth.test` gives), the bot replies when it is handed over (`@a handed <title> to @b`, `… to the team`,
   `@b took <title>`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
-  request merged). Only the title goes to the channel, never the notes or a hand-over's note. A todo linked to another
+  request merged). Only the title goes to the channel, never the notes or a hand-over's note. This holds for any todo
+  with such a link, a private one added on the console included: its title is posted to that thread, where its link
+  points, so a todo whose title should not be read there is better left without one. A todo linked to another
   workspace is never posted about. Whoever a todo is handed to gets a direct message with the note, the thread's link
   (own workspace only) and the todo's, only when People links them to a Slack user by a confirmed link that is theirs
   alone (`slackUserFor`, checked back with `askerFor`): an email match nobody confirmed may be someone the work email
