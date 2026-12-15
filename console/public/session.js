@@ -41,8 +41,10 @@
   let keyMove = false;
   let onMy = false;
   let onShared = false;
-  // Home (/home): what needs the person, beside the rail (home.js).
+  // Home (/home): what needs the person, beside the rail (home.js), and the session open in its panel, which a card
+  // picked from the rail puts there while Home shows (/home?session=<id>): the rail outlines it as the open one.
   let onHome = false;
+  let homeOpen = null;
   let onNew = false;
   let picked = [];
   let tab = 'chat';
@@ -56,6 +58,7 @@
     onMy = pathname === '/';
     onShared = pathname === '/all';
     onHome = pathname === '/home';
+    homeOpen = onHome ? window.WoodshedHome.openInAddress(search) : null;
     onNew = onMy && params.get('new') === '1';
     picked = W.pickedLogins(search);
     // Read strictly (tiles.cjs, parse): anything malformed, or tiles without the path's session, is no tiling, and the
@@ -602,12 +605,25 @@
     const url = new URL(link.href);
     if (url.origin !== window.location.origin || !SHELL_PATH_RE.test(url.pathname)) return;
     e.preventDefault();
+    // On Home, a session picked from the rail (its name, or a card's `In …`) opens in Home's panel, beside the
+    // orchestrator, rather than leaving Home. A modified click never gets here: it is the browser's, a new tab.
+    const railId = SESSION_PATH_RE.exec(url.pathname)?.[1];
+    if (railId && link.closest('.rcard[data-session]') && homePick(e, { id: railId }, url.href)) return;
     // New session while its screen is already open: say why nothing moves, or put the cursor in the prompt.
     // On a wide screen / shows the same launcher, so that counts as open too.
     if (link.classList.contains('rail-new') && (url.href === window.location.href || (onMy && launcher.el.offsetParent))) return launcher.nudge();
     navigate(url.href);
   });
   W.navigate = navigate;
+  // A rail card's click while Home shows (home.cjs, railPick): into Home's panel, or its page in a new tab. False off
+  // Home, where the card does as it always did.
+  function homePick(e, s, href) {
+    const pick = window.WoodshedHome.railPick({ onHome, event: e, id: s.id, href, search: window.location.search });
+    if (!pick) return false;
+    if (pick.open === 'tab') window.open(pick.href, '_blank', 'noopener');
+    else navigate(pick.href);
+    return true;
+  }
 
   // Which tab: My Woodshed's on / and for a private session, Shared otherwise.
   // A session page whose session is not in the list yet (just started, the list not refreshed) keeps the view the
@@ -1540,7 +1556,7 @@
     return h('div', {
       // A session in a tile other than the focused one (the page's own) is outlined as the open one is, more lightly.
       class: `rcard is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}${s.id !== id && tiled() && Tiles.has(tiles, s.id) ? ' is-tiled' : ''}`,
-      'aria-current': s.id === id ? 'true' : null,
+      'aria-current': s.id === id || s.id === homeOpen ? 'true' : null,
       'data-session': s.id,
       // Where the pointer can rest, the hover card says the project and the whole title (railPeek); a tooltip too would
       // show both.
@@ -1565,7 +1581,8 @@
 
   // What makes a rail entry open in a tile, a card's and a row's alike, so Rows tiles as Cards does: dragged onto the
   // pane, it opens in a tile there (dragCard); ⌘-click (Ctrl-click) opens it beside the focused tile, and a plain click
-  // opens it alone. A click on its link or a button is theirs.
+  // opens it alone. A click on its link or a button is theirs. On Home a plain click opens it in Home's panel instead,
+  // and a modified one (⌘, Ctrl, Shift or the middle button) its page in a new tab, as its name's link does.
   function tileable(s, href) {
     return {
       draggable: canTile() ? 'true' : null,
@@ -1573,8 +1590,14 @@
       ondragend: () => tileHost.endDrag(),
       onclick: (e) => {
         if (e.target.closest('a, button')) return;
+        if (homePick(e, s, href)) return;
         if ((e.metaKey || e.ctrlKey) && canTile() && id) openBeside(s.id);
         else navigate(href);
+      },
+      // The middle button fires no click: on Home it opens the page in a new tab, as on the card's name.
+      onauxclick: (e) => {
+        if (e.button !== 1 || e.target.closest('a, button')) return;
+        if (homePick(e, s, href)) e.preventDefault();
       },
     };
   }
@@ -1602,7 +1625,7 @@
       || resumeAction(s);
     return h('div', {
       class: `rcard is-row is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
-      'aria-current': s.id === id ? 'true' : null,
+      'aria-current': s.id === id || s.id === homeOpen ? 'true' : null,
       'data-session': s.id,
       title: project && !peekable() ? `Project ${project.name}` : null,
       ...tileable(s, href),
