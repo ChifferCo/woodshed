@@ -15,7 +15,7 @@ import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
 import { transcriptOnlyHome } from './homeSeed.mjs';
 import { createIssueTracking } from './issueTracking.mjs';
-import { createPrAnnouncer } from './prAnnouncer.mjs';
+import { createPrAnnouncer, POSTED_IN_PROCESS } from './prAnnouncer.mjs';
 import { finishedComment, qaNotStartedComment, runningComment, videoLine } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
 import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
@@ -420,7 +420,7 @@ export function createFleet({
   userSettings = null, people = null, autoName = null, attachments = null, qaRecordings = null, members = null, pings = null,
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
-  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null,
+  mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null, postedHere = POSTED_IN_PROCESS,
   todos = null,
 }) {
   const { state } = store;
@@ -434,6 +434,7 @@ export function createFleet({
   const announcer = createPrAnnouncer({
     store, github, githubOf: (name) => githubOf(projectNamed(config, name) ?? defaultProject(config)), defaultProjectName: () => defaultProject(config).name, slack, gates: (name, number) => gatesFor(name, number), now, giveUpMs: () => retention().slackGiveUpMs, qaWaitMs: () => retention().qaWaitMs ?? DEFAULT_RETENTION.qaWaitMs,
     events: { dropped: prDropped, feedback: prFeedback, ownerPost: prOwnerPost, gaveUp: prGaveUp, mention: prMention, listening: prListening, resumable: prResumable, sameRepo: prSameRepo },
+    postedHere,
     webhooksFlowing: pullWebhooksFlowing, fallbackMs: config.fallbackPollMs, ownApp, runsOnName: () => config.runsOnName ?? null, sessionKnown: (id) => Boolean(find(id)),
   });
   const issueTracking = createIssueTracking({ github });

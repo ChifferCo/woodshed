@@ -41,8 +41,10 @@
   let keyMove = false;
   let onMy = false;
   let onShared = false;
-  // Home (/home): what needs the person, beside the rail (home.js).
+  // Home (/home): what needs the person, beside the rail (home.js), and the session open in its panel, which a card
+  // picked from the rail puts there while Home shows (/home?session=<id>): the rail outlines it as the open one.
   let onHome = false;
+  let homeOpen = null;
   let onNew = false;
   let picked = [];
   let tab = 'chat';
@@ -56,6 +58,7 @@
     onMy = pathname === '/';
     onShared = pathname === '/all';
     onHome = pathname === '/home';
+    homeOpen = onHome ? window.WoodshedHome.openInAddress(search) : null;
     onNew = onMy && params.get('new') === '1';
     picked = W.pickedLogins(search);
     // Read strictly (tiles.cjs, parse): anything malformed, or tiles without the path's session, is no tiling, and the
@@ -602,12 +605,25 @@
     const url = new URL(link.href);
     if (url.origin !== window.location.origin || !SHELL_PATH_RE.test(url.pathname)) return;
     e.preventDefault();
+    // On Home, a session picked from the rail (its name, or a card's `In …`) opens in Home's panel, beside the
+    // orchestrator, rather than leaving Home. A modified click never gets here: it is the browser's, a new tab.
+    const railId = SESSION_PATH_RE.exec(url.pathname)?.[1];
+    if (railId && link.closest('.rcard[data-session]') && homePick(e, { id: railId }, url.href)) return;
     // New session while its screen is already open: say why nothing moves, or put the cursor in the prompt.
     // On a wide screen / shows the same launcher, so that counts as open too.
     if (link.classList.contains('rail-new') && (url.href === window.location.href || (onMy && launcher.el.offsetParent))) return launcher.nudge();
     navigate(url.href);
   });
   W.navigate = navigate;
+  // A rail card's click while Home shows (home.cjs, railPick): into Home's panel, or its page in a new tab. False off
+  // Home, where the card does as it always did.
+  function homePick(e, s, href) {
+    const pick = window.WoodshedHome.railPick({ onHome, event: e, id: s.id, href, search: window.location.search });
+    if (!pick) return false;
+    if (pick.open === 'tab') window.open(pick.href, '_blank', 'noopener');
+    else navigate(pick.href);
+    return true;
+  }
 
   // Which tab: My Woodshed's on / and for a private session, Shared otherwise.
   // A session page whose session is not in the list yet (just started, the list not refreshed) keeps the view the
@@ -1540,7 +1556,7 @@
     return h('div', {
       // A session in a tile other than the focused one (the page's own) is outlined as the open one is, more lightly.
       class: `rcard is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}${s.id !== id && tiled() && Tiles.has(tiles, s.id) ? ' is-tiled' : ''}`,
-      'aria-current': s.id === id ? 'true' : null,
+      'aria-current': s.id === id || s.id === homeOpen ? 'true' : null,
       'data-session': s.id,
       // Where the pointer can rest, the hover card says the project and the whole title (railPeek); a tooltip too would
       // show both.
@@ -1567,7 +1583,8 @@
 
   // What makes a rail entry open in a tile, a card's and a row's alike, so Rows tiles as Cards does: dragged onto the
   // pane, it opens in a tile there (dragCard); ⌘-click (Ctrl-click) opens it beside the focused tile, and a plain click
-  // opens it alone. A click on its link or a button is theirs.
+  // opens it alone. A click on its link or a button is theirs. On Home a plain click opens it in Home's panel instead,
+  // and a modified one (⌘, Ctrl, Shift or the middle button) its page in a new tab, as its name's link does.
   function tileable(s, href) {
     return {
       draggable: canTile() ? 'true' : null,
@@ -1575,8 +1592,14 @@
       ondragend: () => tileHost.endDrag(),
       onclick: (e) => {
         if (e.target.closest('a, button')) return;
+        if (homePick(e, s, href)) return;
         if ((e.metaKey || e.ctrlKey) && canTile() && id) openBeside(s.id);
         else navigate(href);
+      },
+      // The middle button fires no click: on Home it opens the page in a new tab, as on the card's name.
+      onauxclick: (e) => {
+        if (e.button !== 1 || e.target.closest('a, button')) return;
+        if (homePick(e, s, href)) e.preventDefault();
       },
     };
   }
@@ -1604,7 +1627,7 @@
       || resumeAction(s);
     return h('div', {
       class: `rcard is-row is-${st.key}${live ? '' : ' is-stopped'}${project ? ` has-project${project.color ? ` proj-${project.color}` : ''}` : ''}${inGroup ? ' is-copy' : ''}`,
-      'aria-current': s.id === id ? 'true' : null,
+      'aria-current': s.id === id || s.id === homeOpen ? 'true' : null,
       'data-session': s.id,
       title: project && !peekable() ? `Project ${project.name}` : null,
       ...tileable(s, href),
@@ -1887,48 +1910,19 @@
     render();
   }
 
-  // A dropdown of All, then each project with its colour and how many of the sessions the rail shows are on it. The
-  // swatches are the legend of the cards' edges too. Built once and updated in place, so a refresh neither closes it nor
-  // takes the focus off the row someone is on. A rail with no sessions has nothing to filter.
-  let projectMenu = null;
-  function projectPicker(listed) {
-    if (!projectsShown() || !listed.length) return null;
-    if (!projectMenu) {
-      const summary = h('summary', { class: 'proj-sum', title: 'Filter the rail by project' });
-      const list = h('div', { class: 'proj-list', role: 'group', 'aria-label': 'Project' });
-      const el = h('details', { class: 'proj-menu' }, summary, list);
-      document.addEventListener('click', (e) => { if (el.open && !el.contains(e.target)) el.open = false; });
-      el.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' || !el.open) return;
-        el.open = false;
-        summary.focus();
-      });
-      projectMenu = { el, summary, list, shown: '' };
-    }
-    const { el, summary, list } = projectMenu;
-    const current = railProject();
-    const counts = window.WoodshedProjectColors.countByProject(listed);
-    const entries = [{ name: null, label: 'All projects', n: listed.length, color: null },
-      ...projectList().map((p) => ({ name: p.name, label: p.name, n: counts[p.name] || 0, color: p.color }))];
-    const swatch = (e) => e.name && h('span', { class: 'proj-swatch', 'aria-hidden': 'true' });
-    const shown = JSON.stringify([current, entries]);
-    if (shown !== projectMenu.shown) {
-      projectMenu.shown = shown;
-      list.replaceChildren(...entries.map((e) => h('button', {
-        type: 'button', class: `proj-row${e.color ? ` proj-${e.color}` : ''}`, 'aria-pressed': String(current === e.name), 'data-project': e.name ?? '',
-        title: e.name ? `Only the sessions on ${e.name}` : 'Every project\'s sessions',
-        onclick: () => {
-          el.open = false;
-          summary.focus();
-          pickProject(e.name);
-        },
-      }, swatch(e), h('span', { class: 'proj-name' }, e.label), h('span', { class: 'n' }, e.n))));
-      const picked = entries.find((e) => e.name === current) ?? entries[0];
-      summary.className = `proj-sum${picked.color ? ` proj-${picked.color}` : ''}`;
-      summary.replaceChildren(...[swatch(picked), h('b', { class: 'proj-what' }, picked.label), h('span', { class: 'n' }, picked.n),
-        h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')].filter(Boolean));
-    }
-    return h('div', { class: 'rail-projects' }, el);
+  // Under the head while a filter is on: what the rail shows, and the way back to all of it.
+  function filterNote() {
+    const text = railFrame?.filterText;
+    if (!text?.on) return null;
+    return h('p', { class: 'rail-filter-note' }, `${text.note} · `, h('button', {
+      type: 'button', class: 'btn-link',
+      onclick: () => {
+        if (railProject()) pickProject(null);
+        if (picked.length) railFrame.setPeople([]);
+        // The line goes with the filter: the keyboard lands on the Filter, which says it is off.
+        railFrame.filter.summary.focus();
+      },
+    }, text.clear));
   }
 
   // Each zone's dot: the colour of what is in it, and a ring for what has stopped.
@@ -1950,12 +1944,13 @@
       open && h('div', { class: 'zone-cards' }, pinnedFirst(sessions).map(card)));
   }
 
-  // One head for both views of the rail: Mine | Everyone, the people filter while Everyone shows, and New session, all
-  // in one row. Built once and kept across renders, so the filter stays open through a refresh.
+  // One head for both views of the rail: Mine | Everyone, the Filter (W.railFilter: the project, and People while
+  // Everyone shows), and New session, all in one row. Built once and kept across renders, so the menu stays open
+  // through a refresh.
   let railFrame = null;
-  function railHead(logins) {
+  function railHead(logins, listed) {
     if (!railFrame) {
-      const picker = W.peoplePicker((next) => {
+      const setPeople = (next) => {
         picked = next;
         const url = new URL(window.location.href);
         if (picked.length) url.searchParams.set('by', picked.join(','));
@@ -1963,9 +1958,13 @@
         // URLSearchParams would write the commas as %2C. The entry keeps its state: its tab and the ?tab it arrived with.
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search.replace(/%2C/g, ',')}`);
         render();
-      }, { allLabel: 'People' });
+      };
+      const people = W.peoplePicker(setPeople);
       railFrame = {
-        picker,
+        people,
+        setPeople,
+        filter: W.railFilter(people, { onProject: pickProject }),
+        filterText: null,
         mine: h('a', { class: 'rail-seg-link', href: '/' }, 'Mine'),
         everyone: h('a', { class: 'rail-seg-link' }, 'Everyone'),
         slots: h('span', { class: 'rail-slots' }),
@@ -1973,7 +1972,7 @@
       railFrame.add = h('a', { class: 'rail-new', href: '/?new=1', 'data-keys': 'new' }, '+ New session', railFrame.slots);
       railFrame.seg = h('div', { class: 'rail-seg', role: 'group', 'aria-label': 'Whose sessions' }, railFrame.mine, railFrame.everyone);
       railFrame.only = h('b', { class: 'rail-only' }, 'My sessions');
-      railFrame.el = h('div', { class: 'rail-head' }, railFrame.seg, railFrame.only, picker.el, railFrame.add);
+      railFrame.el = h('div', { class: 'rail-head' }, railFrame.seg, railFrame.only, railFrame.filter.el, railFrame.add);
     }
     railFrame.seg.hidden = oneList();
     railFrame.only.hidden = !oneList();
@@ -1982,15 +1981,30 @@
     railFrame.everyone.setAttribute('aria-current', onShared ? 'page' : !railMine() ? 'true' : 'false');
     railFrame.mine.setAttribute('aria-current', onMy ? 'page' : railMine() ? 'true' : 'false');
     // The people filter belongs to Everyone: each person's shared sessions, as the old Shared page's dropdown showed them.
-    railFrame.picker.el.hidden = railMine();
     if (!railMine()) {
       const shared = data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s));
       const counts = { '': shared.length };
       for (const s of shared) if (s.assignee) counts[s.assignee] = (counts[s.assignee] || 0) + 1;
-      railFrame.picker.update({ logins, picked, counts });
+      railFrame.people.update({ logins, picked, counts });
     }
+    const projects = projectsShown() ? projectList() : [];
+    railFrame.filterText = railFrame.filter.update({ projects, current: railProject(), listed, withPeople: !railMine() });
     slotsOnButton();
+    fitRailHead();
     return railFrame.el;
+  }
+
+  // The head stays one row: when what it holds is wider than the rail (Mine's slots beside the Filter, or the desktop
+  // app's head, which starts after the window's lights), the slots go to New session's tooltip, as on Everyone. Read
+  // again whenever the head's width or its contents change; a head not on the page yet reads 0 and waits for its size.
+  function fitRailHead() {
+    const head = railFrame.el;
+    if (!railFrame.fits) {
+      railFrame.fits = true;
+      if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitRailHead()).observe(head);
+    }
+    head.classList.remove('is-tight');
+    if (head.clientWidth && head.scrollWidth > head.clientWidth) head.classList.add('is-tight');
   }
 
   // Mine's slots ride on New session. Everyone's row has no room, so the team's count is in the tooltip.
@@ -2144,7 +2158,7 @@
     const all = W.latestPullChecks(railListing());
     const onProject = railProject();
     const listed = onProject ? all.filter((s) => s.project === onProject) : all;
-    const emptyText = all.length && onProject ? `No sessions on ${onProject} here. All shows the other projects'.`
+    const emptyText = all.length && onProject ? `No sessions on ${onProject} here.`
       : railMine() ? 'No sessions yet. Start one with New session.' : W.sharedEmptyText(picked);
     const empty = !listed.length && h('p', { class: 'rail-empty' }, emptyText);
     // On a phone the rail is the Shared page, so its status filter is chips above the list; a desktop has the
@@ -2177,8 +2191,8 @@
       : [zone('unassigned', 'Unassigned', unassigned),
         ...W.GROUPS.filter((g) => status === 'all' || g.key === status).map((g) => zone(g.key, g.title, rest.filter((s) => W.group(s) === g.key)))];
     return [
+      filterNote(),
       railHome(),
-      projectPicker(all),
       !railMine() && statusChips(listed, status),
       h('div', { class: 'rail-list' },
         setupNotice(),
@@ -3924,15 +3938,11 @@
   // The rail, drawn again on every refresh. A tile has none.
   function renderRail() {
     const logins = W.uniqueLogins(data.sessions.filter((x) => !W.isPrivate(x)).map((x) => x.assignee)).sort();
-    const top = railHead(logins);
+    const top = railHead(logins, W.latestPullChecks(railListing()));
     if (slots.rail.firstChild !== top) {
       if (slots.rail.firstChild !== slots.railBody) slots.rail.firstChild.remove();
       slots.rail.prepend(top);
     }
-    // The rail's list is drawn again on every refresh: the project picker is kept, but moving it loses the focus, which
-    // it gets back, so the keyboard stays where it was.
-    const active = document.activeElement;
-    const focusedInPicker = !projectMenu?.el.contains(active) ? null : active === projectMenu.summary ? 'summary' : active.dataset.project ?? null;
     // The list is its own scroller, and a new one starts at the top: it keeps the old one's place, or each refresh
     // would throw someone reading the reviews at the bottom back up. Another list (Mine or Everyone, a project, people
     // or a status picked) starts at the top: the old place means nothing in it. A hidden rail (⌘.) reads 0, so its
@@ -3944,8 +3954,6 @@
     slots.railListKey = listKey;
     slots.rail.classList.toggle('is-rows', railRows());
     slots.railBody.replaceChildren(...railBody());
-    if (focusedInPicker === 'summary') projectMenu.summary.focus();
-    else if (focusedInPicker !== null) projectMenu.list.querySelector(`[data-project="${CSS.escape(focusedInPicker)}"]`)?.focus();
     const railList = slots.railBody.querySelector('.rail-list');
     if (railList && slots.railListTop) {
       // The page putting the list back where it was is not someone scrolling: the hover card stays (railPeek).
