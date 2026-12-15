@@ -89,6 +89,8 @@ import agents from '../shared/agents.cjs';
 import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
 import { shownMemory } from './memoryNotice.mjs';
 import { ORCHESTRATOR_TITLE, UNSTARTED_ORCHESTRATOR } from './orchestrator.mjs';
+import { projectFor } from './projects.mjs';
+import loginsLib from './public/logins.cjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -118,6 +120,20 @@ export const TYPED_WHOLE_CHARS = 600;
 export const TYPED_WHOLE_LINES = 8;
 const PREVIEW_CHARS = 300;
 const PREVIEW_LINES = 4;
+
+/**
+ * A handle typed for a todo's owner, as the People list spells it (GitHub's handles ignore case), or null for one not on
+ * it. With no People list (one person's console, or a host's whose list is its own) the handle is taken as typed, as
+ * the Todos routes take it (server.mjs, `personLogin`).
+ * @param {{view?: () => {members: {login: string}[]}}|null} members
+ * @returns {(typed: string) => string|null}
+ */
+export function peopleSpelling(members) {
+  return (typed) => {
+    const people = members?.view?.().members.map((m) => m.login) ?? [];
+    return people.length ? loginsLib.findLogin(people, typed) : typed;
+  };
+}
 
 /** @returns {string}  a new start token, handed to the session once and never kept */
 export function newStartToken() {
@@ -427,7 +443,8 @@ export function createSessionStarts({
     try {
       const todo = todos.add({
         by: login, owner, title: body.title, notes: body.notes, links: body.links,
-        project: typeof body.project === 'string' && body.project ? body.project : session.project ?? null,
+        // A session on the default project may carry no project of its own: it is that project's.
+        project: typeof body.project === 'string' && body.project ? body.project : session.project ?? (projectFor(config, session).name || null),
         source: { kind: session.orchestrator ? 'orchestrator' : 'session', sessionId: session.id },
       });
       console.log('sessionStarts: todo added', { from: session.id, id: todo.id, owner: todo.owner, orchestrator: Boolean(session.orchestrator) });

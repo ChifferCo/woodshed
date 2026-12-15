@@ -47,7 +47,7 @@ import { createGrokModels } from './grokModels.mjs';
 import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
-import { createSessionStarts, startTokenHolder } from './sessionStarts.mjs';
+import { createSessionStarts, peopleSpelling, startTokenHolder } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
 import { createConsoleSettings, liveConfig } from './consoleSettings.mjs';
 import { CHECK_EVERY_MS, createWoodshedUpdate } from './woodshedUpdate.mjs';
@@ -64,7 +64,6 @@ import { createRepoTriggers } from './repoTriggers.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createTodos } from './todos.mjs';
-import logins from './public/logins.cjs';
 import { createTodoWatch } from './todoWatch.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
 import { createSlackPeople } from './slackPeople.mjs';
@@ -713,7 +712,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // `woodshed-session todo`: the person's todos, added to with the session as the source; another person's, as People
     // spells them.
     todos,
-    memberLogin: members ? (login) => logins.findLogin(members.view().members.map((m) => m.login), login) : null,
+    memberLogin: peopleSpelling(members),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,
