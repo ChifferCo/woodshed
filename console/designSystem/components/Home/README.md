@@ -73,12 +73,13 @@ Tell it to fix on Needs a fix.
   and in no other:
   - **Needs you**: a session asking the person something (a question or an approval, live or paused on it). Its name,
     then what it waits on in `sub`, its last message cut to two lines (one paused on it says so, since Resume comes
-    first, in its Chat). Nothing on it is orange: the orchestrator's Send is the view's one primary. One that runs has an **Answer**
+    first, in its Chat: `Paused on its question. Open its chat to resume it and answer.` when it said nothing). Nothing on it is orange: the orchestrator's Send is the view's one primary. One that runs has an **Answer**
     box under its line, the row's width: a one-line `field` that grows, `Answer claude`, and a quiet **Send**
     (`btn-plain btn-sm`); Enter sends, as in Chat. It sends to that session as its message box does. One whose screen
     shows a choice or an approval says under the box, in `sub` 12.5px, that a message goes in after that is answered.
-  - **The row** is one button (`home-row-open`): the session's name, a real `<button>`, stretched over the whole row,
-    so a click anywhere on it opens its Chat in the panel and Tab reaches each row once, Enter or Space opening it. The
+  - **The row** is one link (`home-row-open`): the session's name, a real `<a href="/s/<id>">`, stretched over the whole
+    row, so a click anywhere on it opens its Chat in the panel and Tab reaches each row once, Enter opening it. A click
+    with cmd, ctrl or shift, or the middle button, is the link's own: the session's page in a new tab or window. The
     row is on `slate-tint` while the pointer is over it, and the keyboard's ring (`amber`) is drawn round the whole row.
     What else it holds sits above it and keeps its own: its pull request chips (links to GitHub), the other names of a
     shared row (each opening its own Chat), **Tell it to fix** and the **Answer** box. No row has Open, Open chat or

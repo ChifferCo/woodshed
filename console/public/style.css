@@ -1440,7 +1440,7 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-row-open:focus-visible { outline: none; }
 .home-row-open:focus-visible::after { outline: 2px solid var(--amber); outline-offset: -2px; }
 .home-row:has(.home-row-open:hover) { background: var(--slate-tint); }
-.home-row a, .home-row .prchip, .home-row button:not(.home-row-open), .home-row .home-actions, .home-row .home-answer { position: relative; z-index: 1; }
+.home-row a:not(.home-row-open), .home-row .prchip, .home-row button:not(.home-row-open), .home-row .home-actions, .home-row .home-answer { position: relative; z-index: 1; }
 .home-row-text { margin: 0; font-size: 13px; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 /* A row's buttons: Resume, when its session can start again, before Open. */
 .home-actions { flex: none; display: flex; align-items: center; gap: 8px; }
