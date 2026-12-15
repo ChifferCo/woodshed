@@ -3,7 +3,8 @@ right their **Inbox**: what needs them, kept current as their sessions change. T
 orchestrator is who the person talks to, and the Inbox is what needs them: it never lists what the rail already does.
 Everything in it is worked out from the session list the page already has (`public/home.cjs`), with no model call.
 Each item is a card that says what to act on and holds the controls to act; its title or **Open chat** puts that
-session's own Chat in the panel, and so does a session picked from the rail while Home shows.
+session's own Chat in the panel. Only the Inbox opens one there: the rail navigates on Home as on every other page, a
+card's click going to its session's page, and Home's own entry is the rail's open one while Home shows.
 
 - **The rail's entry**: first on the rail, under its head and above the project chips and the groups. `Home` in `ink`
   600 at 13px, and at the right end its word in mono 11px 600: `2 need you` in `wait` (sessions that ask the person
@@ -58,7 +59,7 @@ session's own Chat in the panel, and so does a session picked from the rail whil
   `/home?view=list`, whose bar starts with **‹** back to Home; an open session's own page), and **▸|** hides the
   panel, so the chat takes the whole width, remembered in the browser for that person
   (`woodshed-home-panel-hidden:<login>`). While it is hidden, a quiet **Inbox** button on Home's head, with the same
-  count, shows it again; a session picked meanwhile (from the rail, or a link) shows it until ‹ goes back to the
+  count, shows it again; a session opened meanwhile (from a link, or an address naming it) shows it until ‹ goes back to the
   Inbox, which is hidden again. There are no tabs: what is at work, idle or stopped is the rail's to list.
 - **Its groups**, in this order, each shown only when it holds something, each a `group-label` head with a 7px dot
   and its count in a `chip-count` pill, over its cards, 8px apart:
@@ -99,10 +100,9 @@ session's own Chat in the panel, and so does a session picked from the rail whil
     each, between `meta` dots, the one that started the other first. Never in Needs you, where each asks its own
     question. The cards are flat: the rail shows who started whom. The group's count, the rail's word and the marks
     count sessions.
-- **A session's Chat in the panel** (`home-sess`): a card's name or Open chat, or a session picked from the rail
-  while Home shows (its card then has the open card's `amber` outline), puts that session's own Chat (components/Chat,
-  the same as its Chat tab: the whole thread, work logs, questions, approvals and Needs you answered in place, its
-  composer and Stop) in the Inbox's place, under one head row: **‹** back to the Inbox, its name (15px 600, a link to
+- **A session's Chat in the panel** (`home-sess`): a card's name or Open chat puts that session's own Chat
+  (components/Chat, the same as its Chat tab: the whole thread, work logs, questions, approvals and Needs you answered
+  in place, its composer and Stop) in the Inbox's place, under one head row: **‹** back to the Inbox, its name (15px 600, a link to
   its page, cut with an ellipsis) and **⋯**, the rail card's own menu; under them, indented to the name, its pull
   request chip, its status word in Red Hat Display 600 (`wait` when it needs the person, `slate` at work, else `sub`),
   then `TUI · Terminal · Review`, `slate` links to its page on that tab. The address says which session is open,
