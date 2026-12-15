@@ -233,7 +233,7 @@ test('a todo linked to another workspace, or to no Slack thread, is never posted
   await settle();
   assert.equal(calls.replies.length, 0);
   assert.equal(calls.dms.length, 2);
-  assert.ok(!calls.dms.some((d) => d.markdown.includes('other.slack.com')), 'no link into another workspace');
+  for (const d of calls.dms) assert.doesNotMatch(d.markdown, /other\.slack\.com/, 'no link into another workspace');
 });
 
 test('no thread reply while the bot\'s workspace is unknown; a refused post changes nothing', async () => {
@@ -307,5 +307,5 @@ test('a Slack link removed from a todo is no longer posted to, though the todo c
   todos.setDone(todo.id, 'sam', true);
   await settle();
   assert.equal(calls.replies.length, 0, 'no thread reply on hand-over or done');
-  assert.ok(!calls.dms[0].markdown.includes('slack.com'), 'and no thread link in the direct message');
+  assert.doesNotMatch(calls.dms[0].markdown, /slack\.com/, 'and no thread link in the direct message');
 });
