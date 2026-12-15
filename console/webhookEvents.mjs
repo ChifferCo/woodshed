@@ -19,7 +19,7 @@ const REASON_CHARS = 200;
 /**
  * @typedef {{receivedAt: string|null, handledAt: string, deliveryId: string|null, type: string|null,
  *            number: number|null, kind: string|null, login: string|null, detail: string,
- *            outcome: 'started'|'sent'|'resumed'|'refreshed'|'todo'|'ignored'|'duplicate'|'failed', sessionId: string|null, reason: string|null}} WebhookEvent
+ *            outcome: 'started'|'sent'|'resumed'|'todo'|'refreshed'|'ignored'|'duplicate'|'failed', sessionId: string|null, reason: string|null}} WebhookEvent
  *   `detail` is the label's name, the start of the `/woodshed` comment, or of a Slack mention's question, or what changed
  *   on a pull request. `refreshed` is a pull request change that marked it due, with what read it again as `reason`.
  */

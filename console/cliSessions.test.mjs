@@ -7,6 +7,7 @@ import { createCliSignIn } from './cliSignIn.mjs';
 import { carriesCliToken, cliMayCall } from './cliSessions.mjs';
 import { createHandler } from './server.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
+import { createTodos } from './todos/store.mjs';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -16,7 +17,7 @@ function listen(server) {
 // made for each of them, and cookies for the page.
 // With `shares`, sessions' apps are served on an app domain and their owners can share them (appShares.mjs); mia-dev
 // also has a private session that has seen production data.
-async function consoleFor(t, { people = null, writers = null, claudeToken = true, shares = false, prefs = false } = {}) {
+async function consoleFor(t, { people = null, writers = null, claudeToken = true, shares = false, prefs = false, todos = null } = {}) {
   let clock = Date.parse('2026-11-20T10:00:00Z');
   const store = { state: {}, save() {} };
   const asked = [];
@@ -58,7 +59,7 @@ async function consoleFor(t, { people = null, writers = null, claudeToken = true
   const config = { host: '127.0.0.1', publicUrl: 'http://pending', extraHosts: [], repo: 'acme/app', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 }, ...(shares && { appDomain: 'apps.example' }) };
   const appShares = shares ? createAppShares({ store, now: () => clock }) : null;
   const viewPrefs = prefs ? createViewPrefs(store) : null;
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }) });
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }), ...(todos && { todos }) });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -100,6 +101,8 @@ test('the command line allows only the session, config and review routes', () =>
     ['POST', '/api/sessions/0a1b2c3d/send'], ['GET', '/api/sessions/0a1b2c3d/transcript'],
     // woodshed session rename's: the title's rename.
     ['POST', '/api/sessions/0a1b2c3d/rename'],
+    // woodshed todo's: list, show, add, done and start.
+    ['GET', '/api/my/todos'], ['GET', '/api/my/todos/0a1b2c3d'], ['POST', '/api/my/todos'], ['POST', '/api/my/todos/0a1b2c3d/done'], ['POST', '/api/my/todos/0a1b2c3d/start'],
   ]) assert.equal(cliMayCall(method, path), true, `${method} ${path}`);
   for (const [method, path] of [
     ['POST', '/api/sessions'], ['GET', '/api/my'], ['POST', '/api/my/claude-token'], ['POST', '/api/my/remove'], ['POST', '/api/my/tunnel-token'],
@@ -121,6 +124,9 @@ test('the command line allows only the session, config and review routes', () =>
     ['POST', '/api/sessions/0a1b2c3d/agents/agent-2/send'], ['POST', '/api/sessions/0a1b2c3d/agents/agent-2/answer'],
     ['POST', '/api/sessions/0a1b2c3d/agents/agent-2/interrupt'], ['GET', '/api/sessions/0a1b2c3d/agents/agent-2/transcript'],
     ['POST', '/api/sessions/0a1b2c3d/agents/agent-1/stop'], ['GET', '/api/sessions/0a1b2c3d/agents/agent-2/stop'],
+    // A todo's removal, hand-over and edits stay on the page.
+    ['POST', '/api/my/todos/0a1b2c3d/remove'], ['POST', '/api/my/todos/0a1b2c3d/hand-over'], ['POST', '/api/my/todos/0a1b2c3d'],
+    ['POST', '/api/my/todos/0a1b2c3d/take'], ['POST', '/api/my/todos/0a1b2c3d/links'], ['GET', '/api/my/todos/0a1b2c3d/done'], ['GET', '/api/my/todos/xyz'],
   ]) assert.equal(cliMayCall(method, path), false, `${method} ${path}`);
   assert.equal(carriesCliToken({ authorization: `Bearer wsc_${'0'.repeat(64)}` }), true);
   assert.equal(carriesCliToken({ authorization: 'Bearer wt_abc' }), false, 'the tunnel\'s token is not the command line\'s');
@@ -386,4 +392,31 @@ test('Let my sessions arrange my page is a page write of the person\'s own, and 
   const list = await c.call('/api/sessions', { token: null, headers: { cookie: 'woodshed_session=mia-dev' } });
   assert.equal(list.body.viewPrefs.arrangePage, false);
   assert.equal((await c.call('/api/my/arrange-page', { method: 'POST', token: null, headers, body: { on: 'yes' } })).status, 400);
+});
+
+test('woodshed todo: the token lists, shows, adds, ticks off and starts on its person\'s todos, and removes none', async (t) => {
+  const todos = createTodos({ state: {}, save() {} });
+  todos.add({ by: 'octocat', owner: 'octocat', title: 'Octocat\'s own' });
+  const { call, viewPrefs } = await consoleFor(t, { todos, prefs: true });
+  const off = await call('/api/my/todos');
+  assert.deepEqual([off.status, off.body.off], [404, true], 'Todos are off until the person turns them on');
+  viewPrefs.setTodos('mia-dev', true);
+  const added = await call('/api/my/todos', { method: 'POST', body: { title: 'Check the export', links: ['https://github.com/acme/app/issues/3'], source: 'cli' } });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.owner, 'mia-dev');
+  assert.deepEqual(added.body.source, { kind: 'cli' });
+  const listed = await call('/api/my/todos');
+  assert.deepEqual(listed.body.todos.map((x) => x.title), ['Check the export'], 'only the token\'s person\'s');
+  assert.equal((await call(`/api/my/todos/${added.body.id}`)).body.title, 'Check the export');
+  const done = await call(`/api/my/todos/${added.body.id}/done`, { method: 'POST', body: { done: true } });
+  assert.equal(done.status, 200);
+  assert.ok(done.body.doneAt);
+  const start = await call(`/api/my/todos/${added.body.id}/start`, { method: 'POST', body: { agent: 'claude' } });
+  assert.equal(start.status, 201, JSON.stringify(start.body));
+  assert.equal(start.body.session.id, 'dddd0004');
+  assert.deepEqual(todos.get(added.body.id, 'mia-dev').sessions, ['dddd0004'], 'the session is linked to the todo');
+  assert.equal((await call(`/api/my/todos/${added.body.id}/remove`, { method: 'POST', body: {} })).status, 403);
+  const octocats = todos.list('octocat')[0].id;
+  assert.equal((await call(`/api/my/todos/${octocats}`)).status, 404, 'another person\'s todo answers as none');
+  assert.equal(todos.list('mia-dev').length, 1);
 });

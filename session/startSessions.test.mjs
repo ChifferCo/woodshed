@@ -450,3 +450,47 @@ test('a session out of memory says so, and what to do, in get, list, wait and re
   assert.equal(await run({ ...args, argv: ['read', 'c0c0c0c0'] }), 1);
   assert.match(out.stderr, /container was killed\. Resume it/);
 });
+
+const aTodo = { id: '0a1b2c3d', owner: 'joel', title: 'Check the export', doneAt: null, links: [{ url: 'https://github.com/o/r/issues/12' }], sessions: [] };
+
+test('todo add posts the title, its links and whose it is, on the start token', async () => {
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[201, { todo: aTodo }], [201, { todo: { ...aTodo, owner: 'mia' } }], [201, { todo: aTodo }]] });
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'Check', 'the export', '--link', 'https://github.com/o/r/issues/12', '--link', 'https://example.com/a'] }), 0);
+  assert.deepEqual(out.calls[0], { url: 'http://10.8.0.1:7691/todos', method: 'POST', auth: `Bearer ${TOKEN}`, body: { title: 'Check the export', links: ['https://github.com/o/r/issues/12', 'https://example.com/a'] } });
+  assert.match(out.stdout, /^Added to @joel's todos: 0a1b2c3d {2}Check the export\n$/);
+  await run({ ...args, argv: ['todo', 'add', '--for', '@mia', 'Review it'] });
+  assert.deepEqual(out.calls[1].body, { title: 'Review it', owner: 'mia' });
+  await run({ ...args, argv: ['todo', 'add', 'Rotate the key', '--notes', 'before Friday'] });
+  assert.deepEqual(out.calls[2].body, { title: 'Rotate the key', notes: 'before Friday' });
+});
+
+test('todo add needs a title and one owner, and todo list prints each todo', async () => {
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { todos: [aTodo, { ...aTodo, id: '0a1b2c3e', title: 'Rotate', links: [], doneAt: 1 }] }], [404, { error: 'Todos are off for you: turn them on in My settings', off: true }], [403, { error: 'this session has seen production data: it sends nothing to, and starts nothing in, another session. Ask your person here' }]] });
+  assert.equal(await run({ ...args, argv: ['todo', 'add'] }), 1);
+  assert.match(out.stderr, /give the todo's title/);
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'x', '--team'] }), 2, 'there are no team todos');
+  assert.match(out.stderr, /unknown option --team/);
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'x', '--for', 'not a login'] }), 1);
+  assert.equal(out.calls.length, 0);
+  assert.equal(await run({ ...args, argv: ['todo', 'list'] }), 0);
+  assert.equal(out.calls[0].url, 'http://10.8.0.1:7691/todos');
+  assert.match(out.stdout, /^0a1b2c3d {2}open {2}@joel {2}Check the export\n {2}https:\/\/github.com\/o\/r\/issues\/12\n0a1b2c3e {2}done {2}@joel {2}Rotate\n$/);
+  assert.equal(await run({ ...args, argv: ['todo', 'list'] }), 1, 'the person\'s Todos are off');
+  assert.match(out.stderr, /Todos are off for you: turn them on in My settings/);
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'x'] }), 1, 'a tainted session is refused by the console');
+  assert.match(out.stderr, /production data/);
+});
+
+test('todo list and add print what a teammate typed with no control character, and --json as it is', async () => {
+  const sly = { ...aTodo, owner: 'mi\u001b[2Ja', title: 'a\u001b]0;pwned\u0007b\nc\u202ed', links: [{ url: 'https://x.test/\u001b[2J' }] };
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { todos: [sly] }], [200, { todos: [sly] }], [201, { todo: sly }]] });
+  assert.equal(await run({ ...args, argv: ['todo', 'list'] }), 0);
+  assert.doesNotMatch(out.stdout, /[\u0000-\u0009\u000b-\u001f\u202e]/);
+  assert.equal(out.stdout.split('\n').length, 3, 'its newline does not make a line of its own');
+  out.stdout = '';
+  assert.equal(await run({ ...args, argv: ['todo', 'list', '--json'] }), 0);
+  assert.equal(JSON.parse(out.stdout).todos[0].title, sly.title);
+  out.stdout = '';
+  assert.equal(await run({ ...args, argv: ['todo', 'add', 'x'] }), 0);
+  assert.doesNotMatch(out.stdout, /[\u0000-\u0009\u000b-\u001f\u202e]/);
+});

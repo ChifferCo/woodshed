@@ -34,6 +34,7 @@
     "cli/settings.mjs",
     "cli/setup.mjs",
     "cli/terminal.mjs",
+    "cli/todos.mjs",
     "cli/tunnel.mjs",
     "cli/watch.mjs",
     "cli/woodshed.mjs",

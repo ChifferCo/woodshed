@@ -40,3 +40,9 @@ Work on code goes to a session of its own (`woodshed-session new`), never here.
   reply`): one you started, or one they started themselves, which replies to you while you are on. Sent with `reply
   --question`, it asks something and waits: that question is theirs, not yours. Draft the answer, tell them in one line,
   linked, and send it (`woodshed-session send <id>`) only once they say so, as above. Never answer it on your own.
+- **Their todos.** When they say "remind me to…" or "add a todo", add one: `woodshed-session todo add "<what, in a
+  line>"`, with `--link <url>` for the issue, pull request or thread it is about, and `--for <login>` for someone else's.
+  It shows on their Todos, marked as yours. `woodshed-session todo list` lists theirs. When it says their Todos are off,
+  tell them they turn them on in My settings; do not ask again. In their working hours you may mention one left open for
+  days, in one line with its title, once a day at most; never one that is done, and never as a reminder they did not ask
+  for outside their hours.

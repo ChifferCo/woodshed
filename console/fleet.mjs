@@ -25,14 +25,15 @@ import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
 import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
+import { MAX_NOTES as MAX_TODO_NOTES, MAX_TITLE as MAX_TODO_TITLE } from './todos/store.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
-import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
+import { mayStartSessions, newStartToken, startTokenHash, todosOffFor } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
 import {
   MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
-  parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
+  parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, parseTodoCommand, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
 import logins from './public/logins.cjs';
@@ -420,6 +421,7 @@ export function createFleet({
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
   mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null, postedHere = POSTED_IN_PROCESS,
+  todos = null, todosOn = () => true,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -3195,7 +3197,8 @@ export function createFleet({
   /**
    * @param {{number: number, login: string, trigger: 'label'|'comment', text?: string,
    *          commentId?: number, title?: string, kind?: 'issue'|'pr'}} trigger
-   * @returns {Promise<{outcome: 'started'|'sent'|'resumed'|'ignored', sessionId?: string, reason?: string}>}
+   * @returns {Promise<{outcome: 'started'|'sent'|'resumed'|'todo'|'ignored', sessionId?: string, todoId?: string, reason?: string}>}
+   *   `todo`: a `/woodshed todo` comment added a todo (todoFromComment), and started nothing
    */
   async function handleTrigger(trigger) {
     const { number, login, commentId } = trigger;
@@ -3214,6 +3217,9 @@ export function createFleet({
       console.log('fleet: trigger ignored, the handle was another account\'s', { number, login, trigger: trigger.trigger, ...projectField(project) });
       return { outcome: 'ignored', reason: 'the GitHub name was another account\'s when last used here' };
     }
+    // `/woodshed todo [title]` adds a todo for whoever commented, and starts nothing.
+    const todo = trigger.trigger === 'comment' ? parseTodoCommand(trigger.text) : null;
+    if (todo) return todoFromComment(trigger, todo, gh, project);
     const sessions = state.sessions.filter((s) => onProject(s, project));
     const route = routeTrigger({ sessions, number, trigger: trigger.trigger, kind: trigger.kind, text: trigger.text });
     console.log('fleet: trigger routed', { number, login, trigger: trigger.trigger, action: route.action, reason: route.reason, ...projectField(project) });
@@ -3233,6 +3239,48 @@ export function createFleet({
     if (blocked) return refuseForDatabases(trigger, blockerText(blocked), gh, project);
     const session = await startFromGitHub({ ...trigger, resumeBranch: route.resumeBranch, project });
     return { outcome: 'started', sessionId: session.id };
+  }
+
+  /**
+   * A todo for the commenter (todos/store.mjs), with the issue or pull request linked and `source: github`, and a short reply
+   * on it. The title is what follows `todo`, else the issue's own. Write access was asked already, as for any
+   * `/woodshed` comment; a commenter who is not on People gets nothing, since they could never see it, and one whose
+   * Todos switch on My settings is off is told so on the issue.
+   */
+  async function todoFromComment({ number, login, commentId }, { title, notes }, gh, project) {
+    const ignored = (reason) => {
+      console.log('fleet: todo comment ignored', { number, login, reason, ...projectField(project) });
+      return { outcome: 'ignored', reason };
+    };
+    if (!todos) return ignored('this console keeps no todos');
+    if (members?.isMember && !members.isMember(login)) return ignored(`@${login} is not on this console's People list`);
+    // Its own page, for the link and its title: a pull request's URL is /pull/, an issue's /issues/.
+    const issue = await safely('issue read', () => gh.issue(number));
+    const url = typeof issue?.html_url === 'string' && issue.html_url.startsWith('https://github.com/')
+      ? issue.html_url : `https://github.com/${project.repo}/issues/${number}`;
+    const named = (title || String(issue?.title ?? '').trim() || `${project.repo}#${number}`).slice(0, MAX_TODO_TITLE);
+    let added;
+    try {
+      // Only while the commenter's own Todos switch on My settings is on, as every Todos route asks (viewPrefs.mjs).
+      if (!todosOn(login)) throw Object.assign(new Error(todosOffFor(login)), { shown: true, status: 409 });
+      added = todos.add({
+        by: login, owner: login, title: named, notes: notes.slice(0, MAX_TODO_NOTES), project: project.name, links: [url],
+        source: { kind: 'github', url },
+      });
+    } catch (err) {
+      if (!err?.shown) throw err;
+      console.log('fleet: todo from a comment refused', { number, login, why: err.message, ...projectField(project) });
+      await safely('todo comment', () => gh.comment(number, `Not added to @${login}'s todos: ${err.message}.`));
+      return { outcome: 'ignored', reason: err.message };
+    }
+    console.log('fleet: todo added from a comment', { number, login, todo: added.id, titled: Boolean(title), ...projectField(project) });
+    await safely('reaction', () => gh.reactToComment(commentId));
+    const posted = await safely('todo comment', () => gh.comment(number, `Added to @${login}'s todos.`));
+    if (posted && state.github) {
+      state.github.seenComments = rememberSeen(state.github.seenComments, [posted]);
+      store.save();
+    }
+    return { outcome: 'todo', todoId: added.id, reason: `added to @${login}'s todos` };
   }
 
   // The project is not ready (databaseGate.mjs: an engine it needs is not hosted, or the program's hook said why):

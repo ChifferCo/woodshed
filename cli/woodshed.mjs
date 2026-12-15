@@ -22,6 +22,7 @@
 //                                                     (settings.mjs)
 //   woodshed sign-in push <grok|opencode> [--replace]  this computer's own Grok Build or OpenCode sign-in, saved on
 //                                                     My settings, never printed (agentSignIns.mjs)
+//   woodshed todo list|add|done|show|start             your todos (todos.mjs)
 //
 // Every command takes --json. Exit codes: 0 done, 2 waiting on a person (a sign-in or an approval), 3 refused, 1 any
 // other failure.
@@ -38,6 +39,7 @@ import { runTunnel, TUNNEL_FAILED } from './tunnel.mjs';
 import { sessionCommand } from './sessions.mjs';
 import { repoCommand } from './repos.mjs';
 import { configCommand } from './config.mjs';
+import { todoCommand } from './todos.mjs';
 import { hcRunner, hcVersion, viaCommand, watcherArgv } from './hc.mjs';
 import { moveCommand } from './move.mjs';
 import { programRunner } from './moveLayout.mjs';
@@ -73,7 +75,7 @@ const REQUEST_MS = 20_000;
 export const EXIT = Object.freeze({ done: 0, failed: 1, waiting: 2, refused: 3 });
 
 // Commands that read their own options: what follows them, but --console, --json and --help, is theirs (in `args`).
-const OWN_ARGS = new Set(['session', 'move', 'config', 'repo', 'settings', 'setup', 'sign-in']);
+const OWN_ARGS = new Set(['session', 'move', 'config', 'repo', 'settings', 'setup', 'sign-in', 'todo']);
 
 const USAGE = `Usage: woodshed <command> [--console <url>] [--json]
 
@@ -100,6 +102,7 @@ Commands:
             sessions. Claude MCP definitions pushed from a computer stay between computers.
             Codex MCP definitions from a computer stay on that computer.
             plan lists each item and sends nothing, and with --pull what pull would write (cli/README.md, "Settings")
+  todo      list, add, show, start sessions on, and tick off your todos and the team's: woodshed todo --help
   sign-in   push grok|opencode [--replace]
             save the Grok Build or OpenCode sign-in this computer's grok login or opencode auth login made as
             yours on My settings: checked here, never printed, and replacing a saved one only with --replace
@@ -569,6 +572,7 @@ export async function main(argv, deps = {}) {
     if (args.command === 'move' && args.help) return await moveCommand({ origin: null, rest: ['help'] }, { stdout, EXIT });
     if (args.command === 'review' && args.help) return await reviewCommand({ origin: null, rest: ['help'] }, { stdout, EXIT });
     if (args.command === 'config' && args.help) return await configCommand({ origin: null, rest: ['help'] }, { stdout, EXIT });
+    if (args.command === 'todo' && args.help) return await todoCommand({ origin: null, rest: ['help'] }, { stdout, EXIT });
     if (args.help || !args.command || args.command === 'help') {
       stdout.write(`${USAGE}\n`);
       return args.command || args.help ? EXIT.done : EXIT.failed;
@@ -656,6 +660,12 @@ export async function main(argv, deps = {}) {
       }
       return await configCommand({ origin, rest: [...own, ...(args.rest ?? [])] }, {
         call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, sleep, now, noWait, scope, tell: (line) => stderr.write(`${line}\n`), fail: (message, opts) => new CliError(message, opts),
+      });
+    }
+    if (args.command === 'todo') {
+      // A title may follow `--`, so a word of it is never read as an option.
+      return await todoCommand({ origin, rest: [...args.args, ...(args.rest ? ['--', ...args.rest] : [])] }, {
+        call, token: signedIn(origin).token, stdout, say, emit, json, EXIT, fail: (message, opts) => new CliError(message, opts),
       });
     }
     if (args.command === 'settings') {

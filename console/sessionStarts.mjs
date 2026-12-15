@@ -58,6 +58,17 @@
 //   GET  /agents/<agent-N>/transcript?limit=<n>   its conversation, as statusd reads it
 //   POST /agents/<agent-N>/stop
 //
+// And the person's todos (todos/store.mjs), for `woodshed-session todo`: the session acts as its person, and what it adds says
+// it came from this session (`source: {kind: 'session', sessionId}`, or `orchestrator` from the person's orchestrator).
+//
+//   GET  /todos                     ->  {"todos": [...]}: the person's own, open first, as the Todos drawer lists them
+//   POST /todos                     {"title", "notes"?, "links"?: [url], "owner"?: login, "project"?}  ->  201
+//                                   {"todo"}: the person's own, or with a login another member's; on this session's
+//                                   project unless it names another
+//
+// Both only while the person's Todos switch on My settings is on (viewPrefs.mjs, `todosOn`): off, they answer 404 as
+// the Todos routes do, and a todo for another member waits on that member's own switch (409)
+//
 // A session that has seen production data calls none of these: its token is refused with 403 from the moment it is
 // tainted (its words could carry that data to a session with no lockdown, its person's orchestrator above all), and
 // `message` refuses it again, should a tainted session ever hold a token that works.
@@ -80,6 +91,8 @@ import agents from '../shared/agents.cjs';
 import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
 import { shownMemory } from './memoryNotice.mjs';
 import { ORCHESTRATOR_TITLE, UNSTARTED_ORCHESTRATOR } from './orchestrator.mjs';
+import { projectFor } from './projects.mjs';
+import loginsLib from './public/logins.cjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -93,6 +106,10 @@ export const MAX_HELD_FOR_ORCHESTRATOR = 5;
 // What a session is told of its person's orchestrator while it is on but has never run.
 const UNSTARTED_SUMMARY = Object.freeze({ id: null, title: ORCHESTRATOR_TITLE, status: 'not started', notStarted: true });
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
+const TODOS_PATH = '/todos';
+// What the Todos routes say when a switch is off (todos/api.mjs), word for word: one for the asker, one for another.
+export const TODOS_OFF = 'Todos are off for you: turn them on in My settings';
+export const todosOffFor = (login) => `@${login} has Todos off: they turn them on in My settings`;
 // statusd types no more in one go (session/statusd.mjs, MAX_SEND_CHARS), less the line that says who sent it.
 export const MAX_MESSAGE_CHARS = 7500;
 // A wait is answered at least this often, so no proxy in between drops it; the command asks again.
@@ -108,6 +125,20 @@ export const TYPED_WHOLE_CHARS = 600;
 export const TYPED_WHOLE_LINES = 8;
 const PREVIEW_CHARS = 300;
 const PREVIEW_LINES = 4;
+
+/**
+ * A handle typed for a todo's owner, as the People list spells it (GitHub's handles ignore case), or null for one not on
+ * it. With no People list (one person's console, or a host's whose list is its own) the handle is taken as typed, as
+ * the Todos routes take it (server.mjs, `personLogin`).
+ * @param {{view?: () => {members: {login: string}[]}}|null} members
+ * @returns {(typed: string) => string|null}
+ */
+export function peopleSpelling(members) {
+  return (typed) => {
+    const people = members?.view?.().members.map((m) => m.login) ?? [];
+    return people.length ? loginsLib.findLogin(people, typed) : typed;
+  };
+}
 
 /** @returns {string}  a new start token, handed to the session once and never kept */
 export function newStartToken() {
@@ -178,7 +209,7 @@ export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -233,11 +264,14 @@ async function readJson(req) {
  *   whose writers the page's sign-in rechecks every hour: a session's start must ask it here. `show` is the page's
  *   arrangement (server.mjs showOnPage): (login, caller, body) => {status, body}. `orchestratorOf` is the person's
  *   orchestrator session while they have it on (orchestrator.mjs sessionOf), or null; `orchestratorOn` whether they have it
- *   on, run or not
+ *   on, run or not. `todos` is the console's todos (todos/store.mjs), or null where it keeps none, and
+ *   `todosOn` a person's Todos switch (viewPrefs.mjs). `memberLogin` is a
+ *   handle as the People list spells it, or null for one not on it: a todo for another person goes to that spelling,
+ *   which the store compares exactly, and never to someone not on the list (none: taken as typed)
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null, orchestratorOn = () => false,
+  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null, todosOn = () => true,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -274,6 +308,7 @@ export function createSessionStarts({
     }
     const agentPath = AGENTS_PATH_RE.exec(pathname);
     if (agentPath) return ownAgents(req, res, session, agentPath);
+    if (pathname === TODOS_PATH) return personsTodos(req, res, session);
     if (pathname === '/rename') {
       if (req.method !== 'POST') return notFound(req, res);
       const read = await readJson(req);
@@ -369,6 +404,77 @@ export function createSessionStarts({
     if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
     if (action === 'rename') return rename(res, session, other, read.body);
     return message(res, session, other, read.body);
+  }
+
+  // The person's todos, as the session's person: listed, and added to with the session (or orchestrator) as the source.
+  // Both ask whether the person may still use the console and still writes to its repo: a former member's session that
+  // runs on reads none. Both answer only while the person's Todos switch is on, as the Todos routes do. A session whose lockdown started, or that was tainted, while its call was on its way
+  // (the access checks, a body sent slowly) adds nothing: it is asked again right before the add, as the fleet sees it.
+  async function personsTodos(req, res, session) {
+    if (!todos) {
+      req.resume();
+      return reply(res, 404, { error: 'this console keeps no todos' });
+    }
+    const login = session.owner;
+    if (req.method !== 'GET' && req.method !== 'POST') return notFound(req, res);
+    if (!(await allowed(login)) || !(await canWrite(login))) {
+      req.resume();
+      console.log('sessionStarts: refused', { from: session.id, action: req.method === 'GET' ? 'todo list' : 'todo', why: 'no longer allowed' });
+      return reply(res, 403, { error: `@${login} can no longer use this console, or no longer writes to its repo` });
+    }
+    if (!(await todosOn(login))) {
+      req.resume();
+      return reply(res, 404, { error: TODOS_OFF, off: true });
+    }
+    if (req.method === 'GET') {
+      req.resume();
+      return reply(res, 200, { todos: todos.list(login) });
+    }
+    const read = await readJson(req);
+    if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+    if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+    if (lockedNow(session)) {
+      console.warn('sessionStarts: refused, the session has seen production data', { from: session.id, action: 'todo', locking: true });
+      return reply(res, 403, { error: 'this session has seen production data: it adds no todo. Ask your person here' });
+    }
+    const body = read.body;
+    // Another person's: as People spells them, so they see it, only someone on People, and only while their own Todos
+    // switch is on. Never the team's: a todo is always a person's.
+    let owner = login;
+    if (body.owner !== undefined && body.owner !== null) {
+      if (typeof body.owner !== 'string' || !body.owner.trim()) return reply(res, 400, { error: 'owner is a GitHub handle' });
+      const typed = body.owner.trim().replace(/^@/, '').slice(0, 39);
+      const member = typed.toLowerCase() === login.toLowerCase() ? login : memberLogin ? await memberLogin(typed) : typed;
+      if (!member) {
+        console.log('sessionStarts: todo refused', { from: session.id, why: 'not on People' });
+        return reply(res, 400, { error: `@${typed} is not on this console's People list` });
+      }
+      if (member !== login && !(await todosOn(member))) {
+        console.log('sessionStarts: todo refused', { from: session.id, why: 'their Todos are off' });
+        return reply(res, 409, { error: todosOffFor(member) });
+      }
+      owner = member;
+    }
+    try {
+      const todo = todos.add({
+        by: login, owner, title: body.title, notes: body.notes, links: body.links,
+        // A session on the default project may carry no project of its own: it is that project's.
+        project: typeof body.project === 'string' && body.project ? body.project : session.project ?? (projectFor(config, session).name || null),
+        source: { kind: session.orchestrator ? 'orchestrator' : 'session', sessionId: session.id },
+      });
+      console.log('sessionStarts: todo added', { from: session.id, id: todo.id, owner: todo.owner, orchestrator: Boolean(session.orchestrator) });
+      return reply(res, 201, { todo });
+    } catch (err) {
+      if (!err?.shown) throw err;
+      console.log('sessionStarts: todo refused', { from: session.id, why: err.message });
+      return reply(res, err.status ?? 400, { error: err.message });
+    }
+  }
+
+  /** @returns {boolean}  tainted, or its lockdown under way (fleet.isLocked), as the fleet sees the session now */
+  function lockedNow(session) {
+    const now = fleet.find(session.id) ?? session;
+    return Boolean(now.taintedAt) || Boolean(fleet.isLocked?.(now));
   }
 
   // The calling session's own agents, through the page's route (agentAction), which answers with statusd's reply.
