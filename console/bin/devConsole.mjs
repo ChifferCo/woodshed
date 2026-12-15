@@ -16,7 +16,7 @@
 // session on that codex, whose pane bar's agent switch starts a stand-in claude or codex beside it (session/agents.mjs).
 // /home holds @local's orchestrator's conversation, a stand-in claude at /s/c1a0de0c (DEV_CONSOLE_ORCHESTRATOR=off turns
 // it off), and acts on two more: /s/c1a0de0a asked a question (Answer), /s/c1a0de0f fails a check with
-// DEV_CONSOLE_PR_STATES=1 (Tell it to fix). Both are pieces of /s/5747ed01's work, as are /s/5747ed02 and /s/5747ed05,
+// DEV_CONSOLE_PR_STATES=1 (Tell it to fix). @local has made-up todos for the Todos drawer (T), one ticked when #26329 merges. Both are pieces of /s/5747ed01's work, as are /s/5747ed02 and /s/5747ed05,
 // which share pull request #26329 with the states on: Home nests each section's rows under it, as the rail does.
 // DEV_CONSOLE_APP_PORTS=7701-7703 puts session apps on those ports of localhost, in place of `<id>.apps.localhost`.
 // DEV_CONSOLE_SESSION_APP=1, in a session (SESSION_ID set), also answers under the session's app name,
@@ -643,7 +643,31 @@ const orchestratorPeople = orchestratorOn ? {
   local: { ...people.people?.local, orchestrator: unstartedOrchestrator ? { on: true, when: 'needed', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' }
     : { on: true, when: 'hours', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '00:00', to: '23:59', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' } },
 } : {};
-fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople } }));
+// @local's made-up todos (todos/store.mjs), for the Todos drawer: one started from 5747ed02, whose pull request (#26329 with
+// DEV_CONSOLE_PR_STATES=1) ticks it when devPrStates.mjs marks it merged; one from a Slack thread with steps; one linked
+// to a Notion page and an issue. @local has Todos on (My settings); the links are made up and go nowhere.
+const todosAt = Date.now();
+const devTodo = (id, fields, agoMin) => ({
+  id, owner: 'local', notes: '', project: null, links: [], steps: [], sessions: [], source: { kind: 'console' }, createdBy: 'local',
+  createdAt: todosAt - agoMin * 60_000, updatedAt: todosAt - agoMin * 60_000, doneAt: null, doneBy: null,
+  history: [{ at: todosAt - agoMin * 60_000, by: 'local', what: 'added it' }], ...fields,
+});
+const devLink = (url) => {
+  const gh = /github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/.exec(url);
+  if (gh) return { url, kind: 'github', label: `${gh[1]} #${gh[3]}`, ref: { repo: gh[1], number: Number(gh[3]), type: gh[2] === 'pull' ? 'pull' : 'issue' } };
+  if (new URL(url).hostname.endsWith('.slack.com')) return { url, kind: 'slack', label: 'Slack C0DEVTODO', ref: { workspace: 'example', channel: 'C0DEVTODO', ts: '1797280094.200159', threadTs: '1797280094.200159' } };
+  return { url, kind: 'notion', label: 'Notion: Q1 plan', ref: { pageId: '0123456789abcdef0123456789abcdef' } };
+};
+const todos = {
+  d0d0a001: devTodo('d0d0a001', { title: 'Move invoice totals to the server', sessions: ['5747ed02'], links: [devLink('https://github.com/example-org/example-repo/issues/4120')] }, 300),
+  d0d0a002: devTodo('d0d0a002', {
+    title: 'Rotate the Bedrock API key', source: { kind: 'slack', url: 'https://example.slack.com/archives/C0DEVTODO/p1797280094200159' },
+    links: [devLink('https://example.slack.com/archives/C0DEVTODO/p1797280094200159')],
+    steps: [{ text: 'Make a new key in the AWS console', done: true }, { text: 'Save it on Repo settings', done: false }, { text: 'Delete the old key', done: false }],
+  }, 7200),
+  d0d0a003: devTodo('d0d0a003', { title: 'Onboarding checklist from the Q1 plan', links: [devLink('https://www.notion.so/example/Q1-plan-0123456789abcdef0123456789abcdef'), devLink('https://github.com/example-org/example-repo/issues/4133')] }, 2880),
+};
+fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople }, todos, viewPrefs: { local: { pinned: [], todos: true } } }));
 
 // The shell's own console settings, under either name (shared/envNames.mjs: a GitHub App, required sign-in, the ECS
 // launcher), would turn this back into the real console, so none of them are passed on, but hosted mode's

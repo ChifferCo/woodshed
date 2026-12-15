@@ -13,10 +13,10 @@
 // to list: the rail is the list of everything, the orchestrator who the person talks to, the Inbox what needs them.
 // A card's title or Open chat puts that session's own Chat (the same createChat as its page's Chat tab) in the Inbox's
 // place, under one head row: ‹ back to the Inbox, its name, its ⋯ menu, and its pull request, status word and links to
-// its page's tabs. So does a session picked from the rail while Home shows (session.js). Which session is open is in
-// the address, /home?session=<id>, so a reload or a shared link keeps it. ⤢ opens what the panel shows as a page (the
-// Inbox alone, /home?view=list, or the session's own page), and ▸| hides the panel, remembered in this browser for the
-// person. The divider on its left edge (the tiles' own) drags its width, or moves it from the keyboard, and the browser
+// its page's tabs. Only the Inbox opens one there: the rail navigates on Home as everywhere, a card to its session's
+// page (session.js). Which session is open is in the address, /home?session=<id>, so a reload or a shared link keeps
+// it. ⤢ opens what the panel shows as a page (the Inbox alone, /home?view=list, or the session's own page), and ▸|
+// hides the panel, remembered in this browser for the person. The divider on its left edge (the tiles' own) drags its width, or moves it from the keyboard, and the browser
 // keeps the width for the person, one for the Inbox and one for a session's chat, which wants more room; a double-click
 // puts back the default. On a narrow pane the two share it half and half with no divider. On a phone the panel is a
 // sheet over the chat, opened from its head.
@@ -261,7 +261,7 @@
       const page = el.getBoundingClientRect();
       // Where on the divider it was taken, so the panel's edge does not jump to the pointer.
       const grab = (page.right - e.clientX) - panel.getBoundingClientRect().width;
-      // The width is what the panel showed when the drag began: should it change meanwhile (a pick on the rail), the
+      // The width is what the panel showed when the drag began: should it change meanwhile (a card's Open chat), the
       // drag ends there, and the other's width is left as it was.
       const kind = panelKind;
       el.classList.add('is-resizing');
@@ -298,7 +298,7 @@
     split.addEventListener('focus', syncSplit);
 
     // A session's Chat in the panel, and back to the Inbox: a move of the address (session.js draws the page again for
-    // it, the rail's open card with it), which the panel then follows.
+    // it), which the panel then follows.
     function openChat(s) {
       navigate(Home.inboxAddress(window.location?.search ?? '', s.id));
       draw();
@@ -692,7 +692,7 @@
       const onPhone = phone();
       // On a phone a session the address opens (a reload, a link) is in the sheet: the panel is where it shows.
       if (onPhone && s && !asPage) sheet = true;
-      // A session picked (from the rail, or a link) shows in the panel even while the person keeps it hidden: back to
+      // A session picked (from the Inbox, or a link) shows in the panel even while the person keeps it hidden: back to
       // the Inbox, it is hidden again, as they left it. An address naming no session on the list leaves it hidden.
       const panelHidden = hidden && !s;
       const away = !asPage && (onPhone ? !sheet : panelHidden);

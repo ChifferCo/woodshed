@@ -31,10 +31,10 @@ Ready to merge card says what the review and checks say, as far as the console h
 failed and where to read why). Each sends to that session as its own message box sends. Under them, `That's all that
 needs you`; with nothing, `Nothing needs you.` A card's name or **Open chat** puts that session's own Chat in the
 panel, with a way back, its ⋯ menu, links to its page's tabs, and Resume for a stopped one (in the head, or Chat's foot
-under a kept conversation); a cmd, ctrl, shift or middle click opens its page in a new tab instead. While Home shows,
-a session picked from the rail opens there too, outlined on the rail as the open one, rather than leaving Home (a
-modified click on its card still opens its page in a new tab). The address says which session the panel shows,
-`/home?session=<id>`, so a reload or a shared link keeps it. On a phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
+under a kept conversation); a cmd, ctrl, shift or middle click opens its page in a new tab instead. Only the Inbox
+opens a session there: the rail navigates on Home as on every other page, a card's click going to that session's page
+(`/s/<id>`), and its open outline is the page you are on, Home's own entry while Home shows. The address says which
+session the panel shows, `/home?session=<id>`, so a reload or a shared link keeps it. On a phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
 A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and the head's Filter (**All projects**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
@@ -3168,6 +3168,50 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
 
 A Claude token, Codex sign-in or own sign-in for another agent written straight into the secret store, as
 `users/<login>/claude-token`, `codex-auth`, `grok-auth` or `opencode-auth`, counts as saved, as one saved on My settings does (`userSettings: sign-ins follow the secret store`). A Grok Build or OpenCode one found that way stays on the previous review default until reviews is set back to it, including when a different one of those sign-ins was saved through My settings before this console looked the uncached one up.
+
+## Todos
+
+Each person's own todos: follow-ups that come out of conversations (a Slack thread, a GitHub issue, a Notion page, a
+session) and would otherwise fall through the cracks. Everything of the feature is in `console/todos/`: the store
+(`store.mjs`), what a link is (`links.mjs`), the routes (`api.mjs`), the tick when a pull request merges (`watch.mjs`) and
+the drawer (`drawer.js`, served as `/static/todos.js`). A todo is a line, an owner and any number of links; nothing on it
+is a secret, so it is kept in `state.json` under `todos`, with no secret store.
+
+- **On or off, for each person.** My settings' Display group has a **Todos** switch, off until the person turns it on
+  (`POST /api/my/todos-on`, kept with their pins in `viewPrefs`; `viewPrefs: todos turned` in the log). Off, they have no
+  Todos button, T and the palette say how to turn it on, no session's card names its todo, and every todo route answers
+  them 404 `Todos are off for you: turn them on in My settings`. Their todos are kept as they are. A todo cannot be added
+  for, or handed to, someone whose Todos are off (409 `@x has Todos off`).
+- **Whose.** A todo is its owner's alone, whatever case either side spells the handle in (`logins.cjs`): anyone else
+  gets the answer for one that does not exist. There are no team todos. **Hand over…** moves one to another person,
+  whose own it then is; a handle typed for an owner or a hand-over is kept as People spells it, and one People lacks is
+  refused.
+- **Links.** Each link's kind is read from its URL alone (`links.mjs`): a GitHub issue or pull request, a Slack message
+  or thread, a Notion page, or any other page. The console reads none of them: they are shown, and a session started
+  from the todo is told how to read each one with what it has (`gh`, its own Notion sign-in), and that it cannot read
+  Slack.
+- **Start session.** `POST /api/my/todos/<id>/start` is New session's own start (its checks, its refusals), with the
+  todo, its notes, its open steps and its links as the prompt unless one is typed, and the session linked to the todo
+  (`todos: session started from a todo`). The todo then lists it with its status word and pull request, and the
+  session's rail card says `Todo <title>`, a link that opens the drawer on it. A todo shows only the sessions its owner
+  may open, by id too: one handed over does not show its earlier owner's private sessions.
+- **Ticked when it merges.** Every tick (`watch.mjs`) a todo with a session whose pull request the chips last read as
+  merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the pull
+  request). Its history says `done: its session's pull request merged`, never the address nor the session's id, which a
+  later owner may not be allowed to see. Opened again by hand, it stays open: the merges that ticked it never tick it
+  again (`tickedPrs`), and another pull request of its sessions, one at work when it was opened again included, still
+  does.
+- **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page; `?todo=<id>` on
+  any page opens it on that todo. It polls every 10 s while open, and never draws over a box being typed in.
+- **Bounds.** 500 open todos for each person; 20 links, 50 steps and 20 sessions a todo; a done todo leaves the list 30
+  days after it was done (`todos: done todos taken off the list`).
+- **Everything that changes a todo** goes through `store.mjs` and is told to its subscribers (`subscribe`), so what acts
+  on a change (a reply in the Slack thread it came from) never edits a todo itself. The console logs `todos: added`,
+  `changed`, `link added`, `handed over`, `done`, `opened again`, `session linked` and `removed`, with ids and logins,
+  never a title or a note.
+
+The routes are in `console/todos/api.mjs`'s header: `GET` and `POST /api/my/todos`, and for one todo
+`/api/my/todos/<id>` with `links`, `links/remove`, `hand-over`, `done`, `remove` and `start`.
 
 ## Slack
 

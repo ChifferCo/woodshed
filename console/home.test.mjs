@@ -442,7 +442,7 @@ test('a card\'s title puts the session\'s own Chat in the panel under its head, 
   assert.equal(find(home.el, 'home-panel-expand').attrs.href, '/home?view=list', '⤢ opens the Inbox as a page');
 });
 
-test('a session the address names opens in the panel, one in the Inbox or not: a pick from the rail, a reload, a shared link', () => {
+test('a session the address names opens in the panel, one in the Inbox or not: a reload, a shared link', () => {
   const { home, find, chats, goTo } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' }), mine('w')] } });
@@ -1030,25 +1030,6 @@ test('three generations on one pull request are one row, led by the eldest, and 
   const sessions = [mine('c', { startedFrom: 'm', prs: draft() }), mine('m', { startedFrom: 'g', prs: draft() }), mine('g', { prs: draft() })];
   const tree = Home.summarize(sessions, opts).sections.find((x) => x.key === 'progress').tree;
   assert.deepEqual(shape(tree), [{ row: ['g', 'c', 'm'] }]);
-});
-
-test('on Home a rail card opens its session in the panel, a modified click its page in a new tab, and off Home as ever', () => {
-  const plain = { metaKey: false, ctrlKey: false, shiftKey: false, button: 0 };
-  const pick = (event, onHome = true, search = '') => Home.railPick({ onHome, event: { ...plain, ...event }, id: '5747ed04', href: '/s/5747ed04', search });
-  assert.deepEqual(pick({}), { open: 'panel', href: '/home?session=5747ed04' });
-  assert.deepEqual(pick({}, true, '?view=list&session=5747ed01'), { open: 'panel', href: '/home?view=list&session=5747ed04' }, 'another one picked: it takes the place, the Inbox page kept');
-  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-    assert.deepEqual(pick(mods), { open: 'tab', href: '/s/5747ed04' }, JSON.stringify(mods));
-  }
-  assert.equal(pick({}, false), null, 'off Home the rail does as it always did');
-  assert.equal(pick({ metaKey: true }, false), null);
-  // session.js asks it for a card's click, its middle button, and its name's plain click, and outlines the open one.
-  const source = fs.readFileSync(new URL('./public/session.js', import.meta.url), 'utf8');
-  assert.match(source, /const pick = window\.WoodshedHome\.railPick\(\{ onHome, event: e, id: s\.id, href, search: window\.location\.search \}\);/);
-  assert.equal(source.match(/if \(homePick\(e, s, href\)\)/g)?.length, 2, 'the card\'s click and its middle button');
-  assert.match(source, /link\.closest\('\.rcard\[data-session\]'\) && homePick\(e, \{ id: railId \}, url\.href\)/);
-  assert.equal(source.match(/'aria-current': s\.id === id \|\| s\.id === homeOpen \? 'true' : null,/g)?.length, 2, 'a card and a row alike');
-  assert.match(source, /homeOpen = onHome \? window\.WoodshedHome\.openInAddress\(search\) : null;/);
 });
 
 test('the panel\'s width keeps both sides usable: the panel 300px at least, the chat 320px', () => {
