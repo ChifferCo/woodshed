@@ -3,7 +3,8 @@
 // In: a mention of the bot whose text starts with `todo`, `add a todo` or `remind me to` adds a todo instead of asking
 // a question (webhookDispatch.mjs sends it here, not to asks.mjs), and the "Add to Woodshed todos" message shortcut adds
 // one for any message. The owner is the GitHub login People links the Slack user to, by a confirmed link, as a question
-// spends a person's Claude only on one (slackPeople.mjs); `for @someone` gives it to them, `for the team` to the team.
+// spends a person's Claude only on one (slackPeople.mjs); `for @someone` gives it to them. Each person
+// must have Todos on (My settings, Display), as the todo routes ask.
 // The todo links the thread (a mention) or the message (a shortcut), with `source: {kind: 'slack', url}`.
 //
 // Out: a todo with a link to a thread in this console's own workspace hears in that thread when it is handed over and
@@ -11,11 +12,11 @@
 // with the note, in whichever workspace it came from. Everything here is best effort: a post Slack refuses changes
 // nothing on the todo, and is logged.
 
-import { parseLink } from './todoLinks.mjs';
-import { linkQueryString } from './sessions.mjs';
-import { plainText } from './slack.mjs';
-import { questionText } from './asks.mjs';
-import logins from './public/logins.cjs';
+import { parseLink } from './links.mjs';
+import { linkQueryString } from '../sessions.mjs';
+import { plainText } from '../slack.mjs';
+import { questionText } from '../asks.mjs';
+import logins from '../public/logins.cjs';
 
 const { sameLogin } = logins;
 
@@ -29,13 +30,13 @@ export const NOT_A_MEMBER = 'I only answer questions from people in the company\
 const NOT_LINKED = 'I don\'t know who you are on GitHub yet: an admin links your Slack account on the console\'s People page (or you confirm it on My settings), then try again.';
 
 const COMMAND_RE = /^(?:add\s+a\s+todo|remind\s+me\s+to|todo)(?=$|[\s:,.-])[\s:,.-]*/i;
-// `for <@U123>` (a Slack user), `for @handle` (a GitHub login), `for the team`.
-const FOR_RE = /^for\s+(?:<@([UW][A-Z0-9]+)(?:\|[^>]*)?>|@([A-Za-z0-9-]{1,39})|(the\s+team))(?=$|[\s:,.-])[\s:,.-]*/i;
+// `for <@U123>` (a Slack user) or `for @handle` (a GitHub login).
+const FOR_RE = /^for\s+(?:<@([UW][A-Z0-9]+)(?:\|[^>]*)?>|@([A-Za-z0-9-]{1,39}))(?=$|[\s:,.-])[\s:,.-]*/i;
 
 /**
  * Reads a mention's text as a todo command.
  * @param {string} text  the mention as Slack sent it, the bot's own mention first
- * @returns {{title: string, for: {slackId: string}|{login: string}|{team: true}|null}|null}  null when it is not one
+ * @returns {{title: string, for: {slackId: string}|{login: string}|null}|null}  null when it is not one
  */
 export function todoCommand(text) {
   const rest = questionText(text);
@@ -45,7 +46,7 @@ export function todoCommand(text) {
   let forWho = null;
   const named = FOR_RE.exec(title);
   if (named) {
-    forWho = named[1] ? { slackId: named[1] } : named[2] ? { login: named[2] } : { team: true };
+    forWho = named[1] ? { slackId: named[1] } : { login: named[2] };
     title = title.slice(named[0].length);
   }
   return { title: title.trim(), for: forWho };
@@ -73,13 +74,14 @@ export function titleFromSlack(text, nameOf = () => null) {
  * @param {{todos: ReturnType<import('./todos.mjs').createTodos>, slack: object, store: {state: object, save: () => void},
  *          slackPeople: {askerFor: (slackId: string) => {login: string, confirmed: boolean}|null, slackUserFor: (login: string) => string|null},
  *          isMember?: (login: string) => boolean, spellingOf?: (login: string) => string|null, publicUrl?: string,
- *          linkQuery?: object|null, now?: () => number}} deps
+ *          linkQuery?: object|null, todosOn?: (login: string) => boolean, now?: () => number}} deps
  *   `slack` is slack.mjs's (reply, dm, person, thread, permalink, ephemeral, identify); `isMember` says who is on the
  *   console's People list (everyone where it keeps none); `spellingOf` gives a login as People spells it, the spelling
  *   its person signs in with: the store compares owners exactly, while Slack links keep lowercase handles and a typed
- *   `@Login` keeps whatever case it was typed in
+ *   `@Login` keeps whatever case it was typed in; `todosOn` is each person's Todos switch on My settings
+ *   (viewPrefs.mjs), which the asker and whoever a todo is for must have on
  */
-export function createTodoSlack({ todos, slack, store, slackPeople, isMember = () => true, spellingOf = () => null, publicUrl = '', linkQuery = null, now = Date.now }) {
+export function createTodoSlack({ todos, slack, store, slackPeople, isMember = () => true, spellingOf = () => null, todosOn = () => true, publicUrl = '', linkQuery = null, now = Date.now }) {
   const spelled = (login) => spellingOf(login) ?? login;
   const handling = new Set();
   let workspace = { domain: null, readAt: 0 };
@@ -132,13 +134,22 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     if (!asker) return { refused: NOT_LINKED, why: 'the asker is not linked to a GitHub account on People' };
     if (!asker.confirmed) return { refused: NOT_LINKED, why: 'the asker\'s Slack link is not confirmed' };
     if (!isMember(asker.login)) return { refused: 'You are not on this console\'s People list: ask an admin to add you, then try again.', why: 'the asker is not on People' };
-    return { login: spelled(asker.login) };
+    const login = spelled(asker.login);
+    // The same words the todo routes answer with (todos/api.mjs).
+    if (!todosOn(login)) return { refused: 'Todos are off for you: turn them on in My settings.', why: 'the asker has Todos off' };
+    return { login };
   }
 
-  /** @returns {{owner: string|null}|{refused: string, why: string}} */
+  /** @returns {{owner: string}|{refused: string, why: string}} */
   function ownerFor(forWho, asker) {
     if (!forWho) return { owner: asker };
-    if (forWho.team) return { owner: null };
+    const found = namedOwner(forWho);
+    if (found.refused) return found;
+    if (!todosOn(found.owner)) return { refused: `@${found.owner} has Todos off: they turn them on in My settings.`, why: 'the person named has Todos off' };
+    return found;
+  }
+
+  function namedOwner(forWho) {
     if (forWho.slackId) {
       const named = slackPeople.askerFor(forWho.slackId);
       if (!named?.confirmed) return { refused: 'I don\'t know who that is on GitHub: their Slack account is not linked on People. Name their GitHub login instead, as `for @their-login`.', why: 'the person named is not linked on People' };
@@ -177,11 +188,9 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     }
   }
 
-  const whose = (owner) => (owner ? `@${owner}'s` : 'the team\'s');
-
   function added(owner, asker, title, id) {
     const url = todoUrl(id);
-    const where = owner === asker ? 'your' : whose(owner);
+    const where = owner === asker ? 'your' : `@${owner}'s`;
     return `Added to ${where} todos: ${plainText(title)}${url ? ` · [Open it in Woodshed](${url})` : ''}`;
   }
 
@@ -270,7 +279,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     } catch (err) {
       console.warn('asks: todo added, Slack not told', { id: todo.id, from, error: String(err?.message ?? err).split('\n')[0] });
     }
-    return { outcome: 'todo', todoId: todo.id, reason: `added to ${owner === null ? 'the team' : `@${owner}`}'s todos` };
+    return { outcome: 'todo', todoId: todo.id, reason: `added to @${owner}'s todos` };
   }
 
   async function once(eventId, work) {
@@ -327,12 +336,11 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
 
   const who = (login) => (login ? `@${login}` : 'Woodshed');
 
-  async function onHandedOver({ todo, by, from, to, note }) {
+  async function onHandedOver({ todo, by, to, note }) {
     const title = plainText(todo.title);
     const thread = await threadIfOwn(todo);
     if (thread) {
-      const line = by && to === by && from === null ? `@${by} took ${title}` : `${who(by)} handed ${title} to ${to ? `@${to}` : 'the team'}`;
-      await replyInThread(todo, thread, line, 'handed over');
+      await replyInThread(todo, thread, `${who(by)} handed ${title} to @${to}`, 'handed over');
     }
     if (!to || to === by) return;
     // Only a link that is confirmed and theirs alone: an email match can point at someone the work email was given to

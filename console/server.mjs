@@ -45,6 +45,8 @@
 //                                     any of them; the rest kept
 //   POST /api/my/arrange-page         {"on": true|false}   Let my sessions arrange my page: whether woodshed-session show
 //                                     and woodshed session show open tiles on my open page (pageLayout.mjs, viewPrefs.mjs)
+//   POST /api/my/todos-on            {"on": true|false}   Todos for me: the drawer, its routes and `woodshed todo` (off by default)
+//   GET|POST /api/my/todos…          my own todos, while that is on (todos/api.mjs)
 //   POST /api/layout/ack              {"request", "shown"}   this page's answer to a `layout` event on its live stream:
 //                                     whether it opened the tile (pageLayout.mjs)
 //   POST /api/my/claude-token/remove
@@ -307,7 +309,7 @@ import projectColorsShared from './public/projectColors.cjs';
 import { allProjects, defaultProject, hasRepo, projectFor, projectNamed } from './projects.mjs';
 import { readMyPulls } from './myPulls.mjs';
 import { createRepoSettingsApi, repoSettingsRoute } from './repoSettings.mjs';
-import { createTodosApi, todoPrompt, todosRoute } from './todosApi.mjs';
+import { createTodosApi, todoPrompt, todosRoute } from './todos/api.mjs';
 import { countRequests, createShutdown } from './shutdown.mjs';
 import { createLiveSessions } from './liveSessions.mjs';
 import { createPageLayout } from './pageLayout.mjs';
@@ -326,6 +328,8 @@ const STATIC_ELSEWHERE = {
   'attention.mjs': path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'attention.mjs'),
   'dictation.js': fileURLToPath(new URL('../shared/dictation.mjs', import.meta.url)),
   'agents.cjs': path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared', 'agents.cjs'),
+  // The Todos drawer, kept with the rest of the todos feature (todos/).
+  'todos.js': path.join(path.dirname(fileURLToPath(import.meta.url)), 'todos', 'drawer.js'),
 };
 const staticPath = (file) => STATIC_ELSEWHERE[file] ?? path.join(PUBLIC_DIR, file);
 // /, /all and a session's page are one page, session.js last.
@@ -461,6 +465,8 @@ const MY_DEFAULT_PROJECT_PATH = '/api/my/projects/default';
 const MY_SESSION_VIEW_PATH = '/api/my/session-view';
 // Let my sessions arrange my page, and each page's answer to a `layout` event (pageLayout.mjs).
 const MY_ARRANGE_PAGE_PATH = '/api/my/arrange-page';
+// My settings' Todos switch (viewPrefs.mjs, todos): off until the person turns it on.
+const MY_TODOS_ON_PATH = '/api/my/todos-on';
 const LAYOUT_ACK_PATH = '/api/layout/ack';
 const MY_TOKEN_RE = /^\/api\/my\/claude-token(?:\/(remove|shared))?$/;
 // The person's own Slack link matched by email: confirm it is them, or turn it down (slackPeople.mjs).
@@ -915,6 +921,9 @@ function html(res, body, { framed = false } = {}) {
   res.end(body);
 }
 
+// A todo's routes (todos/api.mjs): its largest valid body, with room for JSON's escapes, and no more.
+const TODO_BODY_BYTES = 512 * 1024;
+
 function readJson(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -1028,11 +1037,16 @@ export function createHandler({
   // Tests an MCP server as the relay would call it, from the Console settings page (mcpTest.mjs).
   const mcpTester = mcpServers ? createMcpTester({ servers: mcpServers, issuer: oidc }) : null;
   const repoSettingsApi = repoSettings ? createRepoSettingsApi({ repoSettings, config, projectAccess, slackOf: repoSlack, triggersOf: repoTriggersView, myView: (login) => myView(login), hostGroups: repoPage }) : null;
-  // Each person's todos and the team's (todos.mjs, todosApi.mjs): the Todos drawer, a todo's page, `woodshed todo`.
+  // Each person's own todos (todos/store.mjs, todos/api.mjs): the Todos drawer, a todo's page, `woodshed todo`.
   const todosApi = todos ? createTodosApi({
-    todos, readJson, reply,
+    todos, reply,
+    // Room for what a todo may hold (a 20,000-character prompt, 50 steps of 500, 20 links of 2,000), escaped as JSON:
+    // the default 16 KiB would refuse a valid one before its own checks say what is too long.
+    readJson: (req) => readJson(req, TODO_BODY_BYTES),
     // A handle typed for a todo's owner, as People has it (logins.cjs: GitHub's handles ignore case). A console with no
     // People list (one person's, or a host's whose list is its own) takes it as typed.
+    // Each person's own switch on My settings (viewPrefs.mjs): off by default, and with no view preferences, off.
+    isOn: (login) => Boolean(viewPrefs?.todosOn(login)),
     personLogin: (typed) => {
       const people = members?.view?.().members.map((m) => m.login) ?? [];
       return people.length ? logins.findLogin(people, typed) : typed;
@@ -1687,11 +1701,11 @@ export function createHandler({
     const sessions = all.filter((s) => canOpen(s, login, access));
     const runsOn = woodshedRunsOn(all);
     const slackWaiting = fleet.slackWaiting?.() ?? new Set();
-    // The todo each session was started from, for its card and pane bar, when the person may see that todo.
-    const todoOf = todos?.bySession() ?? new Map();
+    // The todo each session was started from, for its card, when it is the person's own and their Todos are on.
+    const todoOf = todos && viewPrefs?.todosOn(login) ? todos.bySession() : new Map();
     const todoFor = (id) => {
       const t = todoOf.get(id);
-      return t && (t.owner === null || logins.sameLogin(t.owner, login)) ? { id: t.id, title: t.title } : null;
+      return t && logins.sameLogin(t.owner, login) ? { id: t.id, title: t.title } : null;
     };
     return {
       repo: defaultProject(config).repo,
@@ -3195,6 +3209,23 @@ export function createHandler({
     }
   }
 
+  // Todos (todos/): each person's own switch, kept with their pins. Off, the drawer and the todo routes are not theirs.
+  async function myTodosOnWrite(req, res, login) {
+    if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      return reply(res, 200, { todos: viewPrefs.setTodos(login, body?.on) });
+    } catch (err) {
+      if (err.shown) return reply(res, 400, { error: err.message });
+      throw err;
+    }
+  }
+
   // Let my sessions arrange my page (pageLayout.mjs): kept with the person's pins, as the tab a session opens on is.
   async function myArrangePageWrite(req, res, login) {
     if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
@@ -3444,6 +3475,7 @@ export function createHandler({
     }
     if (pathname === MY_SESSION_VIEW_PATH) return mySessionViewWrite(req, res, login);
     if (pathname === MY_ARRANGE_PAGE_PATH) return myArrangePageWrite(req, res, login);
+    if (pathname === MY_TODOS_ON_PATH) return myTodosOnWrite(req, res, login);
     if (pathname === LAYOUT_ACK_PATH) {
       let body;
       try {
@@ -4032,7 +4064,7 @@ export function createHandler({
     if (pathname === MY_SESSION_VIEW_PATH) {
       if (!viewPrefs) return reply(res, 404, { error: 'this console keeps no view preferences' });
       // With Let my sessions arrange my page, which My settings shows beside it.
-      return reply(res, 200, { ...viewPrefs.sessionView(user.login), arrangePage: viewPrefs.arrangePage(user.login) });
+      return reply(res, 200, { ...viewPrefs.sessionView(user.login), arrangePage: viewPrefs.arrangePage(user.login), todos: viewPrefs.todosOn(user.login) });
     }
     if (pathname === '/api/my/pulls') return pullsReply(res, user.login);
     const machineMatch = MY_SESSION_MACHINE_RE.exec(pathname);

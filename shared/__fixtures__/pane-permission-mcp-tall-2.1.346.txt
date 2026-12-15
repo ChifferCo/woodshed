@@ -1,0 +1,23 @@
+   │   status: "active",
+   │   plan: { $in: ["basic", "pro", "team"] },
+   │   createdAt: { $gte: "2026-01-01" }
+   │ }
+ projection: { _id: 1, status: 1, plan: 1, createdAt: 1, region: 1 }
+ limit: 1
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the prod-mcp-example — Example Find Tool:
+ │ MongoDB (example): Find documents in an allowlisted collection. Returns
+ │ at most `limit` documents, with masked fields. Filters use MongoDB quer…
+ (ctrl+o to expand description)
+
+ Rule mcp__prod-mcp-example from command line arguments overrides auto mode.
+ /permissions to let auto mode decide
+
+ │ This tool: prod-mcp-example — Example Find
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+ ↑ 7 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+

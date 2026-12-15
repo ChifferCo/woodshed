@@ -10,7 +10,9 @@
 // cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
 // y or n, or the Chat tab's Approve and Deny (session/panePrompt.mjs reads it as it reads codex's). Esc stops the turn.
 // For claude, "ask" draws claude's own permission dialog as Claude Code 2.1.341 draws it (its key hint ends `esc to
-// cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "plan" has it write a plan (ExitPlanMode) and wait on
+// cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "ask" and "mcp" an MCP tool's dialog as Claude Code
+// 2.1.346 draws it under an ask rule, taller than the pane so its top scrolls off
+// (shared/__fixtures__/pane-permission-mcp-tall-2.1.346-whole.txt), "plan" has it write a plan (ExitPlanMode) and wait on
 // its plan approval (shared/__fixtures__/pane-plan-approval.txt: Esc keeps it planning, rows 1 and 2 go ahead), and
 // "/compact" compacts the conversation as claude does: a compact_boundary record, then the summary filed as the person's
 // message, in the same transcript.
@@ -268,10 +270,13 @@ const APPROVAL = [['Yes, just this once', 'y'], ['Yes, and don\'t ask again for 
 // OpenCode's panel, its choice shown by its colour alone (Enter confirms it, Esc rejects), and Grok Build's numbered rows.
 const OC_APPROVAL = ['Allow once', 'Allow always', 'Reject'];
 const GROK_APPROVAL = ['Yes, and don\'t ask again for anything (always-approve mode)', 'Yes, proceed', 'Always allow: npm run', 'No, reject (type to add feedback)'];
-const approvalRows = () => (screen === 'plan' ? PLAN_ROWS : format === 'opencode' ? OC_APPROVAL : format === 'grok' ? GROK_APPROVAL : format === 'claude' ? CLAUDE_APPROVAL : APPROVAL);
+const approvalRows = () => (screen === 'plan' ? PLAN_ROWS : format === 'opencode' ? OC_APPROVAL : format === 'grok' ? GROK_APPROVAL : format === 'claude' ? (tall ? MCP_APPROVAL : CLAUDE_APPROVAL) : APPROVAL);
 let approvalAt = 0;
 // claude's own: its permission dialog's rows, and its plan approval's.
 const CLAUDE_APPROVAL = ['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No'];
+const MCP_APPROVAL = ['Yes', 'Yes, and don\'t ask again for this tool in this project', 'No'];
+// Whether claude's dialog is the MCP tool's, taller than the pane.
+let tall = false;
 const PLAN_ROWS = ['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'];
 const PLAN = ['# Plan: back off for longer', '', '## Steps', '', '1. Change `BACKOFF_MS` in `console/webhookDispatch.mjs`.', '2. Run its tests.'];
 // The ExitPlanMode call waiting on the plan approval.
@@ -299,6 +304,19 @@ function draw() {
   } else if (screen === 'asking' && format === 'grok') {
     out('Allow `npm`?\n\n  $ npm run migrate\n\n');
     GROK_APPROVAL.forEach((label, i) => out(`${i === approvalAt ? '❯' : ' '} ${i + 1}. ${label}\n`));
+  } else if (screen === 'asking' && format === 'claude' && tall) {
+    // Its arguments grow with the pane, so the dialog stays some lines taller than it: its top, the rule over it, and
+    // the composer under it are off screen, as claude scrolls a dialog that does not fit.
+    const rule = '─'.repeat(80);
+    const dashes = '╌'.repeat(80);
+    const filler = Array.from({ length: Math.max(4, (process.stdout.rows || 30) - 20) }, (_, i) => `   │   field${i + 1}: { $exists: true },`);
+    out(`● Calling prod-mcp-example… (ctrl+o to expand)\n\n${rule}\n Tool use\n prod-mcp-example — Example Find Tool: (MCP)\n${dashes}\n`
+      + ` collection: "accounts"\n filter:\n   │ {\n${filler.join('\n')}\n   │   status: "active"\n   │ }\n limit: 1\n${dashes}\n`
+      + ' About the prod-mcp-example — Example Find Tool:\n │ MongoDB (example): Find documents in an allowlisted collection.\n (ctrl+o to expand description)\n\n'
+      + ' Rule mcp__prod-mcp-example from command line arguments overrides auto mode.\n /permissions to let auto mode decide\n\n'
+      + ' │ This tool: prod-mcp-example — Example Find\n Do you want to proceed?\n');
+    MCP_APPROVAL.forEach((label, i) => out(`${i === approvalAt ? ' ❯' : '  '} ${i + 1}. ${label}\n`));
+    out(' ↑ 7 more lines\n tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n');
   } else if (screen === 'asking' && format === 'claude') {
     const rule = '─'.repeat(60);
     const dashes = '╌'.repeat(60);
@@ -435,6 +453,7 @@ function submit(text) {
   if (/\bask\b/i.test(text)) {
     hook('PermissionRequest');
     screen = 'asking';
+    tall = format === 'claude' && /\bmcp\b/i.test(text);
     // Grok Build's highlight starts on `Yes, proceed`, past its always-approve row.
     approvalAt = format === 'grok' ? 1 : 0;
     draw();
@@ -528,6 +547,8 @@ process.stdin.on('data', (chunk) => {
     }
   }
 });
+// The tall dialog keeps taller than the pane when the TUI tab resizes it.
+process.stdout.on('resize', () => { if (screen === 'asking' && tall) draw(); });
 draw();
 // The first message, as the real agents take it: the last word of the command line, after the flags and their values.
 const explicitPrompt = flags.find((flag) => flag.startsWith('--prompt='))?.slice('--prompt='.length);

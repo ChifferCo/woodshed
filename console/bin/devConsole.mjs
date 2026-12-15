@@ -643,9 +643,9 @@ const orchestratorPeople = orchestratorOn ? {
   local: { ...people.people?.local, orchestrator: unstartedOrchestrator ? { on: true, when: 'needed', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' }
     : { on: true, when: 'hours', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '00:00', to: '23:59', timeZone: 'UTC', outside: 'off', answering: 'draft', login: 'local' } },
 } : {};
-// @local's made-up todos (todos.mjs), for the Todos drawer: one started from 5747ed02, whose pull request (#26329 with
+// @local's made-up todos (todos/store.mjs), for the Todos drawer: one started from 5747ed02, whose pull request (#26329 with
 // DEV_CONSOLE_PR_STATES=1) ticks it when devPrStates.mjs marks it merged; one from a Slack thread with steps; one linked
-// to a Notion page and an issue; and a team todo nobody has taken. The links are made up and go nowhere.
+// to a Notion page and an issue. @local has Todos on (My settings); the links are made up and go nowhere.
 const todosAt = Date.now();
 const devTodo = (id, fields, agoMin) => ({
   id, owner: 'local', notes: '', project: null, links: [], steps: [], sessions: [], source: { kind: 'console' }, createdBy: 'local',
@@ -666,9 +666,8 @@ const todos = {
     steps: [{ text: 'Make a new key in the AWS console', done: true }, { text: 'Save it on Repo settings', done: false }, { text: 'Delete the old key', done: false }],
   }, 7200),
   d0d0a003: devTodo('d0d0a003', { title: 'Onboarding checklist from the Q1 plan', links: [devLink('https://www.notion.so/example/Q1-plan-0123456789abcdef0123456789abcdef'), devLink('https://github.com/example-org/example-repo/issues/4133')] }, 2880),
-  d0d0a004: devTodo('d0d0a004', { title: 'Renew the staging certificate', owner: null, createdBy: 'octocat' }, 1440),
 };
-fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople }, todos }));
+fs.writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ sessions, github: null, mcpServers, usageKept: analytics.usageKept, ...people, people: { ...people.people, ...orchestratorPeople }, todos, viewPrefs: { local: { pinned: [], todos: true } } }));
 
 // The shell's own console settings, under either name (shared/envNames.mjs: a GitHub App, required sign-in, the ECS
 // launcher), would turn this back into the real console, so none of them are passed on, but hosted mode's

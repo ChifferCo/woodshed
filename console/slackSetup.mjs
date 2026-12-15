@@ -8,7 +8,7 @@ import { CHANNEL_SCOPES, SLACK_SIGNING_SECRET, SLACK_TOKEN_SECRET } from './slac
 
 /**
  * What the console asks of its bot: posts, replies and reactions, who an asker is, listing channels to pick, and
- * `commands` for the "Add to Woodshed todos" message shortcut (todoSlack.mjs).
+ * `commands` for the "Add to Woodshed todos" message shortcut (todos/slack.mjs).
  */
 export const BOT_SCOPES = ['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'commands', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email'];
 /**

@@ -159,3 +159,26 @@ test('takenInRecord: a message or command of the person\'s recorded since the En
   // The previous message, recorded a moment before this one was typed, is not this one.
   assert.equal(takenInRecord({ text: record('2026-12-11T09:59:59.500Z', 'Earlier message'), partial: false }, sentAt), false);
 });
+
+// A claude waiting on a dialog taller than its pane (shared/__fixtures__/pane-permission-mcp-tall-2.1.346.txt): the
+// state the card, the pane bar and Chat's Needs you line read, after the lockdown's reopen as at any other time.
+test('claude on a dialog whose top scrolled off needs its person, and is not exited', () => {
+  const claude = stateReader({});
+  const tall = readFileSync(new URL('../shared/__fixtures__/pane-permission-mcp-tall-2.1.346.txt', import.meta.url), 'utf8');
+  // The reopened claude's hooks: SessionStart, the lockdown's message, the tool call, then its permission request.
+  assert.deepEqual(claude(input({ paneText: tall, hook: hook('needs-you', 'PermissionRequest') })), { state: 'needs-you', source: 'hook' });
+  // Once claude is on screen its hooks decide: PreToolUse comes 30 ms before PermissionRequest (hookState.mjs).
+  assert.deepEqual(claude(input({ paneText: tall, hook: hook('working') })), { state: 'working', source: 'hook' }, 'on screen, not exited');
+  assert.deepEqual(claude(input({ paneText: tall, hook: null, startedAt: 0, now: STARTING_MS + 1 })), { state: 'needs-you', source: 'pane' });
+});
+
+test('a screen that reads as no claude is exited only once claude is gone from its pane', () => {
+  const claude = stateReader({});
+  const unknown = 'something claude draws that no reader knows';
+  assert.deepEqual(claude(input({ paneText: unknown, hook: hook('needs-you', 'PermissionRequest'), agentOpen: true })), { state: 'needs-you', source: 'hook' });
+  assert.deepEqual(claude(input({ paneText: unknown, hook: hook('working'), agentOpen: true })), { state: 'working', source: 'hook' });
+  // Its shell left behind: tmux names no agent, and the last hook of the claude that exited says nothing.
+  assert.deepEqual(claude(input({ paneText: SHELL, hook: hook('needs-you', 'PermissionRequest'), agentOpen: false })), { state: 'not-running', source: 'pane' });
+  assert.deepEqual(claude(input({ paneText: SHELL, hook: hook('working'), agentOpen: null })), { state: 'not-running', source: 'pane' }, 'not told: the screen decides, as before');
+  assert.deepEqual(claude(input({ paneText: unknown, hook: null, agentOpen: true, now: STARTING_MS + 1 })), { state: 'not-running', source: 'pane' }, 'no hook to go on');
+});

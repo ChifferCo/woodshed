@@ -1,4 +1,4 @@
-// What a link on a todo points at (todos.mjs): a GitHub issue or pull request, a Slack message or thread, a Notion
+// What a link on a todo points at (store.mjs): a GitHub issue or pull request, a Slack message or thread, a Notion
 // page, or any other web page. Read from the URL alone, with no call to anyone, so a link is known the moment it is
 // pasted; what it says now (an issue's state, a thread's replies) is read later by whoever needs it.
 

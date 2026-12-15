@@ -41,7 +41,7 @@ export function messageToTrigger(message, { label }) {
  *          asks?: {handleMention: Function}|null, todoSlack?: {fromMention: Function, fromShortcut: Function, isCommand: Function}|null,
  *          pulls?: {handle: Function}|null, events?: {record: Function},
  *          appIdentity?: {available: boolean, login: () => Promise<string|null>}|null}} opts
- *   `todoSlack` (todoSlack.mjs) takes a mention that starts with a todo command, and the todo shortcut, before `asks`.
+ *   `todoSlack` (todos/slack.mjs) takes a mention that starts with a todo command, and the todo shortcut, before `asks`.
  *   `events` keeps what happened to each message (webhookEvents.mjs); without `asks`, a Slack mention is dropped, and
  *   without `pulls` a pull request change; a result with `unrecorded` is left out of `events`. `appIdentity`
  *   (appIdentity.mjs) says whose comment a session's "Needs a human:" must be; without one, those are dropped.

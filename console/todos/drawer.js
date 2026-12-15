@@ -1,4 +1,4 @@
-// The Todos drawer (todos.mjs, todosApi.mjs): the person's todos and the team's, over any page of the console, opened
+// The Todos drawer (store.mjs, api.mjs): the person's own todos, over any page of the console, opened
 // from the Todos button at the rail's foot or with T (keys.cjs, read by shell.js). A todo is a line, an owner and its links; Start
 // session starts a private session on it, and the sessions started from it show on it with their status word, so the
 // todo is where its work is followed. A todo whose session's pull request merged is ticked by the console.
@@ -15,7 +15,8 @@
 
   const state = {
     open: false,
-    scope: 'mine',
+    // Whether the person's Todos are on (My settings, off by default): learnt from the list's answer, a 404 when off.
+    on: false,
     todos: [],
     loaded: false,
     error: null,
@@ -35,7 +36,7 @@
     const countEl = h('span', { class: 'todos-count' });
     const btn = h('button', {
       type: 'button', class: 'todos-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-      title: 'Todos (T)', 'data-hint': 'Todos (T)', onclick: () => toggle(),
+      title: 'Todos (T)', 'data-hint': 'Todos (T)', onclick: () => toggle(), hidden: !state.on,
     }, 'Todos', countEl);
     btn.countEl = countEl;
     buttons.add(btn);
@@ -45,6 +46,7 @@
 
   function paintCount() {
     for (const b of buttons) {
+      b.hidden = !state.on;
       b.countEl.textContent = count ? String(count) : '';
       b.countEl.hidden = !count;
       b.setAttribute('aria-expanded', String(state.open));
@@ -54,10 +56,17 @@
 
   async function refreshCount() {
     try {
-      const { todos } = await getJson('/api/my/todos?scope=mine');
+      const { todos } = await getJson('/api/my/todos');
+      state.on = true;
       count = todos.filter((t) => !t.doneAt).length;
       paintCount();
-    } catch {
+    } catch (err) {
+      // Off for this person (the routes' 404): no button. Any other failure keeps the last answer.
+      if (err?.status === 404) {
+        state.on = false;
+        if (state.open) toggle(false);
+        paintCount();
+      }
       // A console without todos, or a blip: the button keeps its last count.
     }
   }
@@ -65,15 +74,9 @@
   // ---- the drawer ----
 
   const body = h('div', { class: 'todos-body' });
-  const scopeSwitch = h('div', { class: 'todos-scope', role: 'group', 'aria-label': 'Whose todos' },
-    [['mine', 'Mine'], ['team', 'Team']].map(([key, label]) => h('button', {
-      type: 'button', 'data-scope': key, 'aria-pressed': String(state.scope === key),
-      onclick: () => { state.scope = key; state.picked = null; state.starting = null; load(); },
-    }, label)));
   const drawer = h('aside', { class: 'todos-drawer', role: 'dialog', 'aria-label': 'Todos', hidden: true },
     h('div', { class: 'todos-head' },
       h('h2', { class: 'todos-title' }, 'Todos'),
-      scopeSwitch,
       h('span', { class: 'todos-gap' }),
       h('button', { type: 'button', class: 'todos-close', 'aria-label': 'Close the todos', title: 'Close (Esc)', onclick: () => toggle(false) }, '✕')),
     body);
@@ -95,14 +98,10 @@
     }
   }
 
-  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. Mine or Team, whichever has it. */
+  /** Opens the drawer on one todo: a rail card's todo line, or `?todo=<id>` in a link. */
   async function openTodo(id) {
-    try {
-      const todo = await getJson(`/api/my/todos/${id}`);
-      state.scope = todo.owner === null ? 'team' : 'mine';
-    } catch {
-      // Gone, or not the person's: the drawer opens on its list, which does not have it.
-    }
+    if (!state.on) await refreshCount();
+    if (!state.on) return notify('Todos are off for you: turn them on in My settings', { ms: 6000 });
     state.picked = id;
     state.starting = null;
     toggle(true);
@@ -110,13 +109,11 @@
 
   async function load({ quiet = false } = {}) {
     try {
-      const { todos } = await getJson(`/api/my/todos?scope=${state.scope}`);
+      const { todos } = await getJson('/api/my/todos');
       state.todos = todos;
       state.error = null;
-      if (state.scope === 'mine') {
-        count = todos.filter((t) => !t.doneAt).length;
-        paintCount();
-      }
+      count = todos.filter((t) => !t.doneAt).length;
+      paintCount();
     } catch (err) {
       state.error = err.message;
     }
@@ -126,13 +123,26 @@
   }
 
   function render({ keepFocus = false } = {}) {
-    for (const b of scopeSwitch.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.scope === state.scope));
     const focused = keepFocus ? document.activeElement : null;
     // Typing in a box is never lost to a poll: the poll draws again only when nothing in the drawer has the focus.
     if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA') && drawer.contains(focused)) return;
     const picked = state.picked && state.todos.find((t) => t.id === state.picked);
     if (state.picked && !picked && state.loaded) state.picked = null;
+    // What is typed in a box (a step, a link, a new todo) outlives the redraw a save of another field brings: the
+    // boxes carry `data-draft`, and the one with the focus keeps it, caret and all.
+    const drafts = {};
+    for (const el of body.querySelectorAll('[data-draft]')) if (el.value) drafts[el.dataset.draft] = el.value;
+    const was = document.activeElement?.dataset?.draft ?? null;
+    // A url box has no caret (selectionStart is null, and setSelectionRange throws): only a text box keeps one.
+    const caret = was && typeof document.activeElement.selectionStart === 'number' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     body.replaceChildren(...(picked ? (state.starting === picked.id ? startForm(picked) : detail(picked)) : listView()).flat(Infinity).filter(Boolean));
+    for (const el of body.querySelectorAll('[data-draft]')) {
+      if (drafts[el.dataset.draft] && !el.value) el.value = drafts[el.dataset.draft];
+      if (el.dataset.draft === was) {
+        el.focus();
+        if (caret) el.setSelectionRange?.(caret[0], caret[1]);
+      }
+    }
   }
 
   // ---- the list ----
@@ -146,9 +156,7 @@
     return [
       addBox(),
       state.error && h('p', { class: 'form-error', role: 'alert' }, state.error),
-      !open.length && !done.length && h('p', { class: 'todos-note' }, state.scope === 'mine'
-        ? 'Nothing on your list. Add a line above, or paste a link to an issue, a Slack thread or a Notion page.'
-        : 'No team todos. A todo handed to the team waits here for someone to take it.'),
+      !open.length && !done.length && h('p', { class: 'todos-note' }, 'Nothing on your list. Add a line above, or paste a link to an issue, a Slack thread or a Notion page.'),
       started.length > 0 && group('Started', started),
       todo.length > 0 && group('To do', todo),
       done.length > 0 && h('button', {
@@ -165,8 +173,8 @@
 
   function addBox() {
     const input = h('input', {
-      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo',
-      placeholder: state.scope === 'team' ? 'Add a todo for the team' : 'Add a todo, or paste a Slack, Notion or GitHub link',
+      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo', 'data-draft': 'add',
+      placeholder: 'Add a todo, or paste a Slack, Notion or GitHub link',
     });
     const form = h('form', { class: 'todos-add' }, input);
     form.addEventListener('submit', async (e) => {
@@ -177,10 +185,11 @@
       // A pasted link alone becomes the todo's link, titled by what the link says it is until it is renamed.
       const link = URL_RE.test(text) ? text : null;
       try {
+        // A title made from a link's path may run past the 300 a title holds: the link's host is title enough then.
+        const made = link ? linkTitle(link) : text;
         await postJson('/api/my/todos', {
-          title: link ? linkTitle(link) : text,
+          title: link && made.length > 300 ? new URL(link).host : made,
           links: link ? [link] : [],
-          ...(state.scope === 'team' ? { owner: null } : {}),
         });
         input.value = '';
         await load();
@@ -238,8 +247,6 @@
   function metaLine(t) {
     const parts = [];
     if (t.project) parts.push(t.project);
-    if (t.owner === null) parts.push('nobody has it');
-    else if (state.scope === 'team') parts.push(W.personText(t.owner));
     if (t.createdBy && t.createdBy !== t.owner) parts.push(`from ${W.personText(t.createdBy)}`);
     const steps = t.steps.length ? `${t.steps.filter((s) => s.done).length} of ${t.steps.length} steps` : null;
     if (steps) parts.push(steps);
@@ -261,28 +268,31 @@
     return h('div', { class: 'todo-actions' },
       h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => { state.picked = t.id; state.starting = t.id; render(); } },
         t.sessions.length ? 'Start another session' : 'Start session'),
-      t.owner === null
-        ? h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => act(t, 'take', {}, 'Yours now') }, 'Take it')
-        : h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'));
+      h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'));
   }
 
-  async function act(t, action, payload, done) {
+  /** @returns {Promise<boolean>}  whether the console took the change */
+  async function act(t, action, payload, done, { before = null } = {}) {
+    let ok = true;
     try {
       await postJson(`/api/my/todos/${t.id}${action ? `/${action}` : ''}`, payload);
       if (done) notify(done);
+      // What was typed for it is done with: the redraw puts back no draft of it.
+      before?.();
     } catch (err) {
+      ok = false;
       notify(`Not changed: ${err.message}`, { ms: 6000 });
     }
     await load();
+    return ok;
   }
 
   async function handOver(t) {
-    const to = await W.askText({ title: 'Hand over this todo', label: 'To whom: their GitHub handle, or "team" for anyone to take', goLabel: 'Hand over', maxLength: 40, mono: true });
+    const to = await W.askText({ title: 'Hand over this todo', label: 'To whom: their GitHub handle. It becomes theirs alone.', goLabel: 'Hand over', maxLength: 40, mono: true });
     if (to === null || to === undefined) return;
     const who = String(to).trim().replace(/^@/, '');
     if (!who) return;
-    const team = who.toLowerCase() === 'team';
-    await act(t, 'hand-over', { to: team ? null : who }, team ? 'Handed to the team' : `Handed to @${who}`);
+    await act(t, 'hand-over', { to: who }, `Handed to @${who}`);
     if (state.picked === t.id) state.picked = null;
     render();
   }
@@ -302,18 +312,18 @@
     };
     title.addEventListener('change', save);
     notes.addEventListener('change', save);
-    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step' });
+    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step', 'data-draft': `step:${t.id}` });
     const stepForm = h('form', { class: 'todo-step-add' }, stepInput);
     stepForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!stepInput.value.trim()) return;
-      act(t, '', { steps: [...t.steps, { text: stepInput.value }] });
+      act(t, '', { steps: [...t.steps, { text: stepInput.value }] }, null, { before: () => { stepInput.value = ''; } });
     });
-    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link' });
+    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link', 'data-draft': `link:${t.id}` });
     const linkForm = h('form', { class: 'todo-step-add' }, linkInput);
     linkForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked');
+      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked', { before: () => { linkInput.value = ''; } });
     });
     return [
       h('button', { type: 'button', class: 'todos-back', onclick: () => { state.picked = null; render(); } }, '‹ All todos'),
@@ -340,9 +350,7 @@
       h('div', { class: 'todos-group' }, 'History'),
       h('div', { class: 'todo-history' }, [...t.history].reverse().map((e) => h('div', null, `${W.ago(new Date(e.at).toISOString())} · ${e.by ? W.personText(e.by) : 'Woodshed'} ${e.what}`))),
       h('div', { class: 'todo-actions todo-foot' },
-        t.owner === null
-          ? h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => act(t, 'take', {}, 'Yours now') }, 'Take it')
-          : h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'),
+        h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'),
         h('button', {
           type: 'button', class: 'btn btn-quiet btn-sm', onclick: async () => {
             if (!window.confirm(`Delete "${t.title}"? Its sessions keep running.`)) return;
@@ -446,5 +454,10 @@
   refreshCount();
   setInterval(() => { if (!document.hidden && !state.open) refreshCount(); }, COUNT_MS);
 
-  Object.assign(W, { todosButton, openTodo, toggleTodos: toggle });
+  // T and the palette's Todos (shell.js) open it only while the person's Todos are on; My settings asks again after its switch.
+  const toggleTodos = (on) => {
+    if (!state.on) return notify('Todos are off for you: turn them on in My settings', { ms: 6000 });
+    return toggle(on);
+  };
+  Object.assign(W, { todosButton, openTodo, toggleTodos, todosOn: () => state.on, refreshTodos: refreshCount });
 })();

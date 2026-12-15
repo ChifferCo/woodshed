@@ -5,7 +5,7 @@
 //
 //   POST /github   GitHub webhooks, signed with the <name_prefix>/github-webhook-secret value
 //   POST /slack    Slack's Events API, signed with the <name_prefix>/slack-signing-secret value: a mention of
-//                  the bot, which asks a question (the console's asks.mjs) or adds a todo (todoSlack.mjs); and, at
+//                  the bot, which asks a question (the console's asks.mjs) or adds a todo (console/todos/slack.mjs); and, at
 //                  the same URL, Slack's interactivity: the "Add to Woodshed todos" message shortcut, a form post
 //   anything else  404
 //

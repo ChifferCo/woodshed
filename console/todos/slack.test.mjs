@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTodos } from './todos.mjs';
-import { createTodoSlack, titleFromSlack, todoCommand } from './todoSlack.mjs';
+import { createTodos } from './store.mjs';
+import { createTodoSlack, titleFromSlack, todoCommand } from './slack.mjs';
 
 // U1 (ana) and U2 (sam) are members linked on People, U3 a member whose link is not confirmed, U4 a member with no
 // link, G1 a guest. The bot's workspace is `acme`.
@@ -17,7 +17,7 @@ const LINKS = { U1: { login: 'ana', confirmed: true }, U2: { login: 'sam', confi
 // una's link is an email match nobody confirmed; bo's Slack user is under two handles, so it is nobody's.
 const SLACK_OF = { ana: 'U1', sam: 'U2', una: 'U3', bo: 'U5' };
 
-function setup({ members = ['ana', 'sam', 'una', 'bo'], permalink = null, identify = { ok: true, url: 'https://acme.slack.com/' }, parent = 'Rotate the Bedrock key before Friday', replyOk = true, reply = null, thread = null } = {}) {
+function setup({ members = ['ana', 'sam', 'una', 'bo'], permalink = null, identify = { ok: true, url: 'https://acme.slack.com/' }, parent = 'Rotate the Bedrock key before Friday', replyOk = true, reply = null, thread = null, todosOff = [] } = {}) {
   const store = { state: {}, save() {} };
   let n = 0;
   const todos = createTodos(store, { newId: () => `0000000${++n}`.slice(-8) });
@@ -44,6 +44,7 @@ function setup({ members = ['ana', 'sam', 'una', 'bo'], permalink = null, identi
     todos, slack, store, slackPeople, publicUrl: 'https://console.example',
     isMember: (login) => members.some((m) => m.toLowerCase() === login.toLowerCase()),
     spellingOf: (login) => members.find((m) => m.toLowerCase() === login.toLowerCase()) ?? null,
+    todosOn: (login) => !todosOff.includes(login),
   });
   todoSlack.start();
   return { todos, todoSlack, calls, store };
@@ -60,7 +61,7 @@ test('todoCommand reads todo, add a todo and remind me to, with who it is for', 
   assert.deepEqual(todoCommand('<@UBOT> todo for <@U2> ship it'), { title: 'ship it', for: { slackId: 'U2' } });
   assert.deepEqual(todoCommand('<@UBOT> todo for <@U2|sam>: ship it'), { title: 'ship it', for: { slackId: 'U2' } });
   assert.deepEqual(todoCommand('<@UBOT> todo for @sam-b ship it'), { title: 'ship it', for: { login: 'sam-b' } });
-  assert.deepEqual(todoCommand('<@UBOT> todo for the team tidy the docs'), { title: 'tidy the docs', for: { team: true } });
+  assert.deepEqual(todoCommand('<@UBOT> todo for the team tidy the docs'), { title: 'for the team tidy the docs', for: null }, 'there are no team todos');
   assert.deepEqual(todoCommand('<@UBOT> todo'), { title: '', for: null });
   // "for" alone, not naming anyone, is part of the title.
   assert.deepEqual(todoCommand('<@UBOT> todo for the release, update docs'), { title: 'for the release, update docs', for: null });
@@ -112,15 +113,23 @@ test('a top-level mention with nothing after the command is refused', async () =
   assert.match(calls.replies[0].markdown, /Say what the todo is/);
 });
 
-test('for @someone gives it to them, by their Slack user or their GitHub login, and for the team to the team', async () => {
+test('for @someone gives it to them, by their Slack user or their GitHub login', async () => {
   const { todos, todoSlack, calls } = setup();
   await todoSlack.fromMention(mention({ eventId: 'a', text: '<@UBOT> todo for <@U2> ship it' }));
   await todoSlack.fromMention(mention({ eventId: 'b', text: '<@UBOT> todo for @sam review it' }));
-  await todoSlack.fromMention(mention({ eventId: 'c', text: '<@UBOT> todo for the team tidy up' }));
-  assert.deepEqual(todos.list('sam', { scope: 'mine' }).map((t) => t.title).sort(), ['review it', 'ship it']);
-  assert.deepEqual(todos.list(null, { scope: 'team' }).map((t) => t.title), ['tidy up']);
+  assert.deepEqual(todos.list('sam').map((t) => t.title).sort(), ['review it', 'ship it']);
   assert.match(calls.replies[0].markdown, /^Added to @sam's todos: ship it/);
-  assert.match(calls.replies[2].markdown, /^Added to the team's todos: tidy up/);
+});
+
+test('the asker, and whoever a todo is for, must have Todos on, in the words the todo routes use', async () => {
+  const { todos, todoSlack, calls } = setup({ todosOff: ['sam'] });
+  assert.equal((await todoSlack.fromMention(mention({ eventId: 'a', user: 'U2', text: '<@UBOT> todo mine' }))).reason, 'refused: the asker has Todos off');
+  assert.match(calls.replies.at(-1).markdown, /^Todos are off for you: turn them on in My settings/);
+  assert.equal((await todoSlack.fromMention(mention({ eventId: 'b', text: '<@UBOT> todo for @sam theirs' }))).reason, 'refused: the person named has Todos off');
+  assert.match(calls.replies.at(-1).markdown, /^@sam has Todos off: they turn them on in My settings/);
+  assert.equal((await todoSlack.fromShortcut({ eventId: 'shortcut:off', team: 'T1', channel: 'C0123456', user: 'U2', ts: '1765000000.000300', text: 'x' })).outcome, 'ignored');
+  assert.match(calls.ephemeral.at(-1).markdown, /^Todos are off for you/);
+  assert.equal(todos.list('sam').length + todos.list('ana').length, 0);
 });
 
 test('the asker must be a member, linked by a confirmed link, and on People; so must whoever it is for', async () => {
@@ -204,21 +213,12 @@ test('a hand-over is told in the thread by title alone, and the new owner gets a
   assert.deepEqual(calls.replies.map((r) => r.markdown), ['✓ Done. @sam finished rotate the key']);
 });
 
-test('done by the console says why; handed to the team and taken are told too', async () => {
+test('done by the console says why, in the thread of the reply\'s link', async () => {
   const { todos, calls } = setup();
   const todo = todos.add({ by: 'ana', title: 'ship #12', links: ['https://acme.slack.com/archives/C0123456/p1765000000000500?thread_ts=1765000000.000100&cid=C0123456'] });
-  todos.handOver(todo.id, 'ana', null);
-  await settle();
-  todos.take(todo.id, 'sam');
-  await settle();
   todos.setDone(todo.id, null, true, { why: 'its pull request merged', system: true });
   await settle();
-  assert.deepEqual(calls.replies.map((r) => [r.threadTs, r.markdown]), [
-    ['1765000000.000100', '@ana handed ship #12 to the team'],
-    ['1765000000.000100', '@sam took ship #12'],
-    ['1765000000.000100', '✓ Done. ship #12: its pull request merged'],
-  ]);
-  assert.equal(calls.dms.length, 0, 'nobody to message: the team, then someone taking it themselves');
+  assert.deepEqual(calls.replies.map((r) => [r.threadTs, r.markdown]), [['1765000000.000100', '✓ Done. ship #12: its pull request merged']]);
 });
 
 test('a todo linked to another workspace, or to no Slack thread, is never posted about; its new owner still hears', async () => {
@@ -255,8 +255,8 @@ test('a login is kept as People spells it, so its person sees the todo whatever 
   await todoSlack.fromMention(mention({ eventId: 'a', text: '<@UBOT> todo mine' }));
   await todoSlack.fromMention(mention({ eventId: 'b', text: '<@UBOT> todo for @SAM theirs' }));
   await todoSlack.fromMention(mention({ eventId: 'c', text: '<@UBOT> todo for <@U2> also theirs' }));
-  assert.deepEqual(todos.list('Ana', { scope: 'mine' }).map((t) => [t.owner, t.title, t.createdBy]), [['Ana', 'mine', 'Ana']]);
-  assert.deepEqual(todos.list('Sam', { scope: 'mine' }).map((t) => t.title).sort(), ['also theirs', 'theirs']);
+  assert.deepEqual(todos.list('Ana').map((t) => [t.owner, t.title, t.createdBy]), [['Ana', 'mine', 'Ana']]);
+  assert.deepEqual(todos.list('Sam').map((t) => t.title).sort(), ['also theirs', 'theirs']);
 });
 
 test('the direct message goes only to a confirmed Slack link that is the new owner\'s alone', async () => {

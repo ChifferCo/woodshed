@@ -1285,8 +1285,10 @@ async function agentState({ strict = false } = {}) {
   // Grok Build and Antigravity CLI report through the same hook file as claude (hookState.mjs).
   const hook = CLAUDE || AGENT === 'grok' || ANTIGRAVITY ? await hookState() : null;
   // For the agents read from their screens and their own words: whether their program runs at all, which a shell left
-  // behind would otherwise not say. claude's and codex's readers read that from their screens.
-  const agentOpen = CLAUDE || CODEX || QA ? null : await agentIo().agentRunning().catch(() => null);
+  // behind would otherwise not say. codex's reader reads that from its screen. claude's asks only when its screen reads
+  // as no claude: a dialog or a screen its reader does not know, while claude still runs, is not a claude that exited.
+  const asked = QA || CODEX ? false : CLAUDE ? paneState(paneText) === 'not-running' : true;
+  const agentOpen = asked ? await agentIo().agentRunning().catch(() => null) : null;
   const { state, source } = readAgent({
     paneText,
     qaRunning: QA && existsSync(QA_RUNNING),

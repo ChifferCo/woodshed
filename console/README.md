@@ -8,23 +8,34 @@ webhook queue go through) or `local` (sessions in docker on the same machine, wi
 
 `console/server.mjs` is dependency-free Node ESM, like Woodshed, and keeps its
 look. Every session page is one shell: the rail on the left, and a pane on the right. The rail's head is
-one row: a **Mine | Everyone** switch, **+ New session**, and on Everyone a **People** filter. Each side is a page
+one row: a **Mine | Everyone** switch, a **Filter**, and **+ New session**. Each side is a page
 of its own: `/all` (Everyone) shows the shared sessions in the pane, with a status filter, and `/` (Mine) shows New
-session. **People** filters Everyone by who started a session (it takes several people; `?by=<login>,<login>` in
-the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
-`all clear`): its page sorts your sessions into Needs you, Needs a fix, Ready to merge and In progress, each nested as
-the rail nests them (under the session they were started from, `2 of 7 sessions`, and one row for sessions sharing a
-pull request), all from the session list and its live stream, with no model call (`public/home.cjs`,
-designSystem/components/Home). Its left column, filling the width, is your orchestrator's conversation (The
-orchestrator, below): its own Chat, with its word on the head linking to My settings, Resume when it is stopped, and
-among its messages a quiet mark for each change among your sessions while the page was open, which the page draws and
-never sends to it. On the right, a panel with three tabs: **Needs you** (Needs you, Needs a fix and Ready to merge),
-**In progress** and **All sessions**; **⤢** opens it as a page (`/home?view=list`) and **▸|** hides it, which the
-browser remembers. A row's **Open chat** puts that session's own Chat in the panel, with a way back, its ⋯ menu and
-links to its page's tabs. A Needs you row whose session runs has an **Answer** box and a Needs a fix row **Tell it to
-fix** (fixed words: what failed and where to read why), each sent to that session as its own message box sends. On a
-phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
-A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
+session. The Filter's menu has a section for each filter the rail has: **Project** where the console has more than one,
+and on Everyone **People**, which filters Everyone by who has a session (it takes several people; `?by=<login>,<login>` in
+the URL). While one is on, the Filter names it and a line under the head says what the rail shows, with a link that
+clears it; with nothing to filter there is no Filter. Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
+`all clear`): its page sorts your sessions into Needs you, Ready to merge, Needs a fix and In progress, all from the
+session list and its live stream, with no model call (`public/home.cjs`, designSystem/components/Home). Its left
+column, filling the width, is your orchestrator's conversation (The orchestrator, below): its own Chat, with its word on
+the head linking to My settings, Resume when it is stopped, and among its messages a quiet mark for each change among
+your sessions while the page was open, which the page draws and never sends to it. On the right, your **Inbox**: what
+needs you, and nothing the rail already lists. Its head is `Inbox` and its count, then **⤢**, which opens it as a page
+(`/home?view=list`), and **▸|**, which hides it, which the browser remembers. The divider on its left edge drags its
+width, with a pointer or the arrow keys (Home and End to its limits; neither the panel under 300px nor the chat under
+320px), and a double-click puts back the default; the browser keeps a width for the Inbox and another for a session's
+Chat, which wants more room, and on a narrow pane or a phone there is no divider. Its groups, Needs you, Ready to merge and
+Needs a fix, each shown only when it holds something, hold a card per session (one per pull request for sessions that
+share one): a Needs you card quotes the question and has an **Answer** box where a message reaches the session; a
+Ready to merge card says what the review and checks say, as far as the console has read them, with **View on GitHub
+↗**; a Needs a fix card says what failed and whether its session is on it, with **Tell it to fix** (fixed words: what
+failed and where to read why). Each sends to that session as its own message box sends. Under them, `That's all that
+needs you`; with nothing, `Nothing needs you.` A card's name or **Open chat** puts that session's own Chat in the
+panel, with a way back, its ⋯ menu, links to its page's tabs, and Resume for a stopped one (in the head, or Chat's foot
+under a kept conversation); a cmd, ctrl, shift or middle click opens its page in a new tab instead. While Home shows,
+a session picked from the rail opens there too, outlined on the rail as the open one, rather than leaving Home (a
+modified click on its card still opens its page in a new tab). The address says which session the panel shows,
+`/home?session=<id>`, so a reload or a shared link keeps it. On a phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
+A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and the head's Filter (**All projects**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
 turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions, the questions you asked the bot in Slack (each with a **Slack** tag; a
@@ -1297,7 +1308,7 @@ console posts it itself (`prAnnouncer.mjs`, `postForOwner`) with the owner's tok
 channel choice (the project's own, else Console settings'): only `PR title #number`, the number linked, with no merge risk,
 no decision brief in a thread and no one tagged, since the owner follows their own pull request. So it waits for no QA check, writes nothing on
 GitHub, and is posted once per pull request (`slackOwnerPosted` in the state file, kept before
-anything is sent, so a crash or a resume can lose a post but never make a second one; a post Slack refuses outright is taken
+anything is sent, so a crash or a resume can lose a post but never make a second one, and also in the process's memory, so a reload's new copy does not post what an old copy whose save was dropped already posted; a post Slack refuses outright is taken
 back and tried again with the next commit that passes). A sign-in that cannot be used, or an owner who is not in the channel
 (`not_in_channel`), posts nothing and logs why. Turning the switch Off disconnects: it revokes the access and refresh token
 at Slack (`auth.revoke`; the row says when Slack did not confirm) and deletes the secret. A sign-in that cannot be renewed
@@ -3160,47 +3171,54 @@ A Claude token, Codex sign-in or own sign-in for another agent written straight 
 
 ## Todos
 
-Each person's todos, and the team's: follow-ups that come out of conversations (a Slack thread, a GitHub issue, a
-Notion page, a session) and would otherwise fall through the cracks (`console/todos.mjs`). A todo is a line, an owner
-and any number of links; nothing on it is a secret, so it is kept in `state.json` under `todos`, with no secret store.
+Each person's own todos: follow-ups that come out of conversations (a Slack thread, a GitHub issue, a Notion page, a
+session) and would otherwise fall through the cracks. Everything of the feature is in `console/todos/`: the store
+(`store.mjs`), what a link is (`links.mjs`), the routes (`api.mjs`), the tick when a pull request merges (`watch.mjs`) and
+the drawer (`drawer.js`, served as `/static/todos.js`). A todo is a line, an owner and any number of links; nothing on it
+is a secret, so it is kept in `state.json` under `todos`, with no secret store.
 
-- **Whose.** A todo with an owner is that person's alone, whatever case either side spells the handle in (`logins.cjs`;
-  a handle typed for an owner or a hand-over is kept as People spells it, and one People lacks is refused): anyone else
-  gets the answer for one that does not exist. One with none is the team's: every member sees it on **Team**, and anyone may **Take it**. **Hand over…** moves one to
-  another person, or to the team.
-- **Links.** Each link's kind is read from its URL alone (`console/todoLinks.mjs`): a GitHub issue or pull request, a
-  Slack message or thread, a Notion page, or any other page. The console reads none of them: they are shown, and a
-  session started from the todo is told how to read each one with what it has (`gh`, its own Notion sign-in), and that
-  it cannot read Slack.
+- **On or off, for each person.** My settings' Display group has a **Todos** switch, off until the person turns it on
+  (`POST /api/my/todos-on`, kept with their pins in `viewPrefs`; `viewPrefs: todos turned` in the log). Off, they have no
+  Todos button, T and the palette say how to turn it on, no session's card names its todo, and every todo route answers
+  them 404 `Todos are off for you: turn them on in My settings`. Their todos are kept as they are. A todo cannot be added
+  for, or handed to, someone whose Todos are off (409 `@x has Todos off`).
+- **Whose.** A todo is its owner's alone, whatever case either side spells the handle in (`logins.cjs`): anyone else
+  gets the answer for one that does not exist. There are no team todos. **Hand over…** moves one to another person,
+  whose own it then is; a handle typed for an owner or a hand-over is kept as People spells it, and one People lacks is
+  refused.
+- **Links.** Each link's kind is read from its URL alone (`links.mjs`): a GitHub issue or pull request, a Slack message
+  or thread, a Notion page, or any other page. The console reads none of them: they are shown, and a session started
+  from the todo is told how to read each one with what it has (`gh`, its own Notion sign-in), and that it cannot read
+  Slack.
 - **Start session.** `POST /api/my/todos/<id>/start` is New session's own start (its checks, its refusals), with the
   todo, its notes, its open steps and its links as the prompt unless one is typed, and the session linked to the todo
   (`todos: session started from a todo`). The todo then lists it with its status word and pull request, and the
-  session's rail card says `Todo <title>`, a link that opens the drawer on it. A todo shows only the sessions its reader
-  may open, by id too: on a team todo, another member's private session is not there at all.
-- **Ticked when it merges.** Every tick (`todoWatch.mjs`) a todo with a session whose pull request the chips last read
-  as merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the
-  pull request). Its history says `done: its session's pull request merged`, never the address nor the session's id:
-  everyone who sees a team todo reads it, and the session may be its starter's alone. Opened again by hand, it stays
-  open: the sessions it had then no longer tick it, and only a session started after does.
-- **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page
-  (`public/todos.js`); `?todo=<id>` on any page opens it on that todo. It polls every 10 s while open, and never draws
-  over a box being typed in.
-- **Bounds.** 500 open todos for each owner and for the team; 20 links, 50 steps and 20 sessions a todo; a done todo
-  leaves the list 30 days after it was done (`todos: done todos taken off the list`).
-- **Everything that changes a todo** goes through `todos.mjs` and is told to its subscribers (`subscribe`), so what
-  acts on a change (a reply in the Slack thread it came from) never edits a todo itself. The console logs `todos:
-  added`, `changed`, `link added`, `handed over`, `taken`, `done`, `opened again`, `session linked` and `removed`,
-  with ids and logins, never a title or a note.
+  session's rail card says `Todo <title>`, a link that opens the drawer on it. A todo shows only the sessions its owner
+  may open, by id too: one handed over does not show its earlier owner's private sessions.
+- **Ticked when it merges.** Every tick (`watch.mjs`) a todo with a session whose pull request the chips last read as
+  merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the pull
+  request). Its history says `done: its session's pull request merged`, never the address nor the session's id, which a
+  later owner may not be allowed to see. Opened again by hand, it stays open: the merges that ticked it never tick it
+  again (`tickedPrs`), and another pull request of its sessions, one at work when it was opened again included, still
+  does.
+- **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page; `?todo=<id>` on
+  any page opens it on that todo. It polls every 10 s while open, and never draws over a box being typed in.
+- **Bounds.** 500 open todos for each person; 20 links, 50 steps and 20 sessions a todo; a done todo leaves the list 30
+  days after it was done (`todos: done todos taken off the list`).
+- **Everything that changes a todo** goes through `store.mjs` and is told to its subscribers (`subscribe`), so what acts
+  on a change (a reply in the Slack thread it came from) never edits a todo itself. The console logs `todos: added`,
+  `changed`, `link added`, `handed over`, `done`, `opened again`, `session linked` and `removed`, with ids and logins,
+  never a title or a note.
 
-The routes are in `console/todosApi.mjs`'s header: `GET` and `POST /api/my/todos`, and for one todo
-`/api/my/todos/<id>` with `links`, `links/remove`, `hand-over`, `take`, `done`, `remove` and `start`.
+The routes are in `console/todos/api.mjs`'s header: `GET` and `POST /api/my/todos`, and for one todo
+`/api/my/todos/<id>` with `links`, `links/remove`, `hand-over`, `done`, `remove` and `start`.
 
 ## Slack
 
 When a shared session opens a pull request, the console posts it to its
 project's Slack channel (below) as `PR title #number 🟢 Low risk` (the number linked to the pull request) (🟡 Medium, 🔴 High, or
 `⚪ Risk not posted` without a trusted merge risk check), with no link preview, and with its decision
-brief (below) as a reply in that post's thread, once, and only after it has earned it by the
+brief (below) as a reply in that post's thread, once (also kept in the process's memory, so a reload's new copy does not post it again), and only after it has earned it by the
 gates in the repo's project file (`pullRequests`, docs/reference.md, "The project file", read from
 the default branch every 10 minutes): the `review`'s latest verdict is APPROVE, and every
 job of each of the `suites` (each check run whose name starts with its `jobs`) passed on
@@ -3705,15 +3723,17 @@ Replace keys with its signing secret. Invite the bot to the channels where peopl
 ### Todos from Slack
 
 Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and its thread hears what became of it
-(`console/todoSlack.mjs`). It needs the bot token alone: no session API, and no session starts.
+(`console/todos/slack.mjs`). It needs the bot token alone: no session API, and no session starts.
 
 - **`@woodshed todo …`** in any channel the bot is in. A mention whose text starts with `todo`, `add a todo` or `remind
-  me to` adds a todo instead of asking a question (`webhookDispatch.mjs` hands it to `todoSlack.mjs`, never to
+  me to` adds a todo instead of asking a question (`webhookDispatch.mjs` hands it to `todos/slack.mjs`, never to
   `asks.mjs`). The title is the text after the command, or the thread's first message when there is none; Slack's
   markup is read back into words (`titleFromSlack`). The owner is the asker's GitHub login, through the Slack link on
   People, which must be confirmed, as for whose Claude a question spends (`slackPeople.mjs`, `askerFor`); `for @login`
-  or `for @slack-user` gives it to that person (a Slack user by their confirmed link), and `for the team` to the team.
-  Each owner must be on People. The todo links the thread, by `chat.getPermalink` (else a link built from the bot's
+  or `for @slack-user` gives it to that person (a Slack user by their confirmed link); there are no team todos. Each
+  owner must be on People, and the asker and whoever it is for must have Todos on (My settings, Display;
+  `viewPrefs.todosOn`, passed in as `todosOn`): otherwise the reply is the routes' own words, `Todos are off for you:
+  turn them on in My settings` or `@x has Todos off: they turn them on in My settings`, the shortcut's too. The todo links the thread, by `chat.getPermalink` (else a link built from the bot's
   workspace), with `source: {kind: 'slack', url}`, and the bot replies in the thread: `Added to @x's todos: <title>`,
   with a link that opens the console's Todos drawer on it (`<console>/?todo=<id>`). Someone who is not a full member of the workspace gets the
   sentence a question gets; someone not linked is told to have their Slack linked on People.
@@ -3728,8 +3748,7 @@ Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and
   missing until then). A program that embeds the console with its own `slackEventsUrl` must take the form posts there
   too.
 - **Back in the thread.** For a todo whose source (while the todo still links it, so a removed link is never posted to), else its first Slack link, is a thread in the bot's own workspace
-  (the domain `auth.test` gives), the bot replies when it is handed over (`@a handed <title> to @b`, `… to the team`,
-  `@b took <title>`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
+  (the domain `auth.test` gives), the bot replies when it is handed over (`@a handed <title> to @b`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
   request merged). Only the title goes to the channel, never the notes or a hand-over's note. This holds for any todo
   with such a link, a private one added on the console included: its title is posted to that thread, where its link
   points, so a todo whose title should not be read there is better left without one. A todo linked to another

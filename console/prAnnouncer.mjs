@@ -31,6 +31,10 @@ const CHECK_EVERY_MS = 60_000;
 const APPROVAL_GRACE_MS = 5 * 60_000;
 // How long a My Woodshed pull request's owner post is remembered, so a watch started again never posts it twice.
 const OWNER_POSTED_KEPT_MS = 90 * 24 * 3_600_000;
+// Pull requests posted by any announcer in this process, the bot's and owners'. A reload starts a new announcer in the
+// same process while the old one can still run, and the old one's saves are dropped, so the state file alone let each
+// copy post the same pull request again. The console passes this set; each announcer otherwise has its own.
+export const POSTED_IN_PROCESS = new Set();
 // A merge waiting on checks still running is read this often, and for this long at most: each read is several GitHub
 // calls on the token every other feature shares, and a check running for hours is stuck rather than slow.
 const AUTO_MERGE_EVERY_MS = 5 * 60_000;
@@ -112,7 +116,7 @@ const hasNoGates = (gates) => !gates || (!gates.review && !gates.suites.length);
 export function createPrAnnouncer({
   store, github, githubOf = null, defaultProjectName = () => null, slack, gates: gatesOf = async () => null, now = Date.now, giveUpMs = () => DEFAULT_RETENTION.slackGiveUpMs,
   qaWaitMs = () => DEFAULT_RETENTION.qaWaitMs, events = {}, webhooksFlowing = () => false, fallbackMs = CHECK_EVERY_MS, ownApp = () => null, runsOnName = () => null,
-  sessionKnown = () => true,
+  sessionKnown = () => true, postedHere = new Set(),
 }) {
   const { state } = store;
   // When each waiting pull request was last read, by number. Not kept: after a restart each is read at once.
@@ -332,12 +336,21 @@ export function createPrAnnouncer({
     if (ownerPosted().some((e) => e.key === key) || item.ownerPostRefusedSha === pull.head.sha) return;
     const plan = events.ownerPost(item);
     if (!plan) return;
+    const hereKey = `owner:${plan.channel}:${key}`;
+    if (postedHere.has(hereKey)) {
+      console.log('slack: pull request not posted again, already posted by this console', { number: item.number, sessionId: item.sessionId, as: 'owner' });
+      state.slackOwnerPosted = [...ownerPosted(), { key, at: new Date(now()).toISOString() }];
+      store.save();
+      return;
+    }
+    postedHere.add(hereKey);
     // Only the title and link: its owner follows their own pull request, so no risk, no brief, and no wait for QA.
     let token;
     try {
       token = await plan.token();
     } catch (err) {
       console.warn('slack: the owner\'s Slack sign-in could not be used, nothing posted for them', { number: item.number, sessionId: item.sessionId, message: firstLine(err) });
+      postedHere.delete(hereKey);
       return;
     }
     const entry = { key, at: new Date(now()).toISOString() };
@@ -350,6 +363,7 @@ export function createPrAnnouncer({
       console.warn('slack: the pull request could not be posted as its owner', { number: item.number, message: firstLine(err) });
     }
     if (!posted) {
+      postedHere.delete(hereKey);
       state.slackOwnerPosted = ownerPosted().filter((e) => e !== entry);
       item.ownerPostRefusedSha = pull.head.sha;
       store.save();
@@ -587,9 +601,24 @@ export function createPrAnnouncer({
     const tier = gates?.mergeRisk ? brief.tier : undefined;
     // A post's thread is its repo's: a pull request of the same number on another repo never goes in it.
     if (item.post && !sameRepo(item)) return drop(item, 'its repo is not its project\'s any more');
-    const posted = item.post?.channel && item.post.ts && slack.reply ? await postAgain(item, pull, brief) : await slack.postPr({
-      title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
-    });
+    const again = Boolean(item.post?.channel && item.post.ts && slack.reply);
+    const hereKey = `bot:${ownerKey(item)}`;
+    if (!again && postedHere.has(hereKey)) {
+      console.log('slack: pull request not posted again, already posted by this console', { number: item.number, as: 'bot' });
+      return drop(item, 'posted');
+    }
+    if (!again) postedHere.add(hereKey);
+    let posted;
+    try {
+      posted = again ? await postAgain(item, pull, brief) : await slack.postPr({
+        title: pull.title, url: pull.html_url, tier, brief: brief.slack, mention: (await events.mention?.(item)) ?? null, project: projectOf(item),
+      });
+    } catch (err) {
+      // A throw (a rate limit) is tried again at the next check, which must not find it as posted.
+      if (!again) postedHere.delete(hereKey);
+      throw err;
+    }
+    if (!again && !posted) postedHere.delete(hereKey);
     if (posted?.channel) item.post = { channel: posted.channel, ts: posted.ts ?? null };
     if (posted) follow(item);
     const decision = await maybeAutoMerge(item, { pull, brief, runs, qa, gates });

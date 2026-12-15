@@ -12,7 +12,7 @@ const LIGHTS_ROOM = 80;
 const RAIL_BASE = 332;
 
 // Anything a person clicks, types in or opens, inside a bar the window is dragged by, stays a control.
-const CONTROLS = ':is(a, button, input, select, textarea, label, summary, details, [role="button"], [role="tab"], [role="menu"], [tabindex], .who-list, .menu, [contenteditable])';
+const CONTROLS = ':is(a, button, input, select, textarea, label, summary, details, [role="button"], [role="tab"], [role="menu"], [tabindex], .filter-list, .menu, [contenteditable])';
 
 /**
  * The rules for the console's pages, under a window with no title bar.
