@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Readable } from 'node:stream';
+import { once } from 'node:events';
 
 import { createDbRestore, restoreNames } from './dbRestore.mjs';
 
@@ -165,10 +166,12 @@ test('no restore while the databases are not ready, nor two at once', async () =
 test('an upload cut off fails at Send the dump', async () => {
   const { restore } = fakes();
   const broken = new Readable({ read() {} });
+  const reading = once(broken, 'resume');
   const sent = restore.upload(broken, { login: 'joel', name: 'a.dump' });
   broken.push(PG_16);
-  // Mid-upload, as a browser closed while sending: the request ends with an error.
-  await new Promise((r) => setTimeout(r, 10));
+  // Mid-upload, as a browser closed while sending: the request ends with an error. Only once the upload reads it,
+  // since a plain stream, unlike a request, throws an error nothing listens to yet.
+  await reading;
   broken.destroy(new Error('aborted'));
   await assert.rejects(sent, /cut off/);
   assert.equal(states(restore.view('joel')).send, 'failed');
