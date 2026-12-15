@@ -1339,14 +1339,14 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
   assert.equal((await post(port, '/api/sessions/0a1b2c3d/pin', { on: true }, as('octocat'))).status, 200);
   const sessions = async (login) => JSON.parse(await getBody(port, '/api/sessions', as(login)));
   const chat = { desktop: 'chat', phone: 'chat' };
-  assert.deepEqual((await sessions('octocat')).viewPrefs, { pinned: ['0a1b2c3d'], sessionView: chat, arrangePage: true });
-  assert.deepEqual((await sessions('mia-dev')).viewPrefs, { pinned: [], sessionView: chat, arrangePage: true }, 'nobody else\'s pins');
+  assert.deepEqual((await sessions('octocat')).viewPrefs, { pinned: ['0a1b2c3d'], sessionView: chat, arrangePage: true, todos: false });
+  assert.deepEqual((await sessions('mia-dev')).viewPrefs, { pinned: [], sessionView: chat, arrangePage: true, todos: false }, 'nobody else\'s pins');
 
   // The tab a session opens on when none was picked: the person's own, on a desktop and on a phone.
   const saved = await post(port, '/api/my/session-view', { phone: 'tui' }, as('octocat'));
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body, { desktop: 'chat', phone: 'tui' });
-  assert.deepEqual(JSON.parse(await getBody(port, '/api/my/session-view', as('octocat'))), { desktop: 'chat', phone: 'tui', arrangePage: true });
+  assert.deepEqual(JSON.parse(await getBody(port, '/api/my/session-view', as('octocat'))), { desktop: 'chat', phone: 'tui', arrangePage: true, todos: false });
   assert.deepEqual((await sessions('octocat')).viewPrefs.sessionView, { desktop: 'chat', phone: 'tui' });
   assert.deepEqual((await sessions('mia-dev')).viewPrefs.sessionView, chat, 'nobody else\'s view');
   assert.equal((await post(port, '/api/my/session-view', { phone: 'terminal' }, as('octocat'))).status, 400);
@@ -1385,7 +1385,7 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
     // Whose page it is, so the rail draws from what it kept only for the same person.
     assert.match(await getBody(port, page, as('octocat')), /<meta name="woodshed-login" content="octocat">/, `${page} names who it is for`);
     // The same scripts on each, since session.js moves between them in place.
-    assert.deepEqual(scripts.slice(-13), ['dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'session.js'], `${page} is the shell`);
+    assert.deepEqual(scripts.slice(-13), ['launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'], `${page} is the shell`);
     // The notifications on every page, ahead of the shell that opens them on ⌘J: the browser's own list, then the bell.
     assert.deepEqual(scripts.slice(scripts.indexOf('keys.cjs'), scripts.indexOf('keys.cjs') + 4), ['keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js'], `${page} has the notifications`);
   }
@@ -1411,7 +1411,7 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
   assert.match(await getBody(port, '/static/dictation.js', as('octocat')), /W\.dictation = /);
   // The settings pages are one page: each address loads every settings page's script, so common.js moves between
   // them in place. My settings' Repo settings card draws its layers with the repo page's parts, loaded before both.
-  const SETTINGS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js'];
+  const SETTINGS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js', 'todos.js'];
   for (const page of ['/settings', '/console-settings', '/console-settings/repos/app', '/secrets', '/people', '/events']) {
     const settingsScripts = [...(await getBody(port, page, as('octocat'))).matchAll(/<script src="\/static\/([\w.]+)\?v=[0-9a-f]{12}"/g)].map((m) => m[1]);
     assert.deepEqual(settingsScripts.slice(-SETTINGS.length), SETTINGS, `${page} is the settings page`);

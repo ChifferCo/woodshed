@@ -957,7 +957,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // Whether your sessions and your command line may open tiles on your open page (woodshed-session show, pageLayout.mjs):
   // kept with the tab a session opens on, and on until turned off.
   let arrangePage = null;
-  const loadSessionView = () => W.getJson('/api/my/session-view').then(({ arrangePage: arrange, ...answer }) => { sessionView = answer; arrangePage = arrange !== false; }, (err) => {
+  // Todos (todos/drawer.js): each person's own, off until they turn it on here.
+  let todosOn = null;
+  const loadSessionView = () => W.getJson('/api/my/session-view').then(({ arrangePage: arrange, todos, ...answer }) => { sessionView = answer; arrangePage = arrange !== false; todosOn = todos === true; }, (err) => {
     displayStatus.textContent = `Could not load your session views: ${err.message}`;
     displayStatus.classList.add('is-error');
   }).finally(() => { viewLoaded = true; if (me) render(); });
@@ -1019,6 +1021,20 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     } });
   }
 
+  function setTodosOn(on) {
+    const before = todosOn;
+    todosOn = on;
+    return act({ card: 'display', note: displayStatus, done: on ? 'On: the Todos button is at the foot of the rail, and T opens it.' : 'Off: no Todos button, and your todos are kept as they are.', call: async () => {
+      try {
+        ({ todos: todosOn } = await W.postJson('/api/my/todos-on', { on }));
+        W.refreshTodos?.();
+      } catch (err) {
+        todosOn = before;
+        throw err;
+      }
+    } });
+  }
+
   function seg(label, options, current, onPick, disabled = false, repick = null) {
     return h('div', { class: 'theme-seg', role: 'group', 'aria-label': label }, options.map(([value, text, title]) => h('button', {
       type: 'button', class: 'theme-opt', title, disabled, 'aria-pressed': String(value === current), onclick: () => { if (value !== current || value === repick) onPick(value); },
@@ -1043,7 +1059,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         viewRow('phone', 'Sessions on a phone', 'The same for a window under 720px wide.'),
         displayRow('Let my sessions arrange my page', 'When you ask a session to show you something beside it, such as a review, it opens it as a tile here, with Undo. So can woodshed session show.',
           seg('Let my sessions arrange my page', [['on', 'on', 'Your sessions may open tiles on your page'], ['off', 'off', 'Your sessions open nothing on your page']], arrangePage === false ? 'off' : 'on',
-            (value) => setArrangePage(value === 'on'), arrangePage === null || busy.has('display'))));
+            (value) => setArrangePage(value === 'on'), arrangePage === null || busy.has('display'))),
+        displayRow('Todos', 'Your own follow-ups, in a drawer over any page: add one, link an issue, a Slack thread or a Notion page, and start a session on it. Nobody else sees them.',
+          seg('Todos', [['on', 'on', 'Show the Todos button and drawer'], ['off', 'off', 'No Todos for you']], todosOn ? 'on' : 'off',
+            (value) => setTodosOn(value === 'on'), todosOn === null || busy.has('display'))));
   }
 
   // Who reviews the pull requests you open (console/reviewAgents.mjs), as a grid: each agent that reviews on its own row

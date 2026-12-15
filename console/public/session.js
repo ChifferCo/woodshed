@@ -1561,6 +1561,8 @@
         live && W.canExtend(s, data) && extendButton(s),
         resumeAction(s)),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
+      // The todo it was started from (todos.js): opens the drawer on it.
+      s.todo && W.openTodo && h('div', { class: 'rin rtodo' }, 'Todo ', h('a', { href: `?todo=${s.todo.id}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); W.openTodo(s.todo.id); } }, s.todo.title)),
       group && group.count > 0 && groupToggle(s, group));
   }
 
@@ -1617,6 +1619,8 @@
         action || (W.hasPrs(s) ? W.prChips(s, { asLink: true, max: 1, bare: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, String(W.ref(s) ?? '').replace(/^PR /, ''))),
         h('span', { class: 'rmarks' }, starButton(s), menuButton(s, inGroup ? `${s.id}:copy` : s.id))),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
+      // The todo it was started from (todos.js): opens the drawer on it.
+      s.todo && W.openTodo && h('div', { class: 'rin rtodo' }, 'Todo ', h('a', { href: `?todo=${s.todo.id}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); W.openTodo(s.todo.id); } }, s.todo.title)),
       group && group.count > 0 && groupToggle(s, group));
   }
 
@@ -1998,7 +2002,7 @@
   let railUser = null;
   function railUserFoot() {
     // In the desktop app, its notifications under a bell beside the menu (notificationBell.js); nothing in a browser.
-    railUser ??= h('div', { class: 'rail-user' }, W.userMenuSlot(), railLayoutSwitch(), W.notificationBell?.({ navigate }) ?? null, railToggle('rail-hide', 'Hide the rail'));
+    railUser ??= h('div', { class: 'rail-user' }, W.userMenuSlot(), W.todosButton?.() ?? null, railLayoutSwitch(), W.notificationBell?.({ navigate }) ?? null, railToggle('rail-hide', 'Hide the rail'));
     return railUser;
   }
 

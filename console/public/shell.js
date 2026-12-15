@@ -88,6 +88,7 @@
       // A log, not a menu entry (common.js, CONSOLE_LINKS), so named here to stay a place to go.
       W.isAdmin?.() && { group: 'Go to', label: 'Webhook events', run: go('/events') },
       notifications().available && { group: 'Commands', label: 'Notifications', meta: keyText('notifications'), run: () => notifications().open() },
+      W.todosOn?.() && { group: 'Commands', label: 'Todos', meta: 'T', run: () => W.toggleTodos(true) },
       { group: 'Commands', label: 'Keyboard shortcuts', meta: '?', run: () => openSheet(keys) },
       { group: 'Go to', label: 'Display: theme, review files, Chat or TUI', meta: keyText('settings'), run: go(DISPLAY_HREF) },
       page.toggleRail && { group: 'Commands', label: page.railShown() ? 'Hide the rail' : 'Show the rail', meta: keyText('rail'), run: page.toggleRail },
@@ -238,7 +239,7 @@
   // says nothing of them in its note.
   function keyRows() {
     const moves = Boolean(page.moveSession);
-    const shown = K.SHORTCUTS.filter((s) => (!s.bell || notifications().available) && (!s.page || page[s.page]));
+    const shown = K.SHORTCUTS.filter((s) => (!s.bell || notifications().available) && (!s.todos || W.todosOn?.()) && (!s.page || page[s.page]));
     return [
       shown.map((s) => h('div', { class: 'krow' }, h('div', { class: 'kkeys' }, keyCaps(s)), h('div', null, s.id === 'keys' ? 'This list' : s.what, s.where && h('span', { class: 'kwhere' }, ` on ${s.where}`)))),
       h('p', { class: 'sheet-note' }, MAC
@@ -285,6 +286,7 @@
     keys: () => toggleSheet(keys),
     palette: () => (palette.hidden ? openPalette() : closePalette()),
     notifications: () => notifications().toggle(),
+    todos: () => W.toggleTodos?.(),
     settings: go(DISPLAY_HREF),
     rail: () => page.toggleRail?.(),
     new: go('/?new=1'),

@@ -3169,6 +3169,50 @@ and home stores in the providers' shapes) and serve it from its own servers. It 
 A Claude token, Codex sign-in or own sign-in for another agent written straight into the secret store, as
 `users/<login>/claude-token`, `codex-auth`, `grok-auth` or `opencode-auth`, counts as saved, as one saved on My settings does (`userSettings: sign-ins follow the secret store`). A Grok Build or OpenCode one found that way stays on the previous review default until reviews is set back to it, including when a different one of those sign-ins was saved through My settings before this console looked the uncached one up.
 
+## Todos
+
+Each person's own todos: follow-ups that come out of conversations (a Slack thread, a GitHub issue, a Notion page, a
+session) and would otherwise fall through the cracks. Everything of the feature is in `console/todos/`: the store
+(`store.mjs`), what a link is (`links.mjs`), the routes (`api.mjs`), the tick when a pull request merges (`watch.mjs`) and
+the drawer (`drawer.js`, served as `/static/todos.js`). A todo is a line, an owner and any number of links; nothing on it
+is a secret, so it is kept in `state.json` under `todos`, with no secret store.
+
+- **On or off, for each person.** My settings' Display group has a **Todos** switch, off until the person turns it on
+  (`POST /api/my/todos-on`, kept with their pins in `viewPrefs`; `viewPrefs: todos turned` in the log). Off, they have no
+  Todos button, T and the palette say how to turn it on, no session's card names its todo, and every todo route answers
+  them 404 `Todos are off for you: turn them on in My settings`. Their todos are kept as they are. A todo cannot be added
+  for, or handed to, someone whose Todos are off (409 `@x has Todos off`).
+- **Whose.** A todo is its owner's alone, whatever case either side spells the handle in (`logins.cjs`): anyone else
+  gets the answer for one that does not exist. There are no team todos. **Hand over…** moves one to another person,
+  whose own it then is; a handle typed for an owner or a hand-over is kept as People spells it, and one People lacks is
+  refused.
+- **Links.** Each link's kind is read from its URL alone (`links.mjs`): a GitHub issue or pull request, a Slack message
+  or thread, a Notion page, or any other page. The console reads none of them: they are shown, and a session started
+  from the todo is told how to read each one with what it has (`gh`, its own Notion sign-in), and that it cannot read
+  Slack.
+- **Start session.** `POST /api/my/todos/<id>/start` is New session's own start (its checks, its refusals), with the
+  todo, its notes, its open steps and its links as the prompt unless one is typed, and the session linked to the todo
+  (`todos: session started from a todo`). The todo then lists it with its status word and pull request, and the
+  session's rail card says `Todo <title>`, a link that opens the drawer on it. A todo shows only the sessions its owner
+  may open, by id too: one handed over does not show its earlier owner's private sessions.
+- **Ticked when it merges.** Every tick (`watch.mjs`) a todo with a session whose pull request the chips last read as
+  merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the pull
+  request). Its history says `done: its session's pull request merged`, never the address nor the session's id, which a
+  later owner may not be allowed to see. Opened again by hand, it stays open: the merges that ticked it never tick it
+  again (`tickedPrs`), and another pull request of its sessions, one at work when it was opened again included, still
+  does.
+- **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page; `?todo=<id>` on
+  any page opens it on that todo. It polls every 10 s while open, and never draws over a box being typed in.
+- **Bounds.** 500 open todos for each person; 20 links, 50 steps and 20 sessions a todo; a done todo leaves the list 30
+  days after it was done (`todos: done todos taken off the list`).
+- **Everything that changes a todo** goes through `store.mjs` and is told to its subscribers (`subscribe`), so what acts
+  on a change (a reply in the Slack thread it came from) never edits a todo itself. The console logs `todos: added`,
+  `changed`, `link added`, `handed over`, `done`, `opened again`, `session linked` and `removed`, with ids and logins,
+  never a title or a note.
+
+The routes are in `console/todos/api.mjs`'s header: `GET` and `POST /api/my/todos`, and for one todo
+`/api/my/todos/<id>` with `links`, `links/remove`, `hand-over`, `done`, `remove` and `start`.
+
 ## Slack
 
 When a shared session opens a pull request, the console posts it to its
