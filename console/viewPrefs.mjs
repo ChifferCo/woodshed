@@ -65,9 +65,15 @@ export function createViewPrefs(store) {
     };
   }
 
-  /** @returns {boolean}  whether the person uses Todos (todos/): off until they turn it on */
+  /**
+   * @returns {boolean}  whether the person uses Todos (todos/): off until they turn it on. Whatever case the handle is
+   *   given in: prefs are kept under the GitHub sign-in's spelling, and People may spell it otherwise.
+   */
   function todosOn(login) {
-    return all()[login ?? '']?.todos === true;
+    const prefs = all();
+    if (prefs[login ?? '']?.todos === true) return true;
+    const key = String(login ?? '').toLowerCase();
+    return Boolean(key) && Object.entries(prefs).some(([who, p]) => who.toLowerCase() === key && p?.todos === true);
   }
 
   /** @returns {boolean}  the choice now; off, the default, is kept as nothing */

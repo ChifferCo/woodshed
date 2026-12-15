@@ -81,3 +81,13 @@ test('Todos are off until the person turns them on, and each person\'s own', () 
   assert.equal('todos' in store.state.viewPrefs.mia, false, 'off is kept as nothing');
   assert.throws(() => prefs.setTodos('mia', 'yes'), /true or false/);
 });
+
+test('a person\'s Todos switch is read whatever case their handle is given in', () => {
+  const prefs = createViewPrefs({ state: {}, save() {} });
+  prefs.setTodos('MiaB', true);
+  assert.equal(prefs.todosOn('miab'), true, 'People may spell it otherwise than the sign-in');
+  assert.equal(prefs.todosOn('MIAB'), true);
+  assert.equal(prefs.todosOn('sam'), false);
+  assert.equal(prefs.todosOn(''), false);
+  assert.equal(prefs.todosOn(null), false);
+});

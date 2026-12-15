@@ -10,7 +10,7 @@
 // - changes: what moved between two lists, as one line each (asks you something, checks passed, opened draft PR
 //   #26700), which Home draws as quiet marks in its orchestrator's chat. The console keeps no log of them: the page
 //   writes them down as the lists come in.
-// - What a card says and what a person does from it (inboxAddress, railPick, ageOf, onIt, canAnswer, fixMessage), and
+// - What a card says and what a person does from it (inboxAddress, ageOf, onIt, canAnswer, fixMessage), and
 //   the words for their orchestrator's state (orchestratorWords), whose conversation fills Home's left column.
 // - The panel's width, which its divider drags (panelLimits, panelKey), and how the browser keeps it per kind
 //   (readPanelWidths, keepPanelWidth).
@@ -465,20 +465,6 @@
   }
 
   /**
-   * What a click on a rail card does while Home shows (session.js): a plain one opens that session in Home's panel,
-   * Home staying; one with cmd, ctrl or shift, or the middle button, its page in a new tab, as its name's link does.
-   * Off Home the rail does as it always did: null.
-   * @param {{onHome: boolean, event: {metaKey?: boolean, ctrlKey?: boolean, shiftKey?: boolean, button?: number},
-   *   id: string, href: string, search: string}} args  `href`: the session's page, `search`: Home's address's query
-   * @returns {{open: 'panel'|'tab', href: string}|null}
-   */
-  function railPick({ onHome, event, id, href, search }) {
-    if (!onHome) return null;
-    const modified = Boolean(event.metaKey || event.ctrlKey || event.shiftKey) || (event.button ?? 0) !== 0;
-    return modified ? { open: 'tab', href } : { open: 'panel', href: inboxAddress(search, id) };
-  }
-
-  /**
    * When what a card is about last moved, for its age: a question from when it was asked (its last message, or the
    * question a session asked the one that started it), anything else from the session's last message, stop or start.
    * @returns {string|null}  an ISO time
@@ -576,5 +562,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, INBOX, PANEL_WIDTH, summarize, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, railPick, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, INBOX, PANEL_WIDTH, summarize, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });
