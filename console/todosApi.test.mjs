@@ -104,3 +104,24 @@ test('a todo shows only the sessions its reader may open, by id too', async () =
   assert.ok(!JSON.stringify(forSam).includes('aaaa1111'));
   assert.equal(forSam.settledSessions, undefined);
 });
+
+test('starting a session on a team todo answers with the todo as the starter may see it', async () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const owners = { aaaa1111: 'mia', bbbb2222: 'sam' };
+  const api = createTodosApi({
+    todos,
+    sessionView: (id, login) => (owners[id] === login ? { id, title: 'x', status: 'running' } : null),
+    startSession: async (login, todo) => ({ status: 201, body: { session: { id: 'bbbb2222' }, todo: todos.linkSession(todo.id, login, 'bbbb2222') } }),
+    readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; },
+  });
+  const t = todos.add({ by: 'mia', owner: null, title: 'Team one' });
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  todos.setDone(t.id, 'mia', true);
+  todos.setDone(t.id, 'mia', false);
+  const res = {};
+  const path = `/api/my/todos/${t.id}/start`;
+  await api.handle({ req: { method: 'POST', url: path, body: {} }, res, route: todosRoute(path), login: 'sam' });
+  assert.equal(res.answer.code, 201);
+  assert.deepEqual(res.answer.body.todo.sessions, ['bbbb2222']);
+  assert.ok(!JSON.stringify(res.answer.body).includes('aaaa1111'), 'mia\'s private session is not in sam\'s answer, settled or not');
+});

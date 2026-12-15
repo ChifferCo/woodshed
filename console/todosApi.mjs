@@ -132,7 +132,9 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
         case 'start': {
           if (!startSession) return reply(res, 404, { error: 'this console cannot start a session from a todo' });
           const answer = await startSession(login, todos.get(id, login), b);
-          return reply(res, answer.status, answer.body);
+          // The todo as this person may see it: a team todo's other sessions may be other members' alone.
+          const shown = answer.body?.todo ? { ...answer.body, todo: withSessions(answer.body.todo, login) } : answer.body;
+          return reply(res, answer.status, shown);
         }
         default: return reply(res, 404, { error: 'not found' });
       }

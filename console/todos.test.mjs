@@ -153,3 +153,10 @@ test('a hand-over whose note is refused moves nothing', () => {
   assert.equal(todos.get(t.id, 'mia').owner, 'mia');
   assert.ok(!events.some((e) => e.kind === 'handedOver'));
 });
+
+test('a patch refused in one field keeps none of the others', () => {
+  const { todos } = setup();
+  const t = todos.add({ by: 'mia', title: 'As it was' });
+  assert.throws(() => todos.update(t.id, 'mia', { title: 'Changed', steps: [null] }), /step/);
+  assert.equal(todos.get(t.id, 'mia').title, 'As it was');
+});

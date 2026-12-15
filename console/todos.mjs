@@ -220,27 +220,18 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
    */
   function update(id, by, patch) {
     const todo = find(id, by);
-    const changed = [];
-    if (patch?.title !== undefined) {
-      todo.title = text(patch.title, MAX_TITLE, 'title', { required: true });
-      changed.push('title');
-    }
-    if (patch?.notes !== undefined) {
-      todo.notes = text(patch.notes, MAX_NOTES, 'notes');
-      changed.push('notes');
-    }
-    if (patch?.project !== undefined) {
-      todo.project = patch.project === null ? null : text(patch.project, 100, 'project') || null;
-      changed.push('project');
-    }
-    if (patch?.steps !== undefined) {
-      const before = todo.steps.filter((s) => s.done).length;
-      todo.steps = stepsOf(patch.steps);
-      const after = todo.steps.filter((s) => s.done).length;
-      changed.push('steps');
-      if (after !== before) note(todo, by, `${after} of ${todo.steps.length} steps done`);
-    }
+    // Every field is checked before any is kept: a refused patch leaves the todo as it was.
+    const next = {};
+    if (patch?.title !== undefined) next.title = text(patch.title, MAX_TITLE, 'title', { required: true });
+    if (patch?.notes !== undefined) next.notes = text(patch.notes, MAX_NOTES, 'notes');
+    if (patch?.project !== undefined) next.project = patch.project === null ? null : text(patch.project, 100, 'project') || null;
+    if (patch?.steps !== undefined) next.steps = stepsOf(patch.steps);
+    const changed = Object.keys(next);
     if (!changed.length) throw shown('give title, notes, project or steps');
+    const before = todo.steps.filter((s) => s.done).length;
+    Object.assign(todo, next);
+    const after = todo.steps.filter((s) => s.done).length;
+    if (next.steps && after !== before) note(todo, by, `${after} of ${todo.steps.length} steps done`);
     todo.updatedAt = now();
     store.save();
     console.log('todos: changed', { id, by, changed });
