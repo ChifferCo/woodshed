@@ -1238,8 +1238,12 @@ URL on top of each env file's Repo settings values
   merge risk checks not read, the labels only` when that failed), else the tier its review session reported: one no
   review has seen says `not reviewed` (console/README.md, "Analytics"). A person with no sessions though they used Woodshed started them before their sessions were kept in
   `usageKept`, which only sessions leaving the list since then are.
+- **Someone has no Todos button, or `woodshed todo` answers 404 `Todos are off for you`.** Todos are each person's own
+  switch on My settings' Display group, off until they turn it on (`viewPrefs: todos turned` in the console's log, kept
+  under `viewPrefs` in `state.json`). A hand-over or a todo added for someone answered 409 `has Todos off` is the other
+  person's switch.
 - **A todo was not ticked when its session's pull request merged, or Start session on a todo is refused.** The tick
-  reads what the pull request chips last read (`todoWatch.mjs`, every tick): `todoWatch: todo ticked` with the pull
+  reads what the pull request chips last read (`todos/watch.mjs`, every tick): `todoWatch: todo ticked` with the pull
   request says it did; a todo opened again by hand is not ticked again by the merge that ticked it, only by another; a pull request the chips never read (a console with no GitHub App) is never seen merged. A start
   answers with New session's own refusal; one that went logs `todos: session started from a todo` with both ids
   (console/README.md, "Todos").

@@ -1,6 +1,7 @@
 // Each person's rail: the sessions they pinned, the project New session opens on, the tab a session opens on when
 // none was picked for it (Chat or TUI, one for a desktop and one for a phone), and whether their sessions may open tiles
-// on their open page (Let my sessions arrange my page, pageLayout.mjs: on unless turned off). After the shed's
+// on their open page (Let my sessions arrange my page, pageLayout.mjs: on unless turned off), and whether they use
+// Todos (todos/: off unless turned on). After the shed's
 // viewPrefs.mjs, but per person, since everyone here sees the same shared sessions. Kept in the console's state, so
 // it is the same in every browser the person signs in from.
 
@@ -60,7 +61,24 @@ export function createViewPrefs(store) {
       pinned: prefs.pinned.filter(kept),
       sessionView: sessionView(login),
       arrangePage: arrangePage(login),
+      todos: todosOn(login),
     };
+  }
+
+  /** @returns {boolean}  whether the person uses Todos (todos/): off until they turn it on */
+  function todosOn(login) {
+    return all()[login ?? '']?.todos === true;
+  }
+
+  /** @returns {boolean}  the choice now; off, the default, is kept as nothing */
+  function setTodos(login, on) {
+    if (typeof on !== 'boolean') throw Object.assign(new Error('on is true or false'), { shown: true });
+    const prefs = prefsOf(login);
+    if (on) prefs.todos = true;
+    else delete prefs.todos;
+    store.save();
+    console.log('viewPrefs: todos turned', { login, on });
+    return todosOn(login);
   }
 
   /** @returns {boolean}  whether the person's sessions and command line may open tiles on their open page: on unless turned off */
@@ -126,5 +144,5 @@ export function createViewPrefs(store) {
     return view(login);
   }
 
-  return { view, setPinned, defaultProject, setDefaultProject, sessionView, setSessionView, arrangePage, setArrangePage };
+  return { view, setPinned, defaultProject, setDefaultProject, sessionView, setSessionView, arrangePage, setArrangePage, todosOn, setTodos };
 }

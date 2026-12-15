@@ -1,11 +1,11 @@
-// Ticks a todo when a pull request of a session started from it merges (todos.mjs, linkSession), as the console's own
+// Ticks a todo when a pull request of a session started from it merges (store.mjs, linkSession), as the console's own
 // act: nobody has to come back to say the work is done. What else hears of it (a GitHub issue closed by the pull
 // request's `Closes #n`, a reply in a Slack thread) follows from the store's `done` event, not from here.
 
-import { prUrlsOf } from './sessions.mjs';
+import { prUrlsOf } from '../sessions.mjs';
 
 /**
- * @param {{todos: ReturnType<import('./todos.mjs').createTodos>,
+ * @param {{todos: ReturnType<import('./store.mjs').createTodos>,
  *          find: (id: string) => object|null,
  *          prView: (url: string) => {state: string}|null}} deps
  *   find: the fleet's session by id; prView: the pull request chips' last read of one (prChips.mjs)
