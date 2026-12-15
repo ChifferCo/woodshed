@@ -224,8 +224,13 @@
 
     // ---- The panel's width: the dragged one of what it shows, or style.css's default. The pane still shrinks it
     // (flex), down to its least, on a window narrower than when it was dragged.
+    // What applyWidth last set: the live list draws Home often, and the divider is measured again only when it changed
+    // (its limits are measured again at its focus, a key and a drag).
+    let applied = null;
     function applyWidth() {
       const w = widths[panelKind];
+      if (applied === `${panelKind}:${w}`) return;
+      applied = `${panelKind}:${w}`;
       if (w) panel.style.setProperty('--home-panel-w', `${w}px`);
       else panel.style.removeProperty('--home-panel-w');
       syncSplit();
@@ -251,12 +256,19 @@
     split.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      syncSplit();
       split.setPointerCapture?.(e.pointerId);
       const page = el.getBoundingClientRect();
       // Where on the divider it was taken, so the panel's edge does not jump to the pointer.
       const grab = (page.right - e.clientX) - panel.getBoundingClientRect().width;
+      // The width is what the panel showed when the drag began: should it change meanwhile (a pick on the rail), the
+      // drag ends there, and the other's width is left as it was.
+      const kind = panelKind;
       el.classList.add('is-resizing');
-      const move = (ev) => setWidth(Home.clampPanel(page.right - ev.clientX - grab, page.width), false);
+      const move = (ev) => {
+        if (panelKind !== kind) return up();
+        setWidth(Home.clampPanel(page.right - ev.clientX - grab, page.width), false);
+      };
       // The drag ends however the pointer lets go: released, cancelled, or its capture lost (the window losing focus),
       // so the pane never stays in a drag with its text unselectable.
       const up = () => {
@@ -266,7 +278,7 @@
         split.removeEventListener('lostpointercapture', up);
         if (!el.classList.contains('is-resizing')) return;
         el.classList.remove('is-resizing');
-        if (widths[panelKind]) keepWidth(last?.login, panelKind, widths[panelKind]);
+        if (widths[kind]) keepWidth(last?.login, kind, widths[kind]);
       };
       split.addEventListener('pointermove', move);
       split.addEventListener('pointerup', up);

@@ -1196,6 +1196,21 @@ test('the Inbox and a session\'s chat keep a width each, restored on a reload; a
   assert.deepEqual(JSON.parse(store.get('woodshed-home-panel-width:allen')), { inbox: 580 }, 'the Inbox\'s kept');
 });
 
+test('a drag that the panel changes under (a pick on the rail) ends there, and keeps the width it began on', () => {
+  const { home, split, width, store, goTo } = laidOut();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('q', { state: 'needs-you' })] } });
+  split.listeners.pointerdown({ button: 0, clientX: 680, pointerId: 1, preventDefault() {} });
+  split.listeners.pointermove({ clientX: 580 });
+  assert.equal(width(), '620px');
+  goTo('/home?session=q');
+  assert.equal(width(), null, 'the session\'s chat at its own width');
+  split.listeners.pointermove?.({ clientX: 300 });
+  assert.equal(width(), null, 'the drag does not carry on into the session\'s width');
+  assert.ok(!home.el.className.includes('is-resizing'));
+  assert.deepEqual(JSON.parse(store.get('woodshed-home-panel-width:allen')), { inbox: 620 });
+});
+
 test('hiding the panel keeps its width: shown again, it is as wide as it was dragged', () => {
   const { home, split, width, find } = laidOut();
   home.show(true);
