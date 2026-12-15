@@ -462,6 +462,17 @@ test('a session picked while the panel is hidden shows it; back to the Inbox it 
   find(home.el, 'home-sess-back').listeners.click();
   assert.ok(home.el.className.includes('is-panel-hidden'));
   assert.equal(store.get('woodshed-home-panel-hidden:allen'), '1', 'what the person picked is kept');
+  // ▸| with a session open hides the panel, the session out of the address with it.
+  store.delete('woodshed-home-panel-hidden:allen');
+  find(home.el, 'home-panel-show').listeners.click();
+  goTo('/home?session=w');
+  assert.ok(!home.el.className.includes('is-panel-hidden'));
+  find(home.el, 'home-panel-hide').listeners.click();
+  assert.equal(window.location.search, '', 'no session open');
+  assert.ok(home.el.className.includes('is-panel-hidden'));
+  // An address naming no session on the list (a stale link) leaves a hidden panel hidden.
+  goTo('/home?session=00000000');
+  assert.ok(home.el.className.includes('is-panel-hidden'));
 });
 
 test('on a phone a session the address names opens the sheet, and ‹ on its bar closes both', () => {

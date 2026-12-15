@@ -166,8 +166,10 @@
     }, '⤢');
     const hide = h('button', {
       type: 'button', class: 'home-panel-icon home-panel-hide', title: 'Hide the panel', 'aria-label': 'Hide the panel',
+      // With a session open in it, hiding it closes the session too: an open one keeps the panel shown (drawPanel).
       onclick: () => {
         setHidden(true);
+        if (openInAddress()) navigate(Home.inboxAddress(window.location.search, null));
         draw();
       },
     }, '▸|');
@@ -572,12 +574,15 @@
         hidden = readHidden(hiddenFor);
       }
       const openId = openInAddress();
+      // One not on the list (gone, or never the person's to see) shows the Inbox: the address still names it, and the
+      // panel follows once the list has it.
+      const s = openId ? last?.sessions?.find((x) => x.id === openId) ?? null : null;
       const onPhone = phone();
       // On a phone a session the address opens (a reload, a link) is in the sheet: the panel is where it shows.
-      if (onPhone && openId && !asPage) sheet = true;
+      if (onPhone && s && !asPage) sheet = true;
       // A session picked (from the rail, or a link) shows in the panel even while the person keeps it hidden: back to
-      // the Inbox, it is hidden again, as they left it.
-      const panelHidden = hidden && !openId;
+      // the Inbox, it is hidden again, as they left it. An address naming no session on the list leaves it hidden.
+      const panelHidden = hidden && !s;
       const away = !asPage && (onPhone ? !sheet : panelHidden);
       el.classList.toggle('is-list-page', asPage);
       el.classList.toggle('is-panel-hidden', !asPage && !onPhone && panelHidden);
@@ -588,9 +593,6 @@
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
       drawCounts(sum);
-      // One not on the list (gone, or never the person's to see) shows the Inbox: the address still names it, and the
-      // panel follows once the list has it.
-      const s = openId ? last?.sessions?.find((x) => x.id === openId) ?? null : null;
       expand.setAttribute('href', s ? `/s/${s.id}` : '/home?view=list');
       expand.hidden = asPage && !s;
       expand.setAttribute('aria-label', s ? `Open ${s.title} as a page` : 'Open the inbox as a page');
