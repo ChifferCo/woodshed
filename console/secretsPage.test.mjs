@@ -198,6 +198,7 @@ test('Slack\'s two keys are not listed: one row points to the Slack card, where 
     row('github-app-key', { group: 'console', kind: 'pem', readable: false }),
     row('slack-bot-token', { group: 'console', readable: false }),
     row('slack-signing-secret', { group: 'console', readable: false }),
+    row('slack-client-secret', { group: 'console', readable: false }),
   ]);
   const group = groupOf(app, 'Console only');
   assert.deepEqual(walk(group).filter((e) => e.className === 'secret-name').map(textOf), ['github-app-key']);

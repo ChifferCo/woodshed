@@ -823,6 +823,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const slackPostStatus = h('p', { class: 'form-note', role: 'status' });
   // The address holds Slack's one-use code, so it is a secret field: masked, with Show beside it, and emptied once used.
   const slackPostUrl = pastedSecret('slack-post-url', 'http://localhost:3118/callback?code=…');
+  // Back from Slack's Allow page on this console's own address (slackMcpLogin.mjs `callback`): the console saw to the sign-in.
+  const slackReturned = new URLSearchParams(window.location.search).get('slack');
+  if (slackReturned === 'connected' || slackReturned === 'failed') {
+    slackPostStatus.textContent = slackReturned === 'connected' ? 'Slack is connected. Turn it On to post your pull requests there.' : `Slack wasn\u2019t connected. ${new URLSearchParams(window.location.search).get('reason') || 'Try again.'}`;
+    slackPostStatus.classList.toggle('is-error', slackReturned === 'failed');
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  }
   slackPostUrl.style.cssText = 'width: 24rem; max-width: 100%';
   // Between Slack's page opening and the address being pasted: null, or the start of the sign-in.
   let slackPostPasting = false;
@@ -855,13 +862,19 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     });
     // Slack's page is opened in the click itself, which a browser lets through: the address comes after.
     const connect = async (turnOn) => {
+      // Opened in the click itself, which a browser lets through; closed again when Slack comes back to this console.
       const tab = window.open('', '_blank');
       busy.add('slackPost');
       slackPostStatus.textContent = 'Opening Slack…';
       slackPostStatus.classList.remove('is-error');
       render();
       try {
-        const { url } = await W.postJson('/api/my/slack-post/connect', {});
+        const { url, redirect } = await W.postJson('/api/my/slack-post/connect', {});
+        if (redirect) {
+          tab?.close();
+          window.location.assign(url);
+          return;
+        }
         if (tab) tab.location.href = url;
         else window.open(url, '_blank');
         slackPostPasting = turnOn ? 'on' : 'reconnect';
@@ -1422,8 +1435,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // #my-display) opens it, scrolls to it once its group is drawn, and puts the caret in the box of those that have one.
   // Once per page load.
   const FOCUS = { claude: 'claude-token', codex: 'codex-auth', ...Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, `${id}-auth`])) };
-  let asked = window.location.hash.slice(1) || null;
+  // Back from Slack's Allow page: the Slack row is shown, since its message is the answer.
+  let asked = window.location.hash.slice(1) || (['connected', 'failed'].includes(slackReturned) ? 'my-slack-post' : null);
   if (new URLSearchParams(window.location.search).get('connected')) open.add('my-github');
+  if (['connected', 'failed'].includes(slackReturned)) open.add('my-slack-post');
   function showAsked() {
     // The rows above Display (reviews, the default project) come in their own answers: scrolling before they are drawn
     // leaves it pushed down the page once they are.

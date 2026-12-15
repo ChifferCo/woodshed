@@ -7,6 +7,8 @@ import crypto from 'node:crypto';
 
 export const SLACK_TOKEN_SECRET = 'slack-bot-token';
 export const SLACK_SIGNING_SECRET = 'slack-signing-secret';
+// The client secret of the app's OAuth credentials, for signing a person in to post as them (slackMcpLogin.mjs).
+export const SLACK_CLIENT_SECRET = 'slack-client-secret';
 const POST_TIMEOUT_MS = 10_000;
 // A channel's ID, as its About tab shows it: a name would be refused by Slack as channel_not_found.
 const CHANNEL_RE = /^[CG][A-Z0-9]{8,}$/;

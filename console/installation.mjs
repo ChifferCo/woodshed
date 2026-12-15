@@ -389,7 +389,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   console.log('console: Slack posts', { available: slack.available, channel: slack.view().channel || null });
   // The program's events address wins: it receives Slack's events itself. Without either, the dialog says it is unknown.
   const slackSetup = createSlackSetup({
-    store, secrets, slack, consoleName: config.consoleName, eventsUrl: slackEventsUrl ?? provider.slackEventsUrl ?? null, install: slackInstall,
+    store, secrets, slack, consoleName: config.consoleName, eventsUrl: slackEventsUrl ?? provider.slackEventsUrl ?? null, install: slackInstall, publicUrl: config.publicUrl,
   });
   const claudeSettings = homes ? createClaudeSettings({ store: homes }) : null;
   // A repo with no project file of its own reads the installation's for it, when it keeps one (shared/project.mjs).
@@ -420,7 +420,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   });
   const userSettings = createUserSettings({ store, secrets });
   // Where there is a secret store to keep a person's Slack sign-in in (the console posts their pull requests with it).
-  const slackMcpLogin = secrets ? createSlackMcpLogin({ userSettings, signInRefused: process.env.WOODSHED_SLACK_SIGN_IN_REFUSED || null }) : null;
+  const slackMcpLogin = secrets ? createSlackMcpLogin({ userSettings, ownApp: () => slackSetup.oauthApp(), signInRefused: process.env.WOODSHED_SLACK_SIGN_IN_REFUSED || null }) : null;
   const repoSettings = createRepoSettings({ store, secrets, config, readerOf, envSources });
   // A repo's label may not be its QA label, which its project file names.
   const repoTriggers = createRepoTriggers({ store, config, qaLabelOf: async (name) => (await readerOf(name).pullRequests())?.qa?.label ?? null });

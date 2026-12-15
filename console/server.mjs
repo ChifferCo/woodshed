@@ -180,7 +180,7 @@
 //   POST /api/console-settings/webhooks  {"source": "github"|"slack", "off": true|false}   drop that source's webhooks (webhookSwitch.mjs)
 //   GET  /api/console-settings/slack   the Slack card: who the bot is (never a key), the channel, the events Request URL,
 //                                the app manifest and the embedding program's install option (slackSetup.mjs)
-//   POST /api/console-settings/slack   {"botToken"?, "signingSecret"?, "channel"?}   the Set up Slack dialog's save: an empty
+//   POST /api/console-settings/slack   {"botToken"?, "signingSecret"?, "clientId"?, "clientSecret"?, "channel"?}   the Set up Slack dialog's save: an empty
 //                                field keeps its value, and a token is checked with Slack's auth.test before anything is kept
 //   POST /api/console-settings/slack/check   {"botToken"}   who a pasted token is, by auth.test, keeping nothing
 //   POST /api/console-settings/slack/recheck  {}   the saved token asked about again (its scopes after a reinstall), as GET answers
@@ -314,6 +314,7 @@ import { DISCOVERY_PATH, JWKS_PATH } from './oidcIssuer.mjs';
 import { createMcpTester } from './mcpTest.mjs';
 import { ROLES, roleById, roleDiffers, roleOf } from './peopleRoles.mjs';
 import { savedChoices } from './claudeSettings.mjs';
+import { SLACK_SIGN_IN_PATH } from './slackSetup.mjs';
 import logins from './public/logins.cjs';
 const { sameLogin } = logins;
 
@@ -2935,10 +2936,10 @@ export function createHandler({
         if (body.confirm !== 'slack') return reply(res, 400, { error: 'type slack to confirm' });
         await slackSetup.disconnect({ by });
       } else {
-        for (const key of ['botToken', 'signingSecret', 'channel']) {
+        for (const key of ['botToken', 'signingSecret', 'clientId', 'clientSecret', 'channel']) {
           if (body[key] !== undefined && typeof body[key] !== 'string') return reply(res, 400, { error: `${key} must be text` });
         }
-        await slackSetup.save({ botToken: body.botToken, signingSecret: body.signingSecret, channel: body.channel, by });
+        await slackSetup.save({ botToken: body.botToken, signingSecret: body.signingSecret, clientId: body.clientId, clientSecret: body.clientSecret, channel: body.channel, by });
       }
     } catch (err) {
       if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
@@ -3093,7 +3094,7 @@ export function createHandler({
     let revoked = null;
     try {
       if (action && !slackMcpLogin) return reply(res, 409, { error: 'this console cannot connect Slack for your sessions' });
-      if (action === 'connect') return reply(res, 200, slackMcpLogin.begin(login));
+      if (action === 'connect') return reply(res, 200, await slackMcpLogin.begin(login));
       if (action === 'complete') await slackMcpLogin.complete(login, body?.url);
       else if (action === 'disconnect') revoked = (await slackMcpLogin.disconnect(login)).revoked;
       else if (action === '') {
@@ -3907,6 +3908,21 @@ export function createHandler({
       const { location, setCookie } = await auth.start('/settings?connected=1', { connect: true });
       console.log('console: Connect GitHub started', { login: user.login });
       return redirect(res, location, setCookie);
+    }
+    // Where Slack sends a person back after they allow posting as them, when this console has an app of its own for it
+    // (slackMcpLogin.mjs). By the person already signed in here, who began it: their session cookie rides this redirect.
+    if (url.pathname === SLACK_SIGN_IN_PATH && req.method === 'GET') {
+      if (!slackMcpLogin || !user.login) return reply(res, 404, { error: 'this console cannot connect Slack for your sessions' });
+      let outcome = 'connected';
+      let reason = '';
+      try {
+        await slackMcpLogin.callback(user.login, { code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
+      } catch (err) {
+        if (!err.shown) throw err;
+        outcome = 'failed';
+        reason = err.message;
+      }
+      return redirect(res, `/settings?slack=${outcome}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
     }
     // The page a command line's sign-in code is approved on: its form posts without x-woodshed, as a page's form does.
     if (cli && await handleCliPage({ req, res, url, cli, login: user.login, consoleName, about: cliAbout })) return;

@@ -12,7 +12,7 @@ window.Woodshed.settingsPage('/secrets', (app, life) => {
   const RECEIVER = W.providerWords.webhookReceiver ?? 'the webhook receiver';
   // Slack's two keys are set on Settings' Slack card, which checks the token with Slack first (slackSetup.mjs). They
   // keep their names and their place in the secret store, so what reads them is unchanged.
-  const ON_SLACK_CARD = new Set(['slack-bot-token', 'slack-signing-secret']);
+  const ON_SLACK_CARD = new Set(['slack-bot-token', 'slack-signing-secret', 'slack-client-secret']);
 
   function effectOf(name) {
     if (name === 'github-reviewer-app-key') return 'The next review a session finishes is submitted as the reviewer App.';
