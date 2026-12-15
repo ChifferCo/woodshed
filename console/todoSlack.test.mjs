@@ -295,3 +295,17 @@ test('a shortcut on a reply whose link Slack would not give still tells the repl
   await settle();
   assert.deepEqual(calls.replies.map((r) => [r.channel, r.threadTs]), [['C0123456', '1765000000.000100']], 'the parent, not the reply');
 });
+
+test('a Slack link removed from a todo is no longer posted to, though the todo came from it', async () => {
+  const { todos, todoSlack, calls } = setup();
+  await todoSlack.fromShortcut({ eventId: 'shortcut:t4', team: 'T1', channel: 'C0123456', user: 'U1', ts: '1765000000.000300', text: 'from slack' });
+  const [todo] = todos.list('ana');
+  todos.removeLink(todo.id, 'ana', todo.source.url);
+  todos.update(todo.id, 'ana', { title: 'a private title now' });
+  todos.handOver(todo.id, 'ana', 'sam');
+  await settle();
+  todos.setDone(todo.id, 'sam', true);
+  await settle();
+  assert.equal(calls.replies.length, 0, 'no thread reply on hand-over or done');
+  assert.ok(!calls.dms[0].markdown.includes('slack.com'), 'and no thread link in the direct message');
+});

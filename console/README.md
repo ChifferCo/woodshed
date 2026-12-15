@@ -3727,7 +3727,7 @@ Slack is where follow-ups come up, so a todo (`## Todos`) can be added there and
   `woodshed_todo` and Interactivity with the events Request URL, then reinstall it (the Slack card lists `commands` as
   missing until then). A program that embeds the console with its own `slackEventsUrl` must take the form posts there
   too.
-- **Back in the thread.** For a todo whose source, else its first Slack link, is a thread in the bot's own workspace
+- **Back in the thread.** For a todo whose source (while the todo still links it, so a removed link is never posted to), else its first Slack link, is a thread in the bot's own workspace
   (the domain `auth.test` gives), the bot replies when it is handed over (`@a handed <title> to @b`, `… to the team`,
   `@b took <title>`) and when it is done (`✓ Done. @b finished <title>`, or the console's own reason, such as its pull
   request merged). Only the title goes to the channel, never the notes or a hand-over's note. This holds for any todo

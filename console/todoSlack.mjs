@@ -288,9 +288,13 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     }
   }
 
-  /** The Slack thread a todo came from: its source's, else its first Slack link's. */
+  /**
+   * The Slack thread a todo came from: its source's while the todo still links it, else its first Slack link's. A link
+   * someone removed is no longer somewhere to post, even when the todo came from it.
+   */
   function threadOf(todo) {
-    const links = [todo.source?.url, ...(todo.links ?? []).map((l) => l.url)].filter(Boolean);
+    const linked = (todo.links ?? []).map((l) => l.url).filter(Boolean);
+    const links = linked.includes(todo.source?.url) ? [todo.source.url, ...linked] : linked;
     for (const url of links) {
       try {
         const link = parseLink(url);
