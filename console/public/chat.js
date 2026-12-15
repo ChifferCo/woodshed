@@ -436,7 +436,8 @@
           drawMentions();
           return true;
         }
-        if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        // Shift+Tab moves the focus back, as anywhere: it picks nothing.
+        if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
           pickMention(mentionMatches[mentionActive]);
           return true;
         }
