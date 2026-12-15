@@ -92,3 +92,15 @@ test('a handle typed for an owner or a hand-over is kept as People has it, and o
   assert.equal((await ask('sam', `/api/my/todos/${mine.body.id}/hand-over`, { to: 'MIA-DEV' })).body.owner, 'Mia-Dev');
   assert.equal((await ask('Mia-Dev', `/api/my/todos/${mine.body.id}/hand-over`, { to: null })).body.owner, null, 'the team as it is');
 });
+
+test('a todo shows only the sessions its reader may open, by id too', async () => {
+  const { ask, todos } = setup();
+  const t = await ask('mia', 'POST', '/api/my/todos', { title: 'Team one', owner: null });
+  todos.linkSession(t.body.id, 'mia', 'aaaa1111');
+  const forMia = (await ask('mia', 'GET', `/api/my/todos/${t.body.id}`)).body;
+  assert.deepEqual(forMia.sessions, ['aaaa1111']);
+  const forSam = (await ask('sam', 'GET', `/api/my/todos/${t.body.id}`)).body;
+  assert.deepEqual([forSam.sessions, forSam.sessionViews], [[], []], 'mia\'s private session is not sam\'s to know of');
+  assert.ok(!JSON.stringify(forSam).includes('aaaa1111'));
+  assert.equal(forSam.settledSessions, undefined);
+});

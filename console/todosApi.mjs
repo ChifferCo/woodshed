@@ -29,6 +29,8 @@ const HOW_TO_READ = {
  * links, and a line saying a todo started it, which `Closes #n` in its pull request ties back.
  * @param {object} todo
  * @param {string} [typed]  the prompt the person wrote in Start session's dialog
+ * @throws a shown 400 when it would pass MAX_PROMPT: never cut, since its end says how to read the links and close
+ *   the issues
  */
 export function todoPrompt(todo, typed = '') {
   const lines = [typed.trim() || todo.title];
@@ -38,7 +40,11 @@ export function todoPrompt(todo, typed = '') {
   if (todo.links.length) lines.push('', 'Linked:', ...todo.links.map((l) => `- ${(HOW_TO_READ[l.kind] ?? HOW_TO_READ.web)(l)}`));
   const issues = todo.links.filter((l) => l.kind === 'github' && l.ref.type === 'issue');
   lines.push('', `This session was started from the todo "${todo.title}".${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`Closes ${issues.map((l) => `${l.ref.repo}#${l.ref.number}`).join(', ')}\`).` : ''}`);
-  return lines.join('\n').slice(0, MAX_PROMPT);
+  const prompt = lines.join('\n');
+  if (prompt.length > MAX_PROMPT) {
+    throw Object.assign(new Error(`the todo, its steps and its links make a prompt of ${prompt.length} characters, over ${MAX_PROMPT}: shorten what you typed, its notes or its steps, or remove a link`), { shown: true, status: 400 });
+  }
+  return prompt;
 }
 const ROUTE_RE = /^\/api\/my\/todos(?:\/([0-9a-f]{8})(?:\/(links|links\/remove|hand-over|take|done|remove|start))?)?$/;
 
@@ -71,7 +77,10 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
   }
 
   function withSessions(todo, login) {
-    return { ...todo, sessionViews: todo.sessions.map((id) => sessionView(id, login)).filter(Boolean) };
+    // Only the sessions this person may open: a team todo's session may be its starter's alone, and its id says no more.
+    const sessionViews = todo.sessions.map((id) => sessionView(id, login)).filter(Boolean);
+    const { settledSessions, ...shown } = todo;
+    return { ...shown, sessions: sessionViews.map((s) => s.id), sessionViews };
   }
 
   async function body(req, res) {
