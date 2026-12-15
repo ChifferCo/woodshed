@@ -116,7 +116,7 @@ test('starting a session on a team todo answers with the todo as the starter may
   });
   const t = todos.add({ by: 'mia', owner: null, title: 'Team one' });
   todos.linkSession(t.id, 'mia', 'aaaa1111');
-  todos.setDone(t.id, null, true, { system: true, why: 'its session\'s pull request merged', pr: 'https://github.com/acme/api/pull/7' });
+  todos.setDone(t.id, null, true, { system: true, why: 'its session\'s pull request merged', prs: ['https://github.com/acme/api/pull/7'] });
   todos.setDone(t.id, 'mia', false);
   const res = {};
   const path = `/api/my/todos/${t.id}/start`;

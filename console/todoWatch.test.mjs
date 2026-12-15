@@ -74,3 +74,16 @@ test('a prompt that would pass its limit is refused, never cut', () => {
   const t = todos.add({ by: 'mia', title: 'Too much', links });
   assert.throws(() => todoPrompt(t), (err) => err.status === 400 && /over 20000/.test(err.message));
 });
+
+test('every merged pull request of its sessions is kept when it ticks, so a reopen sticks on all of them', () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const t = todos.add({ by: 'mia', title: 'Two merged before the tick' });
+  todos.linkSession(t.id, 'mia', 'aaaa1111');
+  const pulls = ['https://github.com/acme/api/pull/7', 'https://github.com/acme/api/pull/8'];
+  const sessions = { aaaa1111: { id: 'aaaa1111', prUrls: pulls } };
+  const watch = createTodoWatch({ todos, find: (id) => sessions[id] ?? null, prView: () => ({ state: 'merged' }) });
+  assert.deepEqual(watch.tick(), [t.id]);
+  assert.deepEqual(todos.get(t.id, 'mia').tickedPrs, pulls);
+  todos.setDone(t.id, 'mia', false);
+  assert.deepEqual(watch.tick(), [], 'the second merged pull request does not close it again');
+});

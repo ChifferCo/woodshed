@@ -132,7 +132,20 @@
     if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA') && drawer.contains(focused)) return;
     const picked = state.picked && state.todos.find((t) => t.id === state.picked);
     if (state.picked && !picked && state.loaded) state.picked = null;
+    // What is typed in a box (a step, a link, a new todo) outlives the redraw a save of another field brings: the
+    // boxes carry `data-draft`, and the one with the focus keeps it, caret and all.
+    const drafts = {};
+    for (const el of body.querySelectorAll('[data-draft]')) if (el.value) drafts[el.dataset.draft] = el.value;
+    const was = document.activeElement?.dataset?.draft ?? null;
+    const caret = was ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     body.replaceChildren(...(picked ? (state.starting === picked.id ? startForm(picked) : detail(picked)) : listView()).flat(Infinity).filter(Boolean));
+    for (const el of body.querySelectorAll('[data-draft]')) {
+      if (drafts[el.dataset.draft] && !el.value) el.value = drafts[el.dataset.draft];
+      if (el.dataset.draft === was) {
+        el.focus();
+        if (caret) el.setSelectionRange?.(caret[0], caret[1]);
+      }
+    }
   }
 
   // ---- the list ----
@@ -165,7 +178,7 @@
 
   function addBox() {
     const input = h('input', {
-      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo',
+      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo', 'data-draft': 'add',
       placeholder: state.scope === 'team' ? 'Add a todo for the team' : 'Add a todo, or paste a Slack, Notion or GitHub link',
     });
     const form = h('form', { class: 'todos-add' }, input);
@@ -304,14 +317,14 @@
     };
     title.addEventListener('change', save);
     notes.addEventListener('change', save);
-    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step' });
+    const stepInput = h('input', { type: 'text', class: 'field', maxlength: '500', placeholder: 'Add a step', 'aria-label': 'Add a step', 'data-draft': `step:${t.id}` });
     const stepForm = h('form', { class: 'todo-step-add' }, stepInput);
     stepForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!stepInput.value.trim()) return;
       act(t, '', { steps: [...t.steps, { text: stepInput.value }] });
     });
-    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link' });
+    const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link', 'data-draft': `link:${t.id}` });
     const linkForm = h('form', { class: 'todo-step-add' }, linkInput);
     linkForm.addEventListener('submit', (e) => {
       e.preventDefault();
