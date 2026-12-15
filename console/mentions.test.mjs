@@ -31,6 +31,9 @@ const data = {
     own('aaaa0002', 'Fix login', { state: 'working' }),
     own('aaaa0003', 'Invoice PDF export', { state: 'needs-you' }),
     own('aaaa0004', 'Old work', { status: 'stopped', state: null, stopReason: 'idle for 1 h' }),
+    own('aaaa0007', 'Waits for a slot', { status: 'queued', state: null }),
+    own('aaaa0008', 'On its way out', { status: 'stopping', state: null }),
+    own('aaaa000a', 'Did not start', { status: 'failed', state: null }),
     own('aaaa0005', 'Orchestrator', { orchestrator: true }),
     own('aaaa0006', 'The box is in this one'),
     { ...own('bbbb0001', 'Someone else\'s'), owner: 'octocat' },
@@ -38,10 +41,10 @@ const data = {
   ],
 };
 
-test('the list offers the person\'s own private sessions alone, needs you first and stopped last', () => {
+test('the list offers the person\'s own private sessions that are not stopped, needs you first', () => {
   const list = M.candidates(data, W, 'aaaa0006');
   assert.deepEqual(list.map((c) => [c.id, c.state.word]), [
-    ['aaaa0003', 'needs you'], ['aaaa0002', 'working'], ['aaaa0001', 'done'], ['aaaa0004', 'stopped'],
+    ['aaaa0003', 'needs you'], ['aaaa0002', 'working'], ['aaaa0007', 'waiting'], ['aaaa0001', 'done'],
   ]);
   assert.equal(list.find((c) => c.id === 'aaaa0001').pr, '#565');
   assert.deepEqual(M.candidates({ ...data, login: null }, W), []);

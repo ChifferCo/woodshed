@@ -1,8 +1,8 @@
 // A MOCK: `@` a session of the person's in Chat's message box (chat.js), to look at before it is built for real.
 //
 // Typing `@` at the start of the box or after a space opens a list of the person's own sessions, the ones
-// `woodshed-session list --all` gives a session of theirs: their private sessions, never the orchestrator, never the
-// session the box is in. A pick puts `@<its name>` in the box, drawn as a chip, and Backspace at its end takes it off
+// `woodshed-session list --all` gives a session of theirs: their private sessions that run or are on their way to,
+// never a stopped one (a message to it would resume it), never the orchestrator, never the session the box is in. A pick puts `@<its name>` in the box, drawn as a chip, and Backspace at its end takes it off
 // whole. On Send each chip becomes a plain reference the agent can act on, with no conversation pasted in:
 //
 //   @[Todos: Slack](https://<console>/s/ed39e251) (session ed39e251, PR #565)
@@ -18,25 +18,24 @@
 })(typeof globalThis === 'undefined' ? this : globalThis, function () {
   'use strict';
 
-  // The list's four words, in the order it shows them: what needs the person first, what is stopped last.
+  // The list's words, in the order it shows them: what needs the person first.
   const STATES = [
     { key: 'needs-you', word: 'needs you' },
     { key: 'working', word: 'working' },
     { key: 'done', word: 'done' },
-    { key: 'stopped', word: 'stopped' },
   ];
+  // What the list offers: a session that runs, or waits in line or starts to. One stopping or stopped is left out.
+  const LISTED = new Set(['queued', 'starting', 'running']);
   const RANK = new Map(STATES.map((s, i) => [s.key, i]));
   const MAX_ROWS = 50;
   const ID_RE = /^[0-9a-f]{8}$/;
 
   /**
-   * One of the four words for a session, from common.js's own (displayStatus): a live session is needs you, working or
-   * done; anything not running is stopped.
+   * The word for a listed session, from common.js's own (displayStatus): needs you, working or done once it runs,
+   * waiting or starting before.
    * @returns {{key: string, word: string}}
    */
   function stateOf(s, W) {
-    const live = W.isLive(s);
-    if (!live) return STATES[3];
     const { key } = W.displayStatus(s);
     if (key === 'needs-you') return STATES[0];
     // Waiting in line or starting: on its way to working, said as it is.
@@ -47,8 +46,9 @@
   }
 
   /**
-   * The sessions the list offers: the person's own private ones (`owner` is them), not the orchestrator and not
-   * `except` (the session the box is in), needs you first, then working, done and stopped, the latest first in each.
+   * The sessions the list offers: the person's own private ones (`owner` is them) that are not stopped or stopping,
+   * not the orchestrator and not `except` (the session the box is in), needs you first, then working and waiting, then
+   * done, the latest first in each.
    * @param {{sessions?: object[], login?: string}|null} data  the page's session list (GET /api/sessions)
    * @returns {{id: string, title: string, state: {key: string, word: string}, pr: string|null, prUrl: string|null}[]}
    */
@@ -57,7 +57,7 @@
     if (!login) return [];
     const when = (s) => Date.parse(s.lastActiveAt ?? s.stoppedAt ?? s.startedAt ?? s.createdAt ?? '') || 0;
     return (data.sessions ?? [])
-      .filter((s) => s.owner && W.sameLogin(s.owner, login) && !s.orchestrator && s.id !== except && ID_RE.test(s.id))
+      .filter((s) => s.owner && W.sameLogin(s.owner, login) && LISTED.has(s.status) && !s.orchestrator && s.id !== except && ID_RE.test(s.id))
       .map((s) => ({ s, state: stateOf(s, W), at: when(s) }))
       .sort((a, b) => (a.state.rank ?? RANK.get(a.state.key)) - (b.state.rank ?? RANK.get(b.state.key)) || b.at - a.at)
       .map(({ s, state }) => ({ id: s.id, title: titleOf(s), state, pr: s.prUrl ? W.prNumber(s.prUrl, s.repo) : null, prUrl: s.prUrl ?? null }));

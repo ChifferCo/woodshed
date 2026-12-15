@@ -7,11 +7,12 @@ Home's orchestrator chat alike (`public/chat.js`, `public/mentions.cjs`).
   under its field. A head, **Mention a session** in `ink` 600, and on its right what was typed (or `Yours, needs you
   first`) in `meta` `mono`. Under the rows, a `meta` line of the keys on a desktop.
 - **A row**: the session's name in `ink` 600, one line; its status, a dot and a word (`needs you`, `working`,
-  `waiting`, `done`, `stopped`, the status colors the rail uses); its id in `meta` `mono`; its pull request in `slate`
+  `waiting`, `done`, the status colors the rail uses); its id in `meta` `mono`; its pull request in `slate`
   `mono` 600. A list narrower than 560px gives each row two lines: name and pull request, then status and id.
   The row Enter picks, and the hovered one, are on `slate-tint`.
-- **Order**: needs you, then working and waiting, then done, then stopped, the latest active first in each. Only the
-  person's own private sessions, never the orchestrator nor the session the box is in.
+- **Order**: needs you, then working and waiting, then done, the latest active first in each. Only the person's own
+  private sessions that run or are on their way to: never a stopped or stopping one (a message would resume it), the
+  orchestrator, or the session the box is in.
 - **The chip in the box**: `@<name>` in `slate` 600 on `slate-tint`, padded by a 2px `slate-tint` shadow so no letter
   moves. Backspace at its end (Delete at its start) takes it off whole.
 - **In the sent bubble** (`slate-tint`): the chip again, on `ground` with a `line` border, a link to that session.
