@@ -79,7 +79,8 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
   function withSessions(todo, login) {
     // Only the sessions this person may open: a team todo's session may be its starter's alone, and its id says no more.
     const sessionViews = todo.sessions.map((id) => sessionView(id, login)).filter(Boolean);
-    const { settledSessions, ...shown } = todo;
+    // The pull requests that ticked it are the console's own record: one may be of a session the reader cannot open.
+    const { tickedPrs, ...shown } = todo;
     return { ...shown, sessions: sessionViews.map((s) => s.id), sessionViews };
   }
 

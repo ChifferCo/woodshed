@@ -3181,7 +3181,8 @@ and any number of links; nothing on it is a secret, so it is kept in `state.json
   as merged is marked done by the console itself (`todos: done` with `by: null`, and `todoWatch: todo ticked` with the
   pull request). Its history says `done: its session's pull request merged`, never the address nor the session's id:
   everyone who sees a team todo reads it, and the session may be its starter's alone. Opened again by hand, it stays
-  open: the sessions it had then no longer tick it, and only a session started after does.
+  open: the merge that ticked it never ticks it again (`tickedPrs`), and another pull request of its sessions, one at
+  work when it was opened again included, still does.
 - **The drawer.** The Todos button in the rail's foot, T, or the palette's Todos opens it over any page
   (`public/todos.js`); `?todo=<id>` on any page opens it on that todo. It polls every 10 s while open, and never draws
   over a box being typed in.

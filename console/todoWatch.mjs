@@ -15,18 +15,18 @@ export function createTodoWatch({ todos, find, prView }) {
   function tick() {
     const ticked = [];
     for (const todo of todos.openWithSessions()) {
-      const settled = new Set(todo.settledSessions ?? []);
+      // A merge that ticked it once never does again: one opened again by hand stays open until another merges.
+      const tickedBefore = new Set(todo.tickedPrs ?? []);
       const merged = todo.sessions
-        .filter((id) => !settled.has(id))
         .map((id) => find(id))
         .filter(Boolean)
         .flatMap((s) => prUrlsOf(s))
-        .find((url) => prView(url)?.state === 'merged');
+        .find((url) => !tickedBefore.has(url) && prView(url)?.state === 'merged');
       if (!merged) continue;
       try {
         // The history says it without the pull request's address: everyone who sees the todo reads it, and the session
         // that opened the pull request may be its starter's alone. The log has it.
-        todos.setDone(todo.id, null, true, { why: 'its session\'s pull request merged', system: true });
+        todos.setDone(todo.id, null, true, { why: 'its session\'s pull request merged', system: true, pr: merged });
         console.log('todoWatch: todo ticked, its session\'s pull request merged', { todo: todo.id, pr: merged });
         ticked.push(todo.id);
       } catch (err) {

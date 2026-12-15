@@ -177,8 +177,10 @@
       // A pasted link alone becomes the todo's link, titled by what the link says it is until it is renamed.
       const link = URL_RE.test(text) ? text : null;
       try {
+        // A title made from a link's path may run past the 300 a title holds: the link's host is title enough then.
+        const made = link ? linkTitle(link) : text;
         await postJson('/api/my/todos', {
-          title: link ? linkTitle(link) : text,
+          title: link && made.length > 300 ? new URL(link).host : made,
           links: link ? [link] : [],
           ...(state.scope === 'team' ? { owner: null } : {}),
         });

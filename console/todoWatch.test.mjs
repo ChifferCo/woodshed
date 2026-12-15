@@ -48,24 +48,24 @@ test('a session started from a todo is told the todo, its open steps and how to 
   assert.doesNotMatch(typed, /Leave the emails/, 'what was typed replaces the notes');
 });
 
-test('a todo opened again after its session merged stays open, until a session started since merges', () => {
+test('a todo opened again stays open on the merge that ticked it, until another pull request of its sessions merges', () => {
   const todos = createTodos({ state: {}, save() {} });
   const t = todos.add({ by: 'mia', title: 'Fix the importer' });
   todos.linkSession(t.id, 'mia', 'aaaa1111');
-  const sessions = {
-    aaaa1111: { id: 'aaaa1111', prUrl: 'https://github.com/acme/api/pull/7' },
-    bbbb2222: { id: 'bbbb2222', prUrl: 'https://github.com/acme/api/pull/8' },
-  };
-  const states = { 'https://github.com/acme/api/pull/7': 'merged', 'https://github.com/acme/api/pull/8': 'open' };
+  // aaaa1111 is still at work when the todo is opened again, and opens a second pull request after.
+  const sessions = { aaaa1111: { id: 'aaaa1111', prUrl: 'https://github.com/acme/api/pull/7', prUrls: ['https://github.com/acme/api/pull/7'] } };
+  const states = { 'https://github.com/acme/api/pull/7': 'merged', 'https://github.com/acme/api/pull/9': 'open' };
   const watch = createTodoWatch({ todos, find: (id) => sessions[id] ?? null, prView: (url) => ({ state: states[url] }) });
   assert.deepEqual(watch.tick(), [t.id]);
+  assert.deepEqual(todos.get(t.id, 'mia').tickedPrs, ['https://github.com/acme/api/pull/7']);
   todos.setDone(t.id, 'mia', false);
   assert.deepEqual(watch.tick(), [], 'the reopen sticks while #7 stays merged');
   assert.equal(todos.get(t.id, 'mia').doneAt, null);
-  todos.linkSession(t.id, 'mia', 'bbbb2222');
+  sessions.aaaa1111.prUrls = ['https://github.com/acme/api/pull/7', 'https://github.com/acme/api/pull/9'];
+  sessions.aaaa1111.prUrl = 'https://github.com/acme/api/pull/9';
   assert.deepEqual(watch.tick(), []);
-  states['https://github.com/acme/api/pull/8'] = 'merged';
-  assert.deepEqual(watch.tick(), [t.id], 'a session started after the reopen still ticks it');
+  states['https://github.com/acme/api/pull/9'] = 'merged';
+  assert.deepEqual(watch.tick(), [t.id], 'the same session\'s next merge still ticks it');
 });
 
 test('a prompt that would pass its limit is refused, never cut', () => {

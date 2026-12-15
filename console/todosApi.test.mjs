@@ -102,7 +102,7 @@ test('a todo shows only the sessions its reader may open, by id too', async () =
   const forSam = (await ask('sam', 'GET', `/api/my/todos/${t.body.id}`)).body;
   assert.deepEqual([forSam.sessions, forSam.sessionViews], [[], []], 'mia\'s private session is not sam\'s to know of');
   assert.ok(!JSON.stringify(forSam).includes('aaaa1111'));
-  assert.equal(forSam.settledSessions, undefined);
+  assert.equal(forSam.tickedPrs, undefined);
 });
 
 test('starting a session on a team todo answers with the todo as the starter may see it', async () => {
@@ -116,12 +116,13 @@ test('starting a session on a team todo answers with the todo as the starter may
   });
   const t = todos.add({ by: 'mia', owner: null, title: 'Team one' });
   todos.linkSession(t.id, 'mia', 'aaaa1111');
-  todos.setDone(t.id, 'mia', true);
+  todos.setDone(t.id, null, true, { system: true, why: 'its session\'s pull request merged', pr: 'https://github.com/acme/api/pull/7' });
   todos.setDone(t.id, 'mia', false);
   const res = {};
   const path = `/api/my/todos/${t.id}/start`;
   await api.handle({ req: { method: 'POST', url: path, body: {} }, res, route: todosRoute(path), login: 'sam' });
   assert.equal(res.answer.code, 201);
   assert.deepEqual(res.answer.body.todo.sessions, ['bbbb2222']);
-  assert.ok(!JSON.stringify(res.answer.body).includes('aaaa1111'), 'mia\'s private session is not in sam\'s answer, settled or not');
+  assert.ok(!JSON.stringify(res.answer.body).includes('aaaa1111'), 'mia\'s private session is not in sam\'s answer');
+  assert.ok(!JSON.stringify(res.answer.body).includes('pull/7'), 'nor the pull request that ticked it');
 });

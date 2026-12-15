@@ -299,19 +299,20 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
 
   /**
    * @param {boolean} done
-   * @param {{why?: string, system?: boolean}} [options]  why it was done when not by a person's hand, such as `its pull
-   *   request merged`; system: the console does it (by is then null), whoever owns the todo
+   * @param {{why?: string, system?: boolean, pr?: string}} [options]  why it was done when not by a person's hand, such
+   *   as `its session's pull request merged`; system: the console does it (by is then null), whoever owns the todo;
+   *   pr: the pull request whose merge did it, which never does it again (todoWatch.mjs), so a reopen sticks
    */
-  function setDone(id, by, done, { why = null, system = false } = {}) {
+  function setDone(id, by, done, { why = null, system = false, pr = null } = {}) {
     if (typeof done !== 'boolean') throw shown('done is true or false');
     const todo = find(id, by, { system });
     if (Boolean(todo.doneAt) === done) return copy(todo);
     if (!done && openCount(todo.owner) >= MAX_OPEN) throw shown(`${MAX_OPEN} open todos already`, 409);
     todo.doneAt = done ? now() : null;
     todo.doneBy = done ? by : null;
-    // Opened again: the work its sessions merged did not finish it, so their merges no longer tick it (todoWatch.mjs).
-    // A session started from it after this one still does.
-    if (!done) todo.settledSessions = [...todo.sessions];
+    // The merge that ticked it ticks it no more: opened again, it stays open until another pull request of its
+    // sessions merges, one still at work when it was opened again included.
+    if (done && pr) todo.tickedPrs = [...(todo.tickedPrs ?? []), pr].slice(-MAX_SESSIONS * 2);
     note(todo, by, done ? (why ? `done: ${why}` : 'marked it done') : 'opened it again');
     store.save();
     console.log(done ? 'todos: done' : 'todos: opened again', { id, by, why });
