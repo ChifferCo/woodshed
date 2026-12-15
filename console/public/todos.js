@@ -137,7 +137,8 @@
     const drafts = {};
     for (const el of body.querySelectorAll('[data-draft]')) if (el.value) drafts[el.dataset.draft] = el.value;
     const was = document.activeElement?.dataset?.draft ?? null;
-    const caret = was ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    // A url box has no caret (selectionStart is null, and setSelectionRange throws): only a text box keeps one.
+    const caret = was && typeof document.activeElement.selectionStart === 'number' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     body.replaceChildren(...(picked ? (state.starting === picked.id ? startForm(picked) : detail(picked)) : listView()).flat(Infinity).filter(Boolean));
     for (const el of body.querySelectorAll('[data-draft]')) {
       if (drafts[el.dataset.draft] && !el.value) el.value = drafts[el.dataset.draft];

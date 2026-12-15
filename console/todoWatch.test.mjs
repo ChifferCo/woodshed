@@ -87,3 +87,9 @@ test('every merged pull request of its sessions is kept when it ticks, so a reop
   todos.setDone(t.id, 'mia', false);
   assert.deepEqual(watch.tick(), [], 'the second merged pull request does not close it again');
 });
+
+test('a session is told to close each linked issue with a word of its own', () => {
+  const todos = createTodos({ state: {}, save() {} });
+  const t = todos.add({ by: 'mia', title: 'Two issues', links: ['https://github.com/acme/web/issues/1', 'https://github.com/acme/web/issues/2'] });
+  assert.match(todoPrompt(t), /`Closes acme\/web#1, Closes acme\/web#2`/);
+});

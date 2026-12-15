@@ -39,7 +39,7 @@ export function todoPrompt(todo, typed = '') {
   if (open.length) lines.push('', 'Steps still open:', ...open.map((st) => `- ${st.text}`));
   if (todo.links.length) lines.push('', 'Linked:', ...todo.links.map((l) => `- ${(HOW_TO_READ[l.kind] ?? HOW_TO_READ.web)(l)}`));
   const issues = todo.links.filter((l) => l.kind === 'github' && l.ref.type === 'issue');
-  lines.push('', `This session was started from the todo "${todo.title}".${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`Closes ${issues.map((l) => `${l.ref.repo}#${l.ref.number}`).join(', ')}\`).` : ''}`);
+  lines.push('', `This session was started from the todo "${todo.title}".${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`${issues.map((l) => `Closes ${l.ref.repo}#${l.ref.number}`).join(', ')}\`: GitHub needs the word before each).` : ''}`);
   const prompt = lines.join('\n');
   if (prompt.length > MAX_PROMPT) {
     throw Object.assign(new Error(`the todo, its steps and its links make a prompt of ${prompt.length} characters, over ${MAX_PROMPT}: shorten what you typed, its notes or its steps, or remove a link`), { shown: true, status: 400 });
@@ -85,12 +85,19 @@ export function createTodosApi({ todos, sessionView = () => null, startSession =
   }
 
   async function body(req, res) {
+    let parsed;
     try {
-      return await readJson(req);
+      parsed = await readJson(req);
     } catch (err) {
       reply(res, 400, { error: err.message });
       return null;
     }
+    // JSON's own null (or a list, or a word) is no body for these routes: answered here, never left hanging.
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      reply(res, 400, { error: 'the body is a JSON object' });
+      return null;
+    }
+    return parsed;
   }
 
   function refused(res, err) {

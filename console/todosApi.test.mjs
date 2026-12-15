@@ -11,7 +11,7 @@ function setup({ startSession = null } = {}) {
     todos,
     sessionView: (id, login) => (sessions[id]?.owner === login ? { id, title: sessions[id].title, status: sessions[id].status } : null),
     startSession,
-    readJson: async (req) => req.body ?? {},
+    readJson: async (req) => (req.body === undefined ? {} : req.body),
     reply: (res, code, body) => { res.answer = { code, body }; },
   });
   const ask = async (login, method, path, body) => {
@@ -125,4 +125,12 @@ test('starting a session on a team todo answers with the todo as the starter may
   assert.deepEqual(res.answer.body.todo.sessions, ['bbbb2222']);
   assert.ok(!JSON.stringify(res.answer.body).includes('aaaa1111'), 'mia\'s private session is not in sam\'s answer');
   assert.ok(!JSON.stringify(res.answer.body).includes('pull/7'), 'nor the pull request that ticked it');
+});
+
+test('a body that is not a JSON object is answered with a 400, never left waiting', async () => {
+  const { ask } = setup();
+  for (const body of [null, [], 'text', 3]) {
+    const answer = await ask('mia', 'POST', '/api/my/todos', body);
+    assert.deepEqual(answer, { code: 400, body: { error: 'the body is a JSON object' } }, JSON.stringify(body));
+  }
 });
