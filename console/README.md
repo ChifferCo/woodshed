@@ -8,10 +8,12 @@ webhook queue go through) or `local` (sessions in docker on the same machine, wi
 
 `console/server.mjs` is dependency-free Node ESM, like Woodshed, and keeps its
 look. Every session page is one shell: the rail on the left, and a pane on the right. The rail's head is
-one row: a **Mine | Everyone** switch, **+ New session**, and on Everyone a **People** filter. Each side is a page
+one row: a **Mine | Everyone** switch, a **Filter**, and **+ New session**. Each side is a page
 of its own: `/all` (Everyone) shows the shared sessions in the pane, with a status filter, and `/` (Mine) shows New
-session. **People** filters Everyone by who started a session (it takes several people; `?by=<login>,<login>` in
-the URL). Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
+session. The Filter's menu has a section for each filter the rail has: **Project** where the console has more than one,
+and on Everyone **People**, which filters Everyone by who has a session (it takes several people; `?by=<login>,<login>` in
+the URL). While one is on, the Filter names it and a line under the head says what the rail shows, with a link that
+clears it; with nothing to filter there is no Filter. Under the head, the rail's first entry is **Home** (`/home`), with what needs you in a word (`2 need you`,
 `all clear`): its page sorts your sessions into Needs you, Ready to merge, Needs a fix and In progress, all from the
 session list and its live stream, with no model call (`public/home.cjs`, designSystem/components/Home). Its left
 column, filling the width, is your orchestrator's conversation (The orchestrator, below): its own Chat, with its word on
@@ -33,7 +35,7 @@ under a kept conversation); a cmd, ctrl, shift or middle click opens its page in
 a session picked from the rail opens there too, outlined on the rail as the open one, rather than leaving Home (a
 modified click on its card still opens its page in a new tab). The address says which session the panel shows,
 `/home?session=<id>`, so a reload or a shared link keeps it. On a phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
-A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and a row of chips under the head (**All**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
+A card shows the title and its tag (on Everyone, and on Mine for a session you started that someone else has, the Assigned tag is the assignee's name), then a second line with the status, a name only when the card does not already say it (`from <person>` on a shared session someone else started, on Mine, or one nobody has, on Everyone), and the PR chip at the right end. On a console with more than one project, each card's left edge is its project's colour (the name is in its tooltip), and the head's Filter (**All projects**, then each project with its colour and count) filters the rail to one project, and the `/all` page with it; the browser keeps the pick (`woodshed-rail-project`), and one naming a project that is gone is All. The `/all` page lists and counts what the rail lists on Everyone, its replaced review and QA runs left out alike. How long it ran and who started it are under its Details; the app's button and the
 CPU and memory badge are in the pane bar, not on the card. **Assigned sessions.** The person who adds the `woodshed` label, or writes the first `/woodshed` comment, has the shared session
 if they *Can be assigned* (a switch per member on People, off for a new member, which needs Sessions from GitHub; an admin
 turns it on, see "Sign-in"). A starter who cannot be assigned leaves it unassigned. **Mine** lists your private sessions, the questions you asked the bot in Slack (each with a **Slack** tag; a

@@ -66,20 +66,6 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .stats b { color: var(--ink); font-weight: 600; }
 .filters { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 .label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--label); }
-/* Started by: a dropdown of checkboxes, on the rail. */
-.who-pick { position: relative; min-width: 0; }
-.who-sum { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--ink); font-size: 13px; cursor: pointer; }
-.who-sum::-webkit-details-marker { display: none; }
-.who-pick[open] .who-sum, .who-sum:hover { border-color: var(--amber); }
-.who-what { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-sum .caret { color: var(--meta); font-size: 10px; }
-.who-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
-.who-row { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 8px; border-radius: 5px; font-size: 13px; font-weight: 600; cursor: pointer; }
-.who-row:first-child { border-bottom: 1px solid var(--line-soft); border-radius: 5px 5px 0 0; margin-bottom: 2px; }
-.who-row:hover { background: var(--stopped); }
-.who-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--amber); }
-.who-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-row .n { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--idle-ink); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { min-height: 32px; padding: 0 12px; border: 0; cursor: pointer; background: var(--ground); color: var(--idle-ink); font-size: 13px; font-weight: 600; }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -130,8 +116,8 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .shell { min-height: 100vh; display: flex; flex-wrap: wrap; }
 .rail { flex: 1 1 280px; max-width: 100%; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 @media (min-width: 900px) { .rail { flex: 0 0 360px; height: 100vh; position: sticky; top: 0; } }
-/* One head: Mine | Everyone, the people filter on Everyone, and New session. */
-.rail-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px; border-bottom: 1px solid var(--line-soft); }
+/* One head: Mine | Everyone, the Filter, and New session. Its Filter's menu hangs from the head, across the rail. */
+.rail-head { position: relative; display: flex; align-items: center; gap: 6px; padding: 10px 10px; border-bottom: 1px solid var(--line-soft); }
 .rail-seg { display: inline-flex; flex: none; padding: 2px; border-radius: 8px; background: var(--chip-count); }
 .rail-seg-link { display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: var(--sub); text-decoration: none; white-space: nowrap; }
 .rail-seg-link[aria-current="page"], .rail-seg-link[aria-current="true"] { background: var(--ground); color: var(--ink); box-shadow: 0 1px 2px rgba(27, 34, 50, 0.18); }
@@ -141,10 +127,31 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .settings-tabs { margin: 10px 0 8px; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
 /* Its heading may shrink to the page for that, rather than grow to the row. */
 .page-head > div:has(> .settings-tabs) { min-width: 0; max-width: 100%; }
-.rail-head .who-pick { flex: none; }
-.rail-head .who-sum { min-height: 30px; padding: 0 9px; font-size: 12px; border-radius: 999px; }
-.rail-head .who-sum .label { display: none; }
-.rail-head .who-list { left: 0; }
+/* The Filter: a quiet pill, the same height as the switch and New session. Filtered, it is slate on slate-tint, and
+   gives way first when the row is short: a long pick is cut with an ellipsis (the whole of it in its title). A row
+   still too long (Mine's slots, the desktop app's narrower head) puts the slots in New session's tooltip, as Everyone's
+   row does (`is-tight`, session.js). */
+.rail-filter { flex: none; }
+.rail-filter.is-on { flex: 0 1 auto; min-width: 72px; }
+.rail-head.is-tight .rail-slots { display: none; }
+.rail-filter[hidden] { display: none; }
+.filter-sum { list-style: none; display: flex; align-items: center; gap: 5px; max-width: 100%; box-sizing: border-box; min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--sub); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.filter-sum::-webkit-details-marker { display: none; }
+.filter-sum:hover, .rail-filter[open] .filter-sum { color: var(--ink); background: var(--stopped); }
+.filter-sum.is-on { border-color: var(--slate); background: var(--slate-tint); color: var(--slate); }
+.filter-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.filter-sum .caret { flex: none; font-size: 10px; }
+/* Its menu: a section per filter, each under a menu-label, the pick ✓ (menu-check). */
+.filter-list { position: absolute; z-index: 20; top: calc(100% - 4px); left: 10px; right: 10px; max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
+.filter-section[hidden] { display: none; }
+.filter-section:not([hidden]) ~ .filter-section:not([hidden]) { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--line-soft); }
+.filter-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.filter-row:hover, .filter-row:focus-visible { background: var(--stopped); }
+.filter-row[aria-pressed="true"] { font-weight: 600; }
+.filter-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-row .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
+/* Under the head while a filter is on: what the rail shows, and the way back. */
+.rail-filter-note { margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 11px; color: var(--meta); overflow-wrap: anywhere; }
 .rail-new { margin-left: auto; flex: none; display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; font-weight: 600; color: var(--action-ink); background: var(--action); border: 1px solid var(--action); text-decoration: none; white-space: nowrap; }
 .rail-new .rail-slots { margin-left: 8px; padding-left: 8px; border-left: 1px solid currentColor; font-family: var(--mono); font-size: 11px; font-weight: 500; opacity: .85; }
 .rail-new:hover { filter: brightness(1.06); }
@@ -300,20 +307,7 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .proj-violet { --project: var(--proj-violet); --project-tint: var(--proj-violet-tint); }
 .proj-moss { --project: var(--proj-moss); --project-tint: var(--proj-moss-tint); }
 .rcard.has-project, .rcard.has-project:hover, .rcard.has-project[aria-current="true"] { border-left: 3px solid var(--project, var(--line)); padding-left: 8px; }
-.rail-projects { display: flex; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
-.proj-menu { position: relative; min-width: 0; }
-.proj-sum { list-style: none; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--ink); font-size: 12px; cursor: pointer; }
-.proj-sum::-webkit-details-marker { display: none; }
-.proj-menu[open] .proj-sum, .proj-sum:hover { border-color: var(--amber); }
-.proj-what { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-sum .caret { color: var(--meta); font-size: 10px; }
 .proj-swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--project, var(--idle-dot)); flex: none; }
-.proj-sum .n, .proj-row .n { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--meta); }
-.proj-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
-.proj-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--sub); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
-.proj-row:first-child { border-bottom: 1px solid var(--line-soft); border-radius: 5px 5px 0 0; margin-bottom: 2px; }
-.proj-row:hover { background: var(--stopped); color: var(--ink); }
-.proj-row[aria-pressed="true"] { background: var(--project-tint, var(--chip-count)); color: var(--ink); }
 .proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The app's button, on the rail, the header and the Shared page. */
 .btn-sm { min-height: 24px; padding: 0 8px; font-size: 11.5px; font-family: inherit; }
@@ -1262,7 +1256,7 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
 /* ---- The console on a phone, after the shed's phone layout: the same rail, menu and forms, laid out for a thumb ---- */
 @media (max-width: 720px) {
   /* The switch, the filter and New session stay on one row; a thumb gets taller targets. */
-  .rail-seg-link, .rail-new, .rail-head .who-sum { min-height: 36px; }
+  .rail-seg-link, .rail-new, .filter-sum { min-height: 36px; }
 
   /* Shared's status, as chips above the list: a phone has no pane beside the rail to hold the filter. */
   .rail-chips { display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); scrollbar-width: none; }
@@ -1278,9 +1272,8 @@ table.layer-table { width: 100%; min-width: 460px; border-collapse: collapse; fo
   .rcard, .rcard.is-stopped { gap: 3px; padding: 10px 6px 10px 14px; border: 0; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--ground); }
   .rcard[aria-current="true"] { box-shadow: inset 3px 0 0 var(--amber); }
   .rcard.has-project, .rcard.has-project.is-stopped, .rcard.has-project:hover { border-left: 3px solid var(--project, var(--line-soft)); padding-left: 11px; }
-  .proj-sum { min-height: 32px; padding: 0 12px; font-size: 13px; }
-  .proj-row { min-height: 40px; }
-  .proj-sum .n, .proj-row .n { font-size: 11px; }
+  .filter-row { min-height: 40px; }
+  .filter-row .n { font-size: 11px; }
   .rname, .rcard.is-stopped .rname { font-size: 14.5px; font-weight: 600; }
   .rsub { font-size: 12px; padding-left: 15px; }
   .favstar, .rmenu { width: 34px; height: 34px; border-radius: 8px; }
