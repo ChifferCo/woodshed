@@ -30,6 +30,7 @@ function setup({ members = ['ana', 'sam', 'una', 'bo'], permalink = null, identi
     async identify() { return identify; },
     async permalink({ channel, ts }) {
       calls.permalinks.push({ channel, ts });
+      if (permalink === 'none') return null;
       return permalink ?? `https://acme.slack.com/archives/${channel}/p${ts.replace('.', '')}`;
     },
     async thread(args) {
@@ -283,4 +284,14 @@ test('a thread Slack would not read is said, not taken for a missing title', asy
   assert.equal(result.reason, "refused: the thread's first message was not read");
   assert.match(calls.replies[0].markdown, /could not read this thread's first message/);
   assert.equal(todos.list('ana').length, 0);
+});
+
+test('a shortcut on a reply whose link Slack would not give still tells the reply\'s thread', async () => {
+  const { todos, todoSlack, calls } = setup({ permalink: 'none' });
+  await todoSlack.fromShortcut({ eventId: 'shortcut:t3', team: 'T1', channel: 'C0123456', user: 'U1', ts: '1765000000.000300', threadTs: '1765000000.000100', text: 'a reply' });
+  const [todo] = todos.list('ana');
+  assert.equal(todo.source.url, 'https://acme.slack.com/archives/C0123456/p1765000000000300?thread_ts=1765000000.000100&cid=C0123456');
+  todos.setDone(todo.id, 'ana', true);
+  await settle();
+  assert.deepEqual(calls.replies.map((r) => [r.channel, r.threadTs]), [['C0123456', '1765000000.000100']], 'the parent, not the reply');
 });

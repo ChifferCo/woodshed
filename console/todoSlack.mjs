@@ -149,7 +149,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     return { owner: spelled(forWho.login) };
   }
 
-  async function linkTo(channel, ts) {
+  async function linkTo(channel, ts, threadTs = null) {
     try {
       const url = await slack.permalink({ channel, ts });
       if (url) return parseLink(url).kind === 'slack' ? url : null;
@@ -158,7 +158,9 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     }
     // Built from the workspace, as Slack's own links are, when Slack would not give one.
     const domain = await ownWorkspace();
-    return domain ? `https://${domain}.slack.com/archives/${channel}/p${ts.replace('.', '')}` : null;
+    // A reply's link names its thread, as Slack's own do, so the thread is where the todo's news goes.
+    const thread = threadTs && threadTs !== ts ? `?thread_ts=${threadTs}&cid=${channel}` : '';
+    return domain ? `https://${domain}.slack.com/archives/${channel}/p${ts.replace('.', '')}${thread}` : null;
   }
 
   /**
@@ -237,7 +239,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
     return once(shortcut.eventId, () => shortcutNew(shortcut));
   }
 
-  async function shortcutNew({ eventId = null, team = null, channel, user, ts, text = '', responseUrl = null }) {
+  async function shortcutNew({ eventId = null, team = null, channel, user, ts, threadTs = null, text = '', responseUrl = null }) {
     const answer = (markdown) => slack.ephemeral({ responseUrl, channel, user, markdown });
     const person = await personFor(user, team);
     if (person.refused) {
@@ -246,7 +248,7 @@ export function createTodoSlack({ todos, slack, store, slackPeople, isMember = (
       return { outcome: 'ignored', reason: `refused: ${person.why}` };
     }
     const title = titleFromSlack(text, nameOf) || 'Follow up on a Slack message';
-    const url = await linkTo(channel, ts);
+    const url = await linkTo(channel, ts, threadTs);
     return addTodo({ eventId, by: person.login, owner: person.login, title, url, from: 'shortcut', channel, user, tell: answer });
   }
 
