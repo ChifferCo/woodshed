@@ -46,7 +46,7 @@ function text(value, max, what, { required = false } = {}) {
     return '';
   }
   if (typeof value !== 'string') throw shown(`the ${what} is text`);
-  const trimmed = value.replace(/\s+$/u, '').replace(/^\s+/u, '');
+  const trimmed = value.trim();
   if (required && !trimmed) throw shown(`give the todo's ${what}`);
   if (trimmed.length > max) throw shown(`the ${what} is at most ${max} characters`);
   return trimmed;
@@ -299,7 +299,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
 
   /**
    * @param {boolean} done
-   * @param {{why?: string, system?: boolean, pr?: string}} [options]  why it was done when not by a person's hand, such
+   * @param {{why?: string, system?: boolean, prs?: string[]}} [options]  why it was done when not by a person's hand, such
    *   as `its session's pull request merged`; system: the console does it (by is then null), whoever owns the todo;
    *   prs: the merged pull requests of its sessions when it was done, which never do it again (todoWatch.mjs), so a
    *   reopen sticks

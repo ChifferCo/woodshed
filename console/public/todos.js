@@ -178,7 +178,7 @@
 
   function addBox() {
     const input = h('input', {
-      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo', 'data-draft': 'add',
+      type: 'text', class: 'field', maxlength: '2000', autocomplete: 'off', 'aria-label': 'Add a todo', 'data-draft': `add:${state.scope}`,
       placeholder: state.scope === 'team' ? 'Add a todo for the team' : 'Add a todo, or paste a Slack, Notion or GitHub link',
     });
     const form = h('form', { class: 'todos-add' }, input);
@@ -281,14 +281,20 @@
         : h('button', { type: 'button', class: 'btn btn-plain btn-sm', onclick: () => handOver(t) }, 'Hand over…'));
   }
 
-  async function act(t, action, payload, done) {
+  /** @returns {Promise<boolean>}  whether the console took the change */
+  async function act(t, action, payload, done, { before = null } = {}) {
+    let ok = true;
     try {
       await postJson(`/api/my/todos/${t.id}${action ? `/${action}` : ''}`, payload);
       if (done) notify(done);
+      // What was typed for it is done with: the redraw puts back no draft of it.
+      before?.();
     } catch (err) {
+      ok = false;
       notify(`Not changed: ${err.message}`, { ms: 6000 });
     }
     await load();
+    return ok;
   }
 
   async function handOver(t) {
@@ -322,13 +328,13 @@
     stepForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!stepInput.value.trim()) return;
-      act(t, '', { steps: [...t.steps, { text: stepInput.value }] });
+      act(t, '', { steps: [...t.steps, { text: stepInput.value }] }, null, { before: () => { stepInput.value = ''; } });
     });
     const linkInput = h('input', { type: 'url', class: 'field', maxlength: '2000', placeholder: 'Link an issue, a Slack thread, a Notion page…', 'aria-label': 'Add a link', 'data-draft': `link:${t.id}` });
     const linkForm = h('form', { class: 'todo-step-add' }, linkInput);
     linkForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked');
+      if (linkInput.value.trim()) act(t, 'links', { url: linkInput.value.trim() }, 'Linked', { before: () => { linkInput.value = ''; } });
     });
     return [
       h('button', { type: 'button', class: 'todos-back', onclick: () => { state.picked = null; render(); } }, '‹ All todos'),
