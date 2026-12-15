@@ -20,6 +20,17 @@ session's own Chat in the panel, and so does a session picked from the rail whil
   gives way first, down to 300px, before the chat goes under 320px. Under 620px of pane on a desktop (a container
   query on `home-page`, so a wide rail counts too) the two share it half and half, the chat's padding 14px on top and
   16px at its sides, and a card's Answer box shrinks to the card: neither column runs past the pane's edge. A phone's panel is the sheet, whatever the pane.
+- **The divider** (`home-split`) on the panel's left rule is the tiles' own (components/Splitter, `.tile-split`): 9px
+  to grab with `col-resize`, nothing drawn at rest but the rule, and a 3px `slate` line under the pointer, while dragged
+  or focused. A mouse, a pen or a finger drags it (`touch-action: none`), and it is a focusable `separator`
+  (`aria-orientation="vertical"`) whose value is the panel's width in px: ← widens the panel and → narrows it by 5% of
+  the pane, **Home** gives it its least and **End** its most. Neither side goes under its least: the panel 300px, the
+  chat 320px (`home.cjs`, `panelLimits`). A double-click puts back the 520px default. The browser keeps the width for
+  the person (`woodshed-home-panel-width:<login>`), one for the **Inbox** and one for **a session's Chat**, which wants
+  more room than the cards: each is as it was last left, on a reload too. A window narrower than when it was dragged
+  still shrinks the panel first, down to its least. Hiding the panel (▸|) keeps its width, so shown again it is as
+  wide as it was. There is no divider on the Inbox's own page, under 620px of pane (the half and half takes over), or
+  on a phone.
 - **The orchestrator's line** (`home-orch`), in `meta` mono 11px, the chat's header: `Your orchestrator · ` and its
   word, a link to My settings' Home orchestrator group: `Running · until 18:00, your working hours` (or `Running`,
   `Starting`) in `slate`, `Outside your hours`, `Paused` and `Off` in `sub`, `Did not start` in `bad`, `Not started` in

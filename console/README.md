@@ -18,7 +18,10 @@ column, filling the width, is your orchestrator's conversation (The orchestrator
 the head linking to My settings, Resume when it is stopped, and among its messages a quiet mark for each change among
 your sessions while the page was open, which the page draws and never sends to it. On the right, your **Inbox**: what
 needs you, and nothing the rail already lists. Its head is `Inbox` and its count, then **⤢**, which opens it as a page
-(`/home?view=list`), and **▸|**, which hides it, which the browser remembers. Its groups, Needs you, Ready to merge and
+(`/home?view=list`), and **▸|**, which hides it, which the browser remembers. The divider on its left edge drags its
+width, with a pointer or the arrow keys (Home and End to its limits; neither the panel under 300px nor the chat under
+320px), and a double-click puts back the default; the browser keeps a width for the Inbox and another for a session's
+Chat, which wants more room, and on a narrow pane or a phone there is no divider. Its groups, Needs you, Ready to merge and
 Needs a fix, each shown only when it holds something, hold a card per session (one per pull request for sessions that
 share one): a Needs you card quotes the question and has an **Answer** box where a message reaches the session; a
 Ready to merge card says what the review and checks say, as far as the console has read them, with **View on GitHub

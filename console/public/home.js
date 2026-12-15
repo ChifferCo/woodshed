@@ -16,7 +16,10 @@
 // its page's tabs. So does a session picked from the rail while Home shows (session.js). Which session is open is in
 // the address, /home?session=<id>, so a reload or a shared link keeps it. ⤢ opens what the panel shows as a page (the
 // Inbox alone, /home?view=list, or the session's own page), and ▸| hides the panel, remembered in this browser for the
-// person. On a phone the panel is a sheet over the chat, opened from its head.
+// person. The divider on its left edge (the tiles' own) drags its width, or moves it from the keyboard, and the browser
+// keeps the width for the person, one for the Inbox and one for a session's chat, which wants more room; a double-click
+// puts back the default. On a narrow pane the two share it half and half with no divider. On a phone the panel is a
+// sheet over the chat, opened from its head.
 //
 // A card acts on its own session, straight from here and never through the orchestrator: Open chat opens its Chat,
 // whose head has Resume (the rail's own button, handed in by session.js as `resume`) for a stopped one that can start
@@ -44,6 +47,9 @@
   const MY_SETTINGS = '/settings#my-orchestrator';
   // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
   const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
+  // The widths the person dragged the panel to, in this browser, one for the Inbox and one for a session's chat
+  // (home.cjs, readPanelWidths): by login, as the hidden panel is.
+  const WIDTH_KEY = (login) => `woodshed-home-panel-width:${login ?? ''}`;
   const PHONE = '(max-width: 720px)';
 
   function readHidden(login) {
@@ -57,6 +63,22 @@
     try {
       if (on) window.localStorage.setItem(HIDDEN_KEY(login), '1');
       else window.localStorage.removeItem(HIDDEN_KEY(login));
+    } catch {
+      // A private window keeps it for this page only.
+    }
+  }
+  function readWidths(login) {
+    try {
+      return Home.readPanelWidths(window.localStorage.getItem(WIDTH_KEY(login)));
+    } catch {
+      return {};
+    }
+  }
+  function keepWidth(login, kind, width) {
+    try {
+      const next = Home.keepPanelWidth(window.localStorage.getItem(WIDTH_KEY(login)), kind, width);
+      if (next) window.localStorage.setItem(WIDTH_KEY(login), next);
+      else window.localStorage.removeItem(WIDTH_KEY(login));
     } catch {
       // A private window keeps it for this page only.
     }
@@ -118,6 +140,9 @@
     let hiddenFor = undefined;
     let sheet = false;
     let sum = null;
+    // The panel's dragged widths, read with `hidden`, and which of them it has now: a session's chat, or the Inbox.
+    let widths = {};
+    let panelKind = 'inbox';
 
     const count = h('span', { class: 'home-count' });
     // The orchestrator: its status on the head, and under it its conversation, or a line saying why there is none.
@@ -177,7 +202,14 @@
     const sessHead = h('div', { class: 'home-sess-head' });
     const sessNote = h('p', { class: 'home-talk-note', hidden: true });
     const sessView = h('div', { class: 'home-sess', hidden: true }, sessHead, sessNote);
-    const panel = h('aside', { class: 'home-panel', 'aria-labelledby': 'home-inbox-title' },
+    // The divider on the panel's left edge: the tiles' own (.tile-split, components/Splitter), dragged with any pointer
+    // or moved with the keyboard. Its value is the panel's width in px.
+    const split = h('div', {
+      class: 'tile-split is-h home-split', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical',
+      'aria-controls': 'home-panel', 'aria-label': 'Resize the panel', title: 'Drag to resize · double-click for the default width',
+    });
+    const panel = h('aside', { class: 'home-panel', id: 'home-panel', 'aria-labelledby': 'home-inbox-title' },
+      split,
       h('div', { class: 'home-panel-bar' },
         barBack,
         h('h2', { class: 'home-inbox-title', id: 'home-inbox-title' }, 'Inbox', inboxCount),
@@ -189,6 +221,81 @@
       hidden = on;
       keepHidden(last?.login, on);
     }
+
+    // ---- The panel's width: the dragged one of what it shows, or style.css's default. The pane still shrinks it
+    // (flex), down to its least, on a window narrower than when it was dragged.
+    // What applyWidth last set: the live list draws Home often, and the divider is measured again only when it changed
+    // (its limits are measured again at its focus, a key and a drag).
+    let applied = null;
+    function applyWidth() {
+      const w = widths[panelKind];
+      if (applied === `${panelKind}:${w}`) return;
+      applied = `${panelKind}:${w}`;
+      if (w) panel.style.setProperty('--home-panel-w', `${w}px`);
+      else panel.style.removeProperty('--home-panel-w');
+      syncSplit();
+    }
+    // The divider's value and limits, as the pane and the panel measure now.
+    function syncSplit() {
+      const pageWidth = el.getBoundingClientRect().width;
+      const { min, max } = Home.panelLimits(pageWidth);
+      const now = Math.round(panel.getBoundingClientRect().width) || widths[panelKind] || Home.PANEL_WIDTH.default;
+      split.setAttribute('aria-valuemin', String(min));
+      split.setAttribute('aria-valuemax', String(max));
+      split.setAttribute('aria-valuenow', String(Math.min(max, Math.max(min, now))));
+      split.setAttribute('aria-valuetext', `${Math.min(max, Math.max(min, now))} pixels wide`);
+    }
+    // A width for what the panel shows now: null puts back the default. Kept once the move ends (`keep`), not at each
+    // step of a drag.
+    function setWidth(width, keep) {
+      if (width == null) delete widths[panelKind];
+      else widths[panelKind] = width;
+      applyWidth();
+      if (keep) keepWidth(last?.login, panelKind, width == null ? null : widths[panelKind]);
+    }
+    split.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      syncSplit();
+      split.setPointerCapture?.(e.pointerId);
+      const page = el.getBoundingClientRect();
+      // Where on the divider it was taken, so the panel's edge does not jump to the pointer.
+      const grab = (page.right - e.clientX) - panel.getBoundingClientRect().width;
+      // The width is what the panel showed when the drag began: should it change meanwhile (a pick on the rail), the
+      // drag ends there, and the other's width is left as it was.
+      const kind = panelKind;
+      el.classList.add('is-resizing');
+      const move = (ev) => {
+        if (panelKind !== kind) return up();
+        setWidth(Home.clampPanel(page.right - ev.clientX - grab, page.width), false);
+      };
+      // The drag ends however the pointer lets go: released, cancelled, or its capture lost (the window losing focus),
+      // so the pane never stays in a drag with its text unselectable.
+      const up = () => {
+        split.removeEventListener('pointermove', move);
+        split.removeEventListener('pointerup', up);
+        split.removeEventListener('pointercancel', up);
+        split.removeEventListener('lostpointercapture', up);
+        if (!el.classList.contains('is-resizing')) return;
+        el.classList.remove('is-resizing');
+        if (widths[kind]) keepWidth(last?.login, kind, widths[kind]);
+      };
+      split.addEventListener('pointermove', move);
+      split.addEventListener('pointerup', up);
+      split.addEventListener('pointercancel', up);
+      split.addEventListener('lostpointercapture', up);
+    });
+    split.addEventListener('keydown', (e) => {
+      const pageWidth = el.getBoundingClientRect().width;
+      const width = Home.panelKey(e.key, { width: panel.getBoundingClientRect().width, pageWidth });
+      if (width == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setWidth(width, true);
+    });
+    split.addEventListener('dblclick', () => setWidth(null, true));
+    // A pane that changed width since (a window, the rail) changes the divider's limits.
+    split.addEventListener('focus', syncSplit);
 
     // A session's Chat in the panel, and back to the Inbox: a move of the address (session.js draws the page again for
     // it, the rail's open card with it), which the panel then follows.
@@ -572,6 +679,7 @@
       if (hiddenFor !== last?.login) {
         hiddenFor = last?.login;
         hidden = readHidden(hiddenFor);
+        widths = readWidths(hiddenFor);
       }
       const openId = openInAddress();
       // One not on the list (gone, or never the person's to see) shows the Inbox: the address still names it, and the
@@ -593,6 +701,8 @@
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
       drawCounts(sum);
+      panelKind = s ? 'session' : 'inbox';
+      applyWidth();
       expand.setAttribute('href', s ? `/s/${s.id}` : '/home?view=list');
       expand.hidden = asPage && !s;
       expand.setAttribute('aria-label', s ? `Open ${s.title} as a page` : 'Open the inbox as a page');
