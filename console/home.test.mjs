@@ -206,6 +206,7 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
         toggle(name, on) { const set = new Set(node.className.split(' ').filter(Boolean)); if (on) set.add(name); else set.delete(name); node.className = [...set].join(' '); },
         add(...names) { for (const name of names) this.toggle(name, true); },
         remove(...names) { for (const name of names) this.toggle(name, false); },
+        contains(name) { return node.className.split(' ').includes(name); },
       },
       setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'disabled') this.disabled = true; },
       removeAttribute(k) { delete this.attrs[k]; },
@@ -1133,6 +1134,13 @@ test('a drag moves the panel\'s edge with the pointer, held to its limits, and i
   assert.ok(!home.el.className.includes('is-resizing'));
   assert.equal(split.listeners.pointermove, undefined, 'the drag is over');
   assert.deepEqual([...store], [['woodshed-home-panel-width:allen', '{"inbox":700}']]);
+  // A capture the browser takes back (the window losing focus) ends the drag as a release does.
+  split.listeners.pointerdown({ button: 0, clientX: 500, pointerId: 2, preventDefault() {} });
+  split.listeners.pointermove({ clientX: 480 });
+  split.listeners.lostpointercapture({});
+  assert.ok(!home.el.className.includes('is-resizing'));
+  assert.equal(split.listeners.pointermove, undefined);
+  assert.deepEqual([...store], [['woodshed-home-panel-width:allen', '{"inbox":720}']]);
   // A right or middle button is not a drag.
   split.listeners.pointerdown({ button: 2, clientX: 500, preventDefault() { throw new Error('taken'); } });
 });

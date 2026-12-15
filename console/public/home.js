@@ -257,16 +257,21 @@
       const grab = (page.right - e.clientX) - panel.getBoundingClientRect().width;
       el.classList.add('is-resizing');
       const move = (ev) => setWidth(Home.clampPanel(page.right - ev.clientX - grab, page.width), false);
+      // The drag ends however the pointer lets go: released, cancelled, or its capture lost (the window losing focus),
+      // so the pane never stays in a drag with its text unselectable.
       const up = () => {
         split.removeEventListener('pointermove', move);
         split.removeEventListener('pointerup', up);
         split.removeEventListener('pointercancel', up);
+        split.removeEventListener('lostpointercapture', up);
+        if (!el.classList.contains('is-resizing')) return;
         el.classList.remove('is-resizing');
         if (widths[panelKind]) keepWidth(last?.login, panelKind, widths[panelKind]);
       };
       split.addEventListener('pointermove', move);
       split.addEventListener('pointerup', up);
       split.addEventListener('pointercancel', up);
+      split.addEventListener('lostpointercapture', up);
     });
     split.addEventListener('keydown', (e) => {
       const pageWidth = el.getBoundingClientRect().width;
