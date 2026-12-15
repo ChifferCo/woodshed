@@ -2215,31 +2215,30 @@
   }
 
   /**
-   * Who started a session, as a dropdown of checkboxes; none ticked is everyone. Built once and updated in place,
-   * so a refresh neither closes it nor takes focus off the box someone just ticked.
+   * The rail's People filter, as the People section of its Filter menu (session.js, railFilter): Everyone, then each
+   * person with how many sessions they have; several may be picked, and none is everyone. Each row is a button whose
+   * pick is `aria-pressed` and marked ✓. Built once and updated in place, so a refresh neither closes the menu nor takes
+   * focus off the row someone just picked.
    * @param {(picked: string[]) => void} onChange
-   * @returns {{el: HTMLElement, update: (opts: {logins: string[], picked: string[], counts?: Record<string, number>}) => void}}
+   * @returns {{el: HTMLElement, update: (opts: {logins: string[], picked: string[], counts?: Record<string, number>}) => void, shown: () => string[]}}
    */
-  function peoplePicker(onChange, { allLabel = 'Everyone' } = {}) {
-    const summary = h('summary', { class: 'who-sum' });
-    const list = h('div', { class: 'who-list', role: 'group', 'aria-label': 'Started by' });
-    const el = h('details', { class: 'who-pick' }, summary, list);
+  function peoplePicker(onChange) {
+    const el = h('div', { class: 'filter-rows', role: 'group', 'aria-label': 'People' });
     const rows = new Map();
     let rowsShown = '';
     let picked = [];
-    document.addEventListener('click', (e) => { if (el.open && !el.contains(e.target)) el.open = false; });
-    el.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !el.open) return;
-      el.open = false;
-      summary.focus();
-    });
     function row(login) {
-      const box = h('input', { type: 'checkbox', value: login });
-      box.addEventListener('change', () => {
-        onChange(login === '' ? [] : box.checked ? [...picked, login] : picked.filter((l) => l !== login));
-      });
+      const check = h('span', { class: 'menu-check', 'aria-hidden': 'true' });
       const n = h('span', { class: 'n' });
-      return { label: h('label', { class: 'who-row' }, box, h('span', { class: 'who-name', title: login && names[login] ? `@${login}` : null }, login ? personText(login) : 'Everyone'), n), box, n };
+      const button = h('button', {
+        type: 'button', class: 'filter-row', 'data-login': login,
+        title: login ? `Only ${personText(login)}'s sessions${names[login] ? ` (@${login})` : ''}` : 'Everyone\'s sessions',
+        onclick: () => {
+          const on = picked.includes(login);
+          onChange(login === '' ? [] : on ? picked.filter((l) => l !== login) : [...picked, login]);
+        },
+      }, check, h('span', { class: 'filter-name' }, login ? personText(login) : 'Everyone'), n);
+      return { button, check, n };
     }
     function update({ logins, picked: next, counts = null }) {
       const spelled = uniqueLogins([...logins, ...next, ...Object.keys(counts ?? {})]);
@@ -2257,16 +2256,102 @@
         rowsShown = shown;
         rows.clear();
         for (const login of all) rows.set(login, row(login));
-        list.replaceChildren(...all.map((login) => rows.get(login).label));
+        el.replaceChildren(...all.map((login) => rows.get(login).button));
       }
       for (const [login, r] of rows) {
-        r.box.checked = login === '' ? picked.length === 0 : picked.includes(login);
+        const on = login === '' ? picked.length === 0 : picked.includes(login);
+        r.button.setAttribute('aria-pressed', String(on));
+        r.check.textContent = on ? '✓' : '';
         r.n.textContent = counts ? String(login === '' ? counts[''] ?? 0 : counts[login] ?? 0) : '';
       }
-      const what = picked.length === 0 ? allLabel : picked.length === 1 ? personText(picked[0]) : `${picked.length} people`;
-      summary.replaceChildren(h('span', { class: 'label' }, 'Started by'), h('b', { class: 'who-what' }, what), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
     }
-    return { el, update };
+    // How each one picked is shown, for the Filter button and the line under the head.
+    return { el, update, shown: () => picked.map(personText) };
+  }
+
+  /**
+   * The rail head's one Filter (session.js, railHead): a quiet pill whose menu has a section for each filter the rail
+   * has. Project: All projects, then each project with its colour and how many of the sessions the rail shows are on
+   * it, where the console has more than one; its swatches are the legend of the cards' edges too. People, on Everyone:
+   * the people filter's rows (peoplePicker). The pick in each is marked ✓. Filtered, the pill names what it shows, on
+   * slate, so a filtered rail is plain at a glance. With neither section, no pill. Built once and updated in place, so
+   * a refresh neither closes the menu nor takes the focus off the row someone is on.
+   * @param {{el: HTMLElement, shown: () => string[]}} people  a peoplePicker
+   * @param {{onProject: (name: string|null) => void}} opts  called with the project picked, null for All projects
+   */
+  function railFilter(people, { onProject }) {
+    const summary = h('summary', { class: 'filter-sum' });
+    const projectRows = h('div', { class: 'filter-rows', role: 'group', 'aria-label': 'Project' });
+    const projectSection = h('div', { class: 'filter-section' }, h('div', { class: 'menu-label', 'aria-hidden': 'true' }, 'Project'), projectRows);
+    const peopleSection = h('div', { class: 'filter-section' }, h('div', { class: 'menu-label', 'aria-hidden': 'true' }, 'People'), people.el);
+    const list = h('div', { class: 'filter-list' }, projectSection, peopleSection);
+    const el = h('details', { class: 'rail-filter' }, summary, list);
+    const close = () => {
+      el.open = false;
+      summary.focus();
+    };
+    document.addEventListener('click', (e) => { if (el.open && !el.contains(e.target)) el.open = false; });
+    // Escape closes it, back on the button; the arrows go from row to row through both sections, and down from the
+    // button opens it on the pick.
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && el.open) {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const rows = [...list.querySelectorAll('.filter-row')].filter((r) => r.offsetParent !== null);
+      if (!rows.length) return;
+      e.preventDefault();
+      if (!el.open) el.open = true;
+      const at = rows.indexOf(document.activeElement);
+      const next = at === -1 ? (e.key === 'ArrowUp' || e.key === 'End' ? rows.length - 1 : Math.max(0, rows.findIndex((r) => r.getAttribute('aria-pressed') === 'true')))
+        : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
+      rows[next].focus();
+    });
+    let shown = '';
+    // `projects`: the console's, each with its colour, or none where it has one (no Project section); `current`: the
+    // one picked, null for All; `listed`: the sessions the rail shows before the project filter, for each project's
+    // count; `withPeople`: whether the People section shows (Everyone). Returns what the pill says (railFilterText).
+    function update({ projects, current: asked, listed, withPeople }) {
+      const withProjects = projects.length > 0;
+      projectSection.hidden = !withProjects;
+      peopleSection.hidden = !withPeople;
+      el.hidden = !withProjects && !withPeople;
+      if (el.hidden) el.open = false;
+      const picked = projects.find((p) => p.name === asked) ?? null;
+      const current = picked?.name ?? null;
+      const who = withPeople ? people.shown() : [];
+      const text = window.WoodshedProjectColors.railFilterText({ project: picked?.name ?? null, people: who });
+      const counts = window.WoodshedProjectColors.countByProject(listed);
+      const entries = [{ name: null, label: 'All projects', n: listed.length, color: null },
+        ...projects.map((p) => ({ name: p.name, label: p.name, n: counts[p.name] || 0, color: p.color }))];
+      const next = JSON.stringify([withProjects, current, entries, text]);
+      if (next === shown) return text;
+      shown = next;
+      const swatch = (color) => h('span', { class: `proj-swatch${color ? ` proj-${color}` : ''}`, 'aria-hidden': 'true' });
+      // A count that moved draws the rows again: the row someone is on keeps the focus.
+      const active = document.activeElement;
+      const focused = active && projectRows.contains(active) ? active.dataset.project : null;
+      projectRows.replaceChildren(...(withProjects ? entries : []).map((e) => h('button', {
+        type: 'button', class: 'filter-row', 'aria-pressed': String(current === e.name), 'data-project': e.name ?? '',
+        title: e.name ? `Only the sessions on ${e.name}` : 'Every project\'s sessions',
+        onclick: () => {
+          close();
+          onProject(e.name);
+        },
+      }, h('span', { class: 'menu-check', 'aria-hidden': 'true' }, current === e.name ? '✓' : ''), e.name && swatch(e.color),
+      h('span', { class: 'filter-name' }, e.label), h('span', { class: 'n' }, e.n))));
+      if (focused !== null) projectRows.querySelector(`[data-project="${CSS.escape(focused)}"]`)?.focus();
+      summary.className = `filter-sum${text.on ? ' is-on' : ''}`;
+      el.classList.toggle('is-on', text.on);
+      summary.title = text.title;
+      summary.setAttribute('aria-label', text.on ? text.title : 'Filter the rail');
+      summary.replaceChildren(...[picked && swatch(picked.color), h('span', { class: 'filter-what' }, text.label),
+        h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')].filter(Boolean));
+      return text;
+    }
+    return { el, summary, update };
   }
 
   // What a page kept in this browser tab for the person signed in: the rail's snapshot (session.js) and each session's
@@ -2328,7 +2413,7 @@
     fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
-    appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker,
+    appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
