@@ -535,7 +535,8 @@
       const id = session.id;
       const live = W.dictation.dictate(field, {
         heard: () => {},
-        changed: () => { keepDraft(id, field.value); fit(); drawComposer(); },
+        // The chips' copy under the box follows the words too: with a chip in it, the box's own text is clear.
+        changed: () => { keepDraft(id, field.value); M.keepPicks(storage(), id, field.value, pickedHere()); drawMarks(); fit(); drawComposer(); },
         ended: () => { if (recognition === live) recognition = null; drawComposer(); },
       });
       recognition = live;
