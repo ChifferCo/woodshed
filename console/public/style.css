@@ -2041,6 +2041,59 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-chip.is-busy { color: var(--meta); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
+/* `@` a session (chat.js, mentions.cjs, components/SessionMention). A picked session is a chip in the box: the box's text is clear over a copy
+   of it (.chat-field-marks), whose chips are slate on slate-tint, padded by a shadow so no letter moves. */
+.chat-composer { position: relative; }
+.chat-field-wrap { position: relative; display: flex; flex-direction: column; }
+.chat-field-marks { position: absolute; top: 0; left: 0; right: 0; bottom: 0; margin: 0; padding: 0 6px 0 0; overflow: hidden; pointer-events: none; color: var(--ink); font: 15px/22px "Red Hat Display", system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: break-word; }
+.chat-field-marks[hidden] { display: none; }
+.chat-field.has-mentions { color: transparent; caret-color: var(--ink); }
+.chat-field.has-mentions::selection { color: transparent; background: transparent; }
+/* A chip split by the selection is drawn as one: its ends alone are round and padded. */
+.chat-mention-mark { background: var(--slate-tint); color: var(--slate); font-weight: 600; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint); }
+.chat-mention-mark.is-first { border-top-left-radius: 5px; border-bottom-left-radius: 5px; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint), -2px 0 0 var(--slate-tint); }
+.chat-mention-mark.is-last { border-top-right-radius: 5px; border-bottom-right-radius: 5px; box-shadow: 0 -2px 0 var(--slate-tint), 0 2px 0 var(--slate-tint), 2px 0 0 var(--slate-tint); }
+.chat-mention-mark.is-first.is-last { box-shadow: 0 0 0 2px var(--slate-tint); }
+.chat-field-sel { background: color-mix(in srgb, var(--slate) 30%, transparent); }
+/* In the person's bubble (slate-tint), the chip it was sent from: a link to that session, on ground. */
+.chat-mention { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--slate); font-weight: 600; line-height: 1.45; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.chat-mention:hover { border-color: var(--slate); }
+/* The list: the menu surface over the box, as New session's `/` list is under its field. */
+.mention-menu { position: absolute; z-index: 20; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 320px; overflow-y: auto; padding: 4px; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(27, 34, 50, 0.12); }
+.mention-menu[hidden] { display: none; }
+.mention-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 8px 6px; border-bottom: 1px solid var(--line-soft); margin-bottom: 4px; font-size: 12px; }
+.mention-head span { color: var(--meta); font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-row { display: grid; grid-template-columns: minmax(0, 1fr) 86px 72px 56px; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.mention-row[aria-selected="true"] { background: var(--slate-tint); }
+.mention-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; font-weight: 600; }
+.mention-id { color: var(--meta); font: 11.5px var(--mono); }
+.mention-pr { color: var(--slate); font: 600 12px var(--mono); text-align: right; white-space: nowrap; }
+.mention-note { margin: 0; padding: 8px; color: var(--sub); font-size: 12.5px; }
+.mention-keys { margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line-soft); color: var(--meta); font-size: 11px; }
+/* A list narrower than its four columns (Home's chat, a phone) gives each row two lines: name and pull request, then
+   the status and the id. */
+.mention-menu { container-type: inline-size; }
+@container (max-width: 560px) {
+  .mention-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pr" "state id"; row-gap: 3px; }
+  .mention-name { grid-area: name; }
+  .mention-row .status { grid-area: state; }
+  .mention-id { grid-area: id; text-align: right; }
+  .mention-pr { grid-area: pr; }
+}
+@media (max-width: 720px) {
+  /* On a phone the list is a sheet from the bottom, over a shade, as the ⋯ menu is, its rows tall enough to tap; the
+     keyboard stays up, since the box keeps the focus. */
+  :where(html:not(.is-tile)) .mention-menu {
+    position: fixed; z-index: 60; top: auto; left: 0; right: 0; bottom: 0; max-height: min(60vh, calc(100dvh - 40px)); -webkit-overflow-scrolling: touch;
+    padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; border-bottom: 0;
+    box-shadow: 0 0 0 100vmax rgba(10, 12, 17, 0.5);
+  }
+  :where(html:not(.is-tile)) .mention-menu::before { content: ""; display: block; width: 38px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--idle-dot); }
+  :where(html:not(.is-tile)) .mention-head { padding: 0 10px 10px; font-size: 15px; }
+  :where(html:not(.is-tile)) .mention-row { padding: 10px; }
+  :where(html:not(.is-tile)) .mention-name { font-size: 15px; }
+  :where(html:not(.is-tile)) .chat-field-marks { font-size: 16px; }
+}
 @media (max-width: 720px) {
   html:not(.is-tile):has(.pane-view.is-chat:not([hidden])) { overscroll-behavior-y: none; }
   :where(html:not(.is-tile)) .chat-col { padding: 0 12px; }

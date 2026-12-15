@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import mentions from './public/mentions.cjs';
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
@@ -36,6 +37,7 @@ function makeDom(chatOpts = {}) {
       get lastChild() { return this.children[this.children.length - 1] ?? null; },
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
+      removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
       dispatch(type) { for (const fn of listeners.get(type) ?? []) fn({ target: this }); },
       append(...c) {
@@ -118,7 +120,7 @@ function makeDom(chatOpts = {}) {
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, matchMedia: () => ({ matches: true }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: true }), sessionStorage: storage };
   const document = {
     hidden: false,
     activeElement: null,
@@ -567,6 +569,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
     WoodshedProjectColors: require('./public/projectColors.cjs'),
     WoodshedKeptMachine: require('./public/keptMachine.cjs'),
     WoodshedHome: require('./public/home.cjs'),
+    WoodshedMentions: mentions,
     matchMedia: () => ({ matches: true, addEventListener() {} }),
     location: { pathname: '/s/c1a0de00', search: '', href: 'http://localhost:7690/s/c1a0de00', origin: 'http://localhost:7690' },
     history: { state: null, replaceState() {}, pushState() {} },

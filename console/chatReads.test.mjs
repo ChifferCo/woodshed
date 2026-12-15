@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import mentions from './public/mentions.cjs';
 
 const require = createRequire(import.meta.url);
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
@@ -18,6 +19,7 @@ function element(tag) {
     tag, attrs: {}, children: [], className: '', value: '', hidden: false, style: {}, scrollTop: 0, scrollHeight: 0, innerHTML: '',
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
     addEventListener() {},
     append(...c) { this.children.push(...c.map(asChild)); },
     replaceChildren(...c) { this.children = c.map(asChild); },
@@ -76,7 +78,7 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater
   });
   const W = { h, getJson, agentOf: () => 'claude', agentTitle: () => 'Claude', shell: { toast() {} }, fitField() {} };
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, matchMedia: () => ({ matches: false }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: false }), sessionStorage: storage };
   // Timers fire when the test says: the read's own timeout among them.
   const timers = new Map();
   let next = 0;

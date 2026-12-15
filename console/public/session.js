@@ -176,6 +176,8 @@
   readRoute();
 
   let data = null;
+  // The list Chat's `@` (chat.js, mentions.cjs) offers the person's sessions from: this page's own.
+  W.mentionData = () => data;
   let me = null;
   let pulls = [];
   let loadError = null;
