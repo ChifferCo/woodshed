@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -529,11 +530,41 @@ test('the ports the console listens on: its own, the session API\'s, and the app
   assert.deepEqual(ports(), ['8690', '7691', '8701', '8702', '8705'], 'as stack.env has them');
 });
 
-// A server on a free loopback port, in a process of its own, until `stop`.
+// The first line a child prints, or a failure if it exits first: a child that dies (a port already taken) fails the
+// test that waits on it rather than leaving it waiting until the run is cancelled.
+function firstLine(child, what) {
+  return new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+      if (out.includes('\n')) resolve(out.split('\n')[0]);
+    });
+    child.once('exit', (code, signal) => reject(new Error(`${what} exited (${signal ?? code}) before it was up`)));
+  });
+}
+
+// A server on a free loopback port, in a process of its own, until `stop`. The system picks the port (listen on 0),
+// which the child prints: a port picked here at random can be one another test's server already holds, as tests run
+// side by side and the system hands out ports in the same range. `port` is set once `up` resolves.
 function listener(script = '') {
-  const port = 40000 + Math.floor(Math.random() * 20000);
-  const child = spawn('node', ['-e', `${script}require('node:net').createServer().listen(${port}, '127.0.0.1', () => console.log('up'))`], { stdio: ['ignore', 'pipe', 'inherit'] });
-  return { port, child, up: new Promise((resolve) => child.stdout.once('data', resolve)), stop: () => child.kill() };
+  const child = spawn('node', ['-e', `${script}const s = require('node:net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port))`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const it = { port: null, child, stop: () => child.kill() };
+  it.up = firstLine(child, 'the listener').then((line) => { it.port = Number(line); });
+  return it;
+}
+
+// A loopback port that was free a moment ago, for a server that must be told its port before it starts (the stand-in
+// console reads it from its stack.env): the system's pick, let go again. Far less likely to be taken meanwhile than a
+// random one, which another test's server may already hold.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
 }
 
 // A stand-in lsof that prints `lines` as `-F pcn` does.
@@ -543,8 +574,10 @@ function fakeLsof(lines) {
   return `${bin}:${process.env.PATH}`;
 }
 
-test('a port is held where it would collide: loopback or every address, not the tailnet\'s, nor by Tailscale\'s own serve', () => {
-  const port = 40000 + Math.floor(Math.random() * 20000);
+test('a port is held where it would collide: loopback or every address, not the tailnet\'s, nor by Tailscale\'s own serve', async () => {
+  // A free one: where the stand-in lsof says nothing listens on loopback, portHolder still binds the port itself
+  // (loopbackTaken), so one another test's server holds would read as taken.
+  const port = await freePort();
   const holder = (lines) => runInstallFunction(`portHolder ${port} || echo free`, { PATH: fakeLsof(lines) });
   assert.equal(holder(['p41', 'cnode', `n127.0.0.1:${port}`]), '41 node\n');
   assert.equal(holder(['p41', 'cnode', `n*:${port}`]), '41 node\n');
@@ -607,7 +640,7 @@ test('this install\'s own console holding the ports is not refused, and its pid 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-own-'));
   const src = path.join(home, 'src');
   fs.mkdirSync(path.join(src, 'providers'), { recursive: true });
-  const port = 40000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   fs.writeFileSync(path.join(src, 'providers/console.mjs'), `import net from 'node:net';\nnet.createServer().listen(${port}, '127.0.0.1', () => console.log('up'));\n`);
   const other = path.join(home, 'other.env');
   fs.writeFileSync(other, `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${port + 1}\nWOODSHED_STATE_DIR=${home}-other/console\n`);
@@ -620,7 +653,7 @@ test('this install\'s own console holding the ports is not refused, and its pid 
   ]) {
     fs.writeFileSync(path.join(home, 'stack.env'), stackEnv);
     const own = spawn(start[0], { ...start[1], stdio: ['ignore', 'pipe', 'ignore'], detached: true });
-    await new Promise((resolve) => own.stdout.once('data', resolve));
+    await firstLine(own, `the console started by ${how}`);
     try {
       const pid = runInstallFunction(`checkPorts "${home}" "${home}/stack.env"`);
       assert.match(pid, /^\d+$/, how);
