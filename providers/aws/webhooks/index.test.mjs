@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 
-import { createHandler, toMessage, toSlackMessage, verifySignature, verifySlackSignature } from './index.mjs';
+import { createHandler, toMessage, toSlackInteraction, toSlackMessage, verifySignature, verifySlackSignature } from './index.mjs';
 
 const SECRET = 'hook-secret';
 const NOW = new Date('2026-10-22T10:00:00.000Z');
@@ -244,4 +244,49 @@ test('toMessage drops pull request events that change nothing the console shows'
   assert.equal(toMessage('pull_request_review', { action: 'edited', pull_request: { number: 5 } }, meta), null);
   assert.equal(toMessage('workflow_run', { action: 'in_progress', workflow_run: { pull_requests: [{ number: 5 }] } }, meta), null);
   assert.equal(toMessage('workflow_run', { action: 'completed', workflow_run: { pull_requests: [] } }, meta), null, 'a run on master has no pull request');
+});
+
+const shortcut = {
+  type: 'message_action', callback_id: 'woodshed_todo', trigger_id: '111.222', action_ts: '1700000001.000000',
+  response_url: 'https://hooks.slack.com/app/T1/123/abc', team: { id: 'T1', domain: 'acme' }, user: { id: 'U1', team_id: 'T1' },
+  channel: { id: 'C1' }, message: { ts: '1700000000.000300', thread_ts: '1700000000.000100', text: 'look at this', user: 'U2' },
+};
+
+function interactionRequest({ payload, timestamp = String(NOW.getTime() / 1000), signature }) {
+  const body = new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
+  return {
+    rawPath: '/slack',
+    requestContext: { http: { method: 'POST' } },
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Slack-Request-Timestamp': timestamp, 'X-Slack-Signature': signature ?? slackSign(body, timestamp) },
+    body,
+    isBase64Encoded: false,
+  };
+}
+
+test('the todo shortcut, posted as a form to /slack, is queued with an empty 200', async () => {
+  const { handle, queued } = slackSetup();
+  const res = await handle(interactionRequest({ payload: shortcut }));
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, '');
+  assert.deepEqual(queued, [{
+    source: 'slack', type: 'shortcut', eventId: 'shortcut:111.222', receivedAt: NOW.toISOString(), team: 'T1',
+    channel: 'C1', user: 'U1', ts: '1700000000.000300', threadTs: '1700000000.000100', text: 'look at this',
+    responseUrl: 'https://hooks.slack.com/app/T1/123/abc',
+  }]);
+});
+
+test('an unsigned shortcut is refused, and other interactions are not queued', async () => {
+  const { handle, queued } = slackSetup();
+  assert.equal((await handle(interactionRequest({ payload: shortcut, signature: 'v0=nope' }))).statusCode, 401);
+  assert.equal((await handle(interactionRequest({ payload: { ...shortcut, callback_id: 'other' } }))).statusCode, 200);
+  assert.equal((await handle(interactionRequest({ payload: { ...shortcut, type: 'block_actions' } }))).statusCode, 200);
+  assert.equal(queued.length, 0);
+});
+
+test('toSlackInteraction keeps this workspace\'s people, and only a Slack response URL', () => {
+  const at = { receivedAt: NOW.toISOString() };
+  assert.equal(toSlackInteraction({ ...shortcut, user: { id: 'U9', team_id: 'T9' } }, at), null);
+  assert.equal(toSlackInteraction({ ...shortcut, message: undefined }, at), null);
+  assert.equal(toSlackInteraction({ ...shortcut, response_url: 'https://evil.example/hook' }, at).responseUrl, null);
+  assert.equal(toSlackInteraction({ ...shortcut, message: { ts: '1.2', text: 'top' } }, at).threadTs, null);
 });

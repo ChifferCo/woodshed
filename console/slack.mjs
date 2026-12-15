@@ -13,7 +13,9 @@ const CHANNEL_RE = /^[CG][A-Z0-9]{8,}$/;
 const MEMBER_RE = /^[UW][A-Z0-9]{6,}$/;
 
 const API = 'https://slack.com/api/';
-const READ_METHODS = new Set(['users.info', 'users.lookupByEmail', 'users.list', 'conversations.list', 'conversations.replies']);
+const READ_METHODS = new Set(['users.info', 'users.lookupByEmail', 'users.list', 'conversations.list', 'conversations.replies', 'chat.getPermalink']);
+// Where Slack's interactivity payloads say to answer a shortcut (`response_url`): nowhere else gets a post from here.
+const RESPONSE_URL_RE = /^https:\/\/hooks\.slack\.com\/[A-Za-z0-9/_-]{1,300}$/;
 // Slack returns at most 1,000 members a call, so this reads two: only the first 2,000 can be found by name. A member
 // ID always works. Channels are read the same way, so a workspace past 2,000 channels finds the rest by ID.
 const LIST_LIMIT = 1000;
@@ -392,6 +394,43 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
   }
 
   /**
+   * A message's link, by `chat.getPermalink` (no scope of its own): a reply's carries its thread's `thread_ts`.
+   * @param {{channel: string, ts: string}} args
+   * @returns {Promise<string|null>}  null when Slack refused, which `slack: call refused` says
+   * @throws {Error}  when Slack could not be reached
+   */
+  async function permalink({ channel: to, ts }) {
+    const answer = await call('chat.getPermalink', { channel: to, message_ts: ts });
+    return typeof answer?.permalink === 'string' ? answer.permalink : null;
+  }
+
+  /**
+   * A line only `user` sees, in answer to their shortcut: through its `response_url` (no token, and it works in a channel
+   * the bot is not in), else `chat.postEphemeral`.
+   * @param {{responseUrl?: string|null, channel: string, user: string, markdown: string}} args
+   * @returns {Promise<boolean>}  whether Slack took it
+   */
+  async function ephemeral({ responseUrl = null, channel: to, user, markdown }) {
+    // Both take mrkdwn `text`, whose links are `<url|label>`, not Markdown's.
+    const text = String(markdown).replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s>|]+)\)/g, '<$2|$1>');
+    if (responseUrl && RESPONSE_URL_RE.test(responseUrl)) {
+      try {
+        const res = await fetchImpl(responseUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }),
+          signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        });
+        if (res.ok) return true;
+        console.warn('slack: shortcut answer refused', { status: res.status });
+      } catch (err) {
+        console.warn('slack: shortcut answer not sent', { message: String(err?.message ?? err).split('\n')[0] });
+      }
+    }
+    return Boolean(await call('chat.postEphemeral', { channel: to, user, text }));
+  }
+
+  /**
    * Best effort: a reaction that fails changes nothing else.
    * @returns {Promise<{ok: boolean, error: string|null}>}  `error` is Slack's (`invalid_name` for an emoji the workspace
    *   does not have, `already_reacted`), or why nothing was sent
@@ -580,6 +619,8 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     reply,
     dm,
     react,
+    permalink,
+    ephemeral,
     thread,
     download,
     person,

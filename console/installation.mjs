@@ -64,6 +64,7 @@ import { createRepoTriggers } from './repoTriggers.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
 import { createTodos } from './todos/store.mjs';
+import { createTodoSlack } from './todos/slack.mjs';
 import { createTodoWatch } from './todos/watch.mjs';
 import { createGitHubPeople } from './githubPeople.mjs';
 import { createSlackPeople } from './slackPeople.mjs';
@@ -504,6 +505,14 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // Each person's own todos (todos/store.mjs), kept with the rest of the console's state. Made before the fleet, which
   // adds one for a `/woodshed todo` comment.
   const todos = createTodos(store);
+  // Todos added from Slack, and their thread told when one is handed over or done (todos/slack.mjs): needs the bot token.
+  const todoSlack = slack.canReply ? createTodoSlack({
+    todos, slack, store, slackPeople, publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null,
+    isMember: (login) => (members ? members.isMember(login) : true),
+    todosOn: (login) => viewPrefs.todosOn(login),
+    spellingOf: (login) => (members ? members.view().members.map((m) => m.login).find((m) => m.toLowerCase() === String(login).toLowerCase()) ?? null : null),
+  }) : null;
+  todoSlack?.start();
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
@@ -726,7 +735,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // as issued it would carry whatever the App was granted, workflows included, to repos that never opted in.
     ownerTokenRepos: hostConnect || !config.fullOwnerToken ? () => allProjects(config).map((p) => p.repo).filter(Boolean) : null,
   }) : null;
-  const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
+  const webhookDispatch = createWebhookDispatch({ label: config.label, labelOf: (name) => repoTriggers.of(name ?? defaultProject(config).name).label, config, fleet, asks, todoSlack, pulls: pullWebhooks, events, appIdentity, webhookSwitch });
   const loops = createLoops();
 
   // Neither the poll nor the webhooks start without an App key: a message read then would fail its three tries and

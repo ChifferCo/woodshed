@@ -434,3 +434,26 @@ test('thread says Slack\'s error, such as a missing scope', async () => {
   const slack = createSlack({ store: storeWith('C0123456789'), secrets, fetchImpl });
   assert.deepEqual(await slack.thread({ channel: 'C1', threadTs: '1.0' }), { error: 'missing_scope' });
 });
+
+test('permalink asks chat.getPermalink as a read; ephemeral answers through a Slack response URL, else postEphemeral', async () => {
+  const { calls, secrets, fetchImpl } = fakes({ answer: { ok: true, permalink: 'https://acme.slack.com/archives/C1/p1700000000000100' } });
+  const slack = createSlack({ store: storeWith(null), secrets, fetchImpl });
+  assert.equal(await slack.permalink({ channel: 'C1', ts: '1700000000.000100' }), 'https://acme.slack.com/archives/C1/p1700000000000100');
+  assert.equal(calls.posts[0].url, 'https://slack.com/api/chat.getPermalink?channel=C1&message_ts=1700000000.000100');
+
+  calls.posts.length = 0;
+  const posts = [];
+  const hookFetch = async (url, opts) => {
+    posts.push({ url, auth: opts.headers.authorization ?? null, body: JSON.parse(opts.body) });
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+  const answering = createSlack({ store: storeWith(null), secrets, fetchImpl: hookFetch });
+  assert.equal(await answering.ephemeral({ responseUrl: 'https://hooks.slack.com/app/T1/1/abc', channel: 'C1', user: 'U1', markdown: 'Added' }), true);
+  assert.deepEqual(posts, [{ url: 'https://hooks.slack.com/app/T1/1/abc', auth: null, body: { response_type: 'ephemeral', replace_original: false, text: 'Added' } }]);
+  posts.length = 0;
+  await answering.ephemeral({ responseUrl: 'https://hooks.slack.com/app/T1/1/abc', channel: 'C1', user: 'U1', markdown: 'Added: x · [Open it in Woodshed](https://console.example/todos/0000000a)' });
+  assert.equal(posts[0].body.text, 'Added: x · <https://console.example/todos/0000000a|Open it in Woodshed>', 'mrkdwn links, which both take');
+  posts.length = 0;
+  await answering.ephemeral({ responseUrl: 'https://evil.example/hook', channel: 'C1', user: 'U1', markdown: 'Added' });
+  assert.deepEqual(posts.map((p) => [p.url, p.body.channel, p.body.user]), [['https://slack.com/api/chat.postEphemeral', 'C1', 'U1']], 'never posted anywhere but Slack');
+});

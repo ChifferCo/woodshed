@@ -8,7 +8,7 @@ import http from 'node:http';
 
 import { createHandler } from './server.mjs';
 import { createSlack } from './slack.mjs';
-import { BOT_SCOPES, checkSlackInstall, createSlackSetup, slackManifest } from './slackSetup.mjs';
+import { BOT_SCOPES, botScopes, checkSlackInstall, createSlackSetup, slackManifest } from './slackSetup.mjs';
 
 const TOKEN = 'xoxb-1111-2222-abcdefabcdef';
 const OTHER = 'xoxb-3333-4444-abcdefabcdef';
@@ -66,12 +66,18 @@ test('the manifest asks for every scope the console uses, the two channel scopes
   const yaml = slackManifest({ name: 'Team Shed', eventsUrl: 'https://hooks.example/slack' });
   assert.match(yaml, /^display_information:\n {2}name: "Team Shed"\n/);
   assert.match(yaml, / {4}display_name: "team-shed"\n/);
-  for (const scope of ['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email']) {
+  for (const scope of ['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'commands', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email']) {
     assert.match(yaml, new RegExp(`\\n {6}- ${scope.replace('.', '\\.')}\\n`), scope);
   }
   assert.match(yaml, /event_subscriptions:\n {4}request_url: "https:\/\/hooks\.example\/slack"\n {4}bot_events:\n {6}- app_mention\n/);
   assert.match(yaml, /messages_tab_enabled: true/, 'the assignee\'s direct messages need the Messages tab');
+  assert.match(yaml, /shortcuts:\n {4}- name: "Add to Woodshed todos"\n {6}type: message\n {6}callback_id: woodshed_todo\n/);
+  assert.match(yaml, /interactivity:\n {4}is_enabled: true\n {4}request_url: "https:\/\/hooks\.example\/slack"\n/, 'the shortcut posts to the events URL');
   assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /event_subscriptions/, 'no Request URL, no events: Slack refuses one without');
+  assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /shortcuts|interactivity/, 'a shortcut needs interactivity, which needs a Request URL');
+  assert.doesNotMatch(slackManifest({ name: 'x', eventsUrl: null }), /- commands\n/, 'no shortcut, no commands scope');
+  assert.deepEqual(botScopes(null).includes('commands'), false);
+  assert.deepEqual(botScopes('https://hooks.example/slack'), BOT_SCOPES);
   assert.match(slackManifest({ name: 'a "quoted" name: yes', eventsUrl: null }), /name: "a \\"quoted\\" name: yes"/);
 });
 
@@ -173,7 +179,7 @@ test('check says who a pasted token is, and what scopes its app lacks, keeping n
   const { slackSetup, secrets } = setup({ scopes: ['chat:write', 'app_mentions:read'] });
   const who = await slackSetup.check(TOKEN);
   assert.equal(who.team, 'Acme');
-  assert.deepEqual(who.missingScopes, ['channels:history', 'channels:read', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email']);
+  assert.deepEqual(who.missingScopes, ['channels:history', 'channels:read', 'commands', 'files:read', 'groups:read', 'reactions:write', 'users:read', 'users:read.email']);
   assert.equal(secrets.values.size, 0);
 });
 

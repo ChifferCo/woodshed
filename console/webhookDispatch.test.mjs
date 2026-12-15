@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createWebhookDispatch, messageToTrigger } from './webhookDispatch.mjs';
+import { eventDetail } from './webhookEvents.mjs';
 
 // What a whole message does, from the queue to the fleet, is in providers/aws/webhookQueue.test.mjs.
 const label = { source: 'github', type: 'label', number: 7, kind: 'issue', title: 'x', label: 'woodshed', login: 'joel', receivedAt: 't', deliveryId: 'd' };
@@ -111,4 +112,54 @@ test('a GitHub message reaches the fleet naming the project of its repo, and one
 test('messageToTrigger keeps the project of another project\'s message', () => {
   assert.equal(messageToTrigger({ ...label, project: 'tools' }, { label: 'woodshed' }).project, 'tools');
   assert.equal(messageToTrigger({ ...comment, project: 'tools' }, { label: 'woodshed' }).project, 'tools');
+});
+
+test('a todo mention and the todo shortcut go to todoSlack, any other mention to asks', async () => {
+  const seen = [];
+  const recorded = [];
+  const fleet = { webhooksAlive() {} };
+  const asks = { async handleMention(b) { seen.push(['ask', b.eventId]); return { outcome: 'started', sessionId: 's1' }; } };
+  const todoSlack = {
+    isCommand: (text) => /^<@B1> todo\b/.test(text),
+    async fromMention(b) { seen.push(['todo mention', b.eventId]); return { outcome: 'todo', reason: 'added todo 0000000a' }; },
+    async fromShortcut(b) { seen.push(['todo shortcut', b.eventId]); return { outcome: 'todo', reason: 'added todo 0000000b' }; },
+  };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet, asks, todoSlack, events: { record: (b, r) => recorded.push(r.outcome) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo rotate the key' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how do retries work?' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:1', text: 'x' }) });
+  assert.deepEqual(seen, [['todo mention', 'E1'], ['ask', 'E2'], ['todo shortcut', 'shortcut:1']]);
+  assert.deepEqual(recorded, ['todo', 'started', 'todo']);
+
+  const without = createWebhookDispatch({ label: 'woodshed', fleet, asks, events: { record: (b, r) => recorded.push(r.reason) } });
+  assert.equal(await without.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:2' }) }), true);
+  assert.equal(recorded.at(-1), 'Slack todos are off on this console');
+});
+
+test('a todo\'s words never reach the events log, switched off or not; a question\'s still do', async () => {
+  const details = [];
+  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'todo' }; }, async fromShortcut() { return { outcome: 'todo' }; } };
+  const asks = { async handleMention() { return { outcome: 'started' }; } };
+  let off = false;
+  const webhookSwitch = { off: () => off, dropped() {} };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet: { webhooksAlive() {} }, asks, todoSlack, webhookSwitch, events: { record: (b) => details.push(eventDetail(b)) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo the secret plan' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how do retries work?' }) });
+  off = true;
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E3', text: '<@B1> todo the other secret' }) });
+  assert.deepEqual(details, ['', 'how do retries work?', '']);
+});
+
+test('a todo dropped while Slack is switched off says todos, a question questions', async () => {
+  const reasons = [];
+  const todoSlack = { isCommand: (text) => /todo/.test(text), async fromMention() { return { outcome: 'todo' }; }, async fromShortcut() { return { outcome: 'todo' }; } };
+  const dispatch = createWebhookDispatch({ label: 'woodshed', fleet: { webhooksAlive() {} }, asks: { async handleMention() { return { outcome: 'started' }; } }, todoSlack,
+    webhookSwitch: { off: () => true, dropped() {} }, events: { record: (b, r) => reasons.push(r.reason) } });
+  const slack = { source: 'slack', channel: 'C1', user: 'U1', ts: '1.2' };
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'shortcut', eventId: 'shortcut:1' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E1', text: '<@B1> todo x' }) });
+  await dispatch.dispatch({ text: JSON.stringify({ ...slack, type: 'mention', eventId: 'E2', text: '<@B1> how?' }) });
+  assert.deepEqual(reasons, ['Slack todos are switched off on Console settings', 'Slack todos are switched off on Console settings', 'Slack questions are switched off on Console settings']);
 });

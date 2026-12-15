@@ -5,7 +5,8 @@
 //
 //   POST /github   GitHub webhooks, signed with the <name_prefix>/github-webhook-secret value
 //   POST /slack    Slack's Events API, signed with the <name_prefix>/slack-signing-secret value: a mention of
-//                  the bot, which asks a question (the console's asks.mjs)
+//                  the bot, which asks a question (the console's asks.mjs) or adds a todo (console/todos/slack.mjs); and, at
+//                  the same URL, Slack's interactivity: the "Add to Woodshed todos" message shortcut, a form post
 //   anything else  404
 //
 // No dependencies: the Lambda Node.js runtime ships the AWS SDK.
@@ -22,6 +23,10 @@ const COMMAND_PREFIX = /^\s*\/woodshed\b/i;
 const NEEDS_HUMAN_PREFIX = /^\s*Needs a human:/i;
 // Slack refuses a request older than this itself, so a replayed one is refused here too.
 const SLACK_MAX_AGE_SECONDS = 5 * 60;
+// The message shortcut's callback id, in the manifest the console's Slack card makes (console/slackSetup.mjs).
+const TODO_SHORTCUT = 'woodshed_todo';
+// Where Slack says to answer a shortcut; the console posts only there (console/slack.mjs, ephemeral).
+const RESPONSE_URL_RE = /^https:\/\/hooks\.slack\.com\/[A-Za-z0-9/_-]{1,300}$/;
 // What can change a pull request's chip, its review or its checks: the console reads the pull request again when it
 // is one a session opened. A workflow run lists the pull requests of its branch.
 const PULL_ACTIONS = new Set(['opened', 'closed', 'reopened', 'synchronize', 'edited', 'ready_for_review', 'converted_to_draft', 'enqueued', 'dequeued']);
@@ -125,6 +130,28 @@ export function toSlackMessage(payload, { receivedAt }) {
   };
 }
 
+/**
+ * @param {object} payload  an interactivity payload, from the form field `payload`
+ * @param {{receivedAt: string}} meta
+ * @returns {object|null}  the message for the console: a person in this workspace using the todo shortcut on a
+ *   message. Anything else (another shortcut, a button, someone from another workspace) gives null
+ */
+export function toSlackInteraction(payload, { receivedAt }) {
+  if (payload?.type !== 'message_action' || payload.callback_id !== TODO_SHORTCUT) return null;
+  const team = payload.team?.id ?? null;
+  const user = payload.user?.id;
+  const channel = payload.channel?.id;
+  const message = payload.message;
+  if (!user || !channel || !message?.ts || !payload.trigger_id) return null;
+  if (payload.user?.team_id && team && payload.user.team_id !== team) return null;
+  return {
+    source: 'slack', type: 'shortcut', eventId: `shortcut:${payload.trigger_id}`, receivedAt, team,
+    channel, user, ts: message.ts, threadTs: message.thread_ts ?? null,
+    text: String(message.text ?? '').slice(0, MAX_COMMENT_CHARS),
+    responseUrl: RESPONSE_URL_RE.test(payload.response_url ?? '') ? payload.response_url : null,
+  };
+}
+
 function respond(statusCode, text) {
   return { statusCode, headers: { 'content-type': 'text/plain' }, body: text };
 }
@@ -185,6 +212,8 @@ export function createHandler({ getSecret, getSlackSecret = null, enqueue, now =
       console.warn('webhooks: bad or missing Slack signature', { retry: headers['x-slack-retry-num'] ?? null });
       return respond(401, 'bad signature');
     }
+    // Interactivity comes as a form with one field, `payload`, holding the JSON; events come as JSON.
+    if (String(headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')) return handleInteraction(body);
     let payload;
     try {
       payload = JSON.parse(body.toString('utf8'));
@@ -201,6 +230,25 @@ export function createHandler({ getSecret, getSlackSecret = null, enqueue, now =
     await enqueue(message);
     console.log('webhooks: Slack mention queued', { event: message.eventId, channel: message.channel, retry: headers['x-slack-retry-num'] ?? null });
     return respond(200, 'queued');
+  }
+
+  // A shortcut wants its 200 within three seconds too, and an empty body: the console answers it later, through the
+  // payload's response_url.
+  async function handleInteraction(body) {
+    let payload;
+    try {
+      payload = JSON.parse(new URLSearchParams(body.toString('utf8')).get('payload') ?? '');
+    } catch {
+      return respond(400, 'payload must be JSON');
+    }
+    const message = toSlackInteraction(payload, { receivedAt: now().toISOString() });
+    if (!message) {
+      console.log('webhooks: Slack interaction ignored', { type: payload?.type ?? null, callback: payload?.callback_id ?? null });
+      return respond(200, '');
+    }
+    await enqueue(message);
+    console.log('webhooks: Slack shortcut queued', { event: message.eventId, channel: message.channel });
+    return respond(200, '');
   }
 }
 
