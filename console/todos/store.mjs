@@ -1,22 +1,22 @@
-// Each person's todos, and the team's: follow-ups that come out of conversations (Slack, a GitHub issue, a Notion page,
-// a session) and would otherwise fall through the cracks. A todo is a line, an owner and any number of links
-// (todoLinks.mjs); sessions started from it are linked back, so the todo shows them and a session's card names the
+// Each person's own todos: follow-ups that come out of conversations (Slack, a GitHub issue, a Notion page, a session)
+// and would otherwise fall through the cracks. A todo is a line, an owner and any number of links
+// (links.mjs); sessions started from it are linked back, so the todo shows them and a session's card names the
 // todo. Kept in the console's state, so it needs no secret store: nothing on a todo is a secret, and its links are
 // URLs, never what they point at.
 //
-// A todo with an owner is that person's alone. One with none is the team's: every member sees it, and anyone may take
-// it. Hand over moves one to another person or to the team. Everything that changes a todo goes through here and is
+// A todo is its owner's alone: nobody else sees it. Hand over moves one to another person, whose own it then is.
+// There are no team todos. Everything that changes a todo goes through here and is
 // told to subscribers (`subscribe`), so the pieces that act on a change (a Slack reply in the thread it came from, a
 // GitHub issue closed when its session's pull request merges) never edit todos themselves.
 
 import { randomBytes } from 'node:crypto';
 
-import { parseLink } from './todoLinks.mjs';
-import logins from './public/logins.cjs';
+import { parseLink } from './links.mjs';
+import logins from '../public/logins.cjs';
 
 // A todo's owner as the person, whatever case each side spells the handle in: GitHub's handles ignore case, and
-// People keeps its own spelling (logins.cjs). null, the team, is only ever the team.
-const sameOwner = (a, b) => (a === null || b === null ? a === b : logins.sameLogin(a, b));
+// People keeps its own spelling (logins.cjs).
+const sameOwner = (a, b) => logins.sameLogin(a, b);
 
 export const MAX_TITLE = 300;
 export const MAX_NOTES = 4000;
@@ -24,7 +24,7 @@ export const MAX_LINKS = 20;
 export const MAX_STEPS = 50;
 export const MAX_STEP = 500;
 export const MAX_SESSIONS = 20;
-// Open ones, for each owner and for the team; done ones do not count.
+// Open ones, for each owner; done ones do not count.
 export const MAX_OPEN = 500;
 const MAX_HISTORY = 50;
 // A todo done this long ago leaves the list.
@@ -83,7 +83,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   function canSee(todo, login) {
-    return todo.owner === null || sameOwner(todo.owner, login ?? null);
+    return sameOwner(todo.owner, login);
   }
 
   // system: the console itself acts (a session's pull request merged), not a person, so any todo is in reach.
@@ -154,17 +154,13 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   /**
-   * The todos a person sees, open first then done, newest first within each.
+   * The person's todos, open first then done, newest first within each.
    * @param {string|null} login
-   * @param {{scope?: 'mine'|'team'|'all'}} [options]
    */
-  function list(login, { scope = 'all' } = {}) {
+  function list(login) {
     prune();
-    const mine = (t) => sameOwner(t.owner, login ?? null);
-    const team = (t) => t.owner === null;
-    const pick = scope === 'mine' ? mine : scope === 'team' ? team : (t) => mine(t) || team(t);
     return Object.values(all())
-      .filter(pick)
+      .filter((t) => sameOwner(t.owner, login))
       .sort((a, b) => (Boolean(a.doneAt) - Boolean(b.doneAt)) || (b.createdAt - a.createdAt))
       .map(copy);
   }
@@ -175,16 +171,14 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   /**
-   * @param {{by: string|null, owner?: string|null, title: string, notes?: string, project?: string|null,
+   * @param {{by: string, owner?: string, title: string, notes?: string, project?: string|null,
    *          links?: string[], steps?: (string|{text: string, done?: boolean})[], source?: {kind: string, sessionId?: string, url?: string}}} input
-   *   owner: left out, the person adding it; null, the team's
+   *   owner: left out, the person adding it; another person's login adds it for them
    */
   function add(input) {
-    const by = input?.by ?? null;
-    if (by !== null) checkLogin(by);
-    const owner = input.owner === undefined ? by : input.owner;
-    if (owner !== null) checkLogin(owner, 'owner');
-    if (openCount(owner) >= MAX_OPEN) throw shown(`${owner ? `@${owner} has` : 'the team has'} ${MAX_OPEN} open todos already: finish some first`, 409);
+    const by = checkLogin(input?.by ?? null, 'person adding it');
+    const owner = checkLogin(input.owner === undefined || input.owner === null ? by : input.owner, 'owner');
+    if (openCount(owner) >= MAX_OPEN) throw shown(`@${owner} has ${MAX_OPEN} open todos already: finish some first`, 409);
     const project = input.project === undefined || input.project === null ? null : text(input.project, 100, 'project');
     let id = newId();
     while (all()[id]) id = newId();
@@ -205,7 +199,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
       doneBy: null,
       history: [],
     };
-    note(todo, by, sameOwner(owner, by) ? 'added it' : owner ? `added it for @${owner}` : 'added it for the team');
+    note(todo, by, sameOwner(owner, by) ? 'added it' : `added it for @${owner}`);
     all()[id] = todo;
     store.save();
     console.log('todos: added', { id, by, owner, source: todo.source.kind, links: todo.links.map((l) => l.kind) });
@@ -264,36 +258,22 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
   }
 
   /**
-   * Hand a todo to another person, or to the team (to: null). Its owner may, and anyone may hand over a team todo.
+   * Hand a todo to another person, whose own it then is. Only its owner may.
    * @param {{note?: string}} [options]  a line for the new owner, told to subscribers and kept in no history
    */
   function handOver(id, by, to, { note: message = '' } = {}) {
     const todo = find(id, by);
-    if (to !== null) checkLogin(to, 'person to hand it to');
+    checkLogin(to, 'person to hand it to');
     // Checked before anything moves: a refusal after the owner changed would leave it handed over all the same.
     const line = text(message, 500, 'note');
-    if (sameOwner(todo.owner, to)) throw shown(to ? `@${to} has it already` : 'it is the team\'s already', 409);
-    if (openCount(to) >= MAX_OPEN && !todo.doneAt) throw shown(`${to ? `@${to} has` : 'the team has'} ${MAX_OPEN} open todos already`, 409);
+    if (sameOwner(todo.owner, to)) throw shown(`@${to} has it already`, 409);
+    if (openCount(to) >= MAX_OPEN && !todo.doneAt) throw shown(`@${to} has ${MAX_OPEN} open todos already`, 409);
     const from = todo.owner;
     todo.owner = to;
-    note(todo, by, to ? `handed it to @${to}` : 'handed it to the team');
+    note(todo, by, `handed it to @${to}`);
     store.save();
     console.log('todos: handed over', { id, by, from, to });
     tell('handedOver', todo, by, { from, to, note: line });
-    return copy(todo);
-  }
-
-  /** A team todo becomes the person's. */
-  function take(id, by) {
-    checkLogin(by);
-    const todo = find(id, by);
-    if (todo.owner !== null) throw shown(sameOwner(todo.owner, by) ? 'you have it already' : 'only a team todo can be taken', 409);
-    if (openCount(by) >= MAX_OPEN && !todo.doneAt) throw shown(`you have ${MAX_OPEN} open todos already`, 409);
-    todo.owner = by;
-    note(todo, by, 'took it');
-    store.save();
-    console.log('todos: taken', { id, by });
-    tell('handedOver', todo, by, { from: null, to: by, note: '' });
     return copy(todo);
   }
 
@@ -301,7 +281,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
    * @param {boolean} done
    * @param {{why?: string, system?: boolean, prs?: string[]}} [options]  why it was done when not by a person's hand, such
    *   as `its session's pull request merged`; system: the console does it (by is then null), whoever owns the todo;
-   *   prs: the merged pull requests of its sessions when it was done, which never do it again (todoWatch.mjs), so a
+   *   prs: the merged pull requests of its sessions when it was done, which never do it again (watch.mjs), so a
    *   reopen sticks
    */
   function setDone(id, by, done, { why = null, system = false, prs = [] } = {}) {
@@ -327,7 +307,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     const todo = find(id, by, { system });
     if (todo.sessions.includes(sessionId)) return copy(todo);
     todo.sessions = [...todo.sessions, sessionId].slice(-MAX_SESSIONS);
-    // The id stays out of the history, which everyone who sees the todo reads: the session may be its starter's alone.
+    // The id stays out of the history, which a later owner reads too: the session may be its starter's alone.
     note(todo, by, 'started a session');
     store.save();
     console.log('todos: session linked', { id, by, session: sessionId });
@@ -341,7 +321,7 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return todo ? copy(todo) : null;
   }
 
-  /** @returns {object[]}  every open todo with a session linked, whoever owns it: for the console's own watch (todoWatch.mjs) */
+  /** @returns {object[]}  every open todo with a session linked, whoever owns it: for the console's own watch (watch.mjs) */
   function openWithSessions() {
     return Object.values(all()).filter((t) => !t.doneAt && t.sessions.length).map(copy);
   }
@@ -368,5 +348,5 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return () => subscribers.delete(fn);
   }
 
-  return { list, get, add, update, addLink, removeLink, handOver, take, setDone, linkSession, forSession, bySession, openWithSessions, remove, subscribe, prune };
+  return { list, get, add, update, addLink, removeLink, handOver, setDone, linkSession, forSession, bySession, openWithSessions, remove, subscribe, prune };
 }

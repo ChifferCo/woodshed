@@ -8,7 +8,7 @@ import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 import { publicSession } from './sessions.mjs';
-import { createTodos } from './todos.mjs';
+import { createTodos } from './todos/store.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
@@ -21,7 +21,7 @@ const PULL_GATES = {
 const approvedReview = () => [{ user: { login: 'review-bot[bot]' }, state: 'APPROVED', body: '## Code review' }];
 const e2eRuns = (conclusion = () => 'success') => [1, 2, 3, 4].map((n) => ({ name: `e2e run (${n}/4)`, status: 'completed', conclusion: conclusion(n), html_url: `u${n}` }));
 
-function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null, ownerSlackToken = null, todos = null } = {}) {
+function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, writers = ['joel'], issues = {}, ghToken = 'gh-token', databases = null, slack = null, homes = null, retention, people = null, autoName = null, attachments = null, assignables = [], githubSessions = null, memberList = null, pings = null, projectBlocker = async () => null, projects = null, githubFor = null, consoleLinks = undefined, appDomain = '', gates = PULL_GATES, ownApp = () => null, reviewerApp = null, repoTriggers = null, runsOnName = null, qaRecordings = null, reviewAgents = null, reviewGates = undefined, startableRepos = null, forgetTimeoutMs = undefined, reviewSetup = null, teamKey = null, slackLogin = null, ownerSlackToken = null, todos = null, todosOn = undefined } = {}) {
   let clock = Date.parse('2026-10-21T10:00:00.000Z');
   const calls = { started: [], startOptions: [], stopped: [], statusd: [], comments: [], checks: [], reviews: [], reactions: [], unlabeled: [], found: [], assignees: [], statusMoves: [], taskStates: [], taskState: [], labeled: [], labelsMade: [], resolvedThreads: [] };
   const alive = new Set();
@@ -126,7 +126,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
     config, store, launcher, github, databases, slack, homes, userSettings, people, autoName, attachments, qaRecordings, now: () => clock, startableRepos, forgetTimeoutMs,
     // A read the fleet asks for in a moment (soon) runs when a test says, never by itself.
     later: (fn, ms) => { laters.push({ fn, ms }); },
-    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ownerSlackToken, todos, ...(consoleLinks ? { consoleLinks } : {}),
+    pings, pullRequests: typeof gates === 'function' ? gates : async () => gates, ...(reviewGates !== undefined ? { reviewGates: typeof reviewGates === 'function' ? reviewGates : async () => reviewGates } : {}), projectBlocker, githubFor, ownApp, reviewerApp, repoTriggers, reviewAgents, reviewSetup, teamKey, slackLogin, ownerSlackToken, todos, todosOn, ...(consoleLinks ? { consoleLinks } : {}),
     // Every writer has sessions from GitHub unless a test names who does.
     members: {
       isAssignable: (login) => assignables.some((e) => e.toLowerCase() === String(login).toLowerCase()),
@@ -685,6 +685,17 @@ test('a /woodshed todo comment from someone without write access, or not on Peop
   assert.equal((await fleet.handleTrigger({ number: 42, login: 'sam', trigger: 'comment', text: 'todo x', commentId: 10 })).outcome, 'ignored');
   assert.equal(todos.list('sam').length + todos.list('outsider').length, 0);
   assert.deepEqual(calls.comments, []);
+  assert.equal(fleet.sessions().length, 0);
+});
+
+test('a /woodshed todo comment from someone whose Todos are off is told so on the issue, and adds nothing', async () => {
+  const { todos } = todoStore();
+  const { fleet, calls } = setup({ todos, todosOn: () => false });
+  const outcome = await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'comment', text: 'todo Check the tags', commentId: 7 });
+  assert.equal(outcome.outcome, 'ignored');
+  assert.equal(outcome.reason, '@joel has Todos off: they turn them on in My settings');
+  assert.equal(todos.list('joel').length, 0);
+  assert.deepEqual(calls.comments, [{ number: 42, body: 'Not added to @joel\'s todos: @joel has Todos off: they turn them on in My settings.' }]);
   assert.equal(fleet.sessions().length, 0);
 });
 

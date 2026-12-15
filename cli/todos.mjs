@@ -1,9 +1,9 @@
-// `woodshed todo`: your todos and the team's on a Woodshed console (console/todos.mjs), through the console's own todo
-// routes (console/todosApi.mjs), signed in with the command line's token (console/cliSessions.mjs lists the routes it
+// `woodshed todo`: your todos on a Woodshed console (console/todos/store.mjs), through the console's own todo
+// routes (console/todos/api.mjs), signed in with the command line's token (console/cliSessions.mjs lists the routes it
 // reaches). What is added here says it came from the command line (`source: cli`).
 //
-//   woodshed todo list [--team]
-//   woodshed todo add "<title>" [--link <url>]... [--for <login> | --team] [--project <name>]
+//   woodshed todo list
+//   woodshed todo add "<title>" [--link <url>]... [--for <login>] [--project <name>]
 //   woodshed todo done <id> [--undo]
 //   woodshed todo show <id>
 //   woodshed todo start <id> [--agent <agent>] [--model <model>]
@@ -13,11 +13,10 @@ import { printable } from './sessions.mjs';
 export const TODO_USAGE = `Usage: woodshed todo <command> [--console <url>] [--json]
 
 Commands:
-  list [--team]          your open and recently done todos, and the team's; --team: the team's alone
+  list                   your open and recently done todos
   add "<title>"          add a todo, yours unless you say whose
       --link <url>       a link it is about: an issue, a pull request, a Slack thread or any page; repeat it for more
       --for <login>      another member's todo instead
-      --team             the team's, for anyone to take
       --project <name>   the repo it is about, by its project name
   done <id> [--undo]     mark it done; --undo opens it again
   show <id>              one todo: its notes, steps, links, the sessions started from it and what happened to it
@@ -32,8 +31,8 @@ const LOGIN_RE = /^@?[A-Za-z0-9-]{1,39}$/;
 const PATH = '/api/my/todos';
 // What each command takes: options with a value, and flags.
 const TAKES = {
-  list: { values: [], flags: ['team'] },
-  add: { values: ['link', 'for', 'project'], flags: ['team'] },
+  list: { values: [], flags: [] },
+  add: { values: ['link', 'for', 'project'], flags: [] },
   done: { values: [], flags: ['undo'] },
   show: { values: [], flags: [] },
   start: { values: ['agent', 'model'], flags: [] },
@@ -76,7 +75,7 @@ export function parseTodoArgs(sub, words, fail) {
 
 /** @returns {string[]}  the lines `list` prints for one todo */
 export function todoLines(t) {
-  const whose = t.owner === null || t.owner === undefined ? 'team' : `@${printable(t.owner, 39)}`;
+  const whose = `@${printable(t.owner, 39)}`;
   const facts = [t.project ? printable(t.project, 100) : null, t.steps?.length ? `${t.steps.filter((s) => s.done).length}/${t.steps.length} steps` : null,
     t.sessions?.length ? `${t.sessions.length} session${t.sessions.length === 1 ? '' : 's'}` : null].filter(Boolean);
   const lines = [`${t.id}  ${t.doneAt ? 'done' : 'open'}  ${whose}  ${printable(t.title, 300)}`];
@@ -121,7 +120,6 @@ export async function todoCommand({ origin, rest }, ctx) {
   const title = sub === 'add' ? opts.words.join(' ').trim() : null;
   if (sub === 'add') {
     if (!title) throw fail('give the todo\'s title: woodshed todo add "<title>"');
-    if (opts.values.for && opts.flags.has('team')) throw fail('give --for <login> or --team, not both');
     if (opts.values.for && !LOGIN_RE.test(opts.values.for[0])) throw fail('--for is a GitHub login');
   }
   if (!ctx.token) {
@@ -139,6 +137,8 @@ export async function todoCommand({ origin, rest }, ctx) {
     if (out.status === 403 && /does not reach this/.test(said ?? '')) throw fail(`${origin} does not let the command line reach todos: a console from before woodshed todo`, { code: EXIT.refused, status: 'refused' });
     if (out.status === 404 && !said) throw fail(`${origin} answered 404: a console from before todos`);
     if (out.status === 404 && /keeps no todos/.test(said)) throw fail(`${origin} keeps no todos`, { code: EXIT.refused, status: 'unavailable' });
+    // Their Todos switch on My settings is off (console/todos/api.mjs): the console's own words, which say where to turn it on.
+    if (out.status === 404 && out.body?.off === true) throw fail(said, { code: EXIT.refused, status: 'off' });
     if (out.status === 403 || out.status === 409) throw fail(said ?? `${origin} refused that`, { code: EXIT.refused, status: 'refused' });
     if (out.status >= 400) throw Object.assign(fail(said ?? `${origin} answered ${out.status}`), { http: out.status });
     if (!out.body || typeof out.body !== 'object') throw fail(`${origin} answered ${out.status} with no JSON: not a Woodshed console`);
@@ -146,21 +146,21 @@ export async function todoCommand({ origin, rest }, ctx) {
   }
 
   if (sub === 'list') {
-    const body = await ask(`${PATH}${opts.flags.has('team') ? '?scope=team' : ''}`);
+    const body = await ask(PATH);
     const todos = Array.isArray(body.todos) ? body.todos.filter((t) => t && ID_RE.test(t.id)) : [];
     if (json) emit({ event: 'todo-list', console: origin, todos });
-    else say(todos.length ? todos.map((t) => todoLines(t).join('\n')).join('\n') : (opts.flags.has('team') ? 'The team has no todos.' : 'No todos. Add one with: woodshed todo add "<title>"'));
+    else say(todos.length ? todos.map((t) => todoLines(t).join('\n')).join('\n') : 'No todos. Add one with: woodshed todo add "<title>"');
     return EXIT.done;
   }
   if (sub === 'add') {
-    const owner = opts.flags.has('team') ? { owner: null } : opts.values.for ? { owner: opts.values.for[0].replace(/^@/, '') } : {};
+    const owner = opts.values.for ? { owner: opts.values.for[0].replace(/^@/, '') } : {};
     const todo = await ask(PATH, {
       method: 'POST',
       body: { title, ...owner, ...(opts.values.link ? { links: opts.values.link } : {}), ...(opts.values.project ? { project: opts.values.project[0] } : {}), source: 'cli' },
     });
     if (!ID_RE.test(todo.id ?? '')) throw fail(`${origin} did not say it added the todo: check with woodshed todo list`);
     if (json) emit({ event: 'todo-added', console: origin, todo });
-    else say(`Added to ${todo.owner === null ? 'the team\'s todos' : `@${printable(todo.owner, 39)}'s todos`}: ${todo.id}  ${printable(todo.title, 300)}`);
+    else say(`Added to @${printable(todo.owner, 39)}'s todos: ${todo.id}  ${printable(todo.title, 300)}`);
     return EXIT.done;
   }
   if (sub === 'done') {
@@ -176,7 +176,7 @@ export async function todoCommand({ origin, rest }, ctx) {
     else say(todoDetail(todo, origin).join('\n'));
     return EXIT.done;
   }
-  // start: New session's own start, on the todo (console/todosApi.mjs `start`). Not waited for: woodshed session get
+  // start: New session's own start, on the todo (console/todos/api.mjs `start`). Not waited for: woodshed session get
   // follows it, as after session new --no-wait.
   let body;
   try {

@@ -279,14 +279,13 @@ export const COMMANDS = [
     args: [{ name: 'key', about: 'the key, as config list names it', check: /^[a-z][a-z-]{0,63}$/ }, { name: 'value', about: 'its new value', text: true }],
     options: [{ name: 'no-wait', about: 'print the link to confirm it at, and do not wait for the yes' }, scopeOption],
   },
-  { path: ['todo', 'list'], effect: 'read', about: 'your open and recently done todos, and the team\'s', options: [{ name: 'team', about: 'the team\'s alone' }] },
+  { path: ['todo', 'list'], effect: 'read', about: 'your open and recently done todos' },
   {
     path: ['todo', 'add'], effect: 'change', about: 'add a todo, yours unless you say whose',
     args: [{ name: 'title', about: 'what is to be done, in a line', text: true }],
     options: [
       { name: 'link', value: 'url', list: true, check: /^https?:\/\/\S{1,1000}$/, about: 'a link it is about: an issue, a pull request, a Slack thread or any page; repeat it for more' },
       { name: 'for', value: 'login', check: /^@?[A-Za-z0-9-]{1,39}$/, about: 'another member\'s todo instead' },
-      { name: 'team', about: 'the team\'s, for anyone to take' },
       { name: 'project', value: 'name', check: NAME, about: 'the repo it is about, by its project name' },
     ],
   },

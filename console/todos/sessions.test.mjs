@@ -8,9 +8,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createInstallation } from './installation.mjs';
-import { newStartToken, peopleSpelling, startTokenHash } from './sessionStarts.mjs';
-import { createMembers } from './members.mjs';
+import { createInstallation } from '../installation.mjs';
+import { newStartToken, peopleSpelling, startTokenHash } from '../sessionStarts.mjs';
+import { createMembers } from '../members.mjs';
 
 test('peopleSpelling gives People\'s spelling, null for someone not on it, and the handle as typed with no list', () => {
   const members = createMembers({ store: { state: { members: { 'Mia-Dev': {}, ana: {} } }, save() {} } });
@@ -19,7 +19,7 @@ test('peopleSpelling gives People\'s spelling, null for someone not on it, and t
   assert.equal(peopleSpelling(null)('Whoever'), 'Whoever');
 });
 
-test('a session\'s todo for another member, through the installation\'s session API, goes to them as People spells them', async (t) => {
+test('a session\'s todo for another member, through the installation\'s session API, goes to them as People spells them while their Todos are on', async (t) => {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-todos-'));
@@ -29,7 +29,9 @@ test('a session\'s todo for another member, through the installation\'s session 
   const store = {
     state: {
       sessions: [{ id: '0a1b2c3d', kind: 'task', status: 'running', token: 'statusd-token', owner: 'ana', startTokenHash: startTokenHash(token) }],
-      members: { ana: {}, 'Mia-Dev': {} },
+      members: { ana: {}, 'Mia-Dev': {}, sam: {} },
+      // Todos switches on My settings (viewPrefs.mjs): ana's and Mia's on, sam's off as it is by default.
+      viewPrefs: { ana: { todos: true }, 'Mia-Dev': { todos: true } },
     },
     save() {},
   };
@@ -59,4 +61,7 @@ test('a session\'s todo for another member, through the installation\'s session 
   assert.equal(stranger.status, 400);
   assert.match(stranger.body.error, /not on this console's People list/);
   assert.equal((await post({ title: 'Mine' })).body.todo.owner, 'ana');
+  const off = await post({ title: 'For sam', owner: 'sam' });
+  assert.equal(off.status, 409, 'the installation\'s own switches are read');
+  assert.equal(off.body.error, '@sam has Todos off: they turn them on in My settings');
 });

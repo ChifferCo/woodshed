@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTodos, DONE_KEPT_MS, MAX_OPEN } from './todos.mjs';
-import { parseLink } from './todoLinks.mjs';
+import { createTodos, DONE_KEPT_MS, MAX_OPEN } from './store.mjs';
+import { parseLink } from './links.mjs';
 
 function setup() {
   let clock = 1_800_000_000_000;
@@ -33,24 +33,28 @@ test('a link says what it points at from its URL alone', () => {
   assert.throws(() => parseLink('not a url'), /URL/);
 });
 
-test('a todo is its owner\'s alone, and a team todo is everyone\'s', () => {
+test('a todo is its owner\'s alone, and there are no team todos', () => {
   const { todos, events } = setup();
   const mine = todos.add({ by: 'mia', title: '  Rotate the Bedrock key  ', links: ['https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159'], source: { kind: 'slack', url: 'https://acme.slack.com/archives/C02NHKYB4D9/p1797280094200159' } });
   assert.equal(mine.title, 'Rotate the Bedrock key');
   assert.equal(mine.owner, 'mia');
   assert.equal(mine.links[0].kind, 'slack');
   assert.equal(mine.source.kind, 'slack');
-  const team = todos.add({ by: 'mia', owner: null, title: 'Renew the staging certificate' });
+  const owned = todos.add({ by: 'mia', owner: null, title: 'An owner of null is the one adding it' });
+  assert.equal(owned.owner, 'mia', 'never a team todo');
+  const forSam = todos.add({ by: 'mia', owner: 'sam', title: 'For sam' });
+  assert.equal(forSam.history[0].what, 'added it for @sam');
 
-  assert.deepEqual(todos.list('mia').map((t) => t.id).sort(), [mine.id, team.id].sort(), 'mia sees hers and the team\'s');
-  assert.deepEqual(todos.list('mia', { scope: 'mine' }).map((t) => t.id), [mine.id]);
-  assert.deepEqual(todos.list('sam').map((t) => t.id), [team.id], 'sam sees the team\'s, not mia\'s');
+  assert.deepEqual(todos.list('mia').map((t) => t.id).sort(), [mine.id, owned.id].sort());
+  assert.deepEqual(todos.list('sam').map((t) => t.id), [forSam.id], 'sam sees his own, not mia\'s');
+  assert.equal(todos.take, undefined, 'nothing to take');
+  assert.throws(() => todos.add({ by: null, title: 'nobody' }), /GitHub login/, 'every todo is someone\'s');
   assert.throws(() => todos.get(mine.id, 'sam'), (err) => err.status === 404);
   assert.throws(() => todos.update(mine.id, 'sam', { title: 'x' }), (err) => err.status === 404);
-  assert.deepEqual(events.map((e) => e.kind), ['added', 'added']);
+  assert.deepEqual(events.map((e) => e.kind), ['added', 'added', 'added']);
 });
 
-test('handing over and taking move the owner, and tell subscribers', () => {
+test('handing over moves the owner to another person, and tells subscribers', () => {
   const { todos, events } = setup();
   const t = todos.add({ by: 'mia', title: 'Rotate the key' });
   const handed = todos.handOver(t.id, 'mia', 'sam', { note: 'Step 1 is done.' });
@@ -60,11 +64,8 @@ test('handing over and taking move the owner, and tell subscribers', () => {
   assert.equal(last.kind, 'handedOver');
   assert.deepEqual([last.from, last.to, last.note, last.by], ['mia', 'sam', 'Step 1 is done.', 'mia']);
 
-  todos.handOver(t.id, 'sam', null);
-  assert.throws(() => todos.take(t.id, 'sam') && todos.take(t.id, 'sam'), /you have it already/);
-  const team = todos.add({ by: 'sam', owner: null, title: 'Team one' });
-  assert.equal(todos.take(team.id, 'octocat').owner, 'octocat');
-  assert.throws(() => todos.take(team.id, 'mia'), (err) => err.status === 404, 'a taken todo is the taker\'s alone');
+  assert.throws(() => todos.handOver(t.id, 'sam', null), /GitHub login/, 'never to the team');
+  assert.throws(() => todos.handOver(t.id, 'mia', 'octocat'), (err) => err.status === 404, 'only its owner hands it over');
 });
 
 test('steps, links and done keep a history, and done ones leave after a month', () => {
@@ -136,14 +137,13 @@ test('an owner is the person whatever case either side spells the handle in', ()
   const { todos } = setup();
   const t = todos.add({ by: 'Mia-Dev', title: 'Spelled as People has it' });
   assert.equal(todos.get(t.id, 'mia-dev').title, 'Spelled as People has it', 'GitHub\'s sign-in may spell it otherwise');
-  assert.deepEqual(todos.list('MIA-DEV', { scope: 'mine' }).map((x) => x.id), [t.id]);
+  assert.deepEqual(todos.list('MIA-DEV').map((x) => x.id), [t.id]);
   assert.equal(todos.list('sam').length, 0);
   assert.equal(todos.get(t.id, 'Mia-Dev').history[0].what, 'added it', 'added for yourself in another case is still yours');
   assert.throws(() => todos.handOver(t.id, 'mia-dev', 'MIA-dev'), /has it already/);
-  const team = todos.add({ by: 'sam', owner: null, title: 'Team' });
-  todos.take(team.id, 'mia-dev');
-  assert.throws(() => todos.take(team.id, 'Mia-Dev'), /you have it already/);
-  assert.equal(todos.get(team.id, 'MIA-DEV').owner, 'mia-dev');
+  const fromSam = todos.add({ by: 'sam', title: 'Handed over' });
+  todos.handOver(fromSam.id, 'sam', 'mia-dev');
+  assert.equal(todos.get(fromSam.id, 'MIA-DEV').owner, 'mia-dev');
 });
 
 test('a hand-over whose note is refused moves nothing', () => {

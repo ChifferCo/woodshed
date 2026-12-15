@@ -44,7 +44,7 @@ function cliFor(t, answers = [], { signedIn = true } = {}) {
 }
 
 test('todo add sends the title, links, owner and project, marked as the command line\'s', async (t) => {
-  const c = cliFor(t, [[201, aTodo], [201, { ...aTodo, owner: null }], [201, { ...aTodo, owner: 'sam' }]]);
+  const c = cliFor(t, [[201, aTodo], [201, aTodo], [201, { ...aTodo, owner: 'sam' }]]);
   const one = await c.run('add', 'Check', 'the export', '--link', 'https://github.com/acme/web/issues/3', '--link=https://example.com/a', '--project', 'web');
   assert.equal(one.code, 0, one.err);
   assert.deepEqual(c.requests[0], {
@@ -52,9 +52,8 @@ test('todo add sends the title, links, owner and project, marked as the command 
     body: { title: 'Check the export', links: ['https://github.com/acme/web/issues/3', 'https://example.com/a'], project: 'web', source: 'cli' },
   });
   assert.equal(one.out, 'Added to @mia\'s todos: 0a1b2c3d  Check the export\n');
-  const team = await c.run('add', '--team', '--', '--rotate the key');
-  assert.deepEqual(c.requests[1].body, { title: '--rotate the key', owner: null, source: 'cli' }, 'a title after -- is never an option');
-  assert.match(team.out, /the team's todos/);
+  await c.run('add', '--', '--rotate the key');
+  assert.deepEqual(c.requests[1].body, { title: '--rotate the key', source: 'cli' }, 'a title after -- is never an option');
   await c.run('add', 'Review it', '--for', '@sam');
   assert.equal(c.requests[2].body.owner, 'sam');
 });
@@ -62,7 +61,8 @@ test('todo add sends the title, links, owner and project, marked as the command 
 test('todo add refuses what it cannot send, before calling the console', async (t) => {
   const c = cliFor(t);
   assert.equal((await c.run('add')).code, 1);
-  assert.match((await c.run('add', 'x', '--for', 'sam', '--team')).err, /not both/);
+  assert.match((await c.run('add', 'x', '--team')).err, /unknown option --team/, 'there are no team todos');
+  assert.match((await c.run('list', '--team')).err, /unknown option --team/);
   assert.match((await c.run('add', 'x', '--for', 'not a login')).err, /GitHub login/);
   assert.match((await c.run('add', 'x', '--link')).err, /--link needs a value/);
   assert.match((await c.run('add', 'x', '--shell')).err, /unknown option --shell/);
@@ -72,17 +72,17 @@ test('todo add refuses what it cannot send, before calling the console', async (
 });
 
 test('todo list prints each todo, and --json the console\'s list', async (t) => {
-  const done = { ...aTodo, id: '0a1b2c3e', owner: null, title: 'Rotate', links: [], doneAt: 1, project: null, steps: [{ text: 'a', done: true }, { text: 'b', done: false }] };
+  const done = { ...aTodo, id: '0a1b2c3e', title: 'Rotate', links: [], doneAt: 1, project: null, steps: [{ text: 'a', done: true }, { text: 'b', done: false }] };
   const c = cliFor(t, [[200, { todos: [aTodo, done] }], [200, { todos: [aTodo] }], [200, { todos: [] }]]);
   const plain = await c.run('list');
   assert.equal(plain.code, 0);
   assert.equal(plain.out, [...todoLines(aTodo), ...todoLines(done)].join('\n') + '\n');
-  assert.match(plain.out, /^0a1b2c3d {2}open {2}@mia {2}Check the export\n {2}web\n {2}https:\/\/github.com\/acme\/web\/issues\/3\n0a1b2c3e {2}done {2}team {2}Rotate\n {2}1\/2 steps\n$/);
+  assert.match(plain.out, /^0a1b2c3d {2}open {2}@mia {2}Check the export\n {2}web\n {2}https:\/\/github.com\/acme\/web\/issues\/3\n0a1b2c3e {2}done {2}@mia {2}Rotate\n {2}1\/2 steps\n$/);
   const json = await c.run('list', '--json');
   assert.deepEqual(JSON.parse(json.out), { event: 'todo-list', console: origin, todos: [aTodo] });
-  const team = await c.run('list', '--team');
-  assert.equal(c.requests[2].url, `${origin}/api/my/todos?scope=team`);
-  assert.equal(team.out, 'The team has no todos.\n');
+  const none = await c.run('list');
+  assert.equal(c.requests[2].url, `${origin}/api/my/todos`);
+  assert.equal(none.out, 'No todos. Add one with: woodshed todo add "<title>"\n');
 });
 
 test('todo done, done --undo and show call the todo\'s own routes', async (t) => {
@@ -136,4 +136,17 @@ test('woodshed todo --help prints its usage', async (t) => {
   const help = await c.run('--help');
   assert.equal(help.code, 0);
   assert.match(help.out, /Usage: woodshed todo/);
+});
+
+test('todo says the console\'s words when Todos are off, for the person or the one named with --for', async (t) => {
+  const c = cliFor(t, [
+    [404, { error: 'Todos are off for you: turn them on in My settings', off: true }],
+    [409, { error: '@sam has Todos off: they turn them on in My settings' }],
+  ]);
+  const off = await c.run('list', '--json');
+  assert.equal(off.code, 3);
+  assert.deepEqual(JSON.parse(off.out), { event: 'error', status: 'off', error: 'Todos are off for you: turn them on in My settings' });
+  const theirs = await c.run('add', 'Review it', '--for', 'sam');
+  assert.equal(theirs.code, 3);
+  assert.match(theirs.err, /@sam has Todos off: they turn them on in My settings/);
 });

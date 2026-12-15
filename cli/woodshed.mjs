@@ -22,7 +22,7 @@
 //                                                     (settings.mjs)
 //   woodshed sign-in push <grok|opencode> [--replace]  this computer's own Grok Build or OpenCode sign-in, saved on
 //                                                     My settings, never printed (agentSignIns.mjs)
-//   woodshed todo list|add|done|show|start             your todos and the team's (todos.mjs)
+//   woodshed todo list|add|done|show|start             your todos (todos.mjs)
 //
 // Every command takes --json. Exit codes: 0 done, 2 waiting on a person (a sign-in or an approval), 3 refused, 1 any
 // other failure.

@@ -5,13 +5,13 @@ import http from 'node:http';
 import { TYPED_WHOLE_CHARS, createSessionStarts, newStartToken, startTokenHash, typedMessage } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
-import { createTodos } from './todos.mjs';
+import { createTodos } from './todos/store.mjs';
 
 const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null, todosOn = undefined } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -44,7 +44,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin, todosOn,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -946,7 +946,7 @@ test('a session the orchestrator started, separate or not, replies to it as any 
 });
 
 // `woodshed-session todo`: the person's todos, as the session's person, with the session as the source.
-test('a session adds a todo for its person, another member or the team, and lists theirs', async (t) => {
+test('a session adds a todo for its person or another member, and lists theirs', async (t) => {
   const { token, session } = holder();
   const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
   todos.add({ by: 'mia', owner: 'mia', title: 'Mia\'s own' });
@@ -961,14 +961,12 @@ test('a session adds a todo for its person, another member or the team, and list
   const forMia = await api.call('POST', '/todos', { token, body: { title: 'Review the export', owner: 'mia' } });
   assert.equal(forMia.body.todo.owner, 'mia');
   assert.equal(forMia.body.todo.createdBy, 'joel');
-  const team = await api.call('POST', '/todos', { token, body: { title: 'Rotate the key', owner: null } });
-  assert.equal(team.body.todo.owner, null);
+  const own = await api.call('POST', '/todos', { token, body: { title: 'Rotate the key', owner: null } });
+  assert.equal(own.body.todo.owner, 'joel', 'no owner is the person\'s own: there are no team todos');
 
   const listed = await api.call('GET', '/todos', { token });
   assert.equal(listed.status, 200);
-  assert.deepEqual(listed.body.todos.map((x) => x.title).sort(), ['Check the export on staging', 'Rotate the key'], 'joel\'s own and the team\'s, never Mia\'s');
-  assert.deepEqual((await api.call('GET', '/todos?scope=team', { token })).body.todos.map((x) => x.title), ['Rotate the key']);
-  assert.equal((await api.call('GET', '/todos?scope=everyone', { token })).status, 400);
+  assert.deepEqual(listed.body.todos.map((x) => x.title).sort(), ['Check the export on staging', 'Rotate the key'], 'joel\'s own, never Mia\'s');
   assert.equal((await api.call('POST', '/todos', { token, body: { title: '  ' } })).status, 400, 'the store\'s own checks answer');
   assert.equal((await api.call('POST', '/todos', { token, body: { title: 'x', links: ['ftp://nope'] } })).status, 400);
 });
@@ -1006,10 +1004,10 @@ test('a tainted session, or a person no longer allowed, adds no todo; a console 
   assert.match(out.body.error, /keeps no todos/);
 });
 
-test('a session whose person can no longer use the console lists no todos, the team\'s included', async (t) => {
+test('a session whose person can no longer use the console lists no todos', async (t) => {
   const { token, session } = holder();
   const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
-  todos.add({ by: 'mia', owner: null, title: 'A new team todo' });
+  todos.add({ by: 'joel', title: 'Added before they left' });
   let member = true;
   const api = await serve({ sessions: [session], todos, allowed: () => member });
   t.after(api.close);
@@ -1054,5 +1052,25 @@ test('a todo for another person goes to them as People spells them, and to nobod
   assert.equal(stranger.status, 400);
   assert.match(stranger.body.error, /@nobody-here is not on this console's People list/);
   assert.equal((await api.call('POST', '/todos', { token, body: { title: 'mine' } })).body.todo.owner, 'joel');
-  assert.equal((await api.call('POST', '/todos', { token, body: { title: 'team', owner: null } })).body.todo.owner, null);
+  assert.equal((await api.call('POST', '/todos', { token, body: { title: 'mine too', owner: 'JOEL' } })).body.todo.owner, 'joel');
+});
+
+test('woodshed-session todo answers only while the person\'s Todos are on, and adds for another only while theirs are', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const on = new Set(['mia']);
+  const api = await serve({ sessions: [session], todos, todosOn: (login) => on.has(login) });
+  t.after(api.close);
+  for (const [method, body] of [['GET', undefined], ['POST', { title: 'x' }]]) {
+    const off = await api.call(method, '/todos', { token, body });
+    assert.equal(off.status, 404, method);
+    assert.deepEqual(off.body, { error: 'Todos are off for you: turn them on in My settings', off: true }, 'the Todos routes\' own words');
+  }
+  on.add('joel');
+  on.delete('mia');
+  const theirs = await api.call('POST', '/todos', { token, body: { title: 'Review it', owner: 'mia' } });
+  assert.equal(theirs.status, 409);
+  assert.equal(theirs.body.error, '@mia has Todos off: they turn them on in My settings');
+  assert.equal(todos.list('mia').length + todos.list('joel').length, 0, 'nothing was added');
+  assert.equal((await api.call('POST', '/todos', { token, body: { title: 'mine' } })).status, 201);
 });

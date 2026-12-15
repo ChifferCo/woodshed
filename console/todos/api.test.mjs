@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTodos } from './todos.mjs';
-import { createTodosApi, todosRoute } from './todosApi.mjs';
+import { createTodos } from './store.mjs';
+import { createTodosApi, todosRoute } from './api.mjs';
 
 function setup({ startSession = null } = {}) {
   const todos = createTodos({ state: {}, save() {} });
@@ -43,7 +43,6 @@ test('a person adds, changes, hands over and finishes a todo through the routes'
   assert.equal((await ask('mia', 'GET', '/api/my/todos')).body.todos.length, 1);
   assert.equal((await ask('sam', 'GET', '/api/my/todos')).body.todos.length, 0);
   assert.equal((await ask('sam', 'GET', `/api/my/todos/${id}`)).code, 404);
-  assert.equal((await ask('mia', 'GET', '/api/my/todos?scope=nope')).code, 400);
 
   assert.equal((await ask('mia', 'POST', `/api/my/todos/${id}`, { steps: ['Make it', 'Save it'] })).body.steps.length, 2);
   assert.equal((await ask('mia', 'POST', `/api/my/todos/${id}/links`, { url: 'nope' })).code, 400);
@@ -90,22 +89,23 @@ test('a handle typed for an owner or a hand-over is kept as People has it, and o
   assert.match((await ask('sam', '/api/my/todos', { title: 'x', owner: 'nobody-here' })).body.error, /not on this console's People list/);
   const mine = await ask('sam', '/api/my/todos', { title: 'Mine' });
   assert.equal((await ask('sam', `/api/my/todos/${mine.body.id}/hand-over`, { to: 'MIA-DEV' })).body.owner, 'Mia-Dev');
-  assert.equal((await ask('Mia-Dev', `/api/my/todos/${mine.body.id}/hand-over`, { to: null })).body.owner, null, 'the team as it is');
+  assert.match((await ask('Mia-Dev', `/api/my/todos/${mine.body.id}/hand-over`, { to: null })).body.error, /GitHub handle/, 'never to the team');
 });
 
-test('a todo shows only the sessions its reader may open, by id too', async () => {
+test('a todo handed over shows only the sessions its new owner may open, by id too', async () => {
   const { ask, todos } = setup();
-  const t = await ask('mia', 'POST', '/api/my/todos', { title: 'Team one', owner: null });
+  const t = await ask('mia', 'POST', '/api/my/todos', { title: 'Mia\'s first' });
   todos.linkSession(t.body.id, 'mia', 'aaaa1111');
   const forMia = (await ask('mia', 'GET', `/api/my/todos/${t.body.id}`)).body;
   assert.deepEqual(forMia.sessions, ['aaaa1111']);
+  await ask('mia', 'POST', `/api/my/todos/${t.body.id}/hand-over`, { to: 'sam' });
   const forSam = (await ask('sam', 'GET', `/api/my/todos/${t.body.id}`)).body;
   assert.deepEqual([forSam.sessions, forSam.sessionViews], [[], []], 'mia\'s private session is not sam\'s to know of');
   assert.ok(!JSON.stringify(forSam).includes('aaaa1111'));
   assert.equal(forSam.tickedPrs, undefined);
 });
 
-test('starting a session on a team todo answers with the todo as the starter may see it', async () => {
+test('starting a session on a todo handed over answers with the todo as its new owner may see it', async () => {
   const todos = createTodos({ state: {}, save() {} });
   const owners = { aaaa1111: 'mia', bbbb2222: 'sam' };
   const api = createTodosApi({
@@ -114,10 +114,11 @@ test('starting a session on a team todo answers with the todo as the starter may
     startSession: async (login, todo) => ({ status: 201, body: { session: { id: 'bbbb2222' }, todo: todos.linkSession(todo.id, login, 'bbbb2222') } }),
     readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; },
   });
-  const t = todos.add({ by: 'mia', owner: null, title: 'Team one' });
+  const t = todos.add({ by: 'mia', title: 'Mia\'s, then sam\'s' });
   todos.linkSession(t.id, 'mia', 'aaaa1111');
   todos.setDone(t.id, null, true, { system: true, why: 'its session\'s pull request merged', prs: ['https://github.com/acme/api/pull/7'] });
   todos.setDone(t.id, 'mia', false);
+  todos.handOver(t.id, 'mia', 'sam');
   const res = {};
   const path = `/api/my/todos/${t.id}/start`;
   await api.handle({ req: { method: 'POST', url: path, body: {} }, res, route: todosRoute(path), login: 'sam' });
@@ -133,4 +134,23 @@ test('a body that is not a JSON object is answered with a 400, never left waitin
     const answer = await ask('mia', 'POST', '/api/my/todos', body);
     assert.deepEqual(answer, { code: 400, body: { error: 'the body is a JSON object' } }, JSON.stringify(body));
   }
+});
+
+test('the routes answer only someone whose Todos are on, and a todo goes only to someone whose are', async () => {
+  const on = new Set(['mia']);
+  const todos = createTodos({ state: {}, save() {} });
+  const api = createTodosApi({ todos, isOn: (login) => on.has(login), readJson: async (req) => req.body ?? {}, reply: (res, code, body) => { res.answer = { code, body }; } });
+  const ask = async (login, method, path, body) => {
+    const res = {};
+    await api.handle({ req: { method, url: path, body }, res, route: todosRoute(path), login });
+    return res.answer;
+  };
+  assert.deepEqual(await ask('sam', 'GET', '/api/my/todos'), { code: 404, body: { error: 'Todos are off for you: turn them on in My settings', off: true } });
+  assert.equal((await ask('sam', 'POST', '/api/my/todos', { title: 'x' })).code, 404);
+  const t = await ask('mia', 'POST', '/api/my/todos', { title: 'Mine' });
+  assert.equal(t.code, 201);
+  assert.deepEqual(await ask('mia', 'POST', `/api/my/todos/${t.body.id}/hand-over`, { to: 'sam' }), { code: 409, body: { error: '@sam has Todos off: they turn them on in My settings' } });
+  assert.equal((await ask('mia', 'POST', '/api/my/todos', { title: 'For sam', owner: 'sam' })).code, 409);
+  on.add('sam');
+  assert.equal((await ask('mia', 'POST', `/api/my/todos/${t.body.id}/hand-over`, { to: 'sam' })).body.owner, 'sam');
 });

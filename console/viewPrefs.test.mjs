@@ -68,3 +68,16 @@ test('Let my sessions arrange my page is on until the person turns it off, each 
   assert.throws(() => prefs.setArrangePage('joel', 'off'), /true or false/);
   assert.equal(store.saves, 2);
 });
+
+test('Todos are off until the person turns them on, and each person\'s own', () => {
+  const store = { state: {}, save() {} };
+  const prefs = createViewPrefs(store);
+  assert.equal(prefs.todosOn('mia'), false);
+  assert.equal(prefs.view('mia').todos, false);
+  assert.equal(prefs.setTodos('mia', true), true);
+  assert.equal(prefs.todosOn('mia'), true);
+  assert.equal(prefs.todosOn('sam'), false, 'nobody else\'s');
+  assert.equal(prefs.setTodos('mia', false), false);
+  assert.equal('todos' in store.state.viewPrefs.mia, false, 'off is kept as nothing');
+  assert.throws(() => prefs.setTodos('mia', 'yes'), /true or false/);
+});

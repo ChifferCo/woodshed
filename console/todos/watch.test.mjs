@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createTodos } from './todos.mjs';
-import { createTodoWatch } from './todoWatch.mjs';
-import { todoPrompt } from './todosApi.mjs';
+import { createTodos } from './store.mjs';
+import { createTodoWatch } from './watch.mjs';
+import { todoPrompt } from './api.mjs';
 
 test('a todo is ticked once a pull request of its session merges, and only then', () => {
   const todos = createTodos({ state: {}, save() {} });

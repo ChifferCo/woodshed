@@ -25,9 +25,9 @@ import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
 import { GAVE_UP_TEXT } from './prMessages.mjs';
 import { allProjects, defaultProject, projectFor, projectNamed } from './projects.mjs';
 import { TAINT_MESSAGE } from './taint.mjs';
-import { MAX_NOTES as MAX_TODO_NOTES, MAX_TITLE as MAX_TODO_TITLE } from './todos.mjs';
+import { MAX_NOTES as MAX_TODO_NOTES, MAX_TITLE as MAX_TODO_TITLE } from './todos/store.mjs';
 import { HANDOFF_FILE, handoffDocument, handoffNote, handoffPrompt } from './handoff.mjs';
-import { mayStartSessions, newStartToken, startTokenHash } from './sessionStarts.mjs';
+import { mayStartSessions, newStartToken, startTokenHash, todosOffFor } from './sessionStarts.mjs';
 import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
@@ -421,7 +421,7 @@ export function createFleet({
   pullWebhooksFlowing = () => false, pullRequests = async () => null, reviewGates = async (name) => withDefaultReview(await pullRequests(name)), projectBlocker = async () => null, githubFor = null,
   consoleLinks = async () => true, newId = newSessionId, ownApp = () => null, reviewerApp = null, repoTriggers = null, reviewAgents = null, reviewSetup = null,
   mcpServers = null, appShares = null, egress = null, teamKey = null, slackLogin = null, provider = null, ownerSlackToken = null, postedHere = POSTED_IN_PROCESS,
-  todos = null,
+  todos = null, todosOn = () => true,
 }) {
   const { state } = store;
   // A shared session's agent: claude unless it names another (Codex runs on OpenAI's key, through the console).
@@ -3242,9 +3242,10 @@ export function createFleet({
   }
 
   /**
-   * A todo for the commenter (todos.mjs), with the issue or pull request linked and `source: github`, and a short reply
+   * A todo for the commenter (todos/store.mjs), with the issue or pull request linked and `source: github`, and a short reply
    * on it. The title is what follows `todo`, else the issue's own. Write access was asked already, as for any
-   * `/woodshed` comment; a commenter who is not on People gets nothing, since they could never see it.
+   * `/woodshed` comment; a commenter who is not on People gets nothing, since they could never see it, and one whose
+   * Todos switch on My settings is off is told so on the issue.
    */
   async function todoFromComment({ number, login, commentId }, { title, notes }, gh, project) {
     const ignored = (reason) => {
@@ -3260,6 +3261,8 @@ export function createFleet({
     const named = (title || String(issue?.title ?? '').trim() || `${project.repo}#${number}`).slice(0, MAX_TODO_TITLE);
     let added;
     try {
+      // Only while the commenter's own Todos switch on My settings is on, as every Todos route asks (viewPrefs.mjs).
+      if (!todosOn(login)) throw Object.assign(new Error(todosOffFor(login)), { shown: true, status: 409 });
       added = todos.add({
         by: login, owner: login, title: named, notes: notes.slice(0, MAX_TODO_NOTES), project: project.name, links: [url],
         source: { kind: 'github', url },

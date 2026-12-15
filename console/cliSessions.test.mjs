@@ -7,7 +7,7 @@ import { createCliSignIn } from './cliSignIn.mjs';
 import { carriesCliToken, cliMayCall } from './cliSessions.mjs';
 import { createHandler } from './server.mjs';
 import { createViewPrefs } from './viewPrefs.mjs';
-import { createTodos } from './todos.mjs';
+import { createTodos } from './todos/store.mjs';
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -397,13 +397,16 @@ test('Let my sessions arrange my page is a page write of the person\'s own, and 
 test('woodshed todo: the token lists, shows, adds, ticks off and starts on its person\'s todos, and removes none', async (t) => {
   const todos = createTodos({ state: {}, save() {} });
   todos.add({ by: 'octocat', owner: 'octocat', title: 'Octocat\'s own' });
-  const { call } = await consoleFor(t, { todos });
+  const { call, viewPrefs } = await consoleFor(t, { todos, prefs: true });
+  const off = await call('/api/my/todos');
+  assert.deepEqual([off.status, off.body.off], [404, true], 'Todos are off until the person turns them on');
+  viewPrefs.setTodos('mia-dev', true);
   const added = await call('/api/my/todos', { method: 'POST', body: { title: 'Check the export', links: ['https://github.com/acme/app/issues/3'], source: 'cli' } });
   assert.equal(added.status, 201);
   assert.equal(added.body.owner, 'mia-dev');
   assert.deepEqual(added.body.source, { kind: 'cli' });
   const listed = await call('/api/my/todos');
-  assert.deepEqual(listed.body.todos.map((x) => x.title), ['Check the export'], 'only the token\'s person\'s and the team\'s');
+  assert.deepEqual(listed.body.todos.map((x) => x.title), ['Check the export'], 'only the token\'s person\'s');
   assert.equal((await call(`/api/my/todos/${added.body.id}`)).body.title, 'Check the export');
   const done = await call(`/api/my/todos/${added.body.id}/done`, { method: 'POST', body: { done: true } });
   assert.equal(done.status, 200);
