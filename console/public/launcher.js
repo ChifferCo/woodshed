@@ -4,7 +4,8 @@
 // skills on `/`. The session it starts is private to whoever is signed in and
 // runs on their own Claude token or Codex sign-in, or their own Grok Build or OpenCode sign-in
 // (shared/agents.cjs), so without one the form says where to save it instead. Built once and kept
-// across the page's refreshes, so nothing typed into it is lost.
+// across the page's refreshes, so nothing typed into it is lost, and its prompt and branch are kept in the browser tab
+// for when you leave for another page and come back.
 (function () {
   'use strict';
   const W = window.Woodshed;
@@ -22,6 +23,8 @@
     grok: 'Grok Build, on your own xAI sign-in', opencode: 'OpenCode, on the providers you signed in to',
     antigravity: 'Antigravity CLI, on your Google plan or the team key',
   };
+  // Where New session keeps what is typed into it until it starts (KEPT_KEYS in common.js drops it at sign-out).
+  const DRAFT_KEY = 'woodshed-new-session-draft';
   const AGENTS = A.AGENT_IDS.map((id) => [id, A.agent(id).name, AGENT_WORDS[id] ?? A.agent(id).product]);
   // What each permission mode does, in an agent that is not Claude Code or Codex (the entrypoint's mapping onto its flags).
   const OWN_MODE_WORDS = {
@@ -889,6 +892,34 @@
         h('p', { class: 'sub' }, 'Private to you: nobody else can see it or open it, and the console comments nothing on GitHub. The agent still pushes its branch and opens a PR, as every session does.')),
       noToken, form);
 
+    // What is typed is kept in this browser tab until it starts (sessionStorage, under the login that typed it), so
+    // leaving New session for another page, My settings say, and coming back finds it there. Sign out drops it, and
+    // another login reads none of it (KEPT_KEYS in common.js).
+    const login = document.querySelector('meta[name="woodshed-login"]')?.content ?? null;
+    function keepDraft() {
+      if (W.signingOut()) return;
+      try {
+        if (prompt.value || workOn.value) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ login, prompt: prompt.value, workOn: workOn.value }));
+        else window.sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // A private window keeps the draft for this page only.
+      }
+    }
+    try {
+      const kept = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || 'null');
+      if (kept && kept.login === login) {
+        prompt.value = kept.prompt || '';
+        workOn.value = kept.workOn || '';
+      }
+    } catch {
+      // Nothing kept.
+    }
+    prompt.addEventListener('input', keepDraft);
+    workOn.addEventListener('input', keepDraft);
+    workOn.addEventListener('change', keepDraft);
+    // A skill picked from `/`, words dictated or a pull request picked set the value without an input event.
+    window.addEventListener('pagehide', keepDraft);
+
     // A pull request from the rail arrives as /?on=PR%20%23123, on a page load or a move to / in place.
     function applyQuery() {
       const asked = new URLSearchParams(window.location.search);
@@ -925,6 +956,7 @@
         // The page stays: the form is emptied for the next one, whose files those were not.
         prompt.value = '';
         workOn.value = '';
+        keepDraft();
         pulls.refresh();
         attachments.clear();
         start.disabled = false;

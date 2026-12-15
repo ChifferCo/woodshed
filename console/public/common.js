@@ -2363,7 +2363,7 @@
   function signingOut() {
     return signedOut;
   }
-  const KEPT_KEYS = ['woodshed-last', 'woodshed-session-tabs', 'woodshed-session-leaving'];
+  const KEPT_KEYS = ['woodshed-last', 'woodshed-session-tabs', 'woodshed-session-leaving', 'woodshed-new-session-draft'];
   function forgetSignedIn() {
     signedOut = true;
     try {
