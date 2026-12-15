@@ -1398,6 +1398,37 @@ browser's until one is picked), **Outside those hours** (`wake` or `off`) and **
   starts`, `not told, its messages say it already` (running, with only questions asked of it), or `not woken` with `why`; and
   `userSettings: orchestrator changed` with what was saved.
 
+### Todos from GitHub, the command line and sessions
+
+Beside the Todos drawer, three places add todos (`console/todos/store.mjs`), each through its own sign-in and each marked
+with where it came from (`source.kind`). Each adds a todo only for a person whose Todos switch on My settings is on
+(`viewPrefs.todosOn`, passed in from `installation.mjs`), with the Todos routes' own words: `Todos are off for you: turn
+them on in My settings` for the asker, `@<login> has Todos off: they turn them on in My settings` for another member.
+
+- **A `/woodshed todo [title]` comment** on an issue or pull request adds a todo for whoever commented, with the issue
+  linked and `source: {kind: 'github', url}`, and starts no session (`fleet.mjs`, `todoFromComment`). The title is the
+  rest of the comment's first line, else the issue's own title; further lines are its notes. The console reacts to the
+  comment and replies `Added to @<login>'s todos.` It takes the same path as any `/woodshed` comment: the webhook's or the
+  poll's, whichever comes first (`claimComment`), the repo's switch for comments (Sessions from GitHub on its settings
+  page), and the same write-access check; a commenter who is not on People gets nothing, since they could never see
+  it, and one whose Todos are off is told so on the issue. The console logs `fleet: todo added from a comment` with the issue, the login and the todo's id, `fleet: todo
+  comment ignored` with why, and `fleet: todo from a comment refused` with the store's reason (also replied on the
+  issue). The Webhook events page records it with the outcome `todo`.
+- **`woodshed todo`** on a person's computer (cli/README.md, "Todos"): `list`, `add` (marked `source: cli`), `show`,
+  `done` and `start`, through `/api/my/todos` with the command line's token (`cliSessions.mjs` lists the routes; a
+  todo's removal, hand-over and edits are the page's alone).
+- **`woodshed-session todo add|list`** in a My Woodshed session (`session/startSessions.mjs`), on its start token, through
+  the session API's `GET` and `POST /todos` (`sessionStarts.mjs`). It acts as the session's person: a todo is theirs
+  unless `--for <login>` names another member (as People spells them; anyone else is refused, and one whose Todos are
+  off answers 409), and says it came from the session, `{kind: 'session', sessionId}`,
+  or from their orchestrator, `{kind: 'orchestrator', sessionId}`. A session that has seen production data is refused
+  with 403, as its other calls are, so nothing it saw reaches a todo: an add is asked again right before it is made,
+  so a lockdown that started while the call was on its way refuses it too. Both routes ask, as the session's other
+  writes do, that its person is still on People and still writes to the repo, and both answer 404 `off: true` while
+  the person's Todos are off. Its orchestrator adds one when its person says
+  "remind me to…" (`session/orchestrator.md`), and may mention one left open for days in their working hours. The
+  console logs `sessionStarts: todo added` with the session and the todo, or `sessionStarts: todo refused` with why.
+
 ### Sessions that start sessions
 
 Claude in a My Woodshed session can hand a piece of work to a new session of the same person's: asked to "open a

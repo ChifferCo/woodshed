@@ -40,6 +40,11 @@
 //   GET  /api/review-readiness?repo=        woodshed review enable and status: whether a repo of theirs can be
 //                                           reviewed in a session, and what is missing (reviewReadiness.mjs)
 //   GET  /api/cli/config, and a few My settings writes   woodshed config: their choices, never a secret (cliConfig.mjs)
+//   GET  /api/my/todos, /api/my/todos/<id>  woodshed todo list and show: their own todos (todos/api.mjs)
+//   POST /api/my/todos                      woodshed todo add, marked `source: cli`
+//   POST /api/my/todos/<id>/done|start      woodshed todo done and start: ticked off or opened again, and a private
+//                                           session on it, as the todo's page does. Never its removal or hand-over,
+//                                           which stay on the page
 //   POST /api/my/agent-auth/<agent>         woodshed sign-in push, and setup: their own Grok Build or OpenCode sign-in
 //                                           from this computer's file, saved as My settings' Save does (setAgentAuth,
 //                                           its turn and checkSignIn). The token's own person's alone: the path names no
@@ -84,6 +89,9 @@ const ROUTES = [
   ['GET', /^\/api\/sessions\/[0-9a-f]{8}\/agents$/],
   ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/agents$/],
   ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/agents\/agent-[2-9]\/stop$/],
+  ['GET', /^\/api\/my\/todos(\/[0-9a-f]{8})?$/],
+  ['POST', /^\/api\/my\/todos$/],
+  ['POST', /^\/api\/my\/todos\/[0-9a-f]{8}\/(done|start)$/],
   ['GET', /^\/api\/review-readiness$/],
   ['POST', CLI_AGENT_AUTH_RE],
   ...CONFIG_ROUTES,

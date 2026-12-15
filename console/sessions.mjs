@@ -103,6 +103,19 @@ export function parseCommand(body) {
   return match ? { text: match[1].trim() } : null;
 }
 
+/**
+ * A `/woodshed todo [title]` comment: a todo for its commenter, with the issue or pull request linked, and no session.
+ * @param {string} text  what follows `/woodshed` (parseCommand)
+ * @returns {{title: string, notes: string}|null}  null unless the text starts with the word `todo`; `title` is the rest
+ *   of its first line (empty: the issue's own title is used), `notes` the lines after it
+ */
+export function parseTodoCommand(text) {
+  const match = /^todo(?:[ \t]+|(?=\r?\n)|$)([\s\S]*)$/i.exec(String(text ?? '').trim());
+  if (!match) return null;
+  const [first = '', ...rest] = match[1].replace(/^[ \t]+/, '').split(/\r?\n/);
+  return { title: first.trim(), notes: rest.join('\n').trim() };
+}
+
 /** @returns {string|null}  the `owner/name` of a pull request's URL on GitHub */
 export function pullRepo(prUrl) {
   return /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/\d+$/.exec(String(prUrl ?? ''))?.[1] ?? null;

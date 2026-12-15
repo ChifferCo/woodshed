@@ -24,7 +24,7 @@ test('every command the help lists is in the catalogue, and every entry is in it
   for (const sub of [...(await help('session')).matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1])) {
     assert.ok([...names].some((n) => n.startsWith(`session ${sub}`)), `woodshed session ${sub} is in its help but not in commands.mjs`);
   }
-  for (const group of ['review', 'config', 'repo']) {
+  for (const group of ['review', 'config', 'repo', 'todo']) {
     const text = await help(group);
     for (const entry of COMMANDS.filter((e) => e.path[0] === group && e.path[1] && !e.path[1].startsWith('<'))) {
       assert.match(text, new RegExp(`\\b${entry.path[1]}\\b`), `${commandName(entry)} is not in woodshed ${group} --help`);
@@ -36,7 +36,7 @@ test('every command the help lists is in the catalogue, and every entry is in it
 test('each option the catalogue names is in its command\'s help', async () => {
   const top = await help();
   for (const entry of COMMANDS) {
-    const own = ['session', 'review', 'config', 'repo', 'move', 'setup', 'sign-in'].includes(entry.path[0]) ? await help(entry.path[0]) : '';
+    const own = ['session', 'review', 'config', 'repo', 'move', 'setup', 'sign-in', 'todo'].includes(entry.path[0]) ? await help(entry.path[0]) : '';
     for (const o of entry.options ?? []) {
       assert.ok(`${own}\n${top}`.includes(`--${o.name}`), `--${o.name} of ${commandName(entry)} is not in its help`);
     }
@@ -82,14 +82,14 @@ const SAMPLE = {
   id: 'aaaa0001', repo: 'acme/app', line: 'true', prompt: 'fix it', message: 'look', key: 'terminal', value: 'tmux', target: 'aaaa0001', pulls: ['12'],
   branch: 'main', model: 'opus', effort: 'high', mode: 'auto', name: 'app2', app: 'web', path: '/a', revoke: 'aaaa0002', 'idle-hours': '2',
   'lifetime-hours': '3', kind: 'review,qa', every: '15', terminal: 't3', tab: 'main', space: 'api', to: 'new', rerun: '[qa]', dir: '.', only: ['skills'],
-  'own-files': '.', wait: '5m', reviews: 'both', 'review-prs': 'none', from: 'herdr', note: '-what is left', agent: 'claude',
+  'own-files': '.', title: 'ship it', link: 'https://github.com/o/r/issues/1', for: 'mia', project: 'web', wait: '5m', reviews: 'both', 'review-prs': 'none', from: 'herdr', note: '-what is left', agent: 'claude',
 };
 // A value that is the command's own form, where the one above is not.
 const SAMPLE_FOR = { 'session connect': { agent: 'agent-2' } };
 // What a command needs besides the option under test, for its parser to take it.
 const BASE = { move: { from: 'herdr', to: 'new', space: 'api' }, 'session agent stop': {}, 'sign-in push': { agent: 'grok' }, 'session agent': { agent: undefined } };
 // What the parsers say when they do not take the words: never what a test of the catalogue's own sees.
-const PARSE_FAILED = /unknown option|Unknown setup option|unexpected |needs a value|takes no value|goes with|is for |takes one of|takes a session id|takes one session id|Usage:|too many words/;
+const PARSE_FAILED = /give one todo's id|give the todo's title|unknown option|Unknown setup option|unexpected |needs a value|takes no value|goes with|is for |takes one of|takes a session id|takes one session id|Usage:|too many words/;
 
 test('every parser takes each of its command\'s options, as argvOf writes them', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'commands-'));

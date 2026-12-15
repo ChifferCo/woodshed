@@ -17,6 +17,12 @@
 //   woodshed-session agent new [--agent claude|codex] [--model M] [--effort E] ("prompt" | --prompt-file F | -) [--wait]
 //   woodshed-session agent list | send <agent-N> "<message>" [--wait] | read <agent-N> [--last N] | stop <agent-N>
 //   woodshed-session image [--wait [--timeout M]] [--json]
+//   woodshed-session todo add "<title>" [--link <url>]... [--for <login>] [--notes "..."]
+//   woodshed-session todo list [--json]
+//
+// `todo` is the person's todos (console/todos/store.mjs), through the same start token: one added here is their own (or
+// another member's with --for), and says it came from this session, or from the person's orchestrator when this is it.
+// Both need the person's Todos switch on My settings on, and --for that member's.
 //
 // `image` is any session's, not only a My Woodshed one's: it asks the session API's GET /image-builds with the session's
 // own SESSION_TOKEN (console/sessionApi.mjs) about the image builds of its own repo, where the console's program
@@ -96,6 +102,13 @@ Commands:
       --wait             wait until the newest build is pushed or failed, and no newer one is still wanted, rather
                          than start sessions that fail on an old image (exit 0 pushed, 1 failed or still not done)
       --timeout <min>    how long --wait waits (default ${IMAGE_WAIT_DEFAULT_MIN}, at most ${IMAGE_WAIT_MAX_MIN})
+  todo add "<title>"     add a todo for your person: a follow-up they asked to be reminded of, or one this work
+                         leaves for later. It says it came from this session
+      --link <url>       a link it is about: an issue, a pull request, a Slack thread (repeat it for more)
+      --for <login>      another member's todo instead
+      --notes "<text>"   more than the title
+  todo list              your person's open and recently done todos
+                         (todo needs your person's Todos switch on My settings on, and --for that member's)
   --json                 print the console's answer as JSON`;
 
 class Refused extends Error {}
@@ -105,7 +118,7 @@ export function parseArgs(argv) {
   const [command = null, ...words] = argv;
   const flags = { json: false };
   const args = [];
-  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout', '--tab']);
+  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout', '--tab', '--for', '--notes']);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === '--') {
@@ -119,6 +132,10 @@ export function parseArgs(argv) {
     else if (word === '--all') flags.all = true;
     else if (word === '--separate') flags.separate = true;
     else if (word === '--question') flags.question = true;
+    else if (word === '--link') {
+      if (i + 1 >= words.length) throw new Refused('--link needs a value');
+      flags.links = [...(flags.links ?? []), words[++i]];
+    }
     else if (word === '--beside' || word === '--below' || word === '--replace') {
       if (flags.where && flags.where !== word.slice(2)) throw new Refused('give one of --beside, --below and --replace');
       flags.where = word.slice(2);
@@ -144,6 +161,19 @@ export function describe(s) {
   if (s.lastMessage) lines.push(`  last: ${s.lastMessage.split('\n')[0].slice(0, 200)}`);
   if (s.tainted) lines.push('  has seen production data: what it says stays on the console');
   lines.push(...memoryLines(s.memory));
+  return lines;
+}
+
+// What a teammate typed is never a terminal's control: no escape sequence, newline or direction mark reaches it.
+// eslint-disable-next-line no-control-regex
+const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const plain = (text, most = 500) => String(text ?? '').replace(UNPRINTABLE_RE, ' ').slice(0, most);
+
+/** @returns {string[]}  the lines `todo list` prints for one todo, with no control character of what was typed */
+export function todoLines(t) {
+  const lines = [`${plain(t.id, 8)}  ${t.doneAt ? 'done' : 'open'}  @${plain(t.owner, 39)}  ${plain(t.title, 300)}`];
+  for (const link of t.links ?? []) lines.push(`  ${plain(link.url, 1000)}`);
+  if (t.sessions?.length) lines.push(`  sessions: ${plain(t.sessions.join(', '), 300)}`);
   return lines;
 }
 
@@ -177,7 +207,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     say(USAGE);
     return command || flags.help ? 0 : 2;
   }
-  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'show', 'agent', 'image'].includes(command)) {
+  if (!['new', 'list', 'get', 'send', 'reply', 'wait', 'read', 'stop', 'resume', 'rename', 'show', 'agent', 'image', 'todo'].includes(command)) {
     stderr.write(`woodshed-session: unknown command ${command}\n\n${USAGE}\n`);
     return 2;
   }
@@ -242,6 +272,29 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     else said = words.join(' ');
     if (!said.trim()) throw new Refused(missing);
     return said;
+  }
+
+  // ---- the person's todos (console/sessionStarts.mjs /todos) ----
+  async function todoCommand([sub, ...rest]) {
+    if (sub === 'list') {
+      if (rest.length) throw new Refused('woodshed-session todo list takes no words');
+      const { todos = [] } = await call('GET', '/todos');
+      if (flags.json) return say(JSON.stringify({ todos })), 0;
+      say(todos.length ? todos.map((t) => todoLines(t).join('\n')).join('\n') : 'Your person has no todos.');
+      return 0;
+    }
+    if (sub === 'add') {
+      const title = rest.join(' ').trim();
+      if (!title) throw new Refused('give the todo\'s title: woodshed-session todo add "<title>" [--link <url>] [--for <login>]');
+      if (flags.for !== undefined && !/^@?[A-Za-z0-9-]{1,39}$/.test(flags.for)) throw new Refused('--for is a GitHub login');
+      const owner = flags.for !== undefined ? { owner: flags.for.replace(/^@/, '') } : {};
+      const { todo } = await call('POST', '/todos', { title, ...owner, ...(flags.links ? { links: flags.links } : {}), ...(flags.notes ? { notes: flags.notes } : {}) });
+      if (flags.json) return say(JSON.stringify({ todo })), 0;
+      const whose = `@${todo.owner}'s todos`;
+      say(`Added to ${plain(whose, 60)}: ${plain(todo.id, 8)}  ${plain(todo.title, 300)}`);
+      return 0;
+    }
+    throw new Refused('woodshed-session todo add "<title>" [--link <url>] [--for <login>] | todo list');
   }
 
   // ---- agents beside this session's own (console/sessionStarts.mjs /agents, statusd's agents.mjs) ----
@@ -442,6 +495,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       return 0;
     }
     if (command === 'agent') return await agentCommand(args);
+    if (command === 'todo') return await todoCommand(args);
     if (command === 'rename') {
       const [first, ...rest] = args;
       const other = ID_RE.test(first ?? '') && rest.length ? first : null;

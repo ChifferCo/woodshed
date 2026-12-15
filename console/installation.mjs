@@ -47,7 +47,7 @@ import { createGrokModels } from './grokModels.mjs';
 import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
-import { createSessionStarts, startTokenHolder } from './sessionStarts.mjs';
+import { createSessionStarts, peopleSpelling, startTokenHolder } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
 import { createConsoleSettings, liveConfig } from './consoleSettings.mjs';
 import { CHECK_EVERY_MS, createWoodshedUpdate } from './woodshedUpdate.mjs';
@@ -499,6 +499,11 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // Made below, once sign-in and the view prefs are; the fleet asks it only on status reads, after the start.
   let projectAccess = null;
   let readiness = null;
+  // Each person's view preferences (viewPrefs.mjs), Todos' switch among them, which the todos' capture paths ask.
+  const viewPrefs = createViewPrefs(store);
+  // Each person's own todos (todos/store.mjs), kept with the rest of the console's state. Made before the fleet, which
+  // adds one for a `/woodshed todo` comment.
+  const todos = createTodos(store);
   const fleet = createFleet({
     // The repos a session's owner may start on, where it may report a pull request opened from another clone.
     startableRepos: async (login) => (projectAccess ? (await projectAccess.startable(login)).map((p) => p.repo) : []),
@@ -511,6 +516,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     ownApp: () => appIdentity.known(),
     reviewerApp,
     repoTriggers,
+    todos, todosOn: (login) => viewPrefs.todosOn(login),
     reviewAgents,
     // What is missing on the console's side for a repo's reviews (reviewReadiness.mjs), asked when a review ends.
     reviewSetup: async (project) => (readiness ? (await readiness.check(project.repo, { projects: allProjects(config) })).missing : null),
@@ -614,9 +620,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     projectDatabases: projectReader.databases,
   });
   await dbRestore.recover();
-  const viewPrefs = createViewPrefs(store);
-  // Each person's own todos (todos/store.mjs), kept with the rest of the console's state.
-  const todos = createTodos(store);
+  // Ticks a todo off when its session's pull request merges (todos/watch.mjs); `todos` itself is made before the fleet.
   const todoWatch = createTodoWatch({ todos, find: (id) => fleet.find(id), prView: (url) => prChips.view(url) });
   // The Review tab reads the session's branch on its project's repo.
   const reviewSources = new Map();
@@ -706,6 +710,10 @@ export async function createInstallation({ config: loaded, store, provider, trus
     orchestratorOf: (login) => (orchestrators && userSettings.orchestrator(login).on ? orchestrators.sessionOf(login) : null),
     // On but never run: a session's message waits for it on the session, and a question starts it (orchestrator.mjs).
     orchestratorOn: (login) => Boolean(orchestrators) && userSettings.orchestrator(login).on,
+    // `woodshed-session todo`: the person's todos, added to with the session as the source; another person's, as People
+    // spells them.
+    todos,
+    memberLogin: peopleSpelling(members), todosOn: (login) => viewPrefs.todosOn(login),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,

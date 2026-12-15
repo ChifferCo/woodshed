@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  parseCommand, publicSession, sharedRunningCount, routeQa, routeTrigger, sessionsToStart, statusUpdate, woodshedRunsOn, stopReason, pauseAt, withSessionLimits, canSee, activePrivateCount, parseWorkOn, sessionOptions,
+  parseCommand, parseTodoCommand, publicSession, sharedRunningCount, routeQa, routeTrigger, sessionsToStart, statusUpdate, woodshedRunsOn, stopReason, pauseAt, withSessionLimits, canSee, activePrivateCount, parseWorkOn, sessionOptions,
   keptIds, pullNumber, planUsageFrom, sessionLink,
   agentsFrom, runsCodex,
 } from './sessions.mjs';
@@ -13,6 +13,17 @@ const LIMITS = { idleMs: 2 * HOUR, lifetimeMs: 8 * HOUR, startTimeoutMs: 15 * 60
 function session(fields) {
   return { id: 'aaaaaaaa', kind: 'issue', number: 1, status: 'running', createdAt: '2026-10-21T10:00:00.000Z', ...fields };
 }
+
+test('parseTodoCommand reads `todo` and its title from what follows /woodshed', () => {
+  assert.deepEqual(parseTodoCommand('todo Check the tags'), { title: 'Check the tags', notes: '' });
+  assert.deepEqual(parseTodoCommand('TODO   Check\nOn staging\r\nand prod'), { title: 'Check', notes: 'On staging\nand prod' });
+  assert.deepEqual(parseTodoCommand('todo'), { title: '', notes: '' });
+  assert.deepEqual(parseTodoCommand('todo\nthe notes'), { title: '', notes: 'the notes' });
+  assert.equal(parseTodoCommand('todos are nice'), null);
+  assert.equal(parseTodoCommand('fix the todo list'), null);
+  assert.equal(parseTodoCommand(''), null);
+  assert.deepEqual(parseTodoCommand(parseCommand('/woodshed todo Ship it').text), { title: 'Ship it', notes: '' });
+});
 
 test('parseCommand reads /woodshed at the start of a comment', () => {
   assert.deepEqual(parseCommand('/woodshed go with option 1'), { text: 'go with option 1' });
