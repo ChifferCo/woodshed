@@ -213,7 +213,7 @@ test('a failed or skipped suite is handed to the session once for each commit', 
   await failed.announcer.check();
   assert.equal(failed.told.length, 1);
   assert.match(failed.told[0], /^The e2e suite failed on PR #7 at abc: e2e run \(4\/4\) https:\/\/github\.com\/acme\/app\/runs\/4\./);
-  assert.match(failed.told[0], /push a commit whose subject has \[e2e\]\./);
+  assert.match(failed.told[0], /push a commit whose subject has \[review\]\[e2e\]\./);
   failed.advance(MINUTE);
   await failed.announcer.check();
   assert.equal(failed.told.length, 1);
@@ -224,7 +224,7 @@ test('a failed or skipped suite is handed to the session once for each commit', 
   assert.match(skipped.told[0], /^The e2e suite was skipped on PR #7 at abc/);
   assert.match(skipped.told[0], /whose subject does not have \[e2e\]/);
   assert.match(skipped.told[0], /gh run list --workflow=e2e\.yml --branch/);
-  assert.match(skipped.told[0], /git commit --allow-empty -m "\[review\]\[e2e\] Run the e2e suite"/);
+  assert.match(skipped.told[0], /git commit --allow-empty -m '\[review\]\[e2e\] Run the e2e suite'/);
   assert.match(skipped.told[0], /Needs a human:.*Started by @/s, 'a stuck session tags whoever started it');
 
   const draft = setup({ runs: [UNEXPANDED_SKIP] });
@@ -595,7 +595,7 @@ test('a suite without a re-run tag tells the session to push a commit, with no t
   await announcer.track({ id: 's1', prUrl: 'https://github.com/acme/app/pull/7', createdAt: '2026-10-26T11:00:00Z' });
   await announcer.check();
   assert.doesNotMatch(told[0], /\[e2e\]|\[review\]|subject does not have/);
-  assert.match(told[0], /git commit --allow-empty -m "Run the e2e suite"/);
+  assert.match(told[0], /git commit --allow-empty -m 'Run the e2e suite'/);
 });
 
 test('another project\'s pull request is read on its repo, with its gates, and a webhook marks it by project', async () => {
