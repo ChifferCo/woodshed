@@ -48,6 +48,11 @@
     return STATES[2];
   }
 
+  /** Whether the box offers the list at all: it is one of the person's own private sessions. */
+  function offered(data, W, box) {
+    return Boolean(data?.login && box?.owner && W.sameLogin(box.owner, data.login));
+  }
+
   /**
    * The sessions the list offers: the person's own private ones (`owner` is them) that are not stopped or stopping,
    * not the orchestrator and not the session the box is in, needs you first, then working and waiting, then done, the
@@ -57,11 +62,6 @@
    * @param {{id: string, owner?: string|null}|null} box  the session the box is in (an agent beside one: `<id>~agent-N~…`)
    * @returns {{id: string, title: string, state: {key: string, word: string}, pr: string|null, prUrl: string|null}[]}
    */
-  /** Whether the box offers the list at all: it is one of the person's own private sessions. */
-  function offered(data, W, box) {
-    return Boolean(data?.login && box?.owner && W.sameLogin(box.owner, data.login));
-  }
-
   function candidates(data, W, box = null) {
     const login = data?.login;
     if (!offered(data, W, box)) return [];

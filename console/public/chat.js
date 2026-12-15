@@ -387,10 +387,12 @@
       h('span', { class: 'mention-id' }, c.id),
       h('span', { class: 'mention-pr' }, c.pr ?? '')));
       const empty = all.length ? `No session of yours matches “${typed}”.` : 'You have no other running session.';
-      mentionMenu.replaceChildren(
+      // replaceChildren writes a null as the text "null": only what is drawn goes in.
+      mentionMenu.replaceChildren(...[
         h('div', { class: 'mention-head', 'aria-hidden': 'true' }, h('b', null, 'Mention a session'), h('span', null, typed ? `“${typed}”` : 'Yours, needs you first')),
         ...(rows.length ? rows : [h('p', { class: 'mention-note', role: 'presentation' }, empty)]),
-        narrow.matches ? null : h('p', { class: 'mention-keys', 'aria-hidden': 'true' }, '↑↓ to move · Enter to pick · Esc to close'));
+        narrow.matches || !rows.length ? null : h('p', { class: 'mention-keys', 'aria-hidden': 'true' }, '↑↓ to move · Enter to pick · Esc to close'),
+      ].filter(Boolean));
       mentionMenu.hidden = false;
       field.setAttribute('aria-expanded', 'true');
       const active = mentionMatches[mentionActive];
