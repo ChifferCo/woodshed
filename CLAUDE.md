@@ -18,8 +18,8 @@ is applied (`docs/reference.md` here, then `console/`, `session/` and
   key for its app's own LLM calls, on an IAM user that can do nothing else, which replaces a direct LLM provider key.
   That user has no console login and no access keys, and its policy has two statements: `bedrock:CallWithBearerToken`
   on `Resource: "*"` (it takes no other), and `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` only on
-  the ARNs of the Anthropic foundation models and inference profiles the app calls, a cross-region profile's models in
-  each Region it routes to, and a global profile's models by their Region-less ARN too (`anthropic.claude-*` models and their own profiles at most; never `*`, a custom model or
+  the ARNs of the Anthropic and OpenAI foundation models and inference profiles the app calls, a cross-region profile's models in
+  each Region it routes to, and a global profile's models by their Region-less ARN too (`anthropic.claude-*` and `openai.gpt-*` models and their own profiles at most; never `*`, a custom model or
   provisioned throughput): another project's models and capacity in the same account stay out of its reach.
   The one other exception is a person's own MCP sign-in in their private
   sessions: the default plugins (`session/defaultPlugins.mjs`, Slack's MCP)
