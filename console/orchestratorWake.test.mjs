@@ -460,7 +460,8 @@ test('a tainted session\'s note names its state only, never what its agent said'
   await run.read();
   const told = run.typed.filter((t) => t.id === o.id).map((t) => t.text);
   assert.deepEqual(told, [`[Woodshed] Needs your person: "Check prod" (${a.id}) asks a question or waits for an approval.`]);
-  assert.doesNotMatch(told[0], /42|1,234/);
+  // Without the session's own id, which is random and may hold a 42 of its own (9c42666f).
+  assert.doesNotMatch(told[0].replace(a.id, ''), /42|1,234/);
 });
 
 test('an orchestrator on but never run gets a session\'s `reply --question`, and is started for it', async () => {
