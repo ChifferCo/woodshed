@@ -76,6 +76,10 @@ export const COMMANDS = [
   },
   { path: ['logout'], effect: 'destructive', needs: 'computer', why: 'it ends the token this computer keeps', about: 'sign out of the console, here and at the console' },
   { path: ['status'], effect: 'read', about: 'the console, its org, who is signed in, and the hc found here (Herdr\'s, for session herdr)' },
+  {
+    path: ['update'], effect: 'change', needs: 'computer', why: 'it replaces the command line installed on the person\'s computer',
+    about: 'install the newest woodshed CLI from where the installer got this one, checked against its SHA-256',
+  },
   { path: ['repo', 'list'], effect: 'read', about: 'the console\'s repos and which repos you can add' },
   {
     path: ['repo', 'add', '<repo>'], effect: 'change', about: 'add a repo, optionally with a different project name',
