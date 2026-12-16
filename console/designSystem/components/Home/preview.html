@@ -1,4 +1,4 @@
-<!-- @dsCard group="Pages" height=1500 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the Inbox of what needs you: Needs you, Ready to merge and Needs a fix as cards that hold their controls; a session opened in the panel from its Inbox card, dragged wider by its divider; the empty Inbox; a narrow pane; and the phone's sheet" -->
+<!-- @dsCard group="Pages" height=1720 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the Inbox of what needs you: Needs you, Ready to merge and Needs a fix as cards that hold their controls, then every session of yours in the rail's zones, a row each that opens it in the panel, Stopped folded; a session opened in the panel from its Inbox card, dragged wider by its divider; the empty Inbox; a narrow pane; and the phone's sheet" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5;display:flex;flex-direction:column;gap:16px}
@@ -49,14 +49,29 @@
  .answer span{flex:1;border:1px solid var(--line);border-radius:4px;padding:5px 10px;font-size:13px;color:var(--meta);background:var(--ground)}
  .foot{font:400 11.5px/1.5 "Red Hat Mono",monospace;color:var(--meta)}
  .empty{font-size:14px;color:var(--sub)}
+ .list{display:flex;flex-direction:column;gap:4px;padding-top:14px;border-top:1px solid var(--line-soft)}
+ .ltitle{padding:0 2px;font-size:13px;font-weight:600;color:var(--sub)}
+ .zhead{display:flex;align-items:center;gap:7px;padding:8px 2px 5px;font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--label)}
+ .zhead .c{color:var(--meta);font-size:10px} .zhead .n2{margin-left:auto}
+ .dot.run{background:var(--slate)} .dot.idle{background:var(--idle-dot)} .dot.ring{box-sizing:border-box;border:1.5px solid var(--meta)}
+ .rows{border:1px solid var(--line-soft);border-radius:7px;overflow:hidden}
+ .row{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:13px}
+ .row + .row{border-top:1px solid var(--line-soft)}
+ .row.hover{background:var(--slate-tint)} .row.hover .rn{text-decoration:underline}
+ .row .sd{width:6px;height:6px;border-radius:50%;flex:none}
+ .rn{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .rw{font-size:12px;font-weight:600;color:var(--sub)} .rw.work{color:var(--slate)}
+ .otag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border-radius:4px;background:var(--private);color:var(--private-ink)}
+ .otag.as{background:none;color:var(--slate);box-shadow:inset 0 0 0 1px var(--slate)}
  .shead{padding:8px 10px;border-bottom:1px solid var(--line-soft)}
  .stop{display:flex;align-items:center;gap:4px;font-size:15px;font-weight:600}
  .stop .t{flex:1}
  .smeta{padding-left:30px;font:400 11.5px/1.6 "Red Hat Mono",monospace;color:var(--meta)}
  .smeta a{color:var(--slate)} .smeta b{font:600 12.5px "Red Hat Display",sans-serif;color:var(--slate)}
 </style>
-<!-- The Inbox beside the orchestrator: its three groups, each a card that says what to act on and holds the controls. -->
-<div class="frame">
+<!-- The Inbox beside the orchestrator: its three groups, each a card that says what to act on and holds the controls;
+     under them every session of the person's, in the rail's zones, a row each that opens it in the panel. -->
+<div class="frame" style="height:780px">
  <div class="rail"><div class="entry on">Home <span class="count">2 need you</span></div>
   <div class="rcard">Invoice PDF export<small style="color:var(--wait)">Needs you</small></div>
   <div class="rcard">Map the billing tables<small>Working</small></div></div>
@@ -92,7 +107,15 @@
     <div class="card"><div class="top"><span class="chip bad">PR #26343 ✗</span><span class="name">Keep the time zone</span><span class="age">9 min ago</span></div>
      <span class="meta bad">2 of 46 checks failing</span><span class="meta">The session is not on it yet: done</span>
      <div class="acts"><button class="btn">Open chat</button><button class="btn">Tell it to fix</button></div></div></div>
-   <span class="foot">That’s all that needs you. Everything else is in the list on the left.</span>
+   <div class="list"><span class="ltitle">Your sessions</span>
+    <div class="zhead"><span class="dot run"></span>Running<span class="c">▾</span><span class="n2">2</span></div>
+    <div class="rows">
+     <div class="row hover"><span class="sd" style="background:var(--slate)"></span><span class="rn">Map the billing tables</span><span class="otag">Private</span><span class="rw work">Working</span></div>
+     <div class="row"><span class="sd" style="background:var(--slate)"></span><span class="rn">Retry webhook deliveries on a 429</span><span class="otag as">Assigned</span><span class="rw work">Working</span><span class="chip">#26352 ✓</span></div></div>
+    <div class="zhead"><span class="dot idle"></span>Idle<span class="c">▾</span><span class="n2">1</span></div>
+    <div class="rows"><div class="row"><span class="sd" style="background:var(--green)"></span><span class="rn">Pause the importer</span><span class="otag">Private</span><span class="rw">Done</span><span class="chip">#26340 ✓</span></div></div>
+    <div class="zhead"><span class="dot ring"></span>Stopped<span class="c">▸</span><span class="n2">14</span></div>
+   </div>
   </div>
  </div>
 </div>

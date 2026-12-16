@@ -1441,8 +1441,48 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 /* A card that changed group says where it came from for two minutes, on the amber tint of the open card. */
 .home-item.is-moved { background: var(--amber-tint); }
 .home-moved { font: 400 11px/1.4 var(--mono); color: var(--amber-ink); }
-/* Under the groups, where the rest is; with nothing in them, one line. */
+/* With nothing in the list, one meta line; with nothing in the groups, one sub line. */
 .home-inbox-foot { margin: 0; font: 400 11.5px/1.5 var(--mono); color: var(--meta); }
+/* Under the cards, every session of the person's: the rail's Mine zones, a compact row each. */
+.home-list { display: flex; flex-direction: column; gap: 4px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.home-summary > .home-list:first-child { padding-top: 0; border-top: 0; }
+.home-list-title { margin: 0 0 2px; padding: 0 2px; font: 600 13px/1.4 "Red Hat Display", system-ui, sans-serif; color: var(--sub); }
+.home-list-on { font-weight: 400; }
+.home-list-on b { color: var(--ink); font-weight: 600; }
+.home-zone-head { width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 2px 5px; border: 0; background: none; color: var(--label); font: 600 11.5px/1.4 "Red Hat Display", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.home-zone-head:hover { color: var(--ink); }
+.home-zone-head .caret { color: var(--meta); font-size: 10px; }
+.home-zone-head .count { margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--chip-count); color: var(--sub); font: 500 11px/1.6 var(--mono); letter-spacing: 0; }
+.home-zone-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; background: var(--idle-dot); }
+.home-zone-dot.is-running { background: var(--slate); }
+.home-zone-dot.is-finished { background: var(--green); }
+.home-zone-dot.is-stopped, .home-zone-dot.is-checks { background: none; border: 1.5px solid var(--meta); }
+.home-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 7px; overflow: hidden; }
+/* A row is one button: its name's link, stretched over the whole row, so a click anywhere opens it in the panel. Its
+   pull request's chip sits over it and keeps its own link. */
+.home-row { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 10px; }
+.home-row + .home-row { border-top: 1px solid var(--line-soft); }
+.home-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px/1.4 "Red Hat Display", system-ui, sans-serif; color: var(--ink); text-decoration: none; }
+.home-row-open::after { content: ""; position: absolute; inset: 0; }
+.home-row-open:focus-visible { outline: none; }
+.home-row-open:focus-visible::after { outline: 2px solid var(--amber); outline-offset: -2px; border-radius: 6px; }
+.home-row:has(.home-row-open:hover) { background: var(--slate-tint); }
+.home-row:has(.home-row-open:hover) .home-row-title { text-decoration: underline; }
+.home-row-word { flex: none; font: 600 12px/1.4 "Red Hat Display", system-ui, sans-serif; color: var(--sub); white-space: nowrap; }
+.home-row.is-working .home-row-word { color: var(--slate); }
+.home-row-prs { flex: none; position: relative; z-index: 1; display: inline-flex; gap: 4px; }
+.home-row .otag { position: relative; }
+/* A stopped row is quiet, as the rail's stopped card: the stopped fill, its name at 500. */
+.home-row.is-stopped { background: var(--stopped); }
+.home-row.is-stopped .home-row-title { font-weight: 500; }
+/* A narrow panel drops the status word first (the dot still says where it stands), then the plain Private tag, so
+   the name keeps room: Production, Slack and Assigned stay, and so does the chip. */
+@container homepanel (max-width: 380px) {
+  .home-row-word { display: none; }
+}
+@container homepanel (max-width: 330px) {
+  .home-row .otag.is-private { display: none; }
+}
 .home-inbox-empty { margin: 0; font-size: 14px; color: var(--sub); }
 /* A first visit, with no session yet: what Home will show, and a way to start one. */
 .home-first { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
@@ -1496,6 +1536,8 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
   .home-item-link { padding: 12px 4px; font-size: 14px; }
   .home-answer .home-answer-field { min-height: 44px; font-size: 16px; }
   .home-answer-send { min-height: 44px; }
+  .home-row { min-height: 44px; box-sizing: border-box; }
+  .home-row-title { font-size: 14px; }
 }
 
 /* ---- the palette, the shortcuts and settings sheets ---- */

@@ -23,6 +23,8 @@
 //   woodshed sign-in push <grok|opencode> [--replace]  this computer's own Grok Build or OpenCode sign-in, saved on
 //                                                     My settings, never printed (agentSignIns.mjs)
 //   woodshed todo list|add|done|show|start             your todos (todos.mjs)
+//   woodshed update                                    the newest release, from where the installer got this one;
+//                                                     a command's run says when one is out (update.mjs)
 //
 // Every command takes --json. Exit codes: 0 done, 2 waiting on a person (a sign-in or an approval), 3 refused, 1 any
 // other failure.
@@ -48,6 +50,7 @@ import { settingsCommand } from './settings.mjs';
 import { signInCommand, SIGN_IN_USAGE } from './agentSignIns.mjs';
 import { setupCommand, SETUP_USAGE } from './setup.mjs';
 import { attach, openTerminal } from './terminal.mjs';
+import { mayCheck, short, startCheck, update } from './update.mjs';
 import agents from '../shared/agents.cjs';
 
 /**
@@ -106,6 +109,7 @@ Commands:
   sign-in   push grok|opencode [--replace]
             save the Grok Build or OpenCode sign-in this computer's grok login or opencode auth login made as
             yours on My settings: checked here, never printed, and replacing a saved one only with --replace
+  update    install the newest woodshed CLI from where the installer got this one, checked against its SHA-256
 
 Options:
   --console <url>  the console to use (default: the one you last signed in to, else ${DEFAULT_CONSOLE};
@@ -577,6 +581,19 @@ export async function main(argv, deps = {}) {
       stdout.write(`${USAGE}\n`);
       return args.command || args.help ? EXIT.done : EXIT.failed;
     }
+    if (args.command === 'update') {
+      const done = await update({
+        fetch: fetchFn, now, userAgent: `woodshed-cli/${VERSION}`,
+        // Nothing to update is the person's to change (reinstall, or pull the checkout): refused, as other commands say it.
+        fail: (message, { status } = {}) => new CliError(message, { status, code: status === 'not-installed' ? EXIT.refused : EXIT.failed }),
+        onDownload: (host) => { if (!json) stdout.write(`Downloading the latest from ${host}…`); },
+        ...(deps.root ? { root: deps.root } : {}),
+      });
+      if (json) emit({ event: done.status, from: done.from, to: done.to });
+      else if (done.status === 'up-to-date') say(`The woodshed CLI is up to date (${short(done.to)}).`);
+      else say(` checksum ok\n✓ Updated ${short(done.from)} → ${short(done.to)}`);
+      return EXIT.done;
+    }
     const chosen = args.console ?? env.WOODSHED_CONSOLE ?? readConfig(dir).current ?? DEFAULT_CONSOLE;
     const origin = consoleOrigin(chosen);
     if (args.command === 'login') return await login(origin, { browser: args.browser, noWait: args.args.includes('--no-wait') });
@@ -704,7 +721,15 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       throw err;
     });
   }
-  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => {
+  // Asked alongside the command, and said after its own output: never on stdout, never into --json (update.mjs).
+  const argv = process.argv.slice(2);
+  const check = mayCheck({ json: argv.includes('--json'), command, env: process.env, isTerminal: Boolean(process.stderr.isTTY) })
+    ? startCheck({ userAgent: `woodshed-cli/${VERSION}` }) : null;
+  main(argv).then(async (code) => {
+    process.exitCode = code;
+    const line = await check?.notice();
+    if (line) process.stderr.write(`\n${line}\n`);
+  }, (err) => {
     process.stderr.write(`woodshed: ${err?.stack ?? err}\n`);
     process.exitCode = EXIT.failed;
   });

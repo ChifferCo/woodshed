@@ -36,6 +36,7 @@
     "cli/terminal.mjs",
     "cli/todos.mjs",
     "cli/tunnel.mjs",
+    "cli/update.mjs",
     "cli/watch.mjs",
     "cli/woodshed.mjs",
     "cli/README.md",

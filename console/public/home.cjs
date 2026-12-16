@@ -3,13 +3,15 @@
 //
 // - summarize: the person's sessions sorted into Needs you, Ready to merge, Needs a fix and In progress, each session
 //   once, in the first of those that holds it. The rail's Home entry counts the same summary, and Home's panel, its
-//   Inbox, shows the first three as cards (INBOX): In progress is the rail's to show, and is kept here only so a row
-//   that comes into the Inbox from it says where it came from (moves).
+//   Inbox, shows the first three as cards (INBOX): In progress has no cards, and is kept here only so a row that comes
+//   into the Inbox from it says where it came from (moves).
 //   Each section also has a `tree`, its rows as the rail nests them (W.railGroups): under the session they were
 //   started from, with sessions that share a pull request made one row; `cards` is that tree flat, a card a row.
 // - changes: what moved between two lists, as one line each (asks you something, checks passed, opened draft PR
 //   #26700), which Home draws as quiet marks in its orchestrator's chat. The console keeps no log of them: the page
 //   writes them down as the lists come in.
+// - listOf: every session of the person's, in the rail's Mine zones, which the panel lists under the Inbox's cards, each
+//   row opening its session there; and which of its zones are folded (readListFolds, listFolded, toggleListFold).
 // - What a card says and what a person does from it (inboxAddress, ageOf, onIt, canAnswer, fixMessage), and
 //   the words for their orchestrator's state (orchestratorWords), whose conversation fills Home's left column.
 // - The panel's width, which its divider drags (panelLimits, panelKey), and how the browser keeps it per kind
@@ -362,6 +364,87 @@
     return { now, moved };
   }
 
+  // The panel's list of every session of the person's, under the Inbox: the rail's Mine zones, in its order, but for
+  // Needs you, whose sessions are each a card of the Inbox's right above it (asksPerson is Mine's Needs you). Stopped and
+  // Reviews and QA start folded, as on the rail: the rest is what is at work or waits for the next message.
+  const LIST_ZONES = [
+    { key: 'running', title: 'Running', folded: false },
+    { key: 'idle', title: 'Idle', folded: false },
+    { key: 'finished', title: 'Finished', folded: false },
+    { key: 'stopped', title: 'Stopped', folded: true },
+    { key: 'checks', title: 'Reviews and QA', folded: true },
+  ];
+
+  /**
+   * Every session of the person's as the rail's Mine lists it on Home, in its zones but Needs you, which the Inbox's
+   * cards hold: the same filter (inMine, or all of them on a console one person uses), the project the rail is filtered to, and only the latest review or QA run of
+   * each pull request. Their orchestrator is in none: Home is it.
+   * @param {object[]} sessions  the whole list
+   * @param {{W: object, login: string|null, onePerson?: boolean, project?: string|null}} opts  `project`: the rail's
+   *   project filter, null for all
+   * @returns {{total: number, zones: {key: string, title: string, folded: boolean, sessions: object[]}[], tagged: boolean}}
+   *   `zones` leaves out an empty one, `folded` is its default; `tagged`: the list mixes private and shared sessions, so
+   *   each row says which it is, as the rail's cards do then
+   */
+  function listOf(sessions, { W, login, onePerson = false, project = null }) {
+    const listed = W.latestPullChecks((sessions ?? []).filter((s) => onRail(s) && (onePerson || W.inMine(s, login))
+      && (!project || s.project === project)));
+    const checks = listed.filter(W.isPullCheck);
+    const work = listed.filter((s) => !W.isPullCheck(s));
+    // Live first, then the stopped ones newest first, as the rail orders Needs you and Idle.
+    const stoppedLast = (list) => [...list.filter(W.isLive),
+      ...list.filter((s) => !W.isLive(s)).sort((a, b) => Date.parse(b.stoppedAt ?? b.createdAt) - Date.parse(a.stoppedAt ?? a.createdAt))];
+    const inZone = (key) => work.filter((s) => W.mineZone(s) === key);
+    const of = {
+      running: inZone('running'), idle: stoppedLast(inZone('idle')),
+      finished: inZone('finished'), stopped: inZone('stopped'), checks,
+    };
+    return {
+      total: listed.length - inZone('needs').length,
+      zones: LIST_ZONES.filter((z) => of[z.key].length).map((z) => ({ ...z, sessions: of[z.key] })),
+      tagged: work.some((s) => W.isPrivate(s)) && work.some((s) => !W.isPrivate(s)),
+    };
+  }
+
+  /**
+   * The list's zones the person folded or opened, as the browser keeps them (one JSON value by login): a zone's key to
+   * true (folded) or false (open), anything else dropped, so a zone not in it has its default.
+   * @param {string|null} raw  localStorage's value
+   * @returns {Record<string, boolean>}
+   */
+  function readListFolds(raw) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw ?? '{}');
+    } catch {
+      return {};
+    }
+    const out = {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    for (const z of LIST_ZONES) if (typeof parsed[z.key] === 'boolean') out[z.key] = parsed[z.key];
+    return out;
+  }
+
+  /** @returns {boolean}  whether a zone of the list is folded: the person's pick, else its default */
+  function listFolded(folds, key) {
+    return folds[key] ?? LIST_ZONES.find((z) => z.key === key)?.folded ?? false;
+  }
+
+  /**
+   * @param {string|null} raw  localStorage's value as it is
+   * @param {string} key  the zone toggled
+   * @returns {string|null}  the value to keep, with the zone the other way round; null when every zone is at its default
+   */
+  function toggleListFold(raw, key) {
+    const folds = readListFolds(raw);
+    const zone = LIST_ZONES.find((z) => z.key === key);
+    if (!zone) return Object.keys(folds).length ? JSON.stringify(folds) : null;
+    const next = !listFolded(folds, key);
+    if (next === zone.folded) delete folds[key];
+    else folds[key] = next;
+    return Object.keys(folds).length ? JSON.stringify(folds) : null;
+  }
+
   // A session's id as ?session may name it: a plain token, never a path or anything else. The panel only shows a
   // session the list has by that id, so one that is no session's shows the Inbox.
   const ID_RE = /^[\w-]{1,64}$/;
@@ -562,5 +645,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, INBOX, PANEL_WIDTH, summarize, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, INBOX, LIST_ZONES, PANEL_WIDTH, summarize, listOf, readListFolds, listFolded, toggleListFold, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });
