@@ -1592,6 +1592,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // person comes back to this tab from their terminal, unless a change of theirs is on its way.
   life.on(document, 'visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !me || busy.size) return;
+    // A box being typed in (a reviewer model's Other…, a paste) would be drawn again from what is saved, losing the draft:
+    // the next return reads it instead, as the review catalogs wait for the model box (loadReviewCatalogs).
+    if (document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="radio"]), textarea, select')) return;
     // The reviewers the person can choose follow their sign-ins, so they are read again with them.
     // A read that fails leaves the page as it was, said in the browser's console by its status alone, never the answer.
     W.getJson('/api/my').then((answer) => { if (!busy.size) { me = answer; render(); loadReviews(); } }, (err) => console.warn('mySettings: settings not read again on return', { status: err?.status ?? null }));
