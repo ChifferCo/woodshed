@@ -279,9 +279,10 @@ export function requireRepo(config) {
 }
 
 // WOODSHED_FULL_OWNER_TOKEN=1 hands a private session whose project file says `githubAccess: full` its owner's GitHub
-// token as GitHub issued it, which carries every permission the App was granted (Workflows included) on every repo the
-// owner and the App reach. Unset, the console has GitHub scope it to its own repos of the session's repo's owner and to
-// the session permissions, as behind a host: no project gets workflows it did not ask for (`githubWorkflows`).
+// token as GitHub issued it, which carries every permission the App was granted (Workflows and Organization projects
+// included) on every repo the owner and the App reach. Unset, the console has GitHub scope it to its own repos of the session's repo's owner and to
+// the session permissions, as behind a host: no project gets workflows or project boards it did not ask for
+// (`githubWorkflows`, `githubProjects`).
 function fullOwnerToken(env) {
   const value = String(env.WOODSHED_FULL_OWNER_TOKEN ?? '').trim();
   if (!['', '0', '1'].includes(value)) throw new Error(`WOODSHED_FULL_OWNER_TOKEN is 1 (githubAccess: full hands the owner's token as GitHub issued it) or 0, or not set (it is ${value})`);

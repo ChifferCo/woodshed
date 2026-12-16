@@ -211,6 +211,15 @@ githubAccess: repo
 # hands the owner's token as GitHub issued it, which carries whatever the App was granted, workflows included.
 githubWorkflows: write
 
+# Default: none. Whether a coding session's GitHub token may edit GitHub Projects boards: write adds
+# organization_projects: write to it, so a session can put an issue on a board and set its fields (Status, Priority)
+# with gh. Projects is an organization permission, so it is NOT scoped to this repo: a session with it can edit any
+# project board of the repo's owner that the GitHub App and the token's person can reach. The GitHub App must have
+# Organization projects: Read and write, accepted on the installation; one that refuses it leaves the session the token
+# without it (and with workflows, when githubWorkflows asks for them too). Read from the default branch. Questions,
+# reviews and QA stay read-only. Either setting, or both, may be write.
+githubProjects: write
+
 # Default: null. Files in the repo: its rules for sessions, added after Woodshed's own, and its environment notes.
 rules: .woodshed/rules.md
 setup: .woodshed/setup.md

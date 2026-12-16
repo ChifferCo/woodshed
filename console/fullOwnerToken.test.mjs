@@ -35,8 +35,8 @@ async function serve(t, { fullOwnerToken }) {
   const source = (token) => ({ token: async () => ({ token, expiresAt: Date.parse('2026-11-10T13:00:00Z') }) });
   const permissions = { contents: 'write' };
   const ownOf = (session) => ({
-    project: session.project, default: session.project === 'a', repo: session.repo, permissions, workflowPermissions: { ...permissions, workflows: 'write' },
-    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'), workflowSessions: source(`ghs_${session.project}_workflows`),
+    project: session.project, default: session.project === 'a', repo: session.repo, permissions, widerPermissions: () => ({ ...permissions, workflows: 'write' }),
+    sessions: source(`ghs_${session.project}`), asks: source('ghs_read'), widerSessions: () => source(`ghs_${session.project}_workflows`),
   });
   const asked = [];
   const githubUser = {

@@ -804,6 +804,10 @@ function devSecrets(dir) {
 function devRepoSettings(dir) {
   const file = (envPath) => `version: 1\nenvFiles:\n  - path: ${envPath}\n    defaults:\n      - LOG_LEVEL=info\n`;
   const links = 'workflowLinks:\n  - label: Deploy\n    workflow: .github/workflows/deploy.yml\n';
+  // DEV_CONSOLE_GITHUB_PROJECTS=1 has the first say `githubProjects: write`, and =both `githubWorkflows: write` too, for
+  // the session API's wider tokens (sessionApi.mjs): with a broker that answers what it was asked, as hosted mode's.
+  const wider = process.env.DEV_CONSOLE_GITHUB_PROJECTS;
+  const githubWider = `${wider === 'both' ? 'githubWorkflows: write\n' : ''}${['1', 'both'].includes(wider) ? 'githubProjects: write\n' : ''}`;
   return {
     env: {
       ...devSecrets(dir),
@@ -814,7 +818,7 @@ function devRepoSettings(dir) {
       ]),
     },
     // Three env files on the first, for a program's sources (scripts/devHostConsole.mjs): one on, one off, one with none.
-    projectFiles: { 'example-org/example-repo': `${file('api/.env')}  - path: web/.env.local\n  - path: worker/.env\n${links}`, 'example-org/example-tools': file('tools/.env') },
+    projectFiles: { 'example-org/example-repo': `${file('api/.env')}  - path: web/.env.local\n  - path: worker/.env\n${links}${githubWider}`, 'example-org/example-tools': file('tools/.env') },
   };
 }
 

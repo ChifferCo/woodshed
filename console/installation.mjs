@@ -728,6 +728,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,
     githubAccess: (name) => readerOf(name).githubAccess(),
     githubWorkflows: (name) => readerOf(name).githubWorkflows(),
+    githubProjects: (name) => readerOf(name).githubProjects(),
     mcpRelay, egress: access.egress, sessionStarts,
     // A session's own project's image builds, where the program builds the session images: asked of that project alone.
     imageBuilds, projectOf: (session) => sessionProjectStrict(config, session),

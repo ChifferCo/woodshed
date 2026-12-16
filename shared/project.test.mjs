@@ -369,6 +369,18 @@ test('githubWorkflows is none or write, and none when left out', () => {
   assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubWorkflows: true }), /githubWorkflows must be one of none, write/);
 });
 
+test('githubProjects is none or write, none when left out, and goes with githubWorkflows either way', () => {
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubProjects: 'write' }).githubProjects, 'write');
+  assert.equal(parseProject({ ...EMPTY_PROJECT, githubProjects: 'none' }).githubProjects, 'none');
+  const { githubProjects, ...without } = EMPTY_PROJECT;
+  assert.equal(parseProject(without).githubProjects, 'none');
+  assert.equal(EMPTY_PROJECT.githubProjects, 'none', 'a repo with no project file');
+  const both = parseProject({ ...EMPTY_PROJECT, githubWorkflows: 'write', githubProjects: 'write' });
+  assert.deepEqual([both.githubWorkflows, both.githubProjects], ['write', 'write']);
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubProjects: 'read' }), /githubProjects must be one of none, write \(it is "read"\)/);
+  assert.throws(() => parseProject({ ...EMPTY_PROJECT, githubProjects: true }), /githubProjects must be one of none, write/);
+});
+
 test('githubAccess is full or repo, and full when left out', () => {
   assert.equal(parseProject({ ...EMPTY_PROJECT, githubAccess: 'repo' }).githubAccess, 'repo');
   assert.equal(parseProject({ ...EMPTY_PROJECT, githubAccess: 'full' }).githubAccess, 'full');

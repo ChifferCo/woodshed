@@ -180,7 +180,7 @@ test('with a broker, each project\'s console, sessions and ask sessions get thei
   assert.deepEqual([api.project, api.default], ['api', false]);
   await api.sessions.token();
   assert.equal(asked.at(-1).repo, 'acme/api');
-  await api.workflowSessions.token();
+  await api.widerSessions({ workflows: true }).token();
   assert.deepEqual(asked.at(-1), { repo: 'acme/api', permissions: { ...SESSION_PERMISSIONS, workflows: 'write' } }, 'a project that allows workflows asks for them');
 
   // A broker that answers the workflows ask with the ordinary permissions: that token is not used as one with workflows.
@@ -191,9 +191,28 @@ test('with a broker, each project\'s console, sessions and ask sessions get thei
   };
   t.mock.method(console, 'warn', () => {});
   const narrowed = createProjectTokens({ config, fetchImpl: narrow }).forSession({ project: 'api' });
-  await assert.rejects(narrowed.workflowSessions.token(), /may do less than was asked: workflows/);
+  await assert.rejects(narrowed.widerSessions({ workflows: true }).token(), /may do less than was asked: workflows/);
   assert.equal((await narrowed.sessions.token()).token, 'ghs_narrow', 'the ordinary token is still fine');
   assert.equal(createProjectTokens({ config: { ...config, githubBroker: null } }), null, 'neither an App nor a broker: no tokens');
+});
+
+test('with a broker, a session token asked for with project boards must come back with them, and with workflows too when both were asked', async (t) => {
+  const asked = [];
+  // A host whose installation accepted Workflows but not Organization projects: it answers without them.
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    asked.push(body);
+    const { organization_projects: dropped, ...granted } = body.permissions;
+    return json(200, { token: `ghs_${asked.length}`, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), permissions: granted });
+  };
+  t.mock.method(console, 'warn', () => {});
+  const config = { githubApp: null, githubBroker: { url: 'https://host.example/t', tokenFile: tokenFile(t) }, projects: [{ name: 'app', repo: 'acme/app', default: true }] };
+  const app = createProjectTokens({ config, fetchImpl }).forSession({ project: 'app' });
+  await assert.rejects(app.widerSessions({ projects: true }).token(), /may do less than was asked: organization_projects/);
+  assert.deepEqual(asked.at(-1), { repo: 'acme/app', permissions: { ...SESSION_PERMISSIONS, organization_projects: 'write' } });
+  await assert.rejects(app.widerSessions({ workflows: true, projects: true }).token(), /may do less than was asked: organization_projects/);
+  assert.deepEqual(asked.at(-1).permissions, { ...SESSION_PERMISSIONS, workflows: 'write', organization_projects: 'write' });
+  assert.equal((await app.widerSessions({ workflows: true }).token()).token, `ghs_${asked.length}`, 'workflows alone, which it granted, is fine');
 });
 
 test('with a broker, a repo an admin is adding is checked by borrowing a read-only token for it', async (t) => {

@@ -833,7 +833,9 @@ session. A connected owner's private session then:
   git identity below), but pushed and opened as the App;
   a project file that says `githubWorkflows: write` adds `workflows: write` to the
   scoped token and to the App's (`sessionApi: github workflows for a session` logs
-  it), and each is made and kept apart from the one without;
+  it), and `githubProjects: write` adds `organization_projects: write` the same way
+  (`sessionApi: github projects for a session`), either or both; each set is made
+  and kept apart from the others;
 - commits with their name and `<id>+<login>@users.noreply.github.com`, which
   My settings can change.
 
@@ -2858,10 +2860,11 @@ Content-Type: application/json
 
 `permissions` narrows the token as GitHub's own `POST /app/installations/{id}/access_tokens` does, so the host passes
 it on: the console asks with none for itself, with `SESSION_PERMISSIONS` (`projectTokens.mjs`: no workflows) for a
-coding session, `SESSION_WORKFLOW_PERMISSIONS` (the same with `workflows: write`) for one on a repo whose project file
-says `githubWorkflows: write` (docs/reference.md, "The project file"), and read-only for a question from Slack. When it asked for some, the answer must give the token's
+coding session, `sessionPermissions(...)` (the same with `workflows: write`, `organization_projects: write` or both) for
+one on a repo whose project file says `githubWorkflows: write`, `githubProjects: write` or both (docs/reference.md, "The
+project file"), and read-only for a question from Slack. When it asked for some, the answer must give the token's
 `permissions` as GitHub answered them, and a token that says nothing, or may do more than was asked, is not used
-(`githubBroker: token wider than asked, not used`): a session gets no token rather than a wider one. A token asked for with `workflows` that comes back without it is not used either (`githubBroker: token narrower than asked, not used`): the session gets its ordinary token, and the workflows one is not asked for again for 10 minutes. Each repo's token
+(`githubBroker: token wider than asked, not used`): a session gets no token rather than a wider one. A token asked for with `workflows` or `organization_projects` that comes back without it is not used either (`githubBroker: token narrower than asked, not used`): the session gets a narrower one (workflows alone when both were asked, else its ordinary token), and the wider one is not asked for again for 10 minutes. Each repo's token
 with the same permissions is kept until 5 minutes before `expiresAt`. The file is read at each ask, so the host can
 rotate it, and its contents are never logged. The console logs `githubBroker: token borrowed` with the repo, the
 expiry and how long the ask took, or `githubBroker: token refused` with the status and the host's `error`, or `not
@@ -4191,7 +4194,7 @@ page names the repo it left out.
 | `WOODSHED_TLS_ASK_PORT` | none | A port on `127.0.0.1` where a reverse proxy asks before getting a certificate on demand: `GET /tls-ask?domain=<name>` answers 200 for the public URL's host, `WOODSHED_HOSTS` and a session's app name, 403 otherwise (`tlsAsk.mjs`). For a console with no wildcard certificate; `providers/local/README.md` has the Caddyfile |
 | `WOODSHED_ONE_PERSON` | tells by itself | `1`: one person uses this console, so the rail shows one list of every session with no Mine \| Everyone switch; `0`: always the two views. Unset, a console nobody signs in to or with one member on People is one person's. Hosted mode has no People list, so its host sets it. See "Hosted mode" |
 | `WOODSHED_LOCAL_LOGIN` | `local` | The handle a local console with no sign-in gives the person using it, so My settings (their Claude token, private sessions) works there. Ignored with a GitHub App or on AWS |
-| `WOODSHED_FULL_OWNER_TOKEN` | off | `1` hands a private session whose project file says `githubAccess: full` its owner's GitHub token as GitHub issued it: every repo the owner and the App reach, with every permission the App was granted, Workflows included, whatever the project's `githubWorkflows` says. Off, the console has GitHub scope it to its own repos of the session repo's owner and the session permissions (`sessionApi: github access for a private session` logs `repos`), as behind a host. A console with no App client secret makes no scoped token, so off, its private sessions push as the App. `0` is off |
+| `WOODSHED_FULL_OWNER_TOKEN` | off | `1` hands a private session whose project file says `githubAccess: full` its owner's GitHub token as GitHub issued it: every repo the owner and the App reach, with every permission the App was granted, Workflows and Organization projects included, whatever the project's `githubWorkflows` and `githubProjects` say. Off, the console has GitHub scope it to its own repos of the session repo's owner and the session permissions (`sessionApi: github access for a private session` logs `repos`), as behind a host. A console with no App client secret makes no scoped token, so off, its private sessions push as the App. `0` is off |
 | `WOODSHED_REQUIRE_SIGN_IN` | off | `1` requires GitHub sign-in on every route from the start, with or without a client secret. Set on the base box |
 | `WOODSHED_TRUSTED_PROXIES` | loopback (`127.0.0.0/8, ::1`) | The proxies whose `X-Forwarded-For` names a request's client, for limits kept per client (the command line's waiting sign-ins, "Sign-in"): addresses or CIDR ranges, comma-separated, replacing loopback, which must then be listed itself if it is still wanted; `none` trusts no proxy. A value that is not one stops the console at start (`clientAddress.mjs`). List only what reaches the console in front of everyone else: a proxy listed here can name any client |
 | `WOODSHED_TRUSTED_IDENTITY_SECRET` | none | Hosted mode: the secret a trusted proxy in front of the console signs each request's `X-Woodshed-Identity` header with, at least 32 characters. Set, that header is the only sign-in, and it is required; `role: owner` is an admin. See "Hosted mode" |
