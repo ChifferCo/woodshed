@@ -86,8 +86,8 @@ card's click going to its session's page, and Home's own entry is the rail's ope
 - **A row** (`home-row`), 7px 10px, one line: the rail's status dot (a ring when stopped), the name (`home-row-title`,
   Red Hat Display 600 13px `ink`, cut with an ellipsis), the ownership tag where the rail's card shows one (a question's
   `Slack` and `Production` always, `Assigned` on a shared one someone has, `Private` only while the list mixes private
-  and shared), the status word in Red Hat Display 600 12px (`wait` when it needs the person, `slate` at work, else
-  `sub`), and the newest pull request's chip with its check state (`prChips`, bare, a link of its own). The row is one
+  and shared), the status word in Red Hat Display 600 12px (`slate` at work, else `sub`: what needs the person is a
+  card above), and the newest pull request's chip with its check state (`prChips`, bare, a link of its own). The row is one
   button: its name is a real `<a href="/s/<id>">` stretched over the whole row, whose plain click (and Enter) opens
   the session in the panel, and a click with cmd, ctrl or shift, or the middle button, its page in a new tab; the chip
   sits over it and keeps its link. Hover fills it `slate-tint` and underlines the name; focus is a 2px `amber` ring

@@ -1466,7 +1466,6 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-row:has(.home-row-open:hover) { background: var(--slate-tint); }
 .home-row:has(.home-row-open:hover) .home-row-title { text-decoration: underline; }
 .home-row-word { flex: none; font: 600 12px/1.4 "Red Hat Display", system-ui, sans-serif; color: var(--sub); white-space: nowrap; }
-.home-row.is-needs-you .home-row-word { color: var(--wait); }
 .home-row.is-working .home-row-word { color: var(--slate); }
 .home-row-prs { flex: none; position: relative; z-index: 1; display: inline-flex; gap: 4px; }
 .home-row .otag { position: relative; }
