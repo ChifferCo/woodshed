@@ -1562,6 +1562,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   life.on(document, 'visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !me || busy.size) return;
     // The reviewers the person can choose follow their sign-ins, so they are read again with them.
-    W.getJson('/api/my').then((answer) => { if (!busy.size) { me = answer; render(); loadReviews(); } }, () => {});
+    // A read that fails leaves the page as it was, said in the browser's console by its status alone, never the answer.
+    W.getJson('/api/my').then((answer) => { if (!busy.size) { me = answer; render(); loadReviews(); } }, (err) => console.warn('mySettings: settings not read again on return', { status: err?.status ?? null }));
   });
 });
