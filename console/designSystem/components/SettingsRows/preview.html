@@ -1,4 +1,4 @@
-<!-- @dsCard group="Settings" height=420 subtitle="A group of settings as rows that open in place" -->
+<!-- @dsCard group="Settings" height=860 subtitle="A group of settings as rows that open in place, and a sign-in card in its three parts" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif}
@@ -24,6 +24,16 @@
  .seg span{padding:5px 12px;font-size:12px;color:var(--meta)}
  .seg span+span{border-left:1px solid var(--line)}
  .seg .on{background:var(--amber-tint);color:var(--amber-ink)}
+ .sect{display:flex;flex-direction:column;gap:12px}.sect+.sect{padding-top:16px;border-top:1px solid var(--line-soft)}
+ .sect-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}
+ .sect-head>.lab{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--label)}
+ .facts{display:grid;grid-template-columns:minmax(120px,180px) minmax(0,1fr);gap:8px 16px;margin:0;font-size:13px}.facts dt{color:var(--sub)}.facts dd{margin:0}
+ .tog{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+ .sw{width:34px;height:20px;border-radius:999px;background:var(--slate);position:relative;flex:none}.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:999px;background:var(--ground)}
+ .cmd{display:flex;gap:8px}.cmd code{flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--stopped);font-family:"Red Hat Mono",monospace;font-size:12.5px}
+ .plainbtn{align-self:flex-start;height:30px;padding:0 12px;border:1px solid var(--line);border-radius:4px;background:var(--ground);color:var(--ink);font:600 12.5px "Red Hat Display",sans-serif}
+ .foot{flex-direction:row;justify-content:flex-end}.quiet{border:0;background:none;color:var(--amber-ink);font:500 12.5px "Red Hat Display",sans-serif;padding:0}
+ .note{font-size:12.5px;color:var(--sub);margin:0}
 </style>
 <p class="label">Sessions</p>
 <div class="box">
@@ -37,4 +47,24 @@
  <div><div class="head"><span><span class="name">Reviews of my pull requests</span><span class="help">Claude Code and Codex both review the pull requests you open</span></span><span class="pill ok">Your own</span><span class="chev">▸</span></div></div>
  <div class="plain"><div class="head"><span><span class="name">GitHub</span><span class="help">Your sessions commit, push and open pull requests as you</span></span><span class="pill">Pushes as you</span></div></div>
  <div class="plain"><div class="head"><span><span class="name">Theme</span><span class="help">Follow the device, or pick one and keep it</span></span><span class="seg"><span class="on">device</span><span>light</span><span>dark</span></span></div></div>
+</div>
+<p class="label">Sign-ins</p>
+<div class="box">
+ <div class="open">
+  <div class="head"><span><span class="name">Codex</span><span class="help">Your own ChatGPT login, for Codex sessions and reviews of your pull requests</span></span><span class="pill ok">Saved Dec 16</span><span class="chev">▾</span></div>
+  <div class="body">
+   <div class="sect">
+    <div class="sect-head"><span class="lab">Status</span></div>
+    <dl class="facts"><dt>Saved</dt><dd>A ChatGPT login</dd><dt>Reviews can use it</dt><dd>Until Dec 26, 2:30 PM. A Codex session that stops renews it.</dd></dl>
+    <div class="tog"><span class="sw" aria-hidden="true"></span>Also use it for reviews of my pull requests</div>
+   </div>
+   <div class="sect">
+    <div class="sect-head"><span class="lab">Sign in again</span><span class="seg"><span class="on">Woodshed CLI</span><span>By hand</span></span></div>
+    <p class="note">In a terminal: it installs Codex if needed and opens your browser to sign in. Your own login there is untouched.</p>
+    <div class="cmd"><code>woodshed sign-in codex</code><button class="plainbtn" type="button">Copy</button></div>
+    <button class="plainbtn" type="button">Set it up on another computer ▾</button>
+   </div>
+   <div class="sect foot"><button class="quiet" type="button">Remove sign-in</button></div>
+  </div>
+ </div>
 </div>

@@ -154,7 +154,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       statusSection([
         // When it was saved is on the pill already.
         ['Saved', !set ? 'Nothing yet' : me.codexAuth.kind === 'key' ? 'An API key' : login ? 'A ChatGPT login' : 'A sign-in'],
-        expired ? ['Reviews', h('span', null, h('span', { class: 'pill is-warn' }, 'Expired'), ' They run on the team’s OpenAI key until you sign in again, or a Codex session of yours stops. Sessions still work.')]
+        expired ? ['Reviews', h('span', null, h('span', { class: 'pill is-warn' }, 'Expired'), ' They run Codex on the team’s OpenAI key if the console has one, or leave it out, until you sign in again or a Codex session of yours stops. Sessions still work.')]
           : login && reviews && me.codexAuth.expiresAt ? ['Reviews can use it', `Until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops renews it.`] : null,
       ], codexReviewsSwitch()),
       signInSection({
@@ -242,7 +242,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team’s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
       statusSection([
-        ['Saved', set ? 'Your own sign-in' : optional ? `Nothing yet: ${a.name} runs on the team’s key` : 'Nothing yet'],
+        // Antigravity's team key is offered only where the console has one (`/api/my`'s agents, New session's own list).
+        ['Saved', set ? 'Your own sign-in' : optional && me.agents?.[id] ? `Nothing yet: ${a.name} runs on the team’s key` : 'Nothing yet'],
         ended ? ['Reviews', h('span', null, h('span', { class: 'pill is-warn' }, 'Expired'), ` ${a.name} is left out until it is refreshed.`)] : null,
       ], agentReviewsSwitch(id)),
       signInSection({
