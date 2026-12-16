@@ -147,7 +147,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     return row({
       id: 'codex', title: 'Codex', pill,
       value: expired
-        ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests run Codex on the team\u2019s OpenAI key, not your plan`
+        ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests no longer run Codex on your plan`
         : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
       !set && h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team’s OpenAI key, if there is one.'),
@@ -235,7 +235,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
         : set ? `Your own sign-in, for ${a.name} sessions${(A.OWN_SIGN_IN_REVIEWERS.includes(id) || A.OWN_LOGIN_REVIEWERS.includes(id)) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
-          : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
+          : optional ? `Save ${a.signIn.kinds} to use your own plan.${me.agents?.[id] ? ` Without one, ${a.name} runs on the team\u2019s key` : ''}`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
       !set && h('p', { class: 'sub' }, optional
