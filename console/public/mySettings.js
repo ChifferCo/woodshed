@@ -150,10 +150,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests run Codex on the team\u2019s OpenAI key, not your plan`
         : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
-      h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
-      expired && h('p', { class: 'form-note' }, 'Codex sessions still work: each renews your login and saves it back here when it stops. To fix reviews now, run woodshed sign-in codex on your computer, or start and stop a Codex session.'),
-      !expired && login && reviews && me.codexAuth.expiresAt
-        && h('p', { class: 'form-note' }, `Reviews can use the copy saved here until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops saves a newer one.`),
+      !set && h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
+      // What is saved, as rows a person reads at a glance (the Command line card's rows), not sentences.
+      set && h('div', { class: 'set-rows' },
+        // When it was saved is on the pill already.
+        fact('Saved', me.codexAuth.kind === 'key' ? 'An API key' : login ? 'A ChatGPT login' : 'A sign-in'),
+        expired ? fact('Reviews', h('span', { class: 'pill is-warn' }, 'Expired'), 'They run on the team\u2019s OpenAI key until you sign in again, or a Codex session of yours stops. Sessions still work.')
+          : login && reviews && me.codexAuth.expiresAt ? fact('Reviews can use it until', W.when(me.codexAuth.expiresAt), 'A Codex session that stops saves a newer one.') : null),
       ...signInParts({
         id: 'codex', set, guideFor, input: codexInput,
         save: [
@@ -328,6 +331,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ];
   }
 
+  // One fact about a saved sign-in: its name, a line under it, and the value at the row's end.
+  function fact(name, value, help = null) {
+    return h('div', { class: 'set-row' }, h('div', null, h('div', { class: 'set-name' }, name), help && h('div', { class: 'set-help' }, help)), h('div', { class: 'set-value' }, value));
+  }
+
   // How each card signs in, as the person last picked it: the command line, or by hand (which takes an API key too). The
   // command line's installer runs on a Mac or Linux, so Windows starts on by hand.
   const signInWay = new Map();
@@ -352,7 +360,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     }, shown ? 'Hide the setup \u25b4' : `${computers.length ? 'Set it up on another computer' : 'First time? Set up the woodshed command line'} \u25be`);
     // Each its own child of the card, which spaces them.
     return [
-      h('p', { class: 'form-note' }, `${set ? 'To sign in again, run' : 'Run'} this in a terminal. It installs ${product} if needed, opens your browser to sign in, and saves a login of its own here: yours on your computer is untouched.`),
+      h('p', { class: 'form-note' }, `In a terminal: it installs ${product} if needed and opens your browser to sign in. Your own login there is untouched.`),
       h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
       h('div', { class: 'set-actions' }, toggle),
       shown && h('div', { id: `${key}-steps` }, setUp),
@@ -377,7 +385,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     // OpenCode's Save takes its own auth.json alone, never a provider's key (shared/agents.cjs, checkSignIn).
     const byHand = id === 'opencode' ? 'The steps by hand' : 'The steps by hand, or paste an API key';
     const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', byHand]], way, pick);
-    return [ways, ...(way === 'cli' ? [...cliSignIn(id, set), remove && h('div', { class: 'set-actions' }, remove)] : [guideFor({ picker: true }), ...box()])];
+    // Its own heading, so the way to sign in reads apart from what is saved above it.
+    const head = h('div', { class: 'sub-head' }, set ? 'Sign in again' : 'Sign in');
+    return [head, ways, ...(way === 'cli' ? [...cliSignIn(id, set), remove && h('div', { class: 'set-actions' }, remove)] : [guideFor({ picker: true }), ...box()])];
   }
 
   function keptOpen(id, details) {
