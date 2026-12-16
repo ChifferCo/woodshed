@@ -30,11 +30,36 @@ node cli/woodshed.mjs status
 
 On Windows, run it with `node cli\woodshed.mjs` from the checkout.
 
+Once installed, `woodshed update` moves to the newest release, and a command run on a terminal says when one is out:
+[Updates](#updates).
+
 To type `woodshed` from a checkout on macOS or Linux, link it onto your PATH once:
 
 ```sh
 ln -s "$PWD/cli/woodshed.mjs" ~/.local/bin/woodshed
 ```
+
+### Updates
+
+The installer keeps each release in `~/.woodshed/cli/releases/<sha256>/`, points `~/.woodshed/cli/current` at it, and
+writes `install.json` in the release: `{"sha256": "<the tarball's>", "manifest": "<URL>"}`. The manifest is a small
+JSON file published beside the releases, `{"sha256": "<hex>", "url": "<the tarball, absolute or relative to the
+manifest>"}`, so the CLI updates from wherever it was installed from (`cli/update.mjs`). Both URLs are https (plain http
+only to this machine). A release is known by its sha256 (its first 12 characters on screen), not by `package.json`'s
+version.
+
+- **The notice.** At most once a day a command asks the manifest, alongside its own work and for at most 1.5 seconds,
+  and when a newer release is out says so once a day, on stderr after the command's own output:
+  `A newer woodshed CLI is out (you have <id>, latest <id>). Run woodshed update.` Never with `--json`, when stderr is
+  not a terminal, or when `CI` or `WOODSHED_NO_UPDATE_CHECK=1` is set; not after `update` or `tunnel`. A check that fails
+  says nothing and waits for the next day. Its memory is `~/.woodshed/cli/update-check.json`.
+- **`woodshed update`** downloads the manifest's tarball, checks its sha256 against the manifest, unpacks it into a new
+  release folder with its own `install.json` (the same manifest), and swaps `current` by a rename, as the installer
+  does: a command already running keeps its release, and older releases are left in place. It prints
+  `Downloading the latest from <host>… checksum ok` and `✓ Updated <old> → <new>`, or that it is up to date; `--json`
+  gives `{"event": "updated"|"up-to-date", "from", "to"}`. It leaves the Claude Code and Codex skill as it is: run the
+  installer with `--yes` to refresh it. A CLI with no `install.json` (a checkout, or one from an installer from before
+  updates) says so and changes nothing, exit 3.
 
 ### Packing the CLI for the website
 
@@ -160,6 +185,7 @@ Keep a source explicit even when only one is supported. Keep session management 
 | `woodshed setup` | Guides sign-in, repos, Claude Code and Codex, and reviews of your open pull requests; a terminal choice and a first session are optional. | 0 done, 2 needs you, 3 refused, 1 failed |
 | `woodshed login` | Asks the console for a code, prints it, and opens the console's `/cli` page in your browser. Check the page shows the same code and press **Sign in the CLI**. The token it gets is kept as below. Signing in again on the same computer ends its earlier sign-in. | 0 signed in, 2 the code expired with nobody approving it, 3 denied, 1 too many sign-ins waiting (below) |
 | `woodshed logout` | Ends the token at the console and forgets it here. | 0 |
+| `woodshed update` | Installs the newest release from where the installer got this one, checked against its sha256: [Updates](#updates). | 0 updated or up to date, 3 not installed by the installer, 1 failed |
 | `woodshed status` | The console's name and address, its org (the GitHub account its repos are on), who is signed in, and the Herdr `hc` found here with its version (`hc` in `--json`: `installed`, `version`, `minimum`, `ok`), for `session herdr`. | 0 signed in, 2 not signed in or the sign-in ended |
 | `woodshed move --from herdr [--terminal T\|--tab T\|--space S] --to <id>\|new` | Moves terminals here into a session, agents with their conversations: below. | 0 moved, 2 a moved agent needs you, 3 refused, 1 failed and undone |
 | `woodshed repo list` | Lists connected repos and, for admins, which repos can be added and where the GitHub App has access. | 0 listed, 2 sign in, 1 failed |
