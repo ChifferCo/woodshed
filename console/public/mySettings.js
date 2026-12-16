@@ -1532,6 +1532,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // Once per page load.
   const FOCUS = { claude: 'claude-token', codex: 'codex-auth', ...Object.fromEntries(A.OWN_SIGN_IN_AGENTS.map((id) => [id, `${id}-auth`])) };
   let asked = window.location.hash.slice(1) || null;
+  // woodshed setup links a card's row to paste a sign-in there (cli/setup.mjs): the card opens on By hand, where the box is.
+  if (asked && CLI_SIGN_IN.includes(asked)) signInWay.set(asked, 'hand');
   if (new URLSearchParams(window.location.search).get('connected')) open.add('my-github');
   function showAsked() {
     // The rows above Display (reviews, the default project) come in their own answers: scrolling before they are drawn

@@ -62,9 +62,6 @@ Already signed in to Grok Build or OpenCode on this computer, and want Woodshed 
 A first Grok Build or OpenCode sign-in leaves reviews of your pull requests off for it:
 woodshed config set grok-reviews on (or opencode-reviews) turns them on.`;
 
-function defaultFileText(id) {
-  return id === 'grok' ? '~/.grok/auth.json (or $GROK_HOME/auth.json)' : '~/.local/share/opencode/auth.json (or $XDG_DATA_HOME/opencode/auth.json)';
-}
 
 /** "a Grok Build", "an OpenCode". */
 export const aOr = (word) => `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}`;
