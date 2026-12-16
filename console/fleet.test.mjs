@@ -33,7 +33,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
   // What statusd answers on another route, by path, when a test gives one.
   const answers = {};
   // A promise start waits on before it answers, as run-task and the wait for an address do.
-  const fail = { send: false, start: false, startWaits: null, find: false, findWaits: null, taskStates: false };
+  const fail = { send: false, start: false, startWaits: null, find: false, findWaits: null, taskStates: false, stop: false };
   const launcher = {
     kind: 'fake',
     refFor(id) { return `c-${id}`; },
@@ -64,7 +64,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
       return new Map(refs.map((ref) => [ref, { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null, ...(oomKilled.has(ref) ? { outOfMemory: true } : {}) }]));
     },
     async logTail() { return fail.logTail ?? '[woodshed 10:00:00] ERROR: PGHOST is not set'; },
-    async stop(ref) { calls.stopped.push(ref); alive.delete(ref); },
+    async stop(ref, opts) { calls.stopped.push(ref); if (fail.stop && opts?.strict) throw new Error(fail.stop); alive.delete(ref); },
   };
   const github = {
     events: [],
@@ -808,11 +808,6 @@ test('a start a restart lost track of is found by its session id and comes up, n
   });
   const [session] = store.state.sessions;
 
-  // No task yet: it stays starting, and the next tick looks again.
-  await fleet.tick();
-  assert.equal(session.status, 'starting');
-  assert.equal(session.ref, null);
-
   alive.add('c-l1l1l1l1');
   statuses.l1l1l1l1 = { state: 'working' };
   await fleet.tick();
@@ -820,7 +815,7 @@ test('a start a restart lost track of is found by its session id and comes up, n
   assert.equal(session.endpoint.statusPort, 2);
   assert.equal(session.status, 'running');
   assert.ok(session.startSteps.machine && session.startSteps.claude, 'the steps it had reported are kept');
-  assert.deepEqual(calls.found, ['l1l1l1l1', 'l1l1l1l1']);
+  assert.deepEqual(calls.found, ['l1l1l1l1']);
 });
 
 test('a lost start stopped while the console looks for its task is left stopped', async () => {
@@ -6484,4 +6479,39 @@ test('a running session whose statusd stops answering is said to after a minute,
   statuses[session.id] = { state: 'done', usage: { memoryBytes: 2 * GB, memoryLimitBytes: 8 * GB, oomKills: 0 } };
   await fleet.tick();
   assert.equal(publicSession(session).memory, null);
+});
+
+test('a start cut off by a restart is started again, without waiting for the start timeout', async () => {
+  const { fleet, store, advance } = setup();
+  store.state.sessions.push({
+    id: 'l4l4l4l4', repo: 'o/r', kind: 'task', number: null, title: 'l', startedBy: 'joel', owner: 'joel', status: 'starting',
+    ref: null, endpoint: null, startedAt: '2026-10-21T10:00:00.000Z', createdAt: '2026-10-21T10:00:00.000Z',
+    pendingMessages: [], token: 't', terminalToken: 'tt',
+  });
+  const [session] = store.state.sessions;
+  await fleet.tick();
+  assert.equal(session.ref, null, 'a task that may still be provisioning gets a grace period');
+  advance(4 * 60_000);
+  await fleet.tick();
+  assert.notEqual(session.stopReason, 'did not start in time');
+  assert.ok(session.ref, 'launched again');
+  assert.ok(['starting', 'running'].includes(session.status), session.status);
+});
+
+test('a cut-off start whose container docker will not remove is not started again over it', async () => {
+  const { fleet, store, fail, advance } = setup();
+  store.state.sessions.push({
+    id: 'l5l5l5l5', repo: 'o/r', kind: 'task', number: null, title: 'l', startedBy: 'joel', owner: 'joel', status: 'starting',
+    ref: null, endpoint: null, startedAt: '2026-10-21T10:00:00.000Z', createdAt: '2026-10-21T10:00:00.000Z',
+    pendingMessages: [], token: 't', terminalToken: 'tt',
+  });
+  const [session] = store.state.sessions;
+  fail.stop = 'docker rm refused';
+  advance(4 * 60_000);
+  await fleet.tick();
+  assert.equal(session.status, 'starting');
+  assert.equal(session.ref, null);
+  fail.stop = false;
+  await fleet.tick();
+  assert.ok(session.ref, 'started again once the removal works');
 });

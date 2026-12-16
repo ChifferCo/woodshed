@@ -556,3 +556,13 @@ test('a container Docker stopped for its --memory says so; a running, missing or
   assert.deepEqual(await launcher.taskState('woodshed-gone'), { alive: false });
   assert.equal(await launcher.isAlive('woodshed-c'), true);
 });
+
+test('stop with strict throws a removal docker refused, and without it only logs', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const launcher = createDockerLauncher({
+    image: 'woodshed-session', memory: '6g', cpus: '2', projectFilesDir: null, repo: 'acme/app',
+    run: async (args) => { if (args[0] === 'rm') throw new Error('removal in progress'); return ''; },
+  });
+  await launcher.stop('woodshed-a1b2c3d4');
+  await assert.rejects(launcher.stop('woodshed-a1b2c3d4', { strict: true }), /removal in progress/);
+});

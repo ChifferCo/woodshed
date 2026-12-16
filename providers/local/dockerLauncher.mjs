@@ -399,8 +399,11 @@ export function createDockerLauncher({
       }
     },
 
-    async stop(ref) {
+    // `strict` is for a caller that goes on to start the same name again: a removal docker refused then throws, where
+    // otherwise it is only logged. `rm -f` already succeeds for a container that is not there.
+    async stop(ref, { strict = false } = {}) {
       await docker(['rm', '-f', ref]).catch((err) => {
+        if (strict) throw err;
         console.warn('launcher: docker rm failed', { ref, message: err?.message?.split('\n')[0] });
       });
       // A locked-down session's gateway and isolated network go with it; nothing if it had none.

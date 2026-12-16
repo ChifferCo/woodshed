@@ -484,6 +484,8 @@ export function createFleet({
   // Launches in flight in this process. A session left `starting` with no task by a restart has none, and tick
   // looks for the task it began.
   const launchesInFlight = new Set();
+  // Sessions this process began launching: a `starting` one with no ref that is not here lost its start to a restart.
+  const launchedHere = new WeakSet();
   let webhooksAliveAt = -Infinity;
   let lastPollAt = -Infinity;
   let pollingSlowly = false;
@@ -914,6 +916,7 @@ export function createFleet({
 
   async function launch(session) {
     launchesInFlight.add(session.id);
+    launchedHere.add(session);
     try {
       await launchNow(session);
     } finally {
@@ -1556,18 +1559,36 @@ export function createFleet({
 
   // The console restarted while it waited for a starting task's address: the task came up, and with no ref nothing
   // read its status, so it sat on Starting until the start timeout stopped it.
+  const LOST_START_GRACE_MS = 3 * 60_000;
   async function findLostStart(session) {
-    if (session.status !== 'starting' || !launcher.find || launchesInFlight.has(session.id)) return;
+    if (session.status !== 'starting' || launchesInFlight.has(session.id)) return;
     let found;
     try {
-      found = await launcher.find(session.id);
+      found = launcher.find ? await launcher.find(session.id) : null;
     } catch (err) {
       // AWS failing here must not keep the tick from the start timeout, which ends a start that never comes back.
       console.warn('fleet: lost start not looked up', { id: session.id, message: firstLine(err) });
       return;
     }
     // Stopped while it looked, e.g. from the card's menu: that stop already removed the task by the session id.
-    if (!found || session.status !== 'starting') return;
+    if (session.status !== 'starting') return;
+    if (!found) {
+      // Nothing was placed and no launch of this process drives it: the console restarted mid-start. Clear whatever
+      // the cut-off start made and queue it again, rather than let it wait out the start timeout.
+      if (launchedHere.has(session)) return;
+      // An ECS task still provisioning has no address, so find answers null for it too: give it a few minutes to come up.
+      if (now() - Date.parse(session.startedAt) < LOST_START_GRACE_MS) return;
+      try {
+        await launcher.stop(launcher.refFor(session.id), { strict: true });
+      } catch (err) {
+        console.warn('fleet: cut-off start not cleaned up', { id: session.id, message: firstLine(err) });
+        return;
+      }
+      if (session.status !== 'starting') return;
+      update(session, { status: 'queued', startedAt: null, startSteps: null, error: null, ref: null, endpoint: null });
+      console.log('fleet: start cut off by a restart, queued again', { id: session.id });
+      return;
+    }
     const { ref, ...endpoint } = found;
     update(session, { ref, endpoint, startSteps: { machine: nowIso(), ...session.startSteps } });
     console.log('fleet: lost start found again', { id: session.id, seconds: secondsSince(session.startedAt) });
