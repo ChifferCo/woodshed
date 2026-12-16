@@ -45,8 +45,9 @@
    *   their orchestrator (console/orchestrator.mjs), whose conversation Home holds itself: a row and marks of what moved for it
    *   would say again what it says there
    */
-  function mine(sessions, { W, login, onePerson = false }) {
-    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && !s.orchestrator && (onePerson || W.inMine(s, login)));
+  function mine(sessions, { W, login, onePerson = false, project = null }) {
+    return (sessions ?? []).filter((s) => !W.isPullCheck(s) && !s.orchestrator && (onePerson || W.inMine(s, login))
+      && (!project || s.project === project));
   }
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -212,7 +213,8 @@
 
   /**
    * @param {object[]} sessions  the whole list
-   * @param {{W: object, login: string|null, onePerson?: boolean}} opts  `onePerson`: every session is the person's
+   * @param {{W: object, login: string|null, onePerson?: boolean, project?: string|null}} opts  `onePerson`: every
+   *   session is the person's; `project`: the rail's project filter, which the Inbox's cards follow (null for all)
    * @returns {{total: number, inbox: number, sections: {key: string, title: string, rows: {s: object, text: string, prs: object[]}[]}[],
    *   counts: {needs: number, fix: number, ready: number, progress: number}, orchestratorAsks: boolean}}  each section
    *   with its `tree` too (treeOf), and `cards`, the tree flat (cardsOf)  `total`: how many sessions are the person's
