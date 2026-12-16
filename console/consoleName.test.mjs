@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { DEFAULT_CONSOLE_NAME, consoleName, loadConfig } from './config.mjs';
+import { DEFAULT_CONSOLE_NAME, consoleName, loadConfig, cliInstall } from './config.mjs';
 import { failedComment, refusalComment, resumeComment, startComment } from './fleet.mjs';
 import { appManifest } from './githubAppSetup.mjs';
 import { createHandler, pageShell } from './server.mjs';
@@ -110,4 +110,18 @@ test('the console\'s GitHub comments and its new GitHub App use its name', () =>
   assert.match(refusalComment({ login: 'sam', label: 'woodshed', unlabeled: false, member: true, publicUrl: null, consoleName }), /^@sam can't start Acme Woodshed sessions/);
   assert.equal(appManifest({ publicUrl: 'https://w.example', repo: 'acme/app', consoleName }).name, 'Acme Woodshed acme');
   assert.equal(appManifest({ publicUrl: 'https://w.example', repo: 'acme/app' }).name, 'Woodshed acme');
+});
+
+test('WOODSHED_CLI_INSTALL is one printable line My settings shows, and anything else is warned about once and not shown', (t) => {
+  const warned = [];
+  t.mock.method(console, 'warn', (...args) => { warned.push(args); });
+  assert.equal(cliInstall({}), null);
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: '   ' }), null, 'blank is unset');
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: '  curl -fsSL https://cli.example.com/install | sh ' }), 'curl -fsSL https://cli.example.com/install | sh', 'trimmed');
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: 'curl x | sh\nrm -rf ~' }), null, 'two lines');
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: 'curl \u001b[31mx' }), null, 'a control character');
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: 'x'.repeat(301) }), null, 'too long');
+  assert.equal(cliInstall({ WOODSHED_CLI_INSTALL: 'curl x | sh\nrm -rf ~' }), null);
+  assert.equal(warned.length, 3, 'once for each value');
+  assert.doesNotMatch(JSON.stringify(warned), /rm -rf/, 'never the value');
 });

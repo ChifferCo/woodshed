@@ -864,6 +864,8 @@ function startConsole() {
       // through Tailscale's serve has them (appPorts.mjs).
       ...(process.env.DEV_CONSOLE_APP_PORTS ? { WOODSHED_APP_PORTS: process.env.DEV_CONSOLE_APP_PORTS } : { WOODSHED_APP_DOMAIN: 'apps.localhost' }),
       WOODSHED_CHECKOUT: devClone, WOODSHED_SUPERVISED: '1',
+      // My settings' sign-in steps show the line that installs the command line: a made-up one, unless this shell names one.
+      WOODSHED_CLI_INSTALL: process.env.WOODSHED_CLI_INSTALL || 'curl -fsSL https://cli.example.com/install | sh',
       // Nobody signs in here, which on its own would make it a one-person console with one list of sessions: the made-up
       // team's Mine and Everyone show unless DEV_CONSOLE_ONE_PERSON=1 asks for that one list (server.mjs, onePersonConsole).
       WOODSHED_ONE_PERSON: process.env.DEV_CONSOLE_ONE_PERSON === '1' ? '1' : '0',

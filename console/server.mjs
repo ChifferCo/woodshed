@@ -1988,6 +1988,8 @@ export function createHandler({
     if (grok) view.agentAuth = { ...view.agentAuth, grok: { ...view.agentAuth.grok, state: grok.state, endsAt: grok.endsAt, why: grok.why } };
     return {
       login, ...view,
+      // The line that installs the woodshed command line here, for the sign-in steps (config.mjs, cliInstall).
+      cliInstall: config.cliInstall ?? null,
       // The agents New session offers: each only with something to run it on.
       // Grok Build and OpenCode run on their owner's own sign-in alone (shared/agents.cjs).
       agents: {

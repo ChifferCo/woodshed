@@ -143,7 +143,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const pill = expired ? h('span', { class: 'pill is-warn' }, 'Expired for reviews')
       : set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(me.codexAuth.savedAt)}`)
         : h('span', { class: 'pill' }, 'Not set');
-    const how = guide('codex', 'A ChatGPT login is saved back when a session stops, so you do this once.');
+    const guideFor = (opts) => guide('codex', 'A ChatGPT login is saved back when a session stops, so you do this once.', opts);
     return row({
       id: 'codex', title: 'Codex', pill,
       value: expired
@@ -155,7 +155,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       !expired && login && reviews && me.codexAuth.expiresAt
         && h('p', { class: 'form-note' }, `Reviews can use the copy saved here until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops saves a newer one.`),
       ...signInParts({
-        id: 'codex', set, how, input: codexInput,
+        id: 'codex', set, guideFor, input: codexInput,
         save: [
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('codex'), onclick: () => codexChange('/api/my/codex-auth', { value: codexInput.value }, 'Saved. Your next Codex session uses it.') }, 'Save'),
           revealButtonFor(codexInput),
@@ -229,7 +229,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       : set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(saved.savedAt)}`) : h('span', { class: 'pill' }, 'Not set');
     // An agent with a team credential too (Antigravity) runs on that with no sign-in saved: a sign-in here is the plan to use.
     const optional = Boolean(a.signIn.optional);
-    const how = guide(id, a.signIn.rotates ? `A login ${a.product} refreshes is saved back when a session stops, so you do this once.` : '');
+    const guideFor = (opts) => guide(id, a.signIn.rotates ? `A login ${a.product} refreshes is saved back when a session stops, so you do this once.` : '', opts);
     return row({
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
@@ -241,7 +241,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
       ...signInParts({
-        id, set, how, input: agentInputs[id],
+        id, set, guideFor, input: agentInputs[id],
         save: [
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has(id), onclick: () => agentChange(id, `/api/my/agent-auth/${id}`, { value: agentInputs[id].value }, `Saved. Your next ${a.name} session uses it.`) }, 'Save'),
           revealButtonFor(agentInputs[id]),
@@ -293,17 +293,22 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     try { const kept = localStorage.getItem('woodshed-setup-os'); if (A.SETUP_OS.includes(kept)) return kept; } catch { /* no storage */ }
     return A.setupOsOf(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent);
   })();
-  function guide(id, after = '') {
-    const g = A.setupGuide(id, setupOs);
+  // Which computer the steps are for: one pick for the page, kept across visits.
+  function osPicker() {
     const pick = (os) => {
       setupOs = os;
       try { localStorage.setItem('woodshed-setup-os', os); } catch { /* no storage */ }
       render();
     };
+    return h('div', { class: 'setup-guide-os' },
+      h('span', { class: 'setup-guide-label' }, 'Your computer'),
+      seg('Your computer', A.SETUP_OS.map((os) => [os, { mac: 'Mac', windows: 'Windows', linux: 'Linux' }[os], `Steps for ${{ mac: 'a Mac', windows: 'Windows', linux: 'Linux' }[os]}`]), setupOs, pick));
+  }
+  // `picker` false when the card shows the picker already, above the command line's steps.
+  function guide(id, after = '', { picker = true } = {}) {
+    const g = A.setupGuide(id, setupOs);
     return h('div', { class: 'setup-guide' },
-      h('div', { class: 'setup-guide-os' },
-        h('span', { class: 'setup-guide-label' }, 'Your computer'),
-        seg('Your computer', A.SETUP_OS.map((os) => [os, { mac: 'Mac', windows: 'Windows', linux: 'Linux' }[os], `Steps for ${{ mac: 'a Mac', windows: 'Windows', linux: 'Linux' }[os]}`]), setupOs, pick)),
+      picker && osPicker(),
       steps(...g.steps),
       (g.alt || after) && h('p', { class: 'form-note' }, [g.alt, after].filter(Boolean).join(' ')));
   }
@@ -317,17 +322,40 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const CLI_SIGN_IN = ['codex', 'grok', 'opencode'];
   function cliSignIn(id, set) {
     const command = `woodshed sign-in ${id}`;
-    return h('div', null,
-      h('p', { class: 'form-note' }, `${set ? 'To sign in again, or with another account, run' : 'Run'} this on your computer with the woodshed command line. It installs ${A.agent(id).product} if it is missing, signs in with a login of its own (yours on that computer is not touched), and saves it here: this row updates once it has.`),
-      h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)));
+    const product = A.agent(id).product;
+    // Saved already: the person has the command line, and needs the one command to sign in again.
+    if (set) {
+      return h('div', null,
+        h('p', { class: 'form-note' }, `To sign in again, or with another account, run this on your computer with the woodshed command line. It signs in with a login of its own (yours on that computer is not touched) and saves it here: this row updates when you come back to this page.`),
+        h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)));
+    }
+    const terminal = A.setupGuide(id, setupOs).steps[0];
+    // The command line's installer is a shell script, for a Mac or Linux (cli/README.md): on Windows the card says so, and
+    // the steps by hand below are opened (signInParts).
+    if (setupOs === 'windows') {
+      return h('div', { class: 'setup-guide' }, osPicker(),
+        h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, follow the steps by hand below.'));
+    }
+    const items = [
+      terminal,
+      me.cliInstall
+        ? { title: 'Install the woodshed command line', text: 'Once on this computer. Already have it? Skip this.', command: me.cliInstall }
+        : { title: 'Install the woodshed command line', text: 'Once on this computer: whoever runs this console can tell you how. Already have it? Skip this.' },
+      { title: 'Sign it in to this console', text: 'Your browser opens this console: check it shows the same code, and press Sign in the CLI. Once on this computer.', command: `woodshed login --console ${window.location.origin}` },
+      { title: `Sign in ${product}`, text: `It installs ${product} if it is missing (it asks first), opens your browser to sign in, and saves the sign-in here with a login of its own: yours on this computer is not touched.`, command, see: 'This row updates when you come back to this page.' },
+    ];
+    return h('div', { class: 'setup-guide' }, osPicker(), steps(...items));
   }
 
   /**
    * A sign-in card's way to save one: the command line's command first, with the steps by hand and the paste box folded
    * under "Do it by hand instead", for an agent the command signs in; otherwise the guide and the box as before.
-   * @param {{id: string, set: boolean, how: Element, input: Element, save: Element[]}} parts  `save`: Save and Show
+   * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[]}} parts
+   *   `guideFor`: the steps by hand; `save`: Save and Show
    */
-  function signInParts({ id, set, how, input, save }) {
+  function signInParts({ id, set, guideFor, input, save }) {
+    // The steps above have the computer picker when nothing is saved: the guide by hand, under them, uses theirs.
+    const how = guideFor({ picker: !(CLI_SIGN_IN.includes(id) && !set) });
     const label = h('label', { class: 'field-label', for: input.id }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in'));
     const actions = h('div', { class: 'set-actions' }, ...save);
     if (!CLI_SIGN_IN.includes(id)) return [set ? keptOpen(id, howTo('How to get a sign-in', how)) : how, label, input, checkNote(id, input), actions];
@@ -335,7 +363,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     // Kept open once opened, and open while something is typed in the box, so a redraw never hides it.
     const fold = keptOpen(`${id}-by-hand`, howTo('Do it by hand instead (or paste an API key)', how,
       h('div', { class: 'field-block' }, label, input, checkNote(id, input)), actions));
-    if (input.value) fold.open = true;
+    if (input.value || (!set && setupOs === 'windows')) fold.open = true;
     return [cliSignIn(id, set), fold];
   }
 
@@ -1523,6 +1551,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // person comes back to this tab from their terminal, unless a change of theirs is on its way.
   life.on(document, 'visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !me || busy.size) return;
-    W.getJson('/api/my').then((answer) => { if (!busy.size) { me = answer; render(); } }, () => {});
+    // The reviewers the person can choose follow their sign-ins, so they are read again with them.
+    W.getJson('/api/my').then((answer) => { if (!busy.size) { me = answer; render(); loadReviews(); } }, () => {});
   });
 });
