@@ -330,54 +330,42 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ];
   }
 
+  // How each card signs in, as the person last picked it: the command line, or by hand (which takes an API key too). The
+  // command line's installer runs on a Mac or Linux, so Windows starts on by hand.
+  const signInWay = new Map();
+  const wayOf = (id) => signInWay.get(id) ?? (setupOs === 'windows' ? 'hand' : 'cli');
+
+  // The command line's way: the one command, with setting the command line up (once on each computer) folded under it.
   function cliSignIn(id, set) {
     const command = `woodshed sign-in ${id}`;
     const product = A.agent(id).product;
-    // Saved already: the person has the command line, and needs the one command to sign in again.
-    if (set) {
-      return h('div', null,
-        h('p', { class: 'form-note' }, `To sign in again, or with another account, run this on your computer with the woodshed command line. It signs in with a login of its own (yours on that computer is not touched) and saves it here: this row updates when you come back to this page.`),
-        h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)));
-    }
-    const terminal = A.setupGuide(id, setupOs).steps[0];
-    // The command line's installer is a shell script, for a Mac or Linux (cli/README.md): on Windows the card says so, and
-    // the steps by hand below are opened (signInParts).
-    if (setupOs === 'windows') {
-      return h('div', { class: 'setup-guide' }, osPicker(),
-        h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, follow the steps by hand below.'));
-    }
-    const setUp = cliSetUpSteps();
-    const signIn = { title: `Sign in ${product}`, text: `It installs ${product} if it is missing (it asks first), opens your browser to sign in, and saves the sign-in here with a login of its own: yours on this computer is not touched.`, command, see: 'This row updates when you come back to this page.' };
-    // The command line already signed in to this console on a computer (the Command line card's list): the install and
-    // its sign-in are folded, for a computer that has neither. Which computer this browser is on, the page cannot tell.
     const computers = (me.cli?.tokens ?? []).map((t) => t.name);
-    if (computers.length) {
-      return h('div', { class: 'setup-guide' }, osPicker(),
-        h('p', { class: 'form-note' }, `Your woodshed command line is signed in to this console on ${computers.join(', ')}.`),
-        steps(terminal, signIn),
-        howTo('On another computer? Install the command line and sign it in first', steps(...setUp)));
-    }
-    return h('div', { class: 'setup-guide' }, osPicker(), steps(terminal, ...setUp, signIn));
+    const setUp = h('div', { class: 'setup-guide' }, osPicker(), setupOs === 'windows'
+      ? h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, sign in by hand.')
+      : steps(A.setupGuide(id, setupOs).steps[0], ...cliSetUpSteps()));
+    return h('div', null,
+      h('p', { class: 'form-note' }, `${set ? 'To sign in again, run' : 'Run'} this in a terminal. It installs ${product} if needed, opens your browser to sign in, and saves a login of its own here: yours on your computer is untouched.`),
+      h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
+      keptOpen(`${id}-cli-setup`, howTo(computers.length ? 'On another computer? Set up the woodshed command line first'
+        : 'First time? Set up the woodshed command line first', setUp)));
   }
 
   /**
-   * A sign-in card's way to save one: the command line's command first, with the steps by hand and the paste box folded
-   * under "Do it by hand instead", for an agent the command signs in; otherwise the guide and the box as before.
+   * A sign-in card's way to save one. For an agent the command line signs in, a switch between the command line (the
+   * default) and by hand: the guide and the paste box, an API key's way too. Otherwise the guide and the box as before.
    * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[]}} parts
    *   `guideFor`: the steps by hand; `save`: Save and Show
    */
   function signInParts({ id, set, guideFor, input, save }) {
-    // The steps above have the computer picker when nothing is saved: the guide by hand, under them, uses theirs.
-    const how = guideFor({ picker: !(CLI_SIGN_IN.includes(id) && !set) });
     const label = h('label', { class: 'field-label', for: input.id }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in'));
     const actions = h('div', { class: 'set-actions' }, ...save);
-    if (!CLI_SIGN_IN.includes(id)) return [set ? keptOpen(id, howTo('How to get a sign-in', how)) : how, label, input, checkNote(id, input), actions];
-    // Inside the fold, which lays nothing out itself, the box is a field-block: the label over a box as wide as the card.
-    // Kept open once opened, and open while something is typed in the box, so a redraw never hides it.
-    const fold = keptOpen(`${id}-by-hand`, howTo('Do it by hand instead (or paste an API key)', how,
-      h('div', { class: 'field-block' }, label, input, checkNote(id, input)), actions));
-    if (input.value || (!set && setupOs === 'windows')) fold.open = true;
-    return [cliSignIn(id, set), fold];
+    const box = () => [h('div', { class: 'field-block' }, label, input, checkNote(id, input)), actions];
+    if (!CLI_SIGN_IN.includes(id)) return [set ? keptOpen(id, howTo('How to get a sign-in', guideFor({ picker: true }))) : guideFor({ picker: true }), label, input, checkNote(id, input), actions];
+    // Something typed in the box keeps the card on by hand, so a redraw never hides it.
+    const way = input.value ? 'hand' : wayOf(id);
+    const pick = (value) => { signInWay.set(id, value); render(); };
+    const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', 'The steps by hand, or paste an API key']], way, pick);
+    return [ways, ...(way === 'cli' ? [cliSignIn(id, set)] : [guideFor({ picker: true }), ...box()])];
   }
 
   function keptOpen(id, details) {
