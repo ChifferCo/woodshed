@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_REPLY, MAX_TEXT, antigravityRecord, codexScriptCalls, grokFolderName, openCodeDb, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
+import { MAX_DECOMPRESSED_BYTES, MAX_PLAN, MAX_REPLY, MAX_TEXT, antigravityRecord, codexScriptCalls, grokFolderName, openCodeDb, openCodeEntries, ownClaudeTranscript, parseClaudeTranscript, parseAntigravityTranscript, parseCodexRollout, parseGrokUpdates, readSessionTranscript } from './sessionTranscript.mjs';
 
 const line = (o) => JSON.stringify(o);
 const at = '2026-11-12T10:00:00.000Z';
@@ -72,6 +72,20 @@ test('every agent\'s reply is kept whole up to MAX_REPLY, and its person\'s mess
   const update = (sessionUpdate) => line({ timestamp: 1, method: 'session/update', params: { sessionId: 's', update: { sessionUpdate, content: { type: 'text', text: long } } } });
   const grok = parseGrokUpdates([update('user_message_chunk'), update('agent_message_chunk')].join('\n'));
   assert.deepEqual(grok.map((e) => [e.role, e.text.length]), [['user', MAX_TEXT + 1], ['assistant', long.length]]);
+});
+
+test('antigravity\'s and opencode\'s replies are kept whole up to MAX_REPLY, and their person\'s messages are cut at MAX_TEXT', () => {
+  const long = 'word '.repeat(Math.ceil((MAX_TEXT * 2) / 5)).trim();
+  const agy = parseAntigravityTranscript([
+    line({ type: 'USER_INPUT', source: 'USER_EXPLICIT', created_at: at, content: long }),
+    line({ type: 'PLANNER_RESPONSE', source: 'MODEL', created_at: at, content: long }),
+  ].join('\n'));
+  assert.deepEqual(agy.map((e) => [e.role, e.text.length]), [['user', MAX_TEXT + 1], ['assistant', long.length]]);
+  const opencode = openCodeEntries([
+    { role: 'user', data: { role: 'user' }, at: 1, parts: [{ type: 'text', text: long }] },
+    { role: 'assistant', data: { role: 'assistant' }, at: 2, parts: [{ type: 'text', text: long }] },
+  ]);
+  assert.deepEqual(opencode.map((e) => [e.role, e.text.length]), [['user', MAX_TEXT + 1], ['assistant', long.length]]);
 });
 
 // Lines as codex writes them (rollout format of codex 0.16x): its context in the first turn, developer instructions,
