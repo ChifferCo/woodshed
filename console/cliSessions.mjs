@@ -50,6 +50,8 @@
 //                                           its turn and checkSignIn). The token's own person's alone: the path names no
 //                                           one. Never its removal, and never read back: the answer says whether one is
 //                                           saved and when (CLI_AGENT_AUTH_RE, server.mjs cliWrite)
+//   POST /api/my/claude-token               woodshed sign-in claude: their Claude token, from the setup-token the command
+//                                           line ran, saved as My settings' Save does (setClaudeToken). The same rules.
 //   POST /api/my/codex-auth                 woodshed sign-in codex: their Codex sign-in, from a login the command line ran
 //                                           in a folder of its own, saved as My settings' Save does (setCodexAuth,
 //                                           checkCodexAuth). The same rules: the token's own person's alone, never its
@@ -71,11 +73,13 @@
 import agents from '../shared/agents.cjs';
 import { CONFIG_ROUTES } from './cliConfig.mjs';
 
-/** The save of an own sign-in a laptop keeps in a file (shared/agents.cjs, OWN_ONLY_AGENTS: Antigravity's is in the OS keyring), never its removal. */
-export const CLI_AGENT_AUTH_RE = new RegExp(`^/api/my/agent-auth/(${agents.OWN_ONLY_AGENTS.join('|')})$`);
+/** The save of an own sign-in (shared/agents.cjs, OWN_SIGN_IN_AGENTS: Antigravity's from a file agy was told to keep), never its removal. */
+export const CLI_AGENT_AUTH_RE = new RegExp(`^/api/my/agent-auth/(${agents.OWN_SIGN_IN_AGENTS.join('|')})$`);
 
 /** The save of the token's own person's Codex sign-in (woodshed sign-in codex), never its removal. */
 export const CLI_CODEX_AUTH_PATH = '/api/my/codex-auth';
+/** The save of the token's own person's Claude token (woodshed sign-in claude), never its removal. */
+export const CLI_CLAUDE_TOKEN_PATH = '/api/my/claude-token';
 
 /** woodshed session show (pageLayout.mjs): the command line's token alone. */
 export const CLI_SHOW_PATH = '/api/cli/show';
@@ -102,6 +106,7 @@ const ROUTES = [
   ['GET', /^\/api\/review-readiness$/],
   ['POST', CLI_AGENT_AUTH_RE],
   ['POST', /^\/api\/my\/codex-auth$/],
+  ['POST', /^\/api\/my\/claude-token$/],
   ...CONFIG_ROUTES,
 ];
 

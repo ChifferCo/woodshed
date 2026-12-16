@@ -148,7 +148,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       id: 'codex', title: 'Codex', pill,
       value: expired
         ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests no longer run Codex on your plan`
-        : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
+        : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Sign in to use your own ChatGPT plan. Without one, Codex runs on the team\u2019s OpenAI key, if the console has one',
     },
       !set && h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team’s OpenAI key, if there is one.'),
       statusSection([
@@ -217,7 +217,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
-      !saved && h('p', { class: 'why-off' }, 'Save a sign-in below to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Sign in below to turn this on.'));
   }
 
   function agentCard(id) {
@@ -235,8 +235,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       id, title: a.product, pill,
       value: ended ? `${(saved.why ?? 'Your saved login has expired').replace(/^the author's/, 'Your').replace(/the author's/g, 'yours')}. Reviews leave ${a.name} out until it is refreshed.`
         : set ? `Your own sign-in, for ${a.name} sessions${(A.OWN_SIGN_IN_REVIEWERS.includes(id) || A.OWN_LOGIN_REVIEWERS.includes(id)) && me.ownAgentForReviews?.[id] ? ' and reviews of your pull requests' : ''}`
-          : optional ? `Save ${a.signIn.kinds} to use your own plan.${me.agents?.[id] ? ` Without one, ${a.name} runs on the team\u2019s key` : ''}`
-            : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
+          : optional ? `Sign in to use your own plan.${me.agents?.[id] ? ` Without one, ${a.name} runs on the team\u2019s key` : ''}`
+            : `Sign in, and New session offers ${a.name}`,
     },
       !set && h('p', { class: 'sub' }, optional
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team’s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
@@ -277,7 +277,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, on
         ? 'On: Codex reviews of your pull requests use your sign-in. It stays in the console. An expired ChatGPT login is skipped until a Codex session refreshes it.'
         : 'Off: those reviews use the team\u2019s OpenAI key, or Codex does not review.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a sign-in below to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Sign in below to turn this on.'));
   }
 
   // Numbered steps for a card, each { text, command }: a command gets its own box and Copy, so copying one never
@@ -324,7 +324,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // The woodshed command line's way, which the card leads with: one command that installs the agent if it is missing,
   // runs its own login on the person's computer in a folder of its own, and saves it here (cli/agentSignIns.mjs). The
   // steps by hand and the paste box, an API key's way too, are folded under it.
-  const CLI_SIGN_IN = ['codex', 'grok', 'opencode'];
+  const CLI_SIGN_IN = ['claude', 'codex', 'grok', 'opencode', 'antigravity'];
   // Installing the command line and signing it in to this console: once on each computer.
   function cliSetUpSteps() {
     return [
@@ -359,7 +359,10 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     }, shown ? 'Hide the setup \u25b4' : `${computers.length ? 'Set it up on another computer' : 'First time? Set up the woodshed command line'} \u25be`);
     // Each its own child of the card, which spaces them.
     return [
-      h('p', { class: 'form-note' }, `In a terminal: it installs ${product} if needed and opens your browser to sign in. Your own login there is untouched.`),
+      // agy asks which sign-in, and stays open until told to quit: the person is told what to pick, here as on the terminal.
+      h('p', { class: 'form-note' }, id === 'antigravity'
+        ? `In a terminal: it installs ${product} if needed and opens it. Choose Google OAuth, sign in with your personal Google account, then type /exit. Your own login there is untouched.`
+        : `In a terminal: it installs ${product} if needed and opens your browser to sign in. Your own login there is untouched.`),
       h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
       h('div', { class: 'set-actions' }, toggle),
       shown && h('div', { id: `${key}-steps` }, setUp),
@@ -402,7 +405,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const way = signInWay.get(id) ?? (input.value ? 'hand' : wayOf(id));
     const pick = (value) => { signInWay.set(id, value); render(); };
     // OpenCode's Save takes its own auth.json alone, never a provider's key (shared/agents.cjs, checkSignIn).
-    const byHand = id === 'opencode' ? 'The steps by hand' : 'The steps by hand, or paste an API key';
+    // Codex and Grok Build take an API key too; the others their own sign-in alone.
+    const byHand = ['codex', 'grok'].includes(id) ? 'The steps by hand, or paste an API key' : 'The steps by hand';
     const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', byHand]], way, pick);
     return section(title, ways, ...(way === 'cli' ? cliSignIn(id, set) : [guideFor({ picker: true }), ...box]));
   }
@@ -439,7 +443,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const how = guide('claude', 'Sessions already running keep the token they started with.');
     return row({
       id: 'claude', title: 'Claude', pill,
-      value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
+      value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Sign in, and your My Woodshed sessions run on your own Claude plan',
     },
       statusSection([['Saved', set ? 'A Claude token' : 'Nothing yet']], sharedSwitch()),
       signInSection({
@@ -475,7 +479,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, on
         ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see and type into the shared sessions; a question is yours alone to open in the console, and anyone in its Slack thread can follow up there, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a token below to turn this on.'),
+      !saved && h('p', { class: 'why-off' }, 'Sign in below to turn this on.'),
       setByAdmin());
   }
 

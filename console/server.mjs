@@ -278,7 +278,7 @@ import { safeNext, signInFailure } from './auth.mjs';
 import { handleDesktopSignIn } from './desktopSignIn.mjs';
 import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
-import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_CODEX_AUTH_PATH, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
+import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_CLAUDE_TOKEN_PATH, CLI_CODEX_AUTH_PATH, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
 import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, HOST_CONFIG_PATH, hostScopeOf, hostSettingsView, hostValueProblem, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
@@ -3694,6 +3694,10 @@ export function createHandler({
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
     }
     // A Codex sign-in from woodshed sign-in codex: the page's own save, answered the same way.
+    if (pathname === CLI_CLAUDE_TOKEN_PATH) {
+      const view = async () => ({ agent: 'claude', set: Boolean(userSettings?.view(login).claudeToken?.set), savedAt: userSettings?.view(login).claudeToken?.savedAt ?? null });
+      return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
+    }
     if (pathname === CLI_CODEX_AUTH_PATH) {
       const view = async () => ({ agent: 'codex', set: Boolean(userSettings?.view(login).codexAuth?.set), savedAt: userSettings?.view(login).codexAuth?.savedAt ?? null });
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);

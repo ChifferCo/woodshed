@@ -316,8 +316,8 @@ export const COMMANDS = [
   })),
   {
     path: ['sign-in', '<agent>'], effect: 'change', needs: 'computer', why: 'it runs the agent\'s own login on the person\'s computer, in a browser they sign in on, and may install the agent first',
-    about: 'sign the console in to Codex, Grok Build or OpenCode with a login of its own, made here, and save it as yours on My settings',
-    args: [{ name: 'agent', about: 'codex, grok or opencode', check: /^(codex|grok|opencode)$/ }],
+    about: 'sign the console in to Claude Code, Codex, Grok Build, OpenCode or Antigravity CLI with a login of its own, made here, and save it as yours on My settings',
+    args: [{ name: 'agent', about: 'claude, codex, grok, opencode or antigravity', check: /^(claude|codex|grok|opencode|antigravity)$/ }],
   },
   {
     path: ['sign-in', 'push', '<agent>'], effect: 'change', needs: 'computer', why: 'it sends the sign-in file the agent\'s own login saved on the person\'s computer',

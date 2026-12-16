@@ -27,9 +27,9 @@ hand. My settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode a
   It names the usual mistakes in words: a command pasted in place of what it printed, half a token that wrapped, an API
   key where a plan's token goes, a file cut short. It never disables Save: the console's own check decides, and says
   why when it refuses.
-- On Claude Code's and Antigravity CLI's cards, the guide shows in full until a sign-in is saved, then folds under **How
-  to get a sign-in** (or **How to make a token**). The Codex, Grok Build and OpenCode cards put it on **By hand**, below.
-- **The command line's way first.** For an agent `woodshed sign-in` signs in (Codex, Grok Build, OpenCode), the card
+- Every sign-in card puts the guide on **By hand**, below.
+- **The command line's way first.** `woodshed sign-in` signs in every agent (Claude Code, Codex, Grok Build, OpenCode,
+  Antigravity CLI), so each card
   opens on a Segmented of **Woodshed CLI** and **By hand** (Windows opens on By hand: the command line's installer runs on
   a Mac or Linux). Woodshed CLI is one `form-note` sentence and the command with **Copy**. Setting the command line up
   (Open Terminal, its install line, `woodshed login`) is optional, once on each computer: an outline button
