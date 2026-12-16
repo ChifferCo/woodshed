@@ -3060,10 +3060,9 @@
   function terminalBody(s) {
     if (s.status === 'starting' && s.startedAt) return startingBody(s);
     if (W.linePlace(s, data.sessions)) return lineBody(s);
-    if (W.waitsForProvider(s) && s.waitProgress?.steps?.length) return waitingBody(s);
+    if (W.waitsForProvider(s)) return waitingBody(s);
     const waiting = {
-      queued: W.waitsForProvider(s) ? [W.providerWords.noRoom?.title ?? 'Waiting for room', W.providerWords.noRoom?.detail ?? '', s.error]
-        : ['Waiting for a free slot', data.maxRunning == null ? 'This session starts as soon as there is room.' : `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
+      queued: ['Waiting for a free slot', data.maxRunning == null ? 'This session starts as soon as there is room.' : `All ${data.maxRunning} slots are in use. This session starts as soon as one frees up.`],
       stopping: ['Stopping', 'Committing and pushing work in progress, then removing the container.'],
     }[s.status];
     if (waiting) return h('div', { class: 'ended' }, h('h2', null, waiting[0]), h('p', null, waiting[1]), waiting[2] && h('p', { class: 'hint' }, `Why: ${waiting[2]}`));
@@ -3140,16 +3139,17 @@
       startSteps(W.startProgress(s).steps));
   }
 
-  // A wait for room that its launcher reports steps for: the provider's words for the wait, then the steps, as the
-  // start shows its own.
+  // A wait for room (noRoomWords in common.js): the provider's why and how long, the console's line that it starts by
+  // itself, the steps when its launcher reports some, as the start shows its own, and the launcher's reason folded.
   function waitingBody(s) {
-    const { steps, since } = W.waitProgress(s);
-    const words = W.providerWords.noRoom ?? {};
+    const { steps, since } = s.waitProgress?.steps?.length ? W.waitProgress(s) : { steps: [], since: null };
+    const words = W.noRoomWords(s);
     return h('div', { class: 'ended starting' },
-      h('div', { class: 'start-head' }, h('h2', null, words.title ?? 'Waiting for room'), since && h('span', { class: 'start-clock' }, W.clock(since))),
+      h('div', { class: 'start-head' }, h('h2', null, words.title), since && h('span', { class: 'start-clock' }, W.clock(since))),
       words.detail && h('p', null, words.detail),
-      s.error && h('p', { class: 'hint' }, `Why: ${s.error}`),
-      startSteps(steps));
+      h('p', { class: 'no-room-promise' }, h('strong', null, words.promise[0]), words.promise[1]),
+      steps.length > 0 && startSteps(steps),
+      words.technical && h('details', { class: 'tech-detail' }, h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, words.technical)));
   }
 
   function startSteps(steps) {

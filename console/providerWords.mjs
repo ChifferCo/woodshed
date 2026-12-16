@@ -17,7 +17,10 @@
  *   memoryRaise: string|null,
  * }} ProviderWords
  *   `startSteps` are the console's own steps before the entrypoint reports any (START_STEPS in sessions.mjs);
- *   `noRoom` is a queued session the provider had no room for, waiting for its retry (waitsForRetry in sessions.mjs);
+ *   `noRoom` is a queued session the provider had no room for, waiting for its retry (waitsForRetry in sessions.mjs):
+ *   its `detail` is one plain sentence or two, why there is no room and roughly how long it takes, with nothing a
+ *   person need not know (images, hosts, quotas); the page adds that it starts by itself and why it is not theirs to fix
+ *   (noRoomWords in public/common.js), and folds the launcher's reason under Technical detail;
  *   `capacityNote` sits under the session limits on Console settings; `homesPlace` and `databasesPlace` are where
  *   saved conversations and database copies are kept, on the same page (null for an installation that runs no database); `webhookReceiver` is what GitHub and Slack
  *   post to, `webhookUrlFix` what gives it a URL when it has none, and `webhookLog` where to read why it refused a
@@ -33,9 +36,9 @@ export const DEFAULT_WORDS = {
     container: ['Pulling the session image', 'pulling the image'],
   },
   noRoom: {
-    title: 'Waiting for room',
-    line: 'Waiting for room for another session.',
-    detail: 'There is no room for another session right now. The console tries again every minute.',
+    title: 'Waiting for room to start',
+    line: 'Waiting for room, starts by itself.',
+    detail: 'No room right now. That usually clears within a few minutes.',
   },
   capacityNote: null,
   homesPlace: 'the saved homes store',

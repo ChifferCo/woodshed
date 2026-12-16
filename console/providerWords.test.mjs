@@ -55,9 +55,9 @@ test('on AWS the start checklist and the wait for room read as they always have'
     ['container', 'Pulling the session image', 'pulling the image'],
     ['settings', 'Fetching its settings', 'settings'],
   ]);
-  assert.deepEqual(plain(W.lastLine(noRoom)), { who: 'console', text: 'Waiting for AWS to have room.' });
-  assert.equal(W.providerWords.noRoom.title, 'Waiting for AWS');
-  assert.equal(W.providerWords.noRoom.detail, 'AWS has no room for another session right now. The console tries again every minute.');
+  assert.deepEqual(plain(W.lastLine(noRoom)), { who: 'console', text: 'Waiting for room, starts by itself.' });
+  assert.equal(W.providerWords.noRoom.title, 'Waiting for room to start');
+  assert.equal(W.providerWords.noRoom.detail, 'AWS is at capacity right now. That usually clears within a few minutes.');
   assert.match(W.providerWords.capacityNote, /^AWS also limits sessions by the account's Fargate vCPU quota \(2 vCPU each\)/);
 });
 
@@ -74,6 +74,21 @@ test('a queued session the provider had no room for is never put in its owner\'s
   assert.equal(W.linePlace(mine, [mine]), 1, 'one at its owner\'s limit keeps the line');
   assert.equal(W.waitsForProvider(mine), false);
   assert.equal(W.lineText(W.linePlace(mine, [retrying, mine])), 'next in line', 'a retrying one is not ahead of it');
+});
+
+test('a wait for room says it starts by itself and is not the person\'s to fix, and folds the launcher\'s reason', () => {
+  for (const provider of [null, { name: 'aws', words: AWS_WORDS }, { name: 'pool', words: { noRoom: { title: 'Waiting for a host', detail: 'No host is free.' } } }]) {
+    const words = plain(pageFor(provider).noRoomWords({ ...noRoom, error: 'Capacity is unavailable: the host this session\'s data is on is full' }));
+    assert.deepEqual(words.promise, ['It starts by itself:', ' nothing to do on your side. Room is shared by everyone, so it isn\'t about how many sessions you have.'], 'the same on every provider');
+    assert.equal(words.technical, 'the host this session\'s data is on is full', 'without the convention\'s prefix');
+  }
+  const W = pageFor(null);
+  assert.deepEqual(plain(W.noRoomWords(noRoom)), {
+    title: 'Waiting for room to start', detail: 'No room right now. That usually clears within a few minutes.',
+    promise: plain(W.noRoomWords(noRoom).promise), technical: null,
+  });
+  assert.equal(pageFor({ name: 'pool', words: { noRoom: { title: 'Waiting for a host', detail: 'No host is free.' } } }).noRoomWords(noRoom).title, 'Waiting for a host');
+  assert.equal(W.noRoomWords({ ...noRoom, error: 'AWS has no room for another session' }).technical, 'AWS has no room for another session', 'a reason with no prefix as it is');
 });
 
 test('on the local provider the checklist names a container, and has no wait for a pull docker never reports', () => {

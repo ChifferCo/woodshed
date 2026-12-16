@@ -20,9 +20,9 @@ export const AWS_WORDS = {
   },
   // ECS refusing a task for the account's Fargate quota or the region's capacity (NO_ROOM_RE in console/fleet.mjs).
   noRoom: {
-    title: 'Waiting for AWS',
-    line: 'Waiting for AWS to have room.',
-    detail: 'AWS has no room for another session right now. The console tries again every minute.',
+    title: 'Waiting for room to start',
+    line: 'Waiting for room, starts by itself.',
+    detail: 'AWS is at capacity right now. That usually clears within a few minutes.',
   },
   capacityNote: 'AWS also limits sessions by the account\'s Fargate vCPU quota (2 vCPU each). A start with no room waits and retries each minute.',
   homesPlace: 'S3',
