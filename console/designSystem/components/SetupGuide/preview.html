@@ -1,4 +1,4 @@
-<!-- @dsCard group="Settings" height=520 subtitle="Steps to set an agent up on your own computer, then a paste that checks itself" -->
+<!-- @dsCard group="Settings" height=760 subtitle="By hand: numbered steps to set an agent up on your own computer, then a paste that checks itself" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;display:flex;flex-direction:column;gap:12px;font-size:14px}
@@ -7,10 +7,13 @@
  .seg button{height:28px;margin:0;padding:0 12px;border:0;background:none;color:var(--meta);font:inherit;font-size:12px;font-weight:500}
  .seg button+button{border-left:1px solid var(--line)}
  .seg button[aria-pressed="true"]{background:var(--amber-tint);color:var(--amber-ink)}
- ol{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px}
- li+li{padding-top:10px;border-top:1px solid var(--line-soft)} li::marker{color:var(--meta);font-weight:600}
- p{margin:0}.t{font-weight:600}.note{font-size:12.5px;color:var(--sub);margin-top:4px}
- .row{display:flex;gap:8px;align-items:center;margin-top:4px}
+ ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px;counter-reset:s}
+ li{counter-increment:s;position:relative;padding-left:36px;display:flex;flex-direction:column;gap:6px}
+ li::before{content:counter(s);position:absolute;left:0;top:0;width:24px;height:24px;border-radius:999px;background:var(--slate-tint);color:var(--slate);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+ li+li{padding-top:14px;border-top:1px solid var(--line-soft)} li+li::before{top:14px}
+ .head{display:flex;align-items:center;justify-content:space-between;gap:12px}.head>span{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--label)}
+ p{margin:0}.t{font-weight:600;font-size:14.5px;line-height:24px}.note{font-size:12.5px;color:var(--sub)}
+ .row{display:flex;gap:8px;align-items:center}
  code{padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--stopped);font-family:"Red Hat Mono",monospace;font-size:12.5px}
  .btn{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:4px;background:var(--ground);color:var(--ink);font:inherit;font-weight:600;font-size:13px}
  input{height:34px;border:1px solid var(--line);border-radius:4px;padding:0 10px;font-family:"Red Hat Mono",monospace;font-size:13px;background:var(--ground);color:var(--ink)}
@@ -18,12 +21,14 @@
  .ok{background:var(--add-tint);color:var(--green)}.warn{background:var(--amber-tint);color:var(--amber-ink)}
  .check{font-size:13px}
 </style>
+<div class="head"><span>Sign in</span><div class="seg" role="group" aria-label="How to sign in to Codex"><button aria-pressed="false">Woodshed CLI</button><button aria-pressed="true">By hand</button></div></div>
 <div class="os"><span>Your computer</span><div class="seg" role="group" aria-label="Your computer"><button aria-pressed="true">Mac</button><button aria-pressed="false">Windows</button><button aria-pressed="false">Linux</button></div></div>
+<p class="note">For each command: press Copy, paste it into Terminal with ⌘ V, and press Return.</p>
 <ol>
- <li><p class="t">Open Terminal</p><p>Press ⌘ Command and Space together, type Terminal, and press Return.</p></li>
- <li><p class="t">Install Codex</p><p>Press Copy, click in Terminal, paste with ⌘ V and press Return. Already installed? Skip this.</p><div class="row"><code>curl -fsSL https://chatgpt.com/codex/install.sh | sh</code><button class="btn">Copy</button></div></li>
+ <li><p class="t">Open Terminal</p><p>Press ⌘ Command and Space together, type Terminal, and press Return.</p><p class="note">Keep it open: the next steps happen there.</p></li>
+ <li><p class="t">Install Codex</p><p>Already installed? Skip this.</p><div class="row"><code>curl -fsSL https://chatgpt.com/codex/install.sh | sh</code><button class="btn">Copy</button></div></li>
  <li><p class="t">Sign in</p><div class="row"><code>codex login</code><button class="btn">Copy</button></div><p class="note">Done when Terminal says you are logged in.</p></li>
- <li><p class="t">Copy your sign-in</p><div class="row"><code>pbcopy &lt; ~/.codex/auth.json</code><button class="btn">Copy</button></div><p class="note">Nothing appears in Terminal. That is right: it is on your clipboard now.</p></li>
+ <li><p class="t">Copy your sign-in</p><div class="row"><code>pbcopy &lt; ~/.codex/auth.json</code><button class="btn">Copy</button></div><p class="note">Nothing appears: that is right, it is on your clipboard.</p></li>
  <li><p class="t">Paste it below and press Save</p></li>
 </ol>
 <input type="password" value="xxxxxxxxxxxxxxxxxxxxxxxx" aria-label="Paste your sign-in">

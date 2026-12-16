@@ -182,6 +182,11 @@ sign-in in front, hands both to the console with two settings, each off unless s
   pages' title, the sign-in page's heading, the installed app's name and what the console's GitHub comments call it.
   1 to 40 printable characters without `< > " '` or a backtick; the console uses Woodshed in place of any other value,
   and warns once. An app already installed from the browser keeps its old name until it is installed again.
+- **Where its command line comes from:** `WOODSHED_CLI_INSTALL`, the one line that installs the woodshed command line
+  where this installation publishes it (such as `curl -fsSL https://example.com/cli | sh`). My settings shows it as the
+  install step before `woodshed sign-in <agent>` on the Codex, Grok Build and OpenCode cards; with none, that step says
+  to install it without a command. One printable line of at most 300 characters; any other value is warned about once
+  and not shown.
 
 ## Who commits
 

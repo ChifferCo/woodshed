@@ -75,6 +75,28 @@ export function runsOnName(env) {
   return value;
 }
 
+// One line a person pastes into a terminal: printable, no control characters, short enough to read in a copy box.
+const CLI_INSTALL_RE = /^[\x20-\x7e]{1,300}$/;
+const warnedCliInstalls = new Set();
+
+/**
+ * `WOODSHED_CLI_INSTALL`: the command that installs the woodshed command line from wherever this installation publishes
+ * it, which My settings shows as a step before `woodshed sign-in` (public/mySettings.js). Null when unset, or when it is
+ * not one printable line, which is warned about once.
+ * @returns {string|null}
+ */
+export function cliInstall(env) {
+  const value = envValue(env, 'CLI_INSTALL');
+  if (value === undefined || value.trim() === '') return null;
+  const line = value.trim();
+  if (CLI_INSTALL_RE.test(line)) return line;
+  if (!warnedCliInstalls.has(value)) {
+    warnedCliInstalls.add(value);
+    console.warn('console: WOODSHED_CLI_INSTALL is not one printable line of at most 300 characters, so My settings shows no install step', { length: value.length });
+  }
+  return null;
+}
+
 /** @returns {string}  `WOODSHED_CONSOLE_NAME` trimmed, or the default when it is unset or not a name the console shows */
 export function consoleName(env) {
   const value = envValue(env, 'CONSOLE_NAME');
@@ -343,6 +365,8 @@ export function loadConfig(env = process.env, { readGhToken = true } = {}) {
   return {
     // What the pages, the installed app and the console's GitHub comments call this console.
     consoleName: consoleName(env),
+    // The command that installs the woodshed command line, for My settings' sign-in steps (null: none to show).
+    cliInstall: cliInstall(env),
     // This console's name among those sharing one GitHub App, such as one per team or environment: a repo connected to
     // several of them picks the one that does its automatic work with `pullRequests.runsOn: <app>/<name>` (fleet.mjs,
     // runsElsewhere). With none (null), only a `runsOn` naming the App alone matches this console.

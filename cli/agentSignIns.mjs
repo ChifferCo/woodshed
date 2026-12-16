@@ -49,24 +49,19 @@ const MAX_CODEX_AUTH_CHARS = 20_000;
 export const SIGN_IN_USAGE = `Usage: woodshed sign-in <${LOGIN_AGENTS.join('|')}> [--console <url>] [--json]
 Usage: woodshed sign-in push <${agents.OWN_ONLY_AGENTS.join('|')}> [--replace] [--console <url>] [--json]
 
-woodshed sign-in <agent> signs the console in to that agent with a login of its own: it runs the agent's own
-login here (your browser opens the maker's sign-in page), in a folder made for it alone, sends what it saved
-as your sign-in on My settings, and deletes the folder. Your own login on this computer is not touched, and
-nothing is printed. An agent that is not installed here is offered its maker's installer first, on a terminal.
-It replaces a sign-in the console has saved already.
+Signs Woodshed in to an agent with a login of its own. It installs the agent if it is missing
+(it asks first), opens your browser on the maker's sign-in page, and saves the login on My settings.
+Nothing is kept on this computer, and your own login for that agent here is not touched.
 
-woodshed sign-in push <agent>:
+  woodshed sign-in codex      Codex, on your ChatGPT plan
+  woodshed sign-in grok       Grok Build
+  woodshed sign-in opencode   OpenCode
 
-Sends this computer's own sign-in for ${agents.OWN_ONLY_AGENTS.map((id) => agents.agent(id).product).join(' or ')} to the console, as
-your sign-in for that agent's private sessions, from the file its own login saved:
-${agents.OWN_ONLY_AGENTS.map((id) => `  ${id.padEnd(9)}${agents.agent(id).signIn.steps[0].command} saves it in ${defaultFileText(id)}`).join('\n')}
-It is checked here first, and never printed. --replace replaces one the console has already.
-A first save leaves reviews of your pull requests off for that agent until you turn them on
-(woodshed config set grok-reviews on, or opencode-reviews). Replacing a saved sign-in leaves that switch as it is.`;
+Already signed in to Grok Build or OpenCode on this computer, and want Woodshed to use that login?
+  woodshed sign-in push grok  (or opencode; --replace replaces one saved already)
+A first Grok Build or OpenCode sign-in leaves reviews of your pull requests off for it:
+woodshed config set grok-reviews on (or opencode-reviews) turns them on.`;
 
-function defaultFileText(id) {
-  return id === 'grok' ? '~/.grok/auth.json (or $GROK_HOME/auth.json)' : '~/.local/share/opencode/auth.json (or $XDG_DATA_HOME/opencode/auth.json)';
-}
 
 /** "a Grok Build", "an OpenCode". */
 export const aOr = (word) => `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}`;

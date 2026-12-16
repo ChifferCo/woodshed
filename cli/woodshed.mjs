@@ -109,12 +109,7 @@ Commands:
             plan lists each item and sends nothing, and with --pull what pull would write (cli/README.md, "Settings")
   todo      list, add, show, start sessions on, and tick off your todos and the team's: woodshed todo --help
   sign-in   codex|grok|opencode
-            sign the console in to that agent with a login of its own: runs the agent's login here, in a
-            folder made for it, saves it as yours on My settings and keeps nothing (installs the agent first,
-            after you say yes). Your own login on this computer is not touched
-            push grok|opencode [--replace]
-            save the Grok Build or OpenCode sign-in this computer's grok login or opencode auth login made as
-            yours on My settings: checked here, never printed, and replacing a saved one only with --replace
+            sign Woodshed in to an agent with a login of its own: woodshed sign-in --help
   update    install the newest woodshed CLI from where the installer got this one, checked against its SHA-256
 
 Options:
