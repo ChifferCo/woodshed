@@ -103,6 +103,8 @@ test('the command line allows only the session, config and review routes', () =>
     ['POST', '/api/sessions/0a1b2c3d/rename'],
     // woodshed todo's: list, show, add, done and start.
     ['GET', '/api/my/todos'], ['GET', '/api/my/todos/0a1b2c3d'], ['POST', '/api/my/todos'], ['POST', '/api/my/todos/0a1b2c3d/done'], ['POST', '/api/my/todos/0a1b2c3d/start'],
+    // woodshed sign-in's: an own sign-in saved, as the page's Save does; never removed or read back.
+    ['POST', '/api/my/codex-auth'], ['POST', '/api/my/agent-auth/grok'], ['POST', '/api/my/agent-auth/opencode'],
   ]) assert.equal(cliMayCall(method, path), true, `${method} ${path}`);
   for (const [method, path] of [
     ['POST', '/api/sessions'], ['GET', '/api/my'], ['POST', '/api/my/claude-token'], ['POST', '/api/my/remove'], ['POST', '/api/my/tunnel-token'],
@@ -117,7 +119,8 @@ test('the command line allows only the session, config and review routes', () =>
     ['POST', '/api/sessions/0a1b2c3d/app-share'], ['GET', '/api/sessions/0a1b2c3d/app-share/members'], ['GET', '/api/sessions/0a1b2c3d/app-share/links'],
     ['POST', '/api/sessions/0a1b2c3d/app-share/links/1a2b3c4d'], ['POST', '/api/sessions/0a1b2c3d/app-share/links/x/revoke'],
     // The secrets beside them on My settings, and the rest of the page.
-    ['POST', '/api/my/claude-token/remove'], ['POST', '/api/my/codex-auth'], ['POST', '/api/my/codex-auth/remove'], ['POST', '/api/my/files/tmux-conf'],
+    ['POST', '/api/my/claude-token/remove'], ['GET', '/api/my/codex-auth'], ['POST', '/api/my/codex-auth/remove'], ['POST', '/api/my/codex-auth/x'],
+    ['POST', '/api/my/agent-auth/grok/remove'], ['GET', '/api/my/agent-auth/grok'], ['POST', '/api/my/files/tmux-conf'],
     ['GET', '/api/my/files/tmux-conf'], ['POST', '/api/my/repos/app/env/api'], ['GET', '/api/my/repos/app/env/api'], ['POST', '/api/my/github/disconnect'],
     ['POST', '/api/my/limits'], ['POST', '/api/my/home/forget'], ['GET', '/api/my/reviews'], ['POST', '/api/cli/config'], ['GET', '/api/my/terminal/x'],
     // An agent's Chat is the page's: what is typed into an agent never comes from the command line's token.
@@ -234,7 +237,7 @@ test('a command line token reaches nothing else, and no page can use one', async
   for (const [path, method] of [
     ['/api/my', 'GET'], ['/api/my/claude-token', 'POST'], ['/api/my/remove', 'POST'], ['/api/my/tunnel-token', 'POST'], ['/api/secrets', 'GET'],
     ['/api/people', 'GET'], ['/api/sessions', 'POST'], ['/api/sessions/aaaa0001/answer', 'POST'], ['/api/sessions/aaaa0001/agents/agent-2/transcript', 'GET'],
-    ['/settings', 'GET'], ['/term/aaaa0001/', 'GET'], ['/api/my/cli-tokens/0123456789abcdef/revoke', 'POST'], ['/api/my/codex-auth', 'POST'],
+    ['/settings', 'GET'], ['/term/aaaa0001/', 'GET'], ['/api/my/cli-tokens/0123456789abcdef/revoke', 'POST'], ['/api/my/codex-auth/remove', 'POST'],
     ['/api/my/files/tmux-conf', 'GET'], ['/api/my/github/disconnect', 'POST'],
   ]) {
     const out = await c.call(path, { method, body: method === 'POST' ? { value: 'x' } : undefined });

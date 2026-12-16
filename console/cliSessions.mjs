@@ -50,6 +50,10 @@
 //                                           its turn and checkSignIn). The token's own person's alone: the path names no
 //                                           one. Never its removal, and never read back: the answer says whether one is
 //                                           saved and when (CLI_AGENT_AUTH_RE, server.mjs cliWrite)
+//   POST /api/my/codex-auth                 woodshed sign-in codex: their Codex sign-in, from a login the command line ran
+//                                           in a folder of its own, saved as My settings' Save does (setCodexAuth,
+//                                           checkCodexAuth). The same rules: the token's own person's alone, never its
+//                                           removal, never read back (CLI_CODEX_AUTH_PATH, server.mjs cliWrite)
 //
 // A review's calls, /reviews/claude-<id>/..., take the token too, for `woodshed review <id>`, through the review proxy's
 // own gate (reviewProxy.mjs forCli): owner only, never a session that has seen production data.
@@ -69,6 +73,9 @@ import { CONFIG_ROUTES } from './cliConfig.mjs';
 
 /** The save of an own sign-in a laptop keeps in a file (shared/agents.cjs, OWN_ONLY_AGENTS: Antigravity's is in the OS keyring), never its removal. */
 export const CLI_AGENT_AUTH_RE = new RegExp(`^/api/my/agent-auth/(${agents.OWN_ONLY_AGENTS.join('|')})$`);
+
+/** The save of the token's own person's Codex sign-in (woodshed sign-in codex), never its removal. */
+export const CLI_CODEX_AUTH_PATH = '/api/my/codex-auth';
 
 /** woodshed session show (pageLayout.mjs): the command line's token alone. */
 export const CLI_SHOW_PATH = '/api/cli/show';
@@ -94,6 +101,7 @@ const ROUTES = [
   ['POST', /^\/api\/my\/todos\/[0-9a-f]{8}\/(done|start)$/],
   ['GET', /^\/api\/review-readiness$/],
   ['POST', CLI_AGENT_AUTH_RE],
+  ['POST', /^\/api\/my\/codex-auth$/],
   ...CONFIG_ROUTES,
 ];
 

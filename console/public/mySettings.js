@@ -154,7 +154,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       expired && h('p', { class: 'form-note' }, 'Codex sessions still work: each renews your login and saves it back here when it stops. To fix reviews now, save your current ~/.codex/auth.json below, or start and stop a Codex session.'),
       !expired && login && reviews && me.codexAuth.expiresAt
         && h('p', { class: 'form-note' }, `Reviews can use the copy saved here until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops saves a newer one.`),
-      set ? keptOpen('codex', howTo('How to get a sign-in', how)) : how,
+      !set && cliSignIn('codex'),
+      set ? keptOpen('codex', howTo('How to get a sign-in', h('div', null, cliSignIn('codex'), how))) : how,
       h('label', { class: 'field-label', for: 'codex-auth' }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       codexInput,
       checkNote('codex', codexInput),
@@ -239,7 +240,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, optional
         ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
-      set ? keptOpen(id, howTo('How to get a sign-in', how)) : how,
+      !set && cliSignIn(id),
+      set ? keptOpen(id, howTo('How to get a sign-in', h('div', null, cliSignIn(id), how))) : how,
       h('label', { class: 'field-label', for: `${id}-auth` }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       agentInputs[id],
       checkNote(id, agentInputs[id]),
@@ -309,6 +311,17 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // A saved sign-in folds its guide under How to…; it stays open across draws (a pick of computer redraws the page), as
   // the person left it.
   const openGuides = new Set();
+  // The woodshed command line's way, offered before the steps by hand: one command that installs the agent if it is
+  // missing, runs its own login on the person's computer in a folder of its own, and saves it here (cli/agentSignIns.mjs).
+  const CLI_SIGN_IN = ['codex', 'grok', 'opencode'];
+  function cliSignIn(id) {
+    if (!CLI_SIGN_IN.includes(id)) return null;
+    const command = `woodshed sign-in ${id}`;
+    return h('div', null,
+      h('p', { class: 'form-note' }, `With the woodshed command line, one command on your computer does it all: it installs ${A.agent(id).product} if it is missing, signs in with a login of its own (yours on that computer is not touched), and saves it here.`),
+      h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
+      h('p', { class: 'form-note' }, 'No woodshed command line there? Do it by hand instead:'));
+  }
   function keptOpen(id, details) {
     details.open = openGuides.has(id);
     details.addEventListener('toggle', () => { if (details.open) openGuides.add(id); else openGuides.delete(id); });

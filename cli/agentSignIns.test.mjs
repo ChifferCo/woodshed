@@ -11,7 +11,7 @@ import { createProjectAccess } from '../console/projectAccess.mjs';
 import { createHandler } from '../console/server.mjs';
 import { createUserSettings } from '../console/userSettings.mjs';
 import { createViewPrefs } from '../console/viewPrefs.mjs';
-import { readSignInFile, shownFile, signInFile } from './agentSignIns.mjs';
+import { commandFor, readSignInFile, shownFile, signInFile } from './agentSignIns.mjs';
 import { createCredentials } from './credentials.mjs';
 import { EXIT, main } from './woodshed.mjs';
 
@@ -19,6 +19,8 @@ const GROK_MARKER = 'GROKSECRETMARKER0123456789';
 const OPENCODE_MARKER = 'OPENCODESECRETMARKER0123456789';
 const GROK_LOGIN = { default: { key: GROK_MARKER, refresh: `${GROK_MARKER}-refresh` } };
 const OPENCODE_LOGIN = { anthropic: { type: 'api', key: OPENCODE_MARKER } };
+const CODEX_MARKER = 'CODEXSECRETMARKER0123456789';
+const CODEX_LOGIN = { auth_mode: 'chatgpt', tokens: { access_token: CODEX_MARKER, refresh_token: `${CODEX_MARKER}-refresh`, account_id: 'acct' } };
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -56,11 +58,12 @@ async function consoleFor(t, { standIn = () => null } = {}) {
   fs.mkdirSync(home);
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   const asked = [];
-  const run = async (args) => {
+  // `env`: more of the environment (a PATH holding stand-in agents); `ask` and `spawn` as main takes them.
+  const run = async (args, { env: more = {}, ask, spawn, signals, exit } = {}) => {
     let out = '';
     let err = '';
     const code = await main(args, {
-      env: { XDG_CONFIG_HOME: dir }, home, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+      env: { XDG_CONFIG_HOME: dir, ...more }, home, ask: ask ?? (async () => null), spawn, signals, exit, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
       sleep: async () => {}, hostname: 'mia-laptop', platform: 'test', credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
@@ -68,7 +71,7 @@ async function consoleFor(t, { standIn = () => null } = {}) {
       },
       openBrowser: (url) => { cli.decide({ code: new URL(url).searchParams.get('code'), login: 'mia-dev', approve: true }); },
     });
-    assert.doesNotMatch(out + err, new RegExp(`${GROK_MARKER}|${OPENCODE_MARKER}`), 'never prints the file\'s content');
+    assert.doesNotMatch(out + err, new RegExp(`${GROK_MARKER}|${OPENCODE_MARKER}|${CODEX_MARKER}`), 'never prints the file\'s content');
     return { code, out, err, lines: out.trim().split('\n').filter(Boolean).map((l) => (l.startsWith('{') ? JSON.parse(l) : l)) };
   };
   const signed = await run(['login', '--console', origin]);
@@ -80,7 +83,7 @@ async function consoleFor(t, { standIn = () => null } = {}) {
     fs.writeFileSync(file, text, { mode: 0o600 });
   };
   const token = credentials.storeFor(JSON.parse(fs.readFileSync(path.join(dir, 'woodshed', 'cli.json'), 'utf8')).consoles[origin].store).read(origin);
-  return { origin, run, asked, saved, home, write, userSettings, token };
+  return { origin, run, asked, saved, home, write, userSettings, token, dir };
 }
 
 // Each log line the console writes while `fn` runs, as its text and fields.
@@ -163,7 +166,8 @@ test('sign-in push refuses a malformed or missing file here, and sends nothing',
 test('the command line\'s token reaches the sign-in save alone: never its removal, and never from a page', async (t) => {
   assert.ok(cliMayCall('POST', '/api/my/agent-auth/grok'));
   assert.ok(cliMayCall('POST', '/api/my/agent-auth/opencode'));
-  for (const [method, pathname] of [['POST', '/api/my/agent-auth/grok/remove'], ['POST', '/api/my/agent-auth/claude'], ['GET', '/api/my/agent-auth/grok'], ['POST', '/api/my/codex-auth'], ['POST', '/api/my/claude-token']]) {
+  assert.ok(cliMayCall('POST', '/api/my/codex-auth'));
+  for (const [method, pathname] of [['POST', '/api/my/agent-auth/grok/remove'], ['POST', '/api/my/agent-auth/claude'], ['GET', '/api/my/agent-auth/grok'], ['POST', '/api/my/codex-auth/remove'], ['GET', '/api/my/codex-auth'], ['POST', '/api/my/claude-token']]) {
     assert.equal(cliMayCall(method, pathname), false, `${method} ${pathname}`);
   }
   const c = await consoleFor(t);
@@ -189,6 +193,20 @@ test('the command line\'s token reaches the sign-in save alone: never its remova
   });
   assert.equal(refused.status, 409);
   assert.match((await refused.json()).error, /paste the contents of ~\/\.local\/share\/opencode\/auth\.json/);
+
+  // The Codex save: the same rules, with My settings' own check.
+  const codex = (pathname, value, headers = {}) => fetch(`${c.origin}${pathname}`, {
+    method: 'POST', headers: { authorization: `Bearer ${c.token}`, 'content-type': 'application/json', ...headers }, body: JSON.stringify({ value }),
+  });
+  const saved = await codex('/api/my/codex-auth', JSON.stringify(CODEX_LOGIN));
+  assert.equal(saved.status, 200);
+  const savedBody = await saved.json();
+  assert.deepEqual(Object.keys(savedBody).sort(), ['agent', 'savedAt', 'set']);
+  assert.deepEqual([savedBody.agent, savedBody.set], ['codex', true]);
+  assert.equal((await codex('/api/my/codex-auth/remove', '')).status, 403);
+  assert.equal((await codex('/api/my/codex-auth', 'sk-other', { origin: c.origin })).status, 403);
+  assert.equal(c.saved.get('users/mia-dev/codex-auth'), JSON.stringify(CODEX_LOGIN));
+  assert.equal((await codex('/api/my/codex-auth', 'nope')).status, 409);
 });
 
 test('each agent\'s file is where the agent keeps it', () => {
@@ -247,4 +265,163 @@ test('sign-in push never repeats anything of the console\'s answer, so an echoed
   assert.equal(echoedOk.lines[0].savedAt, null);
   never(echoedOk, SHORT);
   assert.equal(c.saved.size, 0);
+});
+
+// Stand-ins for each agent's own login, as small programs on a PATH of the test's own: each checks it was pointed at a
+// folder of its own, writes there what the real one saves, and leaves where that folder was for the test to look at.
+// `how`: 'ok', 'fail' (the login exits 1) or 'nothing' (it exits 0 having saved nothing).
+function standInAgents(dir, how = 'ok') {
+  const bin = path.join(dir, `bin-${how}`);
+  const seen = path.join(dir, `seen-${how}`);
+  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(seen, { recursive: true });
+  const write = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nset -e\n${body}\n`, { mode: 0o755 });
+  const end = how === 'fail' ? 'echo "login refused" >&2; exit 1' : '';
+  const save = (file, value) => (how === 'ok' ? `printf '%s' '${JSON.stringify(value)}' > "${file}"` : ':');
+  write('codex', `[ "$1" = login ] || exit 9
+grep -q 'cli_auth_credentials_store = "file"' "$CODEX_HOME/config.toml"
+echo "$CODEX_HOME" > "${seen}/codex"
+echo "Successfully logged in"
+${end}
+${save('$CODEX_HOME/auth.json', CODEX_LOGIN)}`);
+  write('grok', `[ "$1" = login ] || exit 9
+[ -z "$GROK_AUTH_PATH" ]
+echo "$GROK_HOME" > "${seen}/grok"
+${end}
+${save('$GROK_HOME/auth.json', GROK_LOGIN)}`);
+  write('opencode', `[ "$1 $2" = "auth login" ] || exit 9
+echo "$XDG_DATA_HOME" > "${seen}/opencode"
+mkdir -p "$XDG_DATA_HOME/opencode"
+${end}
+${save('$XDG_DATA_HOME/opencode/auth.json', OPENCODE_LOGIN)}`);
+  const folder = (id) => fs.readFileSync(path.join(seen, id), 'utf8').trim();
+  return { PATH: `${bin}:/usr/bin:/bin`, folder };
+}
+
+test('sign-in <agent> runs the agent\'s own login in a folder of its own, saves what it made, and keeps nothing', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t);
+  const agentsOk = standInAgents(c.dir);
+  // The person's own logins on this computer: never read, sent or changed.
+  c.write('.codex/auth.json', '{"tokens":{"access_token":"the-laptop-own"}}');
+  c.write('.grok/auth.json', '{"the-laptop":"own"}');
+  const codex = await c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH: agentsOk.PATH, GROK_AUTH_PATH: path.join(c.home, '.grok', 'auth.json') } });
+  assert.equal(codex.code, EXIT.done, codex.err);
+  assert.equal(codex.out, `Signing ${c.origin} in to Codex with a login of its own. Your own Codex login on this computer is not touched.\nSaved your Codex sign-in on ${c.origin}. Nothing of it was kept on this computer.\n`);
+  assert.deepEqual(c.asked, ['GET /api/cli/me', 'POST /api/my/codex-auth']);
+  assert.equal(c.saved.get('users/mia-dev/codex-auth'), JSON.stringify(CODEX_LOGIN));
+  assert.deepEqual([...c.saved.keys()].filter((name) => name.startsWith('users/ola-dev/')), [], 'never another person\'s');
+  const folder = agentsOk.folder('codex');
+  assert.ok(folder.startsWith(path.join(c.home, '.woodshed', 'sign-in-codex-')), 'a folder of its own, not the agent\'s own home');
+  assert.equal((fs.statSync(path.dirname(folder)).mode & 0o777), 0o700);
+  assert.equal(fs.existsSync(folder), false, 'deleted once sent');
+  assert.equal(fs.readFileSync(path.join(c.home, '.codex', 'auth.json'), 'utf8'), '{"tokens":{"access_token":"the-laptop-own"}}');
+
+  c.asked.length = 0;
+  const again = await c.run(['sign-in', 'codex', '--json', '--console', c.origin], { env: { PATH: agentsOk.PATH } });
+  assert.equal(again.code, EXIT.done, again.err);
+  const [entry] = again.lines;
+  assert.deepEqual({ ...entry, savedAt: typeof entry.savedAt }, { event: 'sign-in', agent: 'codex', console: c.origin, saved: true, replaced: true, savedAt: 'string', separateLogin: true });
+  assert.equal(again.lines.length, 1, '--json prints its own line alone: the login\'s output goes to stderr');
+
+  const grok = await c.run(['sign-in', 'grok', '--console', c.origin], { env: { PATH: agentsOk.PATH, GROK_AUTH_PATH: path.join(c.home, '.grok', 'auth.json') } });
+  assert.equal(grok.code, EXIT.done, grok.err);
+  assert.equal(c.saved.get('users/mia-dev/grok-auth'), JSON.stringify(GROK_LOGIN), 'the folder\'s login, not the one GROK_AUTH_PATH names');
+  assert.equal(fs.readFileSync(path.join(c.home, '.grok', 'auth.json'), 'utf8'), '{"the-laptop":"own"}');
+  assert.equal(fs.existsSync(agentsOk.folder('grok')), false);
+
+  const opencode = await c.run(['sign-in', 'opencode', '--console', c.origin], { env: { PATH: agentsOk.PATH } });
+  assert.equal(opencode.code, EXIT.done, opencode.err);
+  assert.equal(c.saved.get('users/mia-dev/opencode-auth'), JSON.stringify(OPENCODE_LOGIN));
+  assert.equal(fs.existsSync(agentsOk.folder('opencode')), false);
+});
+
+test('sign-in <agent> sends nothing when the login fails or saves nothing, and still deletes the folder', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t);
+  for (const how of ['fail', 'nothing']) {
+    const stand = standInAgents(c.dir, how);
+    c.asked.length = 0;
+    const out = await c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH: stand.PATH } });
+    assert.equal(out.code, how === 'fail' ? EXIT.waiting : EXIT.failed, `${how}: ${out.err}`);
+    assert.match(out.err, how === 'fail' ? /Codex's sign-in did not finish \(exit 1\)\. Nothing was sent\./ : /saved no sign-in where it was asked to\. Nothing was sent\./);
+    assert.deepEqual(c.asked, ['GET /api/cli/me'], how);
+    assert.equal(fs.existsSync(stand.folder('codex')), false, `${how}: the folder is deleted`);
+  }
+  assert.equal(c.saved.has('users/mia-dev/codex-auth'), false);
+});
+
+test('sign-in <agent> installs a missing agent only after a yes, with the command shown first', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t);
+  const empty = path.join(c.dir, 'empty-bin');
+  fs.mkdirSync(empty);
+  const PATH = `${empty}:/usr/bin:/bin`;
+  const install = 'curl -fsSL https://chatgpt.com/codex/install.sh | sh';
+
+  // No terminal to ask on: the command to run, and nothing done.
+  const none = await c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH } });
+  assert.equal(none.code, EXIT.waiting);
+  assert.equal(none.err.trim(), `woodshed: Codex is not installed on this computer. Install it with:\n  ${install}\nthen run this again.`);
+  assert.deepEqual(c.asked, ['GET /api/cli/me'], 'nothing sent');
+
+  // A no.
+  const questions = [];
+  const no = await c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH }, ask: async (q) => { questions.push(q); return false; } });
+  assert.equal(no.code, EXIT.waiting);
+  assert.match(no.err, /not installed on this computer, and nothing was installed/);
+  assert.equal(questions[0], `Codex is not installed on this computer. Install it with its maker's installer?\n  ${install}\n[y/N] `);
+
+  // A yes: the maker's installer runs (here, a stand-in that puts codex on the PATH), then the login.
+  const stand = standInAgents(c.dir);
+  const ran = [];
+  const { spawn } = await import('node:child_process');
+  const fakeSpawn = (file, args, opts) => {
+    ran.push([file, ...args]);
+    if (file === 'sh' && args[1] === install) return spawn('sh', ['-c', `cp ${path.join(path.dirname(stand.PATH.split(':')[0]), 'bin-ok', 'codex')} ${empty}/codex`], opts);
+    return spawn(file, args, opts);
+  };
+  const yes = await c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH }, ask: async () => true, spawn: fakeSpawn });
+  assert.equal(yes.code, EXIT.done, yes.err);
+  assert.deepEqual(ran, [['sh', '-c', install], [path.join(empty, 'codex'), 'login']]);
+  assert.equal(c.saved.get('users/mia-dev/codex-auth'), JSON.stringify(CODEX_LOGIN));
+});
+
+test('sign-in <agent> asks the console first: signed out, or a console that does not run the agent, runs nothing here', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t, { standIn: (method, pathname) => (pathname === '/api/cli/me' ? new Response(JSON.stringify({ login: 'mia-dev', sessionSignIns: { claude: true, codex: true } }), { status: 200, headers: { 'content-type': 'application/json' } }) : null) });
+  const stand = standInAgents(c.dir);
+  const grok = await c.run(['sign-in', 'grok', '--console', c.origin], { env: { PATH: stand.PATH } });
+  assert.equal(grok.code, EXIT.refused);
+  assert.match(grok.err, /does not run Grok Build sessions\. Nothing was sent\./);
+  assert.equal(fs.existsSync(path.join(c.dir, 'seen-ok', 'grok')), false, 'the login never ran');
+  const usage = await c.run(['sign-in', 'codex', 'extra', '--console', c.origin]);
+  assert.equal(usage.code, EXIT.failed);
+  assert.match(usage.err, /usage: woodshed sign-in <codex\|grok\|opencode>/);
+});
+
+test('a program is started by itself, never through a shell: on Windows a script is refused, and says why', () => {
+  assert.deepEqual(commandFor('C:\\tools\\codex.exe', ['login'], { platform: 'win32' }), { file: 'C:\\tools\\codex.exe', args: ['login'] });
+  for (const script of ['C:\\Users\\mia\\AppData\\Roaming\\npm\\codex.cmd', 'C:\\x&calc\\grok.BAT', 'C:\\tools\\opencode.ps1']) {
+    assert.match(commandFor(script, ['login'], { platform: 'win32' }).refused, /is a script \(an install with npm\), which this command does not start/, script);
+  }
+  assert.deepEqual(commandFor('/usr/local/bin/codex', ['login'], { platform: 'linux' }), { file: '/usr/local/bin/codex', args: ['login'] });
+});
+
+test('sign-in <agent> removes its folder when stopped mid-login with Ctrl-C', { skip: process.platform === 'win32' }, async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const c = await consoleFor(t);
+  const bin = path.join(c.dir, 'bin-slow');
+  const seen = path.join(c.dir, 'seen-slow');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\necho "$CODEX_HOME" > "${seen}"\nsleep 1\nprintf '{}' > "$CODEX_HOME/auth.json" 2>/dev/null || exit 1\n`, { mode: 0o755 });
+  const signals = new EventEmitter();
+  const exits = [];
+  const ran = c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin` }, signals, exit: (code) => { exits.push(code); } });
+  while (!fs.existsSync(seen)) await new Promise((r) => setTimeout(r, 20));
+  const folder = fs.readFileSync(seen, 'utf8').trim();
+  assert.equal(fs.existsSync(folder), true, 'the login is running in it');
+  signals.emit('SIGINT');
+  assert.equal(fs.existsSync(folder), false, 'removed at once');
+  assert.deepEqual(exits, [130]);
+  const out = await ran;
+  assert.notEqual(out.code, EXIT.done);
+  assert.equal(c.saved.has('users/mia-dev/codex-auth'), false, 'nothing sent');
+  assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0, 'its handlers are gone once it ends');
 });
