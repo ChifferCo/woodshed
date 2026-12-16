@@ -335,7 +335,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   const signInWay = new Map();
   const wayOf = (id) => signInWay.get(id) ?? (setupOs === 'windows' ? 'hand' : 'cli');
 
-  // The command line's way: the one command, with setting the command line up (once on each computer) folded under it.
+  // The command line's way: the one command, with setting the command line up (once on each computer) under a button.
+  // @returns {Element[]}  the card's children, in order
   function cliSignIn(id, set) {
     const command = `woodshed sign-in ${id}`;
     const product = A.agent(id).product;
@@ -343,11 +344,21 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const setUp = h('div', { class: 'setup-guide' }, osPicker(), setupOs === 'windows'
       ? h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, sign in by hand.')
       : steps(A.setupGuide(id, setupOs).steps[0], ...cliSetUpSteps()));
-    return h('div', null,
+    // Setting the command line up is optional, once on each computer: an outline button shows and hides its steps, and
+    // stays as the person left it across redraws.
+    const key = `${id}-cli-setup`;
+    const shown = openGuides.has(key);
+    const toggle = h('button', {
+      type: 'button', class: 'btn btn-plain', 'aria-expanded': String(shown), 'aria-controls': `${key}-steps`,
+      onclick: () => { if (shown) openGuides.delete(key); else openGuides.add(key); render(); },
+    }, shown ? 'Hide the setup \u25b4' : `${computers.length ? 'Set it up on another computer' : 'First time? Set up the woodshed command line'} \u25be`);
+    // Each its own child of the card, which spaces them.
+    return [
       h('p', { class: 'form-note' }, `${set ? 'To sign in again, run' : 'Run'} this in a terminal. It installs ${product} if needed, opens your browser to sign in, and saves a login of its own here: yours on your computer is untouched.`),
       h('div', { class: 'value-row' }, h('code', { class: 'value-box' }, command), window.WoodshedRestoreParts.copyButton(command)),
-      keptOpen(`${id}-cli-setup`, howTo(computers.length ? 'On another computer? Set up the woodshed command line first'
-        : 'First time? Set up the woodshed command line first', setUp)));
+      h('div', { class: 'set-actions' }, toggle),
+      shown && h('div', { id: `${key}-steps` }, setUp),
+    ];
   }
 
   /**
@@ -365,7 +376,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const way = input.value ? 'hand' : wayOf(id);
     const pick = (value) => { signInWay.set(id, value); render(); };
     const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', 'The steps by hand, or paste an API key']], way, pick);
-    return [ways, ...(way === 'cli' ? [cliSignIn(id, set)] : [guideFor({ picker: true }), ...box()])];
+    return [ways, ...(way === 'cli' ? cliSignIn(id, set) : [guideFor({ picker: true }), ...box()])];
   }
 
   function keptOpen(id, details) {
