@@ -99,6 +99,7 @@ test('every parser takes each of its command\'s options, as argvOf writes them',
       const required = Object.fromEntries((entry.args ?? []).filter((a) => !a.optional).map((a) => [a.name, SAMPLE[a.name]]));
       if (name === 'session agent stop') required.agent = 'agent-2';
       if (name === 'sign-in push') required.agent = 'grok';
+      if (name === 'sign-in') required.agent = 'codex';
       const runs = [{}, ...(entry.options ?? []).map((o) => ({ [o.name]: o.values ? o.values[0] : !o.value || o.optional ? true : SAMPLE_FOR[name]?.[o.name] ?? SAMPLE[o.name] }))];
       for (const extra of runs) {
         const [option] = Object.keys(extra);
