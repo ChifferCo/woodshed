@@ -397,8 +397,9 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     if (!CLI_SIGN_IN.includes(id)) {
       return section(title, null, set ? keptOpen(id, howTo(guideTitle, guideFor({ picker: true }))) : guideFor({ picker: true }), ...box);
     }
-    // Something typed in the box keeps the card on by hand, so a redraw never hides it.
-    const way = input.value ? 'hand' : wayOf(id);
+    // The person's own press wins. Before one, something typed in the box keeps the card on by hand, so a redraw never
+    // hides it; a press of Woodshed CLI with text in the box still shows the command (the text is kept, on By hand).
+    const way = signInWay.get(id) ?? (input.value ? 'hand' : wayOf(id));
     const pick = (value) => { signInWay.set(id, value); render(); };
     // OpenCode's Save takes its own auth.json alone, never a provider's key (shared/agents.cjs, checkSignIn).
     const byHand = id === 'opencode' ? 'The steps by hand' : 'The steps by hand, or paste an API key';
