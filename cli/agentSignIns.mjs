@@ -215,7 +215,8 @@ export function osOf(platform) {
  */
 export function onPath(bin, { env = {}, platform = process.platform }) {
   const dirs = String(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
-  const exts = platform === 'win32' ? String(env.PATHEXT || '.EXE;.CMD;.BAT;.PS1').split(';').filter(Boolean) : [''];
+  // Programs and cmd.exe scripts only: a PowerShell script is not one this command starts.
+  const exts = platform === 'win32' ? String(env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter((e) => /^\.(exe|cmd|bat|com)$/i.test(e)) : [''];
   for (const dir of dirs) {
     for (const ext of exts) {
       const file = path.join(dir, bin + ext.toLowerCase());
@@ -230,26 +231,40 @@ export function onPath(bin, { env = {}, platform = process.platform }) {
   return null;
 }
 
+// A path cmd.exe reads as nothing but a path: letters, digits, spaces and the few marks Windows paths use. Anything
+// cmd.exe treats as its own (& | < > ^ % ! " and the rest) is refused, so a folder on PATH named to look like a command
+// can never add one.
+const PLAIN_WINDOWS_PATH = /^[A-Za-z]:\\[A-Za-z0-9 _.\-()\\]+$/;
+
 /**
  * How to start a program the PATH found. On Windows an agent installed with npm is a `.cmd` (or `.bat`) script, which
- * only cmd.exe runs, and a `.ps1` only PowerShell: spawn starts neither by itself (EINVAL). The arguments are this
- * file's own fixed words (LOGIN), never anything typed, and the path is quoted for cmd.exe.
- * @returns {{file: string, args: string[], options: object}}
+ * only cmd.exe runs: spawn starts it by itself no more (EINVAL). Its arguments are this file's own fixed words (LOGIN),
+ * never anything typed, and its path must be a plain one (PLAIN_WINDOWS_PATH) to go on cmd.exe's command line.
+ * @returns {{file: string, args: string[], options: object}|{refused: string}}
  */
 export function commandFor(bin, args, { platform = process.platform, env = {} } = {}) {
   const ext = platform === 'win32' ? path.extname(bin).toLowerCase() : '';
   if (ext === '.cmd' || ext === '.bat') {
-    return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `"${[`"${bin}"`, ...args].join(' ')}"`], options: { windowsVerbatimArguments: true } };
+    if (!PLAIN_WINDOWS_PATH.test(bin) || !args.every((a) => /^[a-z]+$/.test(a))) return { refused: `its path has characters cmd.exe would read as its own: ${bin}` };
+    return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`], options: { windowsVerbatimArguments: true } };
   }
-  if (ext === '.ps1') return { file: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', bin, ...args], options: {} };
   return { file: bin, args, options: {} };
 }
 
 function runInherited(spawn, bin, binArgs, { env, platform }) {
-  const { file, args, options } = commandFor(bin, binArgs, { platform, env });
+  const how = commandFor(bin, binArgs, { platform, env });
+  if (how.refused) return Promise.resolve({ code: null, error: how.refused });
+  const { file, args, options } = how;
   return new Promise((resolve) => {
-    // Its output goes to stderr, so --json's stdout stays this command's own lines.
-    const child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'], ...options });
+    // Its output goes to stderr, so --json's stdout stays this command's own lines. A spawn that throws (a program
+    // Windows will not start this way) is said as a login that did not finish, never as a raw error.
+    let child;
+    try {
+      child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'], ...options });
+    } catch (err) {
+      resolve({ code: null, error: err.code ?? 'it could not be started' });
+      return;
+    }
     child.on('error', (err) => resolve({ code: null, error: err.code ?? 'error' }));
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });

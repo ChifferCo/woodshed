@@ -396,15 +396,15 @@ test('sign-in <agent> asks the console first: signed out, or a console that does
   assert.match(usage.err, /usage: woodshed sign-in <codex\|grok\|opencode>/);
 });
 
-test('on Windows an agent installed as a script is started through its shell, with only the fixed words', () => {
+test('on Windows an agent installed as a cmd.exe script is started through cmd.exe, and only from a plain path', () => {
   const win = { platform: 'win32', env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } };
   assert.deepEqual(commandFor('C:\\Users\\mia\\AppData\\Roaming\\npm\\codex.cmd', ['login'], win), {
     file: 'C:\\Windows\\system32\\cmd.exe', args: ['/d', '/s', '/c', '""C:\\Users\\mia\\AppData\\Roaming\\npm\\codex.cmd" login"'], options: { windowsVerbatimArguments: true },
   });
-  assert.equal(commandFor('C:\\tools\\grok.BAT', ['login'], { platform: 'win32', env: {} }).file, 'cmd.exe');
-  assert.deepEqual(commandFor('C:\\tools\\opencode.ps1', ['auth', 'login'], win), {
-    file: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\tools\\opencode.ps1', 'auth', 'login'], options: {},
-  });
+  assert.equal(commandFor('C:\\Program Files (x86)\\tools\\grok.BAT', ['login'], { platform: 'win32', env: {} }).file, 'cmd.exe');
+  for (const bad of ['C:\\x&calc\\codex.cmd', 'C:\\x"\\codex.cmd', 'C:\\%TEMP%\\codex.cmd', 'C:\\a^b\\codex.cmd', '\\\\server\\share\\codex.cmd']) {
+    assert.match(commandFor(bad, ['login'], win).refused, /characters cmd\.exe would read as its own/, bad);
+  }
   assert.deepEqual(commandFor('C:\\tools\\codex.exe', ['login'], win), { file: 'C:\\tools\\codex.exe', args: ['login'], options: {} });
   assert.deepEqual(commandFor('/usr/local/bin/codex.cmd', ['login'], { platform: 'linux' }), { file: '/usr/local/bin/codex.cmd', args: ['login'], options: {} }, 'only on Windows');
 });
