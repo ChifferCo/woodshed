@@ -1186,7 +1186,8 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     reviews = answer;
     if (me && answer && Object.hasOwn(answer, 'expanded')) me.expandedReviewDefault = answer.expanded !== false;
   }
-  const loadReviews = () => { loadReviewCatalogs(); return W.getJson('/api/my/reviews').then(rememberReviews, () => {}).finally(() => { reviewsLoaded = true; if (me) render(); }); };
+  // A read that fails keeps the reviewers as they were, said in the browser's console by its status alone.
+  const loadReviews = () => { loadReviewCatalogs(); return W.getJson('/api/my/reviews').then(rememberReviews, (err) => console.warn('mySettings: reviewers not read again', { status: err?.status ?? null })).finally(() => { reviewsLoaded = true; if (me) render(); }); };
 
   function saveReviews(choice, done) {
     return act({ card: 'reviews', note: reviewStatus, done, call: async () => { rememberReviews(await W.postJson('/api/my/reviews', { choice })); } });
