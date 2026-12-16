@@ -68,7 +68,10 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   - **Ready to merge** (`green` dot): an open pull request approved, its checks passed and Woodshed's own review or QA
     not at work on it.
   - **Needs a fix** (`bad` dot): an open pull request with a failing check or changes requested.
-  Each session is in the first that holds it. With nothing in them, one `sub` line, `Nothing needs you.`; with only
+  Each session is in the first that holds it. The cards follow the rail's project Filter, as the list does: while it
+  picks one, only that project's sessions have cards, and the Inbox's count is of them (Home's own word and the rail's
+  entry stay of every session). With nothing in them, one `sub` line, `Nothing needs you.` (`Nothing needs you on
+  <project>.` while the Filter picks one); with only
   the person's orchestrator asking, a line saying its question is the latest message in its chat. No line sends the
   person to the rail: the list follows.
 - **The list** (`home-list`), under the cards after a `line-soft` rule (none when there are no cards above it): `Your
@@ -135,7 +138,8 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   shared one still kept), the rail's own **Resume** ends its meta line, quiet (`btn-plain btn-sm`, never orange on
   Home). A stopped one that kept its conversation shows it read-only, with Resume in its foot, as on its page, and
   none on the head. No card has Resume: it is in the Chat.
-- **A first visit**, with no session at all (a review or QA run of theirs counts: it shows in the list instead): a lead sentence at 18px 600, a numbered list of what Home will show
+- **A first visit**, with no session at all on any project (a review or QA run of theirs counts: it shows in the list
+  instead): a lead sentence at 18px 600, a numbered list of what Home will show
   (bold `ink` start, `sub` rest, `meta` mono numbers), and a quiet **New session** link-button. Never orange: the rail's
   New session stays the view's one primary action.
 - **A card that changed group** (Needs a fix to Ready to merge, say, or one that came in from the rail's In

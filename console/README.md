@@ -28,7 +28,8 @@ Needs a fix, each shown only when it holds something, hold a card per session (o
 share one): a Needs you card quotes the question and has an **Answer** box where a message reaches the session; a
 Ready to merge card says what the review and checks say, as far as the console has read them, with **View on GitHub
 ↗**; a Needs a fix card says what failed and whether its session is on it, with **Tell it to fix** (fixed words: what
-failed and where to read why). Each sends to that session as its own message box sends. With no card, `Nothing needs you.` Under the cards,
+failed and where to read why). Each sends to that session as its own message box sends. With no card, `Nothing needs you.` While the rail's Filter picks a project, the cards and the Inbox's count are of
+that project's sessions alone (Home's own word stays of all of them). Under the cards,
 **Your sessions**: every session of yours in the rail's Mine zones, Running, Idle, Finished, Stopped and Reviews and QA
 (Needs you's sessions are the cards above), flat, on the project the rail's Filter picks; a compact row each with its
 dot, tag, status word and pull request chip, the whole row one button that opens the session in the panel (cmd or ctrl

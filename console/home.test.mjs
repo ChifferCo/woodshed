@@ -1380,3 +1380,37 @@ test('someone whose only sessions are review or QA runs gets the list, not the f
   home.update({ data: { login: 'allen', sessions: [] } });
   assert.ok(find(home.el, 'home-first'));
 });
+
+test('summarize takes the rail\'s project filter: only that project\'s sessions, and none of it for the changes', () => {
+  const sessions = [
+    mine('a', { project: 'acme/api', state: 'needs-you' }),
+    mine('b', { project: 'acme/web', state: 'done', prs: [pr(8, { review: 'approved' })] }),
+  ];
+  const api = Home.summarize(sessions, { ...opts, project: 'acme/api' });
+  assert.deepEqual(api.sections.map((x) => [x.key, x.rows.map((r) => r.s.id)]), [['needs', ['a']]]);
+  assert.equal(api.inbox, 1);
+  assert.deepEqual(Home.summarize(sessions, opts).sections.map((x) => x.key), ['needs', 'ready'], 'no project: all of them');
+});
+
+test('the Inbox\'s cards and count follow the rail\'s project filter; Home\'s word stays on all of them', () => {
+  const { home, find, all } = pane();
+  home.show(true);
+  const sessions = [
+    mine('a', { project: 'acme/api', state: 'needs-you' }),
+    mine('b', { project: 'acme/web', state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    mine('c', { project: 'acme/web' }),
+  ];
+  const cards = () => all(find(home.el, 'home-summary')).filter((n) => n.tag === 'li' && n.className.startsWith('home-item')).map((n) => n.attrs['data-session']);
+  home.update({ data: { login: 'allen', sessions } });
+  assert.deepEqual(cards(), ['a', 'b']);
+  home.update({ data: { login: 'allen', sessions }, project: 'acme/web' });
+  assert.deepEqual(cards(), ['b'], 'only the project picked');
+  assert.equal(find(home.el, 'home-inbox-title').textContent, 'Inbox1', 'the Inbox\'s count is of its cards');
+  assert.equal(find(home.el, 'home-panel-count').textContent, '1');
+  assert.equal(find(home.el, 'home-count').textContent, '1 needs you', 'Home\'s own word is of every session, as the rail\'s entry');
+  home.update({ data: { login: 'allen', sessions: [sessions[0], sessions[2]] }, project: 'acme/web' });
+  assert.equal(find(home.el, 'home-inbox-empty').textContent, 'Nothing needs you on acme/web.');
+  assert.ok(!find(home.el, 'home-first'), 'not a first visit: there are sessions on another project');
+  home.update({ data: { login: 'allen', sessions: [{ ...stopped('r'), owner: null, startedBy: 'allen', trigger: 'review', number: 7, project: 'acme/api' }] }, project: 'acme/web' });
+  assert.ok(!find(home.el, 'home-first'), 'nor with only a review run, on another project');
+});

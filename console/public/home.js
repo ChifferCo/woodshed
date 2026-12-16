@@ -174,6 +174,11 @@
     // `hidden`), and the zone whose head was just pressed, so the keyboard stays on it once the panel is drawn again.
     let list = null;
     let project = null;
+    // The Inbox's summary on the project picked (`sum` when none is), and the whole summary and list, which tell a
+    // first visit from a project with nothing on it.
+    let panelSum = null;
+    let sumAll = null;
+    let listAll = null;
     let folds = {};
     let foldPressed = null;
     // Where the Inbox was scrolled when a row opened its session, put back by ‹.
@@ -574,7 +579,7 @@
     // Everything the Inbox shows, as one string, to tell whether it changed since it was drawn.
     function summaryKey(sm) {
       const now = Date.now();
-      return JSON.stringify([sm.total, sm.counts, sm.orchestratorAsks, phone(), inboxOf(sm).map((section) => [section.key, section.cards.map((row) => [
+      return JSON.stringify([sm.total, sumAll?.total, listAll?.total, sm.counts, sm.orchestratorAsks, phone(), inboxOf(sm).map((section) => [section.key, section.cards.map((row) => [
         row.s.id, row.s.title, row.text, row.state, row.question, row.also.map((o) => [o.id, o.title]), row.s.status, row.s.state, W.displayStatus(row.s).word,
         ageText(row, section.key), fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
         moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])]), listKey()]);
@@ -666,9 +671,9 @@
       // moves its Answer box into the new card, out of the page, which takes the focus with it.
       const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
       const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
-      // A first visit: no session at all, a review or QA run on one of their pull requests included (which the
-      // summary leaves out, and the list holds).
-      if (!sm.total && !list?.total) {
+      // A first visit: no session at all, on any project, a review or QA run on one of their pull requests included
+      // (which the summary leaves out, and the list holds).
+      if (!sumAll?.total && !listAll?.total) {
         summary.replaceChildren(h('div', { class: 'home-first' },
           h('p', { class: 'home-first-lead' }, 'Home keeps track of your sessions, so you don’t have to open each one.'),
           h('ol', { class: 'home-first-steps' },
@@ -682,7 +687,8 @@
       const parts = [];
       if (!sections.length) {
         parts.push(h('p', { class: 'home-inbox-empty' }, sm.orchestratorAsks
-          ? 'Your orchestrator asks you something: its question is the latest message in its chat.' : 'Nothing needs you.'));
+          ? 'Your orchestrator asks you something: its question is the latest message in its chat.'
+          : project ? `Nothing needs you on ${project}.` : 'Nothing needs you.'));
       } else {
         for (const section of sections) {
           parts.push(h('section', { class: `home-group is-${section.key}`, 'aria-label': `${section.title}, ${section.rows.length}` },
@@ -809,7 +815,7 @@
       const badge = Home.badge(sum);
       count.className = `home-count${badge ? ` is-${badge.tone}` : ''}`;
       count.textContent = badge?.text ?? '';
-      drawCounts(sum);
+      drawCounts(panelSum);
       panelKind = s ? 'session' : 'inbox';
       applyWidth();
       expand.setAttribute('href', s ? `/s/${s.id}` : '/home?view=list');
@@ -825,7 +831,7 @@
       if (s) {
         sessView.hidden = false;
         drawSession(s);
-      } else drawSummary(sum);
+      } else drawSummary(panelSum);
     }
 
     // Everything Home draws, from the list it has.
@@ -846,7 +852,13 @@
     function update({ data, summary = null, kept = false, project: onProject }) {
       sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
       if (onProject !== undefined) project = onProject;
-      list = Home.listOf(data.sessions, { W, login: data.login, onePerson: data.onePerson === true, project });
+      const who = { W, login: data.login, onePerson: data.onePerson === true };
+      // The Inbox's cards and the list follow the rail's project filter; Home's own word, the moves and the marks are
+      // of every session, as the rail's Home entry is.
+      panelSum = project ? Home.summarize(data.sessions, { ...who, project }) : sum;
+      list = Home.listOf(data.sessions, { ...who, project });
+      sumAll = sum;
+      listAll = project ? Home.listOf(data.sessions, who) : list;
       const sameList = data === last;
       last = data;
       const { now, moved: found } = Home.moves(baseKept && !sameList ? null : groups, sum);
