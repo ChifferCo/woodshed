@@ -3141,6 +3141,8 @@
 
   // A wait for room (noRoomWords in common.js): the provider's why and how long, the console's line that it starts by
   // itself, the steps when its launcher reports some, as the start shows its own, and the launcher's reason folded.
+  // A wait with steps is drawn again every second for its clock: which sessions' Technical detail is open survives it.
+  const techOpen = new Set();
   function waitingBody(s) {
     const { steps, since } = s.waitProgress?.steps?.length ? W.waitProgress(s) : { steps: [], since: null };
     const words = W.noRoomWords(s);
@@ -3149,7 +3151,8 @@
       words.detail && h('p', null, words.detail),
       h('p', { class: 'no-room-promise' }, h('strong', null, words.promise[0]), words.promise[1]),
       steps.length > 0 && startSteps(steps),
-      words.technical && h('details', { class: 'tech-detail' }, h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, words.technical)));
+      words.technical && h('details', { class: 'tech-detail', open: techOpen.has(s.id), ontoggle: (e) => { if (e.target.open) techOpen.add(s.id); else techOpen.delete(s.id); } },
+        h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, words.technical)));
   }
 
   function startSteps(steps) {
