@@ -1364,3 +1364,19 @@ test('the list follows the list\'s changes and the rail\'s project filter, and s
   home.update({ data: { login: 'allen', sessions: [mine('a', { project: 'acme/api' })] }, project: 'acme/web' });
   assert.equal(find(home.el, 'home-list').children.at(-1).textContent, 'No sessions on acme/web.');
 });
+
+test('someone whose only sessions are review or QA runs gets the list, not the first-visit screen', () => {
+  const { home, find, all } = pane();
+  home.show(true);
+  const review = { ...stopped('r1'), owner: null, startedBy: 'allen', trigger: 'review', number: 7 };
+  home.update({ data: { login: 'allen', sessions: [review] } });
+  assert.ok(!find(home.el, 'home-first'), 'not a first visit: they have sessions');
+  assert.equal(find(home.el, 'home-inbox-empty').textContent, 'Nothing needs you.');
+  const head = all(find(home.el, 'home-list')).find((n) => n.attrs?.['data-fold'] === 'checks');
+  assert.equal(head.textContent, 'Reviews and QA▸1');
+  head.listeners.click();
+  assert.deepEqual(all(find(home.el, 'home-list')).filter((n) => n.tag === 'li').map((n) => n.attrs['data-session']), ['r1']);
+  // With nothing at all, it is a first visit still.
+  home.update({ data: { login: 'allen', sessions: [] } });
+  assert.ok(find(home.el, 'home-first'));
+});

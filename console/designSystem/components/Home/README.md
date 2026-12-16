@@ -135,7 +135,7 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   shared one still kept), the rail's own **Resume** ends its meta line, quiet (`btn-plain btn-sm`, never orange on
   Home). A stopped one that kept its conversation shows it read-only, with Resume in its foot, as on its page, and
   none on the head. No card has Resume: it is in the Chat.
-- **A first visit**, with no session at all: a lead sentence at 18px 600, a numbered list of what Home will show
+- **A first visit**, with no session at all (a review or QA run of theirs counts: it shows in the list instead): a lead sentence at 18px 600, a numbered list of what Home will show
   (bold `ink` start, `sub` rest, `meta` mono numbers), and a quiet **New session** link-button. Never orange: the rail's
   New session stays the view's one primary action.
 - **A card that changed group** (Needs a fix to Ready to merge, say, or one that came in from the rail's In

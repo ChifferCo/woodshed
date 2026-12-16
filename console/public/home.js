@@ -666,7 +666,9 @@
       // moves its Answer box into the new card, out of the page, which takes the focus with it.
       const focused = typeof document !== 'undefined' && summary.contains?.(document.activeElement) ? document.activeElement : null;
       const place = focused && { id: focused.closest?.('[data-session]')?.dataset.session, cls: focused.className, caret: [focused.selectionStart, focused.selectionEnd] };
-      if (!sm.total) {
+      // A first visit: no session at all, a review or QA run on one of their pull requests included (which the
+      // summary leaves out, and the list holds).
+      if (!sm.total && !list?.total) {
         summary.replaceChildren(h('div', { class: 'home-first' },
           h('p', { class: 'home-first-lead' }, 'Home keeps track of your sessions, so you don’t have to open each one.'),
           h('ol', { class: 'home-first-steps' },
