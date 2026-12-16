@@ -1463,6 +1463,9 @@ ends it failed).
 `example-org/example-tools`, whose project files its stand-in `gh` answers (three env files on the first, one on the second), so My settings' Repo settings card saves:
 env file values, instructions and Your files, each per repo. The first's file names a Deploy workflow link, which the
 avatar menu shows over the installation's `WOODSHED_ACTIONS_WORKFLOWS` (Run infrastructure).
+With `DEV_CONSOLE_GITHUB_PROJECTS=1` that file also says `githubProjects: write` (`both`: `githubWorkflows: write` too):
+with `DEV_CONSOLE_SESSION_API_PORT` and a broker in `WOODSHED_GITHUB_BROKER_URL` that answers the permissions it was
+asked, a `POST /github-token` with `Bearer tdddd4444` shows the permissions a coding session's token is asked with.
 `DEV_CONSOLE_REVIEWER=none|made|installed` gives it a made-up GitHub App and reviewer App, lent as a host lends its own
 (`scripts/devReviewerConsole.mjs`), for `woodshed review enable` and `status` from a checkout of
 `example-org/example-repo`: no reviewer App, one not installed there, or one installed. Its default branch's project

@@ -15,9 +15,26 @@ import { defaultProject, installationIdFor, projectFor } from './projects.mjs';
 export const SESSION_PERMISSIONS = {
   contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', checks: 'read', actions: 'write', statuses: 'read',
 };
-// A coding session on a project whose file says `githubWorkflows: write` may also change `.github/workflows/`, which
-// GitHub refuses to push without it. A workflow can read the repo's secrets, so it is the project's choice, never the default.
-export const SESSION_WORKFLOW_PERMISSIONS = { ...SESSION_PERMISSIONS, workflows: 'write' };
+// What a coding session's token may do beyond those, each only where its project file asks for it:
+// - `githubWorkflows: write` adds workflows, to change `.github/workflows/`, which GitHub refuses to push without it. A
+//   workflow can read the repo's secrets, so it is the project's choice, never the default.
+// - `githubProjects: write` adds organization_projects, to put issues on the owner's project boards and set their fields.
+//   It is an organization permission: GitHub does not scope it to the repo, so it reaches every board of the repo's owner
+//   that the App and the token's person can.
+export const WIDER_SESSION_PERMISSIONS = Object.freeze({ workflows: { workflows: 'write' }, projects: { organization_projects: 'write' } });
+
+/**
+ * @param {{workflows?: boolean, projects?: boolean}} [wants]
+ * @returns {object}  the session permissions, with what each wider setting the session's project asked for adds
+ */
+export function sessionPermissions(wants = {}) {
+  let permissions = { ...SESSION_PERMISSIONS };
+  for (const [kind, adds] of Object.entries(WIDER_SESSION_PERMISSIONS)) if (wants[kind]) permissions = { ...permissions, ...adds };
+  return permissions;
+}
+
+// The wider settings asked for, in a fixed order: `workflows+projects`, the key and label of a token source.
+const widerKinds = (wants) => Object.keys(WIDER_SESSION_PERMISSIONS).filter((kind) => wants?.[kind]);
 // An ask session (asks.mjs) reads the code, its history and its pull requests, and writes nothing.
 const ASK_PERMISSIONS = { contents: 'read', pull_requests: 'read', issues: 'read', metadata: 'read' };
 
@@ -27,8 +44,11 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
     return {
       console: broker.tokenSource({ repo: project.repo, label: `console${suffix}` }),
       sessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_PERMISSIONS, label: `sessions${suffix}` }),
-      // A broker may answer with less than asked; a token without workflows here is the ordinary one under another name.
-      workflowSessions: broker.tokenSource({ repo: project.repo, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}`, required: ['workflows'] }),
+      // A broker may answer with less than asked; a token without what was added here is a narrower one under another name.
+      widerSource: (kinds) => broker.tokenSource({
+        repo: project.repo, permissions: sessionPermissions(Object.fromEntries(kinds.map((k) => [k, true]))), label: `sessions+${kinds.join('+')}${suffix}`,
+        required: kinds.flatMap((k) => Object.keys(WIDER_SESSION_PERMISSIONS[k])),
+      }),
       asks: broker.tokenSource({ repo: project.repo, permissions: ASK_PERMISSIONS, label: `asks${suffix}` }),
     };
   }
@@ -36,7 +56,7 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
   return {
     console: createTokenSource({ ...app, label: `console${suffix}` }),
     sessions: createTokenSource({ ...app, permissions: SESSION_PERMISSIONS, label: `sessions${suffix}` }),
-    workflowSessions: createTokenSource({ ...app, permissions: SESSION_WORKFLOW_PERMISSIONS, label: `sessions+workflows${suffix}` }),
+    widerSource: (kinds) => createTokenSource({ ...app, permissions: sessionPermissions(Object.fromEntries(kinds.map((k) => [k, true]))), label: `sessions+${kinds.join('+')}${suffix}` }),
     asks: createTokenSource({ ...app, permissions: ASK_PERMISSIONS, label: `asks${suffix}` }),
   };
 }
@@ -45,9 +65,11 @@ function sourcesFor({ config, privateKey, fetchImpl, now, project, broker }) {
  * @param {{config: object, privateKey: string|(() => string|null), fetchImpl?: typeof fetch, now?: () => number}} opts
  * @returns {null|{console: object, sessions: object, asks: object,
  *   forSession: (session: object) => {project: string, default: boolean, repo: string, permissions: object,
- *     workflowPermissions: object, console: object, sessions: object, workflowSessions: object, asks: object}}}
- *   the default project's sources, and `forSession` for the project a session runs on (`workflowSessions` and
- *   `workflowPermissions` for a coding session whose project file says `githubWorkflows: write`); null without a GitHub App or
+ *     widerPermissions: (wants: {workflows?: boolean, projects?: boolean}) => object,
+ *     widerSessions: (wants: {workflows?: boolean, projects?: boolean}) => object, console: object, sessions: object, asks: object}}}
+ *   the default project's sources, and `forSession` for the project a session runs on (`widerSessions` and
+ *   `widerPermissions` for a coding session whose project file says `githubWorkflows: write`, `githubProjects: write` or
+ *   both: one source per set asked for, minted and kept apart from the others); null without a GitHub App or
  *   a broker. With a broker, `borrowFor(repo)` asks it for a read-only token to any repo, which is how the Console
  *   settings page checks a repo it is asked to add (addedProjects.mjs) where there is no App to ask.
  */
@@ -62,7 +84,20 @@ export function createProjectTokens({ config, privateKey, fetchImpl, now }) {
   const byName = new Map();
   const sourcesOf = (project) => {
     const key = keyOf(project);
-    if (!byName.has(key)) byName.set(key, sourcesFor({ config, privateKey, fetchImpl, now, project, broker }));
+    if (!byName.has(key)) {
+      const { widerSource, ...sources } = sourcesFor({ config, privateKey, fetchImpl, now, project, broker });
+      const wider = new Map();
+      byName.set(key, {
+        ...sources,
+        widerSessions(wants) {
+          const kinds = widerKinds(wants);
+          if (!kinds.length) return sources.sessions;
+          const k = kinds.join('+');
+          if (!wider.has(k)) wider.set(k, widerSource(kinds));
+          return wider.get(k);
+        },
+      });
+    }
     return byName.get(key);
   };
   // The default project's: read each time, since a console that started with no repo gets one when an admin adds it.
@@ -83,7 +118,7 @@ export function createProjectTokens({ config, privateKey, fetchImpl, now }) {
       const project = projectFor(config, session);
       return {
         project: project.name, default: project.name === defaultProject(config).name, repo: project.repo, permissions: SESSION_PERMISSIONS,
-        workflowPermissions: SESSION_WORKFLOW_PERMISSIONS, ...sourcesOf(project),
+        widerPermissions: sessionPermissions, ...sourcesOf(project),
       };
     },
   };

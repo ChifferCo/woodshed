@@ -107,6 +107,21 @@ test('githubWorkflows is the file\'s, none with no file or none written, and nul
   assert.equal(await withInstallation(async () => null).githubWorkflows(), 'write', 'a repo with no file: the installation\'s file speaks for it');
 });
 
+test('githubProjects is the file\'s, none with no file or none written, and null when the file could not be read', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const reader = (projectFile) => createProjectReader({ github: { projectFile } });
+  assert.equal(await reader(async () => `${PROJECT}githubProjects: write\n`).githubProjects(), 'write');
+  const both = reader(async () => `${PROJECT}githubWorkflows: write\ngithubProjects: write\n`);
+  assert.deepEqual([await both.githubWorkflows(), await both.githubProjects()], ['write', 'write'], 'each read on its own');
+  assert.equal(await reader(async () => `${PROJECT}githubWorkflows: write\n`).githubProjects(), 'none', 'workflows alone give no projects');
+  assert.equal(await reader(async () => PROJECT).githubProjects(), 'none', 'left out');
+  assert.equal(await reader(async () => null).githubProjects(), 'none', 'no project file');
+  assert.equal(await reader(async () => { throw new Error('gh api failed: HTTP 502'); }).githubProjects(), null);
+  const withInstallation = (projectFile) => createProjectReader({ github: { projectFile }, installationFile: () => ({ text: `${PROJECT}githubProjects: write\n` }) });
+  assert.equal(await withInstallation(async () => 'version: 99\n').githubProjects(), null, 'the repo\'s own file unparsed: not the installation\'s write');
+  assert.equal(await withInstallation(async () => null).githubProjects(), 'write', 'a repo with no file: the installation\'s file speaks for it');
+});
+
 test('files asked for at once share one read, and none of them sees an empty answer', async () => {
   let reads = 0;
   const github = { projectFile: async () => { reads += 1; await new Promise((r) => setTimeout(r, 20)); return PROJECT; } };

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
-import { createProjectTokens } from './projectTokens.mjs';
+import { SESSION_PERMISSIONS, createProjectTokens, sessionPermissions } from './projectTokens.mjs';
 import { loadProjects } from './projects.mjs';
 
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -51,15 +51,37 @@ test('a coding session on a project that allows workflows gets a token GitHub is
   const github = fakeGitHub();
   const tokens = createProjectTokens({ config: { projects, githubApp: { appId: '1', installationId: '7' } }, privateKey, fetchImpl: github.fetchImpl, now });
   const onApp = tokens.forSession({ project: 'app' });
-  assert.deepEqual(onApp.workflowPermissions, { ...onApp.permissions, workflows: 'write' });
+  assert.deepEqual(onApp.widerPermissions({ workflows: true }), { ...onApp.permissions, workflows: 'write' });
   assert.equal(onApp.permissions.workflows, undefined, 'the ordinary session token still leaves workflows out');
 
-  await onApp.workflowSessions.token();
+  await onApp.widerSessions({ workflows: true }).token();
   assert.deepEqual(github.asked[0], {
     installation: '7', repositories: ['app'],
     permissions: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', checks: 'read', actions: 'write', statuses: 'read', workflows: 'write' },
   });
   await onApp.sessions.token();
   assert.equal(github.asked[1].permissions.workflows, undefined);
-  assert.notEqual(onApp.workflowSessions, onApp.sessions, 'each is minted and cached apart');
+  assert.notEqual(onApp.widerSessions({ workflows: true }), onApp.sessions, 'each is minted and cached apart');
+});
+
+test('a session\'s wider permissions are built from the settings its project asked for, one source for each set', async () => {
+  assert.deepEqual(sessionPermissions(), SESSION_PERMISSIONS);
+  assert.deepEqual(sessionPermissions({ workflows: false, projects: false }), SESSION_PERMISSIONS);
+  assert.deepEqual(sessionPermissions({ projects: true }), { ...SESSION_PERMISSIONS, organization_projects: 'write' });
+  assert.deepEqual(sessionPermissions({ workflows: true, projects: true }), { ...SESSION_PERMISSIONS, workflows: 'write', organization_projects: 'write' });
+  assert.equal(SESSION_PERMISSIONS.organization_projects, undefined, 'the ordinary session token leaves project boards out');
+
+  const projects = loadProjects({ WOODSHED_PROJECTS: '[{"name":"app","repo":"acme/app","default":true}]' });
+  const github = fakeGitHub();
+  const tokens = createProjectTokens({ config: { projects, githubApp: { appId: '1', installationId: '7' } }, privateKey, fetchImpl: github.fetchImpl, now });
+  const onApp = tokens.forSession({ project: 'app' });
+  assert.deepEqual(onApp.widerPermissions({ projects: true }), { ...onApp.permissions, organization_projects: 'write' });
+  await onApp.widerSessions({ projects: true }).token();
+  assert.deepEqual(github.asked.at(-1).permissions, { ...SESSION_PERMISSIONS, organization_projects: 'write' });
+  await onApp.widerSessions({ workflows: true, projects: true }).token();
+  assert.deepEqual(github.asked.at(-1).permissions, { ...SESSION_PERMISSIONS, workflows: 'write', organization_projects: 'write' });
+  const sources = [onApp.sessions, onApp.widerSessions({ workflows: true }), onApp.widerSessions({ projects: true }), onApp.widerSessions({ workflows: true, projects: true })];
+  assert.equal(new Set(sources).size, 4, 'each set is minted and cached apart');
+  assert.equal(tokens.forSession({ project: 'app' }).widerSessions({ projects: true, workflows: true }), sources[3], 'the same set is the same source, whatever order it is asked in');
+  assert.equal(onApp.widerSessions({}), onApp.sessions, 'nothing wider asked for: the ordinary source');
 });

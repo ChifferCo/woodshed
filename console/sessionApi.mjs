@@ -185,6 +185,7 @@ export function sessionForToken(given, sessions) {
  *          asks?: {answer: (session: object, text: string) => Promise<boolean>}|null,
  *          githubAccess?: ((project: string) => Promise<'full'|'repo'|null>)|null,
  *          githubWorkflows?: ((project: string) => Promise<'none'|'write'|null>)|null,
+ *          githubProjects?: ((project: string) => Promise<'none'|'write'|null>)|null,
  *          repoSettings?: {forSession: (session: object) => Promise<object|null>,
  *                          filesForSession: (session: object) => Promise<Record<string, string>>}|null,
  *          mcpRelay?: ReturnType<typeof import('./mcpRelay.mjs').createMcpRelay>|null,
@@ -199,6 +200,8 @@ export function sessionForToken(given, sessions) {
   *   `githubAccess` reads a project's `githubAccess` (null when its file could not be read)
  *   `githubWorkflows` reads a project's `githubWorkflows`: `write` gives its coding sessions' tokens workflows: write
  *   (the scoped owner's token and the App's), and anything else, or a file that cannot be read, leaves it out
+ *   `githubProjects` reads a project's `githubProjects`: `write` gives the same tokens organization_projects: write, the
+ *   same way; a project may ask for both
  *   `ownerTokenRepos`, for a console whose GitHub App is installed beyond its own repos (a host's, installation.mjs's
  *   `githubConnect`), or any console not told WOODSHED_FULL_OWNER_TOKEN=1, gives the console's repos (owner/name): the
  *   person's own token would reach all the App's with every permission it was granted, workflows included, so a
@@ -210,7 +213,7 @@ export function sessionForToken(given, sessions) {
  */
 export function createSessionApi({
   fleet, tokens, userSettings = null, githubUser = null, homes = null, databases = null, claudeSettings = null, anthropic = null, openai = null, gemini = null,
-  reviewAgentProxy = null, antigravityLogin = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, repoSettings = null, sessionStarts = null,
+  reviewAgentProxy = null, antigravityLogin = null, attachments = null, askTokens = null, asks = null, tokensFor = null, githubAccess = null, githubWorkflows = null, githubProjects = null, repoSettings = null, sessionStarts = null,
   ownerTokenRepos = null, mcpRelay = null, egress = null, imageBuilds = null, projectOf = null, imageBuildsTimeoutMs = IMAGE_BUILDS_TIMEOUT_MS,
 }) {
   // The access last logged for each session: a session asks for a token on every git and gh call, so the decision is
@@ -226,17 +229,17 @@ export function createSessionApi({
     console.log('sessionApi: github access for a private session', { sessionId: session.id, project: own?.project ?? null, access });
   }
 
-  // A wider token GitHub refused (an installation, or an owner, not granted workflows) is not asked for again for a while:
-  // every git and gh call asks for a token, and each would otherwise ask GitHub twice and log it. A refusal of the
-  // permission waits 10 minutes; anything else (GitHub or the broker not answering, a hiccup) a minute, so a session on
-  // an opted-in repo is not left without workflows for long by a failure that was not about them.
-  const WORKFLOWS_REFUSED_MS = 10 * 60_000;
-  const WORKFLOWS_RETRY_MS = 60_000;
-  const workflowsRefused = new Map();
-  const refusedNow = (key) => (workflowsRefused.get(key) ?? 0) > Date.now();
+  // A wider token GitHub refused (an installation, or an owner, not granted workflows or organization projects) is not
+  // asked for again for a while: every git and gh call asks for a token, and each would otherwise ask GitHub twice and
+  // log it. A refusal of the permission waits 10 minutes; anything else (GitHub or the broker not answering, a hiccup) a
+  // minute, so a session on an opted-in repo is not left without them for long by a failure that was not about them.
+  const WIDER_REFUSED_MS = 10 * 60_000;
+  const WIDER_RETRY_MS = 60_000;
+  const widerRefused = new Map();
+  const refusedNow = (key) => (widerRefused.get(key) ?? 0) > Date.now();
   const holdOff = (key, ms) => {
-    if (workflowsRefused.size >= 500) for (const [k, until] of workflowsRefused) if (until <= Date.now()) workflowsRefused.delete(k);
-    workflowsRefused.set(key, Date.now() + ms);
+    if (widerRefused.size >= 500) for (const [k, until] of widerRefused) if (until <= Date.now()) widerRefused.delete(k);
+    widerRefused.set(key, Date.now() + ms);
   };
   // GitHub's own refusal of the permission (422: not granted to the installation; 403), or a broker's token wider or
   // narrower than asked: the same answer comes back until someone changes the App.
@@ -244,24 +247,52 @@ export function createSessionApi({
   const PERMISSION_REFUSED = /HTTP (403|422)\b|not granted|than was asked/i;
   const RATE_LIMITED = /rate limit/i;
 
-  // Whether a coding session's token may change the repo's workflows, from its project file's `githubWorkflows`: only
-  // `write` says yes, and a file that cannot be read says no. Logged as the access is, when decided and when it changes.
-  const loggedWorkflows = new Map();
-  async function workflowsFor(session, own) {
-    if (!githubWorkflows || !own?.workflowSessions || !own.workflowPermissions) return false;
-    const read = await githubWorkflows(own.project).catch(() => null);
-    if (!read) console.warn('sessionApi: project file not read, no workflows for the session', { sessionId: session.id, project: own.project });
+  // What a coding session's token may do beyond the session permissions, from its project file: `githubWorkflows`
+  // (workflows) and `githubProjects` (organization projects). Only `write` says yes, and a file that cannot be read says
+  // no. Each is logged as the access is, when decided and when it changes.
+  const WIDER = {
+    workflows: {
+      read: githubWorkflows, decided: 'sessionApi: github workflows for a session', unread: 'sessionApi: project file not read, no workflows for the session',
+    },
+    projects: {
+      read: githubProjects, decided: 'sessionApi: github projects for a session', unread: 'sessionApi: project file not read, no projects for the session',
+    },
+  };
+  const loggedWider = new Map();
+  async function allowedFor(kind, session, own) {
+    const { read: reader, decided, unread } = WIDER[kind];
+    if (!reader || !own?.widerSessions || !own.widerPermissions) return false;
+    const read = await reader(own.project).catch(() => null);
+    if (!read) console.warn(unread, { sessionId: session.id, project: own.project });
     const allowed = read === 'write';
-    if (loggedWorkflows.get(session.id) !== allowed) {
-      if (loggedWorkflows.size >= 500) {
+    const key = `${kind}\n${session.id}`;
+    if (loggedWider.get(key) !== allowed) {
+      if (loggedWider.size >= 1000) {
         const live = new Set(fleet.sessions().map((s) => s.id));
-        for (const id of loggedWorkflows.keys()) if (!live.has(id)) loggedWorkflows.delete(id);
+        for (const k of loggedWider.keys()) if (!live.has(k.split('\n')[1])) loggedWider.delete(k);
       }
-      loggedWorkflows.set(session.id, allowed);
-      console.log('sessionApi: github workflows for a session', { sessionId: session.id, project: own.project, workflows: allowed ? 'write' : 'none' });
+      loggedWider.set(key, allowed);
+      console.log(decided, { sessionId: session.id, project: own.project, [kind]: allowed ? 'write' : 'none' });
     }
     return allowed;
   }
+  // The wider settings a coding session's project allows, in a fixed order: ['workflows', 'projects'], either or none.
+  async function widerFor(session, own) {
+    const kinds = [];
+    for (const kind of Object.keys(WIDER)) if (await allowedFor(kind, session, own)) kinds.push(kind);
+    return kinds;
+  }
+  // The sets to ask GitHub for, widest first: all of them, then each smaller one (workflows before projects), so that a
+  // permission one installation or owner was never granted does not cost the session the ones it was. A session never
+  // gets more than it asked for.
+  function widerTries(kinds) {
+    const tries = [];
+    for (let mask = (1 << kinds.length) - 1; mask > 0; mask -= 1) tries.push(kinds.filter((_, i) => mask & (1 << (kinds.length - 1 - i))));
+    return tries.sort((x, y) => y.length - x.length);
+  }
+  const wantsOf = (kinds) => Object.fromEntries(kinds.map((kind) => [kind, true]));
+  // `{workflows: 'write'|'refused', projects: …}` for the handed-out line: what was asked, and whether the token has it.
+  const widerOutcome = (asked, got) => Object.fromEntries(asked.map((kind) => [kind, got?.includes(kind) ? 'write' : 'refused']));
 
   // `full` or `repo`, from the session's project file; where owner tokens are always scoped (behind a host, or no
   // WOODSHED_FULL_OWNER_TOKEN=1), `repos` for its `full`. One that cannot be read errs toward less: `full` on the default
@@ -349,34 +380,42 @@ export function createSessionApi({
     const readOnly = isAsk(session) || isQa(session) || isReview(session);
     const access = session.owner && githubUser && !readOnly ? await accessFor(session, own) : null;
     const ownerToken = access === 'full';
-    // A coding session on a project that allows it gets workflows: write on top, in the scoped token and the App's.
-    const workflows = !readOnly && await workflowsFor(session, own);
+    // A coding session on a project that allows it gets workflows: write, organization_projects: write or both on top,
+    // in the scoped token and the App's.
+    const wider = readOnly ? [] : await widerFor(session, own);
     if ((access === 'repo' || access === 'repos') && githubUser.scopedTokenFor && own?.repo) {
       let scopedToken;
-      // GitHub gives one set of permissions to every repo a token reaches, so a token with workflows reaches this project's
-      // repo alone, never the console's other repos (`repos`), which did not opt in.
+      let scopedGot = null;
+      // GitHub gives one set of permissions to every repo a token reaches, so a wider token reaches this project's repo
+      // alone, never the console's other repos (`repos`), which did not opt in.
       const plain = { repo: own.repo, permissions: own.permissions, ...(access === 'repos' ? { repos: ownerTokenRepos() } : {}) };
-      const scopedKey = `scoped\n${String(session.owner).toLowerCase()}\n${own.project}`;
+      const scopedKey = (kinds) => `scoped\n${String(session.owner).toLowerCase()}\n${own.project}\n${kinds.join('+')}`;
       try {
-        const outcome = {};
-        if (workflows && !refusedNow(scopedKey)) {
-          scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.workflowPermissions }, outcome);
+        const refused = [];
+        for (const kinds of widerTries(wider)) {
+          if (refusedNow(scopedKey(kinds))) continue;
+          const outcome = {};
+          scopedToken = await githubUser.scopedTokenFor(session.owner, { repo: own.repo, permissions: own.widerPermissions(wantsOf(kinds)) }, outcome);
+          if (scopedToken) {
+            scopedGot = kinds;
+            break;
+          }
+          refused.push({ kinds, outcome });
         }
-        const refusedWorkflows = workflows && !scopedToken && !refusedNow(scopedKey);
         scopedToken ??= await githubUser.scopedTokenFor(session.owner, plain);
-        if (refusedWorkflows) {
-          // GitHub's own refusal (403 or 422: the owner's authorization or the App lacks workflows) does not change on a
-          // retry. Anything else (a rate limit, GitHub not answering, a 5xx, not connected) may pass in a minute.
+        for (const { kinds, outcome } of refused) {
+          // GitHub's own refusal (403 or 422: the owner's authorization or the App lacks the permission) does not change
+          // on a retry. Anything else (a rate limit, GitHub not answering, a 5xx, not connected) may pass in a minute.
           const permission = outcome.why === 'refused' && (outcome.status === 403 || outcome.status === 422) && !outcome.rateLimited;
-          holdOff(scopedKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
-          if (scopedToken) console.warn('sessionApi: no scoped owner token with workflows, one without instead', { sessionId: session.id, owner: session.owner, project: own.project, why: outcome.why ?? null, status: outcome.status ?? null, permission });
+          holdOff(scopedKey(kinds), permission ? WIDER_REFUSED_MS : WIDER_RETRY_MS);
+          if (scopedToken) console.warn('sessionApi: no scoped owner token with more permissions, one with fewer instead', { sessionId: session.id, owner: session.owner, project: own.project, asked: kinds, why: outcome.why ?? null, status: outcome.status ?? null, permission });
         }
       } catch (err) {
         if (!err.shown) throw err;
         return reply(res, 409, { error: err.message });
       }
       if (scopedToken) {
-        console.log('sessionApi: owner\'s github token handed out, scoped to the project', { sessionId: session.id, owner: session.owner, project: own?.project ?? null, token: 'owner-scoped' });
+        console.log('sessionApi: owner\'s github token handed out, scoped to the project', { sessionId: session.id, owner: session.owner, project: own?.project ?? null, token: 'owner-scoped', ...widerOutcome(wider, scopedGot) });
         return reply(res, 200, { token: scopedToken.token, expiresAt: new Date(scopedToken.expiresAt).toISOString() });
       }
       console.log('sessionApi: no scoped owner token for the session\'s project, the App\'s instead', { sessionId: session.id, project: own?.project ?? null, token: 'installation' });
@@ -403,21 +442,28 @@ export function createSessionApi({
       console.warn('sessionApi: no read-only token for the session', { sessionId: session.id, qa: isQa(session), review: isReview(session) });
       return reply(res, 404, { error: 'this console mints no read-only tokens' });
     }
-    // An App whose installation was not granted workflows makes GitHub refuse the wider token: the session still gets
-    // the one it had before the project asked, and the log says why its workflow pushes will be refused.
+    // An App whose installation was not granted a permission the project asked for (Workflows, Organization projects)
+    // makes GitHub refuse the wider token: the session gets the widest one it grants, else the one it had before the
+    // project asked, and the log says why its pushes or board edits will be refused.
     let minted = null;
-    const appKey = `app\n${own?.project}`;
-    if (workflows && !refusedNow(appKey)) {
-      minted = await own.workflowSessions.token().catch((err) => {
+    let got = null;
+    for (const kinds of widerTries(wider)) {
+      const appKey = `app\n${own?.project}\n${kinds.join('+')}`;
+      if (refusedNow(appKey)) continue;
+      minted = await own.widerSessions(wantsOf(kinds)).token().catch((err) => {
         const message = String(err?.message ?? err).split('\n')[0].slice(0, 200);
         const permission = PERMISSION_REFUSED.test(message) && !RATE_LIMITED.test(message);
-        holdOff(appKey, permission ? WORKFLOWS_REFUSED_MS : WORKFLOWS_RETRY_MS);
-        console.warn('sessionApi: no token with workflows, the session gets one without', { sessionId: session.id, project: own.project, permission, message });
+        holdOff(appKey, permission ? WIDER_REFUSED_MS : WIDER_RETRY_MS);
+        console.warn('sessionApi: no token with more permissions, the session gets one with fewer', { sessionId: session.id, project: own.project, asked: kinds, permission, message });
         return null;
       });
+      if (minted) {
+        got = kinds;
+        break;
+      }
     }
     const { token, expiresAt } = minted ?? await source.token();
-    console.log('sessionApi: github token handed out', { sessionId: session.id, readOnly, token: 'installation', ...(own ? { project: own.project } : {}), ...(workflows ? { workflows: minted ? 'write' : 'refused' } : {}) });
+    console.log('sessionApi: github token handed out', { sessionId: session.id, readOnly, token: 'installation', ...(own ? { project: own.project } : {}), ...widerOutcome(wider, got) });
     return reply(res, 200, { token, expiresAt: new Date(expiresAt).toISOString() });
   };
 }
