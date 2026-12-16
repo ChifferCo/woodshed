@@ -170,7 +170,7 @@ test('a config write runs the page\'s own route and checks, and answers with the
   assert.equal((await c.confirmed('/api/my/agent-auth/grok/remove', { body: {} })).status, 403, 'a sign-in is never removed from the command line');
   // An own sign-in is saved from the command line by woodshed sign-in alone (agentSignIns.mjs), never as a config write;
   // a Claude token and the files are not saved from it at all.
-  for (const [path, body] of [['/api/my/claude-token', { value: 'sk-ant-x' }], ['/api/my/codex-auth/remove', {}], ['/api/my/files/tmux-conf', { text: 'set -g mouse on' }]]) {
+  for (const [path, body] of [['/api/my/claude-token/remove', {}], ['/api/my/codex-auth/remove', {}], ['/api/my/files/tmux-conf', { text: 'set -g mouse on' }]]) {
     const out = await c.call(path, { method: 'POST', body });
     assert.equal(out.status, 403, `${path}: a secret is never set from the command line`);
   }

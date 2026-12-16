@@ -20,7 +20,7 @@
 //   woodshed config list|get|set                       your choices on My settings, never a secret (config.mjs)
 //   woodshed settings plan|push|pull [...]             Claude and Codex settings, plugins, dotfiles and ignored files
 //                                                     (settings.mjs)
-//   woodshed sign-in <codex|grok|opencode>             the agent's own login, run here in a folder of its own and
+//   woodshed sign-in <agent>                           the agent's own login, run here in a folder of its own and
 //                                                     saved on My settings, never printed (agentSignIns.mjs)
 //   woodshed sign-in push <grok|opencode> [--replace]  this computer's own Grok Build or OpenCode sign-in, saved on
 //                                                     My settings, never printed (agentSignIns.mjs)
@@ -108,7 +108,7 @@ Commands:
             Codex MCP definitions from a computer stay on that computer.
             plan lists each item and sends nothing, and with --pull what pull would write (cli/README.md, "Settings")
   todo      list, add, show, start sessions on, and tick off your todos and the team's: woodshed todo --help
-  sign-in   codex|grok|opencode
+  sign-in   claude|codex|grok|opencode|antigravity
             sign Woodshed in to an agent with a login of its own: woodshed sign-in --help
   update    install the newest woodshed CLI from where the installer got this one, checked against its SHA-256
 
@@ -603,6 +603,8 @@ export async function main(argv, deps = {}) {
       return await signInCommand({
         rest: args.args, origin, token: signedIn(origin).token, env, home: deps.home ?? os.homedir(), json, call, say, emit, EXIT,
         fail: (message, opts) => new CliError(message, opts), platform, spawn: deps.spawn, signals: deps.signals, exit: deps.exit,
+        // Whether this runs on a terminal: setup-token shows its token there, which must never go to a file (agentSignIns.mjs).
+        terminal: deps.terminal ?? Boolean(stdin.isTTY && stdout.isTTY && stderr.isTTY),
         // An agent's installer runs only after a yes typed on a terminal: none without one.
         ask: deps.ask ?? ((question) => confirmOnTerminal(question, stderr)),
       });

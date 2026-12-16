@@ -104,10 +104,10 @@ test('the command line allows only the session, config and review routes', () =>
     // woodshed todo's: list, show, add, done and start.
     ['GET', '/api/my/todos'], ['GET', '/api/my/todos/0a1b2c3d'], ['POST', '/api/my/todos'], ['POST', '/api/my/todos/0a1b2c3d/done'], ['POST', '/api/my/todos/0a1b2c3d/start'],
     // woodshed sign-in's: an own sign-in saved, as the page's Save does; never removed or read back.
-    ['POST', '/api/my/codex-auth'], ['POST', '/api/my/agent-auth/grok'], ['POST', '/api/my/agent-auth/opencode'],
+    ['POST', '/api/my/codex-auth'], ['POST', '/api/my/claude-token'], ['POST', '/api/my/agent-auth/grok'], ['POST', '/api/my/agent-auth/opencode'], ['POST', '/api/my/agent-auth/antigravity'],
   ]) assert.equal(cliMayCall(method, path), true, `${method} ${path}`);
   for (const [method, path] of [
-    ['POST', '/api/sessions'], ['GET', '/api/my'], ['POST', '/api/my/claude-token'], ['POST', '/api/my/remove'], ['POST', '/api/my/tunnel-token'],
+    ['POST', '/api/sessions'], ['GET', '/api/my'], ['POST', '/api/my/claude-token/remove'], ['POST', '/api/my/remove'], ['POST', '/api/my/tunnel-token'],
     ['GET', '/api/secrets'], ['POST', '/api/people/admin'], ['POST', '/api/sessions/0a1b2c3d/delete'], ['POST', '/api/sessions/0a1b2c3d/send/x'],
     ['POST', '/api/sessions/0a1b2c3d/resume'], ['POST', '/api/sessions/0a1b2c3d/transcript'], ['POST', '/api/sessions/0a1b2c3d/answer'], ['POST', '/api/sessions/0a1b2c3d/interrupt'], ['POST', '/api/sessions/0a1b2c3d/pin'], ['POST', '/api/sessions/0a1b2c3d/assign'], ['DELETE', '/api/sessions'], ['GET', '/api/sessions/'],
     ['POST', '/api/my/sessions/0a1b2c3d/resume/x'], ['GET', '/term/0a1b2c3d/'], ['POST', '/api/my/cli-tokens/0123456789abcdef/revoke'],
@@ -235,7 +235,7 @@ test('a command line token extends a session and sets its own limits, where the 
 test('a command line token reaches nothing else, and no page can use one', async (t) => {
   const c = await consoleFor(t);
   for (const [path, method] of [
-    ['/api/my', 'GET'], ['/api/my/claude-token', 'POST'], ['/api/my/remove', 'POST'], ['/api/my/tunnel-token', 'POST'], ['/api/secrets', 'GET'],
+    ['/api/my', 'GET'], ['/api/my/claude-token/remove', 'POST'], ['/api/my/remove', 'POST'], ['/api/my/tunnel-token', 'POST'], ['/api/secrets', 'GET'],
     ['/api/people', 'GET'], ['/api/sessions', 'POST'], ['/api/sessions/aaaa0001/answer', 'POST'], ['/api/sessions/aaaa0001/agents/agent-2/transcript', 'GET'],
     ['/settings', 'GET'], ['/term/aaaa0001/', 'GET'], ['/api/my/cli-tokens/0123456789abcdef/revoke', 'POST'], ['/api/my/codex-auth/remove', 'POST'],
     ['/api/my/files/tmux-conf', 'GET'], ['/api/my/github/disconnect', 'POST'],

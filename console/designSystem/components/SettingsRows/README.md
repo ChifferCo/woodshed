@@ -27,10 +27,9 @@ still says its value.
   segmented control or a select, saved as it is picked.
 - A row that removes things has its name in `bad`; its button is inside, outlined in `bad`. Never a red border on the
   group.
-- Steps to get something to paste show in full until it is saved, then fold under a `slate` line ("How to make a
-  token"), as Commands to copy says: Claude Code's and Antigravity CLI's cards. The Codex, Grok Build and OpenCode cards
-  open on the command line's one command instead, with the steps and the paste box on the Segmented's **By hand** side
-  (components/SetupGuide).
+- The sign-in cards open on the command line's one command, with the steps and the paste box on the Segmented's **By
+  hand** side (components/SetupGuide). Steps for something to paste elsewhere show in full until it is saved, then fold
+  under a `slate` line, as Commands to copy says.
 - **Sign-in cards** (Claude Code, Codex, Grok Build, OpenCode, Antigravity CLI) are the same three parts, each under a
   small uppercase `.label` and parted by a `line-soft` rule (`.set-section`):
   1. **Status**: what is saved, as a two-column list (`.set-facts`: the name in `sub`, the value in `ink`, 13px),

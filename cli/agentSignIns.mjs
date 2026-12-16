@@ -1,4 +1,4 @@
-// `woodshed sign-in <codex|grok|opencode>`: signs the console in to the agent with a login of its own. The agent's own
+// `woodshed sign-in <claude|codex|grok|opencode|antigravity>`: signs the console in to the agent with a login of its own. The agent's own
 // login command runs here, on the person's computer, with the agent's home pointed at a folder made for this alone
 // (CODEX_HOME, GROK_HOME, XDG_DATA_HOME), so the login it makes is not the one the person uses on this computer: neither
 // renews, and so ends, the other's. What it saved there is checked and sent as My settings' Save would, and the folder
@@ -34,9 +34,16 @@ import agents from '../shared/agents.cjs';
  * home to the folder made for it, and where in that folder its login lands.
  */
 export const LOGIN = Object.freeze({
+  // Claude Code prints its token rather than saving it: setup-token runs in a terminal of `script`'s, which records what
+  // it prints into the folder, and the token is read from that record (tokenFromRecord). The token is its own, apart
+  // from the login Claude Code uses on this computer, so there is no home to move.
+  claude: { bin: 'claude', args: ['setup-token'], record: true },
   codex: { bin: 'codex', args: ['login'], home: 'CODEX_HOME', file: ['auth.json'] },
   grok: { bin: 'grok', args: ['login'], home: 'GROK_HOME', file: ['auth.json'] },
   opencode: { bin: 'opencode', args: ['auth', 'login'], home: 'XDG_DATA_HOME', file: ['opencode', 'auth.json'] },
+  // agy keeps its login in the operating system's keyring unless told to keep a file (AGY_CLI_FORCE_FILE_TOKEN_STORAGE),
+  // under its home's .gemini, as a review runs it (session/review.sh).
+  antigravity: { bin: 'agy', args: [], home: 'HOME', file: ['.gemini', 'antigravity-cli', 'antigravity-oauth-token'], env: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' } },
 });
 export const LOGIN_AGENTS = Object.freeze(Object.keys(LOGIN));
 
@@ -53,9 +60,11 @@ Signs Woodshed in to an agent with a login of its own. It installs the agent if 
 (it asks first), opens your browser on the maker's sign-in page, and saves the login on My settings.
 Nothing is kept on this computer, and your own login for that agent here is not touched.
 
-  woodshed sign-in codex      Codex, on your ChatGPT plan
-  woodshed sign-in grok       Grok Build
-  woodshed sign-in opencode   OpenCode
+  woodshed sign-in claude        Claude Code, on your Claude plan
+  woodshed sign-in codex         Codex, on your ChatGPT plan
+  woodshed sign-in grok          Grok Build
+  woodshed sign-in opencode      OpenCode
+  woodshed sign-in antigravity   Antigravity CLI, on your Google plan
 
 Already signed in to Grok Build or OpenCode on this computer, and want Woodshed to use that login?
   woodshed sign-in push grok  (or opencode; --replace replaces one saved already)
@@ -186,7 +195,7 @@ async function savedAlready({ origin, token, call, EXIT, fail }, id) {
 // check of the echo catches a short key for certain. The console's own log says why it refused.
 // @returns {Promise<string|null>}  when the console says it was saved: a timestamp, or nothing, never other text
 async function send({ origin, token, call, EXIT, fail }, id, value) {
-  const pathname = id === 'codex' ? '/api/my/codex-auth' : `/api/my/agent-auth/${id}`;
+  const pathname = id === 'codex' ? '/api/my/codex-auth' : id === 'claude' ? '/api/my/claude-token' : `/api/my/agent-auth/${id}`;
   const sent = await call(origin, pathname, { method: 'POST', token, body: { value } });
   if (sent.status === 401) throw fail(`The sign-in to ${origin} ended. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });
   if (sent.status === 403 || sent.status === 404) {
@@ -256,6 +265,33 @@ function runInherited(spawn, bin, binArgs, { env, platform }) {
   });
 }
 
+// The token setup-token printed, from `script`'s record of it. Never said.
+function readRecordedToken(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { found: false, problem: `it could not be read (${err.code ?? 'error'})` };
+  }
+  const value = tokenFromRecord(text);
+  return value ? { found: true, value } : { found: false };
+}
+
+// A sign-in file the agent saved where it was told to, checked with the registry's own check. Never said.
+function readAgentFile(id, file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { found: err.code !== 'ENOENT' && err.code !== 'ENOTDIR', problem: `it could not be read (${err.code ?? 'error'})` };
+  }
+  try {
+    return { found: true, value: agents.checkSignIn(id, text) };
+  } catch (err) {
+    return { found: true, problem: err?.shown ? err.message : `it is not ${aOr(agents.agent(id).product)} sign-in` };
+  }
+}
+
 // What codex saved in the folder: its login, or an API key it was given, checked as My settings checks it. Never said.
 function readCodexFile(file) {
   let text;
@@ -273,6 +309,26 @@ function readCodexFile(file) {
 }
 
 /**
+ * The Claude token in what `claude setup-token` printed, as `script` recorded it: escape sequences taken out, a line it
+ * wrapped onto joined back to it (its indent too), and a blank line (which setup-token prints after the token) kept as a
+ * break.
+ * @returns {string|null}
+ */
+export function tokenFromRecord(text) {
+  const plain = String(text).replace(/\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-9;?<>=]*[ -/]*[@-~]/g, '').replace(/\u001b./g, '')
+    // A blank line ends what was printed before it; a single line break inside the token is where it wrapped.
+    .replace(/\r/g, '').replace(/\n[ \t]*\n\s*/g, ' ').replace(/\n[ \t]*/g, '');
+  const found = plain.match(/sk-ant-oat01-[A-Za-z0-9_-]{20,}/g);
+  return found ? found[found.length - 1] : null;
+}
+
+// `script`, which gives a program a terminal of its own and records what it prints: BSD's on a Mac, util-linux's on Linux.
+function recorded(bin, args, file, platform) {
+  if (platform === 'darwin') return ['script', ['-q', file, bin, ...args]];
+  return ['script', ['-q', '-e', '-c', [bin, ...args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' '), file]];
+}
+
+/**
  * `woodshed sign-in <agent>`: the agent's own login, in a folder of its own, sent to the console. See the top of this file.
  */
 async function loginCommand(ctx, id) {
@@ -284,6 +340,13 @@ async function loginCommand(ctx, id) {
   if (!token) throw fail(`Not signed in to ${origin}. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });
   // Asked before anything runs here: a console that does not run the agent gets no login made for it.
   const saved = await savedAlready(ctx, id);
+  if (how.record) {
+    // setup-token needs `script`, which Windows has not; and it shows the token on the terminal it runs in, which `script`
+    // passes on as it is: on a terminal that is the screen, as Claude Code always shows it, but output sent to a file or a
+    // pipe would keep a year-long token there. So it runs on a terminal alone.
+    if (platform === 'win32') throw fail(`woodshed sign-in ${id} runs on a Mac or Linux. On Windows, sign in by hand on My settings (By hand on the ${product} card).`, { code: EXIT.waiting, status: 'not-here' });
+    if (!ctx.terminal) throw fail(`woodshed sign-in ${id} runs in a terminal only, with nothing redirected: ${product} shows its token on the screen, which must not go to a file. Run it in a terminal, or sign in by hand on My settings.`, { code: EXIT.waiting, status: 'needs-terminal' });
+  }
 
   let bin = onPath(how.bin, { env, platform });
   const install = agents.setupGuide(id, osOf(platform)).steps[1].command ?? null;
@@ -325,14 +388,17 @@ async function loginCommand(ctx, id) {
   try {
     fs.chmodSync(dir, 0o700);
     if (id === 'codex') fs.writeFileSync(path.join(dir, 'config.toml'), CODEX_CONFIG, { mode: 0o600 });
-    const loginEnv = { ...env, [how.home]: dir };
+    const loginEnv = { ...env, ...(how.home ? { [how.home]: dir } : {}), ...how.env };
     // Grok reads a path of its own first: the folder's own file is the one wanted here.
     if (id === 'grok') delete loginEnv.GROK_AUTH_PATH;
     if (!json) say(`Signing ${origin} in to ${product} with a login of its own. Your own ${product} login on this computer is not touched.`);
-    const ran = await runInherited(spawn, bin, how.args, { env: loginEnv, platform });
+    if (!json && id === 'antigravity') say('In agy: choose Google OAuth, sign in with your personal Google account in the browser, then type /exit.');
+    const record = path.join(dir, 'record');
+    const [file0, args0] = how.record ? recorded(bin, how.args, record, platform) : [bin, how.args];
+    const ran = await runInherited(spawn, file0, args0, { env: loginEnv, platform });
     if (ran.code !== 0) throw fail(`${product}'s sign-in did not finish (${ran.error ?? `exit ${ran.code ?? ran.signal}`}). Nothing was sent.`, { code: EXIT.waiting, status: 'not-signed-in' });
-    const file = path.join(dir, ...how.file);
-    const read = id === 'codex' ? readCodexFile(file) : readSignInFile(id, { env: { [how.home]: dir }, home: dir });
+    const read = how.record ? readRecordedToken(record) : id === 'codex' ? readCodexFile(path.join(dir, ...how.file))
+      : id === 'antigravity' ? readAgentFile(id, path.join(dir, ...how.file)) : readSignInFile(id, { env: { [how.home]: dir }, home: dir });
     if (!read.found) throw fail(`${product} said it signed in, but saved no sign-in where it was asked to. Nothing was sent.`, { status: 'no-file' });
     if (read.problem) throw fail(`What ${product} saved is not ${aOr(product)} sign-in: ${read.problem}. Nothing was sent.`, { code: EXIT.refused, status: 'refused' });
     const savedAt = await send(ctx, id, read.value);

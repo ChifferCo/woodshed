@@ -11,7 +11,7 @@ import { createProjectAccess } from '../console/projectAccess.mjs';
 import { createHandler } from '../console/server.mjs';
 import { createUserSettings } from '../console/userSettings.mjs';
 import { createViewPrefs } from '../console/viewPrefs.mjs';
-import { commandFor, readSignInFile, shownFile, signInFile } from './agentSignIns.mjs';
+import { commandFor, readSignInFile, shownFile, signInFile, tokenFromRecord } from './agentSignIns.mjs';
 import { createCredentials } from './credentials.mjs';
 import { EXIT, main } from './woodshed.mjs';
 
@@ -59,12 +59,12 @@ async function consoleFor(t, { standIn = () => null } = {}) {
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   const asked = [];
   // `env`: more of the environment (a PATH holding stand-in agents); `ask` and `spawn` as main takes them.
-  const run = async (args, { env: more = {}, ask, spawn, signals, exit } = {}) => {
+  const run = async (args, { env: more = {}, ask, spawn, signals, exit, terminal = false, platform = 'test' } = {}) => {
     let out = '';
     let err = '';
     const code = await main(args, {
-      env: { XDG_CONFIG_HOME: dir, ...more }, home, ask: ask ?? (async () => null), spawn, signals, exit, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
-      sleep: async () => {}, hostname: 'mia-laptop', platform: 'test', credentials,
+      env: { XDG_CONFIG_HOME: dir, ...more }, home, ask: ask ?? (async () => null), spawn, signals, exit, terminal, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+      sleep: async () => {}, hostname: 'mia-laptop', platform, credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
         return standIn(init?.method ?? 'GET', new URL(url).pathname, init) ?? fetch(url, init);
@@ -167,7 +167,9 @@ test('the command line\'s token reaches the sign-in save alone: never its remova
   assert.ok(cliMayCall('POST', '/api/my/agent-auth/grok'));
   assert.ok(cliMayCall('POST', '/api/my/agent-auth/opencode'));
   assert.ok(cliMayCall('POST', '/api/my/codex-auth'));
-  for (const [method, pathname] of [['POST', '/api/my/agent-auth/grok/remove'], ['POST', '/api/my/agent-auth/claude'], ['GET', '/api/my/agent-auth/grok'], ['POST', '/api/my/codex-auth/remove'], ['GET', '/api/my/codex-auth'], ['POST', '/api/my/claude-token']]) {
+  assert.ok(cliMayCall('POST', '/api/my/claude-token'));
+  assert.ok(cliMayCall('POST', '/api/my/agent-auth/antigravity'));
+  for (const [method, pathname] of [['POST', '/api/my/agent-auth/grok/remove'], ['POST', '/api/my/agent-auth/claude'], ['GET', '/api/my/agent-auth/grok'], ['POST', '/api/my/codex-auth/remove'], ['GET', '/api/my/codex-auth'], ['POST', '/api/my/claude-token/remove']]) {
     assert.equal(cliMayCall(method, pathname), false, `${method} ${pathname}`);
   }
   const c = await consoleFor(t);
@@ -393,7 +395,7 @@ test('sign-in <agent> asks the console first: signed out, or a console that does
   assert.equal(fs.existsSync(path.join(c.dir, 'seen-ok', 'grok')), false, 'the login never ran');
   const usage = await c.run(['sign-in', 'codex', 'extra', '--console', c.origin]);
   assert.equal(usage.code, EXIT.failed);
-  assert.match(usage.err, /usage: woodshed sign-in <codex\|grok\|opencode>/);
+  assert.match(usage.err, /usage: woodshed sign-in <claude\|codex\|grok\|opencode\|antigravity>/);
 });
 
 test('a program is started by itself, never through a shell: on Windows a script is refused, and says why', () => {
@@ -424,4 +426,79 @@ test('sign-in <agent> removes its folder when stopped mid-login with Ctrl-C', { 
   assert.notEqual(out.code, EXIT.done);
   assert.equal(c.saved.has('users/mia-dev/codex-auth'), false, 'nothing sent');
   assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0, 'its handlers are gone once it ends');
+});
+
+test('sign-in claude runs setup-token in a recorded terminal and saves the token it printed, wrapped or not', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t);
+  const bin = path.join(c.dir, 'bin-claude');
+  fs.mkdirSync(bin);
+  const TOKEN = `sk-ant-oat01-${'A1b2_C3d-'.repeat(10)}AA`;
+  // As Claude Code draws it: colours, and the token broken across two lines with a cursor move, then a closing line.
+  const half = TOKEN.length >> 1;
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = setup-token ] || exit 9
+printf 'Welcome to Claude Code\\r\\n\\033[32m✓\\033[0m Long-lived authentication token created:\\r\\n\\033[1m${TOKEN.slice(0, half)}\\r\\n\\033[2C${TOKEN.slice(half)}\\033[0m\\r\\n\\r\\nStore this token securely.\\r\\n'
+`, { mode: 0o755 });
+  // Off a terminal (output redirected, a pipe, an agent's capture): refused before anything runs.
+  const piped = await c.run(['sign-in', 'claude', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(piped.code, EXIT.waiting);
+  assert.match(piped.err, /runs in a terminal only, with nothing redirected/);
+  assert.equal(c.saved.has('users/mia-dev/claude-token'), false);
+  c.asked.length = 0;
+  const out = await c.run(['sign-in', 'claude', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin` }, terminal: true });
+  assert.equal(out.code, EXIT.done, out.err);
+  for (const piece of [TOKEN.slice(13, 30), TOKEN.slice(half, half + 17), TOKEN.slice(-12)]) {
+    assert.ok(!out.out.includes(piece) && !out.err.includes(piece), `no piece of the token in what the command printed (${piece.slice(0, 4)}…)`);
+  }
+  assert.deepEqual(c.asked, ['GET /api/cli/me', 'POST /api/my/claude-token']);
+  assert.equal(c.saved.get('users/mia-dev/claude-token'), TOKEN);
+  assert.deepEqual(fs.readdirSync(path.join(c.home, '.woodshed')), [], 'the recording is deleted with its folder');
+
+  // A setup-token that printed none: nothing sent.
+  fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho "Sign-in cancelled"\n', { mode: 0o755 });
+  c.asked.length = 0;
+  const none = await c.run(['sign-in', 'claude', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin` }, terminal: true });
+  assert.equal(none.code, EXIT.failed);
+  assert.match(none.err, /saved no sign-in where it was asked to\. Nothing was sent\./);
+  assert.deepEqual(c.asked, ['GET /api/cli/me']);
+});
+
+test('the Claude token is read from the record however it was drawn', () => {
+  const TOKEN = `sk-ant-oat01-${'x'.repeat(90)}`;
+  assert.equal(tokenFromRecord(`\u001b]8;;https://a\u0007link\u001b]8;;\u0007 ${TOKEN.slice(0, 40)}\u001b[1C${TOKEN.slice(40)}\r\n`), TOKEN);
+  assert.equal(tokenFromRecord(`${TOKEN.slice(0, 50)}\r\n    ${TOKEN.slice(50)}\r\n\r\nStore this token securely.`), TOKEN, 'a wrap indented with spaces');
+  assert.equal(tokenFromRecord(`${TOKEN}\r\n\r\nStore it`), TOKEN, 'the blank line after it ends it');
+  assert.equal(tokenFromRecord('no token here'), null);
+  assert.equal(tokenFromRecord('sk-ant-oat01-short'), null, 'a cut-off token is none');
+});
+
+test('sign-in antigravity runs agy with its home in a folder of its own and file storage, and saves the login it kept', { skip: process.platform === 'win32' }, async (t) => {
+  const c = await consoleFor(t);
+  const bin = path.join(c.dir, 'bin-agy');
+  fs.mkdirSync(bin);
+  const LOGIN = { token: { access_token: 'ya29.made-up', token_type: 'Bearer', refresh_token: '1//made-up-refresh', expiry: '2026-12-01T00:00:00Z' }, auth_method: 'consumer', id_token_email: 'someone@example.test' };
+  fs.writeFileSync(path.join(bin, 'agy'), `#!/bin/sh
+set -e
+[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = true ]
+echo "$HOME" > "${c.dir}/agy-home"
+mkdir -p "$HOME/.gemini/antigravity-cli"
+printf '%s' '${JSON.stringify(LOGIN)}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+`, { mode: 0o755 });
+  const out = await c.run(['sign-in', 'antigravity', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: c.home } });
+  assert.equal(out.code, EXIT.done, out.err);
+  assert.match(out.out, /choose Google OAuth, sign in with your personal Google account in the browser, then type \/exit/);
+  assert.deepEqual(c.asked, ['GET /api/cli/me', 'POST /api/my/agent-auth/antigravity']);
+  assert.equal(c.saved.get('users/mia-dev/antigravity-auth'), JSON.stringify(LOGIN));
+  const home = fs.readFileSync(path.join(c.dir, 'agy-home'), 'utf8').trim();
+  assert.ok(home.startsWith(path.join(c.home, '.woodshed', 'sign-in-antigravity-')), 'a home of its own, never the person\'s');
+  assert.equal(fs.existsSync(home), false);
+});
+
+test('sign-in claude is refused on Windows, which has no script, before anything runs', async (t) => {
+  const c = await consoleFor(t);
+  // A Windows CLI keeps its sign-in under LOCALAPPDATA: the same folder as the one signed in above.
+  const out = await c.run(['sign-in', 'claude', '--console', c.origin], { env: { PATH: '/nowhere', LOCALAPPDATA: c.dir }, terminal: true, platform: 'win32' });
+  assert.equal(out.code, EXIT.waiting);
+  assert.match(out.err, /runs on a Mac or Linux\. On Windows, sign in by hand on My settings/);
+  assert.deepEqual(c.asked, ['GET /api/cli/me']);
 });
