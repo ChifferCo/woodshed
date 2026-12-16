@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { BUILT_IN, CODEX_CLIENT_VERSION, createCodexModels, credentialOf, modelsFrom } from './codexModels.mjs';
+import { BUILT_IN, CODEX_CLIENT_VERSION, codexSignInFacts, createCodexModels, credentialOf, modelsFrom } from './codexModels.mjs';
 
 // The shape OpenAI's Codex backend answers with (codex's ModelInfo), trimmed to the fields read here.
 const model = (slug, extra = {}) => ({
@@ -52,6 +52,17 @@ test('a saved sign-in reaches the catalog as codex does', () => {
   assert.deepEqual(credentialOf(JSON.stringify({ tokens: { access_token: access, refresh_token: 'r' } }), 3_000_000), { expired: true }, 'never refreshed here');
   assert.equal(credentialOf(JSON.stringify({ tokens: { refresh_token: 'r' } })), null);
   assert.equal(credentialOf('{not json'), null);
+});
+
+test('what My settings says of a sign-in: a key, or a login and when its access token runs out, never the sign-in', () => {
+  assert.deepEqual(codexSignInFacts('sk-abc'), { kind: 'key', expiresAt: null });
+  assert.deepEqual(codexSignInFacts(JSON.stringify({ OPENAI_API_KEY: 'sk-k' })), { kind: 'key', expiresAt: null });
+  assert.deepEqual(codexSignInFacts(JSON.stringify({ tokens: { access_token: jwt({ exp: 1_797_000_000 }), refresh_token: 'r' } })),
+    { kind: 'login', expiresAt: '2026-12-11T14:40:00.000Z' });
+  assert.deepEqual(codexSignInFacts(JSON.stringify({ tokens: { access_token: 'not-a-jwt', refresh_token: 'r' } })), { kind: 'login', expiresAt: null });
+  assert.deepEqual(codexSignInFacts(JSON.stringify({ tokens: { refresh_token: 'r' } })), { kind: null, expiresAt: null });
+  assert.deepEqual(codexSignInFacts('{not json'), { kind: null, expiresAt: null });
+  assert.deepEqual(codexSignInFacts(null), { kind: null, expiresAt: null });
 });
 
 test('the list is read with the person\'s own sign-in, and kept for ten minutes', async () => {

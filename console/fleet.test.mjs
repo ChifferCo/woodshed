@@ -5748,6 +5748,26 @@ test('a reviewer the author chose and the console left out is said so on the rev
   assert.doesNotMatch(plain.calls.reviews[0].body, /left out/);
 });
 
+test('a review whose Codex ran on the team key in place of the author\'s sign-in says so on the review, and nothing of why', async () => {
+  const note = /Codex ran on the team\u2019s OpenAI key, not the author\u2019s own sign-in, which the console could not use: the author can see why on My settings/;
+  const { fleet, calls } = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude', 'codex'], leftOut: [], codexVia: 'key', codexTeamKey: true, why: 'the author\'s saved ChatGPT login is out of date in the console' }) } });
+  await fleet.reviewOnTag({ number: 7 });
+  const [session] = fleet.sessions();
+  assert.equal(session.review.codexTeamKey, true);
+  assert.match(calls.comments[0].body, note, 'the running comment');
+  await fleet.reviewFinished(session, REVIEW_RESULT);
+  assert.match(calls.reviews[0].body, note);
+  assert.ok(![calls.reviews[0].body, ...calls.comments.map((c) => c.body)].some((b) => /out of date|expired/.test(b)), 'nothing of the author\'s sign-in state');
+  const failed = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['codex'], leftOut: [], codexVia: 'key', codexTeamKey: true, why: null }) } });
+  await failed.fleet.reviewOnTag({ number: 7 });
+  await failed.fleet.reviewFinished(failed.fleet.sessions()[0], { ...REVIEW_RESULT, conclusion: null, why: 'Codex: its plan or API usage limit looks used up (check the plan or billing behind its sign-in)' });
+  assert.match(failed.calls.comments.at(-1).body, /did not finish[\s\S]*usage limit[\s\S]*Codex ran on the team\u2019s OpenAI key/, 'a usage limit reads as the team key\'s');
+  const own = reviewSetup({ reviewAgents: { forReview: async () => ({ agents: ['claude', 'codex'], leftOut: [], codexLogin: 'ana', codexVia: 'chatgpt', why: null }) } });
+  await own.fleet.reviewOnTag({ number: 7 });
+  await own.fleet.reviewFinished(own.fleet.sessions()[0], REVIEW_RESULT);
+  assert.doesNotMatch([own.calls.reviews[0].body, ...own.calls.comments.map((c) => c.body)].join('\n'), /team\u2019s OpenAI key/);
+});
+
 test('the launcher is told once when a shared session\'s kept data is cleaned up, never while it can be resumed', async () => {
   const ctx = setup();
   const told = [];

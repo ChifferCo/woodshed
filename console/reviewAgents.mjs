@@ -190,7 +190,7 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
    * what runs is a guess, and no review is not a choice anyone made.
    * @param {{login?: string|null}} [args]  the pull request's author, or null when nobody's own sign-in may be used
    * @returns {Promise<{agents: string[], choice: string|null, codexLogin: string|null, codexVia: 'chatgpt'|'key'|null,
-   *   codexAccount?: string, ownSignIns?: Record<string, {login: string, via?: string, provider?: string}>, why: string|null,
+   *   codexAccount?: string, codexTeamKey?: true, ownSignIns?: Record<string, {login: string, via?: string, provider?: string}>, why: string|null,
    *   keysUnread: boolean, expanded: boolean}>}
    */
   async function forReview({ login = null } = {}) {
@@ -229,7 +229,9 @@ export function createReviewAgents({ connected, userSettings = null, grokLogin =
         const account = codexOwn.cred.apiKey ? null : codexOwn.cred.headers['chatgpt-account-id'] ?? null;
         codex = { codexLogin: login, codexVia: codexOwn.cred.apiKey ? 'key' : 'chatgpt', ...(account ? { codexAccount: account } : {}) };
       } else {
-        codex = { codexLogin: null, codexVia: 'key' };
+        // `codexTeamKey`: the author has their own sign-in on for reviews and it could not be used, so the review says
+        // Codex ran on the team key (reviewSessions.mjs teamKeyNote). Not when they turned it off or saved none.
+        codex = { codexLogin: null, codexVia: 'key', ...(codexOwn.why ? { codexTeamKey: true } : {}) };
         if (codexOwn.why) why.push(codexOwn.why);
       }
     }

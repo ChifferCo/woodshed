@@ -18,7 +18,7 @@ import { createIssueTracking } from './issueTracking.mjs';
 import { createPrAnnouncer, POSTED_IN_PROCESS } from './prAnnouncer.mjs';
 import { finishedComment, qaNotStartedComment, runningComment, videoLine } from './qaSessions.mjs';
 import { QA_RECORDING_DAYS, newRecordingSecret, opensPublicVideo, qaPublicVideoPath, qaVideoPath } from './qaRecordings.mjs';
-import { reviewDoneComment, reviewEndedComment, leftOutNote, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
+import { reviewDoneComment, reviewEndedComment, reviewNotes, notFormalReviewNote, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
 import { reviewVerdict } from './pullGates.mjs';
 import { blockerText } from './databaseGate.mjs';
 import { forgetUsage, keepUsage, usageRecord } from './analytics.mjs';
@@ -3827,7 +3827,7 @@ export function createFleet({
     // The author's choice and own sign-ins only for someone who passed the same checks as their Claude plan; never a
     // bot's. Anyone else's review runs the most the team keys can.
     const ownLogin = teamKeyWhy || login.endsWith('[bot]') ? null : login;
-    const { agents, choice = null, models = null, leftOut = [], codexLogin = null, codexVia = null, codexAccount = null, ownSignIns = null, why: agentsWhy, keysUnread = false, expanded = true } = reviewAgents
+    const { agents, choice = null, models = null, leftOut = [], codexLogin = null, codexVia = null, codexAccount = null, codexTeamKey = false, ownSignIns = null, why: agentsWhy, keysUnread = false, expanded = true } = reviewAgents
       ? await reviewAgents.forReview({ login: ownLogin }) : { agents: ['claude'], why: null };
     if (agentsWhy) console.warn('fleet: review runs other than the author chose', { number, login, choice, agents, why: agentsWhy, ...projectField(project) });
     if (!agents.length && choice !== 'none' && keysUnread) {
@@ -3850,6 +3850,7 @@ export function createFleet({
       review: {
         base: pull.base.ref, sha: pull.head.sha, heading: review.heading, author: review.author ?? null, check: mergeRisk?.check ?? null, commentId,
         agents, ...(leftOut.length ? { leftOut: leftOut.map(({ agent }) => ({ agent })) } : {}), ...(codexLogin ? { codexLogin } : {}), ...(codexVia ? { codexVia } : {}), ...(codexAccount ? { codexAccount } : {}),
+        ...(codexTeamKey ? { codexTeamKey: true } : {}),
         // Whose sign-in a Grok Build or OpenCode reviewer runs on, and how: never the sign-in itself, which the console's
         // proxy reads at each call (reviewAgentProxy.mjs).
         ...(ownSignIns ? { ownSignIns } : {}),
@@ -3866,7 +3867,7 @@ export function createFleet({
       ...projectField(project),
     });
     update(session, { review: { ...session.review, runningPosted: true } });
-    await postReviewComment(session, gh, reviewRunningComment({ sessionUrl: await qaSessionUrl(session, project), agents, leftOut }));
+    await postReviewComment(session, gh, reviewRunningComment({ sessionUrl: await qaSessionUrl(session, project), agents, leftOut, codexTeamKey }));
     return { outcome: 'started', sessionId: session.id };
   }
 
@@ -3932,8 +3933,9 @@ export function createFleet({
     const hold = conclusion === 'APPROVE' && await qaWillRun(project, session.number);
     const scheduled = session.review.agents;
     const heading = reviewHeading(session.review.heading, agents ?? (scheduled?.length === 1 ? scheduled : null));
-    // The console's own sentence for a reviewer it left out, never the session's (reviewSessions.mjs leftOutNote).
-    const note = leftOutNote(session.review.leftOut, { consoleUrl: session.review.leftOut?.length ? await consoleUrlOf(project) : null });
+    // The console's own sentences for a reviewer it left out and for Codex on the team key, never the session's
+    // (reviewSessions.mjs reviewNotes).
+    const note = reviewNotes(session.review, { consoleUrl: session.review.leftOut?.length || session.review.codexTeamKey ? await consoleUrlOf(project) : null });
     if (note) {
       summary = [summary, note].filter(Boolean).join('\n\n');
       if (comment) comment = `${comment}\n\n${note}`;
@@ -3944,7 +3946,7 @@ export function createFleet({
     const setupNote = notFormalReviewNote(setup?.filter((m) => m.key === 'reviewer-installed'));
     if (setupNote) {
       console.warn('fleet: review will not be a formal review, the reviewer App is not installed', { id: session.id, number: session.number, ...projectField(project) });
-      comment = `${comment || reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut })}\n\n${setupNote}`;
+      comment = `${comment || reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut, codexTeamKey: session.review.codexTeamKey })}\n\n${setupNote}`;
     }
     const ours = conclusion ? await submitReview(session, gh, { conclusion, heading, summary, comment, mergeRisk, inlineComments, sha, hold }) : false;
     if (ours && conclusion === 'APPROVE' && !hold) await resolveFixedThreads(session, gh, resolved);
@@ -3953,7 +3955,7 @@ export function createFleet({
       await postReviewEnded(session, project, why ? `the session wrote no verdict (${why.replace(/[;\s]+$/, '')})` : 'the session wrote no verdict');
     } else if (!comment && session.review.runningPosted && session.review.commentId) {
       console.log('fleet: review wrote no comment, its running comment closed', { id: session.id, number: session.number, conclusion });
-      await postReviewComment(session, gh, reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut }));
+      await postReviewComment(session, gh, reviewDoneComment({ conclusion, tier: mergeRisk?.tier ?? null, leftOut: session.review.leftOut, codexTeamKey: session.review.codexTeamKey }));
     }
     const held = hold && ours ? { sha, heading, summary, inlineComments, resolved } : null;
     // `posted`: GitHub took the verdict (or the console holds it for QA), which an ask for the same head stands on.
@@ -4164,7 +4166,7 @@ export function createFleet({
   async function postReviewEnded(session, project, reason) {
     // Only a run that posted its own running comment: an older run's comment id may hold an earlier review.
     if (!session.review.runningPosted || !session.review.commentId) return;
-    await postReviewComment(session, githubOf(project), reviewEndedComment({ reason, sessionUrl: await qaSessionUrl(session, project), leftOut: session.review.leftOut }));
+    await postReviewComment(session, githubOf(project), reviewEndedComment({ reason, sessionUrl: await qaSessionUrl(session, project), leftOut: session.review.leftOut, codexTeamKey: session.review.codexTeamKey }));
   }
 
   async function postReviewComment(session, gh, body) {

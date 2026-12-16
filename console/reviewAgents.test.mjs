@@ -109,6 +109,10 @@ test('an author whose saved ChatGPT access token ran out gets Codex on the team 
   const r = await agents.forReview({ login: 'old' });
   assert.deepEqual([r.agents, r.codexLogin, r.codexVia], [['claude', 'codex'], null, 'key']);
   assert.match(r.why, /out of date in the console \(the login itself may still work\)/);
+  assert.equal(r.codexTeamKey, true, 'the review says Codex ran on the team key in place of their sign-in');
+  assert.equal((await setup({ codexOwn: ['ana'] }).forReview({ login: 'ana' })).codexTeamKey, undefined, 'not on their own usable login');
+  assert.equal((await setup().forReview({ login: 'old' })).codexTeamKey, undefined, 'not for someone with it off for reviews, or none saved');
+  assert.equal((await setup({ codexOwn: ['old'], choices: { old: 'claude' } }).forReview({ login: 'old' })).codexTeamKey, undefined, 'not when Codex does not review');
 });
 
 test('nobody\'s own choice or sign-in counts for a review with no login: the team keys decide', async () => {

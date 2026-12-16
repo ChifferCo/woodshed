@@ -265,13 +265,47 @@ test('a Codex sign-in is an API key or a codex auth.json, kept under the person\
   await settings.setCodexAuth('Octocat', ` ${auth}\n`);
   assert.deepEqual([...secrets.values.keys()], ['users/octocat/codex-auth']);
   assert.equal(await settings.codexAuth('octocat'), auth);
-  assert.deepEqual(settings.view('octocat').codexAuth, { set: true, savedAt: '2026-11-07T10:00:00.000Z' });
+  // A login with no expiry in its access token: a login, but nothing to say of when it runs out.
+  assert.deepEqual(settings.view('octocat').codexAuth, { set: true, savedAt: '2026-11-07T10:00:00.000Z', kind: 'login', expiresAt: null, expired: false });
   assert.equal(JSON.stringify(store.state).includes('rt-1'), false, 'never the value');
   assert.equal(await settings.codexAuth('mia-dev'), null);
 
   await settings.removeCodexAuth('octocat');
   assert.equal(await settings.codexAuth('octocat'), null);
   assert.equal(settings.view('octocat').codexAuth.set, false);
+});
+
+test('My settings says when the console\'s copy of a ChatGPT login runs out, and that it has, from a save, a session\'s write-back or the store', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const jwt = (exp) => `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`;
+  const login = (at) => JSON.stringify({ auth_mode: 'chatgpt', tokens: { refresh_token: 'rt-1', access_token: jwt(Date.parse(at) / 1000) } });
+  const secrets = fakeSecrets();
+  const store = { state: {}, save() {} };
+  let clock = Date.parse('2026-12-10T10:00:00Z');
+  const settings = createUserSettings({ store, secrets, now: () => clock });
+
+  await settings.setCodexAuth('paul', login('2026-12-15T10:00:00Z'));
+  assert.deepEqual(settings.view('paul').codexAuth, { set: true, savedAt: '2026-12-10T10:00:00.000Z', kind: 'login', expiresAt: '2026-12-15T10:00:00.000Z', expired: false });
+  assert.equal(JSON.stringify(store.state).includes('rt-1'), false, 'the expiry is kept, never the login');
+
+  clock = Date.parse('2026-12-15T10:00:01Z');
+  assert.equal(settings.view('paul').codexAuth.expired, true, 'past the access token\'s exp, the copy has run out');
+
+  // A Codex session's write-back saves through the same call, so the newer expiry is read with it (sessionApi.mjs).
+  await settings.setCodexAuth('paul', login('2026-12-25T10:00:00Z'));
+  assert.deepEqual([settings.view('paul').codexAuth.expiresAt, settings.view('paul').codexAuth.expired], ['2026-12-25T10:00:00.000Z', false]);
+
+  // An API key never runs out here.
+  await settings.setCodexAuth('paul', 'sk-paul-own-key');
+  assert.deepEqual(settings.view('paul').codexAuth, { set: true, savedAt: '2026-12-15T10:00:01.000Z', kind: 'key', expiresAt: null, expired: false });
+
+  // One written straight into the store, or saved before the record kept this, is read at the next refresh.
+  secrets.values.set(userSecretName('mia', 'codex-auth'), login('2026-12-01T10:00:00Z'));
+  await settings.refresh('mia', { force: true });
+  assert.deepEqual(settings.view('mia').codexAuth, { set: true, savedAt: '2026-12-15T10:00:01.000Z', kind: 'login', expiresAt: '2026-12-01T10:00:00.000Z', expired: true });
+
+  await settings.removeCodexAuth('paul');
+  assert.deepEqual(settings.view('paul').codexAuth, { set: false, savedAt: null, kind: null, expiresAt: null, expired: false });
 });
 
 test('Grok Build and OpenCode sign-ins are each kept under the person\'s login, never in state.json', async (t) => {
