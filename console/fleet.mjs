@@ -179,7 +179,7 @@ export function startError(err, provider = null) {
   const own = PROVIDER_REASON_RE.exec(line);
   if (own) return own[1].trim();
   if (provider?.name && provider.name !== 'aws') return line;
-  return `AWS has no room for another session: the account's Fargate vCPU quota or the region's capacity is used up. Stop a session and try again, or raise the quota (${line})`;
+  return `AWS has no room for another session: the account's Fargate vCPU quota or the region's capacity is used up. The console tries again every minute; an admin can raise the quota (${line})`;
 }
 
 /** @returns {string}  a title from the first line of a prompt, for a session given no name */
