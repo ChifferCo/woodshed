@@ -218,6 +218,11 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
       contains(x) { for (let n = x; n; n = n.parent) if (n === this) return true; return false; },
       closest(sel) { const attr = /^\[([\w-]+)\]$/.exec(sel)?.[1]; for (let n = this; n; n = n.parent) if (n.attrs?.[attr] !== undefined) return { dataset: { session: n.attrs[attr] } }; return null; },
       querySelector(sel) {
+        const [, attr, value] = /^\[([\w-]+)="([^"]+)"\]$/.exec(sel) ?? [];
+        if (attr) {
+          const every = (n) => (typeof n === 'object' ? [n, ...n.children.flatMap(every)] : []);
+          return every(this).find((n) => n.attrs[attr] === value) ?? null;
+        }
         const [, id, cls] = /^\[data-session="([^"]+)"\] \[class="([^"]*)"\]$/.exec(sel) ?? [];
         const all = (n) => (typeof n === 'object' ? [n, ...n.children.flatMap(all)] : []);
         const row = all(this).find((n) => n.attrs['data-session'] === id);
@@ -358,9 +363,9 @@ test('the panel is the Inbox: Needs you, Ready to merge and Needs a fix as cards
   assert.deepEqual(groups.map((n) => [n.className, find(n, 'home-group-head').textContent]),
     [['home-group is-needs', 'Needs you1'], ['home-group is-ready', 'Ready to merge1'], ['home-group is-fix', 'Needs a fix1']]);
   assert.deepEqual(groups.map((n) => find(n, 'home-group-dot').className), ['home-group-dot is-needs', 'home-group-dot is-ready', 'home-group-dot is-fix']);
-  const cards = all(find(home.el, 'home-summary')).filter((n) => n.tag === 'li' && n.attrs['data-session']).map((n) => n.attrs['data-session']);
-  assert.deepEqual(cards, ['q', 'ok', 'f'], 'what is at work or idle is the rail\'s to list, not the Inbox\'s');
-  assert.equal(find(home.el, 'home-inbox-foot').textContent, 'That’s all that needs you. Everything else is in the list on the left.');
+  const cards = all(find(home.el, 'home-summary')).filter((n) => n.tag === 'li' && n.className.startsWith('home-item')).map((n) => n.attrs['data-session']);
+  assert.deepEqual(cards, ['q', 'ok', 'f'], 'what is at work or idle has no card');
+  assert.ok(!all(home.el).some((n) => /Everything else/.test(typeof n === 'object' ? n.children.filter((c) => typeof c === 'string').join('') : '')), 'no line sending the person to the rail');
   assert.equal(find(home.el, 'home-panel-count').textContent, '3', 'the way to the panel carries the same count');
 });
 
@@ -368,7 +373,8 @@ test('an empty Inbox is one line', () => {
   const { home, find } = pane();
   home.show(true);
   home.update({ data: { login: 'allen', sessions: [mine('w'), mine('idle', { state: 'done' })] } });
-  assert.equal(find(home.el, 'home-summary').textContent, 'Nothing needs you.');
+  assert.equal(find(home.el, 'home-inbox-empty').textContent, 'Nothing needs you.');
+  assert.equal(find(home.el, 'home-summary').children[0], find(home.el, 'home-inbox-empty'), 'first, over the list of sessions');
   assert.equal(find(home.el, 'home-inbox-count').hidden, true, 'no count');
   assert.ok(!find(home.el, 'home-inbox-foot'));
 });
@@ -403,7 +409,7 @@ test('with only the orchestrator asking, the Needs you tab says where its questi
   home.show(true);
   const o = mine('0c0c0c0c', { orchestrator: true, state: 'needs-you', title: 'Orchestrator' });
   home.update({ data: { login: 'allen', sessions: [o, mine('w')] } });
-  assert.equal(find(home.el, 'home-summary').textContent, 'Your orchestrator asks you something: its question is the latest message in its chat.');
+  assert.equal(find(home.el, 'home-inbox-empty').textContent, 'Your orchestrator asks you something: its question is the latest message in its chat.');
 });
 
 test('a card\'s title puts the session\'s own Chat in the panel under its head, the address saying which; ‹ goes back', () => {
@@ -902,8 +908,9 @@ test('a card holds its controls: Open chat on each, Answer on Needs you, View on
   assert.ok(find(cardOf('q'), 'home-answer-field'));
   assert.deepEqual(controls(cardOf('f')), ['PR #1✗', 'Session f', 'Open chat', 'Tell it to fix']);
   assert.deepEqual(controls(cardOf('r')), ['PR #2✓', 'Session r', 'Open chat', 'View on GitHub ↗']);
-  assert.ok(!cardOf('w'), 'one at work has no card');
-  assert.ok(!all(home.el).some((n) => n.className?.includes?.('home-row-open')), 'a card is not one button: it holds controls');
+  assert.equal(cardOf('w').className.split(' ')[0], 'home-row', 'one at work has no card, only its row in the list');
+  const cards = all(home.el).filter((n) => n.className?.startsWith?.('home-item '));
+  assert.ok(!cards.some((card) => all(card).some((n) => n.className?.includes?.('home-row-open'))), 'a card is not one button: it holds controls');
   // Open chat, and its title pressed as a keyboard does (a link's Enter is its plain click): the panel shows its Chat.
   find(cardOf('r'), 'home-open').listeners.click();
   assert.equal(find(home.el, 'home-sess-title').textContent, 'Session r');
@@ -1211,4 +1218,149 @@ test('with storage blocked, a dragged width lasts as long as the page', () => {
   home.update({ data: { login: 'allen', sessions: [] } });
   key(split, 'ArrowLeft');
   assert.equal(width(), '580px');
+});
+
+// ---- The list under the Inbox's cards: every session of the person's, in the rail's Mine zones (home.cjs, listOf).
+
+const stopped = (id, fields = {}) => mine(id, { status: 'stopped', state: null, stoppedAt: '2026-12-01T10:00:00Z', ...fields });
+const zonesOf = (list) => list.zones.map((z) => [z.key, z.sessions.map((s) => s.id)]);
+
+test('the list holds every session of the person\'s in the rail\'s Mine zones, Stopped and Reviews and QA folded', () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, title: 'Orchestrator' });
+  const review = (id, createdAt, fields = {}) => ({ ...stopped(id, { createdAt }), owner: null, startedBy: 'allen', trigger: 'review', number: 7, ...fields });
+  const list = Home.listOf([
+    o,
+    mine('q', { state: 'needs-you' }),
+    mine('w'),
+    mine('ready', { state: 'done', prs: [pr(8, { review: 'approved' })] }),
+    stopped('old', { stoppedAt: '2026-11-01T10:00:00Z' }),
+    stopped('new', { stoppedAt: '2026-12-10T10:00:00Z' }),
+    { ...mine('theirs'), owner: 'mia', startedBy: 'mia' },
+    review('r1', '2026-12-01T10:00:00Z'),
+    review('r2', '2026-12-02T10:00:00Z'),
+  ], opts);
+  assert.deepEqual(zonesOf(list), [['running', ['w']], ['idle', ['ready']], ['stopped', ['old', 'new']], ['checks', ['r2']]],
+    'the orchestrator and someone else\'s are in none, nor one that asks: it is a card of the Inbox; an earlier review run of the same pull request is left out, as on the rail');
+  assert.deepEqual(list.zones.map((z) => [z.key, z.title, z.folded]), [
+    ['running', 'Running', false], ['idle', 'Idle', false], ['stopped', 'Stopped', true], ['checks', 'Reviews and QA', true]]);
+  assert.equal(list.total, 5);
+  assert.equal(list.tagged, false, 'all private: no row needs to say so');
+});
+
+test('the list follows the rail\'s project filter, orders idle ones live first, and says when it mixes private and shared', () => {
+  const sessions = [
+    mine('a', { project: 'acme/api', state: 'done' }),
+    stopped('p', { project: 'acme/api', stopReason: 'idle for 1 h' }),
+    mine('b', { project: 'acme/web', state: 'done' }),
+    { ...mine('s', { project: 'acme/api' }), owner: null, assignee: 'allen' },
+  ];
+  assert.deepEqual(zonesOf(Home.listOf(sessions, { ...opts, project: 'acme/api' })), [['running', ['s']], ['idle', ['a', 'p']]]);
+  assert.deepEqual(zonesOf(Home.listOf(sessions, { ...opts, project: null })), [['running', ['s']], ['idle', ['a', 'b', 'p']]], 'live first');
+  assert.equal(Home.listOf(sessions, opts).tagged, true);
+  assert.deepEqual(Home.listOf(sessions, { ...opts, project: 'acme/none' }).zones, []);
+  const one = Home.listOf([{ ...mine('x'), owner: 'mia' }], { W, login: 'allen', onePerson: true });
+  assert.deepEqual(zonesOf(one), [['running', ['x']]], 'a console one person uses: every session is theirs');
+});
+
+test('the list\'s folds: each zone its default until the person toggles it, anything else in storage dropped', () => {
+  assert.deepEqual(Home.readListFolds(null), {});
+  assert.deepEqual(Home.readListFolds('{nope'), {});
+  assert.deepEqual(Home.readListFolds('[true]'), {});
+  assert.deepEqual(Home.readListFolds('{"stopped":false,"bogus":true,"idle":"yes"}'), { stopped: false });
+  assert.equal(Home.listFolded({}, 'stopped'), true);
+  assert.equal(Home.listFolded({}, 'running'), false);
+  assert.equal(Home.listFolded({ stopped: false }, 'stopped'), false);
+  const opened = Home.toggleListFold(null, 'stopped');
+  assert.equal(opened, '{"stopped":false}');
+  assert.equal(Home.toggleListFold(opened, 'stopped'), null, 'back to its default: nothing left to keep');
+  assert.equal(Home.toggleListFold(null, 'running'), '{"running":true}');
+  assert.equal(Home.toggleListFold(null, 'bogus'), null);
+});
+
+test('the panel lists every session under the cards: a row each, its dot, tag, word and chip, Stopped folded with its count', () => {
+  const { home, find, all } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [
+    mine('q', { state: 'needs-you' }),
+    mine('w', { prs: [pr(4, { state: 'draft' })] }),
+    { ...mine('s'), owner: null, assignee: 'allen', title: 'Shared one' },
+    stopped('x'),
+    stopped('y'),
+  ] } });
+  const list = find(home.el, 'home-list');
+  assert.equal(find(list, 'home-list-title').textContent, 'Your sessions');
+  const heads = all(list).filter((n) => n.className === 'home-zone-head');
+  assert.deepEqual(heads.map((n) => [n.textContent, n.attrs['aria-expanded']]),
+    [['Running▾2', 'true'], ['Stopped▸2', 'false']], 'no Needs you: its session is the card above');
+  const rows = all(list).filter((n) => n.tag === 'li');
+  assert.deepEqual(rows.map((n) => n.attrs['data-session']), ['w', 's'], 'Stopped folded: its rows are not drawn');
+  const w = rows[0];
+  assert.equal(find(w, 'home-row-word').textContent, 'Working');
+  assert.ok(find(w, 'prchip'), 'its pull request\'s chip');
+  assert.equal(find(w, 'otag')?.textContent, 'Private', 'the list mixes private and shared: each says which');
+  assert.equal(find(rows[1], 'otag').textContent, 'Assigned');
+  assert.deepEqual(all(w).filter((n) => n.tag === 'a' && !n.className.includes('prchip')).map((n) => [n.className, n.attrs.href]),
+    [['home-row-title home-row-open', '/s/w']], 'one button: its name\'s link, stretched over the row');
+});
+
+test('a row\'s plain click opens its session in the panel, ‹ goes back to the list; a modified click is the link\'s own', () => {
+  const { home, find, all, navigated, chats } = pane();
+  home.show(true);
+  home.update({ data: { login: 'allen', sessions: [mine('w'), mine('v')] } });
+  const row = (id) => all(find(home.el, 'home-list')).find((n) => n.tag === 'li' && n.attrs['data-session'] === id);
+  for (const mods of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+    assert.equal(clickOn(find(row('v'), 'home-row-open'), mods).followed, true, `${JSON.stringify(mods)}: its page in a new tab`);
+  }
+  assert.deepEqual(navigated, []);
+  assert.equal(clickOn(find(row('v'), 'home-row-open')).followed, false);
+  assert.deepEqual(navigated, ['/home?session=v']);
+  assert.equal(find(home.el, 'home-sess').hidden, false);
+  assert.equal(find(home.el, 'home-sess-title').textContent, 'Session v');
+  assert.equal(chats.at(-1).shown.at(-1).id, 'v', 'its own Chat');
+  assert.equal(find(home.el, 'home-summary').hidden, true);
+  find(home.el, 'home-sess-back').listeners.click();
+  assert.equal(navigated.at(-1), '/home');
+  assert.equal(find(home.el, 'home-summary').hidden, false, 'back to the Inbox and its list');
+  assert.ok(row('w'));
+});
+
+test('a zone\'s head folds and opens it, kept in the browser for the person, the keyboard staying on it', () => {
+  const p = pane();
+  const store = new Map();
+  p.window.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const { home, find, all, doc } = p;
+  home.show(true);
+  const data = { login: 'allen', sessions: [mine('w'), stopped('x'), stopped('y')] };
+  home.update({ data });
+  const head = (key) => all(home.el).find((n) => n.attrs?.['data-fold'] === key);
+  head('stopped').listeners.click();
+  assert.equal(head('stopped').attrs['aria-expanded'], 'true');
+  assert.deepEqual(all(find(home.el, 'home-list')).filter((n) => n.tag === 'li').map((n) => n.attrs['data-session']), ['w', 'x', 'y']);
+  assert.equal(store.get('woodshed-home-list-folds:allen'), '{"stopped":false}');
+  assert.equal(doc.activeElement, head('stopped'), 'the head drawn again keeps the focus');
+  head('running').listeners.click();
+  assert.ok(!all(find(home.el, 'home-list')).some((n) => n.attrs?.['data-session'] === 'w'), 'Running folded');
+  // Another page load reads them back.
+  const again = pane();
+  again.window.localStorage = p.window.localStorage;
+  again.home.show(true);
+  again.home.update({ data });
+  assert.deepEqual(all(again.find(again.home.el, 'home-list')).filter((n) => n.tag === 'li').map((n) => n.attrs['data-session']), ['x', 'y']);
+});
+
+test('the list follows the list\'s changes and the rail\'s project filter, and says the project it is on', () => {
+  const { home, find, all } = pane();
+  home.show(true);
+  const ids = () => all(find(home.el, 'home-list')).filter((n) => n.tag === 'li').map((n) => [n.attrs['data-session'], find(n, 'home-row-word').textContent]);
+  home.update({ data: { login: 'allen', sessions: [mine('a', { project: 'acme/api' }), mine('b', { project: 'acme/web' })] } });
+  assert.deepEqual(ids(), [['a', 'Working'], ['b', 'Working']]);
+  home.update({ data: { login: 'allen', sessions: [mine('a', { project: 'acme/api', state: 'done' }), mine('b', { project: 'acme/web' })] } });
+  assert.deepEqual(ids(), [['b', 'Working'], ['a', 'Done']], 'a session done with its turn moves to Idle');
+  home.update({ data: { login: 'allen', sessions: [mine('a', { project: 'acme/api', state: 'done' }), mine('b', { project: 'acme/web' })] }, project: 'acme/web' });
+  assert.deepEqual(ids(), [['b', 'Working']]);
+  assert.equal(find(home.el, 'home-list-title').textContent, 'Your sessions · on acme/web');
+  home.update({ data: { login: 'allen', sessions: [mine('b', { project: 'acme/web', state: 'done' })] } });
+  assert.deepEqual(ids(), [['b', 'Done']], 'a list with no project given keeps the filter');
+  home.update({ data: { login: 'allen', sessions: [mine('a', { project: 'acme/api' })] }, project: 'acme/web' });
+  assert.equal(find(home.el, 'home-list').children.at(-1).textContent, 'No sessions on acme/web.');
 });

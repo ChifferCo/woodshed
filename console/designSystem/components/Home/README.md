@@ -1,9 +1,9 @@
 Home (`/home`, `public/home.js`): the person's orchestrator's conversation on the left, filling the width, and on the
-right their **Inbox**: what needs them, kept current as their sessions change. The rail is the list of everything, the
-orchestrator is who the person talks to, and the Inbox is what needs them: it never lists what the rail already does.
+right their **Inbox**: what needs them, kept current as their sessions change, and under its cards every session of
+theirs, so any of them opens beside the orchestrator in one click.
 Everything in it is worked out from the session list the page already has (`public/home.cjs`), with no model call.
 Each item is a card that says what to act on and holds the controls to act; its title or **Open chat** puts that
-session's own Chat in the panel. Only the Inbox opens one there: the rail navigates on Home as on every other page, a
+session's own Chat in the panel, and so does a row of the list under the cards. Only the panel opens one there: the rail navigates on Home as on every other page, a
 card's click going to its session's page, and Home's own entry is the rail's open one while Home shows.
 
 - **The rail's entry**: first on the rail, under its head and above the project chips and the groups. `Home` in `ink`
@@ -60,7 +60,7 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   panel, so the chat takes the whole width, remembered in the browser for that person
   (`woodshed-home-panel-hidden:<login>`). While it is hidden, a quiet **Inbox** button on Home's head, with the same
   count, shows it again; a session opened meanwhile (from a link, or an address naming it) shows it until ‹ goes back to the
-  Inbox, which is hidden again. There are no tabs: what is at work, idle or stopped is the rail's to list.
+  Inbox, which is hidden again. There are no tabs: the cards, then the list of every session.
 - **Its groups**, in this order, each shown only when it holds something, each a `group-label` head with a 7px dot
   and its count in a `chip-count` pill, over its cards, 8px apart:
   - **Needs you** (`wait` dot): a session asking the person something, a question or an approval, live or paused on
@@ -68,10 +68,32 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   - **Ready to merge** (`green` dot): an open pull request approved, its checks passed and Woodshed's own review or QA
     not at work on it.
   - **Needs a fix** (`bad` dot): an open pull request with a failing check or changes requested.
-  Each session is in the first that holds it. Under the groups, one `meta` line: `That’s all that needs you.
-  Everything else is in the list on the left.` (`in your sessions list` on a phone, where the rail is behind
-  `‹ Sessions`). With nothing in them, one `sub` line, `Nothing needs you.`; with only the person's orchestrator
-  asking, a line saying its question is the latest message in its chat.
+  Each session is in the first that holds it. With nothing in them, one `sub` line, `Nothing needs you.`; with only
+  the person's orchestrator asking, a line saying its question is the latest message in its chat. No line sends the
+  person to the rail: the list follows.
+- **The list** (`home-list`), under the cards after a `line-soft` rule (none when there are no cards above it): `Your
+  sessions` in `sub` Red Hat Display 600 13px, then ` · on <project>` while the rail's Filter picks one (the project in
+  `ink`). Then the rail's Mine zones, in its order: **Running**, **Idle**, **Finished**, **Stopped**, **Reviews and
+  QA**, each only when it holds something (`home.cjs`, `listOf`): the same sessions Mine lists on Home (the rail is on
+  Mine there), on the project picked, the latest review or QA run of each pull request, and never the orchestrator.
+  Needs you is not among them: its sessions are the cards just above. The rows are flat: the rail nests a session
+  under the one that started it, the list puts each in its own zone. A zone's head (`home-zone-head`) is a button as
+  the rail's zone head: a 7px dot (`slate` Running, `idle-dot` Idle, `green` Finished, a `meta` ring for Stopped and
+  Reviews and QA), its name in `label` caps 11.5px 600, a caret, and its count in a `chip-count` pill at the right
+  end. **Stopped** and **Reviews and QA** start folded; a click folds or opens any zone, kept in the browser for the
+  person (`woodshed-home-list-folds:<login>`, only what differs from the defaults), the keyboard staying on the head.
+  A zone's rows sit in one `line-soft` box, 7px radius, `line-soft` rules between them.
+- **A row** (`home-row`), 7px 10px, one line: the rail's status dot (a ring when stopped), the name (`home-row-title`,
+  Red Hat Display 600 13px `ink`, cut with an ellipsis), the ownership tag where the rail's card shows one (a question's
+  `Slack` and `Production` always, `Assigned` on a shared one someone has, `Private` only while the list mixes private
+  and shared), the status word in Red Hat Display 600 12px (`wait` when it needs the person, `slate` at work, else
+  `sub`), and the newest pull request's chip with its check state (`prChips`, bare, a link of its own). The row is one
+  button: its name is a real `<a href="/s/<id>">` stretched over the whole row, whose plain click (and Enter) opens
+  the session in the panel, and a click with cmd, ctrl or shift, or the middle button, its page in a new tab; the chip
+  sits over it and keeps its link. Hover fills it `slate-tint` and underlines the name; focus is a 2px `amber` ring
+  inside it. A stopped row is quiet, as the rail's stopped card: the `stopped` fill, the name at 500. Under 380px of
+  panel the status word gives way, and under 330px the plain `Private` tag, so the name keeps room. On a phone a row
+  is 44px tall and its name 14px.
 - **A card** (`home-item`): the `stopped` fill, a `line` border, `radius-lg`, 10px 12px. Its first line: the PR chip
   (`prChip`, a link to GitHub) on Ready to merge and Needs a fix, the session's name (`home-item-title`, Red Hat
   Display 600 14px, `ink`), and at its right end how long ago what it is about moved, in `meta` mono 11px (`12 min
@@ -100,13 +122,14 @@ card's click going to its session's page, and Home's own entry is the rail's ope
     each, between `meta` dots, the one that started the other first. Never in Needs you, where each asks its own
     question. The cards are flat: the rail shows who started whom. The group's count, the rail's word and the marks
     count sessions.
-- **A session's Chat in the panel** (`home-sess`): a card's name or Open chat puts that session's own Chat
+- **A session's Chat in the panel** (`home-sess`): a card's name, Open chat or a row of the list puts that session's own Chat
   (components/Chat, the same as its Chat tab: the whole thread, work logs, questions, approvals and Needs you answered
   in place, its composer and Stop) in the Inbox's place, under one head row: **‹** back to the Inbox, its name (15px 600, a link to
   its page, cut with an ellipsis) and **⋯**, the rail card's own menu; under them, indented to the name, its pull
   request chip, its status word in Red Hat Display 600 (`wait` when it needs the person, `slate` at work, else `sub`),
   then `TUI · Terminal · Review`, `slate` links to its page on that tab. The address says which session is open,
-  `/home?session=<id>`, so a reload or a shared link opens it there again; ‹ takes it out. A session with no
+  `/home?session=<id>`, so a reload or a shared link opens it there again; ‹ takes it out, back to the Inbox where its
+  list was scrolled. A session with no
   conversation to show (starting, or stopped with none kept) has, in the Chat's place, `Its conversation shows here
   once it runs. Its page says where it stands.` in `sub`; when it is stopped and can start again (a private one, or a
   shared one still kept), the rail's own **Resume** ends its meta line, quiet (`btn-plain btn-sm`, never orange on

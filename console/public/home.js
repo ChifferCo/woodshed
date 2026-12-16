@@ -9,8 +9,10 @@
 // page draws them alone: they are never sent to the orchestrator, which a message for each move would wake, and cost.
 //
 // The panel is the person's Inbox: what needs them, as cards in three groups, Needs you, Ready to merge and Needs a fix
-// (home.cjs, summarize), each card saying what to act on and holding the controls to act. Everything else is the rail's
-// to list: the rail is the list of everything, the orchestrator who the person talks to, the Inbox what needs them.
+// (home.cjs, summarize), each card saying what to act on and holding the controls to act. Under the cards, every session
+// of theirs, in the rail's Mine zones (home.cjs, listOf) and on the project the rail is filtered to: a compact row each,
+// one button that opens it in the panel. Stopped and Reviews and QA start folded; the person's folds are kept in this
+// browser.
 // A card's title or Open chat puts that session's own Chat (the same createChat as its page's Chat tab) in the Inbox's
 // place, under one head row: ‹ back to the Inbox, its name, its ⋯ menu, and its pull request, status word and links to
 // its page's tabs. Only the Inbox opens one there: the rail navigates on Home as everywhere, a card to its session's
@@ -47,6 +49,8 @@
   const MY_SETTINGS = '/settings#my-orchestrator';
   // Whether the person hid the panel, in this browser: by login, so another person's pick on a shared computer is theirs.
   const HIDDEN_KEY = (login) => `woodshed-home-panel-hidden:${login ?? ''}`;
+  // Which of the list's zones the person folded or opened (home.cjs, readListFolds), by login as the hidden panel is.
+  const FOLDS_KEY = (login) => `woodshed-home-list-folds:${login ?? ''}`;
   // The widths the person dragged the panel to, in this browser, one for the Inbox and one for a session's chat
   // (home.cjs, readPanelWidths): by login, as the hidden panel is.
   const WIDTH_KEY = (login) => `woodshed-home-panel-width:${login ?? ''}`;
@@ -82,6 +86,29 @@
     } catch {
       // A private window keeps it for this page only.
     }
+  }
+  function readFolds(login) {
+    try {
+      return Home.readListFolds(window.localStorage.getItem(FOLDS_KEY(login)));
+    } catch {
+      return {};
+    }
+  }
+  function toggleFold(login, key) {
+    let raw = null;
+    try {
+      raw = window.localStorage.getItem(FOLDS_KEY(login));
+    } catch {
+      // Storage blocked: the toggle holds for this page only, below.
+    }
+    const next = Home.toggleListFold(raw, key);
+    try {
+      if (next) window.localStorage.setItem(FOLDS_KEY(login), next);
+      else window.localStorage.removeItem(FOLDS_KEY(login));
+    } catch {
+      // A private window keeps it for this page only.
+    }
+    return Home.readListFolds(next);
   }
   const phone = () => Boolean(window.matchMedia?.(PHONE)?.matches);
   // /home?view=list: the panel's list as a page of its own, with no chat (its ⤢).
@@ -143,6 +170,14 @@
     // The panel's dragged widths, read with `hidden`, and which of them it has now: a session's chat, or the Inbox.
     let widths = {};
     let panelKind = 'inbox';
+    // The list under the cards (home.cjs, listOf), the rail's project filter it is drawn on, the zones folded (read with
+    // `hidden`), and the zone whose head was just pressed, so the keyboard stays on it once the panel is drawn again.
+    let list = null;
+    let project = null;
+    let folds = {};
+    let foldPressed = null;
+    // Where the Inbox was scrolled when a row opened its session, put back by ‹.
+    let listTop = 0;
 
     const count = h('span', { class: 'home-count' });
     // The orchestrator: its status on the head, and under it its conversation, or a line saying why there is none.
@@ -202,6 +237,7 @@
     const sessHead = h('div', { class: 'home-sess-head' });
     const sessNote = h('p', { class: 'home-talk-note', hidden: true });
     const sessView = h('div', { class: 'home-sess', hidden: true }, sessHead, sessNote);
+    const body = h('div', { class: 'home-panel-body' }, summary, sessView);
     // The divider on the panel's left edge: the tiles' own (.tile-split, components/Splitter), dragged with any pointer
     // or moved with the keyboard. Its value is the panel's width in px.
     const split = h('div', {
@@ -214,7 +250,7 @@
         barBack,
         h('h2', { class: 'home-inbox-title', id: 'home-inbox-title' }, 'Inbox', inboxCount),
         expand, hide),
-      h('div', { class: 'home-panel-body' }, summary, sessView));
+      body);
     const el = h('div', { class: 'home-page', hidden: true }, main, panel);
 
     function setHidden(on) {
@@ -300,6 +336,7 @@
     // A session's Chat in the panel, and back to the Inbox: a move of the address (session.js draws the page again for
     // it), which the panel then follows.
     function openChat(s) {
+      if (!summary.hidden) listTop = body.scrollTop;
       navigate(Home.inboxAddress(window.location?.search ?? '', s.id));
       draw();
     }
@@ -308,6 +345,7 @@
       navigate(Home.inboxAddress(window.location?.search ?? '', null));
       shownKey = null;
       draw();
+      body.scrollTop = listTop;
     }
 
     /**
@@ -472,9 +510,9 @@
     // ctrl or shift, or the middle button, is the browser's, and opens the page in a new tab or window as any link's.
     // A card holds controls, so it is not one button as a row of the list was: its title opens the chat, and so does
     // its Open chat.
-    function opener(s) {
+    function opener(s, cls = 'home-item-title') {
       return h('a', {
-        class: 'home-item-title', href: `/s/${s.id}`, title: `Open the chat of ${s.title}`,
+        class: cls, href: `/s/${s.id}`, title: `Open the chat of ${s.title}`,
         onclick: (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
           e.preventDefault();
@@ -539,11 +577,73 @@
       return JSON.stringify([sm.total, sm.counts, sm.orchestratorAsks, phone(), inboxOf(sm).map((section) => [section.key, section.cards.map((row) => [
         row.s.id, row.s.title, row.text, row.state, row.question, row.also.map((o) => [o.id, o.title]), row.s.status, row.s.state, W.displayStatus(row.s).word,
         ageText(row, section.key), fixing.has(row.s.id), row.prs.map(({ url, pr, runs }) => [url, pr, runs]),
-        moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])])]);
+        moved.has(row.s.id) && now - moved.get(row.s.id).at < MOVED_MS ? moved.get(row.s.id) : null])]), listKey()]);
     }
 
     // The Inbox's sections: Home's groups that are the person's to act on, in its order, each left out when empty.
     const inboxOf = (sm) => sm.sections.filter((section) => Home.INBOX.includes(section.key));
+
+    // ---- The list under the cards: every session of the person's, in the rail's Mine zones.
+
+    // What the list shows, as one string, to tell whether it changed since it was drawn.
+    function listKey() {
+      if (!list) return null;
+      return [project, list.tagged, list.zones.map((z) => [z.key, Home.listFolded(folds, z.key), z.sessions.map((s) => {
+        const st = W.displayStatus(s);
+        return [s.id, s.title, st.key, st.word, W.isLive(s), s.owner, s.assignee, s.taintedAt, s.kind,
+          W.shownPrs(s).map(({ url, pr, runs }) => [url, pr, runs])];
+      })])];
+    }
+
+    // A row's ownership tag, where the rail's card shows one (session.js, showOwnerTag): a question or a session that
+    // has seen production data always, a shared one that someone has, and Private while the list holds shared ones too.
+    function tagOf(s) {
+      const shows = W.isQuestion(s) || Boolean(s.taintedAt) || (W.isPrivate(s) ? list.tagged : Boolean(s.assignee));
+      return shows ? W.ownerTag(s, { named: !W.sameLogin(s.assignee, last?.login) }) : null;
+    }
+
+    // A row: one button, its name's link stretched over the whole of it, whose plain click opens the session in the
+    // panel and a modified one its page in a new tab (opener). Its dot, its tag, its status word and its pull request's
+    // chip, a link of its own over the row, as the rail's one-line row has them.
+    function listRow(s) {
+      const st = W.displayStatus(s);
+      const live = W.isLive(s);
+      return h('li', { class: `home-row is-${st.key}${live ? '' : ' is-stopped'}`, 'data-session': s.id },
+        live ? h('span', { class: `status is-${st.key}` }, h('span', { class: 'dot', 'aria-hidden': 'true' })) : h('span', { class: `dot ring is-${st.key}`, 'aria-hidden': 'true' }),
+        opener(s, 'home-row-title home-row-open'),
+        tagOf(s),
+        h('span', { class: 'home-row-word' }, `${st.word.charAt(0).toUpperCase()}${st.word.slice(1)}`),
+        W.hasPrs(s) ? h('span', { class: 'home-row-prs' }, W.prChips(s, { asLink: true, max: 1, bare: true })) : null);
+    }
+
+    // A zone of the list: its head a button that folds and opens it, `Stopped ▸ 14`, as the rail's; while open, its rows.
+    function zoneOf(zone) {
+      const folded = Home.listFolded(folds, zone.key);
+      const n = zone.sessions.length;
+      return h('section', { class: `home-zone is-${zone.key}${folded ? ' is-folded' : ''}`, 'aria-label': `${zone.title}, ${n} ${n === 1 ? 'session' : 'sessions'}` },
+        h('button', {
+          type: 'button', class: 'home-zone-head', 'aria-expanded': String(!folded), 'data-fold': zone.key,
+          onclick: () => {
+            folds = toggleFold(last?.login, zone.key);
+            foldPressed = zone.key;
+            shownKey = null;
+            draw();
+          },
+        },
+          h('span', { class: `home-zone-dot is-${zone.key}`, 'aria-hidden': 'true' }),
+          h('span', null, zone.title),
+          h('span', { class: 'caret', 'aria-hidden': 'true' }, folded ? '▸' : '▾'),
+          h('span', { class: 'count' }, n)),
+        !folded && h('ol', { class: 'home-rows' }, zone.sessions.map(listRow)));
+    }
+
+    function listEl() {
+      const on = project ? [' · on ', h('b', null, project)] : [];
+      return h('section', { class: 'home-list', 'aria-labelledby': 'home-list-title' },
+        h('h3', { class: 'home-list-title', id: 'home-list-title' }, 'Your sessions', h('span', { class: 'home-list-on' }, on)),
+        list.zones.length ? list.zones.map(zoneOf)
+          : h('p', { class: 'home-inbox-foot' }, project ? `No sessions on ${project}.` : 'No sessions yet.'));
+    }
 
     function drawCounts(sm) {
       const n = sm.inbox;
@@ -588,12 +688,14 @@
               h('span', null, section.title), h('span', { class: 'count' }, section.rows.length)),
             h('ol', { class: 'home-items' }, section.cards.map((row) => cardOf(row, section.key)))));
         }
-        // Where the rest is: the rail, beside the panel, or behind ‹ Sessions on a phone.
-        parts.push(h('p', { class: 'home-inbox-foot' }, phone()
-          ? 'That’s all that needs you. Everything else is in your sessions list.'
-          : 'That’s all that needs you. Everything else is in the list on the left.'));
       }
+      parts.push(listEl());
       summary.replaceChildren(...parts);
+      // The zone head just pressed keeps the keyboard: the panel was drawn again under it.
+      if (foldPressed) {
+        summary.querySelector(`[data-fold="${foldPressed}"]`)?.focus();
+        foldPressed = null;
+      }
       // A box whose card left Needs you is forgotten, its draft kept for its session's own box.
       const shown = new Set(sm.sections.find((x) => x.key === 'needs')?.rows.map((row) => row.s.id) ?? []);
       for (const id of answerBoxes.keys()) if (!shown.has(id)) answerBoxes.delete(id);
@@ -684,6 +786,7 @@
         hiddenFor = last?.login;
         hidden = readHidden(hiddenFor);
         widths = readWidths(hiddenFor);
+        folds = readFolds(hiddenFor);
       }
       const openId = openInAddress();
       // One not on the list (gone, or never the person's to see) shows the Inbox: the address still names it, and the
@@ -733,12 +836,15 @@
     /**
      * Takes the list the page has now, and draws it while Home shows. Called on every list, shown or not: it keeps each
      * row's group between lists, so a row that moved group while another page was open is marked too.
-     * @param {{data: object, summary?: object, kept?: boolean}} args  `summary`: home.cjs's for this list, when the page
-     *   has it already; `kept`: the list is the one kept from the last visit (session.js readLast), so what changed
+     * @param {{data: object, summary?: object, kept?: boolean, project?: string|null}} args  `summary`: home.cjs's for
+     *   this list, when the page has it already; `project`: the project the rail is filtered to (null for all), which
+     *   the list under the cards follows, kept when left out; `kept`: the list is the one kept from the last visit (session.js readLast), so what changed
      *   between it and the next is no move to mark, as the chat's marks say nothing of it either
      */
-    function update({ data, summary = null, kept = false }) {
+    function update({ data, summary = null, kept = false, project: onProject }) {
       sum = summary ?? Home.summarize(data.sessions, { W, login: data.login, onePerson: data.onePerson === true });
+      if (onProject !== undefined) project = onProject;
+      list = Home.listOf(data.sessions, { W, login: data.login, onePerson: data.onePerson === true, project });
       const sameList = data === last;
       last = data;
       const { now, moved: found } = Home.moves(baseKept && !sameList ? null : groups, sum);
