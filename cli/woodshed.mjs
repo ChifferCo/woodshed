@@ -603,6 +603,8 @@ export async function main(argv, deps = {}) {
       return await signInCommand({
         rest: args.args, origin, token: signedIn(origin).token, env, home: deps.home ?? os.homedir(), json, call, say, emit, EXIT,
         fail: (message, opts) => new CliError(message, opts), platform, spawn: deps.spawn, signals: deps.signals, exit: deps.exit,
+        // Whether this runs on a terminal: setup-token shows its token there, which must never go to a file (agentSignIns.mjs).
+        terminal: deps.terminal ?? Boolean(stdin.isTTY && stdout.isTTY && stderr.isTTY),
         // An agent's installer runs only after a yes typed on a terminal: none without one.
         ask: deps.ask ?? ((question) => confirmOnTerminal(question, stderr)),
       });

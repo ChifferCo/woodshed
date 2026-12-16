@@ -310,13 +310,14 @@ function readCodexFile(file) {
 
 /**
  * The Claude token in what `claude setup-token` printed, as `script` recorded it: escape sequences taken out, a line it
- * wrapped onto joined back to it, and a blank line (which setup-token prints after the token) kept as a break.
+ * wrapped onto joined back to it (its indent too), and a blank line (which setup-token prints after the token) kept as a
+ * break.
  * @returns {string|null}
  */
 export function tokenFromRecord(text) {
   const plain = String(text).replace(/\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-9;?<>=]*[ -/]*[@-~]/g, '').replace(/\u001b./g, '')
     // A blank line ends what was printed before it; a single line break inside the token is where it wrapped.
-    .replace(/\r/g, '').replace(/\n[ \t]*\n\s*/g, ' ').replace(/\n/g, '');
+    .replace(/\r/g, '').replace(/\n[ \t]*\n\s*/g, ' ').replace(/\n[ \t]*/g, '');
   const found = plain.match(/sk-ant-oat01-[A-Za-z0-9_-]{20,}/g);
   return found ? found[found.length - 1] : null;
 }
@@ -339,6 +340,13 @@ async function loginCommand(ctx, id) {
   if (!token) throw fail(`Not signed in to ${origin}. Run: woodshed login --console ${origin}`, { code: EXIT.waiting, status: 'signed-out' });
   // Asked before anything runs here: a console that does not run the agent gets no login made for it.
   const saved = await savedAlready(ctx, id);
+  if (how.record) {
+    // setup-token needs `script`, which Windows has not; and it shows the token on the terminal it runs in, which `script`
+    // passes on as it is: on a terminal that is the screen, as Claude Code always shows it, but output sent to a file or a
+    // pipe would keep a year-long token there. So it runs on a terminal alone.
+    if (platform === 'win32') throw fail(`woodshed sign-in ${id} runs on a Mac or Linux. On Windows, sign in by hand on My settings (By hand on the ${product} card).`, { code: EXIT.waiting, status: 'not-here' });
+    if (!ctx.terminal) throw fail(`woodshed sign-in ${id} runs in a terminal only, with nothing redirected: ${product} shows its token on the screen, which must not go to a file. Run it in a terminal, or sign in by hand on My settings.`, { code: EXIT.waiting, status: 'needs-terminal' });
+  }
 
   let bin = onPath(how.bin, { env, platform });
   const install = agents.setupGuide(id, osOf(platform)).steps[1].command ?? null;
