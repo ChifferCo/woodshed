@@ -97,7 +97,7 @@ On a terminal each question says what Enter takes.
    Claude token and Codex sign-in, each used for reviews from the moment it is saved (console/reviewAgents.mjs). While
    one is missing, setup lists the steps for each, numbered: what to run in another terminal (`claude setup-token`,
    whose token you copy; `codex login`, then `pbcopy < ~/.codex/auth.json` on macOS or `cat` elsewhere, or an OpenAI
-   API key), and where to paste it. It opens My settings at that row (`/settings#claude`, `#codex`), with the caret in
+   API key), and where to paste it. It opens My settings at that row (`/settings?paste=1#claude`, `#codex`: `paste` opens a card on By hand, where the box is), with the caret in
    its box. On a terminal it then waits: press Enter once you pressed Save, and setup asks the console and goes on (or
    says it does not have it yet), or type `skip`. Otherwise it exits 2 with the steps in the message and in `--json`'s
    `steps`, keyed by agent. With `--wait` (15 minutes) or `--wait=<N>m` (1 to 60) it waits instead, on a terminal or

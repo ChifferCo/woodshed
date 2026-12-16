@@ -64,7 +64,7 @@ const TERMINAL_CHOICES = CONFIG_KEYS.terminal.values;
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 // How to connect each, as My settings' own rows say it (console/public/mySettings.js): what to run in a terminal of the
 // person's own, then where to paste. Setup never runs these or handles a token itself, so none passes through this
-// process, a coding agent running setup, or its captured output. `/settings#claude` and `#codex` open that row with
+// process, a coding agent running setup, or its captured output. `/settings?paste=1#claude` and `#codex` open that row, on By hand, with
 // the caret in its box.
 export function agentSteps(name, url, platform) {
   if (name === 'claude') {
@@ -418,7 +418,8 @@ export async function setupCommand(args, ctx) {
       missing = wanted.filter((name) => signIns[name] !== true);
     }
     const both = wanted.length === 2;
-    const rowUrl = (name) => `${origin}/settings#${name}`;
+    // `paste`: this link is to paste a sign-in, so the row opens on By hand, where the box is (public/mySettings.js).
+    const rowUrl = (name) => `${origin}/settings?paste=1#${name}`;
     const stepsOf = (name) => agentSteps(name, rowUrl(name), ctx.platform);
     // On a terminal, setup walks through each one and waits while the person does it, then checks with the console.
     let walked = false;

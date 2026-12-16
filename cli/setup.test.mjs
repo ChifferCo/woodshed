@@ -120,8 +120,8 @@ test('setup opens My settings for a missing session sign-in and respects --no-br
     const { invoke } = fake({ browser, answers: { status: result(0, { ...ready, sessionSignIns: { claude: false, codex: false } }) } });
     const after = await invoke('--yes');
     assert.equal(after.code, 2);
-    assert.deepEqual(after.opened, browser ? [`${origin}/settings#claude`] : [], 'opens My settings at the first row to fill');
-    assert.equal(lastEntry(after.events).url, `${origin}/settings#claude`);
+    assert.deepEqual(after.opened, browser ? [`${origin}/settings?paste=1#claude`] : [], 'opens My settings at the first row to fill');
+    assert.equal(lastEntry(after.events).url, `${origin}/settings?paste=1#claude`);
     assert.equal(lastEntry(after.events).step, 'agent');
   }
 });
@@ -475,10 +475,10 @@ test('setup asks for both Claude Code and Codex, and names how to get each sign-
   assert.equal(last.step, 'agent');
   assert.deepEqual(last.missing, ['claude', 'codex']);
   assert.match(last.message, /Connect Claude Code and Codex on My settings: with both connected, your pull requests get reviews from both/);
-  assert.match(last.message, /Claude Code:\n {2}1\. In another terminal, run: claude setup-token\n {2}2\. .*sk-ant-oat01-.*\n {2}3\. On My settings \(https:\/\/console\.example\/settings#claude\), paste it in the Claude row's box and press Save\./);
-  assert.match(last.message, /Codex:\n {2}1\. In another terminal, run: codex login.*\n {2}2\. In that terminal, .*cat ~\/\.codex\/auth\.json\n {2}3\. On My settings \(https:\/\/console\.example\/settings#codex\)/);
+  assert.match(last.message, /Claude Code:\n {2}1\. In another terminal, run: claude setup-token\n {2}2\. .*sk-ant-oat01-.*\n {2}3\. On My settings \(https:\/\/console\.example\/settings\?paste=1#claude\), paste it in the Claude row's box and press Save\./);
+  assert.match(last.message, /Codex:\n {2}1\. In another terminal, run: codex login.*\n {2}2\. In that terminal, .*cat ~\/\.codex\/auth\.json\n {2}3\. On My settings \(https:\/\/console\.example\/settings\?paste=1#codex\)/);
   assert.match(last.message, /--agent claude or --agent codex/);
-  assert.equal(last.url, `${origin}/settings#claude`);
+  assert.equal(last.url, `${origin}/settings?paste=1#claude`);
   assert.deepEqual(Object.keys(last.steps), ['claude', 'codex']);
   assert.equal(last.steps.claude[0], 'In another terminal, run: claude setup-token');
   assert.doesNotMatch(JSON.stringify(after.calls), /token/, 'setup never handles a token');
@@ -517,7 +517,7 @@ test('on a terminal, setup walks through connecting each agent and goes on once 
   } });
   const after = await invoke('--repo', repo, '--skip-reviews', '--no-session');
   assert.equal(after.code, EXIT.done);
-  assert.deepEqual(after.opened, [`${origin}/settings#claude`, `${origin}/settings#codex`]);
+  assert.deepEqual(after.opened, [`${origin}/settings?paste=1#claude`, `${origin}/settings?paste=1#codex`]);
   const text = after.lines.join('\n');
   assert.match(text, /Connect Claude Code \(1 of 2\):\n {2}1\. In another terminal, run: claude setup-token/);
   assert.match(text, /The console does not have Claude Code's sign-in yet/, 'the first Enter came before Save');
@@ -728,7 +728,7 @@ test('with --wait, setup prints the steps, waits for each agent to connect, then
   const agent = after.events.filter((event) => event.step === 'agent');
   assert.deepEqual(agent.map(({ status, agent: name }) => [status, name]), [['waiting', undefined], ['connected', 'claude'], ['connected', 'codex'], ['done', 'claude']]);
   const [waiting] = agent;
-  assert.equal(waiting.url, `${origin}/settings#claude`);
+  assert.equal(waiting.url, `${origin}/settings?paste=1#claude`);
   assert.deepEqual(waiting.wanted, ['claude', 'codex']);
   assert.deepEqual(waiting.missing, ['claude', 'codex']);
   assert.deepEqual(Object.keys(waiting.steps), ['claude', 'codex']);
