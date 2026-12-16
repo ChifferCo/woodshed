@@ -607,7 +607,7 @@ export async function main(argv, deps = {}) {
     if (args.command === 'sign-in') {
       return await signInCommand({
         rest: args.args, origin, token: signedIn(origin).token, env, home: deps.home ?? os.homedir(), json, call, say, emit, EXIT,
-        fail: (message, opts) => new CliError(message, opts), platform, spawn: deps.spawn,
+        fail: (message, opts) => new CliError(message, opts), platform, spawn: deps.spawn, signals: deps.signals, exit: deps.exit,
         // An agent's installer runs only after a yes typed on a terminal: none without one.
         ask: deps.ask ?? ((question) => confirmOnTerminal(question, stderr)),
       });

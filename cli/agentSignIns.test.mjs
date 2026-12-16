@@ -11,7 +11,7 @@ import { createProjectAccess } from '../console/projectAccess.mjs';
 import { createHandler } from '../console/server.mjs';
 import { createUserSettings } from '../console/userSettings.mjs';
 import { createViewPrefs } from '../console/viewPrefs.mjs';
-import { readSignInFile, shownFile, signInFile } from './agentSignIns.mjs';
+import { commandFor, readSignInFile, shownFile, signInFile } from './agentSignIns.mjs';
 import { createCredentials } from './credentials.mjs';
 import { EXIT, main } from './woodshed.mjs';
 
@@ -59,11 +59,11 @@ async function consoleFor(t, { standIn = () => null } = {}) {
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   const asked = [];
   // `env`: more of the environment (a PATH holding stand-in agents); `ask` and `spawn` as main takes them.
-  const run = async (args, { env: more = {}, ask, spawn } = {}) => {
+  const run = async (args, { env: more = {}, ask, spawn, signals, exit } = {}) => {
     let out = '';
     let err = '';
     const code = await main(args, {
-      env: { XDG_CONFIG_HOME: dir, ...more }, home, ask: ask ?? (async () => null), spawn, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
+      env: { XDG_CONFIG_HOME: dir, ...more }, home, ask: ask ?? (async () => null), spawn, signals, exit, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } },
       sleep: async () => {}, hostname: 'mia-laptop', platform: 'test', credentials,
       fetch: (url, init) => {
         asked.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
@@ -394,4 +394,39 @@ test('sign-in <agent> asks the console first: signed out, or a console that does
   const usage = await c.run(['sign-in', 'codex', 'extra', '--console', c.origin]);
   assert.equal(usage.code, EXIT.failed);
   assert.match(usage.err, /usage: woodshed sign-in <codex\|grok\|opencode>/);
+});
+
+test('on Windows an agent installed as a script is started through its shell, with only the fixed words', () => {
+  const win = { platform: 'win32', env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } };
+  assert.deepEqual(commandFor('C:\\Users\\mia\\AppData\\Roaming\\npm\\codex.cmd', ['login'], win), {
+    file: 'C:\\Windows\\system32\\cmd.exe', args: ['/d', '/s', '/c', '""C:\\Users\\mia\\AppData\\Roaming\\npm\\codex.cmd" login"'], options: { windowsVerbatimArguments: true },
+  });
+  assert.equal(commandFor('C:\\tools\\grok.BAT', ['login'], { platform: 'win32', env: {} }).file, 'cmd.exe');
+  assert.deepEqual(commandFor('C:\\tools\\opencode.ps1', ['auth', 'login'], win), {
+    file: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\tools\\opencode.ps1', 'auth', 'login'], options: {},
+  });
+  assert.deepEqual(commandFor('C:\\tools\\codex.exe', ['login'], win), { file: 'C:\\tools\\codex.exe', args: ['login'], options: {} });
+  assert.deepEqual(commandFor('/usr/local/bin/codex.cmd', ['login'], { platform: 'linux' }), { file: '/usr/local/bin/codex.cmd', args: ['login'], options: {} }, 'only on Windows');
+});
+
+test('sign-in <agent> removes its folder when stopped mid-login with Ctrl-C', { skip: process.platform === 'win32' }, async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const c = await consoleFor(t);
+  const bin = path.join(c.dir, 'bin-slow');
+  const seen = path.join(c.dir, 'seen-slow');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\necho "$CODEX_HOME" > "${seen}"\nsleep 1\nprintf '{}' > "$CODEX_HOME/auth.json" 2>/dev/null || exit 1\n`, { mode: 0o755 });
+  const signals = new EventEmitter();
+  const exits = [];
+  const ran = c.run(['sign-in', 'codex', '--console', c.origin], { env: { PATH: `${bin}:/usr/bin:/bin` }, signals, exit: (code) => { exits.push(code); } });
+  while (!fs.existsSync(seen)) await new Promise((r) => setTimeout(r, 20));
+  const folder = fs.readFileSync(seen, 'utf8').trim();
+  assert.equal(fs.existsSync(folder), true, 'the login is running in it');
+  signals.emit('SIGINT');
+  assert.equal(fs.existsSync(folder), false, 'removed at once');
+  assert.deepEqual(exits, [130]);
+  const out = await ran;
+  assert.notEqual(out.code, EXIT.done);
+  assert.equal(c.saved.has('users/mia-dev/codex-auth'), false, 'nothing sent');
+  assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0, 'its handlers are gone once it ends');
 });

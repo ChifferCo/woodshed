@@ -230,10 +230,26 @@ export function onPath(bin, { env = {}, platform = process.platform }) {
   return null;
 }
 
-function runInherited(spawn, file, args, { env }) {
+/**
+ * How to start a program the PATH found. On Windows an agent installed with npm is a `.cmd` (or `.bat`) script, which
+ * only cmd.exe runs, and a `.ps1` only PowerShell: spawn starts neither by itself (EINVAL). The arguments are this
+ * file's own fixed words (LOGIN), never anything typed, and the path is quoted for cmd.exe.
+ * @returns {{file: string, args: string[], options: object}}
+ */
+export function commandFor(bin, args, { platform = process.platform, env = {} } = {}) {
+  const ext = platform === 'win32' ? path.extname(bin).toLowerCase() : '';
+  if (ext === '.cmd' || ext === '.bat') {
+    return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `"${[`"${bin}"`, ...args].join(' ')}"`], options: { windowsVerbatimArguments: true } };
+  }
+  if (ext === '.ps1') return { file: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', bin, ...args], options: {} };
+  return { file: bin, args, options: {} };
+}
+
+function runInherited(spawn, bin, binArgs, { env, platform }) {
+  const { file, args, options } = commandFor(bin, binArgs, { platform, env });
   return new Promise((resolve) => {
     // Its output goes to stderr, so --json's stdout stays this command's own lines.
-    const child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'] });
+    const child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'], ...options });
     child.on('error', (err) => resolve({ code: null, error: err.code ?? 'error' }));
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
@@ -288,6 +304,17 @@ async function loginCommand(ctx, id) {
   const base = path.join(ctx.home ?? os.homedir(), '.woodshed');
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const dir = fs.mkdtempSync(path.join(base, `sign-in-${id}-`));
+  // Ctrl-C while the login runs reaches this command too, which would end before the finally below: the folder is
+  // removed first, then the command ends as an interrupted one does.
+  const signals = ctx.signals ?? process;
+  const ended = (code) => () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    (ctx.exit ?? process.exit)(code);
+  };
+  const onInt = ended(130);
+  const onTerm = ended(143);
+  signals.once('SIGINT', onInt);
+  signals.once('SIGTERM', onTerm);
   try {
     fs.chmodSync(dir, 0o700);
     if (id === 'codex') fs.writeFileSync(path.join(dir, 'config.toml'), CODEX_CONFIG, { mode: 0o600 });
@@ -306,6 +333,8 @@ async function loginCommand(ctx, id) {
     say(`${saved ? 'Replaced' : 'Saved'} your ${product} sign-in on ${origin}. Nothing of it was kept on this computer.`);
     return EXIT.done;
   } finally {
+    signals.removeListener('SIGINT', onInt);
+    signals.removeListener('SIGTERM', onTerm);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
