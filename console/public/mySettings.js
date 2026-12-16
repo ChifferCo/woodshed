@@ -320,6 +320,16 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // runs its own login on the person's computer in a folder of its own, and saves it here (cli/agentSignIns.mjs). The
   // steps by hand and the paste box, an API key's way too, are folded under it.
   const CLI_SIGN_IN = ['codex', 'grok', 'opencode'];
+  // Installing the command line and signing it in to this console: once on each computer.
+  function cliSetUpSteps() {
+    return [
+      me.cliInstall
+        ? { title: 'Install the woodshed command line', text: 'Once on this computer. Already have it? Skip this.', command: me.cliInstall }
+        : { title: 'Install the woodshed command line', text: 'Once on this computer: whoever runs this console can tell you how. Already have it? Skip this.' },
+      { title: 'Sign it in to this console', text: 'Your browser opens this console: check it shows the same code, and press Sign in the CLI. Once on this computer.', command: `woodshed login --console ${window.location.origin}` },
+    ];
+  }
+
   function cliSignIn(id, set) {
     const command = `woodshed sign-in ${id}`;
     const product = A.agent(id).product;
@@ -336,15 +346,18 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       return h('div', { class: 'setup-guide' }, osPicker(),
         h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, follow the steps by hand below.'));
     }
-    const items = [
-      terminal,
-      me.cliInstall
-        ? { title: 'Install the woodshed command line', text: 'Once on this computer. Already have it? Skip this.', command: me.cliInstall }
-        : { title: 'Install the woodshed command line', text: 'Once on this computer: whoever runs this console can tell you how. Already have it? Skip this.' },
-      { title: 'Sign it in to this console', text: 'Your browser opens this console: check it shows the same code, and press Sign in the CLI. Once on this computer.', command: `woodshed login --console ${window.location.origin}` },
-      { title: `Sign in ${product}`, text: `It installs ${product} if it is missing (it asks first), opens your browser to sign in, and saves the sign-in here with a login of its own: yours on this computer is not touched.`, command, see: 'This row updates when you come back to this page.' },
-    ];
-    return h('div', { class: 'setup-guide' }, osPicker(), steps(...items));
+    const setUp = cliSetUpSteps();
+    const signIn = { title: `Sign in ${product}`, text: `It installs ${product} if it is missing (it asks first), opens your browser to sign in, and saves the sign-in here with a login of its own: yours on this computer is not touched.`, command, see: 'This row updates when you come back to this page.' };
+    // The command line already signed in to this console on a computer (the Command line card's list): the install and
+    // its sign-in are folded, for a computer that has neither. Which computer this browser is on, the page cannot tell.
+    const computers = (me.cli?.tokens ?? []).map((t) => t.name);
+    if (computers.length) {
+      return h('div', { class: 'setup-guide' }, osPicker(),
+        h('p', { class: 'form-note' }, `Your woodshed command line is signed in to this console on ${computers.join(', ')}.`),
+        steps(terminal, signIn),
+        howTo('On another computer? Install the command line and sign it in first', steps(...setUp)));
+    }
+    return h('div', { class: 'setup-guide' }, osPicker(), steps(terminal, ...setUp, signIn));
   }
 
   /**
@@ -643,16 +656,13 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const pill = tokens.length
       ? h('span', { class: 'pill is-ok' }, `${tokens.length} signed in`)
       : h('span', { class: 'pill' }, 'None');
-    // Run from a Woodshed checkout until the command line has an installer (cli/README.md).
-    const command = `node cli/woodshed.mjs login --console ${window.location.origin}`;
+
     return row({
       id: 'my-cli', title: 'Command line', pill,
       value: tokens.length ? tokens.map((t) => t.name).join(', ') : 'Sign the woodshed command line in on your computer',
     },
       h('p', { class: 'sub' }, 'One sign-in per computer, approved in this browser. Each lasts 90 days. Revoke ends it at once.'),
-      tokens.length ? howTo('How to sign in on another computer', steps({ text: 'In a terminal on that computer, from a Woodshed checkout:', command }))
-        : steps({ text: 'In a terminal on your computer, from a Woodshed checkout:', command },
-          { text: 'It opens this console on a page with a code. Check it is the one your terminal shows, and press Sign in the CLI.' }),
+      tokens.length ? howTo('How to sign in on another computer', steps(...cliSetUpSteps())) : steps(...cliSetUpSteps()),
       tokens.length > 0 && h('div', { class: 'set-rows' }, tokens.map((t) => h('div', { class: 'set-row' },
         h('div', null,
           h('div', { class: 'set-name' }, t.name),
