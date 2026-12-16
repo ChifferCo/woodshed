@@ -1579,7 +1579,7 @@ export function createFleet({
       // An ECS task still provisioning has no address, so find answers null for it too: give it a few minutes to come up.
       if (now() - Date.parse(session.startedAt) < LOST_START_GRACE_MS) return;
       try {
-        await launcher.stop(launcher.refFor(session.id));
+        await launcher.stop(launcher.refFor(session.id), { strict: true });
       } catch (err) {
         console.warn('fleet: cut-off start not cleaned up', { id: session.id, message: firstLine(err) });
         return;

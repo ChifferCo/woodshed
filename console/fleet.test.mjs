@@ -33,7 +33,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
   // What statusd answers on another route, by path, when a test gives one.
   const answers = {};
   // A promise start waits on before it answers, as run-task and the wait for an address do.
-  const fail = { send: false, start: false, startWaits: null, find: false, findWaits: null, taskStates: false };
+  const fail = { send: false, start: false, startWaits: null, find: false, findWaits: null, taskStates: false, stop: false };
   const launcher = {
     kind: 'fake',
     refFor(id) { return `c-${id}`; },
@@ -64,7 +64,7 @@ function setup({ userSettings = null, maxRunning = 5, maxPrivatePerPerson = 10, 
       return new Map(refs.map((ref) => [ref, { alive: alive.has(ref), pullStartedAt: pulls[ref] ?? null, ...(oomKilled.has(ref) ? { outOfMemory: true } : {}) }]));
     },
     async logTail() { return fail.logTail ?? '[woodshed 10:00:00] ERROR: PGHOST is not set'; },
-    async stop(ref) { calls.stopped.push(ref); alive.delete(ref); },
+    async stop(ref, opts) { calls.stopped.push(ref); if (fail.stop && opts?.strict) throw new Error(fail.stop); alive.delete(ref); },
   };
   const github = {
     events: [],
@@ -6496,4 +6496,22 @@ test('a start cut off by a restart is started again, without waiting for the sta
   assert.notEqual(session.stopReason, 'did not start in time');
   assert.ok(session.ref, 'launched again');
   assert.ok(['starting', 'running'].includes(session.status), session.status);
+});
+
+test('a cut-off start whose container docker will not remove is not started again over it', async () => {
+  const { fleet, store, fail, advance } = setup();
+  store.state.sessions.push({
+    id: 'l5l5l5l5', repo: 'o/r', kind: 'task', number: null, title: 'l', startedBy: 'joel', owner: 'joel', status: 'starting',
+    ref: null, endpoint: null, startedAt: '2026-10-21T10:00:00.000Z', createdAt: '2026-10-21T10:00:00.000Z',
+    pendingMessages: [], token: 't', terminalToken: 'tt',
+  });
+  const [session] = store.state.sessions;
+  fail.stop = 'docker rm refused';
+  advance(4 * 60_000);
+  await fleet.tick();
+  assert.equal(session.status, 'starting');
+  assert.equal(session.ref, null);
+  fail.stop = false;
+  await fleet.tick();
+  assert.ok(session.ref, 'started again once the removal works');
 });
