@@ -201,6 +201,10 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   failed rows, the running one with a 4px `slate` bar when it can say how far it has got (`components/Checklist`).
 - Its status pill says the job's state in a word: `slate` while it runs, `green` when it is done or ready to check,
   `bad` when it failed. Never `wait`: a restore ready to check is not a session that needs a person.
+- A wait for room (a session the provider had no room for) is the same body: a title, the provider's why and how long,
+  then the console's line in `ink`, "**It starts by itself:** nothing to do on your side…", the steps when the launcher
+  reports some, and the launcher's reason last under a **Technical detail** fold (its summary `slate`, 600; the reason
+  `meta`). Never a bare `Why:` line: a person who is no engineer reads the reason as theirs to fix.
 
 ## Run log
 

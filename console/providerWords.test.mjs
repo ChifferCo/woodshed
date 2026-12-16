@@ -55,9 +55,9 @@ test('on AWS the start checklist and the wait for room read as they always have'
     ['container', 'Pulling the session image', 'pulling the image'],
     ['settings', 'Fetching its settings', 'settings'],
   ]);
-  assert.deepEqual(plain(W.lastLine(noRoom)), { who: 'console', text: 'Waiting for AWS to have room.' });
-  assert.equal(W.providerWords.noRoom.title, 'Waiting for AWS');
-  assert.equal(W.providerWords.noRoom.detail, 'AWS has no room for another session right now. The console tries again every minute.');
+  assert.deepEqual(plain(W.lastLine(noRoom)), { who: 'console', text: 'Waiting for room, starts by itself.' });
+  assert.equal(W.providerWords.noRoom.title, 'Waiting for room to start');
+  assert.equal(W.providerWords.noRoom.detail, 'AWS is at capacity right now. That usually clears within a few minutes.');
   assert.match(W.providerWords.capacityNote, /^AWS also limits sessions by the account's Fargate vCPU quota \(2 vCPU each\)/);
 });
 
@@ -74,6 +74,53 @@ test('a queued session the provider had no room for is never put in its owner\'s
   assert.equal(W.linePlace(mine, [mine]), 1, 'one at its owner\'s limit keeps the line');
   assert.equal(W.waitsForProvider(mine), false);
   assert.equal(W.lineText(W.linePlace(mine, [retrying, mine])), 'next in line', 'a retrying one is not ahead of it');
+});
+
+test('a wait for room says it starts by itself and is not the person\'s to fix, and folds the launcher\'s reason', () => {
+  for (const provider of [null, { name: 'aws', words: AWS_WORDS }, { name: 'pool', words: { noRoom: { title: 'Waiting for a host', detail: 'No host is free.' } } }]) {
+    const words = plain(pageFor(provider).noRoomWords({ ...noRoom, error: 'Capacity is unavailable: the host this session\'s data is on is full' }));
+    assert.deepEqual(words.promise, ['It starts by itself:', ' nothing to do on your side. Room is shared by everyone, so it isn\'t about how many sessions you have.'], 'the same on every provider');
+    assert.equal(words.technical, 'the host this session\'s data is on is full', 'without the convention\'s prefix');
+  }
+  const W = pageFor(null);
+  assert.deepEqual(plain(W.noRoomWords(noRoom)), {
+    title: 'Waiting for room to start', detail: 'No room right now. That usually clears within a few minutes.',
+    promise: plain(W.noRoomWords(noRoom).promise), technical: null,
+  });
+  assert.equal(pageFor({ name: 'pool', words: { noRoom: { title: 'Waiting for a host', detail: 'No host is free.' } } }).noRoomWords(noRoom).title, 'Waiting for a host');
+  assert.equal(W.noRoomWords({ ...noRoom, error: 'AWS has no room for another session' }).technical, 'AWS has no room for another session', 'a reason with no prefix as it is');
+});
+
+/** common.js over a DOM just big enough for its `h`: elements that keep their attributes, listeners and children */
+function pageWithElements() {
+  class Node {}
+  class Element extends Node {
+    constructor(tag) { super(); Object.assign(this, { tag, attrs: {}, listeners: {}, children: [], className: '' }); }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    append(child) { this.children.push(child); }
+  }
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const context = vm.createContext({
+    window, console, Node,
+    document: { addEventListener() {}, querySelector: () => null, createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Node(), { text }) },
+    matchMedia: () => ({}), fetch: () => new Promise(() => {}),
+  });
+  vm.runInContext(read('common.js'), context);
+  return window.Woodshed;
+}
+
+test('a wait\'s Technical detail stays open when the page draws it again, as the clock of a wait with steps does each second', () => {
+  const W = pageWithElements();
+  const toggle = (el, open) => el.listeners.toggle.forEach((fn) => fn({ target: { open } }));
+  const first = W.techDetail('6b6b6b6b', 'a machine is being set up');
+  assert.equal(first.tag, 'details');
+  assert.equal('open' in first.attrs, false, 'folded until opened');
+  toggle(first, true);
+  assert.equal('open' in W.techDetail('6b6b6b6b', 'a machine is being set up').attrs, true, 'the next draw keeps it open');
+  assert.equal('open' in W.techDetail('7e7e7e70', 'another session').attrs, false, 'another session\'s stays folded');
+  toggle(W.techDetail('6b6b6b6b', 'a machine is being set up'), false);
+  assert.equal('open' in W.techDetail('6b6b6b6b', 'a machine is being set up').attrs, false, 'closed, it stays closed');
 });
 
 test('on the local provider the checklist names a container, and has no wait for a pull docker never reports', () => {
