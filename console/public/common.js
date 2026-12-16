@@ -228,6 +228,14 @@
     return { title: words.title ?? 'Waiting for room to start', detail: words.detail ?? '', promise: NO_ROOM_PROMISE, technical: technical || null };
   }
 
+  // The reason folded under Technical detail. A wait with steps is drawn again every second for its clock, so whether
+  // each session's fold is open is kept here, not in the element, or it would close within a second of opening.
+  const techOpen = new Set();
+  function techDetail(id, text) {
+    return h('details', { class: 'tech-detail', open: techOpen.has(id), ontoggle: (e) => { if (e.target.open) techOpen.add(id); else techOpen.delete(id); } },
+      h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, text));
+  }
+
   function ordinal(n) {
     const teen = n % 100 >= 11 && n % 100 <= 13;
     const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10];
@@ -2423,7 +2431,7 @@
   window.Woodshed = {
     fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,

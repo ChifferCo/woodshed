@@ -91,6 +91,38 @@ test('a wait for room says it starts by itself and is not the person\'s to fix, 
   assert.equal(W.noRoomWords({ ...noRoom, error: 'AWS has no room for another session' }).technical, 'AWS has no room for another session', 'a reason with no prefix as it is');
 });
 
+/** common.js over a DOM just big enough for its `h`: elements that keep their attributes, listeners and children */
+function pageWithElements() {
+  class Node {}
+  class Element extends Node {
+    constructor(tag) { super(); Object.assign(this, { tag, attrs: {}, listeners: {}, children: [], className: '' }); }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    append(child) { this.children.push(child); }
+  }
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const context = vm.createContext({
+    window, console, Node,
+    document: { addEventListener() {}, querySelector: () => null, createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Node(), { text }) },
+    matchMedia: () => ({}), fetch: () => new Promise(() => {}),
+  });
+  vm.runInContext(read('common.js'), context);
+  return window.Woodshed;
+}
+
+test('a wait\'s Technical detail stays open when the page draws it again, as the clock of a wait with steps does each second', () => {
+  const W = pageWithElements();
+  const toggle = (el, open) => el.listeners.toggle.forEach((fn) => fn({ target: { open } }));
+  const first = W.techDetail('6b6b6b6b', 'a machine is being set up');
+  assert.equal(first.tag, 'details');
+  assert.equal('open' in first.attrs, false, 'folded until opened');
+  toggle(first, true);
+  assert.equal('open' in W.techDetail('6b6b6b6b', 'a machine is being set up').attrs, true, 'the next draw keeps it open');
+  assert.equal('open' in W.techDetail('7e7e7e70', 'another session').attrs, false, 'another session\'s stays folded');
+  toggle(W.techDetail('6b6b6b6b', 'a machine is being set up'), false);
+  assert.equal('open' in W.techDetail('6b6b6b6b', 'a machine is being set up').attrs, false, 'closed, it stays closed');
+});
+
 test('on the local provider the checklist names a container, and has no wait for a pull docker never reports', () => {
   const W = pageFor({ name: 'local', words: LOCAL });
   const steps = labels(W, starting({}));
