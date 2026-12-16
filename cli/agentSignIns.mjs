@@ -215,7 +215,7 @@ export function osOf(platform) {
  */
 export function onPath(bin, { env = {}, platform = process.platform }) {
   const dirs = String(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
-  // Programs and cmd.exe scripts only: a PowerShell script is not one this command starts.
+  // A script is found too, so that the command can say why it is not started (commandFor).
   const exts = platform === 'win32' ? String(env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter((e) => /^\.(exe|cmd|bat|com)$/i.test(e)) : [''];
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -231,36 +231,27 @@ export function onPath(bin, { env = {}, platform = process.platform }) {
   return null;
 }
 
-// A path cmd.exe reads as nothing but a path: letters, digits, spaces and the few marks Windows paths use. Anything
-// cmd.exe treats as its own (& | < > ^ % ! " and the rest) is refused, so a folder on PATH named to look like a command
-// can never add one.
-const PLAIN_WINDOWS_PATH = /^[A-Za-z]:\\[A-Za-z0-9 _.\-()\\]+$/;
-
 /**
- * How to start a program the PATH found. On Windows an agent installed with npm is a `.cmd` (or `.bat`) script, which
- * only cmd.exe runs: spawn starts it by itself no more (EINVAL). Its arguments are this file's own fixed words (LOGIN),
- * never anything typed, and its path must be a plain one (PLAIN_WINDOWS_PATH) to go on cmd.exe's command line.
- * @returns {{file: string, args: string[], options: object}|{refused: string}}
+ * How to start a program the PATH found, or why it is not started. Never through a shell: on Windows that is a real
+ * program alone (.exe, .com). An agent installed with npm there is a `.cmd` script, which only cmd.exe runs, and a path
+ * from PATH is never put on a command line; its maker's own installer installs a program instead.
+ * @returns {{file: string, args: string[]}|{refused: string}}
  */
-export function commandFor(bin, args, { platform = process.platform, env = {} } = {}) {
-  const ext = platform === 'win32' ? path.extname(bin).toLowerCase() : '';
-  if (ext === '.cmd' || ext === '.bat') {
-    if (!PLAIN_WINDOWS_PATH.test(bin) || !args.every((a) => /^[a-z]+$/.test(a))) return { refused: `its path has characters cmd.exe would read as its own: ${bin}` };
-    return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`], options: { windowsVerbatimArguments: true } };
-  }
-  return { file: bin, args, options: {} };
+export function commandFor(bin, args, { platform = process.platform } = {}) {
+  if (platform === 'win32' && !/\.(exe|com)$/i.test(bin)) return { refused: `${path.basename(bin)} is a script (an install with npm), which this command does not start` };
+  return { file: bin, args };
 }
 
 function runInherited(spawn, bin, binArgs, { env, platform }) {
-  const how = commandFor(bin, binArgs, { platform, env });
+  const how = commandFor(bin, binArgs, { platform });
   if (how.refused) return Promise.resolve({ code: null, error: how.refused });
-  const { file, args, options } = how;
+  const { file, args } = how;
   return new Promise((resolve) => {
     // Its output goes to stderr, so --json's stdout stays this command's own lines. A spawn that throws (a program
     // Windows will not start this way) is said as a login that did not finish, never as a raw error.
     let child;
     try {
-      child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'], ...options });
+      child = spawn(file, args, { env, stdio: ['inherit', 2, 'inherit'] });
     } catch (err) {
       resolve({ code: null, error: err.code ?? 'it could not be started' });
       return;
@@ -300,14 +291,20 @@ async function loginCommand(ctx, id) {
   const saved = await savedAlready(ctx, id);
 
   let bin = onPath(how.bin, { env, platform });
+  const install = agents.setupGuide(id, osOf(platform)).steps[1].command ?? null;
+  // One this command will not start (an npm install's script on Windows): its maker's installer puts a program instead.
+  const scriptOnly = bin && commandFor(bin, how.args, { platform }).refused;
+  if (scriptOnly) {
+    throw fail(`${product} is installed here as ${scriptOnly.replace(/^\S+ is /, '')}. Install it with its maker's installer${install ? `:\n  ${install}\n` : ' '}then run this again.`, { code: EXIT.waiting, status: 'not-installed' });
+  }
   if (!bin) {
-    const install = agents.setupGuide(id, osOf(platform)).steps[1].command ?? null;
     if (!install) throw fail(`${product} is not installed on this computer. Install it from its maker's site, then run this again.`, { code: EXIT.waiting, status: 'not-installed' });
     const yes = ctx.ask ? await ctx.ask(`${product} is not installed on this computer. Install it with its maker's installer?\n  ${install}\n[y/N] `) : null;
     if (yes !== true) {
       throw fail(`${product} is not installed on this computer${yes === false ? ', and nothing was installed' : ''}. Install it with:\n  ${install}\nthen run this again.`, { code: EXIT.waiting, status: 'not-installed' });
     }
-    const shell = platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', install]] : ['sh', ['-c', install]];
+    // The registry's own installer line (shared/agents.cjs SETUP), never anything typed or found here.
+    const shell = platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-Command', install]] : ['sh', ['-c', install]];
     const ran = await runInherited(spawn, shell[0], shell[1], { env, platform });
     if (ran.code !== 0) throw fail(`${product}'s installer did not finish (${ran.error ?? `exit ${ran.code ?? ran.signal}`}). Nothing was sent.`, { status: 'install-failed' });
     bin = onPath(how.bin, { env, platform });
