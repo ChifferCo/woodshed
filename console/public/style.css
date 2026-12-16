@@ -1035,6 +1035,17 @@ button.set-fold-head:hover { background: var(--slate-tint); }
 .setup-guide { display: flex; flex-direction: column; gap: 12px; }
 .setup-guide-os { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .setup-guide-label { font-size: 12.5px; font-weight: 600; color: var(--sub); }
+/* A sign-in card's parts (designSystem/components/SettingsRows, "Sign-in cards"): Status, Sign in and a footer, each under
+   a small uppercase label (`.label`) and parted by a thin rule. What is saved is a two-column list. */
+.set-section { display: flex; flex-direction: column; gap: 12px; }
+.set-section + .set-section { padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.set-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 28px; }
+.set-section-foot { flex-direction: row; justify-content: flex-end; }
+.set-section-foot .btn-quiet { padding: 0; min-height: 0; }
+.set-facts { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; }
+.set-facts dt { color: var(--sub); }
+.set-facts dd { margin: 0; color: var(--ink); }
+.set-facts dd .pill { margin-right: 6px; }
 /* The setup guide's steps are numbered in a badge, so each step stands apart at a glance (designSystem/components/SetupGuide). */
 .setup-guide .cmd-steps { list-style: none; padding-left: 0; gap: 14px; counter-reset: setup-step; }
 .setup-guide .cmd-steps > li { counter-increment: setup-step; position: relative; padding-left: 36px; display: flex; flex-direction: column; gap: 6px; }

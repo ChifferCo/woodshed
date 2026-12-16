@@ -30,7 +30,21 @@ still says its value.
 - Steps to get something to paste show in full until it is saved, then fold under a `slate` line ("How to make a
   token"), as Commands to copy says: Claude Code's and Antigravity CLI's cards. The Codex, Grok Build and OpenCode cards
   open on the command line's one command instead, with the steps and the paste box on the Segmented's **By hand** side
-  (components/SetupGuide). Either way Remove sits beside Save and Show, and the reviews switch under them.
+  (components/SetupGuide).
+- **Sign-in cards** (Claude Code, Codex, Grok Build, OpenCode, Antigravity CLI) are the same three parts, each under a
+  small uppercase `.label` and parted by a `line-soft` rule (`.set-section`):
+  1. **Status**: what is saved, as a two-column list (`.set-facts`: the name in `sub`, the value in `ink`, 13px),
+     never sentences. **Saved** says what (a Claude token, a ChatGPT login, an API key, your own sign-in) or
+     **Nothing yet**; the date is on the pill. A row more where there is something to know: Codex's **Reviews can use
+     it** (until when), or **Reviews** with an `is-warn` **Expired** pill and one line on what runs meanwhile. Then
+     the card's switches (reviews, shared sessions).
+  2. **Sign in** (**Sign in again** once one is saved): for an agent the command line signs in, its Segmented of
+     **Woodshed CLI** and **By hand** on the label's own line, at its right (`.set-section-head`); otherwise the guide
+     (folded once one is saved) and the paste box.
+  3. A footer with **Remove token** or **Remove sign-in** (`btn-quiet`) at its right, once one is saved: apart from
+     what a person does most, and never beside Save.
+  The card's general line shows only while nothing is saved. A switch that waits for a sign-in says to save one
+  below.
 - One row per repo, never a strip of repo tabs: each repo's row says what the person keeps for it. Open, a repo shows
   one part at a time on a segmented control (Instructions, Env files, Your files), with a `•` on a part that holds
   something of theirs.

@@ -11,7 +11,7 @@
  li{counter-increment:s;position:relative;padding-left:36px;display:flex;flex-direction:column;gap:6px}
  li::before{content:counter(s);position:absolute;left:0;top:0;width:24px;height:24px;border-radius:999px;background:var(--slate-tint);color:var(--slate);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
  li+li{padding-top:14px;border-top:1px solid var(--line-soft)} li+li::before{top:14px}
- .head{font-size:13px;font-weight:600}
+ .head{display:flex;align-items:center;justify-content:space-between;gap:12px}.head>span{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--label)}
  p{margin:0}.t{font-weight:600;font-size:14.5px;line-height:24px}.note{font-size:12.5px;color:var(--sub)}
  .row{display:flex;gap:8px;align-items:center}
  code{padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--stopped);font-family:"Red Hat Mono",monospace;font-size:12.5px}
@@ -21,8 +21,7 @@
  .ok{background:var(--add-tint);color:var(--green)}.warn{background:var(--amber-tint);color:var(--amber-ink)}
  .check{font-size:13px}
 </style>
-<p class="head">Sign in</p>
-<div class="seg" role="group" aria-label="How to sign in to Codex"><button aria-pressed="false">Woodshed CLI</button><button aria-pressed="true">By hand</button></div>
+<div class="head"><span>Sign in</span><div class="seg" role="group" aria-label="How to sign in to Codex"><button aria-pressed="false">Woodshed CLI</button><button aria-pressed="true">By hand</button></div></div>
 <div class="os"><span>Your computer</span><div class="seg" role="group" aria-label="Your computer"><button aria-pressed="true">Mac</button><button aria-pressed="false">Windows</button><button aria-pressed="false">Linux</button></div></div>
 <p class="note">For each command: press Copy, paste it into Terminal with ⌘ V, and press Return.</p>
 <ol>

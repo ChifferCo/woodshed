@@ -36,9 +36,6 @@ hand. My settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode a
   (`btn btn-plain`) under the command, **First time? Set up the woodshed command line ▾** (or **Set it up on another
   computer ▾** once a command line is signed in), shows its steps and becomes **Hide the setup ▴**. By hand is this guide
   and the paste box, shown in full: OpenCode's says nothing of an API key, which its Save refuses (it takes OpenCode's own
-  `auth.json`). Remove sits beside Save and Show on every card.
-- The way to sign in has its own heading (`sub-head`): **Sign in**, or **Sign in again** once one is saved. Above it,
-  what is saved is a few rows (`set-rows`, as the Command line card's), never sentences: Codex's **Saved** (a ChatGPT
-  login or an API key; the date is on the pill) and **Reviews can use it until** (or **Reviews** with an `is-warn`
-  **Expired** pill and one line on what runs meanwhile). The card's general line ("Codex in New session…") shows only
-  while nothing is saved.
+  `auth.json`).
+- The guide is the card's **Sign in** part; the card around it (Status, Sign in, the footer with Remove) is
+  SettingsRows' "Sign-in cards".

@@ -150,26 +150,25 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests run Codex on the team\u2019s OpenAI key, not your plan`
         : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
-      !set && h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
-      // What is saved, as rows a person reads at a glance (the Command line card's rows), not sentences.
-      set && h('div', { class: 'set-rows' },
+      !set && h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team’s OpenAI key, if there is one.'),
+      statusSection([
         // When it was saved is on the pill already.
-        fact('Saved', me.codexAuth.kind === 'key' ? 'An API key' : login ? 'A ChatGPT login' : 'A sign-in'),
-        expired ? fact('Reviews', h('span', { class: 'pill is-warn' }, 'Expired'), 'They run on the team\u2019s OpenAI key until you sign in again, or a Codex session of yours stops. Sessions still work.')
-          : login && reviews && me.codexAuth.expiresAt ? fact('Reviews can use it until', W.when(me.codexAuth.expiresAt), 'A Codex session that stops saves a newer one.') : null),
-      ...signInParts({
+        ['Saved', !set ? 'Nothing yet' : me.codexAuth.kind === 'key' ? 'An API key' : login ? 'A ChatGPT login' : 'A sign-in'],
+        expired ? ['Reviews', h('span', null, h('span', { class: 'pill is-warn' }, 'Expired'), ' They run on the team’s OpenAI key until you sign in again, or a Codex session of yours stops. Sessions still work.')]
+          : login && reviews && me.codexAuth.expiresAt ? ['Reviews can use it', `Until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops renews it.`] : null,
+      ], codexReviewsSwitch()),
+      signInSection({
         id: 'codex', set, guideFor, input: codexInput,
         save: [
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('codex'), onclick: () => codexChange('/api/my/codex-auth', { value: codexInput.value }, 'Saved. Your next Codex session uses it.') }, 'Save'),
           revealButtonFor(codexInput),
         ],
-        remove: set && h('button', {
-          type: 'button', class: 'btn btn-quiet', disabled: busy.has('codex'), onclick: () => {
-            if (window.confirm('Remove your Codex sign-in? Codex sessions then run on the team key, if there is one.')) codexChange('/api/my/codex-auth/remove', {}, 'Removed.', 'Removing…');
-          },
-        }, 'Remove'),
       }),
-      codexReviewsSwitch(),
+      removeFooter(set && h('button', {
+        type: 'button', class: 'btn btn-quiet', disabled: busy.has('codex'), onclick: () => {
+          if (window.confirm('Remove your Codex sign-in? Codex sessions then run on the team key, if there is one.')) codexChange('/api/my/codex-auth/remove', {}, 'Removed.', 'Removing…');
+        },
+      }, 'Remove sign-in')),
       !me.available && noStore(),
       codexStatus);
   }
@@ -218,7 +217,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       : h('p', { class: 'sub' }, on
         ? `${onNote} The console adds it to ${a.name}\u2019s calls; it never goes into the review session.${a.signIn.rotates && id === 'grok' ? ' The console refreshes a login that has expired when none of your Grok sessions is running; otherwise it is not used for reviews until one of them stops.' : ''}`
         : `Off: ${a.name} never reviews your pull requests. There is no team key for it.`),
-      !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Save a sign-in below to turn this on.'));
   }
 
   function agentCard(id) {
@@ -239,22 +238,25 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           : optional ? `Save ${a.signIn.kinds} to use your own plan. Without one, ${a.name} runs on the team\u2019s key`
             : `Save ${a.signIn.kinds}, and New session offers ${a.name}`,
     },
-      h('p', { class: 'sub' }, optional
-        ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team\u2019s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
+      !set && h('p', { class: 'sub' }, optional
+        ? `${a.name} runs on your own sign-in when you save one here, which is your plan, and otherwise on the team’s key through the console, when it has one. In your My Woodshed sessions only: never in a shared session.`
         : `${a.name} runs only on your sign-in, in your My Woodshed sessions. Never in a shared session.`),
-      ...signInParts({
+      statusSection([
+        ['Saved', set ? 'Your own sign-in' : optional ? `Nothing yet: ${a.name} runs on the team’s key` : 'Nothing yet'],
+        ended ? ['Reviews', h('span', null, h('span', { class: 'pill is-warn' }, 'Expired'), ` ${a.name} is left out until it is refreshed.`)] : null,
+      ], agentReviewsSwitch(id)),
+      signInSection({
         id, set, guideFor, input: agentInputs[id],
         save: [
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has(id), onclick: () => agentChange(id, `/api/my/agent-auth/${id}`, { value: agentInputs[id].value }, `Saved. Your next ${a.name} session uses it.`) }, 'Save'),
           revealButtonFor(agentInputs[id]),
         ],
-        remove: set && h('button', {
-          type: 'button', class: 'btn btn-quiet', disabled: busy.has(id), onclick: () => {
-            if (window.confirm(optional ? `Remove your ${a.product} sign-in? New ${a.name} sessions run on the team\u2019s key until you save one again.` : `Remove your ${a.product} sign-in? New ${a.name} sessions are refused until you save one again.`)) agentChange(id, `/api/my/agent-auth/${id}/remove`, {}, 'Removed.', 'Removing…');
-          },
-        }, 'Remove'),
       }),
-      agentReviewsSwitch(id),
+      removeFooter(set && h('button', {
+        type: 'button', class: 'btn btn-quiet', disabled: busy.has(id), onclick: () => {
+          if (window.confirm(optional ? `Remove your ${a.product} sign-in? New ${a.name} sessions run on the team’s key until you save one again.` : `Remove your ${a.product} sign-in? New ${a.name} sessions are refused until you save one again.`)) agentChange(id, `/api/my/agent-auth/${id}/remove`, {}, 'Removed.', 'Removing…');
+        },
+      }, 'Remove sign-in')),
       !me.available && noStore(),
       agentStatus[id]);
   }
@@ -274,7 +276,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, on
         ? 'On: Codex reviews of your pull requests use your sign-in. It stays in the console. An expired ChatGPT login is skipped until a Codex session refreshes it.'
         : 'Off: those reviews use the team\u2019s OpenAI key, or Codex does not review.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a sign-in above to turn this on.'));
+      !saved && h('p', { class: 'why-off' }, 'Save a sign-in below to turn this on.'));
   }
 
   // Numbered steps for a card, each { text, command }: a command gets its own box and Copy, so copying one never
@@ -332,11 +334,6 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ];
   }
 
-  // One fact about a saved sign-in: its name, a line under it, and the value at the row's end.
-  function fact(name, value, help = null) {
-    return h('div', { class: 'set-row' }, h('div', null, h('div', { class: 'set-name' }, name), help && h('div', { class: 'set-help' }, help)), h('div', { class: 'set-value' }, value));
-  }
-
   // How each card signs in, as the person last picked it: the command line, or by hand (which takes an API key too). The
   // command line's installer runs on a Mac or Linux, so Windows starts on by hand.
   const signInWay = new Map();
@@ -368,27 +365,44 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ];
   }
 
+  // A sign-in card in three parts, the same on every agent (designSystem/components/SettingsRows, "Sign-in cards"):
+  // Status (what is saved, then the switches), Sign in (the ways to save one), and a footer with Remove.
+  function section(label, aside, ...body) {
+    return h('div', { class: 'set-section' }, h('div', { class: 'set-section-head' }, h('span', { class: 'label' }, label), aside), ...body);
+  }
+  // What is saved, as a two-column list: a name in `sub`, its value in `ink`.
+  function facts(...pairs) {
+    const shown = pairs.filter(Boolean);
+    return shown.length ? h('dl', { class: 'set-facts' }, shown.flatMap(([name, value]) => [h('dt', null, name), h('dd', null, value)])) : null;
+  }
+  function statusSection(rows, ...switches) {
+    return section('Status', null, facts(...rows), ...switches);
+  }
+  function removeFooter(remove) {
+    return remove ? h('div', { class: 'set-section set-section-foot' }, remove) : null;
+  }
+
   /**
-   * A sign-in card's way to save one. For an agent the command line signs in, a switch between the command line (the
-   * default) and by hand: the guide and the paste box, an API key's way too. Otherwise the guide and the box as before.
-   * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[], remove?: Element|false|null}} parts
-   *   `guideFor`: the steps by hand; `save`: Save and Show; `remove`: Remove, when one is saved
+   * A sign-in card's Sign in part. For an agent the command line signs in, a switch on the part's own line between the
+   * command line (the default) and by hand: the guide and the paste box, an API key's way too. Otherwise the guide (folded
+   * once one is saved) and the box.
+   * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[], label?: string}} parts
+   *   `guideFor`: the steps by hand; `save`: Save and Show; `label`: the box's, when not a sign-in's
    */
-  function signInParts({ id, set, guideFor, input, save, remove = null }) {
-    const label = h('label', { class: 'field-label', for: input.id }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in'));
-    // Remove beside Save and Show, as on every card; on the command line's side, where there is no box, alone.
-    const actions = h('div', { class: 'set-actions' }, ...save, remove);
-    const box = () => [h('div', { class: 'field-block' }, label, input, checkNote(id, input)), actions];
-    if (!CLI_SIGN_IN.includes(id)) return [set ? keptOpen(id, howTo('How to get a sign-in', guideFor({ picker: true }))) : guideFor({ picker: true }), label, input, checkNote(id, input), actions];
+  function signInSection({ id, set, guideFor, input, save, label: boxLabel = null, guideTitle = 'How to get a sign-in' }) {
+    const title = set ? 'Sign in again' : 'Sign in';
+    const label = h('label', { class: 'field-label', for: input.id }, h('span', null, boxLabel ?? (set ? 'Replace the sign-in' : 'Paste your sign-in')));
+    const box = [h('div', { class: 'field-block' }, label, input, checkNote(id, input)), h('div', { class: 'set-actions' }, ...save)];
+    if (!CLI_SIGN_IN.includes(id)) {
+      return section(title, null, set ? keptOpen(id, howTo(guideTitle, guideFor({ picker: true }))) : guideFor({ picker: true }), ...box);
+    }
     // Something typed in the box keeps the card on by hand, so a redraw never hides it.
     const way = input.value ? 'hand' : wayOf(id);
     const pick = (value) => { signInWay.set(id, value); render(); };
     // OpenCode's Save takes its own auth.json alone, never a provider's key (shared/agents.cjs, checkSignIn).
     const byHand = id === 'opencode' ? 'The steps by hand' : 'The steps by hand, or paste an API key';
     const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', byHand]], way, pick);
-    // Its own heading, so the way to sign in reads apart from what is saved above it.
-    const head = h('div', { class: 'sub-head' }, set ? 'Sign in again' : 'Sign in');
-    return [head, ways, ...(way === 'cli' ? [...cliSignIn(id, set), remove && h('div', { class: 'set-actions' }, remove)] : [guideFor({ picker: true }), ...box()])];
+    return section(title, ways, ...(way === 'cli' ? cliSignIn(id, set) : [guideFor({ picker: true }), ...box]));
   }
 
   function keptOpen(id, details) {
@@ -425,21 +439,21 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       id: 'claude', title: 'Claude', pill,
       value: set ? `Your own Claude plan${me.ownTokenForShared ? ', also for shared sessions you start' : ', for your My Woodshed sessions'}` : 'Save a token, and your My Woodshed sessions run on your own Claude plan',
     },
-      set ? keptOpen('claude', howTo('How to make a token', how)) : how,
-      h('label', { class: 'field-label', for: 'claude-token' }, h('span', null, set ? 'Replace the token' : 'Paste your token')),
-      tokenInput,
-      checkNote('claude', tokenInput),
-      h('div', { class: 'set-actions' },
-        h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('token'), onclick: () => change('/api/my/claude-token', { value: tokenInput.value }, 'Saved. Your next session uses it.') }, 'Save'),
-        revealButton(),
-        set && h('button', {
-          type: 'button', class: 'btn btn-quiet', disabled: busy.has('token'), onclick: () => {
-            if (window.confirm('Remove your Claude token? New My Woodshed sessions are refused until you save one again.')) {
-              change('/api/my/claude-token/remove', {}, 'Removed.', 'Removing…');
-            }
-          },
-        }, 'Remove')),
-      sharedSwitch(),
+      statusSection([['Saved', set ? 'A Claude token' : 'Nothing yet']], sharedSwitch()),
+      signInSection({
+        id: 'claude', set, guideFor: () => how, input: tokenInput, guideTitle: 'How to make a token', label: set ? 'Replace the token' : 'Paste your token',
+        save: [
+          h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('token'), onclick: () => change('/api/my/claude-token', { value: tokenInput.value }, 'Saved. Your next session uses it.') }, 'Save'),
+          revealButton(),
+        ],
+      }),
+      removeFooter(set && h('button', {
+        type: 'button', class: 'btn btn-quiet', disabled: busy.has('token'), onclick: () => {
+          if (window.confirm('Remove your Claude token? New My Woodshed sessions are refused until you save one again.')) {
+            change('/api/my/claude-token/remove', {}, 'Removed.', 'Removing…');
+          }
+        },
+      }, 'Remove token')),
       !me.available && noStore(),
       status);
   }
@@ -459,7 +473,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       h('p', { class: 'sub' }, on
         ? 'On: shared sessions you start, and questions you ask the bot in Slack, run on your plan. Everyone can see and type into the shared sessions; a question is yours alone to open in the console, and anyone in its Slack thread can follow up there, on your plan. Your token stays in the console.'
         : 'Off: those sessions run on the team key.'),
-      !saved && h('p', { class: 'why-off' }, 'Save a token above to turn this on.'),
+      !saved && h('p', { class: 'why-off' }, 'Save a token below to turn this on.'),
       setByAdmin());
   }
 
