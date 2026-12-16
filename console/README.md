@@ -19,7 +19,7 @@ session list and its live stream, with no model call (`public/home.cjs`, designS
 column, filling the width, is your orchestrator's conversation (The orchestrator, below): its own Chat, with its word on
 the head linking to My settings, Resume when it is stopped, and among its messages a quiet mark for each change among
 your sessions while the page was open, which the page draws and never sends to it. On the right, your **Inbox**: what
-needs you, and nothing the rail already lists. Its head is `Inbox` and its count, then **⤢**, which opens it as a page
+needs you as cards, and under them every session of yours. Its head is `Inbox` and its count, then **⤢**, which opens it as a page
 (`/home?view=list`), and **▸|**, which hides it, which the browser remembers. The divider on its left edge drags its
 width, with a pointer or the arrow keys (Home and End to its limits; neither the panel under 300px nor the chat under
 320px), and a double-click puts back the default; the browser keeps a width for the Inbox and another for a session's
@@ -28,10 +28,14 @@ Needs a fix, each shown only when it holds something, hold a card per session (o
 share one): a Needs you card quotes the question and has an **Answer** box where a message reaches the session; a
 Ready to merge card says what the review and checks say, as far as the console has read them, with **View on GitHub
 ↗**; a Needs a fix card says what failed and whether its session is on it, with **Tell it to fix** (fixed words: what
-failed and where to read why). Each sends to that session as its own message box sends. Under them, `That's all that
-needs you`; with nothing, `Nothing needs you.` A card's name or **Open chat** puts that session's own Chat in the
+failed and where to read why). Each sends to that session as its own message box sends. With no card, `Nothing needs you.` Under the cards,
+**Your sessions**: every session of yours in the rail's Mine zones, Running, Idle, Finished, Stopped and Reviews and QA
+(Needs you's sessions are the cards above), flat, on the project the rail's Filter picks; a compact row each with its
+dot, tag, status word and pull request chip, the whole row one button that opens the session in the panel (cmd or ctrl
+for its page in a new tab). Stopped and Reviews and QA start folded; the browser keeps each zone's fold for you
+(`woodshed-home-list-folds:<login>`). ‹ back from a session puts the list back where it was scrolled. A card's name, **Open chat** or a row puts that session's own Chat in the
 panel, with a way back, its ⋯ menu, links to its page's tabs, and Resume for a stopped one (in the head, or Chat's foot
-under a kept conversation); a cmd, ctrl, shift or middle click opens its page in a new tab instead. Only the Inbox
+under a kept conversation); a cmd, ctrl, shift or middle click opens its page in a new tab instead. Only the panel
 opens a session there: the rail navigates on Home as on every other page, a card's click going to that session's page
 (`/s/<id>`), and its open outline is the page you are on, Home's own entry while Home shows. The address says which
 session the panel shows, `/home?session=<id>`, so a reload or a shared link keeps it. On a phone the panel is a sheet over the chat. `/` stays New session. Your avatar menu (My settings, the console's pages, Sign out) is at the foot of the rail and opens upward. Beside it, **Cards | Rows** picks the rail's layout for that browser (`woodshed-rail-layout`): Rows lists each session on one line (title, tag, status word, newest pull request or issue, ⋯) and leaves the rest to its hover card, and Extend to ⋯. A phone keeps its own list, and a touch screen the cards.
