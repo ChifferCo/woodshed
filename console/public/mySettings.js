@@ -160,13 +160,12 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has('codex'), onclick: () => codexChange('/api/my/codex-auth', { value: codexInput.value }, 'Saved. Your next Codex session uses it.') }, 'Save'),
           revealButtonFor(codexInput),
         ],
-      }),
-      set && h('div', { class: 'set-actions' },
-        h('button', {
+        remove: set && h('button', {
           type: 'button', class: 'btn btn-quiet', disabled: busy.has('codex'), onclick: () => {
             if (window.confirm('Remove your Codex sign-in? Codex sessions then run on the team key, if there is one.')) codexChange('/api/my/codex-auth/remove', {}, 'Removed.', 'Removing…');
           },
-        }, 'Remove')),
+        }, 'Remove'),
+      }),
       codexReviewsSwitch(),
       !me.available && noStore(),
       codexStatus);
@@ -246,13 +245,12 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
           h('button', { type: 'button', class: 'btn btn-open', disabled: !me.available || busy.has(id), onclick: () => agentChange(id, `/api/my/agent-auth/${id}`, { value: agentInputs[id].value }, `Saved. Your next ${a.name} session uses it.`) }, 'Save'),
           revealButtonFor(agentInputs[id]),
         ],
-      }),
-      set && h('div', { class: 'set-actions' },
-        h('button', {
+        remove: set && h('button', {
           type: 'button', class: 'btn btn-quiet', disabled: busy.has(id), onclick: () => {
             if (window.confirm(optional ? `Remove your ${a.product} sign-in? New ${a.name} sessions run on the team\u2019s key until you save one again.` : `Remove your ${a.product} sign-in? New ${a.name} sessions are refused until you save one again.`)) agentChange(id, `/api/my/agent-auth/${id}/remove`, {}, 'Removed.', 'Removing…');
           },
-        }, 'Remove')),
+        }, 'Remove'),
+      }),
       agentReviewsSwitch(id),
       !me.available && noStore(),
       agentStatus[id]);
@@ -364,19 +362,22 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   /**
    * A sign-in card's way to save one. For an agent the command line signs in, a switch between the command line (the
    * default) and by hand: the guide and the paste box, an API key's way too. Otherwise the guide and the box as before.
-   * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[]}} parts
-   *   `guideFor`: the steps by hand; `save`: Save and Show
+   * @param {{id: string, set: boolean, guideFor: (opts: {picker: boolean}) => Element, input: Element, save: Element[], remove?: Element|false|null}} parts
+   *   `guideFor`: the steps by hand; `save`: Save and Show; `remove`: Remove, when one is saved
    */
-  function signInParts({ id, set, guideFor, input, save }) {
+  function signInParts({ id, set, guideFor, input, save, remove = null }) {
     const label = h('label', { class: 'field-label', for: input.id }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in'));
-    const actions = h('div', { class: 'set-actions' }, ...save);
+    // Remove beside Save and Show, as on every card; on the command line's side, where there is no box, alone.
+    const actions = h('div', { class: 'set-actions' }, ...save, remove);
     const box = () => [h('div', { class: 'field-block' }, label, input, checkNote(id, input)), actions];
     if (!CLI_SIGN_IN.includes(id)) return [set ? keptOpen(id, howTo('How to get a sign-in', guideFor({ picker: true }))) : guideFor({ picker: true }), label, input, checkNote(id, input), actions];
     // Something typed in the box keeps the card on by hand, so a redraw never hides it.
     const way = input.value ? 'hand' : wayOf(id);
     const pick = (value) => { signInWay.set(id, value); render(); };
-    const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', 'The steps by hand, or paste an API key']], way, pick);
-    return [ways, ...(way === 'cli' ? cliSignIn(id, set) : [guideFor({ picker: true }), ...box()])];
+    // OpenCode's Save takes its own auth.json alone, never a provider's key (shared/agents.cjs, checkSignIn).
+    const byHand = id === 'opencode' ? 'The steps by hand' : 'The steps by hand, or paste an API key';
+    const ways = seg(`How to sign in to ${A.agent(id).product}`, [['cli', 'Woodshed CLI', 'One command in a terminal'], ['hand', 'By hand', byHand]], way, pick);
+    return [ways, ...(way === 'cli' ? [...cliSignIn(id, set), remove && h('div', { class: 'set-actions' }, remove)] : [guideFor({ picker: true }), ...box()])];
   }
 
   function keptOpen(id, details) {

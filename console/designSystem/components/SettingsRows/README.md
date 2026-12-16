@@ -28,7 +28,9 @@ still says its value.
 - A row that removes things has its name in `bad`; its button is inside, outlined in `bad`. Never a red border on the
   group.
 - Steps to get something to paste show in full until it is saved, then fold under a `slate` line ("How to make a
-  token"), as Commands to copy says.
+  token"), as Commands to copy says: Claude Code's and Antigravity CLI's cards. The Codex, Grok Build and OpenCode cards
+  open on the command line's one command instead, with the steps and the paste box on the Segmented's **By hand** side
+  (components/SetupGuide). Either way Remove sits beside Save and Show, and the reviews switch under them.
 - One row per repo, never a strip of repo tabs: each repo's row says what the person keeps for it. Open, a repo shows
   one part at a time on a segmented control (Instructions, Env files, Your files), with a `•` on a part that holds
   something of theirs.

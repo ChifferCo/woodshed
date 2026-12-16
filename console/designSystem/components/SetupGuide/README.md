@@ -1,5 +1,5 @@
-The setup guide walks a person who has never opened a terminal through setting an agent up on their own computer. My
-settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode and Antigravity CLI (`guide` in
+The setup guide walks a person who has never opened a terminal through setting an agent up on their own computer, by
+hand. My settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode and Antigravity CLI (`guide` in
 `public/mySettings.js`, `.setup-guide` in `public/style.css`). The words and commands come from `shared/agents.cjs`
 (`setupGuide`, `pasteCheck`), so every agent says the same thing the same way.
 
@@ -24,11 +24,13 @@ settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode and Antigr
   It names the usual mistakes in words: a command pasted in place of what it printed, half a token that wrapped, an API
   key where a plan's token goes, a file cut short. It never disables Save: the console's own check decides, and says
   why when it refuses.
-- Once a sign-in is saved the guide folds under **How to get a sign-in** (or **How to make a token**), as before.
+- On Claude Code's and Antigravity CLI's cards, the guide shows in full until a sign-in is saved, then folds under **How
+  to get a sign-in** (or **How to make a token**). The Codex, Grok Build and OpenCode cards put it on **By hand**, below.
 - **The command line's way first.** For an agent `woodshed sign-in` signs in (Codex, Grok Build, OpenCode), the card
   opens on a Segmented of **Woodshed CLI** and **By hand** (Windows opens on By hand: the command line's installer runs on
   a Mac or Linux). Woodshed CLI is one `form-note` sentence and the command with **Copy**. Setting the command line up
   (Open Terminal, its install line, `woodshed login`) is optional, once on each computer: an outline button
   (`btn btn-plain`) under the command, **First time? Set up the woodshed command line ▾** (or **Set it up on another
   computer ▾** once a command line is signed in), shows its steps and becomes **Hide the setup ▴**. By hand is this guide
-  and the paste box.
+  and the paste box, shown in full: OpenCode's says nothing of an API key, which its Save refuses (it takes OpenCode's own
+  `auth.json`). Remove sits beside Save and Show on every card.

@@ -274,9 +274,13 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
 - A command a person runs on their own computer is a `value-box` in mono, one argument a line, with its own **Copy**
   (`btn-plain`) beside it and a `meta` line above saying when to use it. Two commands never share a box: copying one
   must never run the other.
-- Steps a person follows to get something to paste (My settings' Claude, Codex, Grok Build and OpenCode cards) are a numbered list
+- Steps a person follows to get something to paste (My settings' sign-in cards, by hand) are a numbered list
   (`cmd-steps`, its numbers in `meta`, 600): each step a line of `ink` text, its command in its own box under it. What
   the step does with the output ("Paste it below and press Save") is its own step, never folded into a sentence.
+- Where one command does the whole job, it leads, and the steps are the other way in: My settings' Codex, Grok Build
+  and OpenCode cards open on `woodshed sign-in <agent>` and its **Copy**, behind a Segmented of **Woodshed CLI** and **By
+  hand** (components/SetupGuide). What the command needs once on each computer (installing the command line, signing it
+  in) is under an outline button that shows and hides it, never a fold that reads as a link.
 - Commands a person needs again after the first time stay on the page under a fold (`<details>`, its summary in
   `slate`, 600): Restore a dump's **How to make a dump**. Open before first use, folded after.
 
