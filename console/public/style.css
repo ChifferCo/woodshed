@@ -1035,7 +1035,14 @@ button.set-fold-head:hover { background: var(--slate-tint); }
 .setup-guide { display: flex; flex-direction: column; gap: 12px; }
 .setup-guide-os { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .setup-guide-label { font-size: 12.5px; font-weight: 600; color: var(--sub); }
-.setup-guide .cmd-steps li + li { padding-top: 10px; border-top: 1px solid var(--line-soft); }
+/* The setup guide's steps are numbered in a badge, so each step stands apart at a glance (designSystem/components/SetupGuide). */
+.setup-guide .cmd-steps { list-style: none; padding-left: 0; gap: 14px; counter-reset: setup-step; }
+.setup-guide .cmd-steps > li { counter-increment: setup-step; position: relative; padding-left: 36px; display: flex; flex-direction: column; gap: 6px; }
+.setup-guide .cmd-steps > li::before { content: counter(setup-step); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 999px; background: var(--slate-tint); color: var(--slate); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.setup-guide .cmd-steps > li + li { padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.setup-guide .cmd-steps > li + li::before { top: 14px; }
+.setup-guide .cmd-steps .cmd-step-title { font-size: 14.5px; line-height: 24px; }
+.setup-guide .cmd-steps li > .form-note { margin-top: 0; }
 .paste-check { margin: 6px 0 0; font-size: 13px; color: var(--ink); line-height: 1.5; }
 .paste-check .pill { margin-right: 4px; }
 .restore-cmd { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

@@ -310,6 +310,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const g = A.setupGuide(id, setupOs);
     return h('div', { class: 'setup-guide' },
       picker && osPicker(),
+      h('p', { class: 'form-note' }, g.run),
       steps(...g.steps),
       (g.alt || after) && h('p', { class: 'form-note' }, [g.alt, after].filter(Boolean).join(' ')));
   }
@@ -349,7 +350,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const computers = (me.cli?.tokens ?? []).map((t) => t.name);
     const setUp = h('div', { class: 'setup-guide' }, osPicker(), setupOs === 'windows'
       ? h('p', { class: 'form-note' }, 'The woodshed command line runs on a Mac or Linux. On Windows, sign in by hand.')
-      : steps(A.setupGuide(id, setupOs).steps[0], ...cliSetUpSteps()));
+      : [h('p', { class: 'form-note' }, A.setupGuide(id, setupOs).run), steps(A.setupGuide(id, setupOs).steps[0], ...cliSetUpSteps())]);
     // Setting the command line up is optional, once on each computer: an outline button shows and hides its steps, and
     // stays as the person left it across redraws.
     const key = `${id}-cli-setup`;

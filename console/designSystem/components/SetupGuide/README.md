@@ -6,7 +6,10 @@ hand. My settings' sign-in rows use it for Claude, Codex, Grok Build, OpenCode a
 - **Your computer** first: a Segmented of **Mac**, **Windows** and **Linux**. It opens on the computer the browser runs on
   (`setupOsOf`), and a pick is kept in this browser (`woodshed-setup-os`) for every row, since a person sets up their
   agents on one computer. It only changes what the steps show: nothing is saved on the console.
-- Then five numbered steps (`.cmd-steps`), each with a bold title (`cmd-step-title`, `ink` 600), one line saying what to
+- Then one `form-note` line saying once how to run a command (**For each command: press Copy, paste it into Terminal with
+  ⌘ V, and press Return**, in the computer's own words), so no step repeats it.
+- Then five numbered steps (`.cmd-steps`), each number in a round badge (24px, `slate` on `slate-tint`, 700) so each step
+  stands apart at a glance, each with a bold title (`cmd-step-title`, `ink` 600), one short line saying what to
   do, the command in its own box with **Copy** where there is one (Commands to copy), and a `form-note` saying what they
   should see when it worked, or what to do when it did not. A `line-soft` rule parts the steps.
   1. **Open Terminal** (PowerShell on Windows): the keys that open it.

@@ -172,8 +172,9 @@ test('setup steps: every agent, on every computer, opens the terminal, installs,
   // OpenCode has no Windows installer line: the step says where to get it instead.
   assert.equal(agents.setupGuide('opencode', 'windows').steps[1].command, undefined);
   assert.match(agents.setupGuide('opencode', 'windows').steps[1].text, /opencode\.ai\/download/);
-  assert.match(agents.setupGuide('opencode', 'windows').steps[2].text, /^Press Copy, click in PowerShell, paste with Ctrl V and press Enter\./);
-  assert.match(agents.setupGuide('opencode', 'mac').steps[2].text, /^Paste this the same way/);
+  assert.equal(agents.setupGuide('opencode', 'windows').run, 'For each command: press Copy, paste it into PowerShell with Ctrl V, and press Enter.');
+  assert.equal(agents.setupGuide('codex', 'mac').run, 'For each command: press Copy, paste it into Terminal with \u2318 V, and press Return.');
+  assert.match(agents.setupGuide('opencode', 'mac').steps[2].text, /^Pick a provider/);
   // agy keeps its login in the keyring unless told to write the file this page takes.
   assert.equal(agents.setupGuide('antigravity', 'windows').steps[2].command, '$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"; agy');
   // The paste into this page is the browser's keys, not the terminal's.
