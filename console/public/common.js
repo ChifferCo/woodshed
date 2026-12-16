@@ -218,6 +218,24 @@
     return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
   }
 
+  // What a wait for room says, for someone who is no engineer: the provider's why and how long, then the console's own
+  // line, the same on every provider, that it starts by itself and that room is everyone's, not theirs to fix. The
+  // launcher's reason is for an engineer: the page folds it under Technical detail, without the convention's prefix.
+  const NO_ROOM_PROMISE = ['It starts by itself:', ' nothing to do on your side. Room is shared by everyone, so it isn\'t about how many sessions you have.'];
+  function noRoomWords(s) {
+    const words = PROVIDER_WORDS.noRoom ?? {};
+    const technical = typeof s.error === 'string' ? s.error.replace(/^Capacity is unavailable:\s*/, '').trim() : '';
+    return { title: words.title ?? 'Waiting for room to start', detail: words.detail ?? '', promise: NO_ROOM_PROMISE, technical: technical || null };
+  }
+
+  // The reason folded under Technical detail. A wait with steps is drawn again every second for its clock, so whether
+  // each session's fold is open is kept here, not in the element, or it would close within a second of opening.
+  const techOpen = new Set();
+  function techDetail(id, text) {
+    return h('details', { class: 'tech-detail', open: techOpen.has(id), ontoggle: (e) => { if (e.target.open) techOpen.add(id); else techOpen.delete(id); } },
+      h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, text));
+  }
+
   function ordinal(n) {
     const teen = n % 100 >= 11 && n % 100 <= 13;
     const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10];
@@ -834,7 +852,7 @@
   // The line under a card's title: claude's last message, or what the console knows.
   function lastLine(s) {
     if (s.status === 'failed') return { who: 'console', text: s.error || 'The container did not start.', error: true };
-    if (waitsForProvider(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room.' };
+    if (waitsForProvider(s)) return { who: 'console', text: PROVIDER_WORDS.noRoom?.line ?? 'Waiting for room, starts by itself.' };
     if (s.status === 'queued') return { who: 'console', text: s.owner ? 'Waiting in line for one of your slots.' : 'Waiting for a free slot.' };
     if (s.status === 'starting') return { who: 'console', text: 'Starting the container and checking out the branch.' };
     if (s.status === 'stopping') return { who: 'console', text: 'Pushing work in progress, then stopping.' };
@@ -2413,7 +2431,7 @@
   window.Woodshed = {
     fitField, embeddedPane: EMBEDDED,
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
-    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
+    h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
     GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,

@@ -650,7 +650,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       if (shown.stateWord !== lastWord && (s.status === 'queued' || s.status === 'starting')) {
         lastWord = shown.stateWord;
         if (json) emit({ event: 'status', id, status: s.status, state: shown.state });
-        else if (s.status === 'queued') say(s.retryAt ? 'Waiting for room to start it: the console tries again every minute.' : 'Waiting in line: you have as many sessions running as the console allows. It starts when one stops.');
+        else if (s.status === 'queued') say(s.retryAt ? 'Waiting for room: it starts by itself, usually within a few minutes. Nothing to do on your side.' : 'Waiting in line: you have as many sessions running as the console allows. It starts when one stops.');
         else if (s.status === 'starting') say('Starting:');
       }
       const at = s.startSteps && typeof s.startSteps === 'object' ? s.startSteps : {};

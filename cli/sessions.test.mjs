@@ -362,6 +362,14 @@ test('session new ends waiting on a person when the session needs them, and fail
   assert.doesNotMatch(noWait.out, /Waiting/);
 });
 
+test('session new says a wait for room starts by itself, with nothing to do on the person\'s side', async (t) => {
+  const room = await consoleFor(t, { script: [{ status: 'queued', retryAt: iso(Date.now() + 60_000), error: 'Capacity is unavailable: no room' }, { status: 'starting', startedAt: iso(T0) }, { status: 'running', state: 'working' }] });
+  const waited = await room.run(['session', 'new', 'go']);
+  assert.equal(waited.code, EXIT.done, waited.err);
+  assert.match(waited.out, /\nWaiting for room: it starts by itself, usually within a few minutes\. Nothing to do on your side\.\n/);
+  assert.doesNotMatch(waited.out, /Waiting in line/);
+});
+
 test('session new with no --repo starts on the default the person saved, not the console\'s', async (t) => {
   const c = await consoleFor(t, { savedDefault: 'tools', script: [{ status: 'running', state: 'working' }] });
   assert.equal((await c.run(['session', 'new', '--no-wait', 'go'])).code, EXIT.done);

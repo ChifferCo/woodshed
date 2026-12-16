@@ -481,8 +481,11 @@ begins "Getting a machine from AWS", "Waiting for AWS to start it" and "Pulling
 the session image" on AWS, and "Starting a container" and "Booting the
 container" on the local provider, which has no wait for a pull of its own.
 
-A start waiting for room shows the provider's `noRoom` title and detail. When
-the launcher can say how the wait is going (its optional `progress`,
+A start waiting for room shows the provider's `noRoom` title and detail, then
+the console's own line that it starts by itself, with nothing to do on the
+person's side since room is shared by everyone (`noRoomWords` in
+`public/common.js`), and the launcher's reason folded under Technical detail.
+When the launcher can say how the wait is going (its optional `progress`,
 `providers/README.md`), the page shows its steps under them, as the start's
 checklist: each step's seconds, the current one counting, a failed one with
 what stopped it, and the wait's clock. The fleet reads it every couple of
