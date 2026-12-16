@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesReviewHeading, parseReviewReport, leftOutNote, notFormalReviewNote, reviewEndedComment, reviewHeading, reviewRunningComment } from './reviewSessions.mjs';
+import { matchesReviewHeading, parseReviewReport, leftOutNote, notFormalReviewNote, reviewDoneComment, reviewEndedComment, reviewHeading, reviewNotes, reviewRunningComment } from './reviewSessions.mjs';
 
 const SHA = 'a'.repeat(40);
 const body = (over = {}) => JSON.stringify({
@@ -81,6 +81,20 @@ test('leftOutNote links the page that says why, only where the comment may name 
   assert.equal(leftOutNote([{ agent: 'grok' }, { agent: 'codex' }], { consoleUrl }),
     'Grok Build was left out of this review. The author can see why on My settings (https://console.example/settings). Codex was left out of this review. An admin of the console can see why on Console settings (https://console.example/console-settings).');
   assert.equal(leftOutNote([{ agent: 'codex' }], { consoleUrl: null }), 'Codex was left out of this review.');
+});
+
+test('a review whose Codex ran on the team key in place of the author\'s sign-in says so, and nothing of why', () => {
+  const note = 'Codex ran on the team\u2019s OpenAI key, not the author\u2019s own sign-in, which the console could not use: the author can see why on My settings.';
+  assert.equal(reviewNotes({ codexTeamKey: true }), note);
+  assert.equal(reviewNotes({ codexTeamKey: true }, { consoleUrl: 'https://console.example/' }),
+    'Codex ran on the team\u2019s OpenAI key, not the author\u2019s own sign-in, which the console could not use: the author can see why on My settings (https://console.example/settings).');
+  assert.equal(reviewNotes({ leftOut: [{ agent: 'grok' }], codexTeamKey: true }), `Grok Build was left out of this review. The author can see why on My settings. ${note}`);
+  assert.equal(reviewNotes({}), '');
+  assert.ok(reviewRunningComment({ sessionUrl: null, agents: ['claude', 'codex'], codexTeamKey: true }).includes(note));
+  assert.ok(reviewEndedComment({ reason: 'the session wrote no verdict (Codex: its plan or API usage limit looks used up (check the plan or billing behind its sign-in))', sessionUrl: null, codexTeamKey: true }).includes(note),
+    'a usage limit beside it reads as the team key\'s, not the author\'s plan');
+  assert.ok(reviewDoneComment({ conclusion: 'APPROVE', tier: 'Low', codexTeamKey: true }).includes(note));
+  assert.ok(!reviewDoneComment({ conclusion: 'APPROVE', tier: 'Low' }).includes('team'));
 });
 
 test('notFormalReviewNote carries the missing step, and is empty when nothing is missing', () => {

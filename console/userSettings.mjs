@@ -28,6 +28,7 @@ import { SETTINGS, settingProblem } from './consoleSettings.mjs';
 import agents from '../shared/agents.cjs';
 import { secretContent } from '../shared/secretLike.mjs';
 import { checkOrchestrator, ORCHESTRATOR_DEFAULTS } from './orchestrator.mjs';
+import { codexSignInFacts } from './codexModels.mjs';
 const { loginKey } = logins;
 
 // Who may review a person's pull requests, as reviewAgents.mjs reads it: a preset's name, or reviewers joined with `+`
@@ -236,6 +237,10 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     const changes = {};
     if (Boolean(token) !== Boolean(record?.claudeTokenAt)) changes.claudeTokenAt = token ? at : null;
     if (Boolean(codex) !== Boolean(record?.codexAuthAt)) changes.codexAuthAt = codex ? at : null;
+    // What My settings says of it (codexFacts): a sign-in written straight into the store, or saved before the record
+    // kept this, is read here.
+    const facts = codexFacts(codex);
+    if (facts.codexAuthKind !== (record?.codexAuthKind ?? null) || facts.codexAuthExpiresAt !== (record?.codexAuthExpiresAt ?? null)) Object.assign(changes, facts);
     const ownAt = { ...record?.agentAuthAt };
     let ownChanged = false;
     agents.OWN_SIGN_IN_AGENTS.forEach((id, i) => {
@@ -264,12 +269,28 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     });
   }
 
+  // A saved Codex sign-in's kind and, for a ChatGPT login, when the access token in the console's copy runs out: kept on
+  // the record so the page can say it without reading the secret. Never the sign-in itself.
+  function codexFacts(saved) {
+    const { kind, expiresAt } = codexSignInFacts(saved);
+    return { codexAuthKind: kind, codexAuthExpiresAt: expiresAt };
+  }
+
+  // `expired` is the console's copy of a ChatGPT login run out: Codex sessions renew it themselves, but reviews and the
+  // model catalog cannot (reviewAgents.mjs ownCodex), and run on the team key or none until it is saved again.
+  function codexView(record) {
+    const set = Boolean(record?.codexAuthAt);
+    const kind = set ? record?.codexAuthKind ?? null : null;
+    const expiresAt = kind === 'login' ? record?.codexAuthExpiresAt ?? null : null;
+    return { set, savedAt: record?.codexAuthAt ?? null, kind, expiresAt, expired: Boolean(expiresAt && Date.parse(expiresAt) <= now()) };
+  }
+
   function requireSecrets() {
     if (!secrets) throw Object.assign(new Error('this console has no secret store, so My settings cannot be saved'), { shown: true });
   }
 
   /**
-   * @returns {{claudeToken: {set: boolean, savedAt: string|null}, codexAuth: {set: boolean, savedAt: string|null}, files: Record<string, {custom: boolean, savedAt: string|null}>,
+   * @returns {{claudeToken: {set: boolean, savedAt: string|null}, codexAuth: {set: boolean, savedAt: string|null, kind: 'key'|'login'|null, expiresAt: string|null, expired: boolean}, files: Record<string, {custom: boolean, savedAt: string|null}>,
    *            setUp: boolean, available: boolean}}
    */
   function view(login) {
@@ -281,7 +302,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     const github = record?.github;
     return {
       claudeToken: { set: Boolean(record?.claudeTokenAt), savedAt: record?.claudeTokenAt ?? null },
-      codexAuth: { set: Boolean(record?.codexAuthAt), savedAt: record?.codexAuthAt ?? null },
+      codexAuth: codexView(record),
       // Each agent that runs on its owner's own sign-in alone (shared/agents.cjs): whether one is saved.
       agentAuth: Object.fromEntries(agents.OWN_SIGN_IN_AGENTS.map((id) => [id, { set: Boolean(record?.agentAuthAt?.[id]), savedAt: record?.agentAuthAt?.[id] ?? null }])),
       ownTokenForShared: record?.ownTokenForShared !== false,
@@ -426,14 +447,15 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     requireSecrets();
     const auth = checkCodexAuth(value);
     await secrets.save(userSecretName(login, CODEX_AUTH), auth, `Woodshed: @${login}'s Codex sign-in, for their My Woodshed Codex sessions only`);
-    touch(login, { codexAuthAt: new Date(now()).toISOString() });
-    console.log('userSettings: Codex sign-in saved', { login, apiKey: !auth.startsWith('{') });
+    const facts = codexFacts(auth);
+    touch(login, { codexAuthAt: new Date(now()).toISOString(), ...facts });
+    console.log('userSettings: Codex sign-in saved', { login, apiKey: !auth.startsWith('{'), expiresAt: facts.codexAuthExpiresAt });
   }
 
   async function removeCodexAuth(login) {
     requireSecrets();
     await secrets.remove(userSecretName(login, CODEX_AUTH));
-    touch(login, { codexAuthAt: null });
+    touch(login, { codexAuthAt: null, ...codexFacts(null) });
     console.log('userSettings: Codex sign-in removed', { login });
   }
 

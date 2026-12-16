@@ -59,10 +59,10 @@ function resolvedOf(raw) {
  * @param {{sessionUrl: string|null, agents?: string[]}} args
  * @returns {string}  the review's comment while its session runs, replaced by the review's own comment when it ends
  */
-export function reviewRunningComment({ sessionUrl, agents = ['claude'], leftOut = null }) {
+export function reviewRunningComment({ sessionUrl, agents = ['claude'], leftOut = null, codexTeamKey = false }) {
   const where = sessionUrl ? `[a Woodshed session](${sessionUrl})` : 'a Woodshed session';
   const who = agents.length === 1 && agents[0] === 'claude' ? '' : ` with ${reviewerNames(agents)}`;
-  const left = leftOutNote(leftOut);
+  const left = reviewNotes({ leftOut, codexTeamKey });
   return `**Reviewing**${who} in ${where}: the review and its merge risk follow here when it ends.${left ? ` ${left}` : ''} ${SPINNER_HTML}\n`;
 }
 
@@ -70,9 +70,10 @@ export function reviewRunningComment({ sessionUrl, agents = ['claude'], leftOut 
  * @param {{reason: string, sessionUrl: string|null}} args
  * @returns {string}  the review's comment when its session ended without a review
  */
-export function reviewEndedComment({ reason, sessionUrl, leftOut = null }) {
+export function reviewEndedComment({ reason, sessionUrl, leftOut = null, codexTeamKey = false }) {
   const where = sessionUrl ? ` ([session](${sessionUrl}))` : '';
-  return `⚠️ **The review did not finish**${where}: ${codeSpan(reason)}. A new commit starts another.${leftOutNote(leftOut) ? ` ${leftOutNote(leftOut)}` : ''}\n`;
+  const notes = reviewNotes({ leftOut, codexTeamKey });
+  return `⚠️ **The review did not finish**${where}: ${codeSpan(reason)}. A new commit starts another.${notes ? ` ${notes}` : ''}\n`;
 }
 
 /** The reason quotes what the session met, a project file's unknown key among it, so it goes in as code: a link, an
@@ -88,9 +89,28 @@ function codeSpan(text) {
  * @param {{conclusion: string, tier: string|null}} args
  * @returns {string}  the review's comment when it reported a verdict but wrote no comment of its own
  */
-export function reviewDoneComment({ conclusion, tier, leftOut = null }) {
+export function reviewDoneComment({ conclusion, tier, leftOut = null, codexTeamKey = false }) {
   const verdict = { APPROVE: 'approved', REQUEST_CHANGES: 'changes requested', COMMENT: 'commented, no verdict' }[conclusion] ?? 'finished';
-  return `**Review finished**: ${verdict}${tier ? `, merge risk ${tier}` : ''}. Details in the review.${leftOutNote(leftOut) ? ` ${leftOutNote(leftOut)}` : ''}\n`;
+  const notes = reviewNotes({ leftOut, codexTeamKey });
+  return `**Review finished**: ${verdict}${tier ? `, merge risk ${tier}` : ''}. Details in the review.${notes ? ` ${notes}` : ''}\n`;
+}
+
+/**
+ * The console's own notes on whom a review ran with, from its session record: each reviewer left out (leftOutNote), and
+ * Codex on the team key in place of the author's sign-in (codexTeamKeyNote).
+ * @param {{leftOut?: {agent: string}[]|null, codexTeamKey?: boolean}} review  the review session's record, or its fields
+ */
+export function reviewNotes({ leftOut = null, codexTeamKey = false } = {}, { consoleUrl = null } = {}) {
+  return [leftOutNote(leftOut, { consoleUrl }), codexTeamKey ? codexTeamKeyNote({ consoleUrl }) : ''].filter(Boolean).join(' ');
+}
+
+// Codex ran, but on the team's OpenAI key where the author has their own sign-in on for reviews: what Codex says of a
+// plan or a usage limit is then the team key's, not the author's plan, which a reader would otherwise take it for. As
+// leftOutNote, nothing of why (an expired copy of a login, one that could not be read): My settings says it to the author.
+/** @returns {string} */
+export function codexTeamKeyNote({ consoleUrl = null } = {}) {
+  const where = consoleUrl ? ` (${consoleUrl.replace(/\/+$/, '')}/settings)` : '';
+  return `Codex ran on the team\u2019s OpenAI key, not the author\u2019s own sign-in, which the console could not use: the author can see why on My settings${where}.`;
 }
 
 // Which reviewers the author chose were left out, and nothing of why: the pull request may be public, and why is the

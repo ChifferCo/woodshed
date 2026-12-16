@@ -99,6 +99,29 @@ export function credentialOf(saved, now = Date.now()) {
   return { headers: { authorization: `Bearer ${access}`, ...(typeof account === 'string' && account ? { 'chatgpt-account-id': account } : {}) }, apiKey: false };
 }
 
+/**
+ * What My settings may say of a saved Codex sign-in without holding it: whether it is an API key or a ChatGPT login,
+ * and for a login when the access token in it runs out. That copy is the one reviews and the model catalog use, and the
+ * console never renews it (credentialOf), so past that time they no longer run on it while the login itself may.
+ * @param {string|null} saved  an `sk-` key, or the JSON of ~/.codex/auth.json
+ * @returns {{kind: 'key'|'login'|null, expiresAt: string|null}}  `kind` null for nothing saved, or nothing usable
+ */
+export function codexSignInFacts(saved) {
+  if (typeof saved !== 'string' || !saved) return { kind: null, expiresAt: null };
+  if (!saved.startsWith('{')) return { kind: 'key', expiresAt: null };
+  let auth;
+  try {
+    auth = JSON.parse(saved);
+  } catch {
+    return { kind: null, expiresAt: null };
+  }
+  if (typeof auth?.OPENAI_API_KEY === 'string' && auth.OPENAI_API_KEY) return { kind: 'key', expiresAt: null };
+  const access = auth?.tokens?.access_token;
+  if (typeof access !== 'string' || !access) return { kind: null, expiresAt: null };
+  const exp = jwtExpiry(access);
+  return { kind: 'login', expiresAt: exp === null ? null : new Date(exp * 1000).toISOString() };
+}
+
 /** @returns {number|null}  a JWT's `exp`, in seconds; null when it has none or is not a JWT */
 function jwtExpiry(token) {
   try {

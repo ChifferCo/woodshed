@@ -134,15 +134,26 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
 
   function codexCard() {
     const set = me.codexAuth?.set;
-    const pill = set
-      ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(me.codexAuth.savedAt)}`)
-      : h('span', { class: 'pill' }, 'Not set');
+    // The console's copy of a ChatGPT login runs out and the console never renews it (codexModels.mjs,
+    // codexSignInFacts). A Codex session renews it for itself; a review cannot, and runs Codex on the team key instead.
+    // Only that is worth a warning: with reviews off, an old copy changes nothing.
+    const reviews = me.ownCodexForReviews;
+    const expired = Boolean(set && reviews && me.codexAuth.expired);
+    const login = set && me.codexAuth.kind === 'login';
+    const pill = expired ? h('span', { class: 'pill is-warn' }, 'Expired for reviews')
+      : set ? h('span', { class: 'pill is-ok' }, `Saved ${W.when(me.codexAuth.savedAt)}`)
+        : h('span', { class: 'pill' }, 'Not set');
     const how = guide('codex', 'A ChatGPT login is saved back when a session stops, so you do this once.');
     return row({
       id: 'codex', title: 'Codex', pill,
-      value: set ? `Your own sign-in, for Codex sessions${me.ownCodexForReviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
+      value: expired
+        ? `The copy of your ChatGPT login saved here ran out ${W.when(me.codexAuth.expiresAt)}, so reviews of your pull requests run Codex on the team\u2019s OpenAI key, not your plan`
+        : set ? `Your own ${me.codexAuth.kind === 'key' ? 'API key' : login ? 'ChatGPT login' : 'sign-in'}, for Codex sessions${reviews ? ' and reviews of your pull requests' : ''}` : 'Codex sessions run on the team\u2019s OpenAI key, if the console has one',
     },
       h('p', { class: 'sub' }, 'Codex in New session. With nothing saved here, it uses the team\u2019s OpenAI key, if there is one.'),
+      expired && h('p', { class: 'form-note' }, 'Codex sessions still work: each renews your login and saves it back here when it stops. To fix reviews now, save your current ~/.codex/auth.json below, or start and stop a Codex session.'),
+      !expired && login && reviews && me.codexAuth.expiresAt
+        && h('p', { class: 'form-note' }, `Reviews can use the copy saved here until ${W.when(me.codexAuth.expiresAt)}. A Codex session that stops saves a newer one.`),
       set ? keptOpen('codex', howTo('How to get a sign-in', how)) : how,
       h('label', { class: 'field-label', for: 'codex-auth' }, h('span', null, set ? 'Replace the sign-in' : 'Paste your sign-in')),
       codexInput,

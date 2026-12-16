@@ -1925,7 +1925,11 @@ claude:
   The proxy checks the switch and the sign-in at each call, so one turned off or expired mid-review stops being used
   at once.
 - **The team's `openai-api-key`**, on `/openai`, for everyone else (`REVIEW_CODEX_AUTH=key`), and for an author whose
-  saved ChatGPT login's access token has run out in the console.
+  saved ChatGPT login's access token has run out in the console. The console never renews that copy (a Codex session
+  of theirs saves a newer one when it stops), so My settings' Codex row says **Expired for reviews** once its access
+  token's `exp` has passed, and **Reviews can use the copy saved here until …** before. The review itself says
+  **Codex ran on the team's OpenAI key, not the author's own sign-in**, so a usage limit beside it is not read as the
+  author's plan, and, as for a reviewer left out, nothing of why (`codexTeamKey` on the review session).
 
 Grok Build and OpenCode review the same way, on the author's own sign-in alone, which the console's review agent proxy
 (`reviewAgentProxy.mjs`) adds to each call; the session holds only its `SESSION_TOKEN`, as the agent's API key:
