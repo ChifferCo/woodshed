@@ -22,8 +22,13 @@ import { capDiffs, claudeInputDiffs, claudeResultDiffs, parsePatch, scriptPatche
 export const TAIL_BYTES = 4 * 1024 * 1024;
 // The entries answered, the newest.
 export const MAX_ENTRIES = 300;
-// One entry's text is cut here: a pasted log or a long plan is still readable, and the answer stays small.
+// A person's message is cut here: the console takes at most this much of one to send (a longer one never reaches the
+// agent), so only a message that came some other way, a pasted log in the TUI tab, is ever cut.
 export const MAX_TEXT = 8000;
+// An agent's reply is kept whole up to this: a report with tables or code runs well past a message's limit, and the Chat
+// is where it is read. A reply past it is cut, as a message is, and the TUI tab has the rest. The saved conversation
+// (shared/savedConversation.mjs) still fits inside its own byte limit by dropping the oldest entries.
+export const MAX_REPLY = 32_000;
 // A plan claude asks to approve is kept whole up to this, past what a message keeps.
 export const MAX_PLAN = 32_000;
 // A compressed rollout is read whole, so one past this is left alone.
@@ -42,7 +47,10 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
  *   the person typed, as claude's record wraps one, never a message that only starts with a slash.
  */
 
-const cut = (text) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
+const cut = (text, role = 'user') => {
+  const max = role === 'assistant' ? MAX_REPLY : MAX_TEXT;
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+};
 
 // What a tool was asked, in a line: the command, the file, the pattern, or what it was for.
 // The files a codex patch (apply_patch's input) changes.
@@ -161,7 +169,7 @@ export function parseClaudeTranscript(text, { partial = false, root } = {}) {
           continue;
         }
         if (r.type === 'user' && NOT_TYPED.test(block.text)) continue;
-        entries.push({ role: r.type, text: cut(block.text.trim()), at });
+        entries.push({ role: r.type, text: cut(block.text.trim(), r.type), at });
       } else if (block?.type === 'tool_use' && r.type === 'assistant') {
         const entry = { role: 'tool', tool: String(block.name || 'tool'), text: toolLine(block.input), at };
         const questions = askedQuestions(block);
@@ -384,7 +392,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
         .filter((t) => t.trim() && !CODEX_CONTEXT.test(t))
         .join('\n\n')
         .trim();
-      if (said) entries.push({ role: item.role, text: cut(said), at });
+      if (said) entries.push({ role: item.role, text: cut(said, item.role), at });
     } else if (item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call') {
       const input = item.arguments ?? item.input ?? item.action;
       const calls = codexScriptCalls(item.name, input, { root, helpers });
@@ -519,7 +527,7 @@ export function parseGrokUpdates(text, { partial = false, root } = {}) {
     // `rewind_marker` branches the log back to an earlier turn; the record does not say in a form read here which
     // entries it drops, so a rewound turn stays in the Chat as it was said. Plans and the command list are skipped.
   }
-  for (const e of entries) if (e.role !== 'tool') e.text = cut(e.text.trim());
+  for (const e of entries) if (e.role !== 'tool') e.text = cut(e.text.trim(), e.role);
   return entries.filter((e) => e.role === 'tool' || e.text);
 }
 
@@ -581,7 +589,7 @@ export function parseAntigravityTranscript(text, { partial = false, root, planPr
       said = said.trim();
       if (said) entries.push({ role: 'user', text: cut(said), at });
     } else if (r?.type === 'PLANNER_RESPONSE') {
-      if (typeof r.content === 'string' && r.content.trim()) entries.push({ role: 'assistant', text: cut(r.content.trim()), at });
+      if (typeof r.content === 'string' && r.content.trim()) entries.push({ role: 'assistant', text: cut(r.content.trim(), 'assistant'), at });
       for (const call of Array.isArray(r.tool_calls) ? r.tool_calls : []) {
         if (typeof call?.name !== 'string') continue;
         const args = Object.fromEntries(Object.entries(call.args && typeof call.args === 'object' ? call.args : {}).map(([k, v]) => [k, agyArg(v)]));
@@ -732,7 +740,7 @@ export function openCodeEntries(messages, { root } = {}) {
     for (const p of m.parts) {
       const pat = msAt(p?.time?.start ?? p?.state?.time?.start) ?? at;
       if (p?.type === 'text' && typeof p.text === 'string' && p.text.trim() && !p.synthetic) {
-        entries.push({ role: 'assistant', text: cut(p.text.trim()), at: pat });
+        entries.push({ role: 'assistant', text: cut(p.text.trim(), 'assistant'), at: pat });
       } else if (p?.type === 'tool' && p.state) {
         const input = p.state.input ?? null;
         const entry = { role: 'tool', tool: String(p.tool || 'tool'), text: toolLine(input) || String(p.state.title ?? '').slice(0, 300), at: pat };

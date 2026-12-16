@@ -8,8 +8,9 @@
 
 import agents from './agents.cjs';
 
-// What the console keeps of one: the newest MAX_ENTRIES the Chat tab reads, each cut to its MAX_TEXT, fit well inside
-// this. A conversation over it loses its oldest entries first, and says so (`partial`), as a long live one does.
+// What the console keeps of one: the newest MAX_ENTRIES the Chat tab reads, each cut to its MAX_TEXT (a reply, its
+// MAX_REPLY), usually fit inside this. One over it loses its oldest entries first, and says so (`partial`), as a long
+// live one does.
 export const MAX_CONVERSATION_BYTES = 4 * 1024 * 1024;
 // As many entries as the Chat tab asks for (sessionTranscript.mjs, MAX_ENTRIES).
 export const MAX_CONVERSATION_ENTRIES = 300;
