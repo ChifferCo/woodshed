@@ -485,7 +485,7 @@ export function createFleet({
   // looks for the task it began.
   const launchesInFlight = new Set();
   // Sessions this process began launching: a `starting` one with no ref that is not here lost its start to a restart.
-  const launchedHere = new Set();
+  const launchedHere = new WeakSet();
   let webhooksAliveAt = -Infinity;
   let lastPollAt = -Infinity;
   let pollingSlowly = false;
@@ -916,7 +916,7 @@ export function createFleet({
 
   async function launch(session) {
     launchesInFlight.add(session.id);
-    launchedHere.add(session.id);
+    launchedHere.add(session);
     try {
       await launchNow(session);
     } finally {
@@ -1559,6 +1559,7 @@ export function createFleet({
 
   // The console restarted while it waited for a starting task's address: the task came up, and with no ref nothing
   // read its status, so it sat on Starting until the start timeout stopped it.
+  const LOST_START_GRACE_MS = 3 * 60_000;
   async function findLostStart(session) {
     if (session.status !== 'starting' || launchesInFlight.has(session.id)) return;
     let found;
@@ -1574,7 +1575,9 @@ export function createFleet({
     if (!found) {
       // Nothing was placed and no launch of this process drives it: the console restarted mid-start. Clear whatever
       // the cut-off start made and queue it again, rather than let it wait out the start timeout.
-      if (launchedHere.has(session.id)) return;
+      if (launchedHere.has(session)) return;
+      // An ECS task still provisioning has no address, so find answers null for it too: give it a few minutes to come up.
+      if (now() - Date.parse(session.startedAt) < LOST_START_GRACE_MS) return;
       try {
         await launcher.stop(launcher.refFor(session.id));
       } catch (err) {

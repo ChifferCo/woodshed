@@ -6482,13 +6482,16 @@ test('a running session whose statusd stops answering is said to after a minute,
 });
 
 test('a start cut off by a restart is started again, without waiting for the start timeout', async () => {
-  const { fleet, store } = setup();
+  const { fleet, store, advance } = setup();
   store.state.sessions.push({
     id: 'l4l4l4l4', repo: 'o/r', kind: 'task', number: null, title: 'l', startedBy: 'joel', owner: 'joel', status: 'starting',
     ref: null, endpoint: null, startedAt: '2026-10-21T10:00:00.000Z', createdAt: '2026-10-21T10:00:00.000Z',
     pendingMessages: [], token: 't', terminalToken: 'tt',
   });
   const [session] = store.state.sessions;
+  await fleet.tick();
+  assert.equal(session.ref, null, 'a task that may still be provisioning gets a grace period');
+  advance(4 * 60_000);
   await fleet.tick();
   assert.notEqual(session.stopReason, 'did not start in time');
   assert.ok(session.ref, 'launched again');
