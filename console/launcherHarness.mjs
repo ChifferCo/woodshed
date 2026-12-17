@@ -1,6 +1,7 @@
 // public/launcher.js run as the page loads it, on a tiny DOM, for the launcher's tests (launcherAntigravity.test.mjs,
 // launcherDraft.test.mjs). `storage` is the browser tab's sessionStorage, shared between loads as a tab's is across
-// page loads; `login` is the page's woodshed-login meta; `refuse` makes the console refuse every start; `search` is the address's query.
+// page loads; `login` is the page's woodshed-login meta; `refuse` makes the console refuse every start; `search` is the address's query;
+// `confirm` answers window.confirm.
 
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -32,7 +33,7 @@ function element(tag) {
   return el;
 }
 
-export function load(catalog = {}, { storage = new Map(), login = 'local', refuse = null, search = '' } = {}) {
+export function load(catalog = {}, { storage = new Map(), login = 'local', refuse = null, search = '', confirm = () => true } = {}) {
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -53,7 +54,7 @@ export function load(catalog = {}, { storage = new Map(), login = 'local', refus
   };
   const A = require('../shared/agents.cjs');
   const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
-  const window = { sessionStorage, Woodshed: W, WoodshedAgents: A, WoodshedKeys: { caps: () => [], byId: { start: {} }, isMac: () => false }, navigator: {}, location: { search }, addEventListener() {}, removeEventListener() {} };
+  const window = { sessionStorage, Woodshed: W, WoodshedAgents: A, WoodshedKeys: { caps: () => [], byId: { start: {} }, isMac: () => false }, navigator: {}, location: { search }, confirm, addEventListener() {}, removeEventListener() {} };
   const document = { createElement: element, addEventListener() {}, querySelector: (sel) => (sel === 'meta[name="woodshed-login"]' && login !== null ? { content: login } : null), getElementById: () => null };
   const context = vm.createContext(new Proxy({ window, document, console, setTimeout, clearTimeout, URLSearchParams, localStorage: { getItem: () => null, setItem() {} } }, {
     get: (t, k) => (k in t ? t[k] : globalThis[k]),

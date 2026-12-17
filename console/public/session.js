@@ -186,7 +186,7 @@
   // Whether this route's list came from a lookup that answered, rather than a snapshot or a failed one (sessionTabs.cjs).
   let routeConfirmed = false;
   let routeVersion = 0;
-  const launcher = W.createLauncher();
+  const launcher = W.createLauncher({ refresh: () => refresh() });
   const messageBox = W.createMessageBox();
   const chat = W.createChat({ openTerminal: () => setTab('tui'), openDiff: () => setTab('diff'), ended: chatEndedFoot });
 

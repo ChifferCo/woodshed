@@ -295,7 +295,8 @@ import { applyStored, createGitHubAppSetup, supervisorOf } from './githubAppSetu
 import { createInstallation } from './installation.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { parseSavedConversation } from '../shared/savedConversation.mjs';
-import { ACTIVE_STATUSES, activePrivateCount, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
+import { DEFAULT_MAX_PAUSED } from './consoleSettings.mjs';
+import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
 import { WEBHOOK_SECRET } from './settings.mjs';
 import { openStore } from './store.mjs';
 import { parseHandle } from './members.mjs';
@@ -905,6 +906,8 @@ export function servePublic(req, res, url, consoleName = DEFAULT_CONSOLE_NAME) {
 
 /** @returns {number|null}  a limit on sessions at once as a page is sent it: null for none (consoleSettings.mjs, NO_LIMIT) */
 const shownLimit = (n) => (Number.isFinite(n) ? n : null);
+// What a paused session's row on New session shows: no prompt, no branch, nothing but what tells two apart.
+const pausedRow = (s) => ({ id: s.id, title: s.title, status: s.status, stoppedAt: s.stoppedAt ?? null, stopReason: s.stopReason ?? null });
 
 function reply(res, code, body, headers = {}) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -1097,6 +1100,13 @@ export function createHandler({
 
   // The pages show these in place of each handle; a handle with none shows as @handle.
   // A Slack asker is `slack:<id>`, named by asks.mjs: GitHub has no such handle.
+  // A person's paused private sessions against the cap: {count, limit, sessions}, the sessions listed only at the cap.
+  function pausedView(login) {
+    const all = pausedPrivate(fleet.sessions(), login);
+    const limit = shownLimit(config.maxPausedPerPerson ?? DEFAULT_MAX_PAUSED);
+    return { count: all.length, limit, sessions: limit != null && all.length >= limit ? all.map(pausedRow) : [] };
+  }
+
   function namesFor(logins) {
     const all = logins.filter(Boolean);
     const github = all.filter((l) => !l.startsWith('slack:'));
@@ -2007,7 +2017,11 @@ export function createHandler({
       cli: cli ? { tokens: cli.list(login) } : null,
       // Their own Slack link (slackPeople.mjs), which they confirm or turn down here: null where the console has no Slack.
       slack: slackPeople ? { link: slackPeople.linkOf(login) } : null,
-      limit: shownLimit(config.maxPrivatePerPerson), limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
+      limit: shownLimit(config.maxPrivatePerPerson),
+      // Their sessions that paused by themselves, against Console settings' cap (fleet.mjs, refuseAtPausedCap). The list
+      // only at the cap, where New session shows it in place of the form: someone may keep hundreds.
+      paused: pausedView(login),
+      limitDefaults: { idleHours: config.limits.idleMs / 3_600_000, lifetimeHours: config.limits.lifetimeMs / 3_600_000 }, names: namesFor([login]),
       // A console that started with no repo: the setup card sends an admin to add one on Console settings.
       repoNeeded: !hasRepo(config),
       // A console with a secret store and no GitHub App: the setup card sends whoever opens it to /setup/github. On

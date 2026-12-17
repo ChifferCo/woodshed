@@ -565,7 +565,65 @@
   }
 
   /** @returns {{el: HTMLElement, update: (me: object) => void}} */
-  function createLauncher() {
+  // New session at the cap on paused sessions (Console settings, Retention; fleet.mjs, refuseAtPausedCap): each kept its
+  // saved conversation for Resume, so the console asks for some to be removed before a new one starts. In place of the
+  // form, as a blocked repo's card is (designSystem/components/BlockerCard, "Paused sessions at the limit").
+  function pausedCapCard(paused, { refresh, admin = W.isAdmin() }) {
+    const status = h('p', { class: 'form-note', role: 'status' });
+    const buttons = [];
+    let busy = false;
+    const setBusy = (on) => {
+      busy = on;
+      for (const b of buttons) b.disabled = on;
+    };
+    // One at a time, each as Remove on its page does it: off the list, with its saved conversation. Stops at the first
+    // refusal, saying which, and the list is read again either way.
+    async function remove(list) {
+      if (busy) return;
+      setBusy(true);
+      let done = 0;
+      try {
+        for (const s of list) {
+          status.textContent = list.length > 1 ? `Removing ${done + 1} of ${list.length}…` : 'Removing…';
+          await W.postJson(`/api/my/sessions/${s.id}/remove`, {});
+          done += 1;
+        }
+        status.textContent = '';
+      } catch (err) {
+        status.textContent = `${done ? `${done} removed. ` : ''}Could not remove “${list[done].title}”: ${err.message}`;
+      }
+      setBusy(false);
+      refresh();
+    }
+    const removeButton = (s) => {
+      const b = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => remove([s]) }, 'Remove');
+      buttons.push(b);
+      return b;
+    };
+    const all = h('button', {
+      type: 'button', class: 'btn btn-quiet', onclick: () => {
+        if (window.confirm(`Remove all ${paused.sessions.length} paused sessions? Their saved conversations go, so Resume cannot reopen them. Their branches stay on GitHub.`)) remove(paused.sessions);
+      },
+    }, `Remove all ${paused.sessions.length}`);
+    buttons.push(all);
+    return h('section', { class: 'blocker-card', role: 'status' },
+      h('div', { class: 'blocker-head' }, h('b', null, `${paused.count} paused sessions`), h('span', { class: 'pill is-warn' }, 'At the limit')),
+      h('p', { class: 'blocker-reason' }, `Each keeps its saved conversation for Resume. This console keeps ${paused.limit} per person: remove some to start a new one.`),
+      h('p', { class: 'sub' }, 'A removed session’s branch stays on GitHub.',
+        ...(admin ? [' Need more? ', h('a', { href: '/console-settings#card-retention' }, 'Raise the limit in Settings'), '.'] : [])),
+      h('div', { class: 'set-rows' }, paused.sessions.map((s) => h('div', { class: 'set-row' },
+        h('div', null,
+          h('div', { class: 'set-name' }, h('a', { href: `/s/${s.id}` }, s.title || s.id)),
+          h('div', { class: 'set-help' }, [s.status === 'failed' ? 'Failed' : 'Paused', s.stoppedAt ? W.ago(s.stoppedAt) : null, s.stopReason].filter(Boolean).join(' \u00b7 '))),
+        h('div', { class: 'set-value' }, removeButton(s))))),
+      h('div', { class: 'set-actions' }, all),
+      status);
+  }
+
+  /**
+   * @param {{refresh?: () => void}} [opts]  refresh: read /api/my and draw again, after a paused session is removed
+   */
+  function createLauncher({ refresh = () => {} } = {}) {
     const prompt = h('textarea', { id: 'l-prompt', class: 'field', rows: '5', placeholder: 'What should Claude do? Type / for the repo\u2019s skills.' });
     const workOn = h('input', { id: 'l-on', class: 'field mono', autocomplete: 'off', placeholder: 'Search open PRs, or type PR #123 or a branch' });
     const agent = createAgentCards(() => {
@@ -867,6 +925,8 @@
       h('div', { class: 'lgrid3' }, field('l-model', 'Model', h('div', { class: 'lmodel' }, model, modelText)), effortField, field('l-mode', 'Permissions', mode)), catalogNote);
     // Where a blocked repo's fix card goes, in place of the rest of the form: the picker above stays.
     const blockedSlot = h('div', { class: 'launch-setup', hidden: true });
+    // Where the paused sessions' card goes at the cap (pausedCapCard), in the same place.
+    const pausedSlot = h('div', { class: 'launch-setup', hidden: true });
     const body = h('div', { class: 'launch-body' },
       field('l-prompt', 'Prompt', promptWrap, 'optional when continuing a PR or branch: opens its review'),
       attachments.el, attachments.chips,
@@ -877,7 +937,7 @@
       options,
       error,
       h('div', { class: 'launch-actions' }, start, note));
-    const form = h('form', { class: 'launch-form' }, projects.el, blockedSlot, body);
+    const form = h('form', { class: 'launch-form' }, projects.el, blockedSlot, pausedSlot, body);
     // Until setup is done (a Claude token or a Codex sign-in, and databases ready where the console makes them), New session is the setup
     // card instead of the form: the server refuses a start until then.
     const noToken = h('div', { class: 'launch-setup', hidden: true });
@@ -965,6 +1025,8 @@
         error.textContent = err.message;
         error.hidden = false;
         start.disabled = false;
+        // A start refused at the paused cap (one paused meanwhile, or another tab) shows the card at once.
+        refresh();
       }
     });
 
@@ -1004,7 +1066,16 @@
       const blocked = projects.blocker();
       const others = projects.othersBlocked();
       blockedSlot.hidden = !blocked;
-      body.hidden = Boolean(blocked);
+      const paused = me?.paused;
+      const atCap = Boolean(!blocked && paused && paused.limit != null && paused.count >= paused.limit && paused.sessions?.length);
+      pausedSlot.hidden = !atCap;
+      // Drawn again only when the list changed, so a removal under way keeps its buttons and its progress line.
+      const pausedKey = atCap ? `${paused.limit}:${paused.sessions.map((s) => s.id).join()}` : '';
+      if (pausedSlot.dataset.key !== pausedKey) {
+        pausedSlot.dataset.key = pausedKey;
+        pausedSlot.replaceChildren(...(atCap ? [pausedCapCard(paused, { refresh })] : []));
+      }
+      body.hidden = Boolean(blocked) || atCap;
       blockedSlot.replaceChildren(...(blocked ? [W.blockerCard(blocked, { others: projects.hasOthers() && !others.length })] : []),
         ...(blocked && others.length ? [h('div', null, h('p', { class: 'sub' }, 'Every repo on this console needs setup:'),
           h('ul', { class: 'blocker-others' }, others.map((b) => h('li', null, h('b', { class: 'mono' }, b.repo), ` \u2014 ${b.reason}`))))] : []));

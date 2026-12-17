@@ -210,6 +210,19 @@ function sameLogin(a, b) {
  * @param {string} owner
  * @returns {number}  the owner's private sessions with a Fargate task: a session waiting in line has none yet
  */
+/**
+ * A person's private sessions that paused by themselves (idle, at their lifetime, a start that failed): stopped with
+ * nobody's Stop (`stoppedBy`), so the Retention numbers never remove them, newest first. Each keeps its saved Claude
+ * home for Resume, and Console settings' cap on them is what holds them back (fleet.mjs, startPrivate). An orchestrator
+ * is one per person and resumed by its schedule; one made shared or seen production data goes by its own rule.
+ * @returns {object[]}
+ */
+export function pausedPrivate(sessions, owner) {
+  return sessions
+    .filter((s) => s.owner === owner && !s.orchestrator && !s.stoppedBy && !s.sharedAs && !s.taintedAt && (s.status === 'stopped' || s.status === 'failed'))
+    .sort((a, b) => String(b.stoppedAt ?? b.createdAt ?? '').localeCompare(String(a.stoppedAt ?? a.createdAt ?? '')));
+}
+
 export function activePrivateCount(sessions, owner) {
   // An orchestrator (orchestrator.mjs) is one per person and runs all day: it takes none of their places.
   return sessions.filter((s) => s.owner === owner && !s.orchestrator && SLOT_STATUSES.has(s.status)).length;

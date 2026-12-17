@@ -88,9 +88,20 @@ test('how many run at once may have no limit: saved as NO_LIMIT, read live as In
   assert.deepEqual([view.value, view.defaultValue, view.max, view.noLimit], [0, 5, null, true]);
   settings.setMany({ values: { maxRunning: 40 }, by: 'joel' });
   assert.equal(live.maxRunning, 40);
-  // Only the two limits on sessions at once may be unlimited: 0 means 0 everywhere else, or is refused.
-  assert.deepEqual(settings.view().filter((s) => s.noLimit).map((s) => s.key), ['maxRunning', 'maxPrivatePerPerson']);
+  // Only the limits on how many sessions there are may be unlimited: 0 means 0 everywhere else, or is refused.
+  assert.deepEqual(settings.view().filter((s) => s.noLimit).map((s) => s.key), ['maxRunning', 'maxPrivatePerPerson', 'maxPausedPerPerson']);
   assert.throws(() => settings.setMany({ values: { maxAsks: NO_LIMIT }, by: 'joel' }), /from 1 to 10 sessions/);
+});
+
+test('paused My Woodshed sessions per person are 20 until set, a Retention number that may be unlimited, read live', () => {
+  const { live, settings } = setup();
+  assert.equal(live.maxPausedPerPerson, 20);
+  const view = settings.view().find((s) => s.key === 'maxPausedPerPerson');
+  assert.deepEqual([view.group, view.value, view.defaultValue, view.min, view.noLimit], ['retention', 20, 20, 1, true]);
+  settings.setMany({ values: { maxPausedPerPerson: 50 }, by: 'joel' });
+  assert.equal(live.maxPausedPerPerson, 50);
+  settings.setMany({ values: { maxPausedPerPerson: NO_LIMIT }, by: 'joel' });
+  assert.equal(live.maxPausedPerPerson, Infinity);
 });
 
 test('the wait for the QA check before a decision brief is 30 minutes until set, and read live', () => {

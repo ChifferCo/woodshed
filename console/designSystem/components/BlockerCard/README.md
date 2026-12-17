@@ -13,3 +13,16 @@ Why sessions cannot start on one repo, and how to fix it (`blockerCard` in `publ
   the place of the prompt and Start only: the repo picker above stays, the blocked repo listed with `— needs setup`.
   New session never opens on a blocked repo while another can start.
 - `ground` fill, `line` border, `radius-lg`, no shadow. The same card is on My settings' Your databases.
+
+## Paused sessions at the limit
+
+The same card on New session when its person has as many paused private sessions as Console settings keeps
+(`pausedCapCard` in `public/launcher.js`). It takes the place of the prompt and Start, as a blocked repo's does.
+
+- Head: `N paused sessions` in bold, then **At the limit** as a `pill is-warn`.
+- The reason: why (each keeps its saved conversation) and the number the console keeps, in `ink`. Then a `sub` line that
+  the branches stay on GitHub, and for an admin a link to raise the limit (Console settings, Retention).
+- The sessions as `set-rows`, newest first: the title as a link to the session, under it `Paused` (or `Failed`), how long
+  ago, and why, as `set-help`; **Remove** at the end of each as a `btn-quiet`.
+- **Remove all N** under the list, a `btn-quiet` too, which asks first. Neither is orange: removing is not the view's
+  primary action. A `form-note` under them says `Removing 3 of 20…`, or which one was refused.

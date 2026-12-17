@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 
 import { withDefaultReview } from './defaultReview.mjs';
 import { DEFAULT_CONSOLE_NAME } from './config.mjs';
-import { DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
+import { DEFAULT_MAX_PAUSED, DEFAULT_RETENTION, spanText } from './consoleSettings.mjs';
 import { labelTriggers, commandTriggers, rememberSeen } from './github.mjs';
 import { sameLabel } from './repoTriggers.mjs';
 import { privateSessionHomeName, sharedHomeName } from './homes.mjs';
@@ -32,7 +32,7 @@ import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
 import {
-  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
+  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, pausedPrivate, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, parseTodoCommand, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
@@ -2737,10 +2737,15 @@ export function createFleet({
    * @param {{owner: string, prompt: string, name?: string, workOn?: string, model?: string, effort?: string,
    *          permissionMode?: string, background?: boolean}} args  `workOn` is the form's optional issue, pull request or branch
    */
-  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, orchestrator = false, replacing = null, ...picked }) {
+  async function startPrivate({ owner, prompt, name = '', workOn = '', attachmentIds = [], files = [], background = false, project = defaultProject(config), herdrParent = false, startedFrom = null, startedApart = false, orchestrator = false, replacing = null, handedOff = false, ...picked }) {
     refuseWithoutRepo(project, { kind: 'task', trigger: 'my-woodshed' });
     // One per person: the schedule resumes the one there is (orchestrator.mjs). A hand-off's new session replaces it.
     if (orchestrator && state.sessions.some((s) => s.orchestrator && s.owner === owner && s.id !== replacing)) throw shown('you have an orchestrator already: resume it');
+    // Each paused session keeps its saved Claude home until its owner removes it, and one person's hundreds of them
+    // filled an installation's disk: at Console settings' number, a new one waits until some are removed. Not an
+    // orchestrator, one per person, nor a hand-off's (handOffPrivate), which only moves the work along: the one it
+    // stopped was stopped by its person, and counts no more.
+    if (!orchestrator && !handedOff) refuseAtPausedCap(owner);
     const on = parseWorkOn(workOn, { defaultBranch: await githubOf(project).defaultBranch?.() ?? null });
     const reviewOnly = !String(prompt ?? '').trim() && on.kind !== 'task';
     const text = String(prompt ?? '').trim();
@@ -2766,6 +2771,15 @@ export function createFleet({
     });
     if (naming) renameWhenNamed(session, naming);
     return session;
+  }
+
+  function refuseAtPausedCap(owner) {
+    // A config not made live by Console settings (an embedding program's, a test's) has the default.
+    const limit = config.maxPausedPerPerson ?? DEFAULT_MAX_PAUSED;
+    const paused = pausedPrivate(state.sessions, owner).length;
+    if (paused < limit) return;
+    console.log('fleet: private session refused, at the paused limit', { owner, paused, limit });
+    throw Object.assign(shown(`you have ${paused} paused sessions, and this console keeps ${limit}: remove some on New session first`), { pausedCap: true });
   }
 
   /**
@@ -2840,7 +2854,7 @@ export function createFleet({
       try {
         next = await startPrivate({
           owner, prompt: handoffPrompt({ from: source, to: options, note: text, conversation }), name: from.title, workOn: from.branch,
-          files, background: true, project, ...options,
+          files, background: true, project, ...options, handedOff: true,
           // An orchestrator's work goes on as its person's orchestrator: the new session is it now.
           ...(from.orchestrator ? { orchestrator: true, replacing: from.id } : {}),
         });

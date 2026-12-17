@@ -956,6 +956,14 @@ what was forgotten. Forget it is refused while one of your sessions runs, since
 that session would save its home again within 5 minutes; Remove My Woodshed
 stops them first.
 
+Paused sessions are capped. A private session that paused by itself (idle, at its lifetime, a start that failed: no
+one pressed Stop) keeps its saved home until its owner removes it. At Console settings' **Paused My Woodshed sessions
+per person** (Retention, 20 by default), New session shows them in place of the form, newest first, each with
+**Remove**, and **Remove all**, and a start from anywhere else is refused with 409 `you have N paused sessions, and this
+console keeps M: remove some on New session first` (`fleet: private session refused, at the paused limit`). An
+orchestrator's start and a hand-off's new session are not held back. `GET /api/my`'s `paused` is `{count, limit,
+sessions}`, the sessions listed only at the cap.
+
 **Hand off…**, in a running private session's ⋯ menu (or `woodshed session handoff <id> --agent <agent>`), carries
 its work on with another agent: any of Claude Code, Codex, Grok Build and OpenCode to any other (`shared/agents.cjs`), or a
 fresh run of the same one
@@ -3885,6 +3893,7 @@ save's. Its closed row says **Defaults**, **Changed**, or **Not saved** while a 
 | Retention | Delete a merged or closed session after | 0 to 30 days | 3 |
 | Retention | Delete a finished session whose PR stays open after | 1 to 90 days | 14 |
 | Retention | Delete a paused session with no pull request after | 1 to 60 days | 7 |
+| Retention | Paused My Woodshed sessions per person | 1 or more, or unlimited | 20 |
 | Retention | Remove a stopped session that saw production data after | 1 to 168 hours | `WOODSHED_PROD_MCP_REMOVE_AFTER_HOURS`, 24 |
 | Slack, Pull requests' Limits | Stop waiting for the review and the suite after | 1 to 30 days | 7 |
 | Slack, Pull requests' Limits | Wait for the QA check before the brief for at most | 0 to 180 minutes | 30 |

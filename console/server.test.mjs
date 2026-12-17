@@ -1942,6 +1942,35 @@ test('/api/my names each agent\'s default as the person\'s shared settings have 
   assert.equal(puts, 0, 'reading writes nothing');
 });
 
+test('/api/my counts the person\'s paused sessions against the cap, and lists them only at it', async (t) => {
+  const paused = (id, owner, fields = {}) => ({ id, owner, title: `t-${id}`, status: 'stopped', stopReason: 'idle for 1 hour', stoppedAt: `2026-12-1${id.at(-1)}T10:00:00.000Z`, prompt: 'secret plan', branch: 'b', ...fields });
+  const sessions = [
+    paused('aaaa0001', 'mia-dev'), paused('aaaa0002', 'mia-dev'),
+    paused('aaaa0003', 'mia-dev', { stoppedBy: 'mia-dev' }), paused('aaaa0004', 'octocat'),
+  ];
+  const fleet = { sessions: () => sessions, find: () => null };
+  const userSettings = { view: () => ({ claudeToken: { set: true, savedAt: null }, codexAuth: { set: false, savedAt: null }, setUp: true, available: true }) };
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => ({ login: /woodshed_session=([\w-]+)/.exec(cookie)[1] }) };
+  const store = { state: { settings: { maxPausedPerPerson: 2 } }, save() {} };
+  const config = liveConfig({ host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } }, store);
+  const handle = createHandler({ config, fleet, auth, userSettings });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const me = async (login) => JSON.parse(await getBody(port, '/api/my', { cookie: `woodshed_session=${login}` }));
+
+  assert.deepEqual((await me('mia-dev')).paused, {
+    count: 2, limit: 2,
+    sessions: [
+      { id: 'aaaa0002', title: 't-aaaa0002', status: 'stopped', stoppedAt: '2026-12-12T10:00:00.000Z', stopReason: 'idle for 1 hour' },
+      { id: 'aaaa0001', title: 't-aaaa0001', status: 'stopped', stoppedAt: '2026-12-11T10:00:00.000Z', stopReason: 'idle for 1 hour' },
+    ],
+  }, 'at the cap, newest first, with no prompt or branch; not the one she stopped herself');
+  assert.deepEqual((await me('octocat')).paused, { count: 1, limit: 2, sessions: [] }, 'under it, only the count');
+  store.state.settings.maxPausedPerPerson = 0;
+  assert.deepEqual((await me('mia-dev')).paused, { count: 2, limit: null, sessions: [] }, 'unlimited: no cap to show');
+});
+
 test('a person\'s files are read and written for the signed-in login only', async (t) => {
   const calls = [];
   const userSettings = {
