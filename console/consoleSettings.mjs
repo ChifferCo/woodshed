@@ -70,17 +70,17 @@ export const SETTINGS = [
   },
   {
     key: 'keepAfterCloseDays', group: 'retention', label: 'Delete a merged or closed session after', unit: 'days', min: 0, max: 30, step: 1,
-    help: 'From when its pull request merged or closed. 0 deletes it at once.',
+    help: 'From when its pull request merged or closed. 0 deletes it at once. So does a My Woodshed session someone stopped.',
     read: (config) => retention(config).afterCloseMs / DAY_MS,
   },
   {
     key: 'keepOpenPrDays', group: 'retention', label: 'Delete a finished session whose PR stays open after', unit: 'days', min: 1, max: 90, step: 1,
-    help: 'From when it last stopped. A resume starts the count again.',
+    help: 'From when it last stopped. A resume starts the count again. So does a My Woodshed session someone stopped.',
     read: (config) => retention(config).openPrMs / DAY_MS,
   },
   {
     key: 'keepWithoutPrDays', group: 'retention', label: 'Delete a paused session with no pull request after', unit: 'days', min: 1, max: 60, step: 1,
-    help: 'From when it last stopped.',
+    help: 'From when it last stopped. So does a My Woodshed session someone stopped, removed with its saved conversation; one that paused by itself stays.',
     read: (config) => retention(config).withoutPrMs / DAY_MS,
   },
   {

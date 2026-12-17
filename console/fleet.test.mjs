@@ -12,6 +12,7 @@ import { createTodos } from './todos/store.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const PULL_GATES = {
   review: { author: 'review-bot[bot]', heading: '## Code review', workflow: '.github/workflows/review.yml', rerun: '[review]', commentAuthor: 'review-bot[bot]' },
   suites: [{ name: 'e2e suite', workflow: '.github/workflows/e2e.yml', jobs: 'e2e run', rerun: '[e2e]' }],
@@ -6267,6 +6268,34 @@ test('a shared session that ends without ever running gives the conversation bac
     assert.notEqual(first.status, 'stopped', `${how}: the private session resumes`);
     ctx.fail.start = false;
   }
+});
+
+test('a paused private session made shared is kept while its shared session waits, and is paused again when that never runs', async () => {
+  const homes = await homeStoreIn();
+  const ctx = setup({ homes, assignables: ['joel'], maxRunning: 1 });
+  const first = await ctx.fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  ctx.statuses[first.id] = { state: 'done', branch: 'joel/fix', claudeSession: CONVERSATION };
+  await ctx.fleet.tick();
+  // It paused by itself, eight days ago: nobody pressed Stop.
+  await ctx.fleet.stop(first, 'idle for 1 hour');
+  first.stoppedAt = new Date(Date.parse(first.stoppedAt) - 8 * DAY).toISOString();
+  await ownersHomeIn(homes, 'joel', first.id, CONVERSATION);
+  await ctx.fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const next = await ctx.fleet.makeShared({ owner: 'joel', id: first.id });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(next.status, 'queued');
+  // As though Make shared were eight days ago: only the shared session not having run keeps it now.
+  first.stoppedByAt = new Date(Date.parse(first.stoppedByAt) - 8 * DAY).toISOString();
+  await ctx.fleet.tick();
+  assert.ok(ctx.store.state.sessions.includes(first), 'kept while the shared one has not run: the conversation may come back');
+  await ctx.fleet.stop(next, 'stopped from the console', { by: 'joel' });
+  assert.equal(first.sharedAs, null);
+  assert.equal(first.stoppedBy, null, 'paused again, as it was before Make shared');
+  ctx.advance(30 * DAY);
+  await ctx.fleet.tick();
+  assert.ok(ctx.store.state.sessions.includes(first), 'a paused one is never removed on a timer');
+  await ctx.fleet.resumePrivate({ owner: 'joel', id: first.id });
+  assert.notEqual(first.status, 'stopped', 'its conversation is still there to resume');
 });
 
 test('a shared session that runs another conversation than the one it was to reopen is said, once', async (t) => {
