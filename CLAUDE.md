@@ -995,6 +995,12 @@ URL on top of each env file's Repo settings values
   project file said `public`. Recordings are kept 14 days (`qaRecordings: old recordings deleted`):
   after that the link says so and the still shows as broken. On AWS they are in the homes bucket under `_qa/`
   (`aws s3 ls s3://<prefix>-homes-<account id>/_qa/`), on a local install in the state folder's `qa-recordings/`.
+- **A QA comment shows no screenshot under a test case.** The session's terminal says `Screenshot <name> sent to the
+  console (… KB, status: …)` for each, or `Screenshot not sent` with why (not a file, a link, past 16, over 2 MB); none
+  at all means the tests saved no `.qa/screenshots/TC-N-final.png` (`ls .qa/screenshots` in the checkout). The console
+  logs `fleet: QA screenshot saved` with the `name`, or `sessionApi: a QA screenshot not saved` with the store's error.
+  A screenshot whose case the report has no `## TC-N:` section for is in the fold after the report. A comment with no
+  address for the console shows none, as for the still above.
 - **A QA session finished but its pull request has no QA check.** `fleet: QA finished` says `checkPosted: false`, and
   `fleet: QA check failed` gives GitHub's reply: a 403 means the installation has not accepted the App's Checks: write.
   `fleet: QA check skipped, not the pull request's commit` means the report named a commit that was neither the one the

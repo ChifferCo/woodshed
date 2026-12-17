@@ -3,8 +3,8 @@
 // verdict as the QA actions (shared/qa/qa.mjs), then sends its report to POST /qa-report (sessionApi.mjs). The console
 // writes the report into the pull request's QA comment and stops the session (fleet.qaFinished). Before the report,
 // the session sends the browser's video of each page the tests opened (POST /qa-video) and a still from the first
-// (POST /qa-poster), which the console keeps for QA_RECORDING_DAYS where its provider keeps files, never in the repo
-// (qaRecordings.mjs), for the comment to show and link.
+// (POST /qa-poster), and each test case's screenshot (POST /qa-screenshot), which the console keeps for
+// QA_RECORDING_DAYS where its provider keeps files, never in the repo (qaRecordings.mjs), for the comment to show and link.
 
 import { QA_RECORDING_DAYS } from './qaRecordings.mjs';
 
@@ -18,6 +18,15 @@ const CONCLUSIONS = new Set(['success', 'failure', 'neutral']);
 // so the cap is kept to a quarter-hour page, and a session sends one at a time.
 export const MAX_QA_VIDEO_BYTES = 25 * 1024 * 1024;
 export const MAX_QA_VIDEOS = 5;
+// A QA run's screenshots: each browser test case's last one and the one at its failure, as test.txt has the tests save
+// them (`.qa/screenshots/TC-N-final.png`, `TC-N-FAILED.png`), PNG viewport captures of some hundred KB. Capped so a big
+// plan neither floods the comment nor the store.
+export const MAX_QA_SCREENSHOTS = 16;
+export const MAX_QA_SCREENSHOT_BYTES = 2 * 1024 * 1024;
+// A screenshot's name, its file's without `.png`: the test case it belongs to, and which of its two.
+export const QA_SCREENSHOT_NAME_RE = /^(TC|EC)-([1-9][0-9]{0,2})-(final|FAILED)$/;
+// GitHub refuses a comment past 65536 characters: screenshots that would pass this are left out of it.
+const MAX_COMMENT_CHARS = 65_000;
 const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 // The spinner Claude's GitHub Action shows while it works, so a running review or QA looks the same as one in Actions.
 export const SPINNER_HTML = '<img src="https://github.com/user-attachments/assets/5ac382c7-e004-429b-8e35-7feb3e8f9c6f" width="14px" height="14px" style="vertical-align: middle; margin-left: 4px;" />';
@@ -66,16 +75,83 @@ export function videoLine(videos = [], poster = null, open = false) {
 
 /**
  * The QA comment once the run is over, as the QA actions write it: the verdict's line, then the report when it has
- * test cases, and a link to the browser's recording when the session sent one.
+ * test cases, with each test case's screenshots under it, and a link to the browser's recording when the session sent one.
  * @param {{heading: string, verdict: {status: string, total: number}, report: string, sessionUrl: string|null,
- *   videos?: {url: string, bytes: number}[], poster?: string|null, open?: boolean}} args
+ *   videos?: {url: string, bytes: number}[], poster?: string|null, open?: boolean,
+ *   screenshots?: {name: string, url: string}[]}} args  `screenshots` as withScreenshots shows them
  * @returns {string}
  */
-export function finishedComment({ heading, verdict, report, sessionUrl, videos = [], poster = null, open = false }) {
-  const body = verdict.total > 0 && report.trim() ? `${report.trim()}\n\n` : '';
+export function finishedComment({ heading, verdict, report, sessionUrl, videos = [], poster = null, open = false, screenshots = [] }) {
   const video = videos.length ? `${videoLine(videos, poster, open)}\n\n` : '';
   const footer = sessionUrl ? `---\n\nRun in [a Woodshed session](${sessionUrl}), whose terminal shows the run.\n` : '';
-  return `${heading}\n\n${verdict.status}\n\n${video}${body}${footer}`;
+  const shown = verdict.total > 0 && report.trim() ? report.trim() : '';
+  const comment = (shots) => {
+    const body = withScreenshots(shown, shots);
+    return `${heading}\n\n${verdict.status}\n\n${video}${body ? `${body}\n\n` : ''}${footer}`;
+  };
+  // A report near the cap keeps its text: the last screenshots go first.
+  let shots = inReportOrder(screenshots.filter((s) => QA_SCREENSHOT_NAME_RE.test(s?.name ?? '') && typeof s.url === 'string'));
+  while (shots.length && comment(shots).length > MAX_COMMENT_CHARS) shots = shots.slice(0, -1);
+  return comment(shots);
+}
+
+/**
+ * The report with each test case's screenshots at the end of its own section (`## TC-N:` or `## EC-N:`), the failure's
+ * first. The model writes no image (test.txt): these are the console's, so the headings the brief reads stay as they were
+ * (decisionBrief.qaReportFrom). Screenshots of a case the report has no section for follow it, under their own fold.
+ * @param {string} report
+ * @param {{name: string, url: string}[]} screenshots  each at a public address, GitHub's image proxy fetching it
+ * @returns {string}
+ */
+export function withScreenshots(report, screenshots = []) {
+  if (!screenshots.length) return report;
+  const byCase = new Map();
+  for (const s of inReportOrder(screenshots)) {
+    const key = s.name.replace(/-(final|FAILED)$/, '');
+    byCase.set(key, [...(byCase.get(key) ?? []), s]);
+  }
+  const lines = report ? report.split('\n') : [];
+  const out = [];
+  let open = null;
+  const close = () => {
+    if (!open || !byCase.has(open)) return;
+    while (out.length && out.at(-1).trim() === '') out.pop();
+    out.push('', screenshotLine(byCase.get(open)), '');
+    byCase.delete(open);
+  };
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      close();
+      open = /^## ((?:TC|EC)-[1-9][0-9]*):/.exec(line)?.[1] ?? null;
+    }
+    out.push(line);
+  }
+  close();
+  const left = [...byCase.values()].flat();
+  if (left.length) {
+    while (out.length && out.at(-1).trim() === '') out.pop();
+    out.push(...(out.length ? [''] : []), '<details><summary>📸 Screenshots</summary>', '', screenshotLine(left, true), '', '</details>');
+  }
+  return out.join('\n');
+}
+
+// Test cases, then edge cases, each by number, a failure's before its last: the order the report has them in.
+function inReportOrder(screenshots) {
+  const rank = (s) => {
+    const [, kind, n, which] = QA_SCREENSHOT_NAME_RE.exec(s.name);
+    return (kind === 'TC' ? 0 : 10_000) + Number(n) * 2 + (which === 'FAILED' ? 0 : 1);
+  };
+  return [...screenshots].sort((a, b) => rank(a) - rank(b));
+}
+
+// Small, side by side, each opening the full size.
+function screenshotLine(shots, named = false) {
+  return shots.map((s) => {
+    const [, kind, n, which] = QA_SCREENSHOT_NAME_RE.exec(s.name);
+    const alt = `${kind}-${n} ${which === 'FAILED' ? 'at the failure' : 'at the end'}`;
+    const img = `<a href="${s.url}"><img src="${s.url}" width="420" alt="${alt}"></a>`;
+    return named ? `${alt}: ${img}` : img;
+  }).join(' ');
 }
 
 /**

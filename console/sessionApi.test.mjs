@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { createAsks } from './asks.mjs';
 import { MAX_QA_POSTER_BYTES } from './qaRecordings.mjs';
-import { MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES } from './qaSessions.mjs';
+import { MAX_QA_SCREENSHOTS, MAX_QA_SCREENSHOT_BYTES, MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES } from './qaSessions.mjs';
 import { createSessionApi, sessionForAuthorization } from './sessionApi.mjs';
 import { createUserSettings } from './userSettings.mjs';
 import agents from '../shared/agents.cjs';
@@ -519,6 +519,45 @@ test('a QA session sends one PNG still through /qa-poster; nothing else, and not
   assert.ok(posters[0].equals(png));
   assert.equal((await send('Bearer qa-token', png)).status, 409, 'one still for a run');
   assert.equal(posters.length, 1);
+});
+
+test('a QA session sends each test case\'s screenshot through /qa-screenshot, named for its case, once each', async (t) => {
+  const qa = { id: 'aaaaaaaa', status: 'running', token: 'qa-token', kind: 'pr', number: 7, qa: { base: 'main' } };
+  const saved = [];
+  const fleet = {
+    sessions: () => [qa, { id: 'bbbbbbbb', status: 'running', token: 'pr-token', kind: 'pr', number: 7 }],
+    async qaScreenshot(session, png, name) {
+      saved.push([name, png]);
+      session.qa.screenshots = [...(session.qa.screenshots ?? []), { name, path: `/qa-poster/aaaaaaaa/${name}.png`, bytes: png.length }];
+      return { saved: true };
+    },
+  };
+  const handle = createSessionApi({ fleet, tokens: { token: async () => ({ token: 'ghs', expiresAt: 0 }) } });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 1)]);
+  const send = (name, body = png, authorization = 'Bearer qa-token') => request(port, { path: `/qa-screenshot?name=${encodeURIComponent(name)}`, authorization, body });
+
+  assert.equal((await send('TC-1-final', png, 'Bearer pr-token')).status, 404, 'only a QA session');
+  for (const bad of ['', 'TC-1', 'TC-0-final', 'tc-1-final', 'TC-1-final.png', '../TC-1-final', 'TC-1-final" onerror="x']) {
+    assert.equal((await send(bad)).status, 400, `name ${bad}`);
+  }
+  assert.equal((await send('TC-1-final', Buffer.from('<svg/>'))).status, 400, 'a screenshot is a PNG');
+  assert.equal((await send('TC-1-final', Buffer.alloc(MAX_QA_SCREENSHOT_BYTES + 1, 0x89))).status, 413);
+  assert.deepEqual(await send('TC-1-final'), { status: 200, body: { saved: true } });
+  assert.deepEqual(await send('TC-2-FAILED'), { status: 200, body: { saved: true } });
+  assert.deepEqual(await send('EC-1-final'), { status: 200, body: { saved: true } });
+  assert.equal((await send('TC-1-final')).status, 409, 'one of each name');
+  assert.deepEqual(saved.map(([name]) => name), ['TC-1-final', 'TC-2-FAILED', 'EC-1-final']);
+  assert.ok(saved[0][1].equals(png));
+  qa.qa.screenshots = Array.from({ length: MAX_QA_SCREENSHOTS }, (_, i) => ({ name: `TC-${i + 1}-final` }));
+  assert.equal((await send('TC-99-final')).status, 409, 'at most MAX_QA_SCREENSHOTS');
+  qa.qa.screenshots = [];
+  qa.qa.conclusion = 'success';
+  assert.equal((await send('TC-5-final')).status, 409, 'not once the report is in');
+  assert.equal(saved.length, 3);
 });
 
 // A slow upload, its head and first bytes sent, held open until `finish` sends the rest.

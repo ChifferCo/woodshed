@@ -58,6 +58,10 @@
 //                        refused it
 //   POST /qa-poster      a PNG body  ->  {"saved": true}: a still from the first video, which the comment shows
 //                        (fleet.qaPoster). The same refusals, past MAX_QA_POSTER_BYTES and for anything but PNG
+//   POST /qa-screenshot?name=TC-<n>-final|TC-<n>-FAILED  a PNG body  ->  {"saved": true}: a test case's screenshot,
+//                        which the comment shows under that case (fleet.qaScreenshot); EC-<n> for an edge case. The
+//                        same refusals, 400 for another name, 409 for a name sent already or past MAX_QA_SCREENSHOTS,
+//                        413 past MAX_QA_SCREENSHOT_BYTES
 //   *    /mcp/<name>[/...] a session's calls to one of the console's MCP servers (mcpServers.mjs), relayed with what
 //                        the server takes, which the session never holds (mcpRelay.mjs); /prod-mcp is the environment's
 //                        woodshed-prod. A production server's first call taints the session: it is locked down before
@@ -104,7 +108,7 @@ import { isAntigravityLoginPath } from './antigravityLoginProxy.mjs';
 import { MAX_ANSWER_CHARS, MAX_ISSUE_BODY_CHARS } from './asks.mjs';
 import { MAX_SETTINGS_BYTES, parseSyncBody } from './claudeSettings.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
-import { MAX_QA_LOG_BYTES, MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES, MAX_REPORT_CHARS, isWebm, parseQaReport } from './qaSessions.mjs';
+import { MAX_QA_LOG_BYTES, MAX_QA_SCREENSHOTS, MAX_QA_SCREENSHOT_BYTES, MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES, MAX_REPORT_CHARS, QA_SCREENSHOT_NAME_RE, isWebm, parseQaReport } from './qaSessions.mjs';
 import { MAX_QA_POSTER_BYTES, isPng } from './qaRecordings.mjs';
 import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, planStarter, runsCodex } from './sessions.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
@@ -330,7 +334,7 @@ export function createSessionApi({
     }
     // Its own token, not the session token (sessionStarts.mjs).
     if (sessionStarts?.isPath(pathname)) return sessionStarts.handle(req, res);
-    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/review-report', '/egress', '/state-changed'];
+    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/qa-screenshot', '/review-report', '/egress', '/state-changed'];
     const read = req.method === 'GET' && pathname === '/image-builds';
     if (!read && (req.method !== 'POST' || !routes.includes(pathname))) return reply(res, 404, { error: 'not found' });
     const session = sessionForAuthorization(req.headers.authorization, fleet.sessions());
@@ -358,6 +362,7 @@ export function createSessionApi({
     if (pathname === '/review-log') return reviewLogReply(req, res, session, fleet);
     if (pathname === '/qa-video') return qaRecordingReply(req, res, session, fleet, VIDEO);
     if (pathname === '/qa-poster') return qaRecordingReply(req, res, session, fleet, POSTER);
+    if (pathname === '/qa-screenshot') return qaRecordingReply(req, res, session, fleet, SCREENSHOT);
     if (pathname === '/review-report') return reviewReportReply(req, res, session, fleet);
     if (pathname === '/egress') return egressReply(req, res, session, egress);
     if (pathname === '/attachments') {
@@ -898,9 +903,29 @@ async function runLogReply(req, res, session, { kind, mine, save }) {
 }
 
 // One of a QA session's browser recordings, read whole and handed to the fleet, which commits it for the QA comment.
-// What a QA session sends of its recording: its videos, then one still, each read whole and handed to the fleet.
-const VIDEO = { what: 'video', max: () => MAX_QA_VIDEO_BYTES, check: isWebm, type: 'a WebM video', save: 'qaVideo', counts: true };
-const POSTER = { what: 'poster', max: () => MAX_QA_POSTER_BYTES, check: isPng, type: 'a PNG image', save: 'qaPoster', counts: false };
+// What a QA session sends of its recording: its videos, then one still, then its test cases' screenshots, each read
+// whole and handed to the fleet. `full` says why the session may send no more of the kind, or null.
+const VIDEO = {
+  what: 'video', max: () => MAX_QA_VIDEO_BYTES, check: isWebm, type: 'a WebM video', save: 'qaVideo',
+  full: (qa) => ((qa?.videos?.length ?? 0) >= MAX_QA_VIDEOS ? `a QA run keeps at most ${MAX_QA_VIDEOS} videos` : null),
+};
+const POSTER = {
+  what: 'poster', max: () => MAX_QA_POSTER_BYTES, check: isPng, type: 'a PNG image', save: 'qaPoster',
+  full: (qa) => (qa?.poster ? 'this session already sent its poster' : null),
+};
+const SCREENSHOT = {
+  what: 'screenshot', max: () => MAX_QA_SCREENSHOT_BYTES, check: isPng, type: 'a PNG image', save: 'qaScreenshot',
+  // Its test case's, as the file was named: the name is all the comment says of it.
+  name: (req) => {
+    const name = new URL(req.url || '/', 'http://console').searchParams.get('name') ?? '';
+    return QA_SCREENSHOT_NAME_RE.test(name) ? name : null;
+  },
+  full: (qa, name) => {
+    const shots = qa?.screenshots ?? [];
+    if (shots.some((s) => s.name === name)) return `this session already sent ${name}`;
+    return shots.length >= MAX_QA_SCREENSHOTS ? `a QA run keeps at most ${MAX_QA_SCREENSHOTS} screenshots` : null;
+  },
+};
 
 async function qaRecordingReply(req, res, session, fleet, kind) {
   const refuse = (code, error) => {
@@ -909,8 +934,10 @@ async function qaRecordingReply(req, res, session, fleet, kind) {
   };
   if (!isQa(session) || !fleet[kind.save]) return refuse(404, 'only a QA session has recordings to send');
   if (session.qa?.conclusion) return refuse(409, 'this session already sent its report');
-  if (kind.counts && (session.qa?.videos?.length ?? 0) >= MAX_QA_VIDEOS) return refuse(409, `a QA run keeps at most ${MAX_QA_VIDEOS} videos`);
-  if (!kind.counts && session.qa?.poster) return refuse(409, 'this session already sent its poster');
+  const name = kind.name ? kind.name(req) : undefined;
+  if (name === null) return refuse(400, 'name must be TC-<n> or EC-<n>, then -final or -FAILED');
+  const full = kind.full(session.qa, name);
+  if (full) return refuse(409, full);
   if (Number(req.headers['content-length']) > kind.max()) return refuse(413, 'too large');
   if (qaVideosSending.has(session.id)) return refuse(409, 'another recording of this session is on its way: send them one at a time');
   qaVideosSending.add(session.id);
@@ -931,7 +958,7 @@ async function qaRecordingReply(req, res, session, fleet, kind) {
     // The report may have come in while the body was on its way: its comment is written, and would never link this one.
     if (session.qa?.conclusion) return reply(res, 409, { error: 'this session already sent its report' });
     try {
-      return reply(res, 200, await fleet[kind.save](session, body));
+      return reply(res, 200, await (name ? fleet[kind.save](session, body, name) : fleet[kind.save](session, body)));
     } catch (err) {
       console.warn(`sessionApi: a QA ${kind.what} not saved`, { sessionId: session.id, bytes, message: String(err?.message ?? err).split('\n')[0] });
       return reply(res, 502, { error: `the console did not keep the ${kind.what}` });

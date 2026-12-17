@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MAX_REPORT_CHARS, SPINNER_HTML, finishedComment, isWebm, parseQaReport, runningComment, videoLine } from './qaSessions.mjs';
+import { qaReportFrom } from './decisionBrief.mjs';
+import { MAX_REPORT_CHARS, SPINNER_HTML, finishedComment, isWebm, parseQaReport, runningComment, videoLine, withScreenshots } from './qaSessions.mjs';
 
 const VERDICT = { conclusion: 'neutral', title: 'Not covered: nothing to test', status: '⏭️ **Not covered**: Docs only', total: 0 };
 const SHA = 'c'.repeat(40);
@@ -26,6 +27,39 @@ test('the finished QA comment shows a still of the recording, linked to it on th
   assert.equal(videoLine(open, null, true), `🎥 **Recording** of the browser during the tests, on the console for 14 days: [watch](${open[0].url}) (3.0 MB)`, 'a public repo\'s needs no sign-in');
   const passed = finishedComment({ heading: '## QA', verdict: { ...VERDICT, total: 1, status: '✅ **Pass**' }, report: '## TC-1: a ✅\n', sessionUrl: null, videos: one, poster });
   assert.equal(passed, `## QA\n\n✅ **Pass**\n\n${videoLine(one, poster)}\n\n## TC-1: a ✅\n\n`);
+});
+
+const shot = (name) => ({ name, url: `https://console.example/qa-poster/ab12cd34/${name}.png` });
+const img = (name) => `<img src="${shot(name).url}" width="420"`;
+
+test('each test case\'s screenshots are shown at the end of its own section, a failure\'s first', () => {
+  const report = '## TC-1: signs in ✅\n\nOpened the page.\n\n| Check | Expected | Result |\n|---|---|---|\n| a | b | c |\n\n## TC-2: saves ❌\n\nSaved.\n\n## EC-1: empty name ⚠️\n\nTyped nothing.\n\n## Findings\n\n- None.\n- **Untested:** nothing; every test case ran.';
+  const out = withScreenshots(report, [shot('TC-1-final'), shot('TC-2-final'), shot('TC-2-FAILED'), shot('EC-1-final')]);
+  const sections = out.split(/^## /m);
+  assert.ok(sections[1].startsWith('TC-1') && sections[1].includes(img('TC-1-final')) && !sections[1].includes('TC-2'), out);
+  assert.ok(sections[2].indexOf(img('TC-2-FAILED')) < sections[2].indexOf(img('TC-2-final')), 'the failure first');
+  assert.match(sections[2], /alt="TC-2 at the failure"/);
+  assert.ok(sections[3].startsWith('EC-1') && sections[3].includes(img('EC-1-final')));
+  assert.doesNotMatch(sections[4], /<img/, 'nothing under Findings');
+  assert.ok(out.includes(`<a href="${shot('TC-1-final').url}">`), 'each opens at full size');
+  // The brief reads the comment's headings and the Untested line as it did before.
+  assert.deepEqual(qaReportFrom(out), qaReportFrom(report));
+  assert.deepEqual(qaReportFrom(out).cases.map((c) => c.mark), ['✅', '❌']);
+  assert.equal(withScreenshots(report, []), report);
+});
+
+test('a screenshot whose case the report has no section for is folded after it; the comment is kept under GitHub\'s cap', () => {
+  const out = withScreenshots('## TC-1: a ✅\n', [shot('TC-4-final')]);
+  assert.match(out, /^## TC-1: a ✅\n\n<details><summary>📸 Screenshots<\/summary>\n\nTC-4 at the end: <a href=/);
+  assert.match(out, /<\/details>$/);
+  const verdict = { ...VERDICT, total: 1, status: '✅ **Pass**' };
+  const shots = [shot('TC-1-final'), shot('TC-1-FAILED')];
+  const comment = finishedComment({ heading: '## QA', verdict, report: '## TC-1: a ✅\n', sessionUrl: null, screenshots: shots });
+  assert.ok(comment.includes(img('TC-1-FAILED')) && comment.includes(img('TC-1-final')));
+  const big = finishedComment({ heading: '## QA', verdict, report: `## TC-1: a ✅\n\n${'x'.repeat(64_700)}`, sessionUrl: null, screenshots: shots });
+  assert.ok(big.length <= 65_000, String(big.length));
+  assert.ok(big.includes(img('TC-1-FAILED')) && !big.includes(img('TC-1-final')), 'the last ones go first');
+  assert.doesNotMatch(finishedComment({ heading: '## QA', verdict, report: '## TC-1: a ✅', sessionUrl: null, screenshots: [{ name: 'evil" onerror="x', url: 'u' }] }), /onerror/, 'only names it knows');
 });
 
 test('a QA video must be WebM', () => {
