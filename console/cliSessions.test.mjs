@@ -160,7 +160,7 @@ test('a command line token lists, starts, stops, resumes and removes as exactly 
   assert.equal((await c.call('/api/my/sessions/aaaa0001/resume', { method: 'POST', body: {} })).status, 201);
   assert.deepEqual(c.calls.at(-1)[1].owner, 'mia-dev');
   assert.equal((await c.call('/api/my/sessions/bbbb0002/remove', { method: 'POST', body: {} })).status, 200);
-  assert.deepEqual(c.calls.at(-1), ['remove', { owner: 'mia-dev', id: 'bbbb0002' }], 'the fleet is asked for hers alone, which it refuses for another\'s');
+  assert.deepEqual(c.calls.at(-1), ['remove', { owner: 'mia-dev', id: 'bbbb0002', onlyPaused: false }], 'the fleet is asked for hers alone, which it refuses for another\'s');
 
   const handed = await c.call('/api/my/sessions/aaaa0001/handoff', { method: 'POST', body: { agent: 'claude', model: 'opus', note: 'tests left', conversation: false, owner: 'octocat' } });
   assert.equal(handed.status, 201, JSON.stringify(handed.body));
