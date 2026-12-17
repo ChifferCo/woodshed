@@ -133,3 +133,27 @@ test('the Retention numbers set on Console settings are the ones a private sessi
   await fleet.tick();
   assert.ok(!store.state.sessions.includes(session));
 });
+
+test('an orchestrator its schedule stopped with its owner\'s name is kept for good', async (t) => {
+  quietly(t);
+  const { fleet, store, removed, stopped, advance } = setup();
+  const orchestrator = await stopped({ orchestrator: true, stopReason: 'its working hours ended' });
+  advance(30 * DAY);
+  await fleet.tick();
+  assert.ok(store.state.sessions.includes(orchestrator));
+  assert.deepEqual(removed, []);
+});
+
+test('one resumed after its pull request merged counts the merge\'s 3 days from its next stop, not from the merge', async (t) => {
+  quietly(t);
+  const { fleet, store, stopped, advance } = setup({ pulls: { 8: { state: 'closed', merged_at: '2026-11-20T10:00:00.000Z', closed_at: '2026-11-20T10:00:00.000Z' } } });
+  const session = await stopped({ prUrl: 'https://github.com/o/r/pull/8' });
+  await fleet.tick();
+  assert.ok(store.state.sessions.includes(session), 'stopped just now, though its pull request merged 11 days ago');
+  advance(2 * DAY);
+  await fleet.tick();
+  assert.ok(store.state.sessions.includes(session));
+  advance(DAY + 60_000);
+  await fleet.tick();
+  assert.ok(!store.state.sessions.includes(session));
+});

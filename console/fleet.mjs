@@ -2019,13 +2019,20 @@ export function createFleet({
   // Resume: each holds up to a whole ~/.claude (MAX_HOME_BYTES), and one person's hundreds of stopped sessions, kept
   // until they pressed Remove, filled an installation's disk. One that paused by itself (idle, its lifetime, a failed
   // start) has no `stoppedBy` and stays: its person has not said they are done with it. A tainted one goes sooner, by its
-  // own number (removeTainted), and one being made shared is left to that.
+  // own number (removeTainted), and one being made shared is left to that. An orchestrator is kept for good: its
+  // schedule stops it with its owner's name at the end of each stretch of hours (orchestrator.mjs). One made shared is
+  // kept until its shared session has run: until then the conversation may come back to it (shareReturned).
   async function retainPrivate(session) {
-    if (!session.stoppedBy || session.taintedAt || ACTIVE_STATUSES.has(session.status) || session.status === 'stopping' || sharesInFlight.has(session.id)) return;
+    if (!session.stoppedBy || session.orchestrator || session.taintedAt || ACTIVE_STATUSES.has(session.status) || session.status === 'stopping' || sharesInFlight.has(session.id)) return;
+    const shared = session.sharedAs ? find(session.sharedAs) : null;
+    if (shared && !shared.sharedRan) return;
     // Its pull request is read only on its own project's repo: one it opened elsewhere counts as still open.
     if (onProjectRepo(session.prUrl, projectFor(config, session))) await readPullState(session);
-    // One that paused first and was stopped later counts from the person's stop, not the pause.
-    const rule = keepRule({ ...session, stoppedAt: session.stoppedByAt ?? session.stoppedAt });
+    // One that paused first and was stopped later counts from the person's stop, not the pause; and one resumed after
+    // its pull request merged counts that merge's days from its last stop, not from the merge.
+    const stoppedAt = session.stoppedByAt ?? session.stoppedAt;
+    const prClosedAt = session.prClosedAt && Date.parse(stoppedAt) > Date.parse(session.prClosedAt) ? stoppedAt : session.prClosedAt;
+    const rule = keepRule({ ...session, stoppedAt, prClosedAt });
     if (!Number.isFinite(rule.from)) return;
     const deletesAt = new Date(rule.from + rule.ms).toISOString();
     if (session.deletesAt !== deletesAt) update(session, { deletesAt });
@@ -3048,7 +3055,9 @@ export function createFleet({
         throw shown(`${from.status === 'stopped' ? 'it stopped with its work pushed, but ' : ''}the shared session did not start (${err.message}): Resume picks it up again`);
       }
       // It waits on nobody from now on: a stopped one that paused by itself moves out of Needs you and Idle to Stopped.
-      update(from, { sharedAs: next.id, stopReason: 'made shared', stoppedBy: from.stoppedBy ?? owner });
+      // `sharedStoppedIt` says this, not a person's Stop, set `stoppedBy`: a shared session that never runs hands the
+      // private one back paused, as it was (shareReturned), rather than on its retention's count from an old pause.
+      update(from, { sharedAs: next.id, stopReason: 'made shared', stoppedBy: from.stoppedBy ?? owner, ...(from.stoppedBy ? {} : { sharedStoppedIt: true, stoppedByAt: nowIso() }) });
       console.log('fleet: session made shared', { id, to: next.id, owner, branch: next.branch, assignee: next.assignee ?? null, named: Boolean(givenTitle) });
       return next;
     } finally {
@@ -3074,7 +3083,10 @@ export function createFleet({
       });
     }
     if (from && from.sharedAs === session.id) {
-      update(from, { sharedAs: null, stopReason: `its shared session did not start${session.error ? `: ${firstLine(session.error)}` : ''}` });
+      update(from, {
+        sharedAs: null, stopReason: `its shared session did not start${session.error ? `: ${firstLine(session.error)}` : ''}`,
+        ...(from.sharedStoppedIt ? { stoppedBy: null, stoppedByAt: null, sharedStoppedIt: null } : {}),
+      });
     }
     console.log('fleet: shared session never ran, the conversation is the private session\'s again', { id: session.id, from: session.sharedFrom, status: session.status, back: Boolean(from) });
   }
