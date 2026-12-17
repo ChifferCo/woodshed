@@ -949,7 +949,13 @@ else the session kept there, for a new one; the branch and the conversation go a
 failed, the page says the failure may come from that older image, and **Resume on the latest image** is its primary
 action, with Resume beside it (`public/keptMachine.cjs`).
 **Remove**, on a stopped private session's page, takes it off the list and
-deletes the home it kept; its branch stays on GitHub. **Forget it** on My
+deletes the home it kept; its branch stays on GitHub. A private session someone stopped is also removed this way by itself,
+by Console settings' Retention numbers, as a shared one is deleted: 3 days after its pull request merged or closed, 14
+days after the stop with its pull request still open (one on another repo than its project's counts as open), and 7
+days after the stop with none. One that paused by itself (idle, its lifetime, a failed start) is kept: nobody said they
+were done with it, and pressing Stop on it starts its count then. A Resume starts the count again from the next stop.
+The console logs `fleet: stopped private session removed` with why. Each kept home holds up to a whole `~/.claude`, so
+one person's hundreds of stopped sessions, kept until they pressed Remove, could fill the console's disk. **Forget it** on My
 settings and Remove My Woodshed delete your kept home and every one of your
 sessions' own (everything under `<login>/sessions/`), so no Resume brings back
 what was forgotten. Forget it is refused while one of your sessions runs, since

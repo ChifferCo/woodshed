@@ -1445,7 +1445,8 @@ export function createFleet({
     // a person stopping it says it waits on nobody, so it moves to Stopped. Resume still picks it up.
     if (session.status === 'stopped' || session.status === 'failed') {
       if (!by || session.stoppedBy) return;
-      update(session, { stoppedBy: by });
+      // When a person stopped it, apart from when it paused: a private session's retention counts from then (retainPrivate).
+      update(session, { stoppedBy: by, stoppedByAt: nowIso() });
       console.log('fleet: stopped session moved to Stopped', { id: session.id, by, stopReason: session.stopReason });
       return;
     }
@@ -2004,7 +2005,36 @@ export function createFleet({
     endedRunHome(session);
     if (session.homeDeletePending) await deleteHome(session);
     if (isGone(session)) return dropIfDue(session);
-    if (session.owner || !session.kept || ACTIVE_STATUSES.has(session.status)) return;
+    if (session.owner) return retainPrivate(session);
+    if (!session.kept || ACTIVE_STATUSES.has(session.status)) return;
+    await readPullState(session);
+    const rule = keepRule(session);
+    if (!Number.isFinite(rule.from)) return;
+    const deletesAt = new Date(rule.from + rule.ms).toISOString();
+    if (session.deletesAt !== deletesAt) update(session, { deletesAt });
+    if (now() >= Date.parse(deletesAt)) await cleanUp(session, rule.why);
+  }
+
+  // A private session a person stopped goes by the same Retention numbers as a shared one, with the home it kept for its
+  // Resume: each holds up to a whole ~/.claude (MAX_HOME_BYTES), and one person's hundreds of stopped sessions, kept
+  // until they pressed Remove, filled an installation's disk. One that paused by itself (idle, its lifetime, a failed
+  // start) has no `stoppedBy` and stays: its person has not said they are done with it. A tainted one goes sooner, by its
+  // own number (removeTainted), and one being made shared is left to that.
+  async function retainPrivate(session) {
+    if (!session.stoppedBy || session.taintedAt || ACTIVE_STATUSES.has(session.status) || session.status === 'stopping' || sharesInFlight.has(session.id)) return;
+    // Its pull request is read only on its own project's repo: one it opened elsewhere counts as still open.
+    if (onProjectRepo(session.prUrl, projectFor(config, session))) await readPullState(session);
+    // One that paused first and was stopped later counts from the person's stop, not the pause.
+    const rule = keepRule({ ...session, stoppedAt: session.stoppedByAt ?? session.stoppedAt });
+    if (!Number.isFinite(rule.from)) return;
+    const deletesAt = new Date(rule.from + rule.ms).toISOString();
+    if (session.deletesAt !== deletesAt) update(session, { deletesAt });
+    if (now() < Date.parse(deletesAt)) return;
+    console.log('fleet: stopped private session removed', { id: session.id, owner: session.owner, why: rule.why });
+    await removePrivateSession({ owner: session.owner, id: session.id });
+  }
+
+  async function readPullState(session) {
     const number = pullNumber(session.prUrl);
     if (number && !session.prClosedAt && now() - (prCheckedAt.get(session.id) ?? -Infinity) >= PR_STATE_CHECK_MS) {
       prCheckedAt.set(session.id, now());
@@ -2014,11 +2044,6 @@ export function createFleet({
         console.log('fleet: a kept session\'s pull request closed', { id: session.id, number, merged: session.prMerged });
       }
     }
-    const rule = keepRule(session);
-    if (!Number.isFinite(rule.from)) return;
-    const deletesAt = new Date(rule.from + rule.ms).toISOString();
-    if (session.deletesAt !== deletesAt) update(session, { deletesAt });
-    if (now() >= Date.parse(deletesAt)) await cleanUp(session, rule.why);
   }
 
   /**
@@ -3098,6 +3123,8 @@ export function createFleet({
       // Only claude reopens a conversation; every other agent starts its prompt again.
       endpoint: null, startSteps: null, token: newSessionToken(), terminalToken: newSessionToken(), resumeClaude: agents.agentOfSession(session) === 'claude' ? session.claudeSession ?? null : null,
       lastActiveAt: null, checkedAt: null, app: null, appServers: null, appName: null, apps: null, resumedAt: nowIso(), resumedBy: owner, queuedAt: nowIso(),
+      // Its retention counts again from its next stop (retainPrivate), and a pull request it opens then is read afresh.
+      deletesAt: null, prClosedAt: null, prMerged: null, stoppedByAt: null,
       herdrParent: herdrParent ? true : null,
       // For this run alone: the next Resume keeps the machine again, unless it is asked too.
       latestImage: latestImage ? true : null,
