@@ -5294,6 +5294,20 @@ test('Hand off stops a running private session, pushing its work, and starts a n
   await assert.rejects(fleet.handOffPrivate({ owner: 'joel', id: first.id, agent: 'claude' }), /only a running session/);
 });
 
+test('Hand off starts its new session even at the cap on paused sessions: the work only moves along', async () => {
+  const { fleet, store, statuses, answers } = setup({ attachments: fakeAttachments() });
+  const first = await fleet.startPrivate({ owner: 'joel', prompt: 'Fix it', workOn: 'joel/fix' });
+  statuses[first.id] = { state: 'done', branch: 'joel/fix' };
+  await fleet.tick();
+  answers['/transcript'] = { agent: 'claude', entries: [] };
+  for (let i = 0; i < 20; i += 1) {
+    store.state.sessions.push({ id: `cafe${String(i).padStart(4, '0')}`, owner: 'joel', kind: 'task', title: `t${i}`, status: 'stopped', stopReason: 'idle for 1 hour', stoppedAt: '2026-12-01T10:00:00.000Z' });
+  }
+  await assert.rejects(fleet.startPrivate({ owner: 'joel', prompt: 'Another' }), /you have 20 paused sessions/);
+  const next = await fleet.handOffPrivate({ owner: 'joel', id: first.id, agent: 'codex' });
+  assert.equal(next.handedOffFrom, first.id);
+});
+
 test('Hand off without the conversation reads none and attaches nothing; a tainted session or an unreadable conversation is refused, still running', async () => {
   const attachments = fakeAttachments();
   const { fleet, calls, statuses, answers } = setup({ attachments });

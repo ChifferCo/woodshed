@@ -186,14 +186,20 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     ];
   }
 
+  function pausedCap() {
+    const s = settingOf('maxPausedPerPerson');
+    return s && (unlimited(s, s.value) ? 'unlimited paused per person' : `${s.value} paused per person`);
+  }
+
   function retentionRow() {
     return numbersRow({
       id: 'card-retention', title: 'Retention', block: 'retention',
       value: [
         qty('keepAfterCloseDays') && `Deleted ${qty('keepAfterCloseDays')} after merge`, qty('keepOpenPrDays') && `${qty('keepOpenPrDays')} with a PR still open`,
         qty('keepWithoutPrDays') && `${qty('keepWithoutPrDays')} with none`, qty('removeDeletedDays') && `off the list after ${qty('removeDeletedDays')}`,
+        pausedCap(),
       ],
-    }, h('p', { class: 'sub' }, 'How long a stopped shared session can still be resumed. After that, only the GitHub branch remains, and the card says Deleted until it leaves the list.'));
+    }, h('p', { class: 'sub' }, 'How long a stopped shared session can still be resumed. After that, only the GitHub branch remains, and the card says Deleted until it leaves the list. A My Woodshed session that paused by itself is kept until its owner removes it, up to the number of paused sessions per person.'));
   }
 
   // The repos sessions can start on: the installation's own (read-only here), and the ones added on this page.

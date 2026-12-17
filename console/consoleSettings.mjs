@@ -9,6 +9,10 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 /** How long a stopped shared session keeps its conversation and databases, unless the page says otherwise. */
+// How many private sessions that paused by themselves one person keeps (pausedPrivate in sessions.mjs): each keeps its
+// saved Claude home, up to a whole ~/.claude, and nothing removes them on a timer, since nobody said they were done.
+export const DEFAULT_MAX_PAUSED = 20;
+
 export const DEFAULT_RETENTION = {
   afterCloseMs: 3 * DAY_MS,
   withoutPrMs: 7 * DAY_MS,
@@ -94,6 +98,11 @@ export const SETTINGS = [
     read: (config) => (config.mcp?.taintedRemoveAfterMs ?? 24 * HOUR_MS) / HOUR_MS,
   },
   {
+    key: 'maxPausedPerPerson', group: 'retention', label: 'Paused My Woodshed sessions per person', unit: 'sessions', min: 1, max: null, step: 1, noLimit: true,
+    help: 'Ones that paused by themselves, each keeping its saved conversation. At this many, New session asks its owner to remove some first.',
+    read: (config) => config.maxPausedPerPerson ?? DEFAULT_MAX_PAUSED,
+  },
+  {
     key: 'slackGiveUpDays', group: 'slack', label: 'Stop waiting for the review and the suite after', unit: 'days', min: 1, max: 30, step: 1,
     help: 'A pull request still not approved and green by then is never posted.',
     read: (config) => retention(config).slackGiveUpMs / DAY_MS,
@@ -165,6 +174,7 @@ export function liveConfig(config, store, { hostProjects = null } = {}) {
     },
     get maxRunning() { return limit('maxRunning'); },
     get maxPrivatePerPerson() { return limit('maxPrivatePerPerson'); },
+    get maxPausedPerPerson() { return limit('maxPausedPerPerson'); },
     get maxAsks() { return value('maxAsks'); },
     limits: {
       ...config.limits,

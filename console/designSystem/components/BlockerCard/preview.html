@@ -1,4 +1,4 @@
-<!-- @dsCard group="Cards" height=620 subtitle="A repo that needs setup: the fix for an admin; whom to ask for anyone else; Ready and Needs setup on a Repos row" -->
+<!-- @dsCard group="Cards" height=900 subtitle="A repo that needs setup: the fix for an admin; whom to ask for anyone else; Ready and Needs setup on a Repos row; paused sessions at the limit on New session" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:20px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;display:grid;gap:14px;max-width:560px}
@@ -16,6 +16,11 @@
  .btn{margin-top:6px;min-height:24px;padding:0 8px;border-radius:var(--radius-sm);background:var(--ground);color:var(--ink);border:1px solid var(--line);font:600 11.5px "Red Hat Display",system-ui,sans-serif}
  .ask{display:flex;gap:8px;align-items:flex-start}
  .box{flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--stopped);font:12.5px "Red Hat Mono",monospace}
+ .rows{display:grid;gap:0;border-top:1px solid var(--line)}
+ .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+ .name{font-size:13.5px;font-weight:600}
+ .name a{color:var(--ink)}
+ .help{font-size:12px;color:var(--sub)}
  .cap{font:600 11px "Red Hat Display",system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--label);margin:0}
 </style>
 <p class="cap">An admin</p>
@@ -31,3 +36,13 @@
  <div class="ask"><div class="box">Sessions cannot start on acme/api: its project file asks for Mongo, which this console does not run. Could you add it, or should the project file drop it?</div><button class="btn" type="button" style="margin:0">Copy</button></div></div>
 <p class="cap">On the Repos card</p>
 <div class="head"><b>acme/web</b><span class="pill ok">Ready</span></div>
+<p class="cap">Paused sessions at the limit, on New session</p>
+<div class="card"><div class="head"><b>20 paused sessions</b><span class="pill warn">At the limit</span></div>
+ <p class="reason">Each keeps its saved conversation for Resume. This console keeps 20 per person: remove some to start a new one.</p>
+ <p class="sub">A removed session’s branch stays on GitHub. Need more? <a href="#">Raise the limit in Settings</a>.</p>
+ <div class="rows">
+  <div class="row"><div><div class="name"><a href="#">Fix the flaky login test</a></div><div class="help">Paused · 2 hours ago · idle for 1 hour</div></div><button class="btn" type="button" style="margin:0">Remove</button></div>
+  <div class="row"><div><div class="name"><a href="#">Billing page copy</a></div><div class="help">Paused · 3 days ago · ran for 8 hours</div></div><button class="btn" type="button" style="margin:0">Remove</button></div>
+  <div class="row"><div><div class="name"><a href="#">Try the new importer</a></div><div class="help">Failed · 6 days ago · did not start in time</div></div><button class="btn" type="button" style="margin:0">Remove</button></div>
+ </div>
+ <div><button class="btn" type="button" style="margin:0">Remove all 20</button></div></div>
