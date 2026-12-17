@@ -2256,7 +2256,7 @@ export function createHandler({
       const actionMatch = MY_SESSION_ACTION_RE.exec(pathname);
       if (actionMatch) {
         if (actionMatch[2] === 'remove') {
-          await fleet.removePrivateSession({ owner: login, id: actionMatch[1] });
+          await fleet.removePrivateSession({ owner: login, id: actionMatch[1], onlyPaused: body.onlyPaused === true });
           return reply(res, 200, { removed: actionMatch[1] });
         }
         if (actionMatch[2] === 'handoff') return await handOff(res, login, actionMatch[1], body);

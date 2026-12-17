@@ -959,7 +959,8 @@ stops them first.
 Paused sessions are capped. A private session that paused by itself (idle, at its lifetime, a start that failed: no
 one pressed Stop) keeps its saved home until its owner removes it. At Console settings' **Paused My Woodshed sessions
 per person** (Retention, 20 by default), New session shows them in place of the form, newest first, each with
-**Remove**, and **Remove all**, and a start from anywhere else is refused with 409 `you have N paused sessions, and this
+**Remove**, and **Remove all** (each removal with `{"onlyPaused": true}`, so one resumed meanwhile in another tab is
+refused rather than stopped), and a start from anywhere else is refused with 409 `you have N paused sessions, and this
 console keeps M: remove some on New session first` (`fleet: private session refused, at the paused limit`). An
 orchestrator's start and a hand-off's new session are not held back. `GET /api/my`'s `paused` is `{count, limit,
 sessions}`, the sessions listed only at the cap.

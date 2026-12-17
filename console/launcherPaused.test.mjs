@@ -15,7 +15,9 @@ const PAUSED = [
 function open({ paused, refuseRemove = null, confirm = () => true } = {}) {
   const { W } = load({}, { confirm });
   const removed = [];
-  W.postJson = async (path) => {
+  const bodies = [];
+  W.postJson = async (path, body) => {
+    bodies.push(body);
     const id = /^\/api\/my\/sessions\/(\w+)\/remove$/.exec(path)?.[1];
     if (!id) return { id: 'bbbb0001' };
     if (id === refuseRemove) throw new Error('it is being made shared');
@@ -30,7 +32,7 @@ function open({ paused, refuseRemove = null, confirm = () => true } = {}) {
   const button = (text) => all(launcher.el).find((e) => e.tag === 'button' && e.textContent === text);
   const press = async (b) => { for (const fn of b.listeners.click) await fn({ preventDefault() {} }); await settle(); };
   const note = () => all(launcher.el).find((e) => e.className === 'form-note' && e.attrs.role === 'status' && !all(card() ?? { children: [] }).includes(e));
-  return { launcher, card, body, button, press, note, removed, refreshed: () => refreshed, text: () => card()?.textContent ?? '' };
+  return { launcher, card, body, button, press, note, removed, bodies, refreshed: () => refreshed, text: () => card()?.textContent ?? '' };
 }
 
 test('under the cap New session is the form, with no card', () => {
@@ -57,6 +59,7 @@ test('Remove takes that session off and reads the list again', async () => {
   const second = all(page.card()).filter((e) => e.tag === 'button' && e.textContent === 'Remove')[1];
   await page.press(second);
   assert.deepEqual(page.removed, ['aaaa0002']);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.bodies)), [{ onlyPaused: true }], 'only while it is still paused: one resumed in another tab is left running');
   assert.equal(page.refreshed(), 1);
 });
 

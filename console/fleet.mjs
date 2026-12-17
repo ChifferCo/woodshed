@@ -3164,11 +3164,13 @@ export function createFleet({
 
   /**
    * Remove, on a private session: off the list, with the Claude home it kept for its Resume. Its branch stays.
-   * @param {{owner: string, id: string}} args
+   * @param {{owner: string, id: string, onlyPaused?: boolean}} args  onlyPaused: New session's list of paused sessions
+   *   (pausedPrivate), read before the press: one resumed meanwhile, in another tab say, is refused rather than stopped
    */
-  async function removePrivateSession({ owner, id }) {
+  async function removePrivateSession({ owner, id, onlyPaused = false }) {
     const session = find(id);
     if (!session || session.owner !== owner) throw shown('no session you can open with that id');
+    if (onlyPaused && !pausedPrivate([session], owner).length) throw shown('it is no longer paused: it was resumed or stopped since, so it is left as it is');
     // Its saved home is being read for the conversation: removed now, the shared session would start without it.
     if (sharesInFlight.has(id)) throw shown('it is being made shared: remove it once that is done');
     await stopForRemoval(session, 'removed from the console');

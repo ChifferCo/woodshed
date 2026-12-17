@@ -2704,7 +2704,7 @@ test('Remove on a private session acts for the signed-in person, from the consol
   const as = { cookie: 'woodshed_session=joel' };
   const answer = await post(port, '/api/my/sessions/0a1b2c3d/remove', { owner: 'mia' }, as);
   assert.deepEqual([answer.status, answer.body], [200, { removed: '0a1b2c3d' }]);
-  assert.deepEqual(removed, [{ owner: 'joel', id: '0a1b2c3d' }], 'the body cannot say whose');
+  assert.deepEqual(removed, [{ owner: 'joel', id: '0a1b2c3d', onlyPaused: false }], 'the body cannot say whose');
   assert.equal((await post(port, '/api/my/sessions/0a1b2c3d/remove', {}, { ...as, origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/my/sessions/0a1b2c3d/remove', {})).status, 401);
   assert.equal(removed.length, 1);

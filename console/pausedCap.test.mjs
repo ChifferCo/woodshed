@@ -88,3 +88,15 @@ test('Console settings\' number is the cap, and unlimited holds nothing back', a
   none.make(500);
   assert.ok(await none.start());
 });
+
+test('a removal from the paused list is refused for one resumed since, which keeps running', async (t) => {
+  quietly(t);
+  const { fleet, make, store } = setup();
+  const [paused, resumed] = make(2);
+  resumed.status = 'running';
+  await assert.rejects(fleet.removePrivateSession({ owner: 'joel', id: resumed.id, onlyPaused: true }), /no longer paused/);
+  assert.equal(resumed.status, 'running');
+  assert.ok(store.state.sessions.includes(resumed));
+  await fleet.removePrivateSession({ owner: 'joel', id: paused.id, onlyPaused: true });
+  assert.ok(!store.state.sessions.includes(paused));
+});

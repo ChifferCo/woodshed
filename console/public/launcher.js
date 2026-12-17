@@ -586,7 +586,8 @@
       try {
         for (const s of list) {
           status.textContent = list.length > 1 ? `Removing ${done + 1} of ${list.length}…` : 'Removing…';
-          await W.postJson(`/api/my/sessions/${s.id}/remove`, {});
+          // Only while it is still paused: the list was read before the press, and one resumed since is not stopped.
+          await W.postJson(`/api/my/sessions/${s.id}/remove`, { onlyPaused: true });
           done += 1;
         }
         status.textContent = '';
