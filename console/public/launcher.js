@@ -568,8 +568,9 @@
   // New session at the cap on paused sessions (Console settings, Retention; fleet.mjs, refuseAtPausedCap): each kept its
   // saved conversation for Resume, so the console asks for some to be removed before a new one starts. In place of the
   // form, as a blocked repo's card is (designSystem/components/BlockerCard, "Paused sessions at the limit").
-  function pausedCapCard(paused, { refresh, admin = W.isAdmin() }) {
-    const status = h('p', { class: 'form-note', role: 'status' });
+  // `status` is the launcher's, outside the card: a Remove all that fails partway reads the list again, which may draw
+  // another card or none, and the line saying what went must outlive it.
+  function pausedCapCard(paused, { refresh, status, admin = W.isAdmin() }) {
     const buttons = [];
     let busy = false;
     const setBusy = (on) => {
@@ -616,8 +617,7 @@
           h('div', { class: 'set-name' }, h('a', { href: `/s/${s.id}` }, s.title || s.id)),
           h('div', { class: 'set-help' }, [s.status === 'failed' ? 'Failed' : 'Paused', s.stoppedAt ? W.ago(s.stoppedAt) : null, s.stopReason].filter(Boolean).join(' \u00b7 '))),
         h('div', { class: 'set-value' }, removeButton(s))))),
-      h('div', { class: 'set-actions' }, all),
-      status);
+      h('div', { class: 'set-actions' }, all));
   }
 
   /**
@@ -927,6 +927,7 @@
     const blockedSlot = h('div', { class: 'launch-setup', hidden: true });
     // Where the paused sessions' card goes at the cap (pausedCapCard), in the same place.
     const pausedSlot = h('div', { class: 'launch-setup', hidden: true });
+    const pausedNote = h('p', { class: 'form-note', role: 'status' });
     const body = h('div', { class: 'launch-body' },
       field('l-prompt', 'Prompt', promptWrap, 'optional when continuing a PR or branch: opens its review'),
       attachments.el, attachments.chips,
@@ -937,7 +938,7 @@
       options,
       error,
       h('div', { class: 'launch-actions' }, start, note));
-    const form = h('form', { class: 'launch-form' }, projects.el, blockedSlot, pausedSlot, body);
+    const form = h('form', { class: 'launch-form' }, projects.el, blockedSlot, pausedSlot, pausedNote, body);
     // Until setup is done (a Claude token or a Codex sign-in, and databases ready where the console makes them), New session is the setup
     // card instead of the form: the server refuses a start until then.
     const noToken = h('div', { class: 'launch-setup', hidden: true });
@@ -1073,7 +1074,7 @@
       const pausedKey = atCap ? `${paused.limit}:${paused.sessions.map((s) => s.id).join()}` : '';
       if (pausedSlot.dataset.key !== pausedKey) {
         pausedSlot.dataset.key = pausedKey;
-        pausedSlot.replaceChildren(...(atCap ? [pausedCapCard(paused, { refresh })] : []));
+        pausedSlot.replaceChildren(...(atCap ? [pausedCapCard(paused, { refresh, status: pausedNote })] : []));
       }
       body.hidden = Boolean(blocked) || atCap;
       blockedSlot.replaceChildren(...(blocked ? [W.blockerCard(blocked, { others: projects.hasOthers() && !others.length })] : []),

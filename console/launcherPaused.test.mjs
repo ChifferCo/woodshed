@@ -29,7 +29,8 @@ function open({ paused, refuseRemove = null, confirm = () => true } = {}) {
   const body = () => all(launcher.el).find((e) => e.className === 'launch-body');
   const button = (text) => all(launcher.el).find((e) => e.tag === 'button' && e.textContent === text);
   const press = async (b) => { for (const fn of b.listeners.click) await fn({ preventDefault() {} }); await settle(); };
-  return { launcher, card, body, button, press, removed, refreshed: () => refreshed, text: () => card()?.textContent ?? '' };
+  const note = () => all(launcher.el).find((e) => e.className === 'form-note' && e.attrs.role === 'status' && !all(card() ?? { children: [] }).includes(e));
+  return { launcher, card, body, button, press, note, removed, refreshed: () => refreshed, text: () => card()?.textContent ?? '' };
 }
 
 test('under the cap New session is the form, with no card', () => {
@@ -66,12 +67,16 @@ test('Remove all asks first, and a no removes nothing', async () => {
   assert.equal(page.refreshed(), 0);
 });
 
-test('Remove all removes each in turn, and stops at the first refusal, saying which', async () => {
+test('Remove all removes each in turn, and stops at the first refusal, saying which, even once the card has gone', async () => {
   const page = open({ paused: { count: 3, limit: 3, sessions: PAUSED }, refuseRemove: 'aaaa0002' });
   await page.press(page.button('Remove all 3'));
   assert.deepEqual(page.removed, ['aaaa0001']);
-  assert.match(page.text(), /1 removed\. Could not remove “Billing copy”: it is being made shared/);
+  assert.match(page.note().textContent, /^1 removed\. Could not remove “Billing copy”: it is being made shared$/);
   assert.equal(page.refreshed(), 1);
+  // The list read again is under the cap: the card goes, the line saying what went stays.
+  page.launcher.update({ agents: { claude: true }, claudeToken: { set: true }, running: 0, limit: 5, paused: { count: 2, limit: 3, sessions: [] } });
+  assert.equal(page.card(), undefined);
+  assert.match(page.note().textContent, /Could not remove “Billing copy”/);
 });
 
 test('the card is drawn again only when the list changes, so a removal under way keeps its line', () => {
