@@ -6284,8 +6284,10 @@ test('a paused private session made shared is kept while its shared session wait
   const next = await ctx.fleet.makeShared({ owner: 'joel', id: first.id });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.equal(next.status, 'queued');
+  // As though Make shared were eight days ago: only the shared session not having run keeps it now.
+  first.stoppedByAt = new Date(Date.parse(first.stoppedByAt) - 8 * DAY).toISOString();
   await ctx.fleet.tick();
-  assert.ok(ctx.store.state.sessions.includes(first), 'kept while the shared one has not run, its old pause notwithstanding: the conversation may come back');
+  assert.ok(ctx.store.state.sessions.includes(first), 'kept while the shared one has not run: the conversation may come back');
   await ctx.fleet.stop(next, 'stopped from the console', { by: 'joel' });
   assert.equal(first.sharedAs, null);
   assert.equal(first.stoppedBy, null, 'paused again, as it was before Make shared');

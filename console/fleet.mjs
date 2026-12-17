@@ -3150,6 +3150,8 @@ export function createFleet({
       // A tainted session starts locked down, its entrypoint told so (WOODSHED_TAINTED): its statusd needs no notice.
       ...(session.taintedAt ? { taintNoticedAt: nowIso() } : {}),
     });
+    // Its pull request is read again at its next stop, however recently it was read before this run.
+    prCheckedAt.delete(id);
     // Or, when its stop was not read yet, the watch starts a new run for this one.
     announcer.renew(session.id);
     console.log('fleet: resuming a private session', { id, owner, claudeSession: Boolean(session.resumeClaude), background, tainted: Boolean(session.taintedAt), herdrParent: Boolean(herdrParent), latestImage: Boolean(latestImage) });
