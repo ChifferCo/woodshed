@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat tab: proposed improvements (mockup)</title>
+<style>
+/* A mockup, not the console: the Chat tab's own rules (console/public/style.css, "Chat") copied in with the tokens,
+   then the proposed changes marked "NEW". Everything here is made up. */
+@font-face { font-family: "Red Hat Display"; font-weight: 300 900; src: url("/static/fonts/red-hat-display-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Red Hat Mono"; font-weight: 300 700; src: url("/static/fonts/red-hat-mono-latin-wght-normal.woff2") format("woff2"); }
+:root {
+  color-scheme: light;
+  --ink: #1b2232; --prose: #2b3242; --sub: #666666; --meta: #767676; --label: #736d65;
+  --line: #e2e2e2; --line-soft: #eeeeee; --ground: #ffffff; --stopped: #f6f5f2;
+  --slate: #526288; --slate-tint: #f2f4f9; --amber: #E87D09; --bad: #b42318; --green: #2f6d4f; --chip-count: #f2f1ee;
+  --action: #b45a05; --action-ink: #ffffff; --wait: #8a6700; --wait-tint: #fbf5e0;
+  --bar: #0b0e14; --bar-line: #262b36; --bar-ink: #d6d3cd; --bar-strong: #e8ecf5; --bar-sub: #7f8698; --bar-green: #57c785; --bar-on: #262b36;
+  --add: #1a7f4b; --add-tint: #e9f6ee; --del: #b3261e; --del-tint: #fcebea; --hunk-tint: #f2f4f9;
+  --page: #f3f2ef;
+  --mono: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e8ecf5; --prose: #c9cfdb; --sub: #a3aabb; --meta: #8f97a8; --label: #a39d92;
+  --line: #2a3142; --line-soft: #232a38; --ground: #12151c; --stopped: #10131a;
+  --slate: #9fb2dd; --slate-tint: #1f2739; --amber: #f59433; --bad: #f97066; --green: #7fc9a3; --chip-count: #232a38;
+  --action: #f59433; --action-ink: #1b1204; --wait: #e6c04a; --wait-tint: #2a2410;
+  --add: #57c785; --add-tint: #132a1f; --del: #f08b81; --del-tint: #2e1716; --hunk-tint: #1a2133;
+  --page: #0b0d12;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 "Red Hat Display", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+code { font-family: var(--mono); font-size: 0.85em; }
+button { font: inherit; }
+::focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- The page around the mockups ---- */
+.doc { max-width: 1320px; margin: 0 auto; padding: 32px 24px 80px; }
+.doc-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.doc h1 { margin: 0; font-size: 26px; font-weight: 700; }
+.doc-lead { max-width: 820px; margin: 6px 0 0; color: var(--sub); }
+.doc-tools { display: flex; gap: 8px; }
+.seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
+.seg button { padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: var(--sub); cursor: pointer; font-size: 13px; }
+.seg button[aria-pressed="true"] { background: var(--slate-tint); color: var(--ink); font-weight: 600; }
+.doc h2 { margin: 48px 0 4px; font-size: 20px; }
+.doc h2 small { font-size: 13px; font-weight: 500; color: var(--meta); font-family: var(--mono); margin-left: 8px; }
+.doc-note { margin: 0 0 16px; max-width: 860px; color: var(--sub); font-size: 14px; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.toc a { color: var(--slate); }
+.stage { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.label { margin: 0 0 6px; font: 600 12px var(--mono); color: var(--meta); text-transform: uppercase; letter-spacing: 0.04em; }
+.label.is-before { color: var(--bad); }
+.label.is-after { color: var(--green); }
+
+/* A frame: one Chat tab at a width. Container queries stand in for the phone's media queries. */
+.frame { container-type: inline-size; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--ground); box-shadow: 0 6px 24px rgba(20, 24, 34, 0.08); }
+.frame.is-desktop { width: 820px; max-width: 100%; height: 720px; }
+.frame.is-phone { width: 390px; height: 780px; border-radius: 28px; border-width: 8px; border-color: #1c1f27; }
+.frame.is-snip { width: 520px; max-width: 100%; }
+.frame.is-snip.is-narrow { width: 390px; }
+.bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: var(--bar); color: var(--bar-ink); font-size: 13px; }
+.bar-tabs { display: flex; padding: 2px; border: 1px solid var(--bar-line); border-radius: 7px; }
+.bar-tabs span { padding: 3px 10px; border-radius: 5px; color: var(--bar-sub); font-size: 12.5px; }
+.bar-tabs span.on { background: var(--bar-on); color: var(--bar-strong); }
+.bar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bar-strong); font-weight: 600; }
+.bar-state { font-family: var(--mono); font-size: 11.5px; color: var(--bar-green); }
+@container (max-width: 480px) {
+  .bar { flex-wrap: wrap; padding: 10px 12px; }
+  .bar-tabs { order: 3; flex: 1 1 100%; justify-content: space-around; }
+}
+
+/* ---- The Chat tab, as style.css has it ---- */
+.pane-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ground); }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chat-col { width: 100%; max-width: 800px; margin: 0 auto; padding: 0 24px; }
+.chat-thread { display: flex; flex-direction: column; gap: 16px; padding-top: 28px; padding-bottom: 20px; }
+.chat-user { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: min(85%, 640px); }
+.chat-bubble { padding: 9px 14px; border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; background: var(--slate-tint); color: var(--ink); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-user.is-pending .chat-bubble { border-style: dashed; }
+.chat-sent { font-family: var(--mono); font-size: 11px; color: var(--meta); text-align: right; }
+.chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
+.chat-said > :first-child { margin-top: 0; }
+.chat-said > :last-child { margin-bottom: 0; }
+.chat-said p { margin: 0 0 0.9em; }
+.chat-said strong { font-weight: 700; color: var(--ink); }
+.chat-said ul, .chat-said ol { margin: 0 0 0.9em; padding-left: 1.4em; }
+.chat-said li { margin: 0.3em 0; }
+.chat-said li::marker { color: var(--meta); }
+.chat-said .chat-h { margin: 1.3em 0 0.5em; font-size: 16.5px; font-weight: 700; line-height: 1.35; color: var(--ink); }
+.chat-said code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--slate-tint); color: var(--ink); font-size: 0.86em; }
+.chat-code { margin: 0 0 0.75em; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.chat-code-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); background: var(--stopped); font-family: var(--mono); font-size: 11px; color: var(--meta); }
+.chat-copy { padding: 3px 8px; border: 0; border-radius: 4px; background: none; color: var(--slate); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.chat-copy:hover { background: var(--slate-tint); }
+.chat-code pre { margin: 0; padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre; }
+.chat-code pre code { padding: 0; background: none; font-size: inherit; }
+.chat-work { border: 1px solid var(--line); border-radius: 8px; background: var(--stopped); font-size: 13px; }
+.chat-work summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; list-style: none; cursor: pointer; color: var(--sub); }
+.chat-work summary::-webkit-details-marker { display: none; }
+.chat-caret { flex: none; font-size: 10px; color: var(--meta); display: inline-block; }
+.chat-work[open] > summary .chat-caret, .chat-diff[open] > summary .chat-caret { transform: rotate(90deg); }
+.chat-work-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.chat-work-failed { flex: none; font-family: var(--mono); font-size: 11px; color: var(--bad); }
+.chat-work ul { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 7px 12px 9px; list-style: none; border-top: 1px solid var(--line-soft); }
+.chat-tool { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-family: var(--mono); font-size: 12px; }
+.chat-tool-name { flex: none; min-width: 5.5em; color: var(--slate); }
+.chat-tool-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); }
+.chat-tool-failed { flex: none; color: var(--bad); }
+.chat-diff { border: 1px solid var(--line); border-radius: 8px; background: var(--ground); font-size: 13px; }
+.chat-diff > summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; list-style: none; cursor: pointer; }
+.chat-diff > summary::-webkit-details-marker { display: none; }
+.chat-diff-what { flex: 1; font-weight: 600; color: var(--ink); }
+.rv-add { color: var(--add); font: 600 12px var(--mono); }
+.rv-del { color: var(--del); font: 600 12px var(--mono); }
+.chat-ask { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); font-size: 14px; }
+.chat-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 12.5px; color: var(--sub); }
+.chat-ask-head b { color: var(--ink); }
+.chat-ask-state { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+.chat-ask-text { margin: 0 0 8px; font-weight: 600; color: var(--ink); }
+.chat-opts { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; }
+.chat-opt { display: flex; align-items: baseline; gap: 8px; width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--ink); font-size: 13.5px; text-align: left; cursor: pointer; }
+.chat-opt:hover { border-color: var(--slate); }
+.chat-opt[aria-pressed="true"] { border-color: var(--slate); background: var(--slate-tint); }
+.chat-opt-n { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+.chat-opt-label { flex: 1; }
+.chat-opt-mark { flex: none; color: var(--slate); font-weight: 700; }
+.chat-opt-own { align-items: center; cursor: text; }
+.chat-opt-own input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; }
+.chat-ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+.chat-ask-note { font-size: 12px; color: var(--meta); }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.chat-link { padding: 0; border: 0; background: none; color: var(--slate); font-weight: 600; cursor: pointer; }
+.chat-note { margin: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+.chat-foot { flex: none; padding: 4px 0 16px; background: var(--ground); }
+.chat-status { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; font-size: 12.5px; color: var(--sub); }
+.chat-status b { font-weight: 600; color: var(--ink); }
+.chat-status.is-working b { color: var(--slate); }
+.chat-clock { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+.chat-status.is-needs { flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--wait); border-radius: 8px; }
+.chat-status.is-needs b { color: var(--wait); }
+.chat-needs-text { flex: 1 1 220px; min-width: 0; }
+.chat-approval { flex: 1 1 100%; order: 3; margin: 0; padding: 6px 10px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--stopped); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.chat-needs-actions { flex: none; display: flex; gap: 6px; margin-left: auto; }
+.chat-answer { border-color: var(--wait); color: var(--wait); }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--slate); border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.chat-composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--ground); }
+.chat-composer:focus-within { border-color: var(--amber); }
+.chat-field { min-height: 44px; margin: 0; padding: 0 6px 0 0; resize: none; border: 0; outline: none; background: none; color: var(--ink); font: 15px/22px "Red Hat Display", system-ui, sans-serif; }
+.chat-field::placeholder { color: var(--meta); }
+.chat-tools { display: flex; align-items: center; gap: 6px; }
+.chat-agent { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-family: var(--mono); font-size: 11.5px; color: var(--sub); }
+.chat-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--meta); }
+.chat-grow { flex: 1; }
+.chat-icon, .chat-send, .chat-stop { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; cursor: pointer; }
+.chat-icon svg, .chat-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.chat-stop svg { width: 14px; height: 14px; fill: currentColor; }
+.chat-icon { background: none; color: var(--sub); }
+.chat-stop { border: 1px solid var(--line); background: var(--ground); color: var(--ink); }
+.chat-send { background: var(--action); color: var(--action-ink); }
+.chat-send:disabled { background: var(--chip-count); color: var(--meta); }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-chip { position: relative; display: flex; align-items: center; gap: 2px; padding: 1px 2px 1px 9px; border-radius: 8px; background: var(--chip-count); font-family: var(--mono); font-size: 12px; color: var(--ink); overflow: hidden; }
+.chat-chip.is-busy { color: var(--meta); }
+.chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
+@container (max-width: 480px) {
+  .chat-col { padding: 0 12px; }
+  .chat-thread { padding-top: 16px; gap: 14px; }
+  .chat-foot { padding: 2px 0 8px; }
+  .chat-hint { display: none; }
+  .chat-field { min-height: 22px; font-size: 16px; }
+  .chat-user { max-width: 90%; }
+}
+
+/* ======== NEW: the proposed changes ======== */
+.is-after .chat-caret { transition: transform 0.15s ease; }
+@media (prefers-reduced-motion: reduce) { .is-after .chat-caret { transition: none; } .spin { animation: none; } }
+/* 1. Jump to the latest, while scrolled up */
+.chat-jump { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--slate); font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(20, 24, 34, 0.14); cursor: pointer; white-space: nowrap; }
+.chat-jump .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--slate); }
+.chat-foot-in { position: relative; }
+/* 7. Time on hover/focus, and a divider for a gap */
+.chat-day { display: flex; align-items: center; gap: 10px; color: var(--meta); font: 11.5px var(--mono); }
+.chat-day::before, .chat-day::after { content: ""; flex: 1; border-top: 1px solid var(--line-soft); }
+.chat-time { font: 11px var(--mono); color: var(--meta); opacity: 0; transition: opacity 0.12s; }
+.msg:hover .chat-time, .msg:focus-within .chat-time, .show-times .chat-time { opacity: 1; }
+.chat-said-wrap { display: flex; flex-direction: column; gap: 4px; }
+.chat-said-actions { display: flex; align-items: center; gap: 4px; min-height: 22px; }
+.chat-said-actions .chat-copy { opacity: 0; }
+.msg:hover .chat-said-actions .chat-copy, .msg:focus-within .chat-said-actions .chat-copy, .show-times .chat-said-actions .chat-copy { opacity: 1; }
+.chat-code-tools { display: flex; gap: 2px; }
+.chat-code.is-wrapped pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@container (max-width: 480px) { .chat-said-actions .chat-copy, .chat-time { opacity: 1; } }
+/* 8. A short tag for a waiting message, the sentence on demand */
+.chat-pending { display: inline-flex; align-items: center; gap: 6px; }
+.chat-tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; background: var(--chip-count); color: var(--sub); font: 600 11px var(--mono); }
+.chat-tag .ring { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; border-right-color: transparent; }
+.chat-tag.is-held { color: var(--slate); background: var(--slate-tint); }
+.chat-why { padding: 0; border: 0; background: none; color: var(--slate); font: 600 11px var(--mono); cursor: pointer; }
+.chat-why-text { max-width: 320px; margin: 2px 0 0; font-size: 12px; color: var(--sub); text-align: right; }
+/* 6. A tool row opens to the whole command */
+.is-after .chat-tool { cursor: pointer; border-radius: 4px; padding: 1px 4px; margin: 0 -4px; }
+.is-after .chat-tool:hover { background: var(--slate-tint); }
+.is-after .chat-tool.is-open .chat-tool-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+/* 9. Load earlier */
+.chat-earlier { align-self: center; }
+/* 11. What it is doing now, on the Working line */
+.chat-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); }
+.chat-now code { color: var(--ink); }
+/* 20. An open question needs you: the yellow rule */
+.is-after .chat-ask.is-open { border-left: 3px solid var(--wait); background: linear-gradient(90deg, var(--wait-tint), var(--ground) 140px); }
+.chat-keys { font: 11px var(--mono); color: var(--meta); }
+kbd { padding: 0 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; font: 10.5px var(--mono); color: var(--sub); }
+/* 18. Upload progress and a failed chip with Retry */
+.chat-chip .bar-fill { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--slate); }
+.chat-chip.is-failed { background: color-mix(in srgb, var(--bad) 10%, var(--ground)); color: var(--bad); }
+.chat-chip .chat-retry { font: 600 11.5px var(--mono); color: var(--bad); text-decoration: underline; }
+/* 19. Drop target */
+.chat-composer.is-dragover { border: 1.5px dashed var(--amber); background: color-mix(in srgb, var(--amber) 6%, var(--ground)); }
+.chat-drop { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 12px; color: var(--amber); font-weight: 600; font-size: 14px; pointer-events: none; }
+/* 10. A quieter foot: hint only while focused and until the first send */
+.is-after .chat-hint { opacity: 0; transition: opacity 0.15s; }
+.is-after .chat-composer:focus-within .chat-hint { opacity: 1; }
+/* 21. On a phone, the queued line */
+.chat-queued { display: none; align-items: center; gap: 6px; padding: 0 4px 6px; font-size: 12.5px; color: var(--sub); }
+@container (max-width: 480px) {
+  /* 5. Touch targets: 40px on a phone */
+  .is-after .chat-icon, .is-after .chat-send, .is-after .chat-stop { width: 40px; height: 40px; border-radius: 10px; }
+  .is-after .chat-chip button { min-width: 32px; min-height: 28px; }
+  .is-after .chat-copy { padding: 8px 10px; }
+  /* 4. 16px in the own-answer field, so iOS does not zoom */
+  .is-after .chat-opt-own input { font-size: 16px; }
+  .is-after .chat-opt { padding: 10px 12px; }
+  .is-after .chat-queued { display: flex; }
+  /* 22. The approval as a sheet that folds to a line */
+  .is-after .chat-status.is-needs.is-sheet { margin: 0 -12px 8px; padding: 10px 12px; border-width: 1px 0 0; border-radius: 14px 14px 0 0; box-shadow: 0 -6px 18px rgba(20, 24, 34, 0.1); }
+}
+.chat-sheet-fold { padding: 0 4px; border: 0; background: none; color: var(--sub); cursor: pointer; font-size: 12px; }
+
+/* 23. The agent's replies as bubbles too: on the left, a tail at the bottom left, on the stopped ground so the person's
+   slate-tint bubble stays the one that reads as "mine". Work logs, diffs and questions stay full width outside them. */
+.is-bubbles .chat-said-wrap, .is-bubbles > .chat-said { align-self: flex-start; max-width: min(88%, 680px); }
+.is-bubbles .chat-said-wrap { align-items: flex-start; }
+.is-bubbles .chat-said { padding: 10px 16px; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; background: var(--stopped); font-size: 14.5px; line-height: 1.6; }
+.is-bubbles .chat-said .chat-code { background: var(--ground); }
+.is-bubbles .chat-said code { background: var(--ground); }
+.is-bubbles .chat-said .chat-h:first-child { margin-top: 0; }
+.chat-who { display: flex; align-items: center; gap: 6px; margin: 0 0 2px 2px; font: 600 11.5px var(--mono); color: var(--meta); }
+.chat-who .av { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--slate-tint); color: var(--slate); font-size: 10px; }
+:not(.is-bubbles) > .chat-said-wrap > .chat-who { display: none; }
+.is-bubbles .chat-said-actions { padding-left: 4px; }
+@container (max-width: 480px) { .is-bubbles .chat-said-wrap, .is-bubbles > .chat-said { max-width: 94%; } .is-bubbles .chat-said { padding: 9px 13px; } }
+
+/* The screen reader's side, for items 2 and 3 */
+.sr-log { width: 380px; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); padding: 12px 14px; font: 12.5px/1.6 var(--mono); }
+.sr-log ol { margin: 6px 0 0; padding-left: 1.4em; }
+.sr-log li { margin: 2px 0; }
+.sr-log .noisy { color: var(--bad); }
+.sr-log .good { color: var(--green); }
+.callout { max-width: 820px; margin: 8px 0 0; padding: 10px 14px; border-left: 3px solid var(--slate); background: var(--slate-tint); border-radius: 0 8px 8px 0; font-size: 13.5px; color: var(--prose); }
+.refs { font-family: var(--mono); font-size: 12px; color: var(--meta); }
+.anno { position: relative; }
+.pin { position: absolute; z-index: 5; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--amber); color: #fff; font: 700 11px var(--mono); box-shadow: 0 0 0 2px var(--ground); pointer-events: none; }
+.legend { max-width: 460px; font-size: 13.5px; color: var(--prose); }
+.legend ol { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.legend li { display: flex; gap: 10px; }
+.legend li b.n { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--amber); color: #fff; font: 700 11px var(--mono); }
+.legend .refs { display: block; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <div class="doc-head">
+    <div>
+      <h1>Chat tab: proposed improvements</h1>
+      <p class="doc-lead">A mockup of the Chat tab with the review's suggestions applied: first the whole tab, after, on a desktop and on a phone; then before and after for the top items. Everything is made up and nothing here talks to a session. Section numbers match the review's list.</p>
+    </div>
+    <div class="doc-tools">
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" data-theme-pick="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </div>
+  <ul class="toc">
+    <li><a href="#whole">The whole tab, after</a></li>
+    <li><a href="#i1">1 · Jump to latest</a></li>
+    <li><a href="#i2">2–3 · Screen reader</a></li>
+    <li><a href="#i4">4–5 · Touch and iOS zoom</a></li>
+    <li><a href="#i6">6 · Work log rows</a></li>
+    <li><a href="#i7">7 · Time and copy</a></li>
+    <li><a href="#i8">8 · Waiting messages</a></li>
+    <li><a href="#i11">11 · Working line</a></li>
+    <li><a href="#i15">15, 20 · Questions</a></li>
+    <li><a href="#i18">18–19 · Files</a></li>
+    <li><a href="#i22">21–22 · Phone foot</a></li>
+    <li><a href="#i23">23 · Agent replies as bubbles</a></li>
+  </ul>
+
+  <h2 id="whole">The whole tab, after <small>desktop 820px · phone 390px</small></h2>
+  <p class="doc-note">Scroll up inside either thread: the <b>New activity</b> pill appears, and a made-up reply lands every few seconds while you are away from the foot. Hover a reply for its time and Copy, click a tool row to read it whole, and press 1–3 in the question card.</p>
+  <div class="seg" role="group" aria-label="Agent replies" style="margin:0 0 14px">
+    <button type="button" data-replies="plain" aria-pressed="true">Agent replies: plain text</button>
+    <button type="button" data-replies="bubbles" aria-pressed="false">Agent replies: bubbles (23)</button>
+  </div>
+  <div class="stage">
+    <div class="anno">
+      <p class="label is-after">After · desktop</p>
+      <div class="frame is-desktop is-after" data-chat="full"></div>
+    </div>
+    <div class="anno">
+      <p class="label is-after">After · phone</p>
+      <div class="frame is-phone is-after" data-chat="full" data-phone="1"></div>
+    </div>
+  </div>
+
+  <h2 id="i1">1 · Jump to the latest while scrolled up <small>chat.js:269-281</small></h2>
+  <p class="doc-note">Today, once you scroll up, new content arrives below with no sign. After: a pill over the composer says so and brings you back down.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="jump-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-after" data-snip="jump-after"></div></div>
+  </div>
+
+  <h2 id="i2">2–3 · What a screen reader hears <small>chat.js:187, 189, 1139</small></h2>
+  <p class="doc-note">The thread is <code>role="log" aria-live="polite"</code> and is rebuilt as the agent works, so its tail is read again on every poll; Needs you is never announced. After: the thread is not live; one hidden status region says what changed, once.</p>
+  <div class="stage">
+    <div class="sr-log"><p class="label is-before">Before · over 20 seconds of a turn</p>
+      <ol>
+        <li class="noisy">"Ran 1 command"</li>
+        <li class="noisy">"Ran 2 commands, Bash npm test"</li>
+        <li class="noisy">"Ran 2 commands, Bash npm test, Bash npm test"</li>
+        <li class="noisy">"Changing 1 file, plus 4 minus 1"</li>
+        <li class="noisy">"Ran 3 commands, edited 1 file …" (and again)</li>
+        <li>— Needs you bar appears: <i>nothing said</i></li>
+      </ol>
+    </div>
+    <div class="sr-log"><p class="label is-after">After · the same 20 seconds</p>
+      <ol>
+        <li class="good">"claude is working"</li>
+        <li class="good">"Needs you: claude asks to run git push. Approve or Deny, below."</li>
+        <li class="good">"Approved"</li>
+        <li class="good">"claude replied"</li>
+      </ol>
+      <p class="refs">role="status" region; the thread keeps role="log" without aria-live; focus moves to the approval bar's first button when it appears.</p>
+    </div>
+  </div>
+
+  <h2 id="i4">4–5 · Touch targets and iOS zoom, on a phone <small>style.css .chat-icon, .chat-chip button, .chat-copy, .chat-opt-own-field</small></h2>
+  <p class="doc-note">Before: 32px buttons, a 15px × and a 13.5px own-answer field (iOS zooms the page when it takes focus). After: 40px buttons, 32px ×, taller options and a 16px field.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip is-narrow" data-snip="touch-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-narrow is-after" data-snip="touch-after"></div></div>
+  </div>
+
+  <h2 id="i6">6 · A tool row can be read whole <small>chat.js:666-669</small></h2>
+  <p class="doc-note">Before: each row is cut to one line, and the full text is only in a <code>title</code> a phone or keyboard never shows. After: click (or Enter) a row to wrap it.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="tools-before"></div></div>
+    <div><p class="label is-after">After · click a row</p><div class="frame is-snip is-after" data-snip="tools-after"></div></div>
+  </div>
+
+  <h2 id="i7">7, 12, 13 · Time, Copy for a reply, and Wrap for code <small>chat.js:97-105, 990-995</small></h2>
+  <p class="doc-note">After: a divider where a long gap was, each message's time on hover or focus (always on a phone for Copy), a Copy under every reply, and Wrap beside a code block's Copy.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="time-before"></div></div>
+    <div><p class="label is-after">After · hover the reply</p><div class="frame is-snip is-after" data-snip="time-after"></div></div>
+  </div>
+
+  <h2 id="i8">8 · A waiting message says it short <small>chatThread.cjs:651-660, chat.js:1023</small></h2>
+  <p class="doc-note">Before: a full sentence in 11px mono under the bubble. After: a tag, and <b>Why?</b> opens the same sentence the design system has today.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="pending-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-after" data-snip="pending-after"></div></div>
+  </div>
+
+  <h2 id="i11">10, 11 · The Working line says what it does, and a quieter foot <small>chat.js:508, 1161-1166</small></h2>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="working-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-after" data-snip="working-after"></div></div>
+  </div>
+
+  <h2 id="i15">15, 20 · An open question: needs-you yellow, and keys for its options <small>chat.js:779-898</small></h2>
+  <p class="doc-note">After: the open card has the needs-you rule (yellow is for a session that needs a person), and 1–9 pick an option while the card has focus. Click into the After card and press 2.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="ask-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-after" data-snip="ask-after"></div></div>
+  </div>
+
+  <h2 id="i18">18–19 · Files: progress, Retry, and a drop target <small>chat.js:221, 500-532</small></h2>
+  <p class="doc-note">After: an upload's chip fills as it goes, a failed one stays with Retry instead of vanishing behind a toast, and a file dragged over the box shows where it lands. Drag any file over the After box.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip" data-snip="files-before"></div></div>
+    <div><p class="label is-after">After</p><div class="frame is-snip is-after" data-snip="files-after"></div></div>
+  </div>
+
+  <h2 id="i22">21–22 · A phone's foot while the agent works and asks <small>style.css (max-width: 720px)</small></h2>
+  <p class="doc-note">After: a phone says a message will wait for the turn (the desktop hint is hidden there), and the approval is a sheet that folds to one line so the thread keeps its room.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before</p><div class="frame is-snip is-narrow" data-snip="sheet-before"></div></div>
+    <div><p class="label is-after">After · fold the sheet</p><div class="frame is-snip is-narrow is-after" data-snip="sheet-after"></div></div>
+  </div>
+
+  <h2 id="i23">23 · The agent's replies as bubbles too <small>chat.js:995, style.css .chat-said</small></h2>
+  <p class="doc-note">Before: only the person's messages are bubbles; claude's replies are plain text across the column. After: claude's replies are bubbles on the left (a <code>stopped</code> ground, tail at the bottom left, its name over them), the person's stay slate on the right. Work logs, diffs and questions stay full width between them, since they are the agent's work, not its words. The switch over the whole tab above turns it on there too.</p>
+  <div class="stage">
+    <div><p class="label is-before">Before · desktop</p><div class="frame is-snip is-after" data-snip="bubbles-before"></div></div>
+    <div><p class="label is-after">After · desktop</p><div class="frame is-snip is-after" data-snip="bubbles-after"></div></div>
+  </div>
+  <div class="stage" style="margin-top:24px">
+    <div><p class="label is-before">Before · phone</p><div class="frame is-snip is-narrow is-after" data-snip="bubbles-before"></div></div>
+    <div><p class="label is-after">After · phone</p><div class="frame is-snip is-narrow is-after" data-snip="bubbles-after"></div></div>
+  </div>
+  <p class="callout"><b>Trade-off to weigh.</b> The design system draws replies without a bubble on purpose (components/Chat: "plain text on the ground, no bubble … read, not scanned"): long Markdown answers, tables and code read better at the column's full width, and a bubble costs about 12% of it (more on a phone). Bubbles win on telling who said what at a glance, which matters most in short back-and-forth. A middle way is bubbles for short replies only (under ~3 lines), plain text for long ones; the PR would update components/Chat/README.md either way.</p>
+
+  <p class="callout">Implementing these changes the console's look, so per CLAUDE.md the PR also updates <code>console/designSystem/components/Chat/README.md</code> and <code>preview.html</code>, and <code>tokens.json</code> for <code>--wait-tint</code>, a new tint this mockup uses.</p>
+</div>
+
+<div id="sr" class="sr-only" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+  const ICON = {
+    attach: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
+    mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const say = (words) => { const r = document.getElementById('sr'); r.textContent = ''; setTimeout(() => { r.textContent = words; }, 30); };
+
+  // ---- Pieces of the thread
+  const bar = (title, state = 'done') => `<div class="bar"><span class="bar-tabs"><span class="on">Chat</span><span>TUI</span><span>Terminal</span><span>Review</span></span><span class="bar-title">${esc(title)}</span><span class="bar-state">● ${state}</span></div>`;
+  const user = (text, after, time) => after
+    ? `<div class="chat-user msg"><div class="chat-bubble" tabindex="0">${esc(text)}</div><span class="chat-time">${time}</span></div>`
+    : `<div class="chat-user"><div class="chat-bubble">${esc(text)}</div></div>`;
+  const said = (html, after, time) => after
+    ? `<div class="chat-said-wrap msg" tabindex="-1"><span class="chat-who"><span class="av" aria-hidden="true">✳</span>claude</span><div class="chat-said">${html}</div><div class="chat-said-actions"><span class="chat-time">${time}</span><button type="button" class="chat-copy" data-copy>Copy</button></div></div>`
+    : `<div class="chat-said">${html}</div>`;
+  const TOOLS = [
+    ['Read', 'console/webhookDispatch.mjs'],
+    ['Bash', 'grep -rn "BACKOFF_MS" console/ providers/aws/lambda/ --include=*.mjs | sort | head -40'],
+    ['Bash', 'node --test console/webhookDispatch.test.mjs --test-name-pattern "retries after the console comes back"', true],
+    ['Bash', 'node --test console/webhookDispatch.test.mjs'],
+  ];
+  const work = (after, open, live, tools = TOOLS) => {
+    const failed = tools.filter((t) => t[2]).length;
+    const rows = tools.map(([n, t, bad]) => `<li class="chat-tool${bad ? ' is-failed' : ''}"${after ? ' tabindex="0" role="button" aria-expanded="false"' : ` title="${esc(t)}"`}><span class="chat-tool-name">${n}</span><span class="chat-tool-text">${esc(t)}</span>${bad ? '<span class="chat-tool-failed">failed</span>' : ''}</li>`).join('');
+    return `<details class="chat-work"${open ? ' open' : ''}><summary><span class="chat-caret" aria-hidden="true">▸</span>${live ? '<span class="spin" aria-hidden="true"></span>' : ''}<span class="chat-work-what">Read 1 file, ran ${tools.length - 1} commands</span>${failed ? `<span class="chat-work-failed">${failed} failed</span>` : ''}</summary><ul>${rows}</ul></details>`;
+  };
+  const diff = () => `<details class="chat-diff"><summary><span class="chat-caret" aria-hidden="true">▸</span><span class="chat-diff-what">Changed 1 file</span><span class="rv-add">+4</span> <span class="rv-del">−1</span></summary><p class="chat-note" style="padding:8px">console/webhookDispatch.mjs</p></details>`;
+  const code = (after) => `<div class="chat-code"><div class="chat-code-head"><span>js</span>${after ? '<span class="chat-code-tools"><button type="button" class="chat-copy" data-wrap aria-pressed="false">Wrap</button><button type="button" class="chat-copy" data-copy>Copy</button></span>' : '<button type="button" class="chat-copy">Copy</button>'}</div><pre><code>const BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+await sleep(BACKOFF_MS[attempt] ?? BACKOFF_MS.at(-1)); // the fifth try gives up on a redeploy that takes longer</code></pre></div>`;
+  const REPLY1 = `<h3 class="chat-h">What happens</h3><p>A deploy stops the console for <strong>a few seconds</strong>, and the first retry lands while it is away:</p><ol><li>The delivery fails with <code>ECONNREFUSED</code>.</li><li>The retry waits 2 s, then 4 s, then 8 s.</li><li>It gives up after the fifth try.</li></ol>`;
+  const REPLY2 = (after) => `<p>The backoff is in <code>console/webhookDispatch.mjs</code>:</p>${code(after)}<p>Should I make the last wait follow the deploy's own stop time instead?</p>`;
+  const ask = (after, picked) => {
+    const opts = ['Yes, wait for the console to answer', 'Keep the fixed backoff, add a sixth try', 'Leave it as it is'];
+    return `<div class="chat-ask is-open" tabindex="${after ? 0 : -1}" data-ask><div class="chat-ask-head"><b>claude asks</b><span class="chat-ask-state">Waiting for your answer</span></div>
+      <div class="chat-ask-text">How should the retry behave across a deploy?</div>
+      <div class="chat-opts" role="group" aria-label="How should the retry behave across a deploy?">
+        ${opts.map((o, i) => `<button type="button" class="chat-opt" data-opt="${i}" aria-pressed="${picked === i}"><span class="chat-opt-n">${i + 1}.</span><span class="chat-opt-label">${o}</span><span class="chat-opt-mark" ${picked === i ? '' : 'hidden'}>✓</span></button>`).join('')}
+        <div class="chat-opt chat-opt-own"><span class="chat-opt-n">4.</span><input type="text" placeholder="Type your own answer" aria-label="Your own answer"></div>
+      </div>
+      <div class="chat-ask-foot"><button type="button" class="btn" ${picked === undefined ? 'disabled' : ''}>Send answer</button><span class="chat-ask-note">Pick one, or type your own · or answer in the <button type="button" class="chat-link">TUI tab</button>${after ? ' · <span class="chat-keys"><kbd>1</kbd>–<kbd>4</kbd> to pick</span>' : ''}</span></div></div>`;
+  };
+  const composer = (after, { working = false, chips = '', drag = false, hint } = {}) => `
+    <div class="chat-composer${drag ? ' is-dragover' : ''}" data-composer>
+      ${chips ? `<div class="chat-chips">${chips}</div>` : ''}
+      <textarea class="chat-field" rows="1" placeholder="Message claude" aria-label="Message claude"></textarea>
+      <div class="chat-tools">${after ? '' : '<span class="chat-agent">claude</span>'}<span class="chat-hint">${hint ?? (working ? 'Sent when claude ends this turn' : 'Enter to send · Shift+Enter for a new line')}</span><span class="chat-grow"></span>
+        <button type="button" class="chat-icon" aria-label="Add a file or a picture">${ICON.attach}</button><button type="button" class="chat-icon" aria-label="Dictate">${ICON.mic}</button>
+        ${working ? `<button type="button" class="chat-stop" aria-label="Stop">${ICON.stop}</button>` : ''}<button type="button" class="chat-send" aria-label="Send" disabled>${ICON.send}</button></div>
+      ${drag ? '<div class="chat-drop">Drop to attach</div>' : ''}
+    </div>`;
+  const tab = (inner, foot) => `<div class="pane-view"><div class="chat-scroll"><div class="chat-col chat-thread" role="log" aria-label="Conversation">${inner}</div></div><div class="chat-foot"><div class="chat-col chat-foot-in">${foot}</div></div></div>`;
+
+  // ---- The whole tab, after
+  function full(frame) {
+    const thread = [
+      '<button type="button" class="btn chat-earlier">Load earlier messages</button>',
+      '<div class="chat-day">Yesterday</div>',
+      user('Why do webhook deliveries fail after a deploy?', true, '17:42'),
+      work(true, false, false),
+      said(REPLY1, true, '17:44'),
+      '<div class="chat-day">Today · 09:12</div>',
+      user('Show me where the backoff is.', true, '09:12'),
+      work(true, false, false, TOOLS.slice(0, 2)),
+      diff(),
+      said(REPLY2(true), true, '09:13'),
+      ask(true),
+    ].join('');
+    const foot = `<button type="button" class="chat-jump" hidden data-jump><span class="dot"></span>New activity</button>
+      <div class="chat-status is-working"><span class="spin" aria-hidden="true"></span><b>Working</b><span class="chat-clock">0:42</span><span class="chat-now">· running <code>node --test console/webhookDispatch.test.mjs</code></span></div>
+      <div class="chat-queued">Sent messages wait for claude's turn to end</div>
+      ${composer(true, { working: true })}`;
+    frame.innerHTML = bar('Why webhook deliveries fail after a deploy', 'working') + tab(thread, foot);
+    wireFollow(frame, true);
+  }
+
+  // Follows the foot; scrolled up, the pill shows, and a made-up reply landing while away lights it.
+  function wireFollow(frame, feed) {
+    const scroller = frame.querySelector('.chat-scroll');
+    const thread = frame.querySelector('.chat-thread');
+    const jump = frame.querySelector('[data-jump]');
+    let following = true;
+    let unseen = 0;
+    const atFoot = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 8;
+    const draw = () => {
+      if (!jump) return;
+      jump.hidden = following;
+      jump.lastChild.textContent = unseen ? `${unseen} new below` : 'Jump to latest';
+      jump.querySelector('.dot').style.visibility = unseen ? 'visible' : 'hidden';
+    };
+    scroller.addEventListener('scroll', () => { following = atFoot(); if (following) unseen = 0; draw(); }, { passive: true });
+    jump?.addEventListener('click', () => { scroller.scrollTo({ top: scroller.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+    requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
+    if (!feed) return;
+    let n = 0;
+    setInterval(() => {
+      if (following) return;
+      n++;
+      thread.insertAdjacentHTML('beforeend', `<p class="chat-note">Made-up update ${n}: a tool call finished</p>`);
+      unseen++;
+      draw();
+    }, 3500);
+  }
+
+  // ---- Before / after snippets
+  const SNIPS = {
+    'jump-before': () => tab(user('Run the webhook tests again', false) + work(false, true, true) + said('<p>…</p>', false) + '<p class="chat-note">↓ 3 replies arrived below, with no sign of it</p>',
+      `<div class="chat-status is-working"><span class="spin"></span><b>Working</b><span class="chat-clock">1:03</span></div>${composer(false, { working: true })}`),
+    'jump-after': () => tab(user('Run the webhook tests again', true, '09:20') + work(true, true, true) + said('<p>…</p>', true, '09:21'),
+      `<button type="button" class="chat-jump" data-jump-static><span class="dot"></span>3 new below</button><div class="chat-status is-working"><span class="spin"></span><b>Working</b><span class="chat-clock">1:03</span></div>${composer(true, { working: true })}`),
+    'touch-before': () => tab(ask(false, 0), composer(false, { chips: '<span class="chat-chip"><span>screenshot.png</span><button type="button" aria-label="Take off screenshot.png">×</button></span>' })),
+    'touch-after': () => tab(ask(true, 0), composer(true, { chips: '<span class="chat-chip"><span>screenshot.png</span><button type="button" aria-label="Take off screenshot.png">×</button></span>' })),
+    'tools-before': () => tab(work(false, true, false), ''),
+    'tools-after': () => tab(work(true, true, false), ''),
+    'time-before': () => tab(user('Why do webhook deliveries fail after a deploy?', false) + said(REPLY1, false) + user('Show me where the backoff is.', false) + said(REPLY2(false), false), ''),
+    'time-after': () => tab(user('Why do webhook deliveries fail after a deploy?', true, '17:42') + said(REPLY1, true, 'Yesterday 17:44') + '<div class="chat-day">Today · 09:12</div>' + user('Show me where the backoff is.', true, '09:12') + said(REPLY2(true), true, '09:13'), ''),
+    'pending-before': () => tab(
+      `<div class="chat-user is-pending"><div class="chat-bubble">Also check the Lambda's own retries</div><span class="chat-sent">Not sent yet: it goes in when claude is back at its prompt</span></div>
+       <div class="chat-user is-pending"><div class="chat-bubble">And the dead-letter queue</div><span class="chat-sent">Sent, with no word back on whether it went in or waits: watch for claude's reply</span></div>`, ''),
+    'pending-after': () => tab(
+      `<div class="chat-user is-pending"><div class="chat-bubble">Also check the Lambda's own retries</div><span class="chat-pending"><span class="chat-tag is-held">Held · goes in after this turn</span></span></div>
+       <div class="chat-user is-pending"><div class="chat-bubble">And the dead-letter queue</div><span class="chat-pending"><span class="chat-tag"><span class="ring"></span>Not confirmed</span><button type="button" class="chat-why" aria-expanded="false" data-why>Why?</button></span><p class="chat-why-text" hidden>Sent, with no word back on whether it went in or waits: watch for claude's reply before sending it again.</p></div>`, ''),
+    'working-before': () => tab(work(false, false, true), `<div class="chat-status is-working"><span class="spin"></span><b>Working</b><span class="chat-clock">0:42</span></div>${composer(false, { working: true })}`),
+    'working-after': () => tab(work(true, false, true), `<div class="chat-status is-working"><span class="spin"></span><b>Working</b><span class="chat-clock">0:42</span><span class="chat-now">· running <code>node --test console/webhookDispatch.test.mjs</code></span></div>${composer(true, { working: true })}`),
+    'ask-before': () => tab(ask(false), `<div class="chat-status is-needs"><span class="chat-needs-text"><b>Needs you</b> · claude asks above: pick your answers there</span><button type="button" class="btn chat-answer">TUI tab</button></div>`),
+    'ask-after': () => tab(ask(true), `<div class="chat-status is-needs"><span class="chat-needs-text"><b>Needs you</b> · claude asks above: pick your answers there</span><button type="button" class="btn chat-answer">TUI tab</button></div>`),
+    'files-before': () => tab('<p class="chat-note">A failed upload leaves only a toast, then its chip is gone.</p>', composer(false, { chips: '<span class="chat-chip is-busy"><span>trace.log…</span><button type="button">×</button></span>' })),
+    'files-after': () => tab('<p class="chat-note">Drag a file over the box below.</p>', composer(true, {
+      chips: '<span class="chat-chip is-busy"><span>trace.log · 62%</span><button type="button" aria-label="Cancel trace.log">×</button><span class="bar-fill" style="width:62%"></span></span><span class="chat-chip is-failed"><span>dump.sql: too big</span><button type="button" class="chat-retry">Retry</button><button type="button" aria-label="Take off dump.sql">×</button></span>',
+    })),
+    'sheet-before': () => tab(work(false, false, false) + said('<p>Tests pass. I will push the branch.</p>', false),
+      `<div class="chat-status is-needs"><span class="chat-needs-text"><b>Needs you</b> · claude asks: Run this command?</span><pre class="chat-approval">git push -u origin woodshed/joel-webhook-retries
+# and then
+gh pr create --fill --base main --title "fix(webhooks): wait for the console across a deploy"</pre><span class="chat-needs-actions"><button type="button" class="btn">TUI tab</button><button type="button" class="btn">Deny</button><button type="button" class="btn chat-answer">Approve</button></span></div>${composer(false)}`),
+    'sheet-after': () => tab(work(true, false, false) + said('<p>Tests pass. I will push the branch.</p>', true, '09:30'),
+      `<div class="chat-status is-needs is-sheet" data-sheet><span class="chat-needs-text"><b>Needs you</b> · claude asks: Run this command?</span><button type="button" class="chat-sheet-fold" aria-expanded="true" data-fold>Fold ▾</button><pre class="chat-approval">git push -u origin woodshed/joel-webhook-retries
+# and then
+gh pr create --fill --base main --title "fix(webhooks): wait for the console across a deploy"</pre><span class="chat-needs-actions"><button type="button" class="btn">Deny</button><button type="button" class="btn chat-answer">Approve <kbd>⌘↵</kbd></button></span></div>${composer(true)}`),
+  };
+
+  const BUBBLE_THREAD = () => user('Why do webhook deliveries fail after a deploy?', true, '17:42') + work(true, false, false)
+    + said(REPLY1, true, '17:44') + user('Show me where the backoff is.', true, '09:12') + said(REPLY2(true), true, '09:13')
+    + user('Ok, thanks', true, '09:14') + said('<p>You are welcome. Want me to open a pull request for it?</p>', true, '09:14');
+  SNIPS['bubbles-before'] = () => tab(BUBBLE_THREAD(), '');
+  SNIPS['bubbles-after'] = () => tab(BUBBLE_THREAD(), '').replace('class="chat-col chat-thread"', 'class="chat-col chat-thread is-bubbles"');
+  for (const frame of document.querySelectorAll('[data-chat="full"]')) full(frame);
+  for (const frame of document.querySelectorAll('[data-snip]')) {
+    frame.innerHTML = SNIPS[frame.dataset.snip]();
+    const scroller = frame.querySelector('.chat-scroll');
+    scroller.style.maxHeight = '420px';
+    frame.querySelector('.pane-view').style.flex = 'none';
+  }
+
+  // ---- What the After frames do
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    const after = t.closest('.is-after');
+    const tool = t.closest('.chat-tool');
+    if (after && tool) {
+      const open = tool.classList.toggle('is-open');
+      tool.setAttribute('aria-expanded', String(open));
+      return;
+    }
+    if (t.closest('[data-copy]')) { const b = t.closest('[data-copy]'); b.textContent = 'Copied'; say('Copied'); setTimeout(() => { b.textContent = 'Copy'; }, 1200); return; }
+    if (t.closest('[data-wrap]')) { const b = t.closest('[data-wrap]'); const on = b.closest('.chat-code').classList.toggle('is-wrapped'); b.setAttribute('aria-pressed', String(on)); return; }
+    if (t.closest('[data-why]')) { const b = t.closest('[data-why]'); const p = b.closest('.chat-user').querySelector('.chat-why-text'); p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); return; }
+    if (t.closest('[data-fold]')) {
+      const b = t.closest('[data-fold]'); const sheet = b.closest('[data-sheet]'); const pre = sheet.querySelector('.chat-approval');
+      pre.hidden = !pre.hidden; b.textContent = pre.hidden ? 'Show ▴' : 'Fold ▾'; b.setAttribute('aria-expanded', String(!pre.hidden)); return;
+    }
+    if (t.closest('[data-jump-static]')) { t.closest('[data-jump-static]').hidden = true; return; }
+    const opt = t.closest('[data-opt]');
+    if (opt) pick(opt.closest('[data-ask]'), Number(opt.dataset.opt));
+  });
+  function pick(card, i) {
+    card.querySelectorAll('[data-opt]').forEach((b) => {
+      const on = Number(b.dataset.opt) === i;
+      b.setAttribute('aria-pressed', String(on));
+      b.querySelector('.chat-opt-mark').hidden = !on;
+    });
+    card.querySelector('.chat-ask-foot .btn').disabled = false;
+    say(`Picked option ${i + 1}`);
+  }
+  document.addEventListener('keydown', (e) => {
+    const tool = e.target.closest?.('.is-after .chat-tool');
+    if (tool && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tool.click(); return; }
+    const card = e.target.closest?.('.is-after [data-ask]');
+    if (card && e.target.tagName !== 'INPUT' && /^[1-9]$/.test(e.key)) {
+      const n = Number(e.key) - 1;
+      const opts = card.querySelectorAll('[data-opt]');
+      if (n < opts.length) { e.preventDefault(); pick(card, n); }
+      else if (n === opts.length) { e.preventDefault(); card.querySelector('.chat-opt-own input').focus(); }
+    }
+  });
+  // Drag a file over an After composer.
+  for (const box of document.querySelectorAll('.is-after [data-composer]')) {
+    let label = null;
+    box.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      if (!label) { box.classList.add('is-dragover'); label = Object.assign(document.createElement('div'), { className: 'chat-drop', textContent: 'Drop to attach' }); box.append(label); }
+    });
+    const off = () => { box.classList.remove('is-dragover'); label?.remove(); label = null; };
+    box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) off(); });
+    box.addEventListener('drop', (e) => { e.preventDefault(); off(); say('Mockup: the file was not uploaded'); });
+  }
+  // Agent replies: plain or bubbles, on the whole tab
+  for (const b of document.querySelectorAll('[data-replies]')) {
+    b.addEventListener('click', () => {
+      const on = b.dataset.replies === 'bubbles';
+      document.querySelectorAll('[data-chat="full"] .chat-thread').forEach((t) => t.classList.toggle('is-bubbles', on));
+      document.querySelectorAll('[data-replies]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    });
+  }
+  // Theme
+  for (const b of document.querySelectorAll('[data-theme-pick]')) {
+    b.addEventListener('click', () => {
+      document.documentElement.dataset.theme = b.dataset.themePick;
+      document.querySelectorAll('[data-theme-pick]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    });
+  }
+})();
+</script>
+</body>
+</html>

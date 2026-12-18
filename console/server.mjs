@@ -371,6 +371,7 @@ const STATIC_FILES = {
   'chatThread.cjs': 'text/javascript; charset=utf-8',
   'mentions.cjs': 'text/javascript; charset=utf-8',
   'chat.js': 'text/javascript; charset=utf-8',
+  'chatMockup.html': 'text/html; charset=utf-8',
   'appShare.js': 'text/javascript; charset=utf-8',
   'notificationBell.js': 'text/javascript; charset=utf-8',
   'configConfirm.js': 'text/javascript; charset=utf-8',
