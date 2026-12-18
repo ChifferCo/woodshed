@@ -252,6 +252,13 @@ test('a review in a session, where GitHub Actions\' variables are not set, finds
   assert.deepEqual(reports[0].body.inlineComments, [{ path: 'README.md', line: 1, body: 'Say what it is for.' }]);
 });
 
+test('the reviewer is given the formal reviews already on the pull request, so it can count its round', async (t) => {
+  const claude = FAKE_CLAUDE.replace(`echo 'Looks right.' > "$dir/summary.md"`, `cp "$dir/context.md" "$dir/summary.md"`);
+  const { reports } = await runReview(t, { claude, gh: RECORDS_GH });
+  assert.match(reports[0].body.summary, /# Earlier reviews\n\[review 9001\] rev\[bot\] CHANGES_REQUESTED at/);
+  assert.match(reports[0].body.summary, /\[review 9003\] alice COMMENTED/);
+});
+
 test('a review that cannot name its repo says so and reports no verdict, rather than starting claude with no prompt', async (t) => {
   const { reports, output } = await runReview(t, { origin: null });
   assert.match(output, /Could not write the review prompt/);
