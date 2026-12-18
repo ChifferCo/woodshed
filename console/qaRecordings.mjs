@@ -1,5 +1,6 @@
 // A QA run's recordings: the browser's video of each page the tests opened (session/qa.sh sends them through the
-// session API's POST /qa-video), and one still from it (POST /qa-poster) for the QA comment to show. They are kept
+// session API's POST /qa-video), one still from it (POST /qa-poster) and each test case's screenshot
+// (POST /qa-screenshot, kept as a still of its own) for the QA comment to show. They are kept
 // where the provider keeps files only the console reaches (S3 on AWS, the state folder on a local install) for
 // QA_RECORDING_DAYS, then deleted, never in the repo.
 //
@@ -7,7 +8,8 @@
 //                                               answers it (a five-minute link the console redirects to), or the
 //                                               console from its folder, so a browser plays it and seeks in it
 //   GET /qa-poster/<session id>/<secret>.png    with no sign-in, since GitHub's image proxy fetches every image a
-//                                               comment shows without one: the still alone, at an unguessable name
+//                                               comment shows without one: the still, or a test case's screenshot,
+//                                               each at an unguessable name
 //   GET /qa-video/<session id>/<secret>/<n>.webm  with no sign-in, only for a run whose project file says
 //                                               `pullRequests.qa.recordings: public` (a public repo): the same video,
 //                                               at the name of the run's own secret, which the session keeps

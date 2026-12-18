@@ -3859,8 +3859,10 @@ A project whose file says `pullRequests.qa.runner: woodshed` runs its QA here ra
    tests drive Playwright's MCP with `recordVideo` on, behind `session/qaBrowser.mjs`, which closes the browser when
    claude ends so Playwright writes each page's video whole. Once the browser's processes are gone it sends each video (up to 5, 25 MB each,
    WebM only, one at a time) to `POST /qa-video` and a still from the first one's last second (Playwright's own ffmpeg,
-   PNG) to `POST /qa-poster`, which the fleet keeps through `qaRecordings.mjs` (`qaVideo`, `qaPoster`) for 14 days,
-   then the verdict, the report, the commit it tested and the cost to `POST /qa-report` (`qaSessions.mjs` checks it),
+   PNG) to `POST /qa-poster`, then each test case's screenshots (`.qa/screenshots/TC-N-FAILED.png` and `TC-N-final.png`,
+   an edge case's `EC-N-…`; up to 16, 2 MB each, PNG only, in the report's order, no link) to
+   `POST /qa-screenshot?name=TC-N-final`, which the fleet keeps through `qaRecordings.mjs` (`qaVideo`, `qaPoster`,
+   `qaScreenshot`, a screenshot as a still of its own) for 14 days, then the verdict, the report, the commit it tested and the cost to `POST /qa-report` (`qaSessions.mjs` checks it),
    once. A run log (`shared/qa/runLog.mjs`) goes to `POST /qa-log` after each pass and before the report, the latest
    replacing the last, so a run stopped before its report still leaves why. It holds the steps the script took and, for each claude
    pass, how it ended, its turns, cost and counts, claude's last words and the tool errors' text, scrubbed by value (the
@@ -3872,7 +3874,9 @@ A project whose file says `pullRequests.qa.runner: woodshed` runs its QA here ra
 
    An ended QA session's page shows it under **Run log** (`GET /api/sessions/<id>/qa-log`, answered 403 to anyone else). A run
    with no report says in its verdict why when a pass ran out of turns, was cut off or hit an error.
-5. The fleet writes the report into the QA comment, with the still linking to the first video at `/qa/<session id>/video/1` and a link to each
+5. The fleet writes the report into the QA comment, with each test case's screenshots small at the end of its section
+   (`withScreenshots` in `qaSessions.mjs`, at `/qa-poster/<session id>/<secret>.png` as the still is, with no sign-in),
+   the still linking to the first video at `/qa/<session id>/video/1` and a link to each
    (on a repo whose project file says `pullRequests.qa.recordings: public`, at `/qa-video/<session id>/<secret>/<n>.webm`,
    which plays with no sign-in: the session got its secret, `qa.share`, when it started, and pages never see it), posts the QA check on the commit tested with the verdict and the
    report (the decision brief reads the report from there, since sessions can comment as the App but not post a

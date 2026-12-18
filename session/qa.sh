@@ -4,7 +4,8 @@
 # The prompts and the verdict are the QA actions' own (shared/qa/qa.mjs), so a repo gets the same QA in its CI or here.
 # Runs in claude's pane, so the session's terminal shows it; statusd calls the session working while /tmp/qa-running is there.
 # The browser the tests drive records a video of each page, which goes to the console (POST /qa-video) before the
-# report, for the QA comment to link.
+# report, for the QA comment to link, and each test case's screenshots go there too (POST /qa-screenshot), for the
+# comment to show under that case.
 #
 #   qa.sh        the whole run, once; the entrypoint starts it after statusd's port is open
 set -uo pipefail
@@ -24,6 +25,9 @@ MAX_VIDEO_BYTES=$((25 * 1024 * 1024))
 # How long the browser may take to close after claude ends: qaBrowser.mjs gives it 30 s.
 BROWSER_CLOSE_WAIT_SECONDS=${QA_BROWSER_CLOSE_WAIT_SECONDS:-40}
 MAX_VIDEOS=5
+# What the console takes of the screenshots the tests save (console/qaSessions.mjs): at most this many, each this big.
+MAX_SCREENSHOTS=16
+MAX_SCREENSHOT_BYTES=$((2 * 1024 * 1024))
 # The ffmpeg Playwright records with, for the still the QA comment shows: the image ships it beside its Chromium.
 QA_FFMPEG=${QA_FFMPEG:-$(ls -1d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/ffmpeg-*/ffmpeg-linux 2>/dev/null | tail -1)}
 
@@ -140,6 +144,28 @@ sendPoster() {
     return
   fi
   say "Still sent to the console (status: $(sendRecording /qa-poster image/png "$DIR/poster.png"))"
+}
+
+# Each test case's screenshots, as test.txt has the tests save them (`TC-N-FAILED.png`, `TC-N-final.png`, and an edge
+# case's `EC-N-…`), in the report's order: test cases, then edge cases, by number, a failure's before its last. The
+# console shows each under its case in the QA comment; the report claude writes names no image. Any other file, a
+# link (it could point outside the checkout) and one past the caps stays in the session.
+sendScreenshots() {
+  local file name bytes code sent=0
+  if [ -L "$DIR/screenshots" ]; then say "Screenshots not sent: their folder is a link"; return 0; fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    file=$DIR/screenshots/$name
+    if [ ! -f "$file" ] || [ -L "$file" ]; then say "Screenshot not sent, not a file: $name"; continue; fi
+    if [ "$sent" -ge "$MAX_SCREENSHOTS" ]; then say "Screenshot not sent, past $MAX_SCREENSHOTS: $name"; continue; fi
+    bytes=$(stat -c %s "$file")
+    if [ "$bytes" -gt "$MAX_SCREENSHOT_BYTES" ]; then say "Screenshot not sent, over $((MAX_SCREENSHOT_BYTES / 1024 / 1024)) MB ($bytes bytes): $name"; continue; fi
+    code=$(sendRecording "/qa-screenshot?name=${name%.png}" image/png "$file")
+    say "Screenshot $name sent to the console ($((bytes / 1024)) KB, status: $code)"
+    [ "$code" = 200 ] && sent=$((sent + 1))
+  done < <(ls -1 "$DIR/screenshots" 2>/dev/null | grep -E '^(TC|EC)-[1-9][0-9]{0,2}-(final|FAILED)\.png$' \
+    | LC_ALL=C sort -t- -k1,1r -k2,2n -k3,3)
+  return 0
 }
 
 # @returns the console's status code, 000 when it was not reached
@@ -301,6 +327,7 @@ main() {
   waitForBrowser
   sendLog
   sendVideos
+  sendScreenshots
   finish ''
 }
 

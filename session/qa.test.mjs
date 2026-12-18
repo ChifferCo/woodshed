@@ -30,6 +30,10 @@ if [ ! -f .qa/plan/plan.md ]; then
   [ -n "\${FAKE_OPAQUE:-}" ] && echo 'registry said the credential is zzOpaque7788 for this user'
 else
   printf '## TC-1: signs in ✅\\n## TC-2: saves ❌\\n' > .qa/report.md
+  # The screenshots test.txt asks for, out of order, beside a file of another name and a link out of the checkout.
+  for f in TC-2-final TC-10-final EC-1-final TC-2-FAILED TC-1-final; do printf '\\x89PNG\\r\\n\\x1a\\n%s' "$f" > ".qa/screenshots/$f.png"; done
+  printf 'other' > .qa/screenshots/overview.png
+  [ -n "\${FAKE_SHOT_LINK:-}" ] && ln -s "$FAKE_SHOT_LINK" .qa/screenshots/TC-3-final.png
   # The browser's recording, where the MCP config claude was given says to write it.
   for a in "$@"; do [ "\${prev:-}" = --mcp-config ] && cp "$a" .qa/mcp-seen.json; prev=$a; done
   # Playwright writes it only as the browser closes, which qaBrowser.mjs may still be doing after claude has gone: a
@@ -45,7 +49,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runQa(t, { skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
+async function runQa(t, { shotLink = null, skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-'));
   const sessionDir = path.join(dir, 'session');
   const bin = path.join(dir, 'fakebin');
@@ -96,6 +100,7 @@ fi
   const reports = [];
   const videos = [];
   const logs = [];
+  const shots = [];
   const consoleServer = await listen((req, res) => {
     const chunks = [];
     req.on('data', (c) => { chunks.push(c); });
@@ -103,6 +108,11 @@ fi
       const body = Buffer.concat(chunks);
       if (req.url === '/qa-video' || req.url === '/qa-poster') {
         videos.push({ path: req.url, authorization: req.headers.authorization, type: req.headers['content-type'], body, before: reports.length });
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+        return;
+      }
+      if (req.url.startsWith('/qa-screenshot')) {
+        shots.push({ url: req.url, authorization: req.headers.authorization, type: req.headers['content-type'], body: body.toString('latin1'), before: reports.length });
         res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
         return;
       }
@@ -120,7 +130,7 @@ fi
   const env = {
     ...isolatedEnv(), PATH: `${bin}:${process.env.PATH}`, SESSION_DIR: sessionDir, REPO_DIR: repo, PR: '7', QA_BASE: 'stacked-base',
     SESSION_ID: '0a1b2c3d', SESSION_TOKEN: 'tok', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${consoleServer.address().port}`,
-    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
+    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(shotLink ? { FAKE_SHOT_LINK: shotLink } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
   };
   const output = await new Promise((resolve, reject) => {
     const child = spawn('bash', [QA_SH], { env });
@@ -131,7 +141,7 @@ fi
     child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`qa.sh exited ${code}: ${out}`))));
   });
   const ffmpegArgs = () => fs.readFileSync(path.join(dir, 'ffmpeg-args'), 'utf8').trim().split('\n');
-  return { reports, videos, logs, statusdCalls, output, repo, outside, ffmpegArgs, running: path.join(dir, 'qa-running') };
+  return { reports, videos, shots, logs, statusdCalls, output, repo, outside, ffmpegArgs, running: path.join(dir, 'qa-running') };
 }
 
 test('a QA run plans, starts the app, tests and sends the verdict, the report, the commit and the cost', async (t) => {
@@ -194,6 +204,22 @@ test('a video that cannot be remuxed is sent as it was recorded, and its still c
   assert.match(output, /Video not remuxed, sending it as it is: \S+page@1\.webm/);
   assert.match(ffmpegArgs().at(-1), /-sseof -1 -i \S+\/\.qa\/video\/page@1\.webm -frames:v 1/);
   assert.deepEqual(videos.map((v) => v.path), ['/qa-video', '/qa-poster']);
+});
+
+test('each test case\'s screenshots go to the console in the report\'s order, before the report; no other file, no link', async (t) => {
+  const secret = path.join(os.tmpdir(), `qa-sh-outside-${process.pid}.png`);
+  fs.writeFileSync(secret, '\x89PNG\r\n\x1a\noutside');
+  t.after(() => fs.rmSync(secret, { force: true }));
+  const { shots, reports, output } = await runQa(t, { shotLink: secret });
+  assert.deepEqual(shots.map((s) => s.url), [
+    '/qa-screenshot?name=TC-1-final', '/qa-screenshot?name=TC-2-FAILED', '/qa-screenshot?name=TC-2-final',
+    '/qa-screenshot?name=TC-10-final', '/qa-screenshot?name=EC-1-final',
+  ]);
+  assert.deepEqual([shots[0].authorization, shots[0].type, shots[0].body, shots[0].before], ['Bearer tok', 'image/png', '\x89PNG\r\n\x1a\nTC-1-final', 0]);
+  assert.ok(shots.every((s) => !s.body.includes('outside')), 'a link is not followed');
+  assert.match(output, /Screenshot not sent, not a file: TC-3-final\.png/);
+  assert.match(output, /Screenshot TC-1-final\.png sent to the console \(0 KB, status: 200\)/);
+  assert.equal(reports.length, 1);
 });
 
 test('a plan with nothing to test sends a neutral verdict and never starts the app', async (t) => {

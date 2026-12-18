@@ -3443,6 +3443,32 @@ test('a QA session\'s videos and still are kept by the console, and its comment 
   assert.ok(summary.indexOf('**Recording**') < summary.indexOf('## TC-1'), summary);
 });
 
+test('a QA session\'s screenshots are kept as stills, and its comment shows each under its test case, not in the check', async () => {
+  const saved = [];
+  let n = 0;
+  const qaRecordings = {
+    async saveVideo(id, i) { return { key: `${id}/video-${i}.webm` }; },
+    async savePoster(id, png) { saved.push([id, png]); n++; return { path: `/qa-poster/${id}/${String(n).repeat(32)}.png` }; },
+  };
+  const { fleet, calls } = qaSetup({ qaRecordings });
+  await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  const [session] = fleet.sessions();
+  assert.deepEqual(await fleet.qaScreenshot(session, Buffer.from('png1'), 'TC-1-final'), { saved: true });
+  await fleet.qaScreenshot(session, Buffer.from('png2'), 'TC-2-FAILED');
+  assert.deepEqual(saved.map(([id, png]) => [id, png.toString()]), [[session.id, 'png1'], [session.id, 'png2']]);
+  assert.deepEqual(session.qa.screenshots.map((s) => s.name), ['TC-1-final', 'TC-2-FAILED']);
+
+  await fleet.qaFinished(session, { verdict: QA_VERDICT, report: '## TC-1: a ✅\n\nOpened it.\n\n## TC-2: b ✅\n\nSaved it.', sha: 'a'.repeat(40), costUsd: 1 });
+  await settle();
+  const body = calls.comments.at(-1).body;
+  const one = `https://console.test/qa-poster/${session.id}/${'1'.repeat(32)}.png`;
+  const two = `https://console.test/qa-poster/${session.id}/${'2'.repeat(32)}.png`;
+  assert.ok(body.indexOf(`<img src="${one}"`) > body.indexOf('## TC-1') && body.indexOf(`<img src="${one}"`) < body.indexOf('## TC-2'), body);
+  assert.ok(body.indexOf(`<img src="${two}"`) > body.indexOf('## TC-2'), body);
+  assert.doesNotMatch(body, /Recording/, 'screenshots with no video');
+  assert.doesNotMatch(calls.checks.at(-1).summary, /<img/, 'the check carries the report as the session wrote it');
+});
+
 test('a public repo\'s QA run links its videos with no sign-in, while its comments still name no console otherwise', async () => {
   const qaRecordings = {
     async saveVideo(id, n) { return { key: `${id}/video-${n}.webm` }; },

@@ -3673,18 +3673,36 @@ export function createFleet({
     return { saved: true };
   }
 
+  /**
+   * One of a QA run's screenshots, a test case's last or the one at its failure: kept as the poster is, at a name nobody
+   * can guess, for the QA comment to show under its test case.
+   * @param {object} session
+   * @param {Buffer} png
+   * @param {string} name  `TC-<n>-final`, `TC-<n>-FAILED`, or an edge case's `EC-<n>-…` (qaSessions.QA_SCREENSHOT_NAME_RE)
+   */
+  async function qaScreenshot(session, png, name) {
+    if (!qaRecordings) throw new Error('this console keeps no QA recordings');
+    const { path: shotPath } = await qaRecordings.savePoster(session.id, png);
+    update(session, { qa: { ...session.qa, screenshots: [...(session.qa.screenshots ?? []), { name, path: shotPath, bytes: png.length }] } });
+    console.log('fleet: QA screenshot saved', { id: session.id, number: session.number, name, bytes: png.length });
+    return { saved: true };
+  }
+
   // The links a QA comment gives its recordings, on the console's public address; none without one. A public run's
   // (qa.share) open with no sign-in, so they name the console even where the project file says `consoleLinks: false`:
   // they are what its repo asked to show, and open nothing else there.
   async function qaRecordingLinks(session, project) {
     const { share } = session.qa;
     const base = share ? config.publicUrl : await consoleUrlOf(project);
-    if (!base || !session.qa.videos?.length) return { videos: [], poster: null, open: false };
+    if (!base) return { videos: [], poster: null, open: false, screenshots: [] };
+    const screenshots = (session.qa.screenshots ?? []).map((s) => ({ name: s.name, url: `${base}${s.path}` }));
+    if (!session.qa.videos?.length) return { videos: [], poster: null, open: false, screenshots };
     const pathOf = (n) => (share ? qaPublicVideoPath(session.id, share, n) : qaVideoPath(session.id, n));
     return {
       videos: session.qa.videos.map((v) => ({ url: `${base}${pathOf(v.n)}`, bytes: v.bytes })),
       poster: session.qa.poster ? `${base}${session.qa.poster}` : null,
       open: Boolean(share),
+      screenshots,
     };
   }
 
@@ -3707,8 +3725,8 @@ export function createFleet({
     const project = projectFor(config, session);
     const gh = githubOf(project);
     const sessionUrl = await qaSessionUrl(session, project);
-    const { videos, poster, open } = await qaRecordingLinks(session, project);
-    await postQaComment(session, gh, finishedComment({ heading: session.qa.heading, verdict, report, sessionUrl, videos, poster, open }));
+    const { videos, poster, open, screenshots } = await qaRecordingLinks(session, project);
+    await postQaComment(session, gh, finishedComment({ heading: session.qa.heading, verdict, report, sessionUrl, videos, poster, open, screenshots }));
     // The check carries the report too: sessions comment as the App, but cannot post a check, so the brief reads it here.
     // The session runs the pull request's code, which can send any commit: only this pull request's gets a check.
     const ours = sha === session.qa.sha || sha === (await safely('QA pull request', () => gh.pull(session.number)))?.head?.sha;
@@ -4509,7 +4527,7 @@ export function createFleet({
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
-    handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
+    handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
   };
