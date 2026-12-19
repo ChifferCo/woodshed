@@ -1386,7 +1386,11 @@ async function checkMemory() {
   try {
     const now = await agentState({ strict: true });
     if (!atPrompt(now) || !lastTaken(now.state, now.hook, now.pane, now.tail)) return;
-    if (agentIo().colours && !(await boxEmpty())) return;
+    // A short pane can crop the frame of a draft. An automatic message must wait for a known empty box.
+    if (agentIo().colours) {
+      const box = await captureBox();
+      if (READS_BOX ? composerEmpty(box, AGENT) !== true : draftInBox(box, AGENT) !== false) return;
+    }
     if (!(await agentIo().agentRunning()) || stopping || !warning.claim()) return;
     const result = await send(warning.text, { ownAtPrompt: overruled(now) }).catch((err) => {
       // typeMessage throws only on the first capture or while typing. A partial draft or an uncertain

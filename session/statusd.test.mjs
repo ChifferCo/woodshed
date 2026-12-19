@@ -976,6 +976,23 @@ test('POST /answer approves or denies the approval on screen, and refuses one th
   assert.deepEqual(await answers(), { approval: 'No' });
 });
 
+test('a memory warning leaves a cropped Antigravity draft untouched', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-memory-agy-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, 'cpu.stat'), 'usage_usec 0');
+  await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
+  await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
+  const draft = await fs.readFile(new URL('../shared/__fixtures__/pane-agy-box-draft.ansi', import.meta.url), 'utf8');
+  const { got, tmux, call } = await promptPane(t, 'done', {
+    asAgent: 'agy', screen: draft.slice(draft.indexOf('>')).trimEnd(),
+    env: { AGENT: 'antigravity', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
+  });
+  assert.equal((await call('GET', '/status')).body.state, 'done');
+  await pause(3000);
+  assert.equal(await got(), '', 'no Enter');
+  assert.match((await tmux('capture-pane', '-p', '-t', 'claude')).stdout, /please do it/);
+});
+
 test('memory pressure waits for a safe prompt, then warns without a console status read', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-cgroup-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -983,7 +1000,7 @@ test('memory pressure waits for a safe prompt, then warns without a console stat
   await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
   await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
   const { setState, got } = await promptPane(t, 'working', {
-    asClaude: true, env: { AGENT: 'claude', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
+    asAgent: 'claude', env: { AGENT: 'claude', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
   });
   await pause(2500);
   assert.equal(await got(), '');
@@ -1052,7 +1069,7 @@ process.stdin.on('data', (d) => {
 // claude at its prompt: its box between two rules, the box's hint dim, and its mode footer.
 const CLAUDE_IDLE = `\n\x1b[38;5;244m${'─'.repeat(60)}\x1b[39m\n❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n\x1b[38;5;244m${'─'.repeat(60)}\x1b[39m\n  ⏵⏵ auto mode on (shift+tab to cycle)\n`;
 
-async function promptPane(t, state, { screen = CLAUDE_IDLE, menuOnInput = false, env = {}, asClaude = false, inShell = false } = {}) {
+async function promptPane(t, state, { screen = CLAUDE_IDLE, menuOnInput = false, env = {}, asAgent = null, inShell = false } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-held-'));
   const tmuxEnv = { ...isolatedEnv(), TMUX: '', TMUX_TMPDIR: dir };
   const tmux = (...args) => promisify(execFile)('tmux', args, { env: tmuxEnv });
@@ -1063,16 +1080,16 @@ async function promptPane(t, state, { screen = CLAUDE_IDLE, menuOnInput = false,
   const lines = path.join(dir, 'lines.txt');
   const script = path.join(dir, 'claude.cjs');
   await fs.writeFile(script, standInClaude(lines, { screen: screen === CLAUDE_IDLE ? null : screen, menuOnInput }));
-  // asClaude: run as a program named claude, as the real agent's pane shows it to tmux (pane_current_command).
-  const program = asClaude ? path.join(dir, 'claude') : process.execPath;
-  if (asClaude) await fs.symlink(process.execPath, program);
+  // Run under the agent's process name as tmux sees it (pane_current_command).
+  const program = asAgent ? path.join(dir, asAgent) : process.execPath;
+  if (asAgent) await fs.symlink(process.execPath, program);
   // inShell: claude as the child of the pane's shell, which stays when it stops, as in a session.
   const command = inShell ? `bash --norc -c '${program} ${script}; exec bash --norc'` : `${program} ${script}`;
   await tmux('new-session', '-d', '-s', 'claude', '-x', '120', '-y', '20', command);
   const stateFile = path.join(dir, 'state.json');
   const setState = (s) => fs.writeFile(stateFile, JSON.stringify({ state: s, event: s === 'done' ? 'Stop' : 'PreToolUse', at: Date.now(), shells: 0 }));
   await setState(state);
-  for (let i = 0; i < 50 && !/auto mode on|esc to interrupt/.test((await tmux('capture-pane', '-p', '-t', 'claude')).stdout); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 50 && !/auto mode on|esc to interrupt|accept-edits/.test((await tmux('capture-pane', '-p', '-t', 'claude')).stdout); i++) await new Promise((r) => setTimeout(r, 100));
   const { call } = await statusdWithApp(t, { env: { TMUX: '', TMUX_TMPDIR: dir, WOODSHED_CLAUDE_STATE_FILE: stateFile, ...env } });
   return { call, setState, tmux, dir, program, script, stateFile, got: async () => (await fs.readFile(lines, 'utf8').catch(() => '')) };
 }
@@ -1425,7 +1442,7 @@ test('a Chat message sent while the lockdown restarts claude is refused as busy,
   const launcher = path.join(taintDir, 'claude-launch');
   const flags = path.join(taintDir, 'flags');
   const { call, tmux, got, program, script, stateFile, setState } = await promptPane(t, 'done', {
-    asClaude: true, inShell: true, env: { WOODSHED_TAINT_DIR: taintDir, WOODSHED_CLAUDE_BIN: launcher, WOODSHED_CLAUDE_FLAGS_FILE: flags },
+    asAgent: 'claude', inShell: true, env: { WOODSHED_TAINT_DIR: taintDir, WOODSHED_CLAUDE_BIN: launcher, WOODSHED_CLAUDE_FLAGS_FILE: flags },
   });
   const hook = (state) => `${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ state: process.argv[2], event: "x", at: Date.now(), shells: 0 }))' ${stateFile} ${state}`;
   await fs.writeFile(launcher, `#!/bin/sh\n( sleep 1.5; ${hook('working')}; sleep 1.5; ${hook('done')} ) &\nexec ${program} ${script}\n`, { mode: 0o755 });
@@ -1498,7 +1515,7 @@ test('a lost Herdr reply after delivery does not repeat the memory warning', asy
   await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
   await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
   const hc = await standInHc(dir, { loseSendReply: true });
-  const { got } = await promptPane(t, 'done', { asClaude: true, env: {
+  const { got } = await promptPane(t, 'done', { asAgent: 'claude', env: {
     AGENT: 'claude', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '',
     WOODSHED_TERMINAL: 'herdr', WOODSHED_HC_BIN: hc.file, WOODSHED_CGROUP_ROOT: dir,
   } });
@@ -1514,7 +1531,7 @@ test('in Herdr, the lockdown stops claude, starts the locked-down one through hc
   const flags = path.join(taintDir, 'flags');
   const hc = await standInHc(taintDir);
   const { call, tmux, got, program, script, stateFile, setState } = await promptPane(t, 'done', {
-    asClaude: true, inShell: true,
+    asAgent: 'claude', inShell: true,
     env: { WOODSHED_TERMINAL: 'herdr', WOODSHED_HC_BIN: hc.file, WOODSHED_TAINT_DIR: taintDir, WOODSHED_CLAUDE_BIN: launcher, WOODSHED_CLAUDE_FLAGS_FILE: flags },
   });
   const hook = (state) => `${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ state: process.argv[2], event: "x", at: Date.now(), shells: 0 }))' ${stateFile} ${state}`;
@@ -1565,7 +1582,7 @@ test('POST /send with agentOnly types into a running agent and never into a shel
   await onPull('https://github.com/o/r/pull/9');
   await fs.writeFile(path.join(bin, 'gh'), `#!/bin/sh\ncat ${current}\n`, { mode: 0o755 });
   // The stand-in claude at its prompt, named claude as the real one's pane shows it; its hooks say it is done.
-  const { call, tmux, setState, got, program, script } = await promptPane(t, 'done', { asClaude: true, env: { PATH: `${bin}:${process.env.PATH}` } });
+  const { call, tmux, setState, got, program, script } = await promptPane(t, 'done', { asAgent: 'claude', env: { PATH: `${bin}:${process.env.PATH}` } });
   const send = (body, token) => call('POST', '/send', token, JSON.stringify(body));
   // Taken: a hook since its Enter, as claude's own would fire, so the next one may go in.
   const taken = async () => { await new Promise((r) => setTimeout(r, 20)); await setState('done'); };
@@ -2194,7 +2211,7 @@ test('the stop sends the conversation before the home, only when it changed, and
 test('claude on a dialog taller than its pane needs its person, and Chat is offered the approval', async (t) => {
   // The whole dialog, as claude drew it: in a 20-row pane its top goes into the scrollback, where GET /prompt reads it.
   const tall = await fs.readFile(path.join(import.meta.dirname, '..', 'shared', '__fixtures__', 'pane-permission-mcp-tall-2.1.346-whole.txt'), 'utf8');
-  const { call, setState } = await promptPane(t, 'working', { screen: tall, asClaude: true, inShell: true });
+  const { call, setState } = await promptPane(t, 'working', { screen: tall, asAgent: 'claude', inShell: true });
   await setState('needs-you');
   assert.equal((await call('GET', '/status')).body.state, 'needs-you');
   const { prompt } = (await call('GET', '/prompt')).body;
@@ -2205,7 +2222,7 @@ test('claude on a dialog taller than its pane needs its person, and Chat is offe
 });
 
 test('a screen no reader knows, while claude runs in its pane, is what its hooks say; exited once claude is gone', async (t) => {
-  const { call, setState, program, script, tmux } = await promptPane(t, 'needs-you', { screen: 'something claude draws that no reader knows\n', asClaude: true, inShell: true });
+  const { call, setState, program, script, tmux } = await promptPane(t, 'needs-you', { screen: 'something claude draws that no reader knows\n', asAgent: 'claude', inShell: true });
   const paneCommand = async () => (await tmux('display', '-p', '-t', 'claude', '#{pane_current_command}')).stdout.trim();
   // claude as the lockdown's reopen starts it: typed into the pane's interactive shell, where it is the foreground
   // program. pkill matches the stand-in alone, never the shell whose command line names it too.
