@@ -4,7 +4,7 @@
 // the console keeps those on a repo of its projects (statusUpdate in console/sessions.mjs).
 //
 // A file, as hookState's state is: it outlives a statusd restart, and a hook that finds nobody listening loses nothing.
-// Codex has no hooks, so a Codex session's are not recorded.
+// Codex's PostToolUse hook only checks memory, so it records no pull requests.
 
 import fs from 'node:fs';
 
