@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { isMain } from '../shared/isMain.mjs';
 import { readUsage } from './usage.mjs';
 
-const marker = (process.env.WOODSHED_CLAUDE_STATE_FILE || '/tmp/woodshed') + '.memory-warning';
+export const memoryMarker = (stateFile) => stateFile + '.memory-warning';
+const marker = memoryMarker(process.env.WOODSHED_CLAUDE_STATE_FILE || '/tmp/woodshed');
 const size = (bytes) => bytes >= 1024 ** 3 ? `${+(bytes / 1024 ** 3).toFixed(2)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
 
 export function memoryText({ memoryBytes: used, memoryLimitBytes: limit }) {
@@ -18,10 +19,13 @@ function clearWarning(file) {
 
 // A tool finishing and statusd seeing the agent idle can race. Only one may claim the warning.
 // Re-arm below 80% so a job hovering around the console's 90% threshold gets just one message.
-export function memoryWarning(sample, file = marker) {
+export function memoryWarning(sample, { file = marker, extraMarkers = [] } = {}) {
   const { memoryBytes: used, memoryLimitBytes: limit } = sample;
   if (!Number.isFinite(used) || used < 0 || !Number.isFinite(limit) || limit <= 0) return null;
-  if (used / limit < 0.8 && fs.existsSync(file)) clearWarning(file);
+  if (used / limit < 0.8) {
+    // An extra agent may make no tool calls while memory recovers. The daemon sees recovery for all of them.
+    for (const path of [file, ...extraMarkers]) if (fs.existsSync(path)) clearWarning(path);
+  }
   if (used / limit < 0.9 || fs.existsSync(file)) return null;
   return {
     text: `[Woodshed] watch your memory! ${memoryText(sample)} free -h can show host memory. Avoid starting more heavy jobs, reduce parallelism and stop only your own unused processes.`,

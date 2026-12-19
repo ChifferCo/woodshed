@@ -143,7 +143,8 @@ change to the stage by the workflow's run, about the time the build takes.
    `free -h` may show the host's memory. At 90% usage Claude and Codex get a warning with the next tool result
    (`hookState.mjs` and the image's `/etc/codex/hooks.json`). Every two seconds statusd also checks for pressure
    and can send the warning at the empty prompt of any supported coding agent. This starts a turn and can use
-   plan allowance. Both paths share one warning until usage drops below 80%.
+   plan allowance. Both paths share one warning for the primary agent. Extra Claude and Codex agents each get
+   their own warning through the tool hook. The daemon resets all warnings when usage drops below 80%.
    A job can still exhaust memory before the next tool result or safe prompt.
 5. In the background, runs an install's `command` again only where its `files` differ from the image's record of
    them (`refreshDeps`, logged as `Dependency files changed since the image was built, reinstalling` with the dir),

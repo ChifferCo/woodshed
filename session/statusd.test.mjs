@@ -983,7 +983,7 @@ test('memory pressure waits for a safe prompt, then warns without a console stat
   await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
   await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
   const { setState, got } = await promptPane(t, 'working', {
-    asClaude: true, env: { AGENT: 'claude', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
+    asClaude: true, env: { AGENT: 'claude', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
   });
   await pause(2500);
   assert.equal(await got(), '');

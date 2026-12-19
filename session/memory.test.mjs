@@ -14,7 +14,7 @@ function temporary(t) {
 
 test('one warning at 90%, even when a hook and statusd race, until below 80%', (t) => {
   const marker = path.join(temporary(t), 'warning');
-  const check = (memoryBytes, memoryLimitBytes = 100) => memoryWarning({ memoryBytes, memoryLimitBytes }, marker);
+  const check = (memoryBytes, memoryLimitBytes = 100) => memoryWarning({ memoryBytes, memoryLimitBytes }, { file: marker });
   for (const limit of [null, 0, NaN, Infinity]) assert.equal(check(99, limit), null);
   assert.equal(check(89), null);
   const hook = check(90);

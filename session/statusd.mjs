@@ -1381,14 +1381,19 @@ const CGROUP_ROOT = process.env.WOODSHED_CGROUP_ROOT || undefined;
 // Independent of console polling. Claude and Codex can also take the warning during a turn (memory.mjs).
 // For an idle agent use the same safeguards as /send. Never type into a shell, a dialog or someone's draft.
 async function checkMemory() {
-  const warning = memoryWarning(await readUsage(CGROUP_ROOT));
+  const warning = memoryWarning(await readUsage(CGROUP_ROOT), { extraMarkers: agents?.memoryMarkers() });
   if (!warning || stopping || !paneLock.take('memory')) return;
   try {
     const now = await agentState({ strict: true });
     if (!atPrompt(now) || !lastTaken(now.state, now.hook, now.pane, now.tail)) return;
     if (agentIo().colours && !(await boxEmpty())) return;
     if (!(await agentIo().agentRunning()) || stopping || !warning.claim()) return;
-    const result = await send(warning.text, { ownAtPrompt: overruled(now) });
+    const result = await send(warning.text, { ownAtPrompt: overruled(now) }).catch((err) => {
+      // typeMessage throws only on the first capture or while typing. A partial draft or an uncertain
+      // Herdr send must never be typed again.
+      if (agentIo().typesText && !err.partial) warning.release();
+      throw err;
+    });
     if (!result.sent && !result.typed) warning.release();
     console.log('statusd: memory warning', { agent: AGENT, sent: result.sent });
   } finally {
