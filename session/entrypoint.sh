@@ -575,6 +575,9 @@ writeRules() {
   rules=$(cat "$SESSION_DIR/prompt.md"; printf '\n'; project file rules) || die "the project's rules could not be read"
   appRules
   # Plain substitution, not sed: a branch name is chosen by whoever opened the PR.
+  local memoryLimit
+  memoryLimit=$(node "$SESSION_DIR/memory.mjs" limit) || memoryLimit=
+  rules=${rules//"{{MEMORY_LIMIT}}"/"$memoryLimit"}
   rules=${rules//"{{BRANCH}}"/"$BRANCH"}
   rules=${rules//"{{DEFAULT_BRANCH}}"/"$DEFAULT_BRANCH"}
   rules=${rules//"{{STARTED_BY}}"/"${STARTED_BY:-someone}"}

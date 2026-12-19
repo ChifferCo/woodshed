@@ -11,6 +11,7 @@ import path from 'node:path';
 // First: it takes the Herdr variables out of this process (test/isolatedEnv.mjs).
 import { isolatedEnv } from '../test/isolatedEnv.mjs';
 import { MAX_EXTRA_AGENTS, commandLine, createAgents, openRollout, startOptions } from './agents.mjs';
+import { memoryWarning } from './memory.mjs';
 import { readSessionTranscript } from './sessionTranscript.mjs';
 
 test('a start takes claude or codex, names a model or effort only as a name, and a mode the agent has', () => {
@@ -108,6 +109,27 @@ function agentsWith(overrides = {}) {
   });
   return { agents, tmux, dir };
 }
+
+test('the daemon re-arms idle extra agents after recovery and a reused id starts fresh', async (t) => {
+  const { agents, dir } = agentsWith();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await agents.start({ agent: 'claude' });
+  await agents.start({ agent: 'codex' });
+  const files = ['agent-2', 'agent-3'].map(id => path.join(dir, `woodshed-${id}-state.json.memory-warning`));
+  const hook = file => memoryWarning({ memoryBytes: 95, memoryLimitBytes: 100 }, { file });
+  const sample = memoryBytes => memoryWarning({ memoryBytes, memoryLimitBytes: 100 }, {
+    file: path.join(dir, 'primary'), extraMarkers: agents.memoryMarkers(),
+  });
+  for (const file of files) assert.ok(hook(file).claim());
+  sample(80);
+  for (const file of files) assert.equal(hook(file), null);
+  sample(79);
+  for (const file of files) assert.ok(hook(file).claim());
+  await agents.stop('agent-2');
+  await agents.start({ agent: 'claude' });
+  assert.ok(hook(files[0]).claim());
+  assert.equal(hook(files[1]), null);
+});
 
 test('a start makes a tmux session of its own, points its hooks at its own file, and types the agent in', async () => {
   const given = [];

@@ -132,6 +132,7 @@ export function hcPane(run, { terminal = HC_TERMINAL, bin = 'hc', agent = 'claud
      * @returns {Promise<{sent: true}|{sent: false, why: string, kind?: string|null}>}
      */
     async send(text, { ownAtPrompt = false } = {}) {
+      let attempted = false;
       try {
         const [screen, { status }] = await Promise.all([read(), get()]);
         // Every agent's shapes, not only its own: a send that holds back too often is safe, one that answers a prompt is not.
@@ -142,10 +143,17 @@ export function hcPane(run, { terminal = HC_TERMINAL, bin = 'hc', agent = 'claud
         const background = state === 'working' && ownAtPrompt;
         if (state && state !== 'idle' && state !== 'done' && !background) return { sent: false, why: 'status_mismatch' };
         if (state !== 'idle' && !atPrompt(agent, screen)) return { sent: false, why: 'not-at-prompt' };
+        attempted = true;
         await hc('send', state === 'idle' ? ['--if', 'idle'] : [], text);
         return { sent: true };
       } catch (err) {
-        return { sent: false, why: refusedSend(err) };
+        const why = refusedSend(err);
+        // A lost reply can follow a successful Enter. Only an explicit refusal or a failure to start hc
+        // tells us it is safe to retry once a send was attempted.
+        if (attempted && !['blocked', 'status_mismatch'].includes(why) && !['ENOENT', 'EACCES'].includes(err.code)) {
+          return { sent: false, why: 'delivery-unknown' };
+        }
+        return { sent: false, why };
       }
     },
     /** A command at the shell's prompt, once claude is gone from it (the lockdown's reopen, woodshed-login's). */
