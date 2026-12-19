@@ -138,6 +138,12 @@ change to the stage by the workflow's run, about the time the build takes.
    A private session asks in its terminal. Claude's status line under the
    prompt is the dev box's (`session/statusline.sh`): path, branch, git state and context used. It also saves the
    plan's limits for the pane bar's **Plan** chip.
+   Coding agents get the session's cgroup memory limit in their rules. Run
+   `node /opt/woodshed/session/memory.mjs` for current usage and headroom excluding inactive file cache.
+   `free -h` may show the host's memory. At 90% usage Claude and Codex get a warning with the next tool result
+   (`hookState.mjs` and the image's `/etc/codex/hooks.json`). Every two seconds statusd also checks for pressure
+   and can send the warning at an idle agent's empty prompt. Both paths share one warning until usage drops below
+   80%. A job can still exhaust memory before the next tool result or safe prompt.
 5. In the background, runs an install's `command` again only where its `files` differ from the image's record of
    them (`refreshDeps`, logged as `Dependency files changed since the image was built, reinstalling` with the dir),
    records them again, then writes `ready` or `failed: …` (the command and its dir) to `/tmp/woodshed-deps`. A Grok Build or OpenCode session (or an Antigravity CLI one on its owner's own login) runs none of them: the branch's command could read its owner's own sign-in, so the file says `skipped: …` with each changed install's command and dir, for the agent to run. The

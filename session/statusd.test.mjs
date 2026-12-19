@@ -976,6 +976,22 @@ test('POST /answer approves or denies the approval on screen, and refuses one th
   assert.deepEqual(await answers(), { approval: 'No' });
 });
 
+test('memory pressure waits for a safe prompt, then warns without a console status read', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-cgroup-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, 'cpu.stat'), 'usage_usec 0');
+  await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
+  await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
+  const { setState, got } = await promptPane(t, 'working', {
+    asClaude: true, env: { AGENT: 'claude', WOODSHED_CONSOLE_URL: '', WOODSHED_CGROUP_ROOT: dir },
+  });
+  await pause(2500);
+  assert.equal(await got(), '');
+  await setState('done');
+  await until(async () => (await got()).includes('watch your memory!'));
+  assert.match(await got(), /watch your memory! Session memory limit is 9 GiB/);
+});
+
 test('POST /send types nothing while the pane shows an approval or a question: its Enter would answer it', async (t) => {
   // Found with the real codex 0.167: a message sent while it showed its approval was swallowed, and its Enter approved
   // the command, the highlighted Yes.
