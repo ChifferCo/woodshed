@@ -1394,7 +1394,7 @@ async function checkMemory() {
       if (agentIo().typesText && !err.partial) warning.release();
       throw err;
     });
-    if (!result.sent && !result.typed) warning.release();
+    if (!result.sent && !result.typed && !result.uncertain) warning.release();
     console.log('statusd: memory warning', { agent: AGENT, sent: result.sent });
   } finally {
     paneLock.release('memory');
@@ -1580,7 +1580,7 @@ const paneIo = {
 
 /**
  * A message typed in and sent, never into a prompt (typeMessage). Throws when the pane could not be read.
- * @returns {Promise<{sent: true}|{sent: false, kind: string, typed: boolean}>}
+ * @returns {Promise<{sent: true}|{sent: false, kind: string, typed: boolean, uncertain?: boolean}>}
  */
 async function send(text, { ownAtPrompt = false } = {}) {
   // hc types text only as a paste with its Enter, and only while the agent says it is idle: its own send, which also
@@ -1606,6 +1606,10 @@ function overruled({ state, herdrStatus }) {
 async function sendThroughHerdr(text, ownAtPrompt) {
   const done = await agentIo().send(text, { ownAtPrompt });
   if (done.sent) return done;
+  if (done.why === 'delivery-unknown') {
+    console.warn('statusd: Herdr did not confirm delivery');
+    return { sent: false, kind: 'herdr', typed: false, uncertain: true };
+  }
   console.log('statusd: Herdr did not send the message', { why: done.why, kind: done.kind ?? null });
   // A prompt on screen is said as typeMessage says it, blocked (hc's word for one) as an approval; anything else (not
   // idle, not at its prompt, a draft held past hc's wait) is nothing typed.

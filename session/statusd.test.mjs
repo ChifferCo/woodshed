@@ -1459,7 +1459,7 @@ test('a Chat message sent while the lockdown restarts claude is refused as busy,
 // A stand-in hc for a session whose claude runs in Herdr: its terminal `claude` is the test's own tmux pane of that name,
 // so the stand-in claude and the waits are the tmux test's. It answers what statusd's Herdr adapter calls (agentPane.mjs,
 // hcPane): get, read, keys and send, each with its options before `--`, and records every call.
-async function standInHc(dir) {
+async function standInHc(dir, { loseSendReply = false } = {}) {
   const file = path.join(dir, 'hc');
   const calls = path.join(dir, 'hc-calls');
   await fs.writeFile(file, `#!${process.execPath}
@@ -1482,6 +1482,7 @@ if (command === 'get') {
 } else if (command === 'send') {
   tmux('send-keys', '-t', terminal, '-l', rest[0]);
   tmux('send-keys', '-t', terminal, 'Enter');
+  if (${loseSendReply}) process.exit(1);
   console.log('{"turn":1}');
 } else {
   process.exit(2);
@@ -1489,6 +1490,22 @@ if (command === 'get') {
 `, { mode: 0o755 });
   return { file, calls: async () => (await fs.readFile(calls, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
 }
+
+test('a lost Herdr reply after delivery does not repeat the memory warning', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-memory-hc-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, 'cpu.stat'), 'usage_usec 0');
+  await fs.writeFile(path.join(dir, 'memory.max'), String(9 * 1024 ** 3));
+  await fs.writeFile(path.join(dir, 'memory.current'), String(8.5 * 1024 ** 3));
+  const hc = await standInHc(dir, { loseSendReply: true });
+  const { got } = await promptPane(t, 'done', { asClaude: true, env: {
+    AGENT: 'claude', SESSION_MODE: '', WOODSHED_ORCHESTRATOR: '0', WOODSHED_CONSOLE_URL: '',
+    WOODSHED_TERMINAL: 'herdr', WOODSHED_HC_BIN: hc.file, WOODSHED_CGROUP_ROOT: dir,
+  } });
+  await until(async () => (await got()).includes('watch your memory!'));
+  await pause(2500);
+  assert.equal((await got()).match(/watch your memory!/g)?.length, 1);
+});
 
 test('in Herdr, the lockdown stops claude, starts the locked-down one through hc, and a Chat message sent meanwhile goes in once', { skip: spawnSync('tmux', ['-V']).status !== 0 && 'no tmux here' }, async (t) => {
   const taintDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-taint-'));

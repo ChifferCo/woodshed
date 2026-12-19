@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { memoryText, memoryWarning } from './memory.mjs';
 
 function temporary(t) {
@@ -55,4 +55,18 @@ test('the rules and both tool hooks use the session limit and leave out inactive
   assert.equal(claude({ agent_id: 'subagent' }), '');
   assert.deepEqual(JSON.parse(claude()), { hookSpecificOutput });
   assert.equal(claude(), '');
+});
+
+test('an unavailable warning marker leaves the tool hook successful and stdout empty', (t) => {
+  const root = temporary(t);
+  fs.writeFileSync(path.join(root, 'cpu.stat'), 'usage_usec 0');
+  fs.writeFileSync(path.join(root, 'memory.max'), '100');
+  fs.writeFileSync(path.join(root, 'memory.current'), '95');
+  const result = spawnSync(process.execPath, [path.join(import.meta.dirname, 'memory.mjs'), 'hook'], {
+    input: '{}', encoding: 'utf8',
+    env: { WOODSHED_CGROUP_ROOT: root, WOODSHED_CLAUDE_STATE_FILE: path.join(root, 'missing', 'state') },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /tool warning unavailable ENOENT/);
 });

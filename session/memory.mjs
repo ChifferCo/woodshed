@@ -45,8 +45,13 @@ export function memoryWarning(sample, { file = marker, extraMarkers = [] } = {})
 // Give a working agent context with a tool result, without an Enter that might answer a permission dialog.
 export async function warnAfterTool() {
   if (process.env.SESSION_MODE || process.env.WOODSHED_ORCHESTRATOR === '1') return;
-  const warning = memoryWarning(await readUsage(process.env.WOODSHED_CGROUP_ROOT || undefined));
-  if (warning?.claim()) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: warning.text } }));
+  try {
+    const warning = memoryWarning(await readUsage(process.env.WOODSHED_CGROUP_ROOT || undefined));
+    if (warning?.claim()) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: warning.text } }));
+  } catch (err) {
+    // A failed memory check must not fail the tool hook or put diagnostics in the model's context.
+    console.warn('memory: tool warning unavailable', err.code ?? 'unknown error');
+  }
 }
 
 if (isMain(import.meta.url)) {
