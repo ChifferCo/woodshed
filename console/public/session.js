@@ -1928,24 +1928,27 @@
       const res = await fetch(`/reviews/${name}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error || `the console answered ${res.status}`);
-      // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
-      if (body?.ok === false && body.status === 'missing') throw new Error(body.error || 'no review');
       return body;
     };
+    // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
+    const missing = (body) => body?.ok === false && body.status === 'missing';
     const failed = [];
     let reviews = [];
     try {
-      reviews = (await read(`claude-${s.id}`))?.reviews ?? [];
+      const body = await read(`claude-${s.id}`);
+      // The checkout's review can be missing while the session's other pull requests are not: its answer still names
+      // them (host.mjs), so they are prepared all the same.
+      reviews = body?.reviews ?? [];
+      if (missing(body)) failed.push(`${s.title}: ${body.error || 'no review'}`);
     } catch (err) {
       failed.push(`${s.title}: ${err.message}`);
-      // The checkout's review can be missing while the session's other pull requests are not: its answer still names
-      // them when the session was reached (host.mjs), so a 'missing' is no reason to skip them.
     }
     // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
     for (const r of reviews) {
       if (r.checkout || typeof r.review !== 'string') continue;
       try {
-        await read(r.review);
+        const body = await read(r.review);
+        if (missing(body)) throw new Error(body.error || 'no review');
       } catch (err) {
         failed.push(`${s.title} #${r.number}: ${err.message}`);
       }
