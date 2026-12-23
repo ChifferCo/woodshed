@@ -1914,13 +1914,13 @@
   };
 
   // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
-  // Prep, beside a card's pull request chips: prepares the Review of each of its pull requests that is green (open, every
-  // check passed: W.greenPulls), as opening its Review tab does, which starts the review's analysis and Q&A in the session
+  // ↻ Regenerate review context, beside a card's pull request chips: prepares the Review of each of its pull requests
+  // that is green (open, every check passed: W.greenPulls), as opening its Review tab does, which starts the review's analysis and Q&A in the session
   // (session/reviewShed/host.mjs), so each is written by the time the person opens it. Nothing opens: the reads are the
   // tab's own, through the console (reviewProxy.mjs), and a session answers the analysis once per container, so a second
-  // Prep only reads. One card at a time or many, each its own click. Kept across renders.
+  // click only reads. One card at a time or many, each its own click. Kept across renders.
   // `prepped` holds each session prepared by what it was then: its run (startedAt) and its green pull requests, so a
-  // resume in a new container, or another pull request going green, offers Prep again.
+  // resume in a new container, or another pull request going green, offers ↻ again.
   const prep = { busy: new Set(), prepped: new Set() };
   const prepKey = (s, pulls) => `${s.id}|${s.startedAt ?? ''}|${pulls.join(',')}`;
 
@@ -1953,9 +1953,9 @@
     render();
     const failed = await prepareOne(s, pulls).catch((err) => [err.message]);
     prep.busy.delete(s.id);
-    // A session with any review not started keeps its Prep, so it can be tried again.
+    // A session with any review not started keeps its ↻, so it can be tried again.
     if (!failed.length) prep.prepped.add(prepKey(s, pulls));
-    else W.shell.toast(`Not prepared, ${s.title || s.id}: ${failed.join('; ')}`, { ms: 8000 });
+    else W.shell.toast(`Review context not started, ${s.title || s.id}: ${failed.join('; ')}`, { ms: 8000 });
     render();
   }
 
