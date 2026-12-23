@@ -1559,6 +1559,7 @@
       h('div', { class: 'rsub' },
         h('span', { class: 'rsub-text' }, sub),
         W.hasPrs(s) ? W.prChips(s, { asLink: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, W.ref(s)),
+        prepButton(s),
         W.isUnassigned(s) && data.assignable && takeButton(s),
         live && W.canExtend(s, data) && extendButton(s),
         resumeAction(s)),
@@ -1619,6 +1620,7 @@
         h('span', { class: 'rword' }, h('b', null, st.word.charAt(0).toUpperCase() + st.word.slice(1)),
           timer && [' ', h('span', { class: 'timer', title: timer.full, 'aria-label': timer.full }, timer.short)]),
         action || (W.hasPrs(s) ? W.prChips(s, { asLink: true, max: 1, bare: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, String(W.ref(s) ?? '').replace(/^PR /, ''))),
+        !action && prepButton(s),
         h('span', { class: 'rmarks' }, starButton(s), menuButton(s, inGroup ? `${s.id}:copy` : s.id))),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       // The todo it was started from (todos.js): opens the drawer on it.
@@ -1912,96 +1914,68 @@
   };
 
   // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
-  // Prepare reviews, on Mine's Idle zone: opens the Review of each session there that has a pull request, as its tab
-  // does, which starts the review's analysis and Q&A in the session (session/reviewShed/host.mjs), so each is written by
-  // the time the person opens it. Nothing is shown: the reads are the tab's own, through the console (reviewProxy.mjs),
-  // and a session answers the analysis once per container, so pressing it again only reads. Kept across renders.
-  const PREP_AT_ONCE = 4;
-  // `prepared` holds each session prepared by what it was then: its run (startedAt) and its pull requests, so a resume
-  // in a new container, or a new pull request, makes it one to prepare again.
-  const prep = { running: false, done: 0, total: 0, prepared: new Set(), failed: [] };
-  const prepKey = (s) => `${s.id}|${s.startedAt ?? ''}|${[s.prUrl, ...(s.prUrls ?? [])].filter(Boolean).sort().join(',')}`;
+  // Prep, beside a card's pull request chips: prepares the Review of each of its pull requests that is green (open, every
+  // check passed: W.greenPulls), as opening its Review tab does, which starts the review's analysis and Q&A in the session
+  // (session/reviewShed/host.mjs), so each is written by the time the person opens it. Nothing opens: the reads are the
+  // tab's own, through the console (reviewProxy.mjs), and a session answers the analysis once per container, so a second
+  // Prep only reads. One card at a time or many, each its own click. Kept across renders.
+  // `prepped` holds each session prepared by what it was then: its run (startedAt) and its green pull requests, so a
+  // resume in a new container, or another pull request going green, offers Prep again.
+  const prep = { busy: new Set(), prepped: new Set() };
+  const prepKey = (s, pulls) => `${s.id}|${s.startedAt ?? ''}|${pulls.join(',')}`;
 
-  /** @returns {Promise<string[]>}  what did not start, each a line for the toast; none means the session is prepared */
-  async function prepareOne(s) {
-    const read = async (name) => {
-      const res = await fetch(`/reviews/${name}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+  /** @returns {Promise<string[]>}  what did not start, a line each for the toast; none means every review started */
+  async function prepareOne(s, pulls) {
+    const read = async (review) => {
+      const res = await fetch(`/reviews/${review}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error || `the console answered ${res.status}`);
+      // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
+      if (body?.ok === false && body.status === 'missing') throw new Error(body.error || 'no review');
       return body;
     };
-    // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
-    const missing = (body) => body?.ok === false && body.status === 'missing';
-    // A session with no title yet is named by its id, as the tiles' titles are (titleOf).
-    const label = s.title || s.id;
     const failed = [];
-    let reviews = [];
-    try {
-      const body = await read(`claude-${s.id}`);
-      // The checkout's review can be missing while the session's other pull requests are not: its answer still names
-      // them (host.mjs), so they are prepared all the same.
-      reviews = body?.reviews ?? [];
-      if (missing(body)) failed.push(`${label}: ${body.error || 'no review'}`);
-    } catch (err) {
-      failed.push(`${label}: ${err.message}`);
-    }
-    // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
-    for (const r of reviews) {
-      if (r.checkout || typeof r.review !== 'string') continue;
+    for (const n of pulls) {
       try {
-        const body = await read(r.review);
-        if (missing(body)) throw new Error(body.error || 'no review');
+        const body = await read(`claude-${s.id}-pr${n}`);
+        // The pull request checked out is the checkout's review, which the session names instead.
+        if (body?.ok === false && body.status === 'checkout') await read(typeof body.review === 'string' ? body.review : `claude-${s.id}`);
       } catch (err) {
-        failed.push(`${label} #${r.number}: ${err.message}`);
+        failed.push(`#${n}: ${err.message}`);
       }
     }
     return failed;
   }
 
-  async function prepareReviews(list) {
-    if (prep.running || !list.length) return;
-    Object.assign(prep, { running: true, done: 0, total: list.length, failed: [] });
+  async function prepSession(s, pulls) {
+    if (prep.busy.has(s.id)) return;
+    prep.busy.add(s.id);
     render();
-    const queue = [...list];
-    let ok = 0;
-    const worker = async () => {
-      for (let s = queue.shift(); s; s = queue.shift()) {
-        const failed = await prepareOne(s).catch((err) => [`${s.title || s.id}: ${err.message}`]);
-        // A session with any review not started stays one to prepare, so the button can try it again.
-        if (failed.length) prep.failed.push(...failed);
-        else {
-          prep.prepared.add(prepKey(s));
-          ok += 1;
-        }
-        prep.done += 1;
-        render();
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(PREP_AT_ONCE, list.length) }, worker));
-    prep.running = false;
+    const failed = await prepareOne(s, pulls).catch((err) => [err.message]);
+    prep.busy.delete(s.id);
+    // A session with any review not started keeps its Prep, so it can be tried again.
+    if (!failed.length) prep.prepped.add(prepKey(s, pulls));
+    else W.shell.toast(`Not prepared, ${s.title || s.id}: ${failed.join('; ')}`, { ms: 8000 });
     render();
-    if (!prep.failed.length) W.shell.toast(`Reviews started for ${ok} session${ok === 1 ? '' : 's'}: their analysis and Q&A are being written`);
-    else W.shell.toast(`Reviews started for ${ok} of ${prep.total} sessions. Not started: ${prep.failed.join('; ')}`, { ms: 9000 });
   }
 
-  function prepareReviewsRow(sessions) {
-    const list = W.reviewsToPrepare(sessions);
-    if (!list.length) return null;
-    const left = list.filter((s) => !prep.prepared.has(prepKey(s)));
-    const label = prep.running ? `Preparing reviews… ${prep.done}/${prep.total}`
-      : left.length ? `Prepare reviews · ${left.length}` : `Reviews prepared · ${list.length}`;
-    return h('div', { class: 'zone-action' },
-      h('button', {
-        type: 'button', class: 'btn btn-sm btn-plain', disabled: prep.running || !left.length,
-        title: left.length
-          ? 'Start the Review of each idle session with a pull request, analysis and Q&A, so it is ready when you open it'
-          : 'Each idle session\'s Review was started from this page',
-        onclick: () => prepareReviews(left),
-      }, label));
+  function prepButton(s) {
+    const pulls = W.greenPulls(s);
+    if (!pulls.length) return null;
+    const busy = prep.busy.has(s.id);
+    const done = prep.prepped.has(prepKey(s, pulls));
+    const which = pulls.map((n) => `#${n}`).join(', ');
+    return h('button', {
+      type: 'button', class: `btn-prep${done ? ' is-done' : ''}`, disabled: busy || done,
+      title: done ? `The review of ${which} was started: its analysis and Q&A are being written`
+        : `Prepare the review of ${which}: start its analysis and Q&A now, so it is ready when you open it`,
+      'aria-label': done ? `Review of ${which} prepared` : `Prepare the review of ${which}`,
+      onclick: () => prepSession(s, pulls),
+    }, busy ? 'Prep…' : done ? 'Prep ✓' : 'Prep');
   }
 
-  function zone(key, title, sessions, card = (s) => railCard(s), lead = null) {
-    if (!sessions.length && !lead) return null;
+  function zone(key, title, sessions, card = (s) => railCard(s)) {
+    if (!sessions.length) return null;
     const open = !folded[key];
     return h('section', { class: `zone is-${key}-zone${open ? '' : ' is-folded'}` },
       h('button', { type: 'button', class: 'zone-head', 'aria-expanded': String(open), onclick: () => toggleZone(key) },
@@ -2009,7 +1983,7 @@
         h('span', null, title),
         h('span', { class: 'caret', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
         h('span', { class: 'count' }, sessions.length)),
-      open && h('div', { class: 'zone-cards' }, lead, pinnedFirst(sessions).map(card)));
+      open && h('div', { class: 'zone-cards' }, pinnedFirst(sessions).map(card)));
   }
 
   // One head for both views of the rail: Mine | Everyone, the Filter (W.railFilter: the project, and People while
@@ -2253,7 +2227,7 @@
     const zones = railMine()
       ? [zone('needs', 'Needs you', [...inGroups, ...stoppedLast(inZone('needs'))], needsCard),
         zone('running', 'Running', inZone('running'), grouped),
-        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped, prepareReviewsRow(work)),
+        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped),
         zone('finished', 'Finished', inZone('finished'), grouped),
         zone('stopped', 'Stopped', inZone('stopped'), grouped)]
       : [zone('unassigned', 'Unassigned', unassigned),

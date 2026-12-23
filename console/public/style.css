@@ -232,8 +232,6 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .zone-dot.is-waiting { background: var(--wait); }
 .zone-dot.is-finished { background: var(--green); }
 .zone-cards { display: flex; flex-direction: column; gap: 6px; }
-.zone-action { display: flex; justify-content: flex-end; padding: 0 2px; }
-.rail.is-rows .zone-action { padding: 4px 12px; }
 .count { font-family: var(--mono); font-size: 10.5px; padding: 0 7px; border-radius: 999px; background: var(--ground); border: 1px solid var(--line); color: #55606f; }
 .rcard { display: flex; flex-direction: column; gap: 3px; padding: 8px 9px 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--ground); cursor: pointer; }
 .rcard:hover { border-color: #c9c4bb; }
@@ -1674,6 +1672,10 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .prchip.is-merged { border-color: #cdb8f0; background: #f2ecfd; color: #7a4fc0; }
 .prchip.is-closed { border-color: #f0bdb8; background: #fbeceb; color: #b3261e; }
 .prchip.is-queued { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--wait); }
+.btn-prep { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--sub); font: 600 10.5px/1.6 var(--mono); white-space: nowrap; cursor: pointer; }
+.btn-prep:hover:not(:disabled) { border-color: var(--sub); color: var(--ink); }
+.btn-prep:disabled { cursor: default; }
+.btn-prep.is-done { border-color: transparent; color: var(--meta); }
 .prchip-word { font-weight: 500; }
 .prchip-mark.is-pass { color: #1a7f4b; }
 .prchip-mark.is-fail, .prchip-mark.is-changes { color: #b3261e; }

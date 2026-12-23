@@ -345,17 +345,23 @@
   }
 
   /**
-   * The sessions Mine's Idle zone prepares the Review of (Prepare reviews, session.js): each live one done with its turn,
-   * running and with a pull request. Opening a session's Review starts its analysis and Q&A once per container
-   * (session/reviewShed/host.mjs), so preparing is that same read made for each, and what it starts goes on in the
-   * session after the page moves on. Never a review or QA run the console started, a question, or a session that has
-   * seen production data.
-   * @param {object[]} sessions
-   * @returns {object[]}
+   * The pull requests a card offers to prepare the Review of (its Prep button, session.js): each it shows that is open on
+   * the session's own repo with every check passed and no changes requested (its chip's ✓ from its checks), by number,
+   * while the session runs. Opening a pull request's Review
+   * starts its analysis and Q&A once per container (session/reviewShed/host.mjs), so Prep is that same read, and what it
+   * starts goes on in the session after the page moves on. Never on a review or QA run the console started, a question,
+   * the orchestrator, or a session that has seen production data, and never one on another repo, which the session has
+   * no review of.
+   * @param {object} s  the session, with `prs` (or `prUrl` and `pr`) from the console (prChips.mjs)
+   * @returns {number[]}
    */
-  function reviewsToPrepare(sessions) {
-    return sessions.filter((s) => s.status === 'running' && mineZone(s) === 'idle' && !isPullCheck(s)
-      && s.kind !== 'ask' && !s.taintedAt && !s.orchestrator && (Boolean(s.prUrl) || (Array.isArray(s.prUrls) && s.prUrls.length > 0)));
+  function greenPulls(s) {
+    if (s.status !== 'running' || isPullCheck(s) || s.kind === 'ask' || s.taintedAt || s.orchestrator) return [];
+    const own = `https://github.com/${String(s.repo ?? '').toLowerCase()}/pull/`;
+    return shownPrs(s).filter(({ url, pr }) => String(url).toLowerCase().startsWith(own)
+      && pr?.state === 'open' && pr.checks?.total > 0 && !pr.checks.fail && !pr.checks.pending && pr.review !== 'changes')
+      .map(({ url }) => Number(String(url).slice(own.length)))
+      .filter((n) => Number.isInteger(n) && n > 0);
   }
 
   /**
@@ -2447,7 +2453,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, reviewsToPrepare, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, greenPulls, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();
