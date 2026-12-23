@@ -1912,7 +1912,70 @@
   };
 
   // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
-  function zone(key, title, sessions, card = (s) => railCard(s)) {
+  // Prepare reviews, on Mine's Idle zone: opens the Review of each session there that has a pull request, as its tab
+  // does, which starts the review's analysis and Q&A in the session (session/reviewShed/host.mjs), so each is written by
+  // the time the person opens it. Nothing is shown: the reads are the tab's own, through the console (reviewProxy.mjs),
+  // and a session answers the analysis once per container, so pressing it again only reads. Kept across renders.
+  const PREP_AT_ONCE = 4;
+  const prep = { running: false, done: 0, total: 0, prepared: new Set(), failed: [] };
+
+  async function prepareOne(s) {
+    const read = async (name) => {
+      const res = await fetch(`/reviews/${name}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error || `the console answered ${res.status}`);
+      return body;
+    };
+    const first = await read(`claude-${s.id}`);
+    if (first?.ok === false && first.status === 'missing') throw new Error(first.error || 'no review');
+    // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
+    for (const r of first?.reviews ?? []) {
+      if (!r.checkout && typeof r.review === 'string') await read(r.review).catch(() => null);
+    }
+  }
+
+  async function prepareReviews(list) {
+    if (prep.running || !list.length) return;
+    Object.assign(prep, { running: true, done: 0, total: list.length, failed: [] });
+    render();
+    const queue = [...list];
+    const worker = async () => {
+      for (let s = queue.shift(); s; s = queue.shift()) {
+        try {
+          await prepareOne(s);
+          prep.prepared.add(s.id);
+        } catch (err) {
+          prep.failed.push(`${s.title}: ${err.message}`);
+        }
+        prep.done += 1;
+        render();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PREP_AT_ONCE, list.length) }, worker));
+    prep.running = false;
+    render();
+    const ok = prep.total - prep.failed.length;
+    if (!prep.failed.length) W.shell.toast(`Reviews started for ${ok} session${ok === 1 ? '' : 's'}: their analysis and Q&A are being written`);
+    else W.shell.toast(`Reviews started for ${ok} of ${prep.total}. Not started: ${prep.failed.join('; ')}`, { ms: 9000 });
+  }
+
+  function prepareReviewsRow(sessions) {
+    const list = W.reviewsToPrepare(sessions);
+    if (!list.length) return null;
+    const left = list.filter((s) => !prep.prepared.has(s.id));
+    const label = prep.running ? `Preparing reviews… ${prep.done}/${prep.total}`
+      : left.length ? `Prepare reviews · ${left.length}` : `Reviews prepared · ${list.length}`;
+    return h('div', { class: 'zone-action' },
+      h('button', {
+        type: 'button', class: 'btn btn-sm btn-plain', disabled: prep.running || !left.length,
+        title: left.length
+          ? 'Start the Review of each idle session with a pull request, analysis and Q&A, so it is ready when you open it'
+          : 'Each idle session\'s Review was started from this page',
+        onclick: () => prepareReviews(left),
+      }, label));
+  }
+
+  function zone(key, title, sessions, card = (s) => railCard(s), lead = null) {
     if (!sessions.length) return null;
     const open = !folded[key];
     return h('section', { class: `zone is-${key}-zone${open ? '' : ' is-folded'}` },
@@ -1921,7 +1984,7 @@
         h('span', null, title),
         h('span', { class: 'caret', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
         h('span', { class: 'count' }, sessions.length)),
-      open && h('div', { class: 'zone-cards' }, pinnedFirst(sessions).map(card)));
+      open && h('div', { class: 'zone-cards' }, lead, pinnedFirst(sessions).map(card)));
   }
 
   // One head for both views of the rail: Mine | Everyone, the Filter (W.railFilter: the project, and People while
@@ -2165,7 +2228,7 @@
     const zones = railMine()
       ? [zone('needs', 'Needs you', [...inGroups, ...stoppedLast(inZone('needs'))], needsCard),
         zone('running', 'Running', inZone('running'), grouped),
-        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped),
+        zone('idle', 'Idle', stoppedLast(inZone('idle')), grouped, prepareReviewsRow(work)),
         zone('finished', 'Finished', inZone('finished'), grouped),
         zone('stopped', 'Stopped', inZone('stopped'), grouped)]
       : [zone('unassigned', 'Unassigned', unassigned),

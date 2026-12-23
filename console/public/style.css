@@ -232,6 +232,8 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 .zone-dot.is-waiting { background: var(--wait); }
 .zone-dot.is-finished { background: var(--green); }
 .zone-cards { display: flex; flex-direction: column; gap: 6px; }
+.zone-action { display: flex; justify-content: flex-end; padding: 0 2px; }
+.rail.is-rows .zone-action { padding: 4px 12px; }
 .count { font-family: var(--mono); font-size: 10.5px; padding: 0 7px; border-radius: 999px; background: var(--ground); border: 1px solid var(--line); color: #55606f; }
 .rcard { display: flex; flex-direction: column; gap: 3px; padding: 8px 9px 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--ground); cursor: pointer; }
 .rcard:hover { border-color: #c9c4bb; }

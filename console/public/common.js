@@ -345,6 +345,20 @@
   }
 
   /**
+   * The sessions Mine's Idle zone prepares the Review of (Prepare reviews, session.js): each live one done with its turn,
+   * running and with a pull request. Opening a session's Review starts its analysis and Q&A once per container
+   * (session/reviewShed/host.mjs), so preparing is that same read made for each, and what it starts goes on in the
+   * session after the page moves on. Never a review or QA run the console started, a question, or a session that has
+   * seen production data.
+   * @param {object[]} sessions
+   * @returns {object[]}
+   */
+  function reviewsToPrepare(sessions) {
+    return sessions.filter((s) => s.status === 'running' && mineZone(s) === 'idle' && !isPullCheck(s)
+      && s.kind !== 'ask' && !s.taintedAt && !s.orchestrator && (Boolean(s.prUrl) || (Array.isArray(s.prUrls) && s.prUrls.length > 0)));
+  }
+
+  /**
    * A session the console started to review or QA a pull request (pullRequests.review or .qa with runner: woodshed). It
    * runs by itself and stops when it reports, so nobody takes it: the rail keeps these in a zone of their own, folded.
    * @returns {boolean}
@@ -2433,7 +2447,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, reviewsToPrepare, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();
