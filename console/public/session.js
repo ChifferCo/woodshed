@@ -1932,6 +1932,8 @@
     };
     // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
     const missing = (body) => body?.ok === false && body.status === 'missing';
+    // A session with no title yet is named by its id, as the tiles' titles are (titleOf).
+    const label = s.title || s.id;
     const failed = [];
     let reviews = [];
     try {
@@ -1939,9 +1941,9 @@
       // The checkout's review can be missing while the session's other pull requests are not: its answer still names
       // them (host.mjs), so they are prepared all the same.
       reviews = body?.reviews ?? [];
-      if (missing(body)) failed.push(`${s.title}: ${body.error || 'no review'}`);
+      if (missing(body)) failed.push(`${label}: ${body.error || 'no review'}`);
     } catch (err) {
-      failed.push(`${s.title}: ${err.message}`);
+      failed.push(`${label}: ${err.message}`);
     }
     // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
     for (const r of reviews) {
@@ -1950,7 +1952,7 @@
         const body = await read(r.review);
         if (missing(body)) throw new Error(body.error || 'no review');
       } catch (err) {
-        failed.push(`${s.title} #${r.number}: ${err.message}`);
+        failed.push(`${label} #${r.number}: ${err.message}`);
       }
     }
     return failed;
@@ -1964,7 +1966,7 @@
     let ok = 0;
     const worker = async () => {
       for (let s = queue.shift(); s; s = queue.shift()) {
-        const failed = await prepareOne(s).catch((err) => [`${s.title}: ${err.message}`]);
+        const failed = await prepareOne(s).catch((err) => [`${s.title || s.id}: ${err.message}`]);
         // A session with any review not started stays one to prepare, so the button can try it again.
         if (failed.length) prep.failed.push(...failed);
         else {
