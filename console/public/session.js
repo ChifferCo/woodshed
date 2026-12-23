@@ -1913,12 +1913,12 @@
     paused: 'dot ring is-paused', needs: 'dot zone-dot is-waiting', unassigned: 'dot zone-dot is-waiting',
   };
 
-  // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
   // ↻ Regenerate review context, beside a card's pull request chips: prepares the Review of each of its pull requests
-  // that is green (open, every check passed: W.greenPulls), as opening its Review tab does, which starts the review's analysis and Q&A in the session
-  // (session/reviewShed/host.mjs), so each is written by the time the person opens it. Nothing opens: the reads are the
-  // tab's own, through the console (reviewProxy.mjs), and a session answers the analysis once per container, so a second
-  // click only reads. One card at a time or many, each its own click. Kept across renders.
+  // that is green (open, every check passed: W.greenPulls), as opening its Review tab does, which starts the review's
+  // analysis and Q&A in the session (session/reviewShed/host.mjs), so each is written by the time the person opens it.
+  // Nothing opens: the reads are the tab's own, through the console (reviewProxy.mjs), and a session answers the
+  // analysis once per container, so a second click only reads. One card at a time or many, each its own click. Kept
+  // across renders.
   // `prepped` holds each session prepared by what it was then: its run (startedAt) and its green pull requests, so a
   // resume in a new container, or another pull request going green, offers ↻ again.
   const prep = { busy: new Set(), prepped: new Set() };
@@ -1976,6 +1976,7 @@
     }, h('span', { 'aria-hidden': 'true' }, done ? '✓' : '↻'));
   }
 
+  // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
   function zone(key, title, sessions, card = (s) => railCard(s)) {
     if (!sessions.length) return null;
     const open = !folded[key];
