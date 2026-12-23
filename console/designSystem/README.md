@@ -54,6 +54,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   of Private, on every rail, and **Production data** on its pane bar after the status word. Its pane has no Share, Editor ↗ or Sign in for Remote Control, and its Details say since when. Never a status color: it is still
   Working, Needs you or Paused like any other.
 - A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you, and the questions you asked the bot in Slack, each with its Slack tag. **People**, the Filter's section on Everyone, filters by assignee. A resume keeps the assignee.
+- **Prepare reviews** sits at the top of Mine's Idle zone, above its cards and on the right (`zone-action`), hidden
+  while the zone is folded, and only while some live idle session has a pull request. It is a quiet `btn-sm btn-plain`,
+  never orange: the rail's one primary is New session. Its label is `Prepare reviews · N` (the sessions not prepared
+  yet), `Preparing reviews… 2/5` while it runs, and `Reviews prepared · N` once every one has been; it is disabled while
+  it runs and once all are prepared. What did not start is named in a toast, never on the cards.
 
 ## Home
 

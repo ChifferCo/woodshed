@@ -1917,21 +1917,40 @@
   // the time the person opens it. Nothing is shown: the reads are the tab's own, through the console (reviewProxy.mjs),
   // and a session answers the analysis once per container, so pressing it again only reads. Kept across renders.
   const PREP_AT_ONCE = 4;
+  // `prepared` holds each session prepared by what it was then: its run (startedAt) and its pull requests, so a resume
+  // in a new container, or a new pull request, makes it one to prepare again.
   const prep = { running: false, done: 0, total: 0, prepared: new Set(), failed: [] };
+  const prepKey = (s) => `${s.id}|${s.startedAt ?? ''}|${[s.prUrl, ...(s.prUrls ?? [])].filter(Boolean).sort().join(',')}`;
 
+  /** @returns {Promise<string[]>}  what did not start, each a line for the toast; none means the session is prepared */
   async function prepareOne(s) {
     const read = async (name) => {
       const res = await fetch(`/reviews/${name}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error || `the console answered ${res.status}`);
+      // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
+      if (body?.ok === false && body.status === 'missing') throw new Error(body.error || 'no review');
       return body;
     };
-    const first = await read(`claude-${s.id}`);
-    if (first?.ok === false && first.status === 'missing') throw new Error(first.error || 'no review');
-    // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
-    for (const r of first?.reviews ?? []) {
-      if (!r.checkout && typeof r.review === 'string') await read(r.review).catch(() => null);
+    const failed = [];
+    let reviews = [];
+    try {
+      reviews = (await read(`claude-${s.id}`))?.reviews ?? [];
+    } catch (err) {
+      failed.push(`${s.title}: ${err.message}`);
+      // The checkout's review can be missing while the session's other pull requests are not: its answer still names
+      // them when the session was reached (host.mjs), so a 'missing' is no reason to skip them.
     }
+    // A session that opened other pull requests has a review for each (host.mjs, reviewsOf): those are prepared too.
+    for (const r of reviews) {
+      if (r.checkout || typeof r.review !== 'string') continue;
+      try {
+        await read(r.review);
+      } catch (err) {
+        failed.push(`${s.title} #${r.number}: ${err.message}`);
+      }
+    }
+    return failed;
   }
 
   async function prepareReviews(list) {
@@ -1939,13 +1958,15 @@
     Object.assign(prep, { running: true, done: 0, total: list.length, failed: [] });
     render();
     const queue = [...list];
+    let ok = 0;
     const worker = async () => {
       for (let s = queue.shift(); s; s = queue.shift()) {
-        try {
-          await prepareOne(s);
-          prep.prepared.add(s.id);
-        } catch (err) {
-          prep.failed.push(`${s.title}: ${err.message}`);
+        const failed = await prepareOne(s).catch((err) => [`${s.title}: ${err.message}`]);
+        // A session with any review not started stays one to prepare, so the button can try it again.
+        if (failed.length) prep.failed.push(...failed);
+        else {
+          prep.prepared.add(prepKey(s));
+          ok += 1;
         }
         prep.done += 1;
         render();
@@ -1954,15 +1975,14 @@
     await Promise.all(Array.from({ length: Math.min(PREP_AT_ONCE, list.length) }, worker));
     prep.running = false;
     render();
-    const ok = prep.total - prep.failed.length;
     if (!prep.failed.length) W.shell.toast(`Reviews started for ${ok} session${ok === 1 ? '' : 's'}: their analysis and Q&A are being written`);
-    else W.shell.toast(`Reviews started for ${ok} of ${prep.total}. Not started: ${prep.failed.join('; ')}`, { ms: 9000 });
+    else W.shell.toast(`Reviews started for ${ok} of ${prep.total} sessions. Not started: ${prep.failed.join('; ')}`, { ms: 9000 });
   }
 
   function prepareReviewsRow(sessions) {
     const list = W.reviewsToPrepare(sessions);
     if (!list.length) return null;
-    const left = list.filter((s) => !prep.prepared.has(s.id));
+    const left = list.filter((s) => !prep.prepared.has(prepKey(s)));
     const label = prep.running ? `Preparing reviews… ${prep.done}/${prep.total}`
       : left.length ? `Prepare reviews · ${left.length}` : `Reviews prepared · ${list.length}`;
     return h('div', { class: 'zone-action' },
@@ -1976,7 +1996,7 @@
   }
 
   function zone(key, title, sessions, card = (s) => railCard(s), lead = null) {
-    if (!sessions.length) return null;
+    if (!sessions.length && !lead) return null;
     const open = !folded[key];
     return h('section', { class: `zone is-${key}-zone${open ? '' : ' is-folded'}` },
       h('button', { type: 'button', class: 'zone-head', 'aria-expanded': String(open), onclick: () => toggleZone(key) },
