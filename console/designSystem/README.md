@@ -54,11 +54,13 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   of Private, on every rail, and **Production data** on its pane bar after the status word. Its pane has no Share, Editor ↗ or Sign in for Remote Control, and its Details say since when. Never a status color: it is still
   Working, Needs you or Paused like any other.
 - A shared session someone has carries the Assigned tag: on Mine the word Assigned when it is yours, and the name of whoever has it for one you started and handed over; on Everyone the name of whoever has it. Line two names who started a session only where nothing else does: on Mine a shared session someone else started, on Everyone one nobody has (`from <person>`). Who started it is always under Details. The card's ⋯ menu has Assign to me, Hand over… (one row, whose dialog picks the person from a dropdown) and Unassign; only someone who can be assigned (People) sees them. Someone without Sessions from GitHub has no Mine | Everyone switch, nor has anyone on a console one person uses: the rail head reads My sessions. Mine holds the shared sessions you started as well as those assigned to you, and the questions you asked the bot in Slack, each with its Slack tag. **People**, the Filter's section on Everyone, filters by assignee. A resume keeps the assignee.
-- **Prep** follows a card's pull request chips (and a row's), only on a running session with a pull request that is
-  open with every check passed and no changes requested (green, its chip's ✓). It is as small as a chip: `mono` 10.5px in a `line` box with `sub` text, never
-  orange or a status color, since it is no status and no primary. It reads `Prep`, `Prep…` while it prepares, then
-  `Prep ✓` in `meta` with no border, disabled, once the session's green pull requests' reviews started; a failure is a
-  toast, and the button stays `Prep` to try again.
+- **Regenerate review context** follows a card's pull request chips (and a row's), only on a running session with a
+  pull request that is open with every check passed and no changes requested (green, its chip's ✓). It is an icon
+  alone, the rail's own glyph `↻` (no icon set), 18px square in `sub` with no border until hovered or focused (`line`),
+  never orange or a status color, since it is no status and no primary. Its tooltip and accessible name are its words:
+  `Regenerate review context (#n)`. The glyph turns while it works (still under `prefers-reduced-motion`), then reads
+  `✓` in `meta`, disabled, once the session's green pull requests' reviews started; a failure is a toast, and `↻` stays
+  to try again.
 
 ## Home
 
@@ -475,7 +477,7 @@ its sentence beside the icon.
 
 ## Iconography
 
-No icon set. The console uses text glyphs (`▾ ▸ ✓ ✗ ⋯ ☆ ↗`) and 6px status dots; a stopped session's dot is a ring. A lock on the Private tag is drawn in CSS, not an image. The phone's message box under the terminal is the one place with drawn icons (📎 and the mic, as round buttons): on a desktop, the same actions are outline buttons with words, Attach files and Dictate (Stop while it listens, with a plain "Listening." line in `sub` under the field, no motion).
+No icon set. The console uses text glyphs (`▾ ▸ ✓ ✗ ⋯ ☆ ↗ ↻`) and 6px status dots; a stopped session's dot is a ring. A lock on the Private tag is drawn in CSS, not an image. The phone's message box under the terminal is the one place with drawn icons (📎 and the mic, as round buttons): on a desktop, the same actions are outline buttons with words, Attach files and Dictate (Stop while it listens, with a plain "Listening." line in `sub` under the field, no motion).
 
 In Review's Files changed tab, Ask uses an outline Dictate button beside Explain or Send. It says Stop while listening, with a muted status line under the question.
 

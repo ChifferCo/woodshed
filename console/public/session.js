@@ -1965,13 +1965,15 @@
     const busy = prep.busy.has(s.id);
     const done = prep.prepped.has(prepKey(s, pulls));
     const which = pulls.map((n) => `#${n}`).join(', ');
+    // An icon alone, the rail's own glyphs (no icon set): ↻, turning while it works, then ✓. Its words are its tooltip
+    // and its accessible name.
+    const tip = done ? `Review context started for ${which}: its analysis and Q&A are being written`
+      : busy ? `Regenerating review context for ${which}…` : `Regenerate review context (${which})`;
     return h('button', {
-      type: 'button', class: `btn-prep${done ? ' is-done' : ''}`, disabled: busy || done,
-      title: done ? `The review of ${which} was started: its analysis and Q&A are being written`
-        : `Prepare the review of ${which}: start its analysis and Q&A now, so it is ready when you open it`,
-      'aria-label': done ? `Review of ${which} prepared` : `Prepare the review of ${which}`,
+      type: 'button', class: `btn-prep${busy ? ' is-busy' : ''}${done ? ' is-done' : ''}`, disabled: busy || done,
+      title: tip, 'aria-label': tip,
       onclick: () => prepSession(s, pulls),
-    }, busy ? 'Prep…' : done ? 'Prep ✓' : 'Prep');
+    }, h('span', { 'aria-hidden': 'true' }, done ? '✓' : '↻'));
   }
 
   function zone(key, title, sessions, card = (s) => railCard(s)) {
