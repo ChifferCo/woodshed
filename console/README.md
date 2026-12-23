@@ -726,7 +726,7 @@ TUI and Terminal tabs):
   when it kept none).
 
 And what the shed shows about each session:
-- **↻ Regenerate review context**, an icon button after a running session's pull request chips while one of them is
+- **↻ Prepare review context**, an icon button after a running session's pull request chips while one of them is
   green (open on its own repo, every check passed, no changes requested: `greenPulls` in `public/common.js`). It opens
   the Review of each green pull request in the background, as its Review tab would, which starts that review's analysis
   and Q&A in the session (session/reviewShed/host.mjs, once per container: a review that has its analysis already keeps

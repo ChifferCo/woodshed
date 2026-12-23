@@ -1913,7 +1913,7 @@
     paused: 'dot ring is-paused', needs: 'dot zone-dot is-waiting', unassigned: 'dot zone-dot is-waiting',
   };
 
-  // ↻ Regenerate review context, beside a card's pull request chips: prepares the Review of each of its pull requests
+  // ↻ Prepare review context, beside a card's pull request chips: prepares the Review of each of its pull requests
   // that is green (open, every check passed: W.greenPulls), as opening its Review tab does, which starts the review's
   // analysis and Q&A in the session (session/reviewShed/host.mjs), so each is written by the time the person opens it.
   // Nothing opens: the reads are the tab's own, through the console (reviewProxy.mjs), and a session answers the
@@ -1968,7 +1968,7 @@
     // An icon alone, the rail's own glyphs (no icon set): ↻, turning while it works, then ✓. Its words are its tooltip
     // and its accessible name.
     const tip = done ? `Review context started for ${which}: its analysis and Q&A are being written`
-      : busy ? `Regenerating review context for ${which}…` : `Regenerate review context (${which})`;
+      : busy ? `Preparing review context for ${which}…` : `Prepare review context (${which})`;
     return h('button', {
       type: 'button', class: `btn-prep${busy ? ' is-busy' : ''}${done ? ' is-done' : ''}`, disabled: busy || done,
       title: tip, 'aria-label': tip,

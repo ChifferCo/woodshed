@@ -345,7 +345,7 @@
   }
 
   /**
-   * The pull requests a card offers to prepare the Review of (its ↻ Regenerate review context button, session.js): each it shows that is open on
+   * The pull requests a card offers to prepare the Review of (its ↻ Prepare review context button, session.js): each it shows that is open on
    * the session's own repo with every check passed and no changes requested (its chip's ✓ from its checks), by number,
    * while the session runs. Opening a pull request's Review
    * starts its analysis and Q&A once per container (session/reviewShed/host.mjs), so the button makes that same read, and what it

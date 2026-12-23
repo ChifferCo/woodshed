@@ -1,4 +1,4 @@
-// Which pull requests a card's ↻ Regenerate review context prepares the Review of (public/common.js, greenPulls): the green ones, open on the
+// Which pull requests a card's ↻ Prepare review context prepares the Review of (public/common.js, greenPulls): the green ones, open on the
 // session's own repo with every check passed and no changes requested, while it runs. Opening each Review starts its analysis and Q&A
 // (session/reviewShed/host.mjs).
 
