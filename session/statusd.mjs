@@ -85,6 +85,7 @@ import { CHECK_EVERY_MS as STATE_CHECK_EVERY_MS, announcesState, createStateAnno
 import { readOpened } from './openedPulls.mjs';
 import { STOP_TIMEOUT_MS, SYNC_EVERY_MS, exchange, readState, syncOnce, writeState } from './settingsSync.mjs';
 import { imageFor, saveUpload, scrollPane, typePaths } from './terminalFiles.mjs';
+import { memoryWarning } from './memory.mjs';
 import { readDisk, readUsage, usageBetween } from './usage.mjs';
 import { readPlanUsage } from './planUsage.mjs';
 import { readCodexPlanUsage } from './codexPlanUsage.mjs';
@@ -1377,6 +1378,33 @@ function planUsageFailed(error) {
 // The container's cgroup. Another folder only for the dev console's stand-in of one (console/bin/devCgroup.mjs), which
 // has no cgroup of its own to give a made-up session.
 const CGROUP_ROOT = process.env.WOODSHED_CGROUP_ROOT || undefined;
+// Independent of console polling. Claude and Codex can also take the warning during a turn (memory.mjs).
+// For an idle agent use the same safeguards as /send. Never type into a shell, a dialog or someone's draft.
+async function checkMemory() {
+  const warning = memoryWarning(await readUsage(CGROUP_ROOT), { extraMarkers: agents?.memoryMarkers() });
+  if (!warning || stopping || !paneLock.take('memory')) return;
+  try {
+    const now = await agentState({ strict: true });
+    if (!atPrompt(now) || !lastTaken(now.state, now.hook, now.pane, now.tail)) return;
+    // A short pane can crop the frame of a draft. An automatic message must wait for a known empty box.
+    if (agentIo().colours) {
+      const box = await captureBox();
+      if (READS_BOX ? composerEmpty(box, AGENT) !== true : draftInBox(box, AGENT) !== false) return;
+    }
+    if (!(await agentIo().agentRunning()) || stopping || !warning.claim()) return;
+    const result = await send(warning.text, { ownAtPrompt: overruled(now) }).catch((err) => {
+      // typeMessage throws only on the first capture or while typing. A partial draft or an uncertain
+      // Herdr send must never be typed again.
+      if (agentIo().typesText && !err.partial) warning.release();
+      throw err;
+    });
+    if (!result.sent && !result.typed && !result.uncertain) warning.release();
+    console.log('statusd: memory warning', { agent: AGENT, sent: result.sent });
+  } finally {
+    paneLock.release('memory');
+  }
+}
+
 let usageSample = null;
 let usageAnswer = null;
 // The kills for memory logged so far, so each is logged once (console/memoryNotice.mjs says them to the person).
@@ -1556,7 +1584,7 @@ const paneIo = {
 
 /**
  * A message typed in and sent, never into a prompt (typeMessage). Throws when the pane could not be read.
- * @returns {Promise<{sent: true}|{sent: false, kind: string, typed: boolean}>}
+ * @returns {Promise<{sent: true}|{sent: false, kind: string, typed: boolean, uncertain?: boolean}>}
  */
 async function send(text, { ownAtPrompt = false } = {}) {
   // hc types text only as a paste with its Enter, and only while the agent says it is idle: its own send, which also
@@ -1582,6 +1610,10 @@ function overruled({ state, herdrStatus }) {
 async function sendThroughHerdr(text, ownAtPrompt) {
   const done = await agentIo().send(text, { ownAtPrompt });
   if (done.sent) return done;
+  if (done.why === 'delivery-unknown') {
+    console.warn('statusd: Herdr did not confirm delivery');
+    return { sent: false, kind: 'herdr', typed: false, uncertain: true };
+  }
   console.log('statusd: Herdr did not send the message', { why: done.why, kind: done.kind ?? null });
   // A prompt on screen is said as typeMessage says it, blocked (hc's word for one) as an approval; anything else (not
   // idle, not at its prompt, a draft held past hc's wait) is nothing typed.
@@ -2472,6 +2504,11 @@ function main() {
   });
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head));
   server.listen(PORT, HOST, () => console.log('statusd: listening', { port: PORT }));
+  if (KEEPS_CONVERSATION && !ORCHESTRATOR) {
+    setInterval(() => checkMemory().catch((err) => {
+      console.warn('statusd: memory check failed', { message: err.message });
+    }), 2000).unref();
+  }
   if (CONSOLE_URL) {
     setInterval(() => saveHomeIfChanged().catch((err) => {
       console.warn('statusd: Claude home check failed', { message: err?.message });
