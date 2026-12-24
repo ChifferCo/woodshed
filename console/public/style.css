@@ -1672,6 +1672,13 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .prchip.is-merged { border-color: #cdb8f0; background: #f2ecfd; color: #7a4fc0; }
 .prchip.is-closed { border-color: #f0bdb8; background: #fbeceb; color: #b3261e; }
 .prchip.is-queued { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--wait); }
+.btn-prep { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--sub); font: 600 15px/1 system-ui, sans-serif; cursor: pointer; }
+.btn-prep:hover:not(:disabled), .btn-prep:focus-visible { border-color: var(--line); color: var(--ink); }
+.btn-prep:disabled { cursor: default; }
+.btn-prep.is-busy > span { animation: prep-turn 1s linear infinite; }
+.btn-prep.is-done { color: var(--meta); font-size: 11px; }
+@keyframes prep-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn-prep.is-busy > span { animation: none; } }
 .prchip-word { font-weight: 500; }
 .prchip-mark.is-pass { color: #1a7f4b; }
 .prchip-mark.is-fail, .prchip-mark.is-changes { color: #b3261e; }

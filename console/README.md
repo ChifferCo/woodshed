@@ -726,6 +726,13 @@ TUI and Terminal tabs):
   when it kept none).
 
 And what the shed shows about each session:
+- **↻ Prepare review context**, an icon button after a running session's pull request chips while one of them is
+  green (open on its own repo, every check passed, no changes requested: `greenPulls` in `public/common.js`). It opens
+  the Review of each green pull request in the background, as its Review tab would, which starts that review's analysis
+  and Q&A in the session (session/reviewShed/host.mjs, once per container: a review that has its analysis already keeps
+  it), so it is written by the time you open it. Click it on each card you mean to review. It then reads `✓` until the
+  session runs again in a new container or another pull request goes green; a review that did not start is named in a
+  toast, and `↻` stays to try again.
 - **The pull request's chip**, on the card and the pane bar: open, draft,
   merged or closed, `queued` in yellow while it waits in GitHub's merge queue
   (its place on hover), and otherwise one mark for what most needs a look (✗ a failing check
