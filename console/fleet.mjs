@@ -3676,8 +3676,8 @@ export function createFleet({
   /**
    * One of a QA run's screenshots, a test case's last or the one at its failure: kept as the poster is, at a name nobody
    * can guess, for the QA comment to show under its test case. One the comment would not show (no address for it, as
-   * qaRecordingLinks decides: a repo whose project file says `consoleLinks: false`, or a console with none) is not kept, since
-   * it would still open with no sign-in for 14 days; the session then sends no more.
+   * qaRecordingLinks decides: a repo whose project file says `consoleLinks: false`, or a console with none) is not
+   * kept, since it would still open with no sign-in for 14 days; the session then sends no more.
    * @param {object} session
    * @param {Buffer} png
    * @param {string} name  `TC-<n>-final`, `TC-<n>-FAILED`, or an edge case's `EC-<n>-…` (qaSessions.QA_SCREENSHOT_NAME_RE)
