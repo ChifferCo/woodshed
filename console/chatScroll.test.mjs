@@ -1005,3 +1005,37 @@ test('opening a long call at the foot shows Jump to latest at once, with no scro
   assert.equal(jump.hidden, false);
   assert.match(jump.textContent, /Jump to latest/);
 });
+
+test('closing a call that brings the foot back within reach takes Jump to latest away at once', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll, find } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Run it', at: '2026-01-01T00:00:00Z' },
+      { role: 'tool', tool: 'Bash', text: 'a very long command', at: '2026-01-01T00:00:01Z' },
+      { role: 'assistant', text: 'Done', at: '2026-01-01T00:00:05Z' },
+    ],
+  });
+  chat.show({ id: 'jc', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const jump = find(chat.el, 'chat-jump');
+
+  // 60px up from the foot: reading, not following, and the foot within reach.
+  scroller.scrollTop = 540;
+  scroller.dispatch('scroll');
+  assert.equal(jump.hidden, true);
+
+  const row = findAll(threadEl, 'chat-tool')[0];
+  row.onclick();
+  scroller.scrollHeight = 1400;
+  env.flushRaf();
+  assert.equal(jump.hidden, false, 'the open call pushed the foot 260px away');
+
+  row.onclick();
+  scroller.scrollHeight = 1200;
+  env.flushRaf();
+  assert.equal(jump.hidden, true, 'closed, the foot is 60px away again');
+});

@@ -352,7 +352,13 @@
     document.fonts?.addEventListener?.('loadingdone', keepAtFoot);
 
     function toggledDetails(opening) {
-      if (!opening) return;
+      // Closing one can bring the foot back within reach: Jump to latest follows, once the closed log is laid out (a
+      // work log's own <details> closes only after its summary's click).
+      if (!opening) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drawJump);
+        else setTimeout(drawJump, 0);
+        return;
+      }
       // Opening a long work log or diff pushes the foot away so the reader can inspect it; stop following if it did.
       pendingDetailsCheck = true;
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolveDetailsToggle);
