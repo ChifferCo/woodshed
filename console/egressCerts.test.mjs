@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 import { createEgressCerts } from './egressCerts.mjs';
 
 const HOSTS = ['github.com', 'api.github.com'];
+const ownEnv = process.env;
 
 /**
  * A stand-in openssl that holds each run until `release()`, then writes the files it was asked for, or exits 1 for a run
@@ -14,7 +16,12 @@ const HOSTS = ['github.com', 'api.github.com'];
  */
 function heldOpenssl(t, { fails = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'egress-certs-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // createEgressCerts runs openssl with this process's environment.
+  process.env = isolatedEnv(ownEnv);
+  t.after(() => {
+    process.env = ownEnv;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const gate = path.join(root, 'go');
   const openssl = path.join(root, 'openssl');
   fs.writeFileSync(openssl, `#!${process.execPath}

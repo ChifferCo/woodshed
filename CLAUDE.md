@@ -368,7 +368,8 @@ URL on top of each env file's Repo settings values
   and `githubToken.sh`) try again for about 40 s on anything but a 4xx. A
   redeploy stops the console for a few seconds: it logs `console: stopping` with
   the signal, then `console: stopped` with its seconds, and `requests still open
-  at the stop, cut off` when some had not answered in 7 s. Check the
+  at the stop, cut off` when some had not answered in 7 s, or `background work still going at the stop, cut off` when
+  an egress certificate was still being made then (a stuck `openssl`). Check the
   `<prefix>-redeploy-console` SSM commands (`aws ssm list-command-invocations
   --details --instance-id <base_box_instance_id>`) and the deploy workflow's runs
   at that time. No `console: stopping` before the new console's `console: listening`

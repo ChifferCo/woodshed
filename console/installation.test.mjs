@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { isolatedEnv } from '../test/isolatedEnv.mjs';
 import { createInstallation } from './installation.mjs';
 
 const WRITES_MS = 700;
@@ -37,11 +38,11 @@ try {
   fs.appendFileSync(${JSON.stringify(runs)}, 'ended');
 }
 `, { mode: 0o755 });
-  const { PATH } = process.env;
-  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  const ownEnv = process.env;
+  process.env = { ...isolatedEnv(ownEnv), PATH: `${bin}${path.delimiter}${ownEnv.PATH}` };
   const ran = () => (fs.existsSync(runs) ? fs.readFileSync(runs, 'utf8') : '');
   t.after(async () => {
-    process.env.PATH = PATH;
+    process.env = ownEnv;
     try {
       if (ran()) await until('the stand-in openssl ended', () => ran().endsWith('ended'));
     } finally {
