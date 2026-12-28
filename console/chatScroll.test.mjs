@@ -417,6 +417,41 @@ test('the page\'s marks are drawn among the messages in time order, and again on
   assert.deepEqual(posted, [], 'a mark is never sent');
 });
 
+test('marks between two messages go to marksRun as one run, and opening one of its folds stops following', async () => {
+  const runs = [];
+  let opened = null;
+  const mark = (iso, text) => ({ at: Date.parse(iso), key: text });
+  const marks = [mark('2026-01-01T00:00:02Z', 'a'), mark('2026-01-01T00:00:03Z', 'b'), mark('2026-01-01T00:00:20Z', 'c'), mark('2026-01-01T00:00:21Z', 'd')];
+  const env = makeDom({
+    marks: () => marks,
+    marksRun: (run, { toggled }) => {
+      runs.push(run.map((m) => m.key).join(''));
+      return [{ sig: `run:${run.map((m) => m.key).join('')}`, build: () => { opened = toggled; return { className: 'run', textContent: run.map((m) => m.key).join(''), children: [] }; } }];
+    },
+  });
+  const { chat, scroller, threadEl } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1500;
+  const entries = [
+    { role: 'user', text: 'Question 1', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Answer 1', at: '2026-01-01T00:00:10Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 's8', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.deepEqual(threadEl.children.map((c) => (c.className === 'run' ? c.textContent : c.className)), ['chat-user', 'ab', 'chat-said', 'cd']);
+  assert.ok(runs.includes('ab') && runs.includes('cd'), 'each run between two messages is handed over whole');
+  assert.equal(scroller.scrollTop, 900);
+  // The person opens a fold in the last run, which grows the thread by 400px.
+  opened(true);
+  scroller.scrollHeight = 1900;
+  env.flushRaf();
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:30Z' }] });
+  scroller.scrollHeight = 2000;
+  await env.flush();
+  assert.equal(scroller.scrollTop, 900, 'the next poll does not jump past the fold just opened');
+});
+
 test('re-pins to the bottom when web fonts finish loading', async () => {
   const env = makeDom();
   const { chat, scroller } = env;

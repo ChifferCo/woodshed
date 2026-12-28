@@ -79,9 +79,11 @@ The look of the Woodshed console (`woodshed/console/public/style.css`) and its r
   rows nest under the session they were started from as the rail's cards do (a head line with `2 of 7 sessions` for a
   parent not in the group), and sessions sharing a pull request are one row naming each. With nothing in the first three,
   a `green` ✓ `Nothing needs you` fills the Needs you tab; with no session at all, a first visit says what Home will show.
-- What moved among the person's sessions is a quiet `meta` mono mark in the orchestrator's chat, in time order among its
-  messages (`15:41 · Pause the importer PR #26340 approved`, in its tone: `wait`, `bad`, `green`), drawn by the page and
-  never sent to the orchestrator. A row that moved group says `moved from …` on `amber-tint` for two minutes. Neither
+- What moved among the person's sessions is a quiet `meta` mono log in the orchestrator's chat, in time order among its
+  messages, left-aligned in columns (time, state dot, name, what happened): what needs the person or concerns a pull
+  request on its own line with its chip and tone (`wait`, `bad`, `green`), the routine churn between those folded into
+  one line naming its sessions, which opens in place (`components/Home`). Drawn by the page and never sent to the
+  orchestrator. A row that moved group says `moved from …` on `amber-tint` for two minutes. Neither
   is ever orange: nothing there is an action.
 - On a phone, one column: the chat, and the panel as a full-screen sheet opened from **Needs you** on its head.
 - `/` stays New session: Home is a place to look, and New session the console's one primary action, so a person lands

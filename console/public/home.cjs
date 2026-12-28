@@ -265,49 +265,53 @@
 
   // A status word's change, as Home's marks say it. A change to any other word is not news on its own: a session
   // going from working to waiting on a job, say.
+  // `routine`: the churn of a session at work, which Home's chat folds (foldActivity); the rest always stands alone.
   const STATUS_LINES = {
-    done: { text: 'done with its turn' },
+    done: { text: 'done with its turn', routine: true },
     failed: { text: 'failed', tone: 'bad' },
-    paused: { text: 'paused' },
+    paused: { text: 'paused', routine: true },
     stopped: { text: 'stopped' },
-    review: { text: 'in review' },
-    starting: { text: 'starting' },
+    review: { text: 'in review', routine: true },
+    starting: { text: 'starting', routine: true },
   };
 
-  /** @returns {{text: string, tone?: string}|null}  what a session's status moving from one word to another says */
+  /** @returns {{text: string, tone?: string, routine?: boolean}|null}  what a session's status moving from one word to another says */
   function statusLine(before, after, W) {
     const was = W.displayStatus(before);
     const now = W.displayStatus(after);
     if (was.key === now.key) return null;
     if (now.key === 'needs-you') return { text: now.word === 'asked a question' ? 'asked a question' : 'asks you something', tone: 'wait' };
-    if (now.key === 'working') return was.key === 'starting' ? { text: 'started working' } : { text: 'working again' };
+    if (now.key === 'working') return { text: was.key === 'starting' ? 'started working' : 'working again', routine: true };
     return STATUS_LINES[now.key] ?? null;
   }
 
-  /** @returns {{text: string, tone?: string}[]}  what changed on one pull request between two reads of it */
+  /**
+   * @returns {{text: string, short: string, tone?: string}[]}  what changed on one pull request between two reads of
+   *   it; `short` says it without the pull request's name, for a line that shows its chip
+   */
   function prLines(before, after, label) {
     // Until both reads have it there is nothing to compare: the first read is no change.
     if (!before || !after) return [];
     const out = [];
     if (before.state !== after.state) {
       const line = {
-        open: before.state === 'draft' ? { text: `marked ${label} ready for review` } : { text: `reopened ${label}` },
-        draft: { text: `turned ${label} back into a draft` },
-        queued: { text: `${label} entered the merge queue` },
-        merged: { text: `${label} merged`, tone: 'done' },
-        closed: { text: `${label} closed without merging` },
+        open: before.state === 'draft' ? { text: `marked ${label} ready for review`, short: 'marked ready for review' } : { text: `reopened ${label}`, short: 'reopened' },
+        draft: { text: `turned ${label} back into a draft`, short: 'turned back into a draft' },
+        queued: { text: `${label} entered the merge queue`, short: 'entered the merge queue' },
+        merged: { text: `${label} merged`, short: 'merged', tone: 'done' },
+        closed: { text: `${label} closed without merging`, short: 'closed without merging' },
       }[after.state];
       if (line) out.push(line);
       if (after.state === 'merged' || after.state === 'closed') return out;
     }
     if (before.review !== after.review) {
-      if (after.review === 'approved') out.push({ text: `${label} approved`, tone: 'done' });
-      if (after.review === 'changes') out.push({ text: `changes requested on ${label}`, tone: 'bad' });
+      if (after.review === 'approved') out.push({ text: `${label} approved`, short: 'approved', tone: 'done' });
+      if (after.review === 'changes') out.push({ text: `changes requested on ${label}`, short: 'changes requested', tone: 'bad' });
     }
     const was = before.checks;
     const now = after.checks;
-    if (now?.fail && !was?.fail) out.push({ text: `${label}: ${checksText(now)}`, tone: 'bad' });
-    else if (now?.total && !now.fail && !now.pending && (was?.fail || was?.pending)) out.push({ text: `${label}: ${checksText(now)}`, tone: 'done' });
+    if (now?.fail && !was?.fail) out.push({ text: `${label}: ${checksText(now)}`, short: checksText(now), tone: 'bad' });
+    else if (now?.total && !now.fail && !now.pending && (was?.fail || was?.pending)) out.push({ text: `${label}: ${checksText(now)}`, short: checksText(now), tone: 'done' });
     return out;
   }
 
@@ -319,19 +323,25 @@
    * @param {object[]|null} before  the list the page had
    * @param {object[]} after  the list it has now
    * @param {{W: object, login: string|null, onePerson?: boolean}} opts
-   * @returns {{id: string, title: string, text: string, tone: string|null}[]}
+   * @returns {{id: string, title: string, text: string, tone: string|null, routine: boolean, state: string,
+   *   pr: {url: string, pr: object|null}|null, short: string}[]}  `routine`: churn that Home's chat folds
+   *   (foldActivity); `state`: the session's status key once it moved, for the line's dot; `pr`: the pull request a
+   *   line is about, for its chip, and `short`, what the line says beside that chip
    */
   function changes(before, after, opts) {
     if (!before) return [];
     const { W } = opts;
     const old = new Map(mine(before, opts).map((s) => [s.id, s]));
     const out = [];
-    const say = (s, line) => out.push({ id: s.id, title: s.title, text: line.text, tone: line.tone ?? null });
+    const say = (s, line, pr = null) => out.push({
+      id: s.id, title: s.title, text: line.text, tone: line.tone ?? null, routine: line.routine === true,
+      state: W.displayStatus(s).key, pr, repo: s.repo ?? null, short: line.short ?? line.text,
+    });
     for (const s of mine(after, opts)) {
       const was = old.get(s.id);
       if (!was) {
         // A session that came onto the list: one just started, or one handed to the person.
-        if (W.isLive(s)) say(s, { text: 'started' });
+        if (W.isLive(s)) say(s, { text: 'started', routine: true });
         continue;
       }
       const status = statusLine(was, s, W);
@@ -343,13 +353,52 @@
         // Another repo's names its repo, which is label enough, as the chip does.
         const label = number?.startsWith('#') ? `PR ${number}` : number;
         if (!oldPrs.has(url)) {
-          say(s, { text: pr?.state === 'draft' ? `opened draft ${label}` : `opened ${label}` });
+          const draft = pr?.state === 'draft';
+          say(s, { text: draft ? `opened draft ${label}` : `opened ${label}`, short: draft ? 'opened as a draft' : 'opened' }, { url, pr: pr ?? null });
           continue;
         }
-        for (const line of prLines(oldPrs.get(url), pr, label)) say(s, line);
+        for (const line of prLines(oldPrs.get(url), pr, label)) say(s, line, { url, pr: pr ?? null });
       }
     }
     return out;
+  }
+
+  /**
+   * A run of Home's activity lines (changes), as its chat draws them between two messages: each line that is not
+   * routine on its own, and each stretch of routine ones between them folded into one, unless it is a single line.
+   * @template L
+   * @param {(L & {routine: boolean})[]} lines  in time order
+   * @returns {({line: L}|{fold: L[]})[]}
+   */
+  function foldActivity(lines) {
+    const parts = [];
+    let run = [];
+    const flush = () => {
+      if (run.length === 1) parts.push({ line: run[0] });
+      else if (run.length) parts.push({ fold: run });
+      run = [];
+    };
+    for (const line of lines) {
+      if (line.routine) run.push(line);
+      else {
+        flush();
+        parts.push({ line });
+      }
+    }
+    flush();
+    return parts;
+  }
+
+  /**
+   * What a folded stretch's line names: its sessions, once each in the order they first moved, the first `max` of them
+   * and how many more, and how many updates it holds.
+   * @returns {{shown: {id: string, title: string}[], more: number, updates: number}}
+   */
+  function foldWords(fold, max = 3) {
+    const seen = new Map();
+    for (const line of fold) if (!seen.has(line.id)) seen.set(line.id, { id: line.id, title: line.title });
+    const all = [...seen.values()];
+    return { shown: all.slice(0, max), more: Math.max(0, all.length - max), updates: fold.length };
   }
 
   /**
@@ -647,5 +696,5 @@
     return Boolean(s?.orchestrator && s.owner && W.sameLogin(s.owner, login) && !tab);
   }
 
-  return { SECTIONS, TITLES, INBOX, LIST_ZONES, PANEL_WIDTH, summarize, listOf, readListFolds, listFolded, toggleListFold, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, ageOf, onIt, changes, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
+  return { SECTIONS, TITLES, INBOX, LIST_ZONES, PANEL_WIDTH, summarize, listOf, readListFolds, listFolded, toggleListFold, badge, inboxAddress, openInAddress, panelLimits, clampPanel, panelKey, readPanelWidths, keepPanelWidth, ageOf, onIt, changes, foldActivity, foldWords, moves, checksText, prStanding, canAnswer, fixMessage, orchestratorWords, orchestratorMark, onRail, opensHome };
 });

@@ -175,6 +175,63 @@ test('Marks: a failing check and changes asked for are said once, when they star
   assert.deepEqual(Home.changes(failing, failing, opts), []);
 });
 
+test('Marks: what needs the person, a push, a stop, a failure and every pull request line stand alone; the churn is routine', () => {
+  const before = [
+    mine('a', { head: 'aaa' }),
+    mine('b', { state: 'done', prs: [pr(2, { checks: { pass: 40, fail: 0, pending: 6, total: 46 } })] }),
+    mine('c', { state: 'done' }),
+    mine('d'),
+    mine('e', { status: 'starting', state: null }),
+    mine('g', { prs: [] }),
+  ];
+  const after = [
+    mine('a', { state: 'needs-you', head: 'bbb' }),
+    mine('b', { state: 'done', prs: [pr(2, { review: 'approved', checks: { pass: 45, fail: 1, pending: 0, total: 46 } })] }),
+    mine('c'),
+    mine('d', { state: 'done' }),
+    mine('e'),
+    mine('g', { prs: [pr(9, {})] }),
+    mine('new'),
+    mine('h', { status: 'stopped', state: null }),
+  ];
+  before.push(mine('h'));
+  const lines = Home.changes(before, after, opts).map((l) => `${l.id}: ${l.text} ${l.routine ? 'routine' : 'alone'} ${l.state}${l.pr ? ` ${l.pr.url.split('/').at(-1)} "${l.short}"` : ''}`);
+  assert.deepEqual(lines, [
+    'a: asks you something alone needs-you',
+    'a: pushed to its branch alone needs-you',
+    'b: PR #2 approved alone done 2 "approved"',
+    'b: PR #2: 1 of 46 checks failing alone done 2 "1 of 46 checks failing"',
+    'c: working again routine working',
+    'd: done with its turn routine done',
+    'e: started working routine working',
+    'g: opened PR #9 alone working 9 "opened"',
+    'new: started routine working',
+    'h: stopped alone stopped',
+  ]);
+});
+
+test('Marks: a stretch of routine lines folds into one, each other line stands alone, and a lone routine line stays a line', () => {
+  const r = (id, n) => ({ id, title: `Session ${id}`, routine: true, n });
+  const k = (id, n) => ({ id, title: `Session ${id}`, routine: false, n });
+  const shape = (parts) => parts.map((p) => (p.fold ? `fold ${p.fold.map((l) => l.n).join(',')}` : `line ${p.line.n}`));
+  assert.deepEqual(shape(Home.foldActivity([r('a', 1), r('b', 2), r('a', 3), k('c', 4), r('d', 5), k('a', 6), r('b', 7), r('e', 8)])),
+    ['fold 1,2,3', 'line 4', 'line 5', 'line 6', 'fold 7,8']);
+  assert.deepEqual(shape(Home.foldActivity([r('a', 1)])), ['line 1'], 'a run of one event is a plain line');
+  assert.deepEqual(shape(Home.foldActivity([k('a', 1), k('b', 2)])), ['line 1', 'line 2'], 'nothing that matters is ever folded');
+  assert.deepEqual(Home.foldActivity([]), []);
+});
+
+test('Marks: a fold names its sessions once each, in the order they first moved, and how many more and updates', () => {
+  const r = (id) => ({ id, title: `Session ${id}`, routine: true });
+  assert.deepEqual(Home.foldWords([r('a'), r('b'), r('a')]), {
+    shown: [{ id: 'a', title: 'Session a' }, { id: 'b', title: 'Session b' }], more: 0, updates: 3,
+  });
+  const many = Home.foldWords([r('a'), r('b'), r('c'), r('d'), r('e'), r('a')]);
+  assert.deepEqual(many.shown.map((x) => x.id), ['a', 'b', 'c']);
+  assert.equal(many.more, 2);
+  assert.equal(many.updates, 6);
+});
+
 test('someone else\'s session moving is not marked on the person\'s Home', () => {
   const theirs = (state) => [{ ...mine('x', { state }), owner: 'mia', startedBy: 'mia' }];
   assert.deepEqual(Home.changes(theirs('working'), theirs('needs-you'), opts), []);
@@ -326,7 +383,7 @@ test('what moved is a mark in the orchestrator\'s chat, in time order, drawn by 
   const marks = chats[0].opts.marks();
   assert.equal(marks.length, 2);
   const text = marks.map((m) => m.build().textContent);
-  assert.match(text[0], /^\d\d:\d\d · Session a asks you something$/);
+  assert.match(text[0], /^\d\d:\d\dSession aasks you something$/, 'its time, its name, what happened');
   assert.match(text[1], /pushed to its branch/);
   assert.ok(marks[0].at <= marks[1].at && marks[0].key !== marks[1].key, 'each with its time and a key of its own');
   assert.equal(redrawn.length, 2, 'the chat draws each new one');
@@ -342,7 +399,90 @@ test('with no conversation to put them in, the marks are a quiet list under the 
   home.note([mine('a')], [mine('a', { state: 'needs-you' })], { login: 'allen' });
   const list = find(home.el, 'home-marks');
   assert.equal(list.hidden, false);
-  assert.match(list.textContent, /Session a asks you something/);
+  assert.match(list.textContent, /Session aasks you something/);
+});
+
+test('a run of marks between two messages is one block: the churn folded under its sessions\' names, what matters on its own line', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, chats, find, all, navigated } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  const at = (sessions) => ({ login: 'allen', sessions: [o, ...sessions] });
+  const one = [mine('a', { state: 'done' }), mine('b', { state: 'done' }), mine('c', { state: 'done' })];
+  home.update({ data: at(one) });
+  home.show(true);
+  await settle();
+  chats[0].redraw = () => {};
+  chats[0].el.hidden = false;
+  const two = [mine('a'), mine('b'), mine('c', { state: 'done' })];
+  const three = [mine('a', { state: 'needs-you' }), mine('b'), mine('c', { state: 'done', prs: [pr(5, {})] })];
+  home.note(one, two, { login: 'allen' });
+  home.note(two, three, { login: 'allen' });
+  const marks = chats[0].opts.marks();
+  assert.equal(marks.length, 4);
+  const toggles = [];
+  const specs = chats[0].opts.marksRun(marks, { toggled: (opening) => toggles.push(opening) });
+  assert.equal(specs.length, 1, 'the run is drawn as one');
+  assert.match(specs[0].sig, /^act:/);
+  const block = specs[0].build();
+  const kids = find(block, 'home-act-grid').children;
+  assert.deepEqual(kids.map((k) => k.className), ['home-act-fold', 'home-act-row is-key', 'home-act-row is-key']);
+  const head = find(kids[0], 'home-act-head');
+  assert.match(head.textContent, /Session a, Session b · 2 updates$/, 'the fold names its sessions');
+  assert.equal(find(head, 'home-act-count').textContent, ' · 2 updates', 'the count apart from the names, which alone shorten');
+  const folded = all(kids[0]).filter((n) => n.className === 'home-act-row');
+  assert.equal(folded.length, 2, 'and holds each of its lines');
+  assert.ok(folded.every((n) => n.hidden), 'folded until opened');
+  const caret = find(kids[0], 'home-act-caret');
+  assert.equal(caret.attrs['aria-expanded'], 'false');
+  head.listeners.click({ target: head });
+  assert.ok(folded.every((n) => !n.hidden), 'a press on its line opens it in place');
+  assert.equal(caret.attrs['aria-expanded'], 'true');
+  assert.deepEqual(toggles, [true], 'the chat is told a fold opened, so it stops following its foot');
+  assert.ok(find(specs[0].build(), 'home-act-grid').children[0].children.slice(1).every((n) => !n.hidden), 'and it stays open when the run is drawn again');
+  assert.match(kids[1].textContent, /Session aasks you something$/);
+  assert.equal(find(kids[1], 'home-act-dot').className, 'home-act-dot is-needs-you', 'with the session\'s state dot');
+  assert.match(kids[2].textContent, /Session c#5✓opened$/, 'a pull request line carries its chip, and says the rest beside it');
+  // A name opens its session in the panel, as a row does, while it is on the list.
+  const name = find(kids[1], 'home-act-who');
+  assert.equal(name.attrs.href, '/s/a');
+  assert.deepEqual(clickOn(name), { followed: false });
+  assert.equal(navigated.at(-1), '/home?session=a');
+  assert.deepEqual(clickOn(name, { metaKey: true }), { followed: true }, 'a new tab is the browser\'s');
+});
+
+test('an open fold stays open when its first line is dropped, as the oldest are past the most the page keeps', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, chats, find, all } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  const done = [mine('a', { state: 'done' }), mine('b', { state: 'done' }), mine('c', { state: 'done' })];
+  home.update({ data: { login: 'allen', sessions: [o, ...done] } });
+  home.show(true);
+  await settle();
+  chats[0].redraw = () => {};
+  chats[0].el.hidden = false;
+  home.note(done, [mine('a'), mine('b'), mine('c')], { login: 'allen' });
+  const marks = chats[0].opts.marks();
+  assert.equal(marks.length, 3);
+  const rowsOf = (block) => all(find(block, 'home-act-fold')).filter((n) => n.className === 'home-act-row');
+  const first = chats[0].opts.marksRun(marks)[0].build();
+  find(first, 'home-act-head').listeners.click({ target: {} });
+  assert.ok(rowsOf(first).every((n) => !n.hidden), 'opened');
+  // The page keeps its newest lines only: the fold's first one goes.
+  const trimmed = chats[0].opts.marksRun(marks.slice(1))[0].build();
+  assert.equal(rowsOf(trimmed).length, 2);
+  assert.ok(rowsOf(trimmed).every((n) => !n.hidden), 'still open on the lines left');
+  // Past the most the page keeps, the oldest lines go (and the open fold's keys of them with them, which only memory
+  // shows): a fold of lines that came after starts folded.
+  const before = [mine('a'), mine('b'), mine('c')];
+  let was = before;
+  for (let i = 0; i < 200; i += 1) {
+    const now = was.map((s, j) => (j === i % 3 ? { ...s, state: s.state === 'done' ? 'working' : 'done' } : s));
+    home.note(was, now, { login: 'allen' });
+    was = now;
+  }
+  const kept = chats[0].opts.marks();
+  assert.equal(kept.length, 200);
+  assert.ok(!kept.some((m) => marks.some((old) => old.key === m.key)), 'the first lines are gone');
+  const later = chats[0].opts.marksRun(kept.slice(-3))[0].build();
+  assert.ok(rowsOf(later).every((n) => n.hidden), 'a fold of later lines is not open');
 });
 
 test('the panel is the Inbox: Needs you, Ready to merge and Needs a fix as cards, in that order, each group with its count', () => {
