@@ -613,3 +613,34 @@ test('the Working clock counts from a message sent from here that the record doe
   assert.equal(chat.turnSince(entries, []), earlier);
   assert.equal(chat.turnSince([], [{ sentAt: now, state: 'held' }]), now);
 });
+
+test('needsDivider: before the first item, past half an hour, and across midnight', () => {
+  const t = (d, hh, mm) => new Date(2026, 0, d, hh, mm).getTime();
+  assert.equal(chat.needsDivider(null, t(5, 9, 0)), true);
+  assert.equal(chat.needsDivider(t(5, 9, 0), t(5, 9, 30)), false, 'half an hour exactly is not past it');
+  assert.equal(chat.needsDivider(t(5, 9, 0), t(5, 9, 31)), true);
+  assert.equal(chat.needsDivider(t(5, 23, 50), t(6, 0, 5)), true, 'another day');
+  assert.equal(chat.needsDivider(t(5, 9, 0), NaN), false, 'no time, no line');
+});
+
+test('dayLabel: today, yesterday, a date, and the year when not this one', () => {
+  const now = new Date(2026, 11, 28, 15, 0).getTime();
+  const at = (y, mo, d) => new Date(y, mo, d, 9, 12).getTime();
+  const time = chat.clockTime(at(2026, 11, 28));
+  assert.equal(chat.dayLabel(at(2026, 11, 28), now), `Today · ${time}`);
+  assert.equal(chat.dayLabel(at(2026, 11, 27), now), `Yesterday · ${time}`);
+  assert.match(chat.dayLabel(at(2026, 11, 21), now), new RegExp(`^.*21.* · ${time}$`));
+  assert.doesNotMatch(chat.dayLabel(at(2026, 11, 21), now), /2026/);
+  assert.match(chat.dayLabel(at(2025, 5, 3), now), /2025/);
+});
+
+test('doingNow: the running turn\'s newest tool call, cut to its first line, and none while it writes', () => {
+  const items = (entries) => chat.items(entries.map((e) => ({ at: null, ...e })));
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'Bash', text: 'node --test\nmore' }])), 'running node --test …');
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'Grep', text: 'needle' }])), 'searching needle');
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'TodoWrite', text: '[...]' }])), 'updating the plan');
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'mcp__x__y', text: 'q' }])), 'mcp__x__y q');
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'Bash', text: 'ls' }, { role: 'assistant', text: 'Done' }])), null);
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }])), null);
+  assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'Bash', text: 'x'.repeat(300) }])).length, 'running '.length + 161);
+});

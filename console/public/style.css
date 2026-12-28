@@ -1969,6 +1969,23 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-from-note a { color: var(--slate); }
 .chat-from-note code { overflow-wrap: anywhere; font-size: 12px; }
 .chat-sent { font-family: var(--mono); font-size: 11px; color: var(--meta); }
+/* A waiting message's short tag, and Why?, which opens the whole sentence under it. */
+.chat-pending-foot { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 100%; }
+.chat-why { margin: 0; padding: 0; border: 0; background: none; color: var(--sub); font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; cursor: pointer; }
+.chat-why:hover, .chat-why[aria-expanded="true"] { color: var(--slate); text-decoration-color: currentColor; }
+.chat-why-text { margin: 0; max-width: 36em; font-size: 12.5px; line-height: 1.45; color: var(--sub); text-align: right; }
+.chat-why-text[hidden] { display: none; }
+/* Under a reply or a bubble, in the gap before the next item: when it was written and its Copy. Shown on hover and on
+   the focus (Copy is the tab stop); always on a phone or a screen with no pointer that hovers. */
+.chat-reply, .chat-user { position: relative; }
+.chat-reply { min-width: 0; }
+.chat-item-foot { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 6px; height: 18px; opacity: 0; transition: opacity 0.12s; }
+.chat-user > .chat-item-foot { left: auto; right: 0; }
+.chat-reply:hover > .chat-item-foot, .chat-reply:focus-within > .chat-item-foot, .chat-user:hover > .chat-item-foot, .chat-user:focus-within > .chat-item-foot { opacity: 1; }
+.chat-time { font-family: var(--mono); font-size: 11px; color: var(--meta); }
+.chat-copy-item { padding: 1px 6px; color: var(--sub); font-weight: 500; }
+.chat-copy-item:hover, .chat-copy-item:focus-visible { color: var(--slate); }
+@media (hover: none) { .chat-item-foot { position: static; opacity: 1; margin-top: 2px; } }
 /* An agent's reply is read, not scanned: body text a step softer than ink (prose), so bold leads, headings and links
    stand out from it; code a quiet tint with no box; a list nested under an item indented under it. */
 .chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
@@ -1990,9 +2007,14 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-said a { color: var(--slate); text-decoration-color: color-mix(in srgb, var(--slate) 45%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .chat-said a:hover { text-decoration-color: currentColor; }
 .chat-code { margin: 0 0 0.75em; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.chat-code-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); background: var(--stopped); font-family: var(--mono); font-size: 11px; color: var(--meta); }
+.chat-code-head { display: flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); background: var(--stopped); font-family: var(--mono); font-size: 11px; color: var(--meta); }
 .chat-copy { padding: 3px 8px; border: 0; border-radius: 4px; background: none; color: var(--slate); font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .chat-copy:hover { background: var(--slate-tint); }
+.chat-code-lang { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Wrap: long lines wrap in the box rather than scroll it; on while its button is pressed. */
+.chat-wrap { color: var(--sub); font-weight: 500; }
+.chat-wrap[aria-pressed="true"] { background: var(--slate-tint); color: var(--slate); font-weight: 600; }
+.chat-code.is-wrapped pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-code pre { margin: 0; padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre; }
 .chat-code pre code { padding: 0; border: 0; background: none; font-size: inherit; }
 .chat-table { margin: 0 0 0.75em; overflow-x: auto; }
@@ -2062,6 +2084,9 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-link { padding: 0; border: 0; background: none; color: var(--slate); font: inherit; font-weight: 600; cursor: pointer; }
 .chat-link:hover { text-decoration: underline; }
 .chat-note { margin: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+/* When the thread moves on a day, or after a pause of over half an hour: the note's words between two line rules. */
+.chat-day { display: flex; align-items: center; gap: 12px; }
+.chat-day::before, .chat-day::after { content: ""; flex: 1; border-top: 1px solid var(--line-soft); }
 .chat-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; padding: 16vh 0 0; text-align: center; font-size: 14px; color: var(--sub); }
 .chat-empty b { font-size: 16px; color: var(--ink); }
 .chat-empty .spin { margin-bottom: 4px; }
@@ -2082,6 +2107,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-status b { font-weight: 600; color: var(--ink); }
 .chat-status.is-working b { color: var(--slate); }
 .chat-clock { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+/* The running turn's newest tool call, after the clock, cut to the line's width. */
+.chat-doing { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; color: var(--sub); }
 .chat-status.is-needs { gap: 12px; margin-bottom: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--wait); border-radius: 8px; }
 .chat-status.is-needs b { color: var(--wait); }
 .chat-status .chat-answer { flex: none; margin-left: auto; border: 1px solid var(--wait); background: none; color: var(--wait); }
@@ -2188,6 +2215,9 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   :where(html:not(.is-tile)) .chat-opt { padding: 10px 12px; }
   :where(html:not(.is-tile)) .chat-chip button { min-width: 32px; min-height: 30px; }
   :where(html:not(.is-tile)) .chat-copy { padding: 8px 10px; }
+  :where(html:not(.is-tile)) .chat-item-foot { position: static; opacity: 1; height: auto; margin-top: -2px; }
+  :where(html:not(.is-tile)) .chat-copy-item { padding: 6px 10px; }
+  :where(html:not(.is-tile)) .chat-why { padding: 4px 0; }
   :where(html:not(.is-tile)) .chat-tool { padding: 4px; }
 }
 

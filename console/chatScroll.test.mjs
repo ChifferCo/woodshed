@@ -14,7 +14,7 @@ const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'ut
 
 const asChild = (c) => (c && typeof c === 'object' ? c : { textContent: String(c) });
 
-function makeDom(chatOpts = {}) {
+function makeDom(chatOpts = {}, domOpts = {}) {
   const observers = [];
   const docListeners = new Map();
   const fontListeners = new Map();
@@ -93,6 +93,7 @@ function makeDom(chatOpts = {}) {
   let nextAnswer = { agent: 'claude', writtenAt: 1000, partial: false, entries: [] };
   let promptAnswer = { prompt: null };
   const posted = [];
+  const toasts = [];
   const timeouts = [];
 
   const h = (tag, attrs, ...children) => {
@@ -113,14 +114,14 @@ function makeDom(chatOpts = {}) {
     h,
     agentOf: () => 'claude',
     agentTitle: () => 'Claude',
-    shell: { toast() {} },
+    shell: { toast(words) { toasts.push(words); } },
     fitField() {},
     getJson: async (url) => (url.includes('/prompt') ? promptAnswer : nextAnswer),
-    postJson: async (url, body) => { posted.push({ url, body }); return { ok: true }; },
+    postJson: async (url, body) => { posted.push({ url, body }); return domOpts.postAnswer ?? { ok: true }; },
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: true }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
   const document = {
     hidden: false,
     activeElement: null,
@@ -132,7 +133,7 @@ function makeDom(chatOpts = {}) {
   };
 
   const context = {
-    window, document, navigator: {}, console, ResizeObserver, AbortSignal, AbortController, DOMException,
+    window, document, navigator: domOpts.navigator ?? {}, console, crypto, location: { origin: 'http://localhost:7690' }, ResizeObserver, AbortSignal, AbortController, DOMException,
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -161,7 +162,7 @@ function makeDom(chatOpts = {}) {
   };
 
   return {
-    chat, scroller, threadEl, posted, find, findAll,
+    chat, scroller, threadEl, posted, toasts, find, findAll,
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts,
@@ -377,8 +378,9 @@ test('preserves unchanged leading message nodes across transcript updates', asyn
   });
   chat.show({ id: 's4', status: 'running', state: 'working', kind: 'task', owner: 'local' });
   await env.flush();
-  const firstNode = threadEl.children[0];
-  const secondNode = threadEl.children[1];
+  // The day's line, then the two messages.
+  const firstNode = threadEl.children[1];
+  const secondNode = threadEl.children[2];
 
   env.setTranscript({
     agent: 'claude', writtenAt: 2000, partial: false,
@@ -389,9 +391,9 @@ test('preserves unchanged leading message nodes across transcript updates', asyn
     ],
   });
   await env.flush();
-  assert.equal(threadEl.children.length, 3);
-  assert.equal(threadEl.children[0], firstNode);
-  assert.equal(threadEl.children[1], secondNode);
+  assert.equal(threadEl.children.length, 4);
+  assert.equal(threadEl.children[1], firstNode);
+  assert.equal(threadEl.children[2], secondNode);
 });
 
 test('the page\'s marks are drawn among the messages in time order, and again once they changed', async () => {
@@ -409,11 +411,11 @@ test('the page\'s marks are drawn among the messages in time order, and again on
   marks = [mark('2026-01-01T00:00:20Z', 'after'), mark('2026-01-01T00:00:05Z', 'between')];
   chat.show({ id: 's9', status: 'running', state: 'done', kind: 'task', owner: 'local' });
   await env.flush();
-  const shown = () => threadEl.children.map((c) => (c.className === 'mark' ? c.textContent : c.className));
-  assert.deepEqual(shown(), ['chat-user', 'between', 'chat-said', 'after']);
+  const shown = () => threadEl.children.map((c) => (c.className === 'mark' ? c.textContent : c.className === 'chat-note chat-day' ? 'day' : c.className));
+  assert.deepEqual(shown(), ['day', 'chat-user', 'between', 'chat-reply', 'after']);
   marks = [...marks, mark('2026-01-01T00:00:30Z', 'newest')];
   chat.redraw();
-  assert.deepEqual(shown(), ['chat-user', 'between', 'chat-said', 'after', 'newest']);
+  assert.deepEqual(shown(), ['day', 'chat-user', 'between', 'chat-reply', 'after', 'newest']);
   assert.deepEqual(posted, [], 'a mark is never sent');
 });
 
@@ -455,7 +457,7 @@ test('opening a long work log stops following so the next poll does not jump pas
   assert.equal(scroller.scrollTop, 900);
 
   // Reader clicks the folded work log summary to open it, growing scrollHeight by 400px.
-  const details = threadEl.children[0];
+  const details = env.find(threadEl, 'chat-work');
   const summary = details.children[0];
   summary.onclick();
   details.open = true;
@@ -494,7 +496,7 @@ test('a poll landing after opening a long work log and before the animation fram
   assert.equal(scroller.scrollTop, 900);
 
   // Reader clicks the folded work log summary; details expands immediately, but requestAnimationFrame has not run yet.
-  const details = threadEl.children[0];
+  const details = env.find(threadEl, 'chat-work');
   details.children[0].onclick();
   details.open = true;
   scroller.scrollHeight = 1900;
@@ -1038,4 +1040,218 @@ test('closing a call that brings the foot back within reach takes Jump to latest
   scroller.scrollHeight = 1200;
   env.flushRaf();
   assert.equal(jump.hidden, true, 'closed, the foot is 60px away again');
+});
+
+// ---- Batch 2: reading the thread (times and dividers, short tags, the composer's footer, the Working line, Copy, Wrap).
+
+const local = (y, mo, d, hh, mm) => new Date(y, mo, d, hh, mm).toISOString();
+
+test('a line goes before the first item and where the thread moves on a day or pauses past half an hour, and a redraw keeps it', async () => {
+  const env = makeDom();
+  const { chat, threadEl, findAll } = env;
+  const entries = [
+    { role: 'user', text: 'Monday question', at: local(2026, 0, 5, 9, 0) },
+    { role: 'assistant', text: 'Monday answer', at: local(2026, 0, 5, 9, 10) },
+    { role: 'user', text: 'After lunch', at: local(2026, 0, 5, 13, 0) },
+    { role: 'assistant', text: 'Sure', at: local(2026, 0, 5, 13, 20) },
+    { role: 'user', text: 'Next day', at: local(2026, 0, 6, 8, 0) },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 'd1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const days = () => findAll(threadEl, 'chat-day');
+  assert.equal(days().length, 3, 'the first, after the four-hour pause, and on the next day');
+  const kinds = threadEl.children.map((c) => c.className);
+  assert.deepEqual(kinds, ['chat-note chat-day', 'chat-user', 'chat-reply', 'chat-note chat-day', 'chat-user', 'chat-reply', 'chat-note chat-day', 'chat-user']);
+  assert.equal(days()[0].textContent, thread.dayLabel(Date.parse(entries[0].at)));
+  const before = [...threadEl.children];
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'Morning', at: local(2026, 0, 6, 8, 1) }] });
+  await env.flush();
+  assert.equal(threadEl.children.length, before.length + 1);
+  before.forEach((node, i) => assert.equal(threadEl.children[i], node, `node ${i} kept`));
+});
+
+test('each reply and bubble has its time and a Copy of its raw Markdown, said in a toast', async () => {
+  const copied = [];
+  const env = makeDom({}, { navigator: { clipboard: { writeText: async (t) => { copied.push(t); } } } });
+  const { chat, threadEl, find, findAll } = env;
+  const at = local(2026, 0, 5, 9, 7);
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Show **me**', at },
+      { role: 'assistant', text: 'Here it is:\n\n- **one**\n- `two`', at },
+    ],
+  });
+  chat.show({ id: 'c1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const feet = findAll(threadEl, 'chat-item-foot');
+  assert.equal(feet.length, 2);
+  for (const foot of feet) {
+    const time = find(foot, 'chat-time');
+    assert.equal(time.tag, 'time');
+    assert.equal(time.textContent, thread.clockTime(Date.parse(at)));
+    assert.equal(time.attrs.datetime, new Date(at).toISOString());
+  }
+  const copyReply = find(find(threadEl, 'chat-reply'), 'chat-copy-item');
+  assert.equal(copyReply.attrs['aria-label'], "Copy claude's reply");
+  await copyReply.onclick();
+  await find(find(threadEl, 'chat-user'), 'chat-copy-item').onclick();
+  assert.deepEqual(copied, ['Here it is:\n\n- **one**\n- `two`', 'Show **me**']);
+  assert.deepEqual(env.toasts, ['Copied', 'Copied']);
+});
+
+test('Copy with no clipboard says the browser refused', async () => {
+  const env = makeDom();
+  const { chat, threadEl, find } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'assistant', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'c2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await find(threadEl, 'chat-copy-item').onclick();
+  assert.deepEqual(env.toasts, ['Not copied: the browser refused']);
+});
+
+test('a held message shows a short tag, and Why? opens the whole sentence, which stays open as the bubble is drawn again', async () => {
+  const env = makeDom({}, { postAnswer: { ok: true, held: true } });
+  const { chat, threadEl, find } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Go', at: new Date().toISOString() }, { role: 'tool', tool: 'Bash', text: 'npm test', at: new Date().toISOString() }] });
+  chat.show({ id: 'h1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  const field = find(chat.el, 'chat-field');
+  field.value = 'And then this';
+  find(chat.el, 'chat-send').onclick();
+  await env.flush();
+  const pendingNode = () => threadEl.children.find((c) => c.className === 'chat-user is-pending');
+  const tag = find(pendingNode(), 'chat-sent');
+  assert.match(tag.textContent, /^Held · goes in after this turn · Why\?$/);
+  const why = find(pendingNode(), 'chat-why');
+  const text = find(pendingNode(), 'chat-why-text');
+  assert.equal(text.hidden, true);
+  assert.equal(why.attrs['aria-expanded'], 'false');
+  assert.equal(why.attrs['aria-controls'], text.attrs.id);
+  why.onclick();
+  assert.equal(text.hidden, false);
+  assert.equal(why.attrs['aria-expanded'], 'true');
+  assert.equal(text.textContent, thread.pendingLabel('held', 'claude'));
+  // The console says it now waits in claude's box: the bubble is drawn anew, its Why? still open.
+  const wasNode = pendingNode();
+  chat.show({ id: 'h1', status: 'running', state: 'working', kind: 'task', owner: 'local', leftInBox: { id: env.posted.at(-1).body.id } });
+  await env.flush();
+  assert.notEqual(pendingNode(), wasNode, 'drawn anew');
+  assert.match(find(pendingNode(), 'chat-sent').textContent, /^In claude's box · Why\?$/);
+  const again = find(pendingNode(), 'chat-why-text');
+  assert.equal(again.hidden, false, 'still open');
+  assert.equal(again.textContent, thread.pendingLabel('in-box', 'claude'));
+});
+
+test('pendingTag: a short tag for each state, with the sentence behind it', () => {
+  assert.deepEqual(thread.pendingTag('sending', 'claude'), { tag: 'Sending…', why: null });
+  assert.deepEqual(thread.pendingTag('held', 'claude'), { tag: 'Held · goes in after this turn', why: thread.pendingLabel('held', 'claude') });
+  assert.equal(thread.pendingTag('in-box', 'codex').tag, "In codex's box");
+  for (const s of ['unconfirmed', 'unknown', 'maybe']) assert.equal(thread.pendingTag(s, 'claude').tag, 'Not confirmed');
+  assert.equal(thread.pendingTag('refused', 'claude').tag, 'Not sent');
+  assert.equal(thread.pendingTag('sent', 'claude').why, null);
+});
+
+test('the composer names the agent only where its box does not, and shows the Enter hint only while it has the focus', async () => {
+  const env = makeDom({}, { narrow: false });
+  const { chat, find } = env;
+  chat.show({ id: 'k1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(find(chat.el, 'chat-agent').hidden, true, '`Message claude` says it');
+  const hint = find(chat.el, 'chat-hint');
+  const field = find(chat.el, 'chat-field');
+  assert.equal(hint.textContent, '');
+  field.dispatch('focus');
+  assert.equal(hint.textContent, 'Enter to send · Shift+Enter for a new line');
+  field.dispatch('blur');
+  assert.equal(hint.textContent, '');
+  // While the agent works the hint says when a message goes, focus or not.
+  chat.show({ id: 'k1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  assert.equal(hint.textContent, 'Sent when claude ends this turn');
+
+  const home = makeDom({ placeholder: () => 'Ask about your sessions, answer for you, start one…' }, { narrow: false });
+  home.chat.show({ id: 'k2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await home.flush();
+  const pill = home.find(home.chat.el, 'chat-agent');
+  assert.equal(pill.hidden, false, 'Home\'s box does not name its agent');
+  assert.equal(pill.textContent, 'claude');
+});
+
+test('the Working line says the turn\'s newest tool call, and the screen reader hears Working once', async () => {
+  const env = makeDom();
+  const { chat, find } = env;
+  const now = Date.now();
+  const at = (s) => new Date(now - 60_000 + s * 1000).toISOString();
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'assistant', text: 'Hi', at: at(0) }] });
+  chat.show({ id: 'w1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  env.setTranscript({
+    agent: 'claude', writtenAt: 2000, partial: false,
+    entries: [
+      { role: 'assistant', text: 'Hi', at: at(0) },
+      { role: 'user', text: 'Test it', at: at(1) },
+      { role: 'tool', tool: 'Read', text: 'console/chat.js', at: at(2) },
+      { role: 'tool', tool: 'Bash', text: 'node --test console/chat*.test.mjs\necho done', at: at(3) },
+    ],
+  });
+  chat.show({ id: 'w1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  const status = find(chat.el, 'chat-status');
+  assert.equal(find(status, 'chat-doing').textContent, '· running node --test console/chat*.test.mjs …');
+  const told = chat.el.children.at(-1);
+  assert.equal(told.textContent, 'claude is working');
+  told.textContent = 'said';
+  env.setTranscript({
+    agent: 'claude', writtenAt: 3000, partial: false,
+    entries: [
+      { role: 'assistant', text: 'Hi', at: at(0) },
+      { role: 'user', text: 'Test it', at: at(1) },
+      { role: 'tool', tool: 'Read', text: 'console/chat.js', at: at(2) },
+      { role: 'tool', tool: 'Bash', text: 'node --test console/chat*.test.mjs\necho done', at: at(3) },
+      { role: 'tool', tool: 'Edit', text: 'console/style.css', at: at(4) },
+    ],
+  });
+  await env.flush();
+  assert.equal(find(status, 'chat-doing').textContent, '· editing console/style.css');
+  assert.equal(told.textContent, 'said', 'a new tool call is not said');
+  // Writing its reply: no tool call to name.
+  env.setTranscript({
+    agent: 'claude', writtenAt: 4000, partial: false,
+    entries: [
+      { role: 'user', text: 'Test it', at: at(1) },
+      { role: 'tool', tool: 'Edit', text: 'console/style.css', at: at(4) },
+      { role: 'assistant', text: 'Writing…', at: at(5) },
+    ],
+  });
+  await env.flush();
+  assert.equal(find(status, 'chat-doing'), null);
+});
+
+test('Wrap turns a code block\'s long lines to wrap, and it stays wrapped as the block is drawn anew', async () => {
+  const env = makeDom();
+  const { chat, threadEl, find } = env;
+  const answer = { agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'assistant', text: 'Look:\n\n```js\nconst wrapMe = 1;\n```', at: '2026-01-01T00:00:00Z' }] };
+  env.setTranscript(answer);
+  chat.show({ id: 'r1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const code = () => find(threadEl, 'chat-code');
+  const wrap = find(code(), 'chat-wrap');
+  assert.equal(wrap.textContent, 'Wrap');
+  assert.equal(wrap.attrs['aria-pressed'], 'false');
+  wrap.onclick();
+  assert.equal(code().className, 'chat-code is-wrapped');
+  assert.equal(wrap.attrs['aria-pressed'], 'true');
+  // Another conversation, then back: drawn anew from the kept copy, still wrapped.
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [] });
+  chat.show({ id: 'r2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  env.setTranscript(answer);
+  chat.show({ id: 'r1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.notEqual(find(code(), 'chat-wrap'), wrap, 'a new block');
+  assert.equal(code().className, 'chat-code is-wrapped');
+  find(code(), 'chat-wrap').onclick();
+  assert.equal(code().className, 'chat-code');
 });

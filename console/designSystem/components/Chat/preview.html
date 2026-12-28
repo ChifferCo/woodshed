@@ -1,4 +1,4 @@
-<!-- @dsCard group="Panes" height=720 subtitle="A turn: a message, a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer, an approval, Working, Jump to latest over the composer, and a stopped session's foot in its place" -->
+<!-- @dsCard group="Panes" height=720 subtitle="A turn: a day line, a message with its time and Copy, a held message's short tag opened to its Why, a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer, an approval, Working with its newest call, Jump to latest over the composer, and a stopped session's foot in its place" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font:15px/1.5 "Red Hat Display",system-ui,sans-serif}
@@ -17,8 +17,8 @@
  .said code{font:.86em "Red Hat Mono",monospace;padding:.1em .35em;border-radius:4px;background:var(--slate-tint);color:var(--ink)}
  .said a{color:var(--slate);text-underline-offset:3px}
  .code{border:1px solid var(--line);border-radius:8px;overflow:hidden}
- .code-head{display:flex;justify-content:space-between;padding:2px 4px 2px 12px;border-bottom:1px solid var(--line);background:var(--stopped);font:11px "Red Hat Mono",monospace;color:var(--meta)}
- .code-head b{padding:3px 8px;color:var(--slate);font:600 11.5px "Red Hat Display",sans-serif}
+ .code-head{display:flex;gap:2px;padding:2px 4px 2px 12px;border-bottom:1px solid var(--line);background:var(--stopped);font:11px "Red Hat Mono",monospace;color:var(--meta)}
+ .code-head span{flex:1} .code-head b{padding:3px 8px;color:var(--slate);font:600 11.5px "Red Hat Display",sans-serif}
  pre{margin:0;padding:10px 12px;font:12.5px/1.55 "Red Hat Mono",monospace}
  .work{border:1px solid var(--line);border-radius:8px;background:var(--stopped);font-size:13px}
  .sum{display:flex;align-items:center;gap:8px;padding:7px 12px}
@@ -68,6 +68,11 @@
  .status.done b{color:var(--ink)}
  .stale{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 8px 6px 12px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;color:var(--sub)} .stale b{color:var(--ink);font-weight:600} .stale .plain{margin-left:auto}
  .note{margin:0;text-align:center;font:11.5px "Red Hat Mono",monospace;color:var(--meta)}
+ .day{display:flex;align-items:center;gap:12px} .day::before,.day::after{content:"";flex:1;border-top:1px solid var(--line-soft)}
+ .foot{display:flex;align-items:center;gap:6px;font:11px "Red Hat Mono",monospace;color:var(--meta)} .foot b{padding:1px 6px;color:var(--sub);font:500 11.5px "Red Hat Display",sans-serif}
+ .why{color:var(--slate);text-decoration:underline;text-underline-offset:2px} .whytext{margin:0;font-size:12.5px;color:var(--sub);text-align:right}
+ .doing{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px "Red Hat Mono",monospace;color:var(--sub)}
+ .code-head .on{background:var(--slate-tint);border-radius:4px} .code-head .off{color:var(--sub);font-weight:500}
  .clock{font:11.5px "Red Hat Mono",monospace;color:var(--meta)}
  .needs{border:1px solid var(--wait);border-radius:8px;padding:8px 8px 8px 12px} .needs b{color:var(--wait)}
  .needs .btn{margin-left:auto;padding:2px 8px;border:1px solid var(--wait);border-radius:4px;color:var(--wait);font-size:11.5px;font-weight:600}
@@ -85,7 +90,8 @@
  .ended .resume{padding:2px 10px;border-radius:4px;background:var(--action);color:var(--action-ink);font-size:11.5px;font-weight:600}
 </style>
 <div class="col">
- <div class="user"><div class="bubble">Why do webhook deliveries fail after a deploy?</div></div>
+ <p class="note day">Yesterday · 18:40</p>
+ <div class="user"><div class="bubble">Why do webhook deliveries fail after a deploy?</div><div class="foot">18:40 <b>Copy</b></div></div>
  <div class="work"><div class="sum"><span class="caret">▸</span><span class="what">Read 1 file, ran 3 commands</span><span class="failed">1 failed</span></div></div>
  <div class="diff open"><div class="sum"><span class="caret">▸</span><span class="what">Changed 2 files</span><span class="cnt"><span class="a">+4</span> <span class="d">−1</span></span></div>
   <div class="files">
@@ -97,12 +103,16 @@
  <div class="said"><p><b>Why it fails:</b> the first retry lands while the console is away, in <a href="#">example-org/example-repo#128</a>.</p>
   <ul><li><b>A deploy stops the console</b> for a few seconds. It drops:<ul><li>webhook deliveries;</li><li>a session's <code>/progress</code> calls.</li></ul></li><li>The retry gives up after the fifth try.</li></ul>
   <p>The backoff is in <code>webhookDispatch.mjs</code>:</p>
-  <div class="code"><div class="code-head"><span>js</span><b>Copy</b></div><pre>const BACKOFF_MS = [5_000, 15_000, 45_000];</pre></div></div>
+  <div class="code"><div class="code-head"><span>js</span><b class="on">Wrap</b><b>Copy</b></div><pre style="white-space:pre-wrap">// Each wait is how long the dispatcher sleeps before it tries the same delivery again.
+const BACKOFF_MS = [5_000, 15_000, 45_000];</pre></div>
+  <div class="foot">18:42 <b>Copy</b></div></div>
+ <p class="note day">Today · 09:12</p>
  <div class="from"><div class="from-head"><div>From <a>Move invoice totals into cents</a></div><span>started by this session</span></div>
   <p>Done: invoice totals are in cents now, end to end. The pull request is a draft until you say the rounding is right …</p>
   <p class="note">The whole message, 1,340 characters, went to claude as a file in this session: <code>/tmp/uploads/20261210T125234-0f97-message-from-c1a0de03.md</code>. <a style="color:var(--slate)">Open the sending session</a>.</p>
   <p class="note">Typed in by that session, not by you: claude answers it there.</p></div>
  <div class="user pending"><div class="bubble">Add a test for the 45 s step</div><span class="sent">Sent, waiting for claude</span></div>
+ <div class="user pending"><div class="bubble">Then open the pull request</div><span class="sent">Held · goes in after this turn · <span class="why">Why?</span></span><p class="whytext">Not sent yet: it goes in when claude is back at its prompt</p></div>
  <div class="work open"><div class="sum"><span class="caret">▸</span><span class="spin"></span><span class="what">Ran 2 commands</span><span class="failed">1 failed</span></div>
   <div class="rows"><div class="wide"><span class="n">Bash</span><span class="t">node --test console/webhookDispatch.test.mjs --test-name-pattern "retries after the console comes back from a redeploy"</span><span class="failed">failed</span></div><div><span class="n">Edit</span><span class="t">console/webhookDispatch.test.mjs</span></div></div></div>
  <div class="ask"><div class="ask-head"><b>claude asks</b><span>Answered</span></div><div class="ask-text"><p>Keep the 45 s step, or stop at 15 s?</p></div><ol><li style="color:var(--ink);font-weight:600">Keep 45 s</li><li>Stop at 15 s</li></ol></div>
@@ -128,11 +138,11 @@ Rule mcp__demo from command line arguments overrides auto mode.
  <p class="note">Denied: npm run migrate</p>
  <div class="status needs"><span><b>Needs you</b> · Reading what codex asks…</span></div>
  <div class="status done"><span><b>Denied</b> · waiting for codex</span></div>
- <div class="status"><span class="spin"></span><b>Working</b><span class="clock">1m 05s</span></div>
+ <div class="status"><span class="spin"></span><b>Working</b><span class="clock">1m 05s</span><span class="doing">· running node --test console/webhookDispatch.test.mjs</span></div>
  <div class="status needs"><span><b>Needs you</b> · claude asks above: pick your answers there</span><span class="btn">TUI tab</span></div>
  <div class="jump"><i></i>New messages below</div>
  <div class="composer"><div class="field">Message claude</div>
-  <div class="tools"><span class="agent">claude</span><span class="hint">Enter to send · Shift+Enter for a new line</span><span class="ib"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></span><span class="ib stop">■</span><span class="ib send">↑</span></div></div>
+  <div class="tools"><span class="hint">Enter to send · Shift+Enter for a new line</span><span class="ib"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></span><span class="ib stop">■</span><span class="ib send">↑</span></div></div>
  <p class="note">A stopped session: the composer's place</p>
  <div class="ended"><span class="what"><b>Paused</b> · Read-only, saved 1 h ago. Resume to send claude a message.</span><span class="acts"><span class="plain">Details</span><span class="resume">Resume</span></span></div>
 </div>

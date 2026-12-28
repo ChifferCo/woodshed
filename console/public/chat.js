@@ -94,14 +94,39 @@
     });
   }
 
+  // To the clipboard, said in a toast either way. A browser with no clipboard (an insecure page) refuses as one that
+  // says no does.
+  function copyText(text) {
+    const done = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+    return done.then(() => W.shell.toast('Copied'), () => W.shell.toast('Not copied: the browser refused'));
+  }
+
+  // The code blocks a person turned to wrap, by their text: a block is drawn anew with its reply (a redraw, another
+  // conversation and back), and stays as it was left. Text alike in two blocks wraps both, which is no harm.
+  const wrapped = new Set();
+  const WRAPS_KEPT = 200;
+
   function codeBlock(block) {
-    const copy = h('button', {
-      type: 'button', class: 'chat-copy', title: 'Copy the code',
-      onclick: () => navigator.clipboard?.writeText(block.text).then(() => W.shell.toast('Copied'), () => W.shell.toast('Not copied: the browser refused')),
-    }, 'Copy');
-    return h('div', { class: 'chat-code' },
-      h('div', { class: 'chat-code-head' }, h('span', null, block.lang || 'text'), copy),
+    const copy = h('button', { type: 'button', class: 'chat-copy', title: 'Copy the code', onclick: () => copyText(block.text) }, 'Copy');
+    const on = wrapped.has(block.text);
+    const cls = (wrap) => `chat-code${wrap ? ' is-wrapped' : ''}`;
+    const box = h('div', { class: cls(on) });
+    const wrap = h('button', {
+      type: 'button', class: 'chat-copy chat-wrap', title: 'Wrap long lines', 'aria-pressed': String(on),
+      onclick: () => {
+        const next = !wrapped.has(block.text);
+        if (next) {
+          wrapped.add(block.text);
+          if (wrapped.size > WRAPS_KEPT) wrapped.delete(wrapped.values().next().value);
+        } else wrapped.delete(block.text);
+        box.className = cls(next);
+        wrap.setAttribute('aria-pressed', String(next));
+      },
+    }, 'Wrap');
+    box.append(
+      h('div', { class: 'chat-code-head' }, h('span', { class: 'chat-code-lang' }, block.lang || 'text'), wrap, copy),
       h('pre', null, h('code', null, block.text)));
+    return box;
   }
 
   // From the text, or from blocks already read (a list's nested ones).
@@ -214,13 +239,18 @@
     const micButton = icon('mic', { class: 'chat-icon', title: 'Dictate', 'aria-label': 'Dictate', hidden: !W.dictation?.available, onclick: () => (recognition ? recognition.stop() : listen()) });
     const stopButton = icon('stop', { class: 'chat-stop', title: 'Stop the agent\'s turn (Esc in its terminal)', 'aria-label': 'Stop', onclick: interrupt });
     const sendButton = icon('send', { class: 'chat-send', title: 'Send', 'aria-label': 'Send', onclick: send });
-    const agentName = h('span', { class: 'chat-agent' });
+    // The agent's name, for a box whose words do not name it (Home's orchestrator's): elsewhere `Message claude` says it.
+    const agentName = h('span', { class: 'chat-agent', hidden: true });
     const hint = h('span', { class: 'chat-hint' });
     // The chips of the sessions `@` picked are drawn on a copy of the box's text under it (fieldMarks), the box's own
     // text then clear over them, so a chip sits in the message where it was put and the caret still moves through it.
     const fieldMarks = h('div', { class: 'chat-field-marks', 'aria-hidden': 'true' });
     field.addEventListener('scroll', () => { fieldMarks.scrollTop = field.scrollTop; });
     field.addEventListener('blur', () => setTimeout(hideMentions, 150));
+    // Enter's hint shows while the box has the focus, where the keys are.
+    let fieldFocused = false;
+    field.addEventListener('focus', () => { fieldFocused = true; drawComposer(); });
+    field.addEventListener('blur', () => { fieldFocused = false; drawComposer(); });
     field.addEventListener('click', drawMentions);
     // The caret moved by a key that types nothing (←, →, Home, End, a page key): the list follows it, or closes.
     field.addEventListener('keyup', (e) => { if (/^(Arrow(Left|Right)|Home|End|Page(Up|Down))$/.test(e.key)) drawMentions(); });
@@ -576,7 +606,7 @@
       stopButton.hidden = !busy;
       sendButton.disabled = Boolean(T.notReady({ text: field.value, files: mine(), sending: sending.has(id) }));
       micButton.classList.toggle('is-live', Boolean(recognition));
-      hint.textContent = narrow.matches ? '' : busy ? `Sent when ${agent()} ends this turn` : 'Enter to send · Shift+Enter for a new line';
+      hint.textContent = narrow.matches ? '' : busy ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
       keepAtFoot();
     }
 
@@ -1091,13 +1121,22 @@
           specs.push({ sig: `m:${mark.key}`, build: mark.build });
         }
       };
+      // When each item was written: a line where the thread moves on a day, or after a pause of over half an hour. Its
+      // sig is its time and its words, which change only at midnight, so a redraw keeps it as it keeps the rest.
+      let prevAt = null;
+      const now = Date.now();
       list.forEach((item, i) => {
         const at = Date.parse(item.at ?? '');
         if (!Number.isNaN(at)) marksUntil(at);
+        if (T.needsDivider(prevAt, at)) {
+          const words = T.dayLabel(at, now);
+          specs.push({ sig: `t:${at}:${words}`, build: () => h('p', { class: 'chat-note chat-day' }, h('span', null, words)) });
+        }
+        if (!Number.isNaN(at)) prevAt = at;
         const from = item.kind === 'user' ? T.sessionMessage(item.text) : null;
         if (from) specs.push({ sig: `f:${item.text}`, build: () => fromSession(from) });
-        else if (item.kind === 'user') specs.push({ sig: `u:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text))) });
-        else if (item.kind === 'assistant') specs.push({ sig: `a:${item.text}`, build: () => h('div', { class: 'chat-said' }, markdownNodes(item.text)) });
+        else if (item.kind === 'user') specs.push({ sig: `u:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text)), itemFoot(item, 'your message')) });
+        else if (item.kind === 'assistant') specs.push({ sig: `a:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-reply' }, h('div', { class: 'chat-said' }, markdownNodes(item.text)), itemFoot(item, `${who}'s reply`)) });
         else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
         else if (item.kind === 'plan') {
           const said = item.answered ? 'Approved' : item.declined || isEnded ? 'Not approved' : 'Waiting for your approval';
@@ -1125,10 +1164,41 @@
           sig: `p:${p.id ?? ''}:${p.state}:${who}:${p.text}`,
           build: () => h('div', { class: 'chat-user is-pending' },
             h('div', { class: 'chat-bubble' }, bubbleText(p.text)),
-            h('span', { class: 'chat-sent' }, T.pendingLabel(p.state, who))),
+            pendingFoot(p, who)),
         });
       }
       return specs;
+    }
+
+    // Under a reply or a bubble: when it was written, and Copy for its text as the record holds it (Markdown and all).
+    // Shown on hover and on the focus (Copy is its tab stop), always on a phone.
+    function itemFoot(item, what) {
+      const at = Date.parse(item.at ?? '');
+      const time = Number.isNaN(at) ? null : h('time', { class: 'chat-time', datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString() }, T.clockTime(at));
+      const copy = h('button', { type: 'button', class: 'chat-copy chat-copy-item', title: `Copy ${what}`, 'aria-label': `Copy ${what}`, onclick: () => copyText(item.text) }, 'Copy');
+      return h('div', { class: 'chat-item-foot' }, time, copy);
+    }
+
+    // A waiting message's short tag, and Why?, which opens the whole sentence (pendingLabel). It stays open as the
+    // bubble is drawn again, by the message's id.
+    function pendingFoot(p, who) {
+      const { tag, why } = T.pendingTag(p.state, who);
+      if (!why) return h('span', { class: 'chat-sent' }, tag);
+      const key = `${session.id}:why:${p.id ?? p.text}`;
+      const open = folds.get(key) === true;
+      const textId = `${mentionMenu.id}-why-${String(p.id ?? p.sentAt ?? '').replace(/[^\w-]/g, '')}`;
+      const text = h('p', { class: 'chat-why-text', id: textId, hidden: !open }, why);
+      const button = h('button', {
+        type: 'button', class: 'chat-why', 'aria-expanded': String(open), 'aria-controls': textId,
+        onclick: () => {
+          const opening = folds.get(key) !== true;
+          folds.set(key, opening);
+          text.hidden = !opening;
+          button.setAttribute('aria-expanded', String(opening));
+          toggledDetails(opening);
+        },
+      }, 'Why?');
+      return h('div', { class: 'chat-pending-foot' }, h('span', { class: 'chat-sent' }, tag, ' · ', button), text);
     }
 
     // The person's words, each `@` reference in them drawn as the chip it was sent from, a link to that session.
@@ -1277,8 +1347,11 @@
         const since = T.turnSince(record?.entries ?? [], pendingOf(session.id));
         status.className = 'chat-status is-working';
         tell('working', `${agent()} is working`);
+        // Its newest tool call, cut to a line. The status region is told `working` once a turn, not each call.
+        const doing = T.doingNow(T.items(ownRecord()?.entries ?? []));
         status.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }),
-          h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []));
+          h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []),
+          ...(doing ? [h('span', { class: 'chat-doing', title: doing }, `· ${doing}`)] : []));
         return;
       }
       if (state !== 'done' && state !== 'starting' && state) {
@@ -1532,6 +1605,7 @@
         field.placeholder = label;
         field.setAttribute('aria-label', label);
         agentName.textContent = agent();
+        agentName.hidden = label.toLowerCase().includes(agent().toLowerCase());
         field.value = readDraft(s.id);
         // The picks kept with its draft, from this box before a reload or from another box.
         const known = new Map([...M.readPicks(storage(), s.id), ...(picked.get(s.id) ?? [])].map((c) => [c.id, c]));

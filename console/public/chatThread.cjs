@@ -660,6 +660,75 @@
   }
 
   /**
+   * A short tag for a message sent from the page that the record does not hold yet, and the whole sentence behind it
+   * (pendingLabel), for its Why? to open. `why` is null where the tag says it all.
+   * @returns {{tag: string, why: string|null}}
+   */
+  function pendingTag(state, agent) {
+    const why = pendingLabel(state, agent);
+    if (state === 'sending' || !state) return { tag: 'Sending…', why: null };
+    if (state === 'sent') return { tag: why, why: null };
+    if (state === 'held') return { tag: 'Held · goes in after this turn', why };
+    if (state === 'in-box') return { tag: `In ${agent}'s box`, why };
+    if (state === 'refused') return { tag: 'Not sent', why };
+    return { tag: 'Not confirmed', why };
+  }
+
+  // Two items further apart than this have a line between them saying when the later one was written.
+  const DIVIDER_GAP_MS = 30 * 60_000;
+  const DAY_MS = 86_400_000;
+  const dayOf = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+
+  /** @returns {string}  the time of day, in the reader's own clock: "09:12" */
+  function clockTime(ms) {
+    return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /** @returns {string}  "Today · 09:12", "Yesterday · 18:40", "Mon, 21 Dec · 09:12" (with the year when not this one's) */
+  function dayLabel(ms, now = Date.now()) {
+    const days = Math.round((dayOf(now) - dayOf(ms)) / DAY_MS);
+    const time = clockTime(ms);
+    if (days === 0) return `Today · ${time}`;
+    if (days === 1) return `Yesterday · ${time}`;
+    const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+    const date = new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(!sameYear && { year: 'numeric' }) });
+    return `${date} · ${time}`;
+  }
+
+  /**
+   * Whether a line goes before an item written at `ms`, after one written at `prevMs` (null for the first): before
+   * the first, and wherever two are more than half an hour apart or on two days.
+   */
+  function needsDivider(prevMs, ms) {
+    if (!Number.isFinite(ms)) return false;
+    if (!Number.isFinite(prevMs)) return true;
+    return ms - prevMs > DIVIDER_GAP_MS || dayOf(ms) !== dayOf(prevMs);
+  }
+
+  const DOING = {
+    command: 'running', edit: 'editing', read: 'reading', search: 'searching', web: 'looking up', agent: 'running an agent:', plan: 'updating the plan',
+  };
+
+  /**
+   * What the turn still running is doing, for the Working line: its newest tool call, as the work log reads it, cut to
+   * its first line ("running node --test …"). Null when the turn's last item is no work log (it is writing a reply).
+   * @param {object[]} list  items()
+   * @returns {string|null}
+   */
+  function doingNow(list) {
+    const last = list[list.length - 1];
+    if (last?.kind !== 'work') return null;
+    const tool = last.tools[last.tools.length - 1];
+    const kind = toolKind(tool.tool);
+    const text = String(tool.text ?? '').trim();
+    const line = text.split('\n')[0];
+    const what = line.length > 160 ? `${line.slice(0, 160)}…` : line !== text ? `${line} …` : line;
+    if (kind === 'plan') return DOING.plan;
+    const verb = DOING[kind] ?? tool.tool;
+    return what ? `${verb} ${what}` : verb;
+  }
+
+  /**
    * How long the page waits on a send: longer than the console waits on statusd typing it (console/fleet.mjs,
    * sendTimeoutMs), since statusd types a long claude message a run at a time.
    */
@@ -774,5 +843,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { pendingTag, clockTime, dayLabel, needsDivider, doingNow, sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });
