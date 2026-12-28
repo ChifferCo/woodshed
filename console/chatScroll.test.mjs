@@ -1524,6 +1524,8 @@ test('Esc stops the turn only with a second press within 2 s, says so first, and
   field.onkeydown(key('Escape', field));
   assert.equal(hint.textContent, 'Press Esc again to stop claude');
   assert.equal(interrupts(), 0, 'one Esc stops nothing');
+  field.onkeydown(key('Escape', field, { repeat: true }));
+  assert.equal(interrupts(), 0, 'a held Esc\'s repeats are not a second press');
   await env.flush();
   assert.equal(chat.el.children.at(-1).textContent, 'Press Esc again to stop claude');
   // Past the 2 s: the hint goes back, and the next Esc is a first one again.

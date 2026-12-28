@@ -658,6 +658,8 @@
     function escPressed(e) {
       if (!working()) return;
       e.preventDefault();
+      // A held Esc repeats its keydown: that is one press, never the second.
+      if (e.repeat) return;
       const now = Date.now();
       if (escArmedUntil > now) {
         escArmedUntil = 0;
