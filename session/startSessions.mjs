@@ -127,7 +127,8 @@ Commands:
   todo reopen <id>, todo remove <id>
   todo start <id> ["prompt" | --prompt-file F]
                          start a session on it, as new does (--separate, --name, --repo, --agent, --model, --effort),
-                         with the todo as its prompt after what you give, and linked to the todo
+                         linked to the todo. Its prompt is the todo's title and notes, or what you give in their
+                         place (put what the notes say in it if it matters), then the open steps and the links
   --json                 print the console's answer as JSON`;
 
 class Refused extends Error {}
