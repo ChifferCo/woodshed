@@ -867,3 +867,46 @@ test('OpenCode\'s entries are named by their message row, and read back from one
   // A message the conversation does not hold reads none.
   assert.deepEqual((await readSessionTranscript({ ...opts, before: 'msg_nope' })).entries, []);
 });
+
+test('a Grok Build read that starts in the middle of a streamed reply leaves its end out, and a read back shows the reply once, whole', async (t) => {
+  const dir = home(t);
+  const update = (u, ts) => line({ timestamp: ts, method: 'session/update', params: { sessionId: 's', update: u } });
+  const pad = (n) => update({ sessionUpdate: 'tool_call', toolCallId: `p${n}`, kind: 'execute', title: 'bash', status: 'completed', rawInput: { command: `pad ${n}`, fill: 'x'.repeat(64 * 1024) } }, 1763900000 + n);
+  const chunks = Array.from({ length: 200 }, (_, i) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `${String(i).padStart(3, '0')}${'y'.repeat(1000)} ` } }, 1763900100));
+  // 1 MB before the reply, the reply over 200 lines, 3.95 MB after: the newest 4 MB start inside the reply.
+  const lines = [
+    update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Start' } }, 1763900000),
+    ...Array.from({ length: 16 }, (_, n) => pad(n)),
+    ...chunks,
+    ...Array.from({ length: 62 }, (_, n) => pad(100 + n)),
+  ];
+  const text = `${lines.join('\n')}\n`;
+  const file = path.join(dir, 'updates.jsonl');
+  fs.writeFileSync(file, text);
+  const replyFrom = Buffer.byteLength(lines.slice(0, 17).join('\n')) + 1;
+  const replyTo = replyFrom + Buffer.byteLength(chunks.join('\n'));
+  const cut = Buffer.byteLength(text) - 4 * 1024 * 1024;
+  assert.ok(cut > replyFrom && cut < replyTo, 'the newest read starts inside the reply');
+
+  const whole = parseGrokUpdates(Buffer.from(text), { base: 0 });
+  const opts = { agent: 'grok', home: dir, file };
+  const newest = await readSessionTranscript(opts);
+  assert.equal(newest.partial, true);
+  assert.ok(newest.entries.every((e) => e.role !== 'assistant'), 'no fragment of the reply');
+  assert.equal(newest.entries[0].text, 'pad 100');
+  const back = await readSessionTranscript({ ...opts, before: newest.entries[0].id });
+  const shown = [...back.entries, ...newest.entries];
+  assert.deepEqual(shown.map((e) => [e.id, e.text]), whole.map((e) => [e.id, e.text]));
+  assert.equal(shown.filter((e) => e.role === 'assistant').length, 1, 'the reply once');
+  assert.ok(shown.find((e) => e.role === 'assistant').text.startsWith('000'), 'from its first chunk');
+});
+
+test('a read back from the second entry of the record\'s first line gives its first', async (t) => {
+  const dir = home(t);
+  const file = path.join(dir, 'first.jsonl');
+  fs.writeFileSync(file, `${line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Before the call' }, { type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls', fill: 'z'.repeat(300 * 1024) } }] } })}\n`);
+  const read = await readSessionTranscript({ agent: 'claude', file, limit: 1 });
+  assert.deepEqual(read.entries.map((e) => e.id), ['0.1']);
+  const back = await readSessionTranscript({ agent: 'claude', file, before: '0.1' });
+  assert.deepEqual([back.entries.map((e) => [e.id, e.text]), back.partial], [[['0', 'Before the call']], false]);
+});

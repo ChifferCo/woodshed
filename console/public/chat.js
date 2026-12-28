@@ -1416,7 +1416,8 @@
       record = { ...record, keepsEarlier: true };
       earlierRead = { id, before };
       earlierError = null;
-      drawThread(false);
+      // Only the top changes, here and in each redraw below: nothing new below, the reader's place kept.
+      drawThread(false, { keepPlace: true });
       let answer = null;
       let failed = null;
       const controller = new AbortController();
@@ -1436,6 +1437,13 @@
         // A statusd from before `before`, which answered the newest entries instead, or a copy that kept no more: the
         // note stays, with no button.
         record = { ...record, noEarlier: true };
+      } else if (!answer.entries?.length && answer.partial) {
+        // Nothing found in as far as one read goes back, with more before it (a long stretch the record shows nothing
+        // of): another click would read the same, so the button goes.
+        record = { ...record, noEarlier: true };
+        drawThread(false, { keepPlace: true });
+        speak('No earlier messages could be read');
+        return;
       } else if (record.entries[0]?.id === before) {
         const { record: next, added } = T.withEarlier(record, answer);
         record = next;
@@ -1443,7 +1451,7 @@
         speak(added ? `Loaded ${added} earlier message${added === 1 ? '' : 's'}` : 'No earlier messages');
         return;
       }
-      drawThread(false);
+      drawThread(false, { keepPlace: true });
     }
 
     // Under a reply or a bubble: when it was written, and Copy for its text as the record holds it (Markdown and all).

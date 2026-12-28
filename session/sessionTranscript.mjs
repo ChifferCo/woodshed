@@ -539,11 +539,26 @@ export function parseGrokUpdates(text, { partial = false, root, base = null } = 
   // The entry the next chunk of the same role adds to: any other update between them starts a new one. It keeps the id
   // of the line it began on.
   let open = null;
+  // A read that starts past the record's start (base > 0) may start in the middle of a message streamed over several
+  // lines: its first chunks are that message's end, whose id would be whichever chunk the read began on, another on each
+  // read. They are left out, up to the first other update or a chunk of the other role; a read back from the first
+  // entry kept gets the whole message, with the id of the line it began on.
+  let midway = base !== null && base > 0 ? '' : null;
   for (const r of numbered(text, partial, base, entries)) {
     const u = r?.params?.update;
     if (!u || typeof u.sessionUpdate !== 'string') continue;
     const at = unixAt(r.timestamp);
     const kind = u.sessionUpdate;
+    if (midway !== null) {
+      // A thought among the chunks is neither: skipped with them, it says nothing of whose message they are.
+      if (kind === 'agent_thought_chunk') continue;
+      const chunkRole = kind === 'user_message_chunk' ? 'user' : kind === 'agent_message_chunk' ? 'assistant' : null;
+      if (chunkRole && (midway === '' || midway === chunkRole)) {
+        midway = chunkRole;
+        continue;
+      }
+      midway = null;
+    }
     if (kind === 'user_message_chunk' || kind === 'agent_message_chunk') {
       const role = kind === 'user_message_chunk' ? 'user' : 'assistant';
       const said = ACP_TEXT(u.content);
@@ -941,10 +956,13 @@ async function entriesBefore(source, size, before, max, parse) {
     const byte = Buffer.isBuffer(source) ? source[at[0] - 1] : (await source.read({ buffer: Buffer.alloc(1), position: at[0] - 1 })).buffer[0];
     if (byte !== 0x0a) return { entries: [], partial: false };
   }
-  const end = Math.min(size, at[0] + AFTER_BYTES);
+  // The entries of the id's own line before it (an ordinal past 0) need that whole line: it is read through a chunk past
+  // its start, not just AFTER_BYTES, so a long tool input on it cannot cut the text before it.
+  const end = Math.min(size, at[0] + (at[1] > 0 ? TAIL_BYTES : AFTER_BYTES));
   let start = at[0];
   let entries = [];
-  for (let chunk = 1; chunk <= BEFORE_CHUNKS && start > 0; chunk++) {
+  // Once at least, at byte zero too: the first line's own entries before an ordinal.
+  for (let chunk = 1; chunk <= BEFORE_CHUNKS && (chunk === 1 || start > 0); chunk++) {
     start = Math.max(0, at[0] - chunk * TAIL_BYTES);
     // Read whole, from the new start to the end: a line the last chunk began in the middle of is joined to its start.
     const { buf, base } = await readLines(source, start, end);

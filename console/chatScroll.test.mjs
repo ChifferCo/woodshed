@@ -2107,3 +2107,31 @@ test('a read back that fails says why and keeps the button to try again', async 
   assert.equal(env.find(env.threadEl, 'chat-earlier-error'), null);
   assert.equal(env.findAll(env.threadEl, 'chat-bubble')[0].textContent, 'Message 0');
 });
+
+test('loading earlier messages marks nothing new below, and a read back that finds nothing yet says so and takes the button away', async () => {
+  const env = makeDom();
+  const { chat, scroller, find } = env;
+  scroller.clientHeight = 600;
+  tallThread(env);
+  const all = longRecord(700);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: all.slice(-300) });
+  env.setEarlier(backFrom(all));
+  chat.show({ id: 'u1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  scroller.scrollTop = 0;
+  scroller.dispatch('scroll');
+  const jumpWords = () => find(chat.el, 'chat-jump')?.textContent ?? '';
+  earlierButton(env).onclick();
+  assert.doesNotMatch(jumpWords(), /New messages below/, 'the button turning to Loading is not new below');
+  await env.flush();
+  assert.doesNotMatch(jumpWords(), /New messages below/, 'nor what was put above');
+
+  // A stretch of the record that holds no entry, as far as one read goes back, with more before it.
+  env.setEarlier(() => ({ agent: 'claude', entries: [], partial: true, writtenAt: 1000, earlier: true }));
+  earlierButton(env).onclick();
+  await env.flush();
+  await env.flush();
+  assert.equal(earlierButton(env), null);
+  assert.match(find(env.threadEl, 'chat-note').textContent, /^Older messages are left out/);
+  assert.equal(env.findAll(chat.el, 'sr-only').at(-1).textContent, 'No earlier messages could be read');
+});
