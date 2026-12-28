@@ -22,13 +22,22 @@ async function exists(file) {
 
 /**
  * @param {{dir: string, hosts: Iterable<string>, openssl?: string}} opts  `hosts` the names the leaves are for
- * @returns {{caPem: () => Promise<string>, leaf: (host: string) => Promise<{key: string, cert: string}>}}
+ * @returns {{caPem: () => Promise<string>, leaf: (host: string) => Promise<{key: string, cert: string}>,
+ *            settled: () => Promise<void>}}
  */
 export function createEgressCerts({ dir, hosts, openssl = 'openssl' }) {
   const allowed = new Set(hosts);
   const ca = { key: path.join(dir, 'egress-ca.key'), cert: path.join(dir, 'egress-ca.pem') };
   let ready = null;
   const leaves = new Map();
+  // What is being made now, each a promise that never rejects and is out of the set once it resolves.
+  const making = new Set();
+
+  function track(work) {
+    const done = work.then(() => {}, () => {}).then(() => { making.delete(done); });
+    making.add(done);
+    return work;
+  }
 
   async function run(args) {
     await execFileAsync(openssl, args, { timeout: 30_000 });
@@ -56,7 +65,7 @@ export function createEgressCerts({ dir, hosts, openssl = 'openssl' }) {
   }
 
   async function caReady() {
-    ready ??= makeCa().catch((err) => {
+    ready ??= track(makeCa()).catch((err) => {
       ready = null;
       throw new Error(`the egress proxy's certificate authority could not be made (is openssl installed?): ${String(err?.stderr || err?.message || err).trim().split('\n')[0]}`);
     });
@@ -89,8 +98,15 @@ export function createEgressCerts({ dir, hosts, openssl = 'openssl' }) {
     /** A key and certificate for one of `hosts`, made once and kept in memory. */
     leaf(host) {
       if (!allowed.has(host)) return Promise.reject(new Error(`no certificate is made for ${host}`));
-      if (!leaves.has(host)) leaves.set(host, makeLeaf(host).catch((err) => { leaves.delete(host); throw err; }));
+      if (!leaves.has(host)) leaves.set(host, track(makeLeaf(host)).catch((err) => { leaves.delete(host); throw err; }));
       return leaves.get(host);
+    },
+    /**
+     * Waits until nothing is being made, so nothing more is written into `dir` unless a certificate is asked for again.
+     * Never rejects: whoever asked for a certificate hears why it failed.
+     */
+    async settled() {
+      while (making.size) await Promise.all(making);
     },
   };
 }

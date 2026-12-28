@@ -48,3 +48,34 @@ test('a request still open at the grace period is cut off, and the console exits
   app.server.closeAllConnections();
   assert.ok((await hung) instanceof Error);
 });
+
+test('the exit waits for the stop\'s own work, while the servers take no new connection', async (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  const app = await serve((req, res) => res.end('ok'));
+  let finish;
+  const stop = () => new Promise((resolve) => { finish = () => { lines.push('work done'); resolve(); }; });
+  let exited = null;
+  const done = createShutdown({ servers: [app], stop, exit: (code) => { exited = code; } })('SIGTERM');
+  await assert.rejects(fetch(app.url), 'a new connection is refused meanwhile');
+  assert.equal(exited, null);
+  finish();
+  await done;
+  assert.equal(exited, 0);
+  assert.deepEqual(lines, ['console: stopping', 'work done', 'console: stopped']);
+});
+
+test('a stop that never finishes is cut off at the grace period, and one that fails does not keep the console', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const warned = t.mock.method(console, 'warn', () => {});
+  const failed = t.mock.method(console, 'error', () => {});
+  const startedAt = Date.now();
+  await createShutdown({ servers: [], stop: () => new Promise(() => {}), graceMs: 200, exit: () => {} })('SIGTERM');
+  const took = Date.now() - startedAt;
+  assert.ok(took >= 190 && took < 1_000, `it waited the grace period and no longer (${took} ms)`);
+  assert.equal(warned.mock.calls[0].arguments[0], 'console: background work still going at the stop, cut off');
+  let exited = null;
+  await createShutdown({ servers: [], stop: async () => { throw new Error('no'); }, exit: (code) => { exited = code; } })('SIGTERM');
+  assert.equal(exited, 0);
+  assert.equal(failed.mock.calls[0].arguments[0], 'console: loops not stopped');
+});

@@ -515,8 +515,9 @@ A console that restarts (each redeploy, a crash, the box rebooting) is away for 
 it: their calls to the session API that are safe to repeat (`/settings`, `/home/restore`, `/attachments`,
 `/progress`, `/github-token`, and the settings pull at start) try again for about 40 s on anything but a 4xx. `/answer`
 is not repeated, since it posts to Slack. On SIGTERM, which Docker sends before a redeploy's restart, the console
-(`shutdown.mjs`) stops its loops and takes no new connection, lets the requests in flight answer, and exits within 7 s,
-inside Docker's 10: it logs `console: stopping`, then `console: stopped`. Terminals and tunnels are cut and reconnect.
+(`shutdown.mjs`) stops its loops and takes no new connection, lets the requests in flight answer and an egress
+certificate being made finish, and exits within 7 s, inside Docker's 10: it logs `console: stopping`, then
+`console: stopped`. Terminals and tunnels are cut and reconnect.
 
 ## Session states
 
@@ -2992,9 +2993,12 @@ still lists the shared sessions each person started, since nobody can be assigne
 `console/installation.mjs` is one console without its servers: `createInstallation` builds the fleet, GitHub clients,
 secrets, settings, pages and session API from a config in `loadConfig`'s shape and the services that hold its data and
 run its sessions, and returns `handle` and `upgrade` for the console's server, `sessionApi` for the session API's, and
-`start` and `stop` for its loops. `startConsole` builds one from the environment and serves it. Another program can
-build one from services of its own (a `store` from `openServiceStore` over its own load and save, a launcher, secret
-and home stores in the providers' shapes) and serve it from its own servers. It can also pass:
+`start` and `stop` for its loops. `stop` is async: await it before removing or reusing the state folder, since it
+resolves once the egress proxy's certificates being made there are done (each `openssl` run is given 30 s at most).
+It does not wait for a loop's run already under way or for the OIDC signing key's file, which may still write there.
+`startConsole` builds one from the environment and serves it. Another program can build one from services of its own (a
+`store` from `openServiceStore` over its own load and save, a launcher, secret and home stores in the providers' shapes)
+and serve it from its own servers. It can also pass:
 
 - `trusted: {userFor(headers)}`: who the request is from, where the program signs people in itself, as a hosted-mode
   proxy's header says on a single console.
