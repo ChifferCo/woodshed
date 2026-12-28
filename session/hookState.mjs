@@ -123,10 +123,17 @@ const WAITING_JOB_RE = new RegExp([
   String.raw`\bwoodshed-session\s+(send|agent)\b[\s\S]*\s--wait\b`,
 ].join('|'));
 
+// A test runner in watch mode never ends, as a dev server does not: `node --test --watch`, `jest --watchAll`,
+// `bun test --watch`, `pytest-watch` (ptw). `gh run watch` is no flag and ends with its run, so it stays a job.
+const NEVER_ENDS_RE = /(?:^|\s)--watch(?:All)?\b|\bpytest-watch\b|\bptw\b/;
+
 function waitingShells(payload) {
   if (eventOf(payload) !== 'Stop') return [];
   const tasks = Array.isArray(payload?.background_tasks) ? payload.background_tasks : [];
-  return tasks.filter((t) => t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(String(t?.command ?? '')));
+  return tasks.filter((t) => {
+    const command = String(t?.command ?? '');
+    return t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(command) && !NEVER_ENDS_RE.test(command);
+  });
 }
 
 /** @returns {number}  the background shells still waiting on a job when claude's turn ends */

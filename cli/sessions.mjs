@@ -1251,7 +1251,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
   const entryText = (e) => `[${e.role === 'assistant' ? 'said' : 'asked'}${timeOf(e.at)}] ${e.text.trim().slice(0, 20_000).split(/\r?\n/).map((line) => printable(line, 20_000)).join('\n')}`;
 
   // 0 done with its turn, 2 it needs you (a message still held behind its question too), 1 it stopped first or never took the message up.
-  const turnCode = ({ s: x, ended, noReply }) => (ended || noReply ? EXIT.failed : x.state === 'needs-you' ? EXIT.waiting : EXIT.done);
+  // Waiting on the person as `get` and `wait` say it: a question its last message ends on is theirs to answer too.
+  const turnCode = ({ s: x, ended, noReply }) => (ended || noReply ? EXIT.failed : stateOf(x).key === 'needs-you' ? EXIT.waiting : EXIT.done);
 
   function turnLine(x, { ended, noReply, stillHeld }) {
     if (stillHeld) return `Session ${id} needs you: your message is held until it is answered, on the console or with woodshed session connect ${id}.`;

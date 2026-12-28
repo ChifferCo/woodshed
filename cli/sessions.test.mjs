@@ -2021,6 +2021,14 @@ test('session send --wait types a message in, waits for the turn on it, and prin
   assert.equal(held.code, EXIT.done, held.err);
   assert.match(held.out, /^Held for session c0c0aa01: .+\nSession c0c0aa01 is done\.\n\[said \d\d:\d\d\] Its answer\.\n$/);
 
+  // A turn that ends on a question is waiting on its person, as get and wait say it.
+  steps.push(() => { session.state = 'working'; said('user', 'And the CI?', 0); });
+  steps.push(() => { Object.assign(session, { state: 'done', asks: true, question: 'Shall I start sessions to fix the flaky tests?' }); said('assistant', 'Shall I start sessions to fix the flaky tests?', 1); });
+  const question = await c.run(['session', 'send', 'c0c0aa01', 'And the CI?', '--wait']);
+  assert.equal(question.code, EXIT.waiting, question.err);
+  assert.match(question.out, /Shall I start sessions to fix the flaky tests\?/);
+  Object.assign(session, { asks: false, question: null });
+
   // Held behind a question only its person can answer: said, not waited on, and the message left in line.
   session.state = 'working';
   steps.push(() => { session.state = 'needs-you'; });
