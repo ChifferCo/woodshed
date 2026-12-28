@@ -3675,8 +3675,8 @@ export function createFleet({
 
   /**
    * One of a QA run's screenshots, a test case's last or the one at its failure: kept as the poster is, at a name nobody
-   * can guess, for the QA comment to show under its test case. One the comment would not show (no public run and no
-   * console address, as on a repo whose project file says `consoleLinks: false`: qaRecordingLinks) is not kept, since
+   * can guess, for the QA comment to show under its test case. One the comment would not show (no address for it, as
+   * qaRecordingLinks decides: a repo whose project file says `consoleLinks: false`, or a console with none) is not kept, since
    * it would still open with no sign-in for 14 days; the session then sends no more.
    * @param {object} session
    * @param {Buffer} png
@@ -3685,7 +3685,7 @@ export function createFleet({
    */
   async function qaScreenshot(session, png, name) {
     if (!qaRecordings) throw new Error('this console keeps no QA recordings');
-    if (!session.qa.share && !(await consoleUrlOf(projectFor(config, session)))) {
+    if (!(session.qa.share ? config.publicUrl : await consoleUrlOf(projectFor(config, session)))) {
       console.log('fleet: QA screenshot not kept, the comment shows none', { id: session.id, number: session.number, name });
       return { saved: false, why: 'the QA comment on this repo names no console address, so it shows no screenshot' };
     }

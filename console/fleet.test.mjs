@@ -3496,6 +3496,10 @@ test('a QA run on a repo whose project file says consoleLinks: false keeps no sc
   const [shared] = pub.fleet.sessions();
   assert.deepEqual(await pub.fleet.qaScreenshot(shared, Buffer.from('png2'), 'TC-1-final'), { saved: true });
   assert.deepEqual(saved, ['png2']);
+  // Unless the console has no public address at all, when its comment shows none either.
+  pub.config.publicUrl = '';
+  assert.equal((await pub.fleet.qaScreenshot(shared, Buffer.from('png3'), 'TC-2-final')).saved, false);
+  assert.deepEqual(saved, ['png2']);
 });
 
 test('a public repo\'s QA run links its videos with no sign-in, while its comments still name no console otherwise', async () => {
