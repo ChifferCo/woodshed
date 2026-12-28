@@ -38,7 +38,11 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 const [format, dir, repo, ...flags] = process.argv.slice(2);
-const now = () => new Date().toISOString();
+// How far back the seeded conversation is written: yesterday, this morning, then a few minutes ago, so Chat draws its
+// day and pause lines over it. What the pane writes as it runs is now.
+let backdate = 0;
+const nowMs = () => Date.now() - backdate;
+const now = () => new Date(nowMs()).toISOString();
 const named = flags.indexOf('--session-id');
 const id = named !== -1 && /^[0-9a-f-]{36}$/.test(flags[named + 1] ?? '') ? flags[named + 1] : crypto.randomUUID();
 let file;
@@ -84,17 +88,17 @@ if (format === 'grok') {
 const held = format === 'codex' ? fs.openSync(file, 'a') : null;
 const write = (record) => (held !== null ? fs.writeSync(held, `${JSON.stringify(record)}\n`) : fs.appendFileSync(file, `${JSON.stringify(record)}\n`));
 // A Grok Build update, in its envelope.
-const update = (u) => write({ timestamp: Date.now() / 1000, method: 'session/update', params: { sessionId: id, update: u } });
+const update = (u) => write({ timestamp: nowMs() / 1000, method: 'session/update', params: { sessionId: id, update: u } });
 // OpenCode's rows: a message, a part of the newest one, and the session's last change.
 function ocMessage(role, extra = {}) {
-  const t = Date.now();
+  const t = nowMs();
   oc.message = oc.next('msg');
   oc.db.prepare('INSERT INTO message VALUES (?,?,?,?,?)').run(oc.message, oc.sessionId, t, t, JSON.stringify({ role, time: { created: t }, ...extra }));
   oc.db.prepare('UPDATE session SET time_updated = ? WHERE id = ?').run(t, oc.sessionId);
 }
 function ocPart(data) {
   if (!oc.message) ocMessage('assistant');
-  const t = Date.now();
+  const t = nowMs();
   oc.db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(oc.next('prt'), oc.message, oc.sessionId, t, t, JSON.stringify(data));
   oc.db.prepare('UPDATE session SET time_updated = ? WHERE id = ?').run(t, oc.sessionId);
 }
@@ -108,7 +112,7 @@ function said(role, text) {
     for (const chunk of [text.slice(0, half), text.slice(half)]) if (chunk) update({ sessionUpdate: role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', content: { type: 'text', text: chunk } });
   } else if (format === 'opencode') {
     if (role === 'user' || !oc.message) ocMessage(role);
-    ocPart({ type: 'text', text, time: { start: Date.now(), end: Date.now() } });
+    ocPart({ type: 'text', text, time: { start: nowMs(), end: nowMs() } });
     // The person's next message starts the agent's reply in a message of its own.
     if (role === 'user') oc.message = null;
   } else if (format === 'codex') {
@@ -142,7 +146,7 @@ function ran(tool, input, failed = false) {
       : tool === 'Edit' ? ['edit', { filePath, oldString: input.old, newString: input.new }]
         : tool === 'Script' ? ['write', { filePath, content: `${input.lines.join('\n')}\n` }]
           : ['bash', { command: input, description: 'Run the tests' }];
-    const t = Date.now();
+    const t = nowMs();
     ocPart({ type: 'tool', tool: name, callID: callId, state: failed
       ? { status: 'error', input: args, error: 'exit code 1', time: { start: t, end: t } }
       : { status: 'completed', input: args, output: 'ok', title: name, metadata: {}, time: { start: t, end: t } } });
@@ -201,6 +205,7 @@ const fresh = process.env.DEV_CHAT_AGENT_FRESH === '1' || Boolean(process.env.WO
 if (format === 'codex' && !fresh) write({ timestamp: now(), type: 'session_meta', payload: { id, cwd: repo } });
 if (!fresh) pastConversation();
 function pastConversation() {
+  backdate = 26 * 3_600_000;
   said('user', 'Why do webhook deliveries fail after a deploy?');
   ran('Read', 'console/webhookDispatch.mjs');
   ran('Bash', 'rg -n "retry" console/webhookDispatch.mjs');
@@ -224,16 +229,19 @@ function pastConversation() {
     'The backoff is in `console/webhookDispatch.mjs`:',
     '',
     '```js',
+    '// Each wait is how long the dispatcher sleeps before it tries the same delivery again, so a console that is away for a deploy is back before the last try.',
     'const BACKOFF_MS = [2_000, 4_000, 8_000];',
     'await sleep(BACKOFF_MS[attempt] ?? BACKOFF_MS.at(-1));',
     '```',
     '',
     'See https://docs.github.com/en/webhooks for how GitHub retries on its side.',
   ].join('\n'));
+  backdate = 3 * 3_600_000;
   said('user', 'Make it back off for longer');
   ran('Edit', edit('[2_000, 4_000, 8_000]', '[5_000, 15_000, 45_000]'));
   ran('Bash', 'node --test console/webhookDispatch.test.mjs');
   said('assistant', 'Changed the backoff to 5 s, 15 s and 45 s (`console/webhookDispatch.mjs:42`). The tests pass.');
+  backdate = 5 * 60_000;
   said('user', 'how does the redaction in the other PR work?');
   ran('Bash', 'gh pr view 128 --repo example-org/example-repo');
   // A long reply as agents write them: bold leads, a link inside bold, a list nested under an item, code in prose.
@@ -260,6 +268,7 @@ function pastConversation() {
   ].join('\n'));
   // A session that ends on a question it asks (devChatSession.mjs, lastSaid), as Home's Needs you shows one.
   if (process.env.DEV_CHAT_AGENT_LAST_SAID) said('assistant', process.env.DEV_CHAT_AGENT_LAST_SAID);
+  backdate = 0;
 }
 
 // ---- The pane.

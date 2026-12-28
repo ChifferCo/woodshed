@@ -8,13 +8,27 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   it, and the rest after the last. They are no part of the conversation and are never sent to the agent: Home's, of
   what moved among the person's sessions, are its only ones. The Chat tab has none.
 
+- **A day line**: before the thread's first item, and wherever two items are more than half an hour apart or on two
+  days, a note's words (`meta` mono, 11.5px) centred between two `line-soft` rules: `Today · 09:12`, `Yesterday ·
+  18:40`, or for an older day its date (`Mon, 21 Dec · 09:12`, with the year when not this one's), in the reader's own
+  clock. It is no part of the conversation, and a redraw keeps it as it keeps the items.
+- **When a message was written, and its Copy**: under each of the person's bubbles (at its right) and each agent reply
+  (at its left), in the gap before the next item, the time in `meta` mono 11px (the whole date as its tooltip) and a
+  quiet **Copy** in `sub`, `slate` under the pointer, which copies the text as the record holds it (a reply's
+  Markdown, unrendered) and says `Copied` in a toast. Shown on hover and while Copy has the keyboard's focus (it is the
+  line's tab stop); always on a phone, and wherever the pointer cannot hover, where Copy is a finger's size.
 - **The person's message**: on the right, at most 85% of the column, a bubble on `slate-tint` with a `line` border and
   `radius 14 14 4 14`, `ink` text as typed (line breaks kept). One sent from the page that the record does not hold yet
-  has a dashed border and a `meta` mono line under it: `Sending…`, then `Sent, waiting for claude`, or, while the console holds it because the agent is busy, `Not sent yet: it goes in when claude is back at its prompt`, which stays until the agent's record holds it. A held one the session could not take safely (it came back on a
-  statusd that types blind) says `Not sent: this session runs a Woodshed that cannot send safely. Type it in the TUI
-  tab`, and one sent with no answer in time `No answer in time: it may have gone in…`; each goes ten minutes on. One whose
-  answer could not be read says `Sent, with no word back…`, and waits, as a held one does, until the console says;
-  if the console never held it, `No word from the console: it went in, or never reached it…`, for ten minutes.
+  has a dashed border and a short `meta` mono tag under it: `Sending…`, then `Sent, waiting for claude`; while the
+  console holds it because the agent is busy, `Held · goes in after this turn`; `In claude's box` for one a prompt left
+  in the agent's box; `Not confirmed` for one whose answer could not be read or came too late; `Not sent` for one the
+  session could not take safely. Each but the first two has a quiet **Why?** after it, `sub` and underlined in `line`
+  (`slate` once open), which opens the whole sentence under the tag, `sub` 12.5px, right-aligned, and stays open as the
+  bubble is drawn again: `Not sent yet: it goes in when claude is back at its prompt` (it stays until the agent's
+  record holds it), `In claude's box, not sent: send or clear it in the TUI tab`, `Sent, with no word back on whether
+  it went in or waits…` (it waits, as a held one does, until the console says), `No answer in time: it may have gone
+  in…` and `Not known whether it went in…` (ten minutes), `Not sent: this session runs a Woodshed that cannot send
+  safely. Type it in the TUI tab` (ten minutes).
 - **A message from another session** of the person's (`woodshed-session send` or `reply`): never the person's bubble.
   A box across the column on `ground`, a `line` border with a 3px `slate` rule on the left (`radius 8`). Its head is
   `From <the session's name>` in `ink` 600, the name a `slate` link to that session, and at the right how it is related
@@ -28,7 +42,9 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   what leads stands out: bold (700), emphasis, headings (16.5px 700) and inline code are `ink`. Markdown is drawn:
   lists with `meta` markers, a list indented under an item nested in it with a ◦, quotes with a 3px `line` rule in
   `sub`, inline code on `slate-tint` with no border, tables with `stopped` heads, and fenced code in a `line` box
-  (`radius 8`) whose head is the language in `meta` mono and a `slate` **Copy**. Links are `slate`, underlined at half
+  (`radius 8`) whose head is the language in `meta` mono, a quiet **Wrap** in `sub` and a `slate` **Copy**. Wrap
+  (`aria-pressed`) wraps the block's long lines in place of scrolling them, `slate` on `slate-tint` while on, and a
+  block stays wrapped as its reply is drawn again. Links are `slate`, underlined at half
   strength, and only http(s) or mailto; a link or code inside bold is drawn as one.
 - **A work log**: the tool calls between two messages, one box on `stopped` with a `line` border (`radius 8`). Its
   line is a ▸ then what was done, in words (`Ran 3 commands, edited 2 files`), `ink` 600, and `N failed` in `bad` mono
@@ -86,7 +102,9 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   `claude is at work, and Chat cannot read its conversation yet` in `ink` and a `sub` line that it continues in the
   TUI tab, a `slate` link. Never an empty thread that says nothing.
 - **The status line**, over the composer: a word, never a colour alone. `Working` in `slate` 600 with the `slate` ring
-  and the turn's clock in `meta` mono. `Needs you` is the only `wait`: a `wait` border round the line, the word in
+  and the turn's clock in `meta` mono, then what it is doing: the running turn's newest tool call as its work log
+  reads it, in `sub` mono 11.5px, cut to the line's width (`· running node --test …`, `· editing console/style.css`);
+  none while it writes its reply. The status region says `claude is working` once a turn, never each call. `Needs you` is the only `wait`: a `wait` border round the line, the word in
   `wait`, what is asked in `sub`, and an outlined `wait` button. For a question above it reads `claude asks above: pick
   your answers there` with **TUI tab**; for anything else it cannot answer here, **Answer in the TUI tab**. `Claude
   exited` in `ink`. `Not sent` in `ink` when text waits in the agent's box at its prompt (a draft in the TUI tab, or a
@@ -126,7 +144,9 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   composer) and **Approve plan** (claude's `Yes, manually approve edits`, so each edit still asks).
 - **The composer**: a `line` box on `ground`, `radius 12`, `amber` border while focused (the focus ring). The field has
   no border of its own, 15px (16px on a phone, which iOS will not zoom). Under it: the agent's name in a mono `line`
-  pill, a `meta` hint (`Enter to send · Shift+Enter for a new line`, none on a phone), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
+  pill only where the box's words do not name it (Home's orchestrator's, `Ask about your sessions…`; `Message claude`
+  says it everywhere else), a `meta` hint (`Enter to send · Shift+Enter for a new line` while the box has the focus;
+  `Sent when claude ends this turn` while the agent works, focus or not; none on a phone), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
   the mic, `bad` while it listens), **■** Stop, outlined on `ground`, only while the agent works, and Send, the arrow on
   `action` with `action-ink`: the view's one primary action. Send is `chip-count` with `meta` while there is nothing to
   send. Files waiting to go are mono chips on `chip-count` over the field. A message the console refuses (a session

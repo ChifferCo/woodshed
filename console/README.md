@@ -183,7 +183,10 @@ link to the **Diff** tab, which has the whole branch.
 The composer under it sends with Enter (Shift+Enter is a new line; on a phone Return is a new line and the arrow
 sends), takes files from **📎**, a paste or a drop (to `/tmp/uploads`, their paths added to the message), dictation
 where the browser has it, and keeps its draft with the phone's message box. A message shows as sent until the record
-holds it. While the agent works the line over the composer says **Working** with its clock, from the console's state
+holds it, with a short tag (`Held · goes in after this turn`) and a **Why?** that opens the whole reason. Each reply and
+each of the person's messages shows when it was written, and **Copy** for its raw text, on hover or focus (always on a
+phone); a line marks a new day or a pause of over half an hour, and a code block has **Wrap** beside its Copy.
+While the agent works the line over the composer says **Working** with its clock and its newest tool call, from the console's state
 or sooner from the record (a turn that ends on the person or a tool, written in the last 90 s and after the console
 last said it settled), and **■** stops the turn: `POST /api/sessions/<id>/interrupt`, which types Esc into the agent's
 pane (`console: agent interrupted from the page`). claude's questions (AskUserQuestion) are answered in their card:
