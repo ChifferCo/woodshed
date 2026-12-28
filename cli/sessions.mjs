@@ -1059,8 +1059,10 @@ export async function sessionCommand({ origin, rest }, ctx) {
     }
     if (!shown.length) say('No sessions match.');
     else sayTable(shown, login);
-    if (matched > shown.length) say(`${shown.length} of ${matched} shown: raise --limit, or narrow the list.`);
-    if (asOf) say(`As of ${asOf}: pass it as --since for what changed after.`);
+    // Only a whole answer may move a check on to its asOf: one --limit cut leaves out sessions that changed in the window,
+    // which a check from asOf on would skip unless they change again.
+    if (matched > shown.length) say(`${shown.length} of ${matched} shown: raise --limit, or narrow the list. Ask for the same window again without the limit before moving --since on to ${asOf ?? 'its asOf'}.`);
+    else if (asOf) say(`As of ${asOf}: pass it as --since for what changed after.`);
     return EXIT.done;
   }
 

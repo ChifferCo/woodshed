@@ -471,8 +471,9 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
   assert.deepEqual([limited.lines[0].matched, limited.lines[0].truncated], [4, true]);
   const text = await c.run(['session', 'list', '--mine', '--limit', '2']);
   assert.match(text.out, /^ID +STATE/);
-  assert.match(text.out, /2 of 4 shown: raise --limit/);
-  assert.match(text.out, /As of \d{4}-\d{2}-\d{2}T[\d:.]+Z: pass it as --since/);
+  assert.match(text.out, /2 of 4 shown: raise --limit, or narrow the list\. Ask for the same window again without the limit before moving --since on to \d{4}-/);
+  assert.doesNotMatch(text.out, /pass it as --since/, 'a cut answer never says to move on to its asOf');
+  assert.match((await c.run(['session', 'list', '--mine'])).out, /As of \d{4}-\d{2}-\d{2}T[\d:.]+Z: pass it as --since/, 'a whole one does');
 
   const brief = await c.run(['session', 'list', '--mine', '--brief', '--json']);
   const one = brief.lines[0].sessions.find((s) => s.id === 'adad0012');

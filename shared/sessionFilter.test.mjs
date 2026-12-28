@@ -93,6 +93,8 @@ test('changedAtOf is the latest of the stamp and the record\'s own times, and ch
   assert.equal(changesListed({ ...s, prUrls: ['a'] }, { prUrls: ['a', 'b'] }), true, 'a second pull request, its first unchanged');
   assert.equal(changesListed({ ...s, branch: 'one' }, { branch: 'two' }), true, 'a branch switch');
   assert.equal(changesListed(s, { extendedUntil: iso(T0) }), true, 'its pause put off');
+  assert.equal(changesListed(s, { startedFrom: 'aaaa0001' }), true, 'put under another session');
+  assert.equal(changesListed({ ...s, startedFrom: 'aaaa0001' }, { startedApart: true }), true, 'taken out of its group');
   assert.equal(changesListed({ ...s, asks: [] }, { asks: [{ id: 'q1' }] }), true, 'a question asked');
 });
 

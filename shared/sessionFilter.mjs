@@ -44,12 +44,12 @@ export const LIMIT_MAX = 500;
 
 // The record's fields whose change is a change to a reader of the list: its status, its agent's state, its name, who
 // has it, what it waits on (a question it asked, a job its shells run), its branch, its pull requests and verdict, its
-// app, when it pauses (extended), and how it ended. A pull request's checks and review, which the console reads from
+// app, when it pauses (extended), the session that started it (Put under, or taken out of its group), and how it ended. A pull request's checks and review, which the console reads from
 // GitHub apart from the session's record (prChips.mjs), are not the session changing: --since does not follow them.
 export const CHANGE_FIELDS = [
   'status', 'state', 'title', 'assignee', 'branch', 'prUrl', 'prUrls', 'app', 'error', 'stopReason', 'stoppedBy', 'prClosedAt',
   'slackPostedAt', 'cleanedAt', 'askedAt', 'asks', 'question', 'jobs', 'shells', 'extendedUntil', 'kept', 'taintedAt', 'memory',
-  'review', 'qa',
+  'review', 'qa', 'startedFrom', 'startedApart',
 ];
 
 const LIVE = new Set(['queued', 'starting', 'running', 'stopping']);
