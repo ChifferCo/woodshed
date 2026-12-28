@@ -19,9 +19,15 @@
 //   woodshed-session image [--wait [--timeout M]] [--json]
 //   woodshed-session todo add "<title>" [--link <url>]... [--for <login>] [--notes "..."]
 //   woodshed-session todo list [--json]
+//   woodshed-session todo show <id> | edit <id> [--title T] [--notes N] [--project P]
+//   woodshed-session todo step <id> add "<text>" | done <n> | open <n> | remove <n>
+//   woodshed-session todo link <id> <url> | unlink <id> <url> | hand-over <id> <login> [--note N]
+//   woodshed-session todo done <id> [--when-merged] | reopen <id> | remove <id>
+//   woodshed-session todo start <id> ["prompt" | --prompt-file F] [--separate] [--name N] [--repo R] [--agent A] [--model M] [--effort E]
 //
 // `todo` is the person's todos (console/todos/store.mjs), through the same start token: one added here is their own (or
 // another member's with --for), and says it came from this session, or from the person's orchestrator when this is it.
+// The rest do what the Todos drawer does to one of the person's own todos, as them.
 // Both need the person's Todos switch on My settings on, and --for that member's.
 //
 // `image` is any session's, not only a My Woodshed one's: it asks the session API's GET /image-builds with the session's
@@ -108,7 +114,21 @@ Commands:
       --for <login>      another member's todo instead
       --notes "<text>"   more than the title
   todo list              your person's open and recently done todos
-                         (todo needs your person's Todos switch on My settings on, and --for that member's)
+  todo show <id>         one todo: its notes, steps, links and sessions
+  todo edit <id>         change its --title, --notes or --project
+  todo step <id> add "<text>" | done <n> | open <n> | remove <n>
+                         its steps, numbered from 1 as todo show lists them
+  todo link <id> <url>, todo unlink <id> <url>
+  todo hand-over <id> <login> [--note "<text>"]
+                         make it another member's own
+  todo done <id>         mark it done, once this session did the work
+      --when-merged      not now: once this session's pull request merges, the console ticks it (it ties the
+                         todo to this session, as one started from it is)
+  todo reopen <id>, todo remove <id>
+  todo start <id> ["prompt" | --prompt-file F]
+                         start a session on it, as new does (--separate, --name, --repo, --agent, --model, --effort),
+                         linked to the todo. Its prompt is the todo's title and notes, or what you give in their
+                         place (put what the notes say in it if it matters), then the open steps and the links
   --json                 print the console's answer as JSON`;
 
 class Refused extends Error {}
@@ -118,7 +138,7 @@ export function parseArgs(argv) {
   const [command = null, ...words] = argv;
   const flags = { json: false };
   const args = [];
-  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout', '--tab', '--for', '--notes']);
+  const takes = new Set(['--branch', '--repo', '--name', '--agent', '--model', '--effort', '--prompt-file', '--last', '--since', '--timeout', '--tab', '--for', '--notes', '--title', '--project', '--note']);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     if (word === '--') {
@@ -132,6 +152,7 @@ export function parseArgs(argv) {
     else if (word === '--all') flags.all = true;
     else if (word === '--separate') flags.separate = true;
     else if (word === '--question') flags.question = true;
+    else if (word === '--when-merged') flags.whenMerged = true;
     else if (word === '--link') {
       if (i + 1 >= words.length) throw new Refused('--link needs a value');
       flags.links = [...(flags.links ?? []), words[++i]];
@@ -172,6 +193,19 @@ export function describe(s) {
 // eslint-disable-next-line no-control-regex
 const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const plain = (text, most = 500) => String(text ?? '').replace(UNPRINTABLE_RE, ' ').slice(0, most);
+
+const TODO_SUBS = ['show', 'edit', 'step', 'link', 'unlink', 'hand-over', 'done', 'reopen', 'remove', 'start'];
+const TODO_ID_RE = /^[0-9a-f]{8}$/;
+const todoLine = (t) => `${plain(t.id, 8)}  ${plain(t.title, 300)}`;
+
+/** @returns {string[]}  what `todo show` prints of one todo: its list lines, then its notes and numbered steps */
+export function todoDetail(t) {
+  const lines = todoLines(t);
+  if (t.project) lines.splice(1, 0, `  project: ${plain(t.project, 100)}`);
+  if (t.notes) lines.push('  notes:', ...String(t.notes).split('\n').slice(0, 40).map((l) => `    ${plain(l, 500)}`));
+  (t.steps ?? []).forEach((st, i) => lines.push(`  ${i + 1}. [${st.done ? 'x' : ' '}] ${plain(st.text, 500)}`));
+  return lines;
+}
 
 /** @returns {string[]}  the lines `todo list` prints for one todo, with no control character of what was typed */
 export function todoLines(t) {
@@ -298,7 +332,88 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       say(`Added to ${plain(whose, 60)}: ${plain(todo.id, 8)}  ${plain(todo.title, 300)}`);
       return 0;
     }
-    throw new Refused('woodshed-session todo add "<title>" [--link <url>] [--for <login>] | todo list');
+    const [id, ...more] = rest;
+    const usage = 'woodshed-session todo add | list | show | edit | step | link | unlink | hand-over | done | reopen | remove | start: woodshed-session --help says how';
+    if (!TODO_SUBS.includes(sub)) throw new Refused(usage);
+    if (!TODO_ID_RE.test(id ?? '')) throw new Refused(`give the todo's id, from todo list: woodshed-session todo ${sub} <id>`);
+    const path = `/todos/${id}`;
+    const said = (answer, line) => (flags.json ? say(JSON.stringify(answer)) : say(line), 0);
+    const exactly = (n, form) => {
+      if (more.length !== n) throw new Refused(`woodshed-session todo ${sub} ${form}`);
+    };
+    if (sub === 'show') {
+      exactly(0, '<id>');
+      const answer = await call('GET', path);
+      return said(answer, todoDetail(answer.todo).join('\n'));
+    }
+    if (sub === 'edit') {
+      exactly(0, '<id> [--title "<title>"] [--notes "<text>"] [--project <name>]');
+      const patch = {
+        ...(flags.title !== undefined ? { title: flags.title } : {}), ...(flags.notes !== undefined ? { notes: flags.notes } : {}),
+        ...(flags.project !== undefined ? { project: flags.project || null } : {}),
+      };
+      if (!Object.keys(patch).length) throw new Refused('give --title, --notes or --project');
+      const answer = await call('POST', path, patch);
+      return said(answer, `Changed: ${todoLine(answer.todo)}`);
+    }
+    if (sub === 'step') {
+      // One step at a time on the console (POST /todos/<id>/steps), never the whole list put back: a step the drawer
+      // changed meanwhile is kept. A numbered step is sent with its text as read, which the console checks.
+      const [verb, ...words] = more;
+      let change;
+      if (verb === 'add') {
+        const textOf = words.join(' ').trim();
+        if (!textOf) throw new Refused('woodshed-session todo step <id> add "<text>"');
+        change = { add: textOf };
+      } else if (['done', 'open', 'remove'].includes(verb)) {
+        const { todo } = await call('GET', path);
+        const n = Number(words[0]);
+        if (words.length !== 1 || !Number.isInteger(n) || n < 1 || n > todo.steps.length) throw new Refused(`give the step's number, 1 to ${todo.steps.length}: woodshed-session todo step <id> ${verb} <n>`);
+        change = { index: n - 1, text: todo.steps[n - 1].text, ...(verb === 'remove' ? { remove: true } : { done: verb === 'done' }) };
+      } else throw new Refused('woodshed-session todo step <id> add "<text>" | done <n> | open <n> | remove <n>');
+      const answer = await call('POST', `${path}/steps`, change);
+      return said(answer, todoDetail(answer.todo).join('\n'));
+    }
+    if (sub === 'link' || sub === 'unlink') {
+      exactly(1, '<id> <url>');
+      const answer = await call('POST', `${path}/${sub === 'link' ? 'links' : 'links/remove'}`, { url: more[0] });
+      return said(answer, `${sub === 'link' ? 'Linked' : 'Unlinked'}: ${todoLine(answer.todo)}`);
+    }
+    if (sub === 'hand-over') {
+      exactly(1, '<id> <login> [--note "<text>"]');
+      if (!/^@?[A-Za-z0-9-]{1,39}$/.test(more[0])) throw new Refused('give the GitHub login to hand it to');
+      const answer = await call('POST', `${path}/hand-over`, { to: more[0].replace(/^@/, ''), ...(flags.note ? { note: flags.note } : {}) });
+      return said(answer, `Handed to @${plain(answer.todo.owner, 39)}: ${todoLine(answer.todo)}`);
+    }
+    if (sub === 'done' || sub === 'reopen') {
+      exactly(0, sub === 'done' ? '<id> [--when-merged]' : '<id>');
+      const answer = await call('POST', `${path}/done`, sub === 'reopen' ? { done: false } : { when: flags.whenMerged ? 'merged' : 'now' });
+      const { todo } = answer;
+      if (todo.doneAt) return said(answer, `Done: ${todoLine(todo)}`);
+      if (answer.whenMerged) return said(answer, `Tied to this session: ${todoLine(todo)}\nThe console marks it done once this session's pull request merges.`);
+      return said(answer, `Open again: ${todoLine(todo)}`);
+    }
+    if (sub === 'remove') {
+      exactly(0, '<id>');
+      const answer = await call('POST', `${path}/remove`, {});
+      return said(answer, `Removed todo ${plain(id, 8)}`);
+    }
+    // start
+    if (flags.agent && !AGENT_IDS.includes(flags.agent)) throw new Refused(`--agent is ${AGENT_IDS.join(', ')}`);
+    const prompt = more.length || flags.promptFile ? await words2text(more, 'give the prompt in quotes, --prompt-file <file>, or nothing for the todo alone') : '';
+    const answer = await call('POST', `${path}/start`, {
+      ...(prompt ? { prompt } : {}), ...(flags.repo ? { project: flags.repo } : {}), ...(flags.name ? { name: flags.name } : {}),
+      ...(flags.agent ? { agent: flags.agent } : {}), ...(flags.model ? { model: flags.model } : {}), ...(flags.effort ? { effort: flags.effort } : {}),
+      ...(flags.separate ? { separate: true } : {}),
+    });
+    const { session } = answer;
+    return said(answer, [
+      `Started session ${session.id} on the todo ${plain(id, 8)}${session.title ? `: ${plain(session.title, 200)}` : ''}, ${session.separate ? 'on its own' : 'as part of this session\'s work'}`,
+      `  ${session.url}`,
+      ...(answer.notLinked ? [`  ${plain(answer.notLinked, 300)}`] : []),
+      `Follow it with: woodshed-session get ${session.id}`,
+    ].join('\n'));
+
   }
 
   // ---- agents beside this session's own (console/sessionStarts.mjs /agents, statusd's agents.mjs) ----

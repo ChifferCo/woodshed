@@ -39,7 +39,7 @@ export function todoPrompt(todo, typed = '') {
   if (open.length) lines.push('', 'Steps still open:', ...open.map((st) => `- ${st.text}`));
   if (todo.links.length) lines.push('', 'Linked:', ...todo.links.map((l) => `- ${(HOW_TO_READ[l.kind] ?? HOW_TO_READ.web)(l)}`));
   const issues = todo.links.filter((l) => l.kind === 'github' && l.ref.type === 'issue');
-  lines.push('', `This session was started from the todo "${todo.title}".${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`${issues.map((l) => `Closes ${l.ref.repo}#${l.ref.number}`).join(', ')}\`: GitHub needs the word before each).` : ''}`);
+  lines.push('', `This session was started from the todo "${todo.title}" (${todo.id}). The console marks it done once a pull request of this session's merges; if the work ends with nothing to merge, mark it done yourself with \`woodshed-session todo done ${todo.id}\` once it is done.${issues.length ? ` If your pull request fixes ${issues.map((l) => l.label).join(', ')}, say so in its body (\`${issues.map((l) => `Closes ${l.ref.repo}#${l.ref.number}`).join(', ')}\`: GitHub needs the word before each).` : ''}`);
   const prompt = lines.join('\n');
   if (prompt.length > MAX_PROMPT) {
     throw Object.assign(new Error(`the todo, its steps and its links make a prompt of ${prompt.length} characters, over ${MAX_PROMPT}: shorten what you typed, its notes or its steps, or remove a link`), { shown: true, status: 400 });

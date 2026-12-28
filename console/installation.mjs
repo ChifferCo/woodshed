@@ -723,6 +723,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // spells them.
     todos,
     memberLogin: peopleSpelling(members), todosOn: (login) => viewPrefs.todosOn(login),
+    prView: (url) => prChips.view(url),
   });
   const sessionApi = config.sessionApi.host ? createSessionApi({
     fleet, tokens: tokens?.sessions ?? null, tokensFor: tokens?.forSession ?? null, userSettings, repoSettings, githubUser, homes, databases, claudeSettings, anthropic, openai, gemini, reviewAgentProxy, antigravityLogin, attachments, askTokens: tokens?.asks ?? null, asks,

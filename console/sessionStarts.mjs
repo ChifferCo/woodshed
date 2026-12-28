@@ -65,8 +65,25 @@
 //   POST /todos                     {"title", "notes"?, "links"?: [url], "owner"?: login, "project"?}  ->  201
 //                                   {"todo"}: the person's own, or with a login another member's; on this session's
 //                                   project unless it names another
+//   GET  /todos/<id>                ->  {"todo"}: one of the person's own; 404 for any other, as one that does not exist
+//   POST /todos/<id>                {"title"?, "notes"?, "project"?, "steps"?}  ->  {"todo"}: as the drawer edits one
+//   POST /todos/<id>/steps          {"add": text} | {"index", "text", "done": true|false} | {"index", "text", "remove": true}:
+//                                   one step, on the todo as it is now (todos changeStep); 409 when the step at index is no
+//                                   longer that text
+//   POST /todos/<id>/links          {"url"}     /links/remove {"url"}
+//   POST /todos/<id>/hand-over      {"to": login, "note"?}: to another member on People whose Todos are on
+//   POST /todos/<id>/done           {"done"?: true|false, "when"?: "now"|"merged"}  ->  {"todo", "whenMerged"?}: done
+//                                   now (or opened again with done: false), or with "merged" tied to this session
+//                                   (todos linkSession), so the console ticks it once a pull request of this session's
+//                                   merges (todos/watch.mjs)
+//   POST /todos/<id>/remove         ->  {"removed": id}
+//   POST /todos/<id>/start          {"prompt"?, "name"?, "project"?, "agent"?, "model"?, "effort"?, "separate"?}  ->
+//                                   201 {"session", "todo"}: a session started as POST /sessions starts one (nested
+//                                   under this one, no looser mode), with the todo's prompt (todos/api.mjs, todoPrompt),
+//                                   and linked to the todo as Start session on the drawer links it
 //
-// Both only while the person's Todos switch on My settings is on (viewPrefs.mjs, `todosOn`): off, they answer 404 as
+// What a session does to a todo is what its person may do on the Todos drawer, as them: the store's own checks answer.
+// All only while the person's Todos switch on My settings is on (viewPrefs.mjs, `todosOn`): off, they answer 404 as
 // the Todos routes do, and a todo for another member waits on that member's own switch (409)
 //
 // A session that has seen production data calls none of these: its token is refused with 403 from the moment it is
@@ -88,10 +105,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import agents from '../shared/agents.cjs';
-import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, sessionLink } from './sessions.mjs';
+import { ACTIVE_STATUSES, MESSAGE_FILE_MARK, isAsk, isQa, isReview, prUrlsOf, sessionLink } from './sessions.mjs';
 import { shownMemory } from './memoryNotice.mjs';
 import { ORCHESTRATOR_TITLE, UNSTARTED_ORCHESTRATOR } from './orchestrator.mjs';
 import { projectFor } from './projects.mjs';
+import { todoPrompt } from './todos/api.mjs';
 import loginsLib from './public/logins.cjs';
 
 export const START_TOKEN_PREFIX = 'wst_';
@@ -107,6 +125,7 @@ export const MAX_HELD_FOR_ORCHESTRATOR = 5;
 const UNSTARTED_SUMMARY = Object.freeze({ id: null, title: ORCHESTRATOR_TITLE, status: 'not started', notStarted: true });
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
 const TODOS_PATH = '/todos';
+const TODO_PATH_RE = /^\/todos\/([0-9a-f]{8})(?:\/(links|links\/remove|hand-over|done|remove|start|steps))?$/;
 // What the Todos routes say when a switch is off (todos/api.mjs), word for word: one for the asker, one for another.
 export const TODOS_OFF = 'Todos are off for you: turn them on in My settings';
 export const todosOffFor = (login) => `@${login} has Todos off: they turn them on in My settings`;
@@ -209,7 +228,7 @@ export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || TODO_PATH_RE.test(pathname) || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -273,11 +292,13 @@ async function readJson(req) {
  *   on, run or not. `todos` is the console's todos (todos/store.mjs), or null where it keeps none, and
  *   `todosOn` a person's Todos switch (viewPrefs.mjs). `memberLogin` is a
  *   handle as the People list spells it, or null for one not on it: a todo for another person goes to that spelling,
- *   which the store compares exactly, and never to someone not on the list (none: taken as typed)
+ *   which the store compares exactly, and never to someone not on the list (none: taken as typed). `prView` is the
+ *   pull request chips' last read of one (prChips.mjs): a session tied to a todo with when: merged leaves out its
+ *   pull requests merged already
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null, todosOn = () => true,
+  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null, todosOn = () => true, prView = () => null,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -315,6 +336,8 @@ export function createSessionStarts({
     const agentPath = AGENTS_PATH_RE.exec(pathname);
     if (agentPath) return ownAgents(req, res, session, agentPath);
     if (pathname === TODOS_PATH) return personsTodos(req, res, session);
+    const todoPath = TODO_PATH_RE.exec(pathname);
+    if (todoPath) return personsTodo(req, res, session, todoPath[1], todoPath[2] ?? null);
     if (pathname === '/rename') {
       if (req.method !== 'POST') return notFound(req, res);
       const read = await readJson(req);
@@ -412,6 +435,14 @@ export function createSessionStarts({
     return message(res, session, other, read.body);
   }
 
+  // A todo as the session's person may see it, in every answer: the sessions linked to it that are theirs alone, as
+  // the drawer shows those they may open (todos/api.mjs withSessions), and never the pull requests that ticked it, the
+  // console's own record. A todo handed over keeps its earlier owner's sessions, which may be private to them.
+  function todoShown(todo, login) {
+    const { tickedPrs, ...shown } = todo;
+    return { ...shown, sessions: todo.sessions.filter((id) => loginsLib.sameLogin(fleet.find(id)?.owner ?? null, login)) };
+  }
+
   // The person's todos, as the session's person: listed, and added to with the session (or orchestrator) as the source.
   // Both ask whether the person may still use the console and still writes to its repo: a former member's session that
   // runs on reads none. Both answer only while the person's Todos switch is on, as the Todos routes do. A session whose lockdown started, or that was tainted, while its call was on its way
@@ -434,7 +465,7 @@ export function createSessionStarts({
     }
     if (req.method === 'GET') {
       req.resume();
-      return reply(res, 200, { todos: todos.list(login) });
+      return reply(res, 200, { todos: todos.list(login).map((t) => todoShown(t, login)) });
     }
     const read = await readJson(req);
     if (read.tooLarge) return reply(res, 413, { error: 'too large' });
@@ -469,11 +500,127 @@ export function createSessionStarts({
         source: { kind: session.orchestrator ? 'orchestrator' : 'session', sessionId: session.id },
       });
       console.log('sessionStarts: todo added', { from: session.id, id: todo.id, owner: todo.owner, orchestrator: Boolean(session.orchestrator) });
-      return reply(res, 201, { todo });
+      return reply(res, 201, { todo: todoShown(todo, login) });
     } catch (err) {
       if (!err?.shown) throw err;
       console.log('sessionStarts: todo refused', { from: session.id, why: err.message });
       return reply(res, err.status ?? 400, { error: err.message });
+    }
+  }
+
+  // A todo of the person's own, as the session's person: anything the Todos drawer does to one (todos/api.mjs), and
+  // done once a pull request of this session's merges. The same checks as an add: the person still on People and
+  // writing to the repo, their Todos on, and no session that has seen production data, asked again right before the
+  // change. A todo of anyone else answers 404, as one that does not exist.
+  async function personsTodo(req, res, session, id, action) {
+    const wants = action === null && req.method === 'GET' ? 'GET' : 'POST';
+    if (req.method !== wants) return notFound(req, res);
+    if (!todos) {
+      req.resume();
+      return reply(res, 404, { error: 'this console keeps no todos' });
+    }
+    const login = session.owner;
+    const what = `todo ${action ?? (wants === 'GET' ? 'get' : 'edit')}`;
+    if (!(await allowed(login)) || !(await canWrite(login))) {
+      req.resume();
+      console.log('sessionStarts: refused', { from: session.id, action: what, why: 'no longer allowed' });
+      return reply(res, 403, { error: `@${login} can no longer use this console, or no longer writes to its repo` });
+    }
+    if (!(await todosOn(login))) {
+      req.resume();
+      return reply(res, 404, { error: TODOS_OFF, off: true });
+    }
+    const refuse = (err) => {
+      if (!err?.shown) throw err;
+      console.log('sessionStarts: todo change refused', { from: session.id, id, action: what, why: err.message });
+      return reply(res, err.status ?? 400, { error: err.message });
+    };
+    if (wants === 'GET') {
+      req.resume();
+      try {
+        return reply(res, 200, { todo: todoShown(todos.get(id, login), login) });
+      } catch (err) {
+        return refuse(err);
+      }
+    }
+    const read = await readJson(req);
+    if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+    if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+    const body = read.body;
+    if (lockedNow(session)) {
+      console.warn('sessionStarts: refused, the session has seen production data', { from: session.id, action: what, locking: true });
+      return reply(res, 403, { error: 'this session has seen production data: it changes no todo. Ask your person here' });
+    }
+    try {
+      let todo;
+      switch (action) {
+        case null: todo = todos.update(id, login, body); break;
+        case 'steps': todo = todos.changeStep(id, login, body); break;
+        case 'links': todo = todos.addLink(id, login, body.url); break;
+        case 'links/remove': todo = todos.removeLink(id, login, body.url); break;
+        case 'hand-over': {
+          todos.get(id, login);
+          if (typeof body.to !== 'string' || !body.to.trim()) return reply(res, 400, { error: 'to is a GitHub handle' });
+          const typed = body.to.trim().replace(/^@/, '').slice(0, 39);
+          const member = memberLogin ? await memberLogin(typed) : typed;
+          if (!member) return reply(res, 400, { error: `@${typed} is not on this console's People list` });
+          if (!(await todosOn(member))) return reply(res, 409, { error: todosOffFor(member) });
+          if (lockedNow(session)) return reply(res, 403, { error: 'this session has seen production data: it changes no todo. Ask your person here' });
+          todo = todos.handOver(id, login, member, { note: body.note ?? '' });
+          break;
+        }
+        case 'done': {
+          const done = body.done ?? true;
+          if (typeof done !== 'boolean') return reply(res, 400, { error: 'done is true or false' });
+          const when = body.when ?? 'now';
+          if (when !== 'now' && when !== 'merged') return reply(res, 400, { error: 'when is now or merged' });
+          if (when === 'merged') {
+            if (!done) return reply(res, 400, { error: 'when: merged is for done: true' });
+            const current = todos.get(id, login);
+            if (current.doneAt) return reply(res, 200, { todo: todoShown(current, login) });
+            // Its pull requests merged already never tick it: only one merged from now on, the todo's own.
+            const now = fleet.find(session.id) ?? session;
+            const skipPrs = prUrlsOf(now).filter((url) => prView(url)?.state === 'merged');
+            todo = todos.linkSession(id, login, session.id, { skipPrs, what: 'tied a session to it, done when its pull request merges' });
+            console.log('sessionStarts: todo tied to the session, done when its pull request merges', { from: session.id, id });
+            return reply(res, 200, { todo: todoShown(todo, login), whenMerged: true });
+          }
+          // The history says a session did it, never which: a later owner reads it, and the session is this person's alone.
+          todo = todos.setDone(id, login, done, done ? { why: 'a session marked it done' } : {});
+          break;
+        }
+        case 'remove': {
+          const removed = todos.remove(id, login);
+          console.log('sessionStarts: todo changed', { from: session.id, id, action: what });
+          return reply(res, 200, removed);
+        }
+        case 'start': {
+          const current = todos.get(id, login);
+          const answer = await startFrom(session, {
+            ...body,
+            prompt: todoPrompt(current, typeof body.prompt === 'string' ? body.prompt : ''),
+            name: typeof body.name === 'string' && body.name.trim() ? body.name : current.title.slice(0, 80),
+            project: typeof body.project === 'string' && body.project ? body.project : current.project ?? undefined,
+          });
+          if (answer.status !== 201) return reply(res, answer.status, answer.body);
+          let linked;
+          try {
+            linked = todos.linkSession(id, login, answer.body.session.id);
+          } catch (err) {
+            // Handed over or removed while the session launched: it runs all the same, and its id is not lost.
+            if (!err?.shown) throw err;
+            console.log('sessionStarts: session started, the todo not linked', { from: session.id, id, session: answer.body.session.id, why: err.message });
+            return reply(res, 201, { ...answer.body, todo: null, notLinked: `started, but not linked to the todo: ${err.message}` });
+          }
+          console.log('todos: session started from a todo', { login, todo: id, session: answer.body.session.id, from: session.id });
+          return reply(res, 201, { ...answer.body, todo: todoShown(linked, login) });
+        }
+        default: return notFound(req, res);
+      }
+      console.log('sessionStarts: todo changed', { from: session.id, id, action: what });
+      return reply(res, 200, { todo: todoShown(todo, login) });
+    } catch (err) {
+      return refuse(err);
     }
   }
 
@@ -742,16 +889,25 @@ export function createSessionStarts({
   }
 
   async function start(res, from, body) {
+    const answer = await startFrom(from, body);
+    return reply(res, answer.status, answer.body);
+  }
+
+  /** @returns {Promise<{status: number, body: object}>}  201 {session}, or the refusal */
+  async function startFrom(from, body) {
     const login = from.owner;
     const refuse = (code, why, error) => {
       console.log('sessionStarts: start refused', { from: from.id, owner: login, why });
-      return reply(res, code, { error });
+      return { status: code, body: { error } };
     };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) return refuse(400, 'no prompt', 'give the new session its first prompt: what to do, the context it needs, and what done looks like');
     if (prompt.length > MAX_PROMPT_CHARS) return refuse(400, 'prompt too long', `the prompt is over ${MAX_PROMPT_CHARS} characters`);
     if (!(await allowed(login))) return refuse(403, 'not a member', `@${login} can no longer use this console`);
     if (!(await canWrite(login))) return refuse(403, 'write access gone', `@${login} no longer has write access to the repo on GitHub`);
+    // Asked again after the checks above, which wait on others: a session whose lockdown began meanwhile hands no prompt
+    // to a session with none.
+    if (lockedNow(from)) return refuse(403, 'seen production data', 'this session has seen production data: it starts no session. Ask your person here');
     const branch = typeof body.branch === 'string' ? body.branch.trim() : '';
     if (branch && from.branch && branch === from.branch) return refuse(400, 'same branch', `${branch} is this session's own branch: give the new session one of its own, or none`);
     // Any agent New session offers (shared/agents.cjs), with New session's own checks in startMine: Grok Build and
@@ -774,11 +930,11 @@ export function createSessionStarts({
     });
     if (answer.status !== 201) {
       console.log('sessionStarts: start refused', { from: from.id, owner: login, why: 'start checks', status: answer.status });
-      return reply(res, answer.status, answer.body);
+      return { status: answer.status, body: answer.body };
     }
     const started = fleet.find(answer.body.id);
     console.log('sessionStarts: session started', { from: from.id, owner: login, id: answer.body.id, project: started?.project ?? null, status: started?.status ?? null });
-    return reply(res, 201, { session: summary(started ?? answer.body) });
+    return { status: 201, body: { session: summary(started ?? answer.body) } };
   }
 
   return {

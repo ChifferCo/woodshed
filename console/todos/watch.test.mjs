@@ -43,6 +43,7 @@ test('a session started from a todo is told the todo, its open steps and how to 
   assert.match(prompt, /Notion MCP/);
   assert.match(prompt, /cannot read Slack/);
   assert.match(prompt, /Closes acme\/web#4133/);
+  assert.match(prompt, new RegExp(`marks it done once a pull request of this session's merges; if the work ends with nothing to merge, mark it done yourself with \`woodshed-session todo done ${t.id}\``));
   const typed = todoPrompt(t, 'Only the first step, please');
   assert.match(typed, /^Only the first step, please\n/);
   assert.doesNotMatch(typed, /Leave the emails/, 'what was typed replaces the notes');

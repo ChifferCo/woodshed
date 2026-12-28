@@ -2,16 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { TYPED_WHOLE_CHARS, createSessionStarts, newStartToken, startTokenHash, startedSummary, typedMessage } from './sessionStarts.mjs';
+import { TYPED_WHOLE_CHARS, createSessionStarts, isStartsPath, newStartToken, startTokenHash, startedSummary, typedMessage } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
 import { createTodos } from './todos/store.mjs';
+import { createTodoWatch } from './todos/watch.mjs';
 
 const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null, todosOn = undefined } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null, todosOn = undefined, prView = undefined } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -44,7 +45,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin, todosOn,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin, todosOn, prView,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -1084,4 +1085,278 @@ test('another session sees what one waits on, and of a tainted one only that it 
   assert.ok(!JSON.stringify(tainted).includes('flaky'));
   const working = startedSummary({ ...base, state: 'working' }, { publicUrl: 'https://console.example' });
   assert.deepEqual([working.asks, working.question, working.jobs], [false, null, []], 'only a finished turn waits on anything');
+});
+
+test('a session marks one of its person\'s todos done, now or once its pull request merges, and nobody else\'s', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const now = todos.add({ by: 'joel', title: 'Rotate the key' });
+  const later = todos.add({ by: 'joel', title: 'Fix the export' });
+  const mias = todos.add({ by: 'mia', title: 'Mia\'s own' });
+  const api = await serve({ sessions: [session], todos });
+  t.after(api.close);
+
+  const done = await api.call('POST', `/todos/${now.id}/done`, { token, body: {} });
+  assert.equal(done.status, 200);
+  assert.ok(done.body.todo.doneAt);
+  assert.equal(done.body.todo.doneBy, 'joel');
+  assert.equal(done.body.todo.history.at(-1).what, 'done: a session marked it done', 'the history never names the session');
+
+  const tied = await api.call('POST', `/todos/${later.id}/done`, { token, body: { when: 'merged' } });
+  assert.equal(tied.status, 200);
+  assert.equal(tied.body.whenMerged, true);
+  assert.equal(tied.body.todo.doneAt, null, 'not done yet: its pull request has not merged');
+  assert.deepEqual(todos.get(later.id, 'joel').sessions, ['aaaa0001'], 'tied to the session, which the watch ticks it from');
+  assert.equal(todos.openWithSessions()[0].id, later.id);
+
+  const again = await api.call('POST', `/todos/${now.id}/done`, { token, body: { when: 'merged' } });
+  assert.equal(again.status, 200);
+  assert.deepEqual(todos.get(now.id, 'joel').sessions, [], 'a todo done already is not tied');
+
+  const other = await api.call('POST', `/todos/${mias.id}/done`, { token, body: {} });
+  assert.equal(other.status, 404, 'another person\'s todo is one that does not exist');
+  assert.equal(todos.get(mias.id, 'mia').doneAt, null);
+  assert.equal((await api.call('POST', '/todos/0000beef/done', { token, body: {} })).status, 404);
+  assert.equal((await api.call('POST', `/todos/${later.id}/done`, { token, body: { when: 'tomorrow' } })).status, 400);
+  assert.equal((await api.call('GET', `/todos/${later.id}/done`, { token })).status, 404);
+});
+
+test('a tainted session, a person no longer allowed, or one with Todos off marks no todo done', async (t) => {
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Rotate the key' });
+
+  const tainted = holder({ taintedAt: new Date(NOW).toISOString() });
+  const api = await serve({ sessions: [tainted.session], todos });
+  t.after(api.close);
+  assert.equal((await api.call('POST', `/todos/${todo.id}/done`, { token: tainted.token, body: {} })).status, 403);
+
+  const locking = holder();
+  const locked = new Set();
+  const api2 = await serve({ sessions: [locking.session], todos, canWrite: async () => { locked.add(locking.session.id); return true; } });
+  t.after(api2.close);
+  api2.fleet.isLocked = (s) => locked.has(s.id);
+  const out = await api2.call('POST', `/todos/${todo.id}/done`, { token: locking.token, body: { when: 'merged' } });
+  assert.equal(out.status, 403);
+  assert.match(out.body.error, /production data/);
+
+  const gone = holder();
+  const api3 = await serve({ sessions: [gone.session], todos, canWrite: () => false });
+  t.after(api3.close);
+  assert.equal((await api3.call('POST', `/todos/${todo.id}/done`, { token: gone.token, body: {} })).status, 403);
+
+  const off = holder();
+  const api4 = await serve({ sessions: [off.session], todos, todosOn: () => false });
+  t.after(api4.close);
+  const refused = await api4.call('POST', `/todos/${todo.id}/done`, { token: off.token, body: {} });
+  assert.equal(refused.status, 404);
+  assert.equal(refused.body.off, true);
+
+  const kept = todos.get(todo.id, 'joel');
+  assert.equal(kept.doneAt, null);
+  assert.deepEqual(kept.sessions, []);
+});
+
+test('a session does to its person\'s todo what the Todos drawer does: edit, steps, links, reopen, hand over, remove', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const people = ['joel', 'Mia-Dev'];
+  const api = await serve({ sessions: [session], todos, memberLogin: (l) => people.find((p) => p.toLowerCase() === l.toLowerCase()) ?? null });
+  t.after(api.close);
+
+  for (const path of [`/todos/${todo.id}`, `/todos/${todo.id}/links`, `/todos/${todo.id}/links/remove`, `/todos/${todo.id}/hand-over`, `/todos/${todo.id}/remove`, `/todos/${todo.id}/start`, `/todos/${todo.id}/done`]) {
+    assert.ok(isStartsPath(path), `the server sends ${path} here`);
+  }
+  assert.equal(isStartsPath(`/todos/${todo.id}/nope`), false);
+
+  assert.equal((await api.call('GET', `/todos/${todo.id}`, { token })).body.todo.title, 'Fix the export');
+  const edited = await api.call('POST', `/todos/${todo.id}`, { token, body: { title: 'Fix the CSV export', notes: 'Dates are off', steps: ['Find it', { text: 'Fix it', done: true }] } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.todo.title, 'Fix the CSV export');
+  assert.deepEqual(edited.body.todo.steps, [{ text: 'Find it', done: false }, { text: 'Fix it', done: true }]);
+  assert.equal((await api.call('POST', `/todos/${todo.id}`, { token, body: {} })).status, 400, 'the store\'s own checks answer');
+
+  const linked = await api.call('POST', `/todos/${todo.id}/links`, { token, body: { url: 'https://github.com/acme/web/issues/12' } });
+  assert.deepEqual(linked.body.todo.links.map((l) => l.label), ['acme/web #12']);
+  const unlinked = await api.call('POST', `/todos/${todo.id}/links/remove`, { token, body: { url: 'https://github.com/acme/web/issues/12' } });
+  assert.deepEqual(unlinked.body.todo.links, []);
+
+  assert.ok((await api.call('POST', `/todos/${todo.id}/done`, { token, body: {} })).body.todo.doneAt);
+  const reopened = await api.call('POST', `/todos/${todo.id}/done`, { token, body: { done: false } });
+  assert.equal(reopened.body.todo.doneAt, null);
+  assert.equal((await api.call('POST', `/todos/${todo.id}/done`, { token, body: { done: false, when: 'merged' } })).status, 400);
+
+  const stranger = await api.call('POST', `/todos/${todo.id}/hand-over`, { token, body: { to: 'nobody-here' } });
+  assert.equal(stranger.status, 400);
+  const handed = await api.call('POST', `/todos/${todo.id}/hand-over`, { token, body: { to: '@mia-dev', note: 'yours now' } });
+  assert.equal(handed.status, 200);
+  assert.equal(handed.body.todo.owner, 'Mia-Dev', 'as People spells them');
+  assert.equal((await api.call('GET', `/todos/${todo.id}`, { token })).status, 404, 'handed over, it is no longer the person\'s');
+
+  const other = todos.add({ by: 'joel', title: 'Gone soon' });
+  assert.deepEqual((await api.call('POST', `/todos/${other.id}/remove`, { token, body: {} })).body, { removed: other.id });
+  assert.equal(todos.list('joel').length, 0);
+});
+
+test('a session hands a todo over only to a member whose Todos are on', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const api = await serve({ sessions: [session], todos, todosOn: (login) => login === 'joel' });
+  t.after(api.close);
+  const out = await api.call('POST', `/todos/${todo.id}/hand-over`, { token, body: { to: 'mia' } });
+  assert.equal(out.status, 409);
+  assert.match(out.body.error, /@mia has Todos off/);
+  assert.equal(todos.get(todo.id, 'joel').owner, 'joel');
+});
+
+test('a session starts a session on a todo: nested under it, with the todo\'s prompt, and linked to the todo', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export', project: 'api', steps: ['Find it'] });
+  const api = await serve({ sessions: [session], todos });
+  t.after(api.close);
+  const out = await api.call('POST', `/todos/${todo.id}/start`, { token, body: { prompt: 'Only the dates' } });
+  assert.equal(out.status, 201);
+  const [{ body }] = api.asked;
+  assert.match(body.prompt, /^Only the dates\n\nSteps still open:\n- Find it\n/);
+  assert.match(body.prompt, new RegExp(`started from the todo "Fix the export" \\(${todo.id}\\)`));
+  assert.equal(body.name, 'Fix the export');
+  assert.equal(body.project, 'api', 'on the todo\'s project');
+  assert.equal(body.startedFrom, 'aaaa0001', 'nested under the session that started it');
+  assert.equal(body.permissionMode, 'acceptEdits', 'no looser than it');
+  assert.deepEqual(out.body.todo.sessions, [out.body.session.id]);
+  assert.deepEqual(todos.get(todo.id, 'joel').sessions, [out.body.session.id]);
+
+  const refused = await serve({ sessions: [session], todos, startMine: async () => ({ status: 409, body: { error: 'save your Claude token on My settings first' } }) });
+  t.after(refused.close);
+  const no = await refused.call('POST', `/todos/${todo.id}/start`, { token, body: {} });
+  assert.equal(no.status, 409);
+  assert.equal(todos.get(todo.id, 'joel').sessions.length, 1, 'a refused start links nothing');
+});
+
+test('a todo a session tied with when: merged is ticked by the watch once that session\'s pull request merges', async (t) => {
+  const { token, session } = holder({ prUrl: 'https://github.com/acme/web/pull/7' });
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const api = await serve({ sessions: [session], todos });
+  t.after(api.close);
+  await api.call('POST', `/todos/${todo.id}/done`, { token, body: { when: 'merged' } });
+  let state = 'open';
+  const watch = createTodoWatch({ todos, find: (id) => api.fleet.find(id), prView: () => ({ state }) });
+  assert.deepEqual(watch.tick(), [], 'open: not yet');
+  state = 'merged';
+  assert.deepEqual(watch.tick(), [todo.id]);
+  assert.ok(todos.get(todo.id, 'joel').doneAt);
+});
+
+test('a todo handed over shows its new owner\'s session none of the earlier owner\'s private sessions, nor what merged', async (t) => {
+  // Mia's private session merged a pull request that ticked the todo; she opened it again and handed it to Joel.
+  const mias = { id: 'aaaa00f1', owner: 'mia', status: 'running', prUrl: 'https://github.com/acme/web/pull/7' };
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'mia', title: 'Fix the export' });
+  todos.linkSession(todo.id, 'mia', mias.id);
+  todos.setDone(todo.id, null, true, { system: true, prs: [mias.prUrl] });
+  todos.setDone(todo.id, 'mia', false);
+  todos.handOver(todo.id, 'mia', 'joel');
+  const api = await serve({ sessions: [session, mias], todos, startMine: null });
+  t.after(api.close);
+
+  const seen = [];
+  seen.push((await api.call('GET', '/todos', { token })).body.todos[0]);
+  seen.push((await api.call('GET', `/todos/${todo.id}`, { token })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}`, { token, body: { notes: 'mine now' } })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}/done`, { token, body: { when: 'merged' } })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} })).body.todo);
+  for (const shown of seen) {
+    const text = JSON.stringify(shown);
+    assert.doesNotMatch(text, /aaaa00f1/, 'no session of Mia\'s');
+    assert.doesNotMatch(text, /pull\/7/, 'no pull request that ticked it');
+    assert.equal(shown.tickedPrs, undefined);
+  }
+  assert.deepEqual(seen.at(-1).sessions, ['aaaa0001', seen.at(-1).sessions[1]], 'Joel\'s own sessions are shown');
+  assert.equal(seen.at(-1).sessions.length, 2);
+  assert.ok(todos.get(todo.id, 'joel').sessions.includes('aaaa00f1'), 'the store keeps it: only what is shown leaves it out');
+});
+
+test('a session tied with when: merged after an earlier merge waits for a new one', async (t) => {
+  const { token, session } = holder({ prUrl: 'https://github.com/acme/web/pull/9', prUrls: ['https://github.com/acme/web/pull/7', 'https://github.com/acme/web/pull/9'] });
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const states = { 'https://github.com/acme/web/pull/7': 'merged', 'https://github.com/acme/web/pull/9': 'open' };
+  const prView = (url) => (states[url] ? { state: states[url] } : null);
+  const api = await serve({ sessions: [session], todos, prView });
+  t.after(api.close);
+  const tied = await api.call('POST', `/todos/${todo.id}/done`, { token, body: { when: 'merged' } });
+  assert.equal(tied.body.todo.history.at(-1).what, 'tied a session to it, done when its pull request merges');
+  const watch = createTodoWatch({ todos, find: (id) => api.fleet.find(id), prView });
+  assert.deepEqual(watch.tick(), [], '#7 merged before the tie: it does not tick it');
+  states['https://github.com/acme/web/pull/9'] = 'merged';
+  assert.deepEqual(watch.tick(), [todo.id], '#9, the todo\'s own, does');
+});
+
+test('a session changes one step on the todo as it is now: a step the drawer added or ticked meanwhile is kept', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export', steps: ['Find it', 'Fix it'] });
+  const api = await serve({ sessions: [session], todos });
+  t.after(api.close);
+  assert.ok(isStartsPath(`/todos/${todo.id}/steps`));
+  // The session read the two steps; the drawer then ticks "Fix it" and adds a third.
+  todos.update(todo.id, 'joel', { steps: [{ text: 'Find it' }, { text: 'Fix it', done: true }, { text: 'Test it' }] });
+  const ticked = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Find it', done: true } });
+  assert.equal(ticked.status, 200);
+  assert.deepEqual(ticked.body.todo.steps, [{ text: 'Find it', done: true }, { text: 'Fix it', done: true }, { text: 'Test it', done: false }], 'the drawer\'s changes are kept');
+  const added = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { add: 'Ship it' } });
+  assert.deepEqual(added.body.todo.steps.map((st) => st.text), ['Find it', 'Fix it', 'Test it', 'Ship it']);
+  // The drawer removes "Find it": step 1 the session read is now another step, so it is refused, not changed.
+  todos.update(todo.id, 'joel', { steps: added.body.todo.steps.slice(1) });
+  const moved = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Find it', remove: true } });
+  assert.equal(moved.status, 409);
+  assert.match(moved.body.error, /changed since it was read/);
+  assert.equal(todos.get(todo.id, 'joel').steps.length, 3, 'nothing removed');
+  const removed = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 2, text: 'Ship it', remove: true } });
+  assert.deepEqual(removed.body.todo.steps.map((st) => st.text), ['Fix it', 'Test it']);
+  assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Fix it' } })).status, 400, 'add, done or remove');
+  assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { add: '  ' } })).status, 400);
+});
+
+test('a todo handed over while its session launched: the session still started, and its id is in the answer', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const sessions = [session];
+  const api = await serve({ sessions, todos, startMine: async (login, body) => {
+    todos.handOver(todo.id, 'joel', 'mia');
+    const made = { id: '5e550009', owner: login, title: body.name, status: 'queued', startedFrom: body.startedFrom, createdAt: new Date(NOW).toISOString(), options: {} };
+    sessions.push(made);
+    return { status: 201, body: made };
+  } });
+  t.after(api.close);
+  const out = await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} });
+  assert.equal(out.status, 201);
+  assert.equal(out.body.session.id, '5e550009');
+  assert.equal(out.body.todo, null);
+  assert.match(out.body.notLinked, /not linked to the todo: no such todo/);
+  assert.deepEqual(todos.get(todo.id, 'mia').sessions, [], 'Mia\'s todo gets no session of Joel\'s');
+});
+
+test('a start whose session\'s lockdown began during its checks starts nothing, from a todo or not', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  let checks = 0;
+  const locked = new Set();
+  // The route's own checks pass first; the lockdown begins at the start's own write-access check.
+  const api = await serve({ sessions: [session], todos, canWrite: async () => { if (++checks > 1) locked.add(session.id); return true; } });
+  t.after(api.close);
+  api.fleet.isLocked = (s) => locked.has(s.id);
+  const out = await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} });
+  assert.equal(out.status, 403);
+  assert.match(out.body.error, /production data/);
+  assert.equal(api.asked.length, 0, 'nothing launched');
+  const plain = await api.call('POST', '/sessions', { token, body: { prompt: 'what it saw' } });
+  assert.equal(plain.status, 403);
+  assert.equal(api.asked.length, 0);
 });
