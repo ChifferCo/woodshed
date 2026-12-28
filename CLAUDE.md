@@ -1050,6 +1050,13 @@ URL on top of each env file's Repo settings values
   background shell does not. Stuck on `pane` means claude was started without `--settings
   …/claudeHooks.json` (an older image), or the hook fails: run
   `echo '{"hook_event_name":"Stop"}' | node /opt/woodshed/session/hookState.mjs`.
+- **A session says done while it asked a question, or while a job still runs in it.** statusd's `/status` sends `question`
+  (the question claude's last message ends on, `shared/sessionState.mjs` `questionOf`: its last line ending in `?`) and
+  `jobs` (the background shells the Stop hook counted in `shells`, by their descriptions); the console keeps `asks`,
+  `question` and `jobs` on the session, and the page and `woodshed session list` read **asked a question** and **waiting
+  on a job** from them. A shell counts only when its command matches `WAITING_JOB_RE` in `session/hookState.mjs`, an
+  allowlist of jobs that end (never a dev server): add a runner it misses there. A session that has seen production data
+  keeps its state, but the command line and other sessions get no `question` or `jobs` text (`withoutAgentText`).
 - **A pasted or dropped file is not typed into the terminal, or a picture does
   not open.** The toast says the console's answer. statusd logs `statusd: file
   uploaded` with the pane (`typed: null` for an agent in Herdr, whose path the

@@ -7,7 +7,7 @@
 // tests, an edit of one line (codex's apply_patch, claude's Edit with its result's hunk), and a new file (a patch in
 // codex 0.167's exec script, claude's Write), each turn's its own, for the Chat's per-turn diffs. A message that
 // says "fail" has a tool call fail, one that says "memory" runs a real process that allocates until the stand-in
-// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
+// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "background" ends its turn with a test run still going, one that says "question" ends it on a question, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
 // y or n, or the Chat tab's Approve and Deny (session/panePrompt.mjs reads it as it reads codex's). Esc stops the turn.
 // For claude, "ask" draws claude's own permission dialog as Claude Code 2.1.341 draws it (its key hint ends `esc to
 // cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "ask" and "mcp" an MCP tool's dialog as Claude Code
@@ -363,13 +363,13 @@ const HOOK_STATE = path.join(import.meta.dirname, '..', '..', 'session', 'hookSt
 // One at a time, in the order they fire, as claude runs them: UserPromptSubmit then PermissionRequest started together
 // could write working over needs-you.
 let hooks = Promise.resolve();
-function hook(event) {
+function hook(event, extra = {}) {
   if (format !== 'claude' || !process.env.WOODSHED_CLAUDE_STATE_FILE) return;
   hooks = hooks.then(() => new Promise((resolve) => {
     const child = spawn(process.execPath, [HOOK_STATE], { stdio: ['pipe', 'ignore', 'ignore'] });
     child.on('exit', resolve);
     child.on('error', resolve);
-    child.stdin.end(JSON.stringify({ hook_event_name: event, session_id: id }));
+    child.stdin.end(JSON.stringify({ hook_event_name: event, session_id: id, ...extra }));
   }));
 }
 
@@ -379,8 +379,9 @@ function after(ms, step) {
 
 // `interrupted`: cut short by Esc, which fires no hook in claude (hookState.mjs): statusd reads it from the transcript's
 // interrupt record, and the console at its own reads.
-function stop({ next = true, interrupted = false } = {}) {
-  if (screen !== 'idle' && !interrupted) hook('Stop');
+// `tasks`: the background tasks claude's Stop carries, such as a test run it left going.
+function stop({ next = true, interrupted = false, tasks = [] } = {}) {
+  if (screen !== 'idle' && !interrupted) hook('Stop', tasks.length ? { background_tasks: tasks } : {});
   for (const t of timers) clearTimeout(t);
   timers = [];
   clearInterval(clock);
@@ -417,6 +418,22 @@ function work(text) {
   clock = setInterval(draw, 1000);
   draw();
   if (/memory/i.test(text)) return runOutOfMemory(text);
+  // A message that says "background" ends its turn with a test run still going in a background shell, and one that
+  // says "question" ends it on one, for what a done session waits on (statusd's `jobs` and `question`).
+  if (/\bbackground\b/i.test(text)) {
+    after(2000, () => {
+      said('assistant', 'The whole suite takes a few minutes, so it runs in the background. I will read its result when it ends.');
+      stop({ tasks: [{ id: 'b1', type: 'shell', status: 'running', command: "node --test $(git ls-files '*.test.mjs')", description: 'Run the whole test suite' }] });
+    });
+    return;
+  }
+  if (/\bquestion\b/i.test(text)) {
+    after(2000, () => {
+      said('assistant', 'Two tests fail now and then on CI: `chatScroll.test.mjs` and `fleet.test.mjs`.\n\nShall I start sessions to fix the flaky tests?');
+      stop();
+    });
+    return;
+  }
   const fail = /fail/i.test(text);
   after(3000, () => ran('Read', 'console/webhookDispatch.mjs'));
   after(7000, () => ran('Bash', 'node --test console/webhookDispatch.test.mjs', fail));

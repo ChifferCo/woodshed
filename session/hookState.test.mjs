@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-import { agyAnswer, stateForAgyHook, stateForHook, runningShells } from './hookState.mjs';
+import { agyAnswer, stateForAgyHook, stateForHook, runningJobs, runningShells } from './hookState.mjs';
 import { isolatedEnv } from '../test/isolatedEnv.mjs';
 
 const run = promisify(execFile);
@@ -66,6 +66,23 @@ test('other jobs that end count too: a deploy wait, a health check, a poll loop,
   const commands = ['aws ecs wait services-stable --cluster c --services s', 'curl -sf localhost:9000/health', 'kubectl rollout status deploy/api',
     'while ! nc -z localhost 5432; do sleep 1; done', 'npm test -- --run', 'npx playwright test'];
   assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: commands.map(job) }), commands.length);
+});
+
+test("a test run of any runner is a waiting job: Node's own, pytest, go, cargo, bun, make", () => {
+  const job = (command) => ({ type: 'shell', status: 'running', command });
+  const commands = ["node --test $(git ls-files '*.test.mjs')", 'node --test-reporter=dot --test cli/sessions.test.mjs', 'pytest -x tests/', 'go test ./...',
+    'cargo test', 'bun test', 'make test'];
+  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: commands.map(job) }), commands.length);
+  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [job('node server.js'), job('node --watch server.js')] }), 0);
+});
+
+test('the jobs a turn waits on are named by claude\'s own description, else the start of the command, three at most', () => {
+  const job = (command, description) => ({ type: 'shell', status: 'running', command, ...(description ? { description } : {}) });
+  const tasks = [job('node --test', 'Run the whole\n test suite'), job('npm run dev', 'Start the dev server'), job('gh run watch 12345 --exit-status'),
+    job('sleep 60'), job('curl -sf localhost/health'), { type: 'shell', status: 'completed', command: 'pytest', description: 'Done already' }];
+  assert.deepEqual(runningJobs({ hook_event_name: 'Stop', background_tasks: tasks }), ['Run the whole test suite', 'gh run watch 12345 --exit-status', 'sleep 60']);
+  assert.deepEqual(runningJobs({ hook_event_name: 'UserPromptSubmit', background_tasks: tasks }), []);
+  assert.equal(runningJobs({ hook_event_name: 'Stop', background_tasks: [job(`pytest ${'x'.repeat(300)}`)] })[0].length, 100);
 });
 
 test('waiting on another session or a helper agent is a waiting job', () => {

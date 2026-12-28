@@ -33,12 +33,23 @@ test('a finished turn with a shell still running on a pull request reads waiting
   assert.equal(W.group(s), 'working');
 });
 
-test('done stays done with no shell, with no pull request, or once it is in Slack for review', () => {
+test('done stays done with no shell, and is in review once it is in Slack for review', () => {
   assert.equal(W.displayStatus(running({ shells: 0, prUrl: PR })).key, 'done');
-  // A dev server on a branch with no pull request yet is not CI.
-  assert.equal(W.displayStatus(running({ shells: 1 })).key, 'done');
-  assert.equal(W.needsYou(running({ shells: 1 })), true);
+  assert.equal(W.needsYou(running({ shells: 0 })), true);
   assert.equal(W.displayStatus(running({ shells: 1, prUrl: PR, slackWaiting: true })).key, 'review');
+});
+
+test('a job with no pull request is waiting on a job too: the hook counts only shells that end, never a dev server', () => {
+  // A test run on a branch with no pull request yet (session/hookState.mjs, runningShells).
+  assert.deepEqual([W.displayStatus(running({ shells: 1 })).key, W.displayStatus(running({ shells: 1 })).word], ['job', 'waiting on a job']);
+  assert.equal(W.needsYou(running({ shells: 1 })), false);
+});
+
+test('a turn that ends on a question asked a question, and needs its person, a job or not', () => {
+  const s = running({ asks: true, question: 'Shall I start sessions to fix the flaky tests?', shells: 1 });
+  assert.deepEqual([W.displayStatus(s).key, W.displayStatus(s).word], ['needs-you', 'asked a question']);
+  assert.equal(W.needsYou(s), true);
+  assert.equal(W.displayStatus({ status: 'running', state: 'working', asks: true }).key, 'working', 'only a finished turn asks');
 });
 
 test('a turn that needs a person is not hidden by a shell', () => {

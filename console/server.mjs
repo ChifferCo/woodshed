@@ -296,7 +296,7 @@ import { createInstallation } from './installation.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { parseSavedConversation } from '../shared/savedConversation.mjs';
 import { DEFAULT_MAX_PAUSED } from './consoleSettings.mjs';
-import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
+import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, withoutAgentText, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
 import { WEBHOOK_SECRET } from './settings.mjs';
 import { openStore } from './store.mjs';
 import { parseHandle } from './members.mjs';
@@ -3681,9 +3681,9 @@ export function createHandler({
       return statusdRead(req, res, url, login, transcriptRead);
     }
     if (pathname === '/api/sessions') {
-      // Nor its last words, which the list carries for the page's cards.
+      // Nor its last words, which the list carries for the page's cards, nor what its status line would quote of them.
       const body = sessionsBody(login);
-      return reply(res, 200, { ...body, sessions: body.sessions.map((x) => (x.taintedAt ? { ...x, lastMessage: null } : x)) });
+      return reply(res, 200, { ...body, sessions: body.sessions.map(withoutAgentText) });
     }
     return reply(res, 200, await projectsView(login));
   }

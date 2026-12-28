@@ -113,6 +113,9 @@ const WAITING_JOB_RE = new RegExp([
   String.raw`\bkubectl\s+(wait|rollout)\b`,
   String.raw`\b(npm|yarn|pnpm)\s+(run\s+)?(test|build)\b`,
   String.raw`\bnpx\s+(jest|vitest|playwright)\b`,
+  // A test run that is no npm script: Node's own runner (this repo's), Python's, Go's, Rust's, Bun's, a Makefile's.
+  String.raw`\bnode\s+(\S+\s+)*--test\b`,
+  String.raw`\b(pytest|bun\s+test|go\s+test|cargo\s+test|make\s+test)\b`,
   // A session waiting on another it started, or on a helper agent: `woodshed-session wait <id>`, or a send or an agent
   // run with --wait, which print what the other said once it is done. Matched on the subcommand, not on the words of
   // a message (`send <id> "wait for CI"` answers at once), and across lines, since a message may have several.
@@ -120,11 +123,27 @@ const WAITING_JOB_RE = new RegExp([
   String.raw`\bwoodshed-session\s+(send|agent)\b[\s\S]*\s--wait\b`,
 ].join('|'));
 
+function waitingShells(payload) {
+  if (eventOf(payload) !== 'Stop') return [];
+  const tasks = Array.isArray(payload?.background_tasks) ? payload.background_tasks : [];
+  return tasks.filter((t) => t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(String(t?.command ?? '')));
+}
+
 /** @returns {number}  the background shells still waiting on a job when claude's turn ends */
 export function runningShells(payload) {
-  if (eventOf(payload) !== 'Stop') return 0;
-  const tasks = Array.isArray(payload?.background_tasks) ? payload.background_tasks : [];
-  return tasks.filter((t) => t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(String(t?.command ?? ''))).length;
+  return waitingShells(payload).length;
+}
+
+/**
+ * What those shells are, for the session's status line: claude's own description of each (`Run the test suite`), else
+ * the start of its command. At most three, each one line of at most 100 characters.
+ * @returns {string[]}
+ */
+export function runningJobs(payload) {
+  return waitingShells(payload).slice(0, 3).map((t) => {
+    const said = typeof t.description === 'string' && t.description.trim() ? t.description : String(t.command ?? '');
+    return said.replace(/\s+/g, ' ').trim().slice(0, 100);
+  }).filter(Boolean);
 }
 
 function main() {
@@ -161,7 +180,7 @@ function main() {
   // When the last prompt was submitted, kept through the hooks after it: statusd tells the console of each new prompt
   // (stateAnnounce.mjs), and a tool's hook can overwrite the prompt's own record before statusd looks.
   const promptAt = eventOf(payload) === 'UserPromptSubmit' ? at : lastPromptAt();
-  fs.writeFileSync(tmp, JSON.stringify({ state, event: eventOf(payload), at, shells: runningShells(payload), transcript, promptAt }));
+  fs.writeFileSync(tmp, JSON.stringify({ state, event: eventOf(payload), at, shells: runningShells(payload), jobs: runningJobs(payload), transcript, promptAt }));
   fs.renameSync(tmp, STATE_FILE);
 }
 

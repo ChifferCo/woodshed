@@ -598,6 +598,16 @@ export function woodshedRunsOn(sessions) {
   };
 }
 
+/**
+ * A session as the console hands it to a reader outside the console (the command line, another session): of one that
+ * has seen production data, nothing its agent wrote, as its conversation is refused there. Its last message, the
+ * question it ends on and its jobs' descriptions could each carry that data; `asks` and `shells` still give its state.
+ */
+export function withoutAgentText(session) {
+  if (!session?.taintedAt) return session;
+  return { ...session, lastMessage: null, question: null, jobs: [] };
+}
+
 /** @returns {string[]}  the session's pull requests, oldest first; one from before the list is its only `prUrl` */
 export function prUrlsOf(session) {
   if (Array.isArray(session?.prUrls) && session.prUrls.length) return session.prUrls;
@@ -649,6 +659,14 @@ export function statusUpdate(session, status, nowIso, { repos = [], memoryWords 
   const update = {
     state: status.state,
     shells: Number.isInteger(status.shells) && status.shells > 0 ? Math.min(status.shells, 99) : 0,
+    // What a finished turn waits on (statusd.mjs): the shells' descriptions and the question its last message ends on.
+    // The agent wrote both, so whoever reads the session from outside the console gets neither once it is tainted
+    // (waitingText).
+    jobs: status.state === 'done' && Array.isArray(status.jobs)
+      ? status.jobs.filter((j) => typeof j === 'string' && j.trim()).slice(0, 3).map((j) => j.slice(0, 100)) : [],
+    question: status.state === 'done' && typeof status.question === 'string' && status.question.trim() ? status.question.slice(0, 200) : null,
+    // That it asks, apart from what: the state a reader outside the console still gets once the text is withheld.
+    asks: status.state === 'done' && typeof status.question === 'string' && Boolean(status.question.trim()),
     lastMessage: status.lastMessage ?? session.lastMessage ?? null,
     branch: status.branch || session.branch,
     head: status.head || session.head,
