@@ -1441,6 +1441,9 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-act-names { grid-column: 3 / -1; min-width: 0; display: flex; align-items: baseline; white-space: pre; }
 /* clip, not hidden: a name focused there must not scroll the line sideways. */
 .home-act-list { min-width: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+/* A name reached by the keyboard is never under the ellipsis: the names wrap while one has the focus. */
+.home-act-names:focus-within { display: block; white-space: normal; }
+.home-act-names:focus-within > .home-act-list { overflow: visible; white-space: normal; }
 .home-act-count { flex: none; }
 .home-act-names .home-act-who { max-width: none; overflow: visible; font-weight: 500; }
 .home-act-head:hover .home-act-count { color: var(--sub); }
