@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { applyFilter, changedAtOf, changesListed, filterQuery, matches, parseFilter } from './sessionFilter.mjs';
+import { applyFilter, changedAtOf, changesListed, familyIn, filterQuery, matches, parseFilter } from './sessionFilter.mjs';
 
 const iso = (ms) => new Date(ms).toISOString();
 const T0 = Date.parse('2026-12-28T10:00:00Z');
@@ -64,7 +64,9 @@ test('the filters pick by Mine, kind, state, repo or project, and change time, n
   assert.deepEqual(pick({ since: iso(T0 - 600_000), mine: '1' }), ['dddd0004', 'eeee0005']);
 
   const { filter } = parseFilter({ mine: '1', limit: '2' });
-  assert.deepEqual(applyFilter(sessions, filter, 'joel'), { sessions: sessions.slice(0, 2), matched: 5 });
+  const limited = applyFilter(sessions, filter, 'joel');
+  assert.deepEqual(limited.sessions.map((s) => s.id), ['aaaa0001', 'bbbb0002']);
+  assert.equal(limited.matched, 5);
   assert.deepEqual(applyFilter(sessions, null, 'joel'), { sessions, matched: sessions.length }, 'no filter: all of them');
   assert.equal(matches({ id: 'nope', status: 'running' }, parseFilter({ state: 'running' }).filter, 'joel'), false, 'not a session id');
 });
@@ -82,4 +84,21 @@ test('changedAtOf is the latest of the stamp and the record\'s own times, and ch
   assert.equal(changesListed(s, { state: 'needs-you' }), true);
   assert.equal(changesListed(s, { review: { conclusion: 'APPROVE' } }), true);
   assert.equal(changesListed(s, { status: 'stopped' }), true);
+});
+
+test('a filtered list names each session\'s parent and children from the whole visible list, never one out of sight', () => {
+  const visible = [
+    { id: 'aaaa0001', owner: 'joel', status: 'running', state: 'working', createdAt: iso(T0 - 9000) },
+    { id: 'bbbb0002', owner: 'joel', status: 'stopped', stopReason: 'idle for 2 h', startedFrom: 'aaaa0001', createdAt: iso(T0 - 5000) },
+    { id: 'cccc0003', owner: 'joel', status: 'running', state: 'needs-you', startedFrom: 'aaaa0001', startedApart: true, createdAt: iso(T0 - 1000) },
+    { id: 'dddd0004', owner: 'joel', status: 'running', state: 'done', startedFrom: 'eeee0005', createdAt: iso(T0) },
+  ];
+  // Only the one asking its person: its parent, which the filter left out, is still named.
+  const { sessions: [asking] } = applyFilter(visible, parseFilter({ state: 'needs-you' }).filter, 'joel');
+  assert.deepEqual(asking.family, { parent: 'aaaa0001', children: [] });
+  // Only the parent: both its children, one paused and one asking, oldest first.
+  const { sessions: [parent] } = applyFilter(visible, parseFilter({ state: 'running', limit: '1' }).filter, 'joel');
+  assert.deepEqual(parent.family, { parent: null, children: ['bbbb0002', 'cccc0003'] });
+  assert.deepEqual(familyIn(visible[3], visible), { parent: null, children: [] }, 'a parent the reader cannot see is never named');
+  assert.equal(applyFilter(visible, null, 'joel').sessions[0].family, undefined, 'no filter: the list as it was');
 });

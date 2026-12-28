@@ -557,6 +557,9 @@ the ended ones too. `--brief` gives, in `--json`, only `id`, `title`, `kind`, `s
 
 A filtered `--json` list also says `filter` (as the console read it), `matched` (how many matched before the limit),
 `truncated`, and `asOf`, the console's time when it answered: pass it as `--since` next time for what changed after.
+Each session in a filtered answer also carries `family`: the session that started it and those it started
+(`{"parent": id|null, "children": [ids]}`), worked out from the whole list you can see before the filter narrowed it,
+so a parent or child the filter left out is still named, and one you cannot see never is.
 A session changes when what the list tells of it moves (its status, its agent's state, its name, who has it, its pull
 request, verdict or app, how it ended): the console stamps it `changedAt` then, and not at each read of its status. A
 filtered list has no group of your pull requests with no session, and names no Herdr machines of sessions gone from

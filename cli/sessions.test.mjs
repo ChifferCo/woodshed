@@ -487,6 +487,7 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
   assert.equal(answered.status, 200);
   assert.deepEqual([answered.body.filter, answered.body.matched, answered.body.sessions.length], [{ mine: true, limit: 1 }, 5, 1]);
   assert.match(answered.body.asOf, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(answered.body.sessions[0].family, { parent: null, children: [] }, 'each with its family, from the whole list');
   assert.deepEqual(await raw('?state=sleepy'), { status: 400, body: { error: 'state takes active, waiting, running, needs-you, paused, failed, ended, separated by commas: not sleepy' } });
   const whole = await raw('');
   assert.equal(whole.body.filter, undefined, 'no query: the whole list, as the page has it');

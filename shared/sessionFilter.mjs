@@ -11,6 +11,9 @@
 //   since=<ISO time>        only those that changed at or after it (`changedAt`; the answer's `asOf` is the next one)
 //   limit=N                 at most N, newest first; the answer's `matched` says how many there were in all
 //
+// A filtered answer's sessions each carry `family`: the session that started it and those it started, from the whole
+// list the reader sees, since the filter may leave either out (familyIn). Never one the reader cannot see.
+//
 // A session's `changedAt` is stamped by the console (console/fleet.mjs, update) when anything a reader of the list is
 // told moves: `CHANGE_FIELDS`. A session's change time is the latest of that stamp and the times its record keeps
 // (created, started, stopped...), so a record from before the stamp still has one.
@@ -189,10 +192,28 @@ export function matches(s, filter, login) {
 }
 
 /**
- * The sessions a filter asks for, in the list's own order (newest first), at most its limit.
+ * Which session started this one, and which it started (`startedFrom`, console/fleet.mjs), among `visible`: the whole
+ * list the reader sees, never only what a filter kept, so a filtered list still names a parent or a child it left out.
+ * Never one the reader cannot see. Children oldest first.
+ * @returns {{parent: string|null, children: string[]}}
+ */
+export function familyIn(s, visible) {
+  const parent = typeof s.startedFrom === 'string' && s.startedFrom !== s.id && visible.some((v) => v.id === s.startedFrom) ? s.startedFrom : null;
+  const children = visible
+    .filter((c) => c.startedFrom === s.id && c.id !== s.id)
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+    .map((c) => c.id);
+  return { parent, children };
+}
+
+/**
+ * The sessions a filter asks for, in the list's own order (newest first), at most its limit. With a filter, each carries
+ * its `family` (familyIn), worked out from the whole of `sessions` before they were narrowed.
  * @returns {{sessions: object[], matched: number}}  `matched`: how many matched before the limit
  */
 export function applyFilter(sessions, filter, login) {
-  const all = filter ? sessions.filter((s) => matches(s, filter, login)) : sessions;
-  return { sessions: filter?.limit ? all.slice(0, filter.limit) : all, matched: all.length };
+  if (!filter) return { sessions, matched: sessions.length };
+  const all = sessions.filter((s) => matches(s, filter, login));
+  const kept = filter.limit ? all.slice(0, filter.limit) : all;
+  return { sessions: kept.map((s) => ({ ...s, family: familyIn(s, sessions) })), matched: all.length };
 }
