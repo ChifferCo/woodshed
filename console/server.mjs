@@ -4422,7 +4422,7 @@ export async function startConsole({ provider, config: given = null, repos = nul
   server.on('upgrade', installation.upgrade);
   const servers = [{ server, open: countRequests(server) }];
   server.listen(config.port, config.host, () => {
-    console.log('console: listening', { host: config.host, port: config.port, ...installation.summary() });
+    console.log('console: listening', { host: config.host, port: server.address().port, ...installation.summary() });
   });
   // Each app port is the same server: a request's own port says which session's app it is (appPorts.mjs).
   for (const appPort of installation.appPorts?.ports ?? []) {

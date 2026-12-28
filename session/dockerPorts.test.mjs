@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 
 import { PS_FORMAT, SESSION_PORTS, createDockerPorts, portsFrom, publishedPorts } from './dockerPorts.mjs';
+import { holdPort } from '../test/heldPort.mjs';
 
 test('the machine\'s TCP ports are read from docker ps\'s Ports column, each once, and what is only exposed is not', () => {
   assert.deepEqual(publishedPorts('0.0.0.0:54322->5432/tcp, [::]:54322->5432/tcp, 127.0.0.1:54321->8000/tcp'), [54322, 54321]);
@@ -23,13 +24,12 @@ test('a session\'s own containers are left out: their ports are the console\'s',
   assert.deepEqual([...portsFrom(ps)], [[54321, 'aaaaaaaaaaaa']]);
 });
 
-// A port nothing on this machine listens on, found by listening on it and letting go.
-async function freePort() {
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+// A port nothing listens on, which the forwarder (or the session's own server) then binds by its number: held until the
+// test ends (test/heldPort.mjs), so no other test's server or connection takes it meanwhile.
+function publishedPort(t) {
+  const held = holdPort();
+  t.after(() => held.close());
+  return held.handOver();
 }
 
 // What `host.docker.internal:<port>` stands for in the test: a server that answers each line with `<tag>:<line>`.
@@ -48,7 +48,7 @@ function ask(port, text) {
 }
 
 test('each published port is forwarded from 127.0.0.1 here to the machine, and stops being when its container goes', async (t) => {
-  const port = await freePort();
+  const port = publishedPort(t);
   const machine = await upstream('machine');
   t.after(() => machine.close());
   let ps = `aaaaaaaaaaaa\t\t0.0.0.0:${port}->5432/tcp, [::]:${port}->5432/tcp`;
@@ -76,7 +76,7 @@ test('each published port is forwarded from 127.0.0.1 here to the machine, and s
 });
 
 test('a port something in the session listens on is left to it, said once, and forwarded once it lets go', async (t) => {
-  const port = await freePort();
+  const port = publishedPort(t);
   const own = net.createServer((s) => s.end('own'));
   await new Promise((resolve) => own.listen(port, '127.0.0.1', resolve));
   const machine = await upstream('machine');

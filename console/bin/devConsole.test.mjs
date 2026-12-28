@@ -8,27 +8,33 @@ import { isolatedEnv } from '../../test/isolatedEnv.mjs';
 
 const SCRIPT = path.join(import.meta.dirname, 'devConsole.mjs');
 
-function freePort() {
-  return new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-async function startsAndServes(t, env) {
-  const port = await freePort();
-  const child = spawn(process.execPath, [SCRIPT, String(port)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+// The dev console on a port the system picks (0), and the port it says it got: a port picked here and let go could be
+// another test's server by the time the dev console binds it, and that server would answer in its place.
+function startDevConsole(t, env) {
+  const child = spawn(process.execPath, [SCRIPT, '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
   t.after(() => child.kill());
+  const port = new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (d) => {
+      out += d;
+      const got = /dev console: listening \{ port: (\d+) \}/.exec(out);
+      if (got) resolve(Number(got[1]));
+    });
+    child.once('exit', (code, signal) => reject(new Error(`the dev console exited (${signal ?? code}) before it listened: ${stderr.slice(-500)}`)));
+  });
+  return port.then((p) => ({ port: p, child, stderr: () => stderr }));
+}
+
+async function startsAndServes(t, env) {
+  const { port, child, stderr } = await startDevConsole(t, env);
   let sessions = null;
   for (let i = 0; i < 50 && sessions === null && child.exitCode === null; i++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`).then((r) => r.json()).catch(() => null);
   }
-  assert.ok(sessions, `the dev console answered (stderr: ${stderr.slice(0, 300)})`);
+  assert.ok(sessions, `the dev console answered (stderr: ${stderr().slice(0, 300)})`);
   assert.ok((sessions.sessions ?? sessions).length > 0);
 }
 
@@ -46,17 +52,13 @@ test('the dev console leaves the shell\'s console settings out', (t) => startsAn
 // The Repos card as on a hosted console: scripts/devHostConsole.mjs's made-up hook keeps the list, so Add a repo offers
 // the program's repos, names none, and a repo the made-up App cannot reach is refused with the link to give it access.
 test('with DEV_CONSOLE_HOST_REPOS=1 the Repos card is the made-up program\'s', async (t) => {
-  const port = await freePort();
-  const child = spawn(process.execPath, [SCRIPT, String(port)], { env: { ...SHELL, DEV_CONSOLE_HOST_REPOS: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = '';
-  child.stderr.on('data', (d) => { stderr += d; });
-  t.after(() => child.kill());
+  const { port, child, stderr } = await startDevConsole(t, { ...SHELL, DEV_CONSOLE_HOST_REPOS: '1' });
   let choices = null;
   for (let i = 0; i < 50 && choices === null && child.exitCode === null; i++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     choices = await fetch(`http://127.0.0.1:${port}/api/console-settings/projects/repos`).then((r) => r.json()).catch(() => null);
   }
-  assert.ok(choices, `the dev console answered (stderr: ${stderr.slice(0, 300)})`);
+  assert.ok(choices, `the dev console answered (stderr: ${stderr().slice(0, 300)})`);
   assert.equal(choices.via, 'host');
   assert.deepEqual(choices.repos.map((r) => r.repo), ['acme/api', 'acme/web', 'acme/lib']);
   const settings = await fetch(`http://127.0.0.1:${port}/api/console-settings`).then((r) => r.json());
@@ -87,16 +89,9 @@ function get(port, { host, method = 'GET', path: urlPath = '/api/sessions', head
 }
 
 function startSessionApp(t, extraEnv) {
-  return freePort().then((port) => {
-    const env = {
-      ...Object.fromEntries(Object.entries(isolatedEnv()).filter(([key]) => !key.startsWith('WOODSHED_') && key !== 'SESSION_APP_DOMAIN')),
-      DEV_CONSOLE_SESSION_APP: '1', SESSION_ID: 'abcd1234', ...extraEnv,
-    };
-    const child = spawn(process.execPath, [SCRIPT, String(port)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
-    let stderr = '';
-    child.stderr.on('data', (d) => { stderr += d; });
-    t.after(() => child.kill());
-    return { port, child, stderr: () => stderr };
+  return startDevConsole(t, {
+    ...Object.fromEntries(Object.entries(isolatedEnv()).filter(([key]) => !key.startsWith('WOODSHED_') && key !== 'SESSION_APP_DOMAIN')),
+    DEV_CONSOLE_SESSION_APP: '1', SESSION_ID: 'abcd1234', ...extraEnv,
   });
 }
 

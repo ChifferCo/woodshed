@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { holdPort } from '../test/heldPort.mjs';
 import { isolatedEnv } from '../test/isolatedEnv.mjs';
 import { AGENT_PANE_FORMAT, sendNotAfter, sendWithinMs, stillThePull, appState, branchPullsQuery, createBranchPulls, createPrLookup, githubRepoOf, isAgentCommand, prLookupKey, sendAgentOnly, claudeState, handleUpgrade, isAuthorized, memoryPeakMb, paneState, parseAnswerBody, answerPicks, parseSendBody, pickApp, homeArchiveArgs, homeChangedSince, lastInterruptAt, openToolCalls, typingError, typingSteps, typeableText, changedLogin } from './statusd.mjs';
 import { fixtureApp, fixtureProject } from '../shared/projectFixture.mjs';
@@ -172,11 +173,27 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-async function freePort() {
-  const server = http.createServer();
-  const port = await listen(server);
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+// Ports for the app's servers, held until the test ends (test/heldPort.mjs): nothing answers on them until a server
+// listens there, and no other test's server or connection takes one meanwhile.
+function heldPorts(t, count) {
+  const held = Array.from({ length: count }, () => holdPort());
+  t.after(() => held.forEach((h) => h.close()));
+  return held;
+}
+
+// statusd on a port the system picks (STATUSD_PORT=0), and the port its listening line says it got.
+function startStatusd(t, env) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./statusd.mjs', import.meta.url))], { env: { ...env, STATUSD_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  return new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+      const got = /statusd: listening \{ port: (\d+) \}/.exec(out);
+      if (got) resolve(Number(got[1]));
+    });
+    child.once('exit', (code, signal) => reject(new Error(`statusd exited (${signal ?? code}) before it listened`)));
+  });
 }
 
 test('statusd forwards the Redis, Postgres, Mongo and editor paths with the token checked and dropped', async (t) => {
@@ -186,21 +203,16 @@ test('statusd forwards the Redis, Postgres, Mongo and editor paths with the toke
     res.end('viewer');
   });
   const viewerPort = await listen(viewer);
-  const port = await freePort();
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-viewers-'));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
   await fs.mkdir(path.join(repo, '.woodshed'));
   await fs.writeFile(path.join(repo, '.woodshed/project.yaml'), fixtureProject({ env: { REDIS_URL: 'redis://127.0.0.1:6379' }, editor: true }));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./statusd.mjs', import.meta.url))], {
-    env: {
-      ...isolatedEnv(), SESSION_TOKEN: 'sess', STATUSD_PORT: String(port), REPO_DIR: repo, REDIS_VIEWER_PORT: String(viewerPort),
-      PG_VIEWER_PORT: String(viewerPort), MONGO_VIEWER_PORT: String(viewerPort), MONGO_COPY_VIEWER_PORT: String(viewerPort),
-      CODE_EDITOR_PORT: String(viewerPort),
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
+  t.after(() => viewer.close());
+  const port = await startStatusd(t, {
+    ...isolatedEnv(), SESSION_TOKEN: 'sess', REPO_DIR: repo, REDIS_VIEWER_PORT: String(viewerPort),
+    PG_VIEWER_PORT: String(viewerPort), MONGO_VIEWER_PORT: String(viewerPort), MONGO_COPY_VIEWER_PORT: String(viewerPort),
+    CODE_EDITOR_PORT: String(viewerPort),
   });
-  t.after(() => { child.kill(); viewer.close(); });
-  await new Promise((resolve) => child.stdout.on('data', (chunk) => { if (String(chunk).includes('listening')) resolve(); }));
 
   const url = `http://127.0.0.1:${port}/redis/0a1b2c3d/apiv2/server/info`;
   assert.equal((await fetch(url)).status, 401);
@@ -264,13 +276,8 @@ async function statusdWithApp(t, { app = true, project = {}, env = {} } = {}) {
   const git = (...args) => promisify(execFile)('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
   await git('init', '-q', '-b', 'woodshed/test');
   await git('commit', '-q', '--allow-empty', '-m', 'init');
-  const port = await freePort();
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./statusd.mjs', import.meta.url))], {
-    env: { ...isolatedEnv(), SESSION_TOKEN: 'sess', STATUSD_PORT: String(port), REPO_DIR: repo, APP_PORT: String(await freePort()), APP_API_PORT: String(await freePort()), ...env },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(() => child.kill());
-  await new Promise((resolve) => child.stdout.on('data', (chunk) => { if (String(chunk).includes('listening')) resolve(); }));
+  const [appPort, apiPort] = heldPorts(t, 2);
+  const port = await startStatusd(t, { ...isolatedEnv(), SESSION_TOKEN: 'sess', REPO_DIR: repo, APP_PORT: String(appPort.port), APP_API_PORT: String(apiPort.port), ...env });
   const call = (method, route, token = 'sess', body = undefined, headers = null) => fetch(`http://127.0.0.1:${port}${route}`, {
     method, body, headers: headers ?? { authorization: `Bearer ${token}` },
   }).then(async (r) => {
@@ -281,14 +288,15 @@ async function statusdWithApp(t, { app = true, project = {}, env = {} } = {}) {
 }
 
 test('statusd probes and reports the project file\'s own ports, and none with no app', async (t) => {
-  const [frontendPort, backendPort] = [await freePort(), await freePort()];
+  const [frontend, backend] = heldPorts(t, 2);
+  const [frontendPort, backendPort] = [frontend.port, backend.port];
   const project = { app: fixtureApp({ start: 'true', frontendPort, backendPort }) };
   const { call } = await statusdWithApp(t, { project, env: { APP_PORT: '', APP_API_PORT: '' } });
   assert.deepEqual((await call('GET', '/status')).body.appServers, { frontend: false, backend: false, frontendPort, backendPort });
 
-  const server = net.createServer().listen(frontendPort, '127.0.0.1');
+  const server = net.createServer();
   t.after(() => server.close());
-  await new Promise((resolve) => server.once('listening', resolve));
+  await frontend.listen(server);
   assert.equal((await call('GET', '/status')).body.appServers.frontend, true);
 
   const none = await statusdWithApp(t, { app: false, env: { APP_PORT: '', APP_API_PORT: '' } });
@@ -336,7 +344,8 @@ process.on('SIGTERM', () => process.exit(0));
 `;
 
 test('with several apps, one runs at a time: starting another stops the first, and Open app and the logs follow it', async (t) => {
-  const [webPort, adminPort, apiPort] = [await freePort(), await freePort(), await freePort()];
+  // The apps' own servers bind these, in a process of their own.
+  const [webPort, adminPort, apiPort] = heldPorts(t, 3).map((held) => held.handOver());
   const one = (name, frontendPort) => ({
     name, label: name === 'web' ? 'Web app' : null, ...fixtureApp({
       start: `echo start ${name} >> calls && exec node scripts/serve.mjs ${name} logs/${name}.log ${frontendPort} ${apiPort}`,
@@ -411,14 +420,16 @@ test('Stop app while a switch waits on the running app\'s stop keeps the next on
 // Two apps on their own frontend ports and one shared backend, with servers the test starts itself, as claude would from
 // a shell. The checkout's start command only records that it ran.
 async function statusdWithTwoApps(t, { apps = ['web', 'admin'], shareFrontend = false } = {}) {
-  const [webPort, adminPort, extraPort, apiPort] = [await freePort(), await freePort(), await freePort(), await freePort()];
-  const ports = { web: webPort, admin: shareFrontend ? webPort : adminPort, extra: extraPort };
-  const one = (name) => ({ name, ...fixtureApp({ start: `echo start ${name} >> calls; sleep 60`, stop: null, frontendPort: ports[name], backendPort: apiPort }) });
+  const [web, admin, extra, api] = heldPorts(t, 4);
+  const held = { web, admin: shareFrontend ? web : admin, extra };
+  const ports = Object.fromEntries(Object.entries(held).map(([name, h]) => [name, h.port]));
+  const one = (name) => ({ name, ...fixtureApp({ start: `echo start ${name} >> calls; sleep 60`, stop: null, frontendPort: ports[name], backendPort: api.port }) });
   const { call, calls } = await statusdWithApp(t, { project: { app: null, apps: apps.map(one) }, env: { APP_PORT: '', APP_API_PORT: '' } });
+  const byPort = new Map(Object.values(held).map((h) => [h.port, h]));
   const listen = async (port) => {
-    const server = net.createServer().listen(port, '127.0.0.1');
+    const server = net.createServer();
     t.after(() => server.close());
-    await new Promise((resolve) => server.once('listening', resolve));
+    await byPort.get(port).listen(server);
   };
   return { call, calls, ports, listen };
 }

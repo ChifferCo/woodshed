@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -543,28 +542,17 @@ function firstLine(child, what) {
   });
 }
 
-// A server on a free loopback port, in a process of its own, until `stop`. The system picks the port (listen on 0),
-// which the child prints: a port picked here at random can be one another test's server already holds, as tests run
-// side by side and the system hands out ports in the same range. `port` is set once `up` resolves.
-function listener(script = '') {
-  const child = spawn('node', ['-e', `${script}const s = require('node:net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port))`], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const it = { port: null, child, stop: () => child.kill() };
-  it.up = firstLine(child, 'the listener').then((line) => { it.port = Number(line); });
-  return it;
-}
+// Two servers on free loopback ports, in a process of its own, until `stop`: the console's port and the session API's.
+// The system picks each (listen on 0), and the child prints them: a port picked here and let go, or the one after it, can
+// be another test's by the time it is used, as tests run side by side (Linux hands the even port after a picked one to
+// the next outgoing connection). `port` and `apiPort` are set once `up` resolves.
+const HOLD_TWO_PORTS = "import net from 'node:net'; const a = net.createServer(), b = net.createServer(); a.listen(0, '127.0.0.1', () => b.listen(0, '127.0.0.1', () => console.log(a.address().port + ' ' + b.address().port)));";
 
-// A loopback port that was free a moment ago, for a server that must be told its port before it starts (the stand-in
-// console reads it from its stack.env): the system's pick, let go again. Far less likely to be taken meanwhile than a
-// random one, which another test's server may already hold.
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
+function listener() {
+  const child = spawn('node', ['--input-type=module', '-e', HOLD_TWO_PORTS], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const it = { port: null, apiPort: null, child, stop: () => child.kill() };
+  it.up = firstLine(child, 'the listener').then((line) => { [it.port, it.apiPort] = line.split(' ').map(Number); });
+  return it;
 }
 
 // A stand-in lsof that prints `lines` as `-F pcn` does.
@@ -575,16 +563,16 @@ function fakeLsof(lines) {
 }
 
 test('a port is held where it would collide: loopback or every address, not the tailnet\'s, nor by Tailscale\'s own serve', async () => {
-  // A free one: where the stand-in lsof says nothing listens on loopback, portHolder still binds the port itself
-  // (loopbackTaken), so one another test's server holds would read as taken.
-  const port = await freePort();
-  const holder = (lines) => runInstallFunction(`portHolder ${port} || echo free`, { PATH: fakeLsof(lines) });
+  // Where the stand-in lsof says nothing listens on loopback, portHolder binds the port itself (loopbackTaken), and any
+  // port may be another test's by then: the bind is taken as free here, so lsof's lines alone decide.
+  const port = 7690;
+  const holder = (lines) => runInstallFunction(`loopbackTaken() { return 1; }; portHolder ${port} || echo free`, { PATH: fakeLsof(lines) });
   assert.equal(holder(['p41', 'cnode', `n127.0.0.1:${port}`]), '41 node\n');
   assert.equal(holder(['p41', 'cnode', `n*:${port}`]), '41 node\n');
   assert.equal(holder(['p41', 'cnode', `n[::1]:${port}`]), '41 node\n');
   assert.equal(holder(['p41', 'cnode', `n100.101.1.2:${port}`]), 'free\n', 'only on the tailnet\'s address');
   assert.equal(holder(['p52', 'cIPNExtension', `n*:${port}`]), 'free\n', 'tailscale serve handing the port to the console');
-  assert.equal(runInstallFunction(`portHolder ${port} 172.18.0.1 || echo free`, { PATH: fakeLsof(['p41', 'cnode', `n172.18.0.1:${port}`]) }), '41 node\n', 'the session API\'s own address');
+  assert.equal(runInstallFunction(`loopbackTaken() { return 1; }; portHolder ${port} 172.18.0.1 || echo free`, { PATH: fakeLsof(['p41', 'cnode', `n172.18.0.1:${port}`]) }), '41 node\n', 'the session API\'s own address');
 });
 
 test('a port something else holds stops install.sh before anything is built, naming what holds it', async () => {
@@ -596,10 +584,10 @@ test('a port something else holds stops install.sh before anything is built, nam
       'checkTools() { :; }',
       'buildImage() { echo built; }',
       'main',
-    ].join('; '), { WOODSHED_HOME: home, WOODSHED_PORT: String(other.port), WOODSHED_SESSION_API_PORT: String(other.port + 1) }), (err) => {
+    ].join('; '), { WOODSHED_HOME: home, WOODSHED_PORT: String(other.port), WOODSHED_SESSION_API_PORT: String(other.apiPort) }), (err) => {
       assert.equal(err.status, 1);
       assert.doesNotMatch(err.stdout, /built/);
-      const named = new RegExp(`woodshed install: port ${other.port}, which the console needs, is taken by node \\(pid ${other.child.pid}: node -e`);
+      const named = new RegExp(`woodshed install: port ${other.port}, which the console needs, is taken by node \\(pid ${other.child.pid}: node --input-type=module -e`);
       const unnamed = new RegExp(`woodshed install: port ${other.port}, which the console needs, is taken, and this machine will not say by what`);
       assert.match(err.stderr, hasPortTool ? named : unnamed);
       return true;
@@ -615,7 +603,7 @@ test('with WOODSHED_NO_START, as an agent runs it, a taken port still stops the 
   try {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-nostart-taken-'));
     assert.throws(() => runInstallFunction(['checkTools() { :; }', 'buildImage() { echo built; }', 'main'].join('; '),
-      { WOODSHED_HOME: home, WOODSHED_NO_START: '1', WOODSHED_PORT: String(other.port), WOODSHED_SESSION_API_PORT: String(other.port + 1) }), (err) => {
+      { WOODSHED_HOME: home, WOODSHED_NO_START: '1', WOODSHED_PORT: String(other.port), WOODSHED_SESSION_API_PORT: String(other.apiPort) }), (err) => {
       assert.equal(err.status, 1);
       assert.doesNotMatch(err.stdout, /built/);
       assert.match(err.stderr, new RegExp(`port ${other.port}, which the console needs, is taken`));
@@ -640,21 +628,23 @@ test('this install\'s own console holding the ports is not refused, and its pid 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-install-own-'));
   const src = path.join(home, 'src');
   fs.mkdirSync(path.join(src, 'providers'), { recursive: true });
-  const port = await freePort();
-  fs.writeFileSync(path.join(src, 'providers/console.mjs'), `import net from 'node:net';\nnet.createServer().listen(${port}, '127.0.0.1', () => console.log('up'));\n`);
-  const other = path.join(home, 'other.env');
-  fs.writeFileSync(other, `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${port + 1}\nWOODSHED_STATE_DIR=${home}-other/console\n`);
+  // The stand-in console holds both its ports on ones the system picks and prints them; stack.env then names them, as
+  // checkPorts reads it after the start.
+  fs.writeFileSync(path.join(src, 'providers/console.mjs'), `${HOLD_TWO_PORTS}\n`);
   runInstallFunction(`writeLauncher "${home}/bin/woodshed" "${home}" "${src}"`);
   // Started as install.sh starts it, by the launcher's full path; then by hand from its folder, with the state folder
   // in its environment.
-  for (const [how, stackEnv, start] of [
-    ['its launcher', `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${port + 1}\n`, [path.join(home, 'bin/woodshed'), { cwd: home }]],
-    ['its environment', `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${port + 1}\nWOODSHED_STATE_DIR=${home}/console\n`, ['./bin/woodshed', { cwd: home }]],
+  for (const [how, stateDir, start] of [
+    ['its launcher', '', [path.join(home, 'bin/woodshed'), { cwd: home }]],
+    ['its environment', `WOODSHED_STATE_DIR=${home}/console\n`, ['./bin/woodshed', { cwd: home }]],
   ]) {
-    fs.writeFileSync(path.join(home, 'stack.env'), stackEnv);
+    fs.writeFileSync(path.join(home, 'stack.env'), stateDir);
     const own = spawn(start[0], { ...start[1], stdio: ['ignore', 'pipe', 'ignore'], detached: true });
-    await firstLine(own, `the console started by ${how}`);
     try {
+      const [port, apiPort] = (await firstLine(own, `the console started by ${how}`)).split(' ').map(Number);
+      fs.writeFileSync(path.join(home, 'stack.env'), `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${apiPort}\n${stateDir}`);
+      const other = path.join(home, 'other.env');
+      fs.writeFileSync(other, `WOODSHED_PORT=${port}\nWOODSHED_SESSION_API_PORT=${apiPort}\nWOODSHED_STATE_DIR=${home}-other/console\n`);
       const pid = runInstallFunction(`checkPorts "${home}" "${home}/stack.env"`);
       assert.match(pid, /^\d+$/, how);
       assert.notEqual(pid, String(own.pid), 'the console, not its launcher');

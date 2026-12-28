@@ -2475,7 +2475,8 @@ function main() {
     });
   });
   server.on('upgrade', (req, socket, head) => handleUpgrade(req, socket, head));
-  server.listen(PORT, HOST, () => console.log('statusd: listening', { port: PORT }));
+  // STATUSD_PORT=0 lets the system pick, as tests do: the line says the port it got.
+  server.listen(PORT, HOST, () => console.log('statusd: listening', { port: server.address().port }));
   if (CONSOLE_URL) {
     setInterval(() => saveHomeIfChanged().catch((err) => {
       console.warn('statusd: Claude home check failed', { message: err?.message });

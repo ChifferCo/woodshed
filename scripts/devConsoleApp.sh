@@ -3,17 +3,25 @@
 # repo. `start` runs it in a session of its own and returns once it answers; `stop` stops it.
 #   bash scripts/devConsoleApp.sh start|stop
 # It has a local secret store (DEV_CONSOLE_REPO_SETTINGS), so My settings saves. DEV_CONSOLE_PORT moves it off 7690; the log and pid file are under ~/.cache/woodshed-dev-console/.
+# DEV_CONSOLE_PORT=0 lets the system pick the port, for tests run side by side: `start` says it in its "up at" line,
+# and keeps it in console.port there for `stop`.
 set -euo pipefail
 
 PORT=${DEV_CONSOLE_PORT:-7690}
 DIR=$HOME/.cache/woodshed-dev-console
 LOG=$DIR/console.log
 PID_FILE=$DIR/console.pid
+PORT_FILE=$DIR/console.port
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WAIT_STEPS=60
+# The port a console this script started on 0 got, while that console still runs: after a crash the port may be
+# another program's by now, and the file is dropped.
+if [[ $PORT == 0 && -s $PORT_FILE ]]; then
+  if [[ -s $PID_FILE ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then PORT=$(cat "$PORT_FILE"); else rm -f "$PORT_FILE"; fi
+fi
 
 answers() {
-  (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null
+  [[ $PORT != 0 ]] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null
 }
 
 start() {
@@ -23,6 +31,8 @@ start() {
     return 0
   fi
   echo "devConsoleApp: starting the dev console on port $PORT" | tee -a "$LOG"
+  local logFrom
+  logFrom=$(($(wc -c <"$LOG") + 1))
   # In a session, Open app's requests name the session's app host, which only the console in front knows.
   local sessionApp=0
   if [[ -n ${SESSION_ID:-} ]]; then sessionApp=1; fi
@@ -35,6 +45,15 @@ start() {
   local pid=$!
   echo "$pid" >"$PID_FILE"
   for _ in $(seq "$WAIT_STEPS"); do
+    # On 0, the port it got is in its listening line.
+    if [[ $PORT == 0 ]]; then
+      local got
+      got=$(tail -c "+$logFrom" "$LOG" | sed -nE 's/^dev console: listening \{ port: ([0-9]+) \}$/\1/p' | head -n 1)
+      if [[ -n $got ]]; then
+        PORT=$got
+        echo "$PORT" >"$PORT_FILE"
+      fi
+    fi
     if answers; then
       echo "devConsoleApp: up at http://localhost:$PORT/s/aaaa1111 (pid $pid); a review at /s/beadfeed?tab=review"
       return 0
@@ -60,7 +79,7 @@ stop() {
     if ! answers; then break; fi
     sleep 0.5
   done
-  rm -f "$PID_FILE"
+  rm -f "$PID_FILE" "$PORT_FILE"
   if answers; then
     echo "devConsoleApp: port $PORT still answers after stopping pid $pid" >&2
     return 1

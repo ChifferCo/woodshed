@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { holdPort } from '../test/heldPort.mjs';
 import { withRetries } from './settingsSync.mjs';
 
 const SESSION_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -27,22 +27,15 @@ function fn(name) {
   return ENTRYPOINT.slice(at + 1, ENTRYPOINT.indexOf('\n}\n', at) + 2);
 }
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
 /**
  * The console's session API, away for `awayMs` after it is made: `refuse` is not listening yet (connection refused,
  * the box rebooting), `drop` takes each connection and closes it with no answer (`Empty reply from server`, what a
  * console being stopped gave). Then it answers `answer(req)`.
  */
 async function fakeConsole({ away = 'drop', awayMs = 2_000, answer }) {
-  const port = await freePort();
+  // Held until the server listens on it (test/heldPort.mjs): refused meanwhile, and no one else's.
+  const held = holdPort();
+  const { port } = held;
   const calls = [];
   const startedAt = Date.now();
   const server = http.createServer((req, res) => {
@@ -57,10 +50,10 @@ async function fakeConsole({ away = 'drop', awayMs = 2_000, answer }) {
       res.end(JSON.stringify(json));
     });
   });
-  const listen = () => server.listen(port, '127.0.0.1');
+  const listen = () => held.listen(server);
   if (away === 'refuse') setTimeout(listen, awayMs);
-  else listen();
-  after(() => server.close());
+  else await listen();
+  after(() => { held.close(); server.close(); });
   return { url: `http://127.0.0.1:${port}`, calls };
 }
 
@@ -121,8 +114,9 @@ test('a 409 from the console stops the start at once, with its reason', async ()
 });
 
 test('a console that stays away fails the start with status 000, once its retries ran out', async () => {
-  const port = await freePort();
-  const run = await fetchOwnerSettings(`http://127.0.0.1:${port}`);
+  const held = holdPort();
+  after(() => held.close());
+  const run = await fetchOwnerSettings(`http://127.0.0.1:${held.port}`);
   assert.equal(run.status, 1, run.out);
   assert.match(run.out, /ERROR: could not get the owner's settings from the console \(status 000\)/);
   assert.equal(run.out.match(/Failed to connect/g)?.length, 9, 'the first try and 8 more');

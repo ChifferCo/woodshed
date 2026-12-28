@@ -5625,6 +5625,18 @@ test('a session is stamped changedAt when what the list tells of it moves, not a
   await fleet.tick();
   assert.equal(s.asks, true);
   assert.ok(s.changedAt > asked, 'a question asked is a change');
+  // Each alone, as a status read reports it, with nothing else moved: a branch switch, then a second pull request.
+  let last = s.changedAt;
+  for (const [field, change] of [['branch', { branch: 'woodshed/other' }], ['prUrls', { prUrl: 'https://github.com/o/r/pull/7', prUrls: ['https://github.com/o/r/pull/8'] }]]) {
+    advance(60_000);
+    statuses[s.id] = { state: 'done', asks: true, question: 'Ship it?', ...(field === 'prUrls' ? { branch: 'woodshed/other', prUrl: 'https://github.com/o/r/pull/7' } : {}) };
+    await fleet.tick();
+    last = s.changedAt;
+    advance(60_000);
+    statuses[s.id] = { state: 'done', asks: true, question: 'Ship it?', ...change, ...(field === 'prUrls' ? { branch: 'woodshed/other' } : {}) };
+    await fleet.tick();
+    assert.ok(s.changedAt > last, `${field} alone is a change`);
+  }
 });
 
 test('a message sent to a session reads it again in a moment, and the live check reads it and working ones for 30 s', async () => {

@@ -26,7 +26,8 @@ export const KINDS = ['private', 'shared', 'review', 'qa', 'ask'];
  * The states a list may ask for, each the list's own word for the session (sessionWord.mjs, stateOf), so a filter asks
  * for what the list says:
  *   active     not ended for good: what the list shows without --all, so also a session stopped by a person or a failed
- *              one, whose record is kept to resume. For running, waiting and paused alone: running,waiting,paused
+ *              one, whose record is kept to resume, and one on its way out (stopping), which is in no other state.
+ *              For running, waiting and paused alone: running,waiting,paused
  *   waiting    in line or starting
  *   running    running, whatever its agent is doing
  *   needs-you  running and asking its person something (needs you, or out of memory or not answering)
@@ -42,11 +43,13 @@ export const STATES = ['active', 'waiting', 'running', 'needs-you', 'paused', 's
 export const LIMIT_MAX = 500;
 
 // The record's fields whose change is a change to a reader of the list: its status, its agent's state, its name, who
-// has it, what it waits on (a question it asked, a job its shells run), its pull request and verdict, its app, and how it
-// ended.
+// has it, what it waits on (a question it asked, a job its shells run), its branch, its pull requests and verdict, its
+// app, when it pauses (extended), and how it ended. A pull request's checks and review, which the console reads from
+// GitHub apart from the session's record (prChips.mjs), are not the session changing: --since does not follow them.
 export const CHANGE_FIELDS = [
-  'status', 'state', 'title', 'assignee', 'prUrl', 'app', 'error', 'stopReason', 'stoppedBy', 'prClosedAt', 'slackPostedAt',
-  'cleanedAt', 'askedAt', 'asks', 'question', 'jobs', 'shells', 'kept', 'taintedAt', 'memory', 'review', 'qa',
+  'status', 'state', 'title', 'assignee', 'branch', 'prUrl', 'prUrls', 'app', 'error', 'stopReason', 'stoppedBy', 'prClosedAt',
+  'slackPostedAt', 'cleanedAt', 'askedAt', 'asks', 'question', 'jobs', 'shells', 'extendedUntil', 'kept', 'taintedAt', 'memory',
+  'review', 'qa',
 ];
 
 const LIVE = new Set(['queued', 'starting', 'running', 'stopping']);

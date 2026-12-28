@@ -219,23 +219,19 @@ function onPath(name) {
 }
 
 test('the real ttyd, as a session runs it, takes the console\'s first message and the size and keys from this terminal', { skip: !onPath('ttyd') && 'no ttyd here' }, async (t) => {
-  const port = await new Promise((resolve) => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = probe.address();
-      probe.close(() => resolve(free));
-    });
-  });
-  const ttyd = spawn('ttyd', ['--writable', '--interface', '127.0.0.1', '--port', String(port), '--base-path', '/term/aaaa1111',
-    '--credential', `woodshed:${TERMINAL_TOKEN}`, 'sh', '-c', 'stty size; read line; echo "got:$line"; stty size'], { stdio: 'ignore' });
+  // On a port the system picks (0), which ttyd's log names: a port picked here and let go could be another test's by
+  // the time ttyd binds it.
+  const ttyd = spawn('ttyd', ['--writable', '--interface', '127.0.0.1', '--port', '0', '--base-path', '/term/aaaa1111',
+    '--credential', `woodshed:${TERMINAL_TOKEN}`, 'sh', '-c', 'stty size; read line; echo "got:$line"; stty size'], { stdio: ['ignore', 'ignore', 'pipe'] });
   t.after(() => ttyd.kill());
-  let listening = false;
-  await until(() => {
-    const probe = net.connect(port, '127.0.0.1', () => {
-      listening = true;
-      probe.destroy();
+  const port = await new Promise((resolve, reject) => {
+    let log = '';
+    ttyd.stderr.on('data', (chunk) => {
+      log += chunk;
+      const got = /Listening on port: (\d+)/.exec(log);
+      if (got) resolve(Number(got[1]));
     });
-    probe.on('error', () => {});
-    return listening;
+    ttyd.once('exit', (code) => reject(new Error(`ttyd exited (${code}) before it listened: ${log.slice(-500)}`)));
   });
   const c = await consoleFor(t, { termPort: port });
   const { token } = c.signIn('mia-dev');
