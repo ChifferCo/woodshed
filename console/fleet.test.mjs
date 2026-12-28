@@ -1337,16 +1337,25 @@ test('a session started or resumed for a parent in its person\'s Herdr is told t
 });
 
 test('a person moves their own session into another\'s group, or out of the one it is in, never into a loop', async () => {
-  const { fleet } = setup();
+  const { fleet, advance } = setup();
   const main = await fleet.startPrivate({ owner: 'joel', prompt: 'Plan the billing page' });
   const piece = await fleet.startPrivate({ owner: 'joel', prompt: 'Add CSV export', startedFrom: main.id });
   const alone = await fleet.startPrivate({ owner: 'joel', prompt: 'Audit refunds' });
   const theirs = await fleet.startPrivate({ owner: 'ana', prompt: 'Their work' });
 
+  advance(60_000);
   fleet.regroup(piece, null);
   assert.deepEqual([piece.startedFrom, piece.startedApart], [main.id, true], 'out of the group, still saying where it came from');
+  const out = piece.changedAt;
+  advance(60_000);
   fleet.regroup(piece, main);
   assert.deepEqual([piece.startedFrom, piece.startedApart], [main.id, undefined], 'back in it');
+  assert.equal(Object.hasOwn(piece, 'startedApart'), false, 'no key left holding undefined');
+  assert.ok(piece.changedAt > out, 'put back under the same parent is a change, for session list --since');
+  const back = piece.changedAt;
+  advance(60_000);
+  fleet.regroup(piece, main);
+  assert.equal(piece.changedAt, back, 'already under that parent: nothing changed');
   fleet.regroup(alone, main);
   assert.equal(alone.startedFrom, main.id, 'one started on its own, put under the main chat');
   fleet.regroup(alone, null);

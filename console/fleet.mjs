@@ -2705,8 +2705,10 @@ export function createFleet({
     }
     if (session.startedFrom === under.id && !session.startedApart) return session;
     console.log('fleet: session put under another', { id: session.id, under: under.id, from: session.startedFrom ?? null });
+    // Through update, so a session put back in the group it was taken out of counts as changed for `session list
+    // --since`; then off the record, not left as a key holding undefined.
+    update(session, { startedFrom: under.id, startedApart: undefined });
     delete session.startedApart;
-    update(session, { startedFrom: under.id });
     return session;
   }
 
