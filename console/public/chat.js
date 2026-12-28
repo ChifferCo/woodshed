@@ -825,7 +825,10 @@
       pending.set(id, [...pendingOf(id), sent]);
       field.value = '';
       keepDraft(id, '');
-      files.delete(id);
+      // A file that did not go up stays in the box with its Retry, to go with the next message (or this one again, if
+      // the console refuses it and puts it back).
+      if (left.length) files.set(id, left);
+      else files.delete(id);
       if (left.length) W.shell.toast(`Left out of the message: ${left.map((f) => f.name).join(', ')}, which did not upload`, { ms: 6000 });
       picked.delete(id);
       M.keepPicks(storage(), id, '', []);

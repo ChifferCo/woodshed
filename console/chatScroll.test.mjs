@@ -1608,6 +1608,9 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   const sent = posted.find((p) => p.url.endsWith('/send'));
   assert.equal(sent.body.text, 'Here it is\n/tmp/uploads/build.log');
   assert.equal(toasts.at(-1), 'Left out of the message: shot.png, which did not upload');
+  // It stays in the box with Retry, for the next message; the one that went up has gone with this one.
+  assert.deepEqual(findAll(chat.el, 'chat-chip').map((c) => find(c, 'chat-chip-name').textContent), ['shot.png']);
+  assert.ok(find(chip(), 'chat-chip-retry'));
 });
 
 test('a drag with files over the composer shows the drop target, gone on leaving it, on drop and on dragend; a text drag shows nothing', async () => {

@@ -2184,13 +2184,14 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chat-chip { display: flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; padding: 1px 2px 1px 9px; border-radius: 8px; background: var(--chip-count); font-family: var(--mono); font-size: 12px; color: var(--ink); }
 .chat-chip { position: relative; overflow: hidden; }
-.chat-chip.is-busy { color: var(--meta); }
+.chat-chip.is-busy { color: var(--sub); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Its percent, or `· not added`, after the name: never cut, so only a long name is. */
 .chat-chip-state { flex: none; padding-left: 0.5ch; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
-/* While a file uploads: how much has gone, a thin slate bar along the chip's foot (and the percent in its words). */
-.chat-chip-bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--slate); transition: width 0.15s; }
+/* While a file uploads: how much has gone, a thin slate bar along the chip's foot (and the percent in its words), set
+   straight to each reported step, with no motion of its own. */
+.chat-chip-bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--slate); }
 /* One that did not go up: its words in bad, why in its title, and Retry beside the ×. */
 .chat-chip.is-failed { color: var(--bad); }
 .chat-chip .chat-chip-retry { padding: 0 4px 0 6px; color: var(--slate); font-family: "Red Hat Display", system-ui, sans-serif; font-size: 11.5px; font-weight: 600; }

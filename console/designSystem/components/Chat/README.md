@@ -160,12 +160,13 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   the mic, `bad` while it listens), **■** Stop, outlined on `ground`, only while the agent works, and Send, the arrow on
   `action` with `action-ink`: the view's one primary action. Send is `chip-count` with `meta` while there is nothing to
   send. Stop's title says `Esc twice here, or Esc in its terminal`. Files waiting to go are mono chips on `chip-count`
-  over the field. While one uploads, its words end with the percent sent (`build.log 42%`) in `meta`, and a 2px
-  `slate` bar along the chip's foot grows with it. One that did not go up stays: `build.log · not added` in `bad`, the
+  over the field. While one uploads, its words end with the percent sent (`build.log 42%`) in `sub` (5:1 on `chip-count`; `meta` there is 4.0:1), and a 2px
+  `slate` bar along the chip's foot is set to it at each step, with no animation. One that did not go up stays: `build.log · not added` in `bad`, the
   reason in its title (`Not added: <why>`), a `slate` **Retry** (the same file again) and ×; the status region says
   `build.log not added: <why>. Retry is on its chip`. Send waits while a file uploads; a failed one is left out of
-  the message, and a toast says `Left out of the message: build.log, which did not upload` (not "sent": the console may
-  still refuse the message). Only the name is cut short on a narrow chip: the percent or `· not added` stays in view.
+  the message and stays in the box with Retry (a message the console refuses comes back beside it), and a toast says
+  `Left out of the message: build.log, which did not upload` (not "sent": the console may still refuse the message).
+  Only the name is cut short on a narrow chip: the percent or `· not added` stays in view.
 - **Keys in the composer**: Enter sends, Shift+Enter is a new line. ↑ in an empty box with the caret at its start puts
   back the person's last message to this conversation (the last one still waiting, else their last in the record), as a
   terminal's history does; it sends nothing, and on a phone, or while the `@` list is open (whose ↑ moves its pick), it
