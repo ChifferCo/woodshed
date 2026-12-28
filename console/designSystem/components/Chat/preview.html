@@ -1,4 +1,4 @@
-<!-- @dsCard group="Panes" height=720 subtitle="A turn: a day line, a message with its time and Copy, a held message's short tag opened to its Why, a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer (its wait rule, its number keys' hint), an approval, Working with its newest call, Jump to latest over the composer, the composer with an upload under way and one failed, Esc's second press asked for, a file dragged over it, and a stopped session's foot in its place" -->
+<!-- @dsCard group="Panes" height=720 subtitle="A turn: a day line, a message with its time and Copy, a held message's short tag opened to its Why, a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer (its wait rule, its number keys' hint), an approval, Working with its newest call, Jump to latest over the composer, the composer with an upload under way and one failed, Esc's second press asked for, a file dragged over it, a stopped session's foot in its place, and on a phone: the line that a message waits for the turn, and an approval as a sheet, open and folded" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font:15px/1.5 "Red Hat Display",system-ui,sans-serif}
@@ -97,6 +97,12 @@
  .ended{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 10px 10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--stopped);font-size:12.5px;color:var(--sub)}
  .ended b{color:var(--ink);font-weight:600} .ended .what{flex:1 1 260px}
  .ended .acts{display:flex;gap:6px;margin-left:auto}
+ .phone{width:366px;align-self:center;display:flex;flex-direction:column;gap:0;padding:12px 12px 8px;border:1px solid var(--line-soft);border-radius:12px}
+ .queued{margin:6px 4px 0;font-size:12px;color:var(--meta)}
+ .sheet{flex-wrap:wrap;gap:10px;margin:0 -12px 8px;padding:12px 12px 10px;border:0;border-top:2px solid var(--wait);border-radius:16px 16px 0 0;background:var(--ground);box-shadow:0 -6px 20px rgba(27,34,50,.14)}
+ .sheet .what{flex:1 1 0} .sheet .acts{order:5;flex:1 1 100%;justify-content:flex-end}
+ .fold{flex:none;align-self:flex-start;color:var(--sub);font-size:12.5px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:2px}
+ .fold.shut{color:var(--slate);text-decoration-color:currentColor}
  .ended .resume{padding:2px 10px;border-radius:4px;background:var(--action);color:var(--action-ink);font-size:11.5px;font-weight:600}
 </style>
 <div class="col">
@@ -160,4 +166,14 @@ Rule mcp__demo from command line arguments overrides auto mode.
  <div class="composer drop"><div class="field">Message claude</div><div class="tools"><span class="hint"></span><span class="ib send">↑</span></div><div class="veil">Drop to attach</div></div>
  <p class="note">A stopped session: the composer's place</p>
  <div class="ended"><span class="what"><b>Paused</b> · Read-only, saved 1 h ago. Resume to send claude a message.</span><span class="acts"><span class="plain">Details</span><span class="resume">Resume</span></span></div>
+ <p class="note">On a phone, while claude works: under the composer, that a message waits</p>
+ <div class="phone"><div class="status"><span class="spin"></span><b>Working</b><span class="clock">8s</span></div>
+  <div class="composer"><div class="field">Message claude</div><div class="tools"><span class="hint"></span><span class="ib stop">■</span><span class="ib send">↑</span></div></div>
+  <p class="queued">Waits for claude's turn to end</p></div>
+ <p class="note">On a phone, an approval: a sheet over the composer, then its details folded away</p>
+ <div class="phone"><div class="status needs appr sheet"><span class="what"><b>Needs you</b> · claude asks: Bash command: Do you want to proceed?</span><span class="fold">Hide details</span><pre>Run the migration
+│ npm run migrate</pre><span class="acts"><span class="plain">TUI tab</span><span class="plain">Deny</span><span class="btn">Approve</span></span></div>
+  <div class="composer"><div class="field">Message claude</div><div class="tools"><span class="hint"></span><span class="ib send">↑</span></div></div></div>
+ <div class="phone"><div class="status needs appr sheet"><span class="what"><b>Needs you</b> · claude asks: Bash command: Do you want to proceed?</span><span class="fold shut">Show details</span><span class="acts"><span class="plain">TUI tab</span><span class="plain">Deny</span><span class="btn">Approve</span></span></div>
+  <div class="composer"><div class="field">Message claude</div><div class="tools"><span class="hint"></span><span class="ib send">↑</span></div></div></div>
 </div>

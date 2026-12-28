@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { TYPED_WHOLE_CHARS, createSessionStarts, newStartToken, startTokenHash, typedMessage } from './sessionStarts.mjs';
+import { TYPED_WHOLE_CHARS, createSessionStarts, newStartToken, startTokenHash, startedSummary, typedMessage } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import agents from '../shared/agents.cjs';
 import { createTodos } from './todos/store.mjs';
@@ -1073,4 +1073,15 @@ test('woodshed-session todo answers only while the person\'s Todos are on, and a
   assert.equal(theirs.body.error, '@mia has Todos off: they turn them on in My settings');
   assert.equal(todos.list('mia').length + todos.list('joel').length, 0, 'nothing was added');
   assert.equal((await api.call('POST', '/todos', { token, body: { title: 'mine' } })).status, 201);
+});
+
+test('another session sees what one waits on, and of a tainted one only that it asks or runs a job', () => {
+  const base = { id: 'bbbb0002', owner: 'joel', status: 'running', state: 'done', asks: true, question: 'Shall I fix the flaky tests?', shells: 1, jobs: ['Run the tests'] };
+  const seen = startedSummary(base, { publicUrl: 'https://console.example' });
+  assert.deepEqual([seen.state, seen.asks, seen.question, seen.jobs], ['done', true, 'Shall I fix the flaky tests?', ['Run the tests']]);
+  const tainted = startedSummary({ ...base, taintedAt: new Date(NOW).toISOString() }, { publicUrl: 'https://console.example' });
+  assert.deepEqual([tainted.asks, tainted.question, tainted.jobs], [true, null, []]);
+  assert.ok(!JSON.stringify(tainted).includes('flaky'));
+  const working = startedSummary({ ...base, state: 'working' }, { publicUrl: 'https://console.example' });
+  assert.deepEqual([working.asks, working.question, working.jobs], [false, null, []], 'only a finished turn waits on anything');
 });

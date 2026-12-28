@@ -152,11 +152,23 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   plan approval is the same line, `claude asks: Go ahead with the plan above?` with no box (the plan is in the thread),
   and its buttons say **Keep planning** (Esc: claude stays in plan mode, and the person says what to change in the
   composer) and **Approve plan** (claude's `Yes, manually approve edits`, so each edit still asks).
+  - **On a phone**, the approval's line is a sheet at the pane's foot, in the same place over the composer, across the
+    pane's width: rounded top corners (`radius 16 16 0 0`), a 2px `wait` rule along its top in place of the border
+    (needs-you, as the line always is), `ground`, and the `menu` shadow cast up the thread. Its buttons go on their own
+    row under what is asked. At the right of `Needs you · claude asks: …`, a quiet **Hide details** in `sub`,
+    underlined in `line` (`aria-expanded`, `aria-controls` the box), folds the box of what it would run away, for the
+    keyboard and a long command that would leave the thread no room; folded it says **Show details** in `slate`.
+    `Needs you`, what is asked and the three buttons stay in view. The fold is that prompt's alone, by its key: another
+    approval, and the same one asked again after an answer from here, open unfolded; a state that flickers off Needs
+    you and back on the same prompt keeps it. Widened past a phone's width, the line is the desktop's at once (no fold,
+    the box shown); narrowed again, the fold is as it was left. A plan's approval, with no box, has none.
+    The desktop, and a tile, are as above.
 - **The composer**: a `line` box on `ground`, `radius 12`, `amber` border while focused (the focus ring). The field has
   no border of its own, 15px (16px on a phone, which iOS will not zoom). Under it: the agent's name in a mono `line`
   pill only where the box's words do not name it (Home's orchestrator's, `Ask about your sessions…`; `Message claude`
   says it everywhere else), a `meta` hint (`Enter to send · Shift+Enter for a new line` while the box has the focus;
-  `Sent when claude ends this turn` while the agent works, focus or not; none on a phone), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
+  `Sent when claude ends this turn` while the agent works, focus or not; none on a phone, where the row has no room for
+  it), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
   the mic, `bad` while it listens), **■** Stop, outlined on `ground`, only while the agent works, and Send, the arrow on
   `action` with `action-ink`: the view's one primary action. Send is `chip-count` with `meta` while there is nothing to
   send. Stop's title says `Esc twice here, or Esc in its terminal`. Files waiting to go are mono chips on `chip-count`
@@ -167,6 +179,9 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   the message and stays in the box with Retry (a message the console refuses comes back beside it), and a toast says
   `Left out of the message: build.log, which did not upload` (not "sent": the console may still refuse the message).
   Only the name is cut short on a narrow chip: the percent or `· not added` stays in view.
+- **On a phone, that a message waits**: while the agent works, a line under the composer, `Waits for claude's turn to
+  end`, in `meta` at 12px: what the desktop's hint says, which the phone's tools' row has no room for. It is not drawn
+  while the agent is not working, so it takes no room then.
 - **Keys in the composer**: Enter sends, Shift+Enter is a new line. ↑ in an empty box with the caret at its start puts
   back the person's last message to this conversation (the last one still waiting, else their last in the record), as a
   terminal's history does; it sends nothing, and on a phone, or while the `@` list is open (whose ↑ moves its pick), it

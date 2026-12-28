@@ -476,7 +476,7 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
 
   const brief = await c.run(['session', 'list', '--mine', '--brief', '--json']);
   const one = brief.lines[0].sessions.find((s) => s.id === 'adad0012');
-  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'whose']);
+  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'waitingOn', 'whose']);
   assert.deepEqual([one.state, one.whose, one.project], ['needs-you', 'mine', 'app']);
 
   // The console's own answer to the query: the filter as it read it, how many matched, and the time to ask since.
@@ -517,6 +517,85 @@ test('session list --since lists what changed after a time or a span, and a cons
     const plain = await c.run(['session', 'list', '--json']);
     assert.equal(plain.lines[0].filter, undefined);
     assert.ok(Array.isArray(plain.lines[0].pullRequests));
+  }
+});
+
+test('session list --state needs-you finds one done on a question, and a filtered list, brief or not, never shows a tainted session\'s words', async (t) => {
+  const done = { owner: 'mia-dev', status: 'running', state: 'done' };
+  const c = await consoleFor(t, { extra: [
+    { ...done, id: 'a6a60010', title: 'Asked', asks: true, question: 'Merge it now?' },
+    { ...done, id: 'a6a60011', title: 'Prod', taintedAt: iso(T0), asks: true, question: 'Refund customer 4242 now?', jobs: ['Export 4242\'s invoices'], shells: 1, lastMessage: { role: 'claude', text: 'Refund customer 4242 now?' } },
+    { ...done, id: 'a6a60012', title: 'Just done' },
+  ] });
+  const asking = await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--json']);
+  assert.equal(asking.code, EXIT.done, asking.err);
+  const ids = asking.lines[0].sessions.map((x) => x.id).sort();
+  assert.deepEqual(ids, ['a6a60010', 'a6a60011'], 'both done on a question; not the one just done');
+  assert.ok(c.listUrls.at(-1).includes('state=needs-you'), 'the console picked them');
+  assert.deepEqual(asking.lines[0].sessions.find((x) => x.id === 'a6a60010').waitingOn, { kind: 'question', text: 'Merge it now?' });
+
+  for (const args of [['--json'], ['--json', '--brief'], []]) {
+    const out = await c.run(['session', 'list', '--mine', '--state', 'needs-you', ...args]);
+    assert.equal(out.code, EXIT.done, out.err);
+    assert.doesNotMatch(out.out, /4242/, `filtered ${args.join(' ') || 'text'}: nothing a tainted session's agent wrote`);
+  }
+  const brief = (await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--brief', '--json'])).lines[0].sessions;
+  assert.deepEqual(brief.find((x) => x.id === 'a6a60011').waitingOn, { kind: 'question', text: null }, 'its state still says it asks');
+});
+
+test('session list --since catches the moment a session asks a question', async (t) => {
+  const c = await consoleFor(t, { extra: [{ id: 'a7a70010', owner: 'mia-dev', title: 'Will ask', status: 'running', state: 'working', changedAt: iso(T0 - 3_600_000) }] });
+  const first = await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--json']);
+  assert.deepEqual(first.lines[0].sessions.map((x) => x.id), [], 'not asking yet');
+  const { asOf } = first.lines[0];
+  // As fleet.update stamps it when its record says it asks (shared/sessionFilter.mjs, CHANGE_FIELDS).
+  const s = c.sessions.find((x) => x.id === 'a7a70010');
+  Object.assign(s, { state: 'done', asks: true, question: 'Ship it?', changedAt: new Date(Date.parse(asOf) + 1000).toISOString() });
+  const since = await c.run(['session', 'list', '--mine', '--since', asOf, '--json']);
+  assert.equal(since.code, EXIT.done, since.err);
+  const caught = since.lines[0].sessions.find((x) => x.id === 'a7a70010');
+  assert.ok(caught, 'what changed after the last check\'s asOf');
+  assert.deepEqual([caught.state, caught.stateWord, caught.waitingOn], ['needs-you', 'asked a question', { kind: 'question', text: 'Ship it?' }]);
+});
+
+test('session list and get say what a done session waits on: a question it asked, or a job still running', async (t) => {
+  const done = { owner: 'mia-dev', status: 'running', state: 'done' };
+  const c = await consoleFor(t, { extra: [
+    { ...done, id: 'a5a50010', title: 'Orchestrator', asks: true, question: 'Shall I start sessions to fix the flaky tests?', lastMessage: { role: 'claude', text: 'Two flaky tests. Shall I start sessions to fix the flaky tests?' } },
+    // A test run in the background, on a branch with no pull request yet.
+    { ...done, id: 'a5a50011', title: 'Tests', shells: 1, jobs: ['Run the whole test suite'] },
+    { ...done, id: 'a5a50012', title: 'Prod', taintedAt: iso(T0), asks: true, question: 'Refund customer 4242 now?', jobs: [], lastMessage: { role: 'claude', text: 'Refund customer 4242 now?' } },
+    { ...done, id: 'a5a50013', title: 'Finished' },
+  ] });
+  const text = await c.run(['session', 'list']);
+  assert.equal(text.code, EXIT.done, text.err);
+  assert.match(text.out, /a5a50010 +asked a question +private +mine .*Orchestrator\n +asked: Shall I start sessions to fix the flaky tests\?\n/);
+  assert.match(text.out, /a5a50011 +waiting on a job +private +mine .*Tests\n +running: Run the whole test suite\n/);
+  assert.match(text.out, /a5a50012 +asked a question +private +mine .*Prod\n/);
+  assert.match(text.out, /a5a50013 +done +private +mine .*Finished\n/);
+  assert.doesNotMatch(text.out, /4242/, 'nothing a tainted session\'s agent wrote reaches the command line');
+
+  const json = (await c.run(['session', 'list', '--json'])).lines[0].sessions;
+  const of = (id) => json.find((x) => x.id === id);
+  assert.deepEqual([of('a5a50010').state, of('a5a50010').waitingOn], ['needs-you', { kind: 'question', text: 'Shall I start sessions to fix the flaky tests?' }]);
+  assert.deepEqual([of('a5a50011').state, of('a5a50011').waitingOn], ['job', { kind: 'job', text: 'Run the whole test suite' }]);
+  assert.deepEqual([of('a5a50012').state, of('a5a50012').waitingOn], ['needs-you', { kind: 'question', text: null }]);
+  assert.deepEqual([of('a5a50013').state, of('a5a50013').waitingOn], ['done', null]);
+  assert.ok(!JSON.stringify(json).includes('4242'));
+
+  assert.match((await c.run(['session', 'get', 'a5a50010'])).out, /State: +asked a question \(running\)\nWaiting: +asked: Shall I start sessions to fix the flaky tests\?\n/);
+  assert.match((await c.run(['session', 'get', 'a5a50011'])).out, /Waiting: +running: Run the whole test suite\n/);
+  const prod = await c.run(['session', 'get', 'a5a50012']);
+  assert.match(prod.out, /Waiting: +on a question, read on the console: \S+\/s\/a5a50012\n/);
+  assert.doesNotMatch(prod.out, /4242/);
+  assert.doesNotMatch((await c.run(['session', 'get', 'a5a50013'])).out, /Waiting:/);
+
+  // Nor through a write the command line makes, whose answer is the session merged over the listed one.
+  for (const args of [['session', 'extend', 'a5a50012', '--json'], ['session', 'limits', 'a5a50012', '--idle-hours', '4', '--json']]) {
+    const after = await c.run(args);
+    assert.equal(after.code, EXIT.done, after.err);
+    assert.ok(!JSON.stringify(after.lines).includes('4242'), `${args[1]}: ${JSON.stringify(after.lines)}`);
+    assert.deepEqual(after.lines.at(-1).session.waitingOn, { kind: 'question', text: null });
   }
 });
 
@@ -789,6 +868,12 @@ test('session commands wait on a person to sign in, and say so once the sign-in 
 
 test('the state words and pause times are the page\'s', () => {
   assert.deepEqual(stateOf({ status: 'running', state: 'needs-you' }), { key: 'needs-you', word: 'needs you' });
+  // Done with its turn on a question, asked of the session that started it or in its last message: not done.
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', askedAt: iso(T0) }), { key: 'needs-you', word: 'asked a question' });
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', asks: true, question: 'Merge it?' }), { key: 'needs-you', word: 'asked a question' });
+  // A job running in the background, with a pull request or without.
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', shells: 1 }), { key: 'job', word: 'waiting on a job' });
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', shells: 0 }), { key: 'done', word: 'done' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'codex' } }), { key: 'idle', word: 'codex exited' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'opencode' } }), { key: 'idle', word: 'opencode exited' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'nobody' } }), { key: 'idle', word: 'claude exited' }, 'an agent it does not know is claude');
@@ -2060,6 +2145,14 @@ test('session send --wait types a message in, waits for the turn on it, and prin
   const held = await c.run(['session', 'send', 'c0c0aa01', 'Then the tests.', '--wait']);
   assert.equal(held.code, EXIT.done, held.err);
   assert.match(held.out, /^Held for session c0c0aa01: .+\nSession c0c0aa01 is done\.\n\[said \d\d:\d\d\] Its answer\.\n$/);
+
+  // A turn that ends on a question is waiting on its person, as get and wait say it.
+  steps.push(() => { session.state = 'working'; said('user', 'And the CI?', 0); });
+  steps.push(() => { Object.assign(session, { state: 'done', asks: true, question: 'Shall I start sessions to fix the flaky tests?' }); said('assistant', 'Shall I start sessions to fix the flaky tests?', 1); });
+  const question = await c.run(['session', 'send', 'c0c0aa01', 'And the CI?', '--wait']);
+  assert.equal(question.code, EXIT.waiting, question.err);
+  assert.match(question.out, /Shall I start sessions to fix the flaky tests\?/);
+  Object.assign(session, { asks: false, question: null });
 
   // Held behind a question only its person can answer: said, not waited on, and the message left in line.
   session.state = 'working';

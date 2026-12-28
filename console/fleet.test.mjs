@@ -5618,6 +5618,13 @@ test('a session is stamped changedAt when what the list tells of it moves, not a
   await fleet.tick();
   assert.equal(s.state, 'needs-you');
   assert.ok(s.changedAt > ran, 'asking its person is');
+  const asked = s.changedAt;
+  advance(60_000);
+  // Done with its turn on a question (#605's `asks`): the moment a scheduled check most needs to see.
+  statuses[s.id] = { state: 'done', asks: true, question: 'Ship it?' };
+  await fleet.tick();
+  assert.equal(s.asks, true);
+  assert.ok(s.changedAt > asked, 'a question asked is a change');
 });
 
 test('a message sent to a session reads it again in a moment, and the live check reads it and working ones for 30 s', async () => {
