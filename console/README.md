@@ -1455,8 +1455,10 @@ them on in My settings` for the asker, `@<login> has Todos off: they turn them o
 - **`woodshed todo`** on a person's computer (cli/README.md, "Todos"): `list`, `add` (marked `source: cli`), `show`,
   `done` and `start`, through `/api/my/todos` with the command line's token (`cliSessions.mjs` lists the routes; a
   todo's removal, hand-over and edits are the page's alone).
-- **`woodshed-session todo add|list`** in a My Woodshed session (`session/startSessions.mjs`), on its start token, through
-  the session API's `GET` and `POST /todos` (`sessionStarts.mjs`). It acts as the session's person: a todo is theirs
+- **`woodshed-session todo`** in a My Woodshed session (`session/startSessions.mjs`), on its start token: `add` and `list`
+  through the session API's `GET` and `POST /todos`, and `show`, `edit`, `step`, `link`, `unlink`, `hand-over`, `done`,
+  `reopen`, `remove` and `start` through `/todos/<id>[/<action>]` (`sessionStarts.mjs`), the Todos drawer's own actions on
+  one of the person's todos, as them. It acts as the session's person: a todo is theirs
   unless `--for <login>` names another member (as People spells them; anyone else is refused, and one whose Todos are
   off answers 409), and says it came from the session, `{kind: 'session', sessionId}`,
   or from their orchestrator, `{kind: 'orchestrator', sessionId}`. A session that has seen production data is refused
@@ -1466,6 +1468,16 @@ them on in My settings` for the asker, `@<login> has Todos off: they turn them o
   the person's Todos are off. Its orchestrator adds one when its person says
   "remind me to…" (`session/orchestrator.md`), and may mention one left open for days in their working hours. The
   console logs `sessionStarts: todo added` with the session and the todo, or `sessionStarts: todo refused` with why.
+  `todo done <id>` marks a todo done (its history says `done: a session marked it done`, never which session), and
+  `todo done <id> --when-merged` ties the calling session to it as a session started from the todo is, so the todos'
+  watch ticks it once a pull request of that session's merges (`todos/watch.mjs`). The session's rules
+  (`session/prompt.md`) and the first prompt of a session started from a todo (`todos/api.mjs`, `todoPrompt`) tell it
+  when to. `todo start <id>` starts a session as `woodshed-session new` does (nested under the calling one, no looser
+  mode) with the todo's prompt, linked to the todo. A hand-over goes only to someone on People whose Todos are on (409
+  otherwise), and a todo of anyone else answers 404, as one that does not exist. Each change is asked again right
+  before it is made of a session's lockdown, as an add is. The console logs `sessionStarts: todo changed` with the
+  action, `todo tied to the session, done when its pull request merges`, `todos: session started from a todo` with
+  `from`, or `sessionStarts: todo change refused` with why.
 
 ### Sessions that start sessions
 
