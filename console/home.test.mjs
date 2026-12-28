@@ -469,6 +469,20 @@ test('an open fold stays open when its first line is dropped, as the oldest are 
   const trimmed = chats[0].opts.marksRun(marks.slice(1))[0].build();
   assert.equal(rowsOf(trimmed).length, 2);
   assert.ok(rowsOf(trimmed).every((n) => !n.hidden), 'still open on the lines left');
+  // Past the most the page keeps, the oldest lines go (and the open fold's keys of them with them, which only memory
+  // shows): a fold of lines that came after starts folded.
+  const before = [mine('a'), mine('b'), mine('c')];
+  let was = before;
+  for (let i = 0; i < 200; i += 1) {
+    const now = was.map((s, j) => (j === i % 3 ? { ...s, state: s.state === 'done' ? 'working' : 'done' } : s));
+    home.note(was, now, { login: 'allen' });
+    was = now;
+  }
+  const kept = chats[0].opts.marks();
+  assert.equal(kept.length, 200);
+  assert.ok(!kept.some((m) => marks.some((old) => old.key === m.key)), 'the first lines are gone');
+  const later = chats[0].opts.marksRun(kept.slice(-3))[0].build();
+  assert.ok(rowsOf(later).every((n) => n.hidden), 'a fold of later lines is not open');
 });
 
 test('the panel is the Inbox: Needs you, Ready to merge and Needs a fix as cards, in that order, each group with its count', () => {

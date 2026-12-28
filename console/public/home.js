@@ -363,7 +363,8 @@
       const at = Date.now();
       const found = Home.changes(before, after, { W, ...opts });
       lines.push(...found.map((line) => ({ ...line, at, key: String(++marked) })));
-      lines.splice(0, Math.max(0, lines.length - MAX_LINES));
+      // The oldest go, and with them what an open fold kept of them.
+      for (const gone of lines.splice(0, Math.max(0, lines.length - MAX_LINES))) openFolds.delete(gone.key);
       if (found.length && !el.hidden) drawMarks();
     }
 
