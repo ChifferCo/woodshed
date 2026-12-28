@@ -1983,7 +1983,6 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-user > .chat-item-foot { left: auto; right: 0; }
 .chat-reply:hover > .chat-item-foot, .chat-reply:focus-within > .chat-item-foot, .chat-user:hover > .chat-item-foot, .chat-user:focus-within > .chat-item-foot { opacity: 1; pointer-events: auto; }
 .chat-time { font-family: var(--mono); font-size: 11px; color: var(--meta); }
-@media (hover: none) { .chat-item-foot { position: static; opacity: 1; pointer-events: auto; margin-top: 2px; } }
 /* An agent's reply is read, not scanned: body text a step softer than ink (prose), so bold leads, headings and links
    stand out from it; code a quiet tint with no box; a list nested under an item indented under it. */
 .chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
@@ -2011,6 +2010,12 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 /* A reply's or a bubble's Copy (chat.js itemFoot): quieter than a code block's, and no taller than the gap it sits in. */
 .chat-copy.chat-copy-item { padding: 0 6px; line-height: 16px; color: var(--sub); font-weight: 500; }
 .chat-copy.chat-copy-item:hover, .chat-copy.chat-copy-item:focus-visible { color: var(--slate); }
+/* A screen with no pointer that hovers (a phone, a tablet): the line always shows, in the flow, and Copy is a finger's
+   size. */
+@media (hover: none) {
+  .chat-item-foot { position: static; height: auto; opacity: 1; pointer-events: auto; margin-top: -2px; }
+  .chat-copy.chat-copy-item { padding: 6px 10px; }
+}
 .chat-code-lang { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Wrap: long lines wrap in the box rather than scroll it; on while its button is pressed. */
 .chat-wrap { color: var(--sub); font-weight: 500; }
