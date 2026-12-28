@@ -68,6 +68,8 @@
     "shared/repoSettings.mjs",
     "shared/reservedNames.mjs",
     "shared/secretLike.mjs",
+    "shared/sessionFilter.mjs",
+    "shared/sessionWord.mjs",
     "shared/windowsExecutable.mjs",
     "shared/workflowFile.mjs",
     "shared/wsFrames.mjs",

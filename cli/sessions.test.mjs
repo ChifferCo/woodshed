@@ -132,7 +132,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // A console's real handler and command line sign-in over a made-up fleet: mia-dev's sessions, octocat's, and shared
 // ones. A session the fleet starts or resumes takes the next of `script`'s steps each time the list is read, as a start
 // moves while the command line waits. The command line is signed in as mia-dev before each test.
-async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {}, viewPrefs = null } = {}) {
+async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {}, viewPrefs = null, oldConsole = false } = {}) {
   const locking = new Set();
   const lockingListeners = [];
   let clock = T0;
@@ -285,6 +285,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   let answer = null;
   const listFailures = [];
+  const listUrls = [];
   const run = async (args) => {
     let out = '';
     let err = '';
@@ -301,6 +302,11 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
           if (status === null) return Promise.reject(new TypeError('fetch failed'));
           return Promise.resolve(new Response('The upstream is unavailable', { status }));
         }
+        if (String(url).includes('/api/sessions?')) {
+          listUrls.push(String(url));
+          // A console from before list's filters reads the path alone, and answers with every session.
+          if (oldConsole) return fetch(String(url).replace(/\?.*$/, ''), init);
+        }
         return fetch(url, init);
       },
       // The person approves the code at once, as signed in to the console.
@@ -311,7 +317,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const signed = await run(['login', '--console', origin]);
   assert.equal(signed.code, EXIT.done, signed.err);
   const lockDown = (id) => { locking.add(id); for (const fn of lockingListeners) fn(id); };
-  return { origin, run, calls, sessions, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, now, appShares, lockDown };
+  return { origin, run, calls, sessions, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, listUrls, now, appShares, lockDown, token: () => credentials.find(origin)?.token };
 }
 
 // A start as the fleet moves it: in line, starting, each step, then running.
@@ -431,6 +437,163 @@ test('session list shows your sessions and the shared ones, their state, and whe
   const missing = await c.run(['session', 'get', 'eeee0005']);
   assert.equal(missing.code, EXIT.failed);
   assert.match(missing.err, /No session eeee0005 that you can see/);
+});
+
+test('session list --mine --state --kind --repo --limit asks the console for those alone', async (t) => {
+  const extra = [
+    { id: 'abab0010', owner: null, title: 'Review of #12', status: 'stopped', kept: false, trigger: 'review', review: { conclusion: 'APPROVE' }, startedBy: 'mia-dev' },
+    { id: 'acac0011', owner: null, title: 'Review of #13', status: 'running', state: 'working', trigger: 'review', review: {}, startedBy: 'octocat' },
+    { id: 'adad0012', owner: 'mia-dev', title: 'On tools', status: 'running', state: 'needs-you', repo: 'acme/tools', project: 'tools' },
+  ];
+  const c = await consoleFor(t, { extra });
+  const ids = (out) => out.lines[0].sessions.map((s) => s.id).sort();
+
+  const mine = await c.run(['session', 'list', '--mine', '--json']);
+  assert.equal(mine.code, EXIT.done, mine.err);
+  // Mine, not ended: your own, and the shared one you have; not your review that ended, nor octocat's.
+  assert.deepEqual(ids(mine), ['1a1a0007', 'aaaa0001', 'adad0012', 'bbbb0002']);
+  assert.match(c.listUrls.at(-1), /\/api\/sessions\?mine=1&state=active$/, 'the console narrows it');
+  assert.equal(mine.lines[0].matched, 4);
+  assert.equal(mine.lines[0].pullRequests, undefined, 'no group of pull requests read against a narrowed list');
+
+  const reviews = await c.run(['session', 'list', '--kind', 'review', '--all', '--mine', '--json']);
+  assert.deepEqual(ids(reviews), ['abab0010'], '--all keeps the ended ones');
+  assert.equal(reviews.lines[0].sessions[0].verdict, 'APPROVE');
+
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'needs-you', '--json'])), ['adad0012', 'cccc0003']);
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'paused', '--json'])), ['1c1c0009', 'bbbb0002'], 'paused by itself');
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'finished', '--json'])), ['1b1b0008'], 'merged, as the list says');
+  assert.deepEqual(ids(await c.run(['session', 'list', '--repo', 'acme/tools', '--json'])), ['adad0012']);
+  assert.equal((await c.run(['session', 'list', '--repo', 'app', '--json'])).lines[0].matched, 8, 'or the project\'s name: this console has one, app, which every session is on');
+
+  const limited = await c.run(['session', 'list', '--mine', '--limit', '2', '--json']);
+  assert.equal(limited.lines[0].sessions.length, 2);
+  assert.deepEqual([limited.lines[0].matched, limited.lines[0].truncated], [4, true]);
+  const text = await c.run(['session', 'list', '--mine', '--limit', '2']);
+  assert.match(text.out, /^ID +STATE/);
+  assert.match(text.out, /2 of 4 shown: raise --limit, or narrow the list\. Ask for the same window again without the limit before moving --since on to \d{4}-/);
+  assert.doesNotMatch(text.out, /pass it as --since/, 'a cut answer never says to move on to its asOf');
+  assert.match((await c.run(['session', 'list', '--mine'])).out, /As of \d{4}-\d{2}-\d{2}T[\d:.]+Z: pass it as --since/, 'a whole one does');
+
+  const brief = await c.run(['session', 'list', '--mine', '--brief', '--json']);
+  const one = brief.lines[0].sessions.find((s) => s.id === 'adad0012');
+  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'parent', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'waitingOn', 'whose']);
+  assert.deepEqual([one.state, one.whose, one.project], ['needs-you', 'mine', 'app']);
+
+  // The console's own answer to the query: the filter as it read it, how many matched, and the time to ask since.
+  const raw = async (query) => {
+    const res = await fetch(`${c.origin}/api/sessions${query}`, { headers: { authorization: `Bearer ${c.token()}` } });
+    return { status: res.status, body: await res.json() };
+  };
+  const answered = await raw('?mine=1&limit=1');
+  assert.equal(answered.status, 200);
+  assert.deepEqual([answered.body.filter, answered.body.matched, answered.body.sessions.length], [{ mine: true, limit: 1 }, 5, 1]);
+  assert.match(answered.body.asOf, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(answered.body.sessions[0].family, { parent: null, children: [] }, 'each with its family, from the whole list');
+  assert.deepEqual(await raw('?state=sleepy'), { status: 400, body: { error: 'state takes active, waiting, running, needs-you, paused, stopped, finished, failed, ended, separated by commas: not sleepy' } });
+  const whole = await raw('');
+  assert.equal(whole.body.filter, undefined, 'no query: the whole list, as the page has it');
+  assert.equal(whole.body.sessions.length, 10);
+
+  const bad = await c.run(['session', 'list', '--state', 'sleepy']);
+  assert.equal(bad.code, EXIT.failed);
+  assert.match(bad.err, /--state takes active, waiting, running, needs-you, paused, stopped, finished, failed, ended/);
+  assert.equal((await c.run(['session', 'list', '--limit', '501'])).code, EXIT.failed);
+});
+
+test('session list --since lists what changed after a time or a span, and a console from before the filters is filtered here', async (t) => {
+  const extra = [
+    { id: 'aeae0013', owner: 'mia-dev', title: 'Changed lately', status: 'running', state: 'done', changedAt: iso(T0 - 5 * 60_000) },
+  ];
+  for (const oldConsole of [false, true]) {
+    const c = await consoleFor(t, { extra, oldConsole });
+    const recent = await c.run(['session', 'list', '--mine', '--since', '30m', '--json']);
+    assert.equal(recent.code, EXIT.done, recent.err);
+    assert.deepEqual(recent.lines[0].sessions.map((s) => s.id), ['aeae0013'], `oldConsole: ${oldConsole}`);
+    assert.equal(recent.lines[0].filter.since, iso(c.now() - 30 * 60_000), 'a span back from now');
+    assert.equal(recent.lines[0].sessions[0].changedAt, iso(T0 - 5 * 60_000));
+    const at = await c.run(['session', 'list', '--since', iso(T0 - 2 * 3_600_000), '--json']);
+    assert.ok(at.lines[0].sessions.length > 1, 'everything started an hour ago changed since two hours ago');
+    // Unfiltered, as before: the whole list, its group of pull requests, and no filter.
+    const plain = await c.run(['session', 'list', '--json']);
+    assert.equal(plain.lines[0].filter, undefined);
+    assert.ok(Array.isArray(plain.lines[0].pullRequests));
+  }
+});
+
+test('session list --state needs-you finds one done on a question, and a filtered list, brief or not, never shows a tainted session\'s words', async (t) => {
+  const done = { owner: 'mia-dev', status: 'running', state: 'done' };
+  const c = await consoleFor(t, { extra: [
+    { ...done, id: 'a6a60010', title: 'Asked', asks: true, question: 'Merge it now?' },
+    { ...done, id: 'a6a60011', title: 'Prod', taintedAt: iso(T0), asks: true, question: 'Refund customer 4242 now?', jobs: ['Export 4242\'s invoices'], shells: 1, lastMessage: { role: 'claude', text: 'Refund customer 4242 now?' } },
+    { ...done, id: 'a6a60012', title: 'Just done' },
+  ] });
+  const asking = await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--json']);
+  assert.equal(asking.code, EXIT.done, asking.err);
+  const ids = asking.lines[0].sessions.map((x) => x.id).sort();
+  assert.deepEqual(ids, ['a6a60010', 'a6a60011'], 'both done on a question; not the one just done');
+  assert.ok(c.listUrls.at(-1).includes('state=needs-you'), 'the console picked them');
+  assert.deepEqual(asking.lines[0].sessions.find((x) => x.id === 'a6a60010').waitingOn, { kind: 'question', text: 'Merge it now?' });
+
+  for (const args of [['--json'], ['--json', '--brief'], []]) {
+    const out = await c.run(['session', 'list', '--mine', '--state', 'needs-you', ...args]);
+    assert.equal(out.code, EXIT.done, out.err);
+    assert.doesNotMatch(out.out, /4242/, `filtered ${args.join(' ') || 'text'}: nothing a tainted session's agent wrote`);
+  }
+  const brief = (await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--brief', '--json'])).lines[0].sessions;
+  assert.deepEqual(brief.find((x) => x.id === 'a6a60011').waitingOn, { kind: 'question', text: null }, 'its state still says it asks');
+});
+
+test('a filtered session list names a parent and children the filter left out, from the whole list on the console', async (t) => {
+  const family = () => [
+    { id: 'b8b80010', owner: 'mia-dev', title: 'Parent', status: 'running', state: 'working', createdAt: iso(T0 - 7_000_000) },
+    { id: 'b8b80011', owner: 'mia-dev', title: 'Asking child', status: 'running', state: 'needs-you', startedFrom: 'b8b80010', createdAt: iso(T0 - 6_000_000) },
+    { id: 'b8b80012', owner: 'mia-dev', title: 'Paused child', status: 'stopped', stopReason: 'idle for 2 h', startedFrom: 'b8b80010', createdAt: iso(T0 - 5_000_000) },
+    { id: 'b8b80013', owner: 'mia-dev', title: 'Apart', status: 'stopped', stopReason: 'idle for 2 h', startedFrom: 'b8b80010', startedApart: true, createdAt: iso(T0 - 4_000_000) },
+    // Started from octocat's own session, which mia-dev cannot see.
+    { id: 'b8b80014', owner: 'mia-dev', title: 'From a hidden one', status: 'running', state: 'working', startedFrom: 'eeee0005', createdAt: iso(T0 - 3_000_000) },
+  ];
+  for (const oldConsole of [false, true]) {
+    const d = await consoleFor(t, { oldConsole, extra: family() });
+    const child = (await d.run(['session', 'list', '--state', 'needs-you', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80011');
+    assert.equal(child.parent, 'b8b80010', `oldConsole: ${oldConsole}: the parent, though not asking`);
+    const parent = (await d.run(['session', 'list', '--state', 'running', '--repo', 'acme/app', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80010');
+    assert.deepEqual(parent.children, ['b8b80011', 'b8b80012', 'b8b80013'], `oldConsole: ${oldConsole}: the paused children too`);
+    const text = await d.run(['session', 'list', '--state', 'needs-you']);
+    assert.match(text.out, /b8b80011 .*Asking child\n +started by session b8b80010\n/);
+    // Started as work of its own: said so, filtered or not.
+    const apart = (await d.run(['session', 'list', '--state', 'paused', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80013');
+    assert.deepEqual([apart.parent, apart.parentApart], ['b8b80010', true]);
+    assert.match((await d.run(['session', 'list', '--state', 'paused'])).out, /b8b80013 .*\n +started by session b8b80010, as work of its own\n/);
+    // --brief carries the parent, for a scheduled check that groups them.
+    const brief = (await d.run(['session', 'list', '--state', 'needs-you', '--brief', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80011');
+    assert.equal(brief.parent, 'b8b80010');
+    // A parent started by someone else's session, which the reader cannot see, is never named.
+    const hidden = (await d.run(['session', 'list', '--mine', '--state', 'running', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80014');
+    assert.deepEqual([hidden.parent, hidden.children], [null, []]);
+    assert.ok(!JSON.stringify((await d.run(['session', 'list', '--mine', '--json'])).lines).includes('eeee0005"'), 'octocat\'s session named nowhere');
+    // --since with the parent left out: the child that changed names it all the same.
+    const { asOf } = (await d.run(['session', 'list', '--mine', '--limit', '1', '--json'])).lines[0];
+    Object.assign(d.sessions.find((x) => x.id === 'b8b80011'), { state: 'done', asks: true, question: 'Go on?', changedAt: new Date(Date.parse(asOf) + 1000).toISOString() });
+    const since = (await d.run(['session', 'list', '--mine', '--since', asOf, '--json'])).lines[0].sessions;
+    assert.deepEqual(since.map((x) => [x.id, x.parent]), [['b8b80011', 'b8b80010']], 'only the child changed, and it names its parent');
+    assert.match((await d.run(['session', 'list', '--mine', '--since', asOf])).out, /b8b80011 +asked a question .*\n +asked: Go on\?\n +started by session b8b80010\n/);
+  }
+});
+
+test('session list --since catches the moment a session asks a question', async (t) => {
+  const c = await consoleFor(t, { extra: [{ id: 'a7a70010', owner: 'mia-dev', title: 'Will ask', status: 'running', state: 'working', changedAt: iso(T0 - 3_600_000) }] });
+  const first = await c.run(['session', 'list', '--mine', '--state', 'needs-you', '--json']);
+  assert.deepEqual(first.lines[0].sessions.map((x) => x.id), [], 'not asking yet');
+  const { asOf } = first.lines[0];
+  // As fleet.update stamps it when its record says it asks (shared/sessionFilter.mjs, CHANGE_FIELDS).
+  const s = c.sessions.find((x) => x.id === 'a7a70010');
+  Object.assign(s, { state: 'done', asks: true, question: 'Ship it?', changedAt: new Date(Date.parse(asOf) + 1000).toISOString() });
+  const since = await c.run(['session', 'list', '--mine', '--since', asOf, '--json']);
+  assert.equal(since.code, EXIT.done, since.err);
+  const caught = since.lines[0].sessions.find((x) => x.id === 'a7a70010');
+  assert.ok(caught, 'what changed after the last check\'s asOf');
+  assert.deepEqual([caught.state, caught.stateWord, caught.waitingOn], ['needs-you', 'asked a question', { kind: 'question', text: 'Ship it?' }]);
 });
 
 test('session list and get say what a done session waits on: a question it asked, or a job still running', async (t) => {

@@ -38,6 +38,7 @@ import {
 } from './sessions.mjs';
 import logins from './public/logins.cjs';
 import agents from '../shared/agents.cjs';
+import { changesListed } from '../shared/sessionFilter.mjs';
 const { findLogin, sameLogin } = logins;
 
 const CHECKPOINT_TIMEOUT_MS = 90_000;
@@ -499,7 +500,11 @@ export function createFleet({
   const taintNoticeTriedAt = new Map();
 
   function update(session, fields) {
+    // When what the list tells of it moved, for `session list --since` (shared/sessionFilter.mjs): not at every read of
+    // its status, which only says it is still as it was.
+    const changed = changesListed(session, fields);
     Object.assign(session, fields);
+    if (changed) session.changedAt = nowIso();
     // A session that stops can start nothing more: its start token goes with its run (sessionStarts.mjs).
     if (session.startTokenHash && !ACTIVE_STATUSES.has(session.status)) session.startTokenHash = null;
     // Nor does it wait on a question it asked (noteQuestion): a Resume starts it with none open.

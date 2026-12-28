@@ -59,6 +59,8 @@ import {
 } from './hc.mjs';
 import { changes, eventDetail, herdrClear, herdrRecord, parseEvery, parseKinds, unreachableText } from './watch.mjs';
 import agents from '../shared/agents.cjs';
+import { applyFilter, changedAtOf, familyIn, filterQuery, inMine, kindOf, LIMIT_MAX, parseFilter } from '../shared/sessionFilter.mjs';
+import { printable, stateOf, UNPRINTABLE_RE } from '../shared/sessionWord.mjs';
 
 const { AGENT_IDS, agentOfSession, agent: agentInfo } = agents;
 
@@ -138,6 +140,17 @@ Commands:
   list [--all]               your sessions and the shared ones you can see, with their state, kind (private,
                              shared, a review or QA of a pull request, ask) and when each pauses or stops by
                              itself; --all also lists those that ended
+      --mine                 only those on your Mine
+      --kind <kinds>         only these, separated by commas: private, shared, review, qa, ask
+      --state <states>       only these, separated by commas: waiting, running, needs-you, paused (by itself),
+                             stopped (by a person, or otherwise), finished, failed, ended. active is what the
+                             list shows without --all, stopped and failed ones too; running,waiting,paused is
+                             what is at work, in line, or paused by itself
+      --repo <owner/name>    only those on this repo, or on the project of this name
+      --since <time>         only those that changed since a time (the last list's asOf) or a span (30m, 2h, 1d)
+      --limit <n>            at most n, newest first (1 to ${LIMIT_MAX})
+      --brief                with --json, a few fields of each session only
+                             The console applies the filters; a filtered list has no pull requests with no session.
   get <id>                   one session: its state, kind, branch, pull request, its app, and when it pauses or stops
   app <id> [start|stop]      whether a running session's app is up, and its link to open in a browser; start starts
                              it (one to three minutes) and waits until it is up, stop stops it
@@ -217,51 +230,9 @@ const APP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // The tabs session show opens a session on (console/pageLayout.mjs, TABS).
 const SHOW_TABS = ['chat', 'tui', 'terminal', 'review'];
 
-// What a console says reaches a terminal: never a control character or a direction override, which could move the
-// cursor, retitle the window or make one id read as another. Other text, accents and all, is kept.
-// eslint-disable-next-line no-control-regex
-const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
-export function printable(text, most = 200) {
-  if (text === null || text === undefined) return null;
-  return String(text).replace(UNPRINTABLE_RE, ' ').slice(0, most);
-}
-
-/**
- * What the console's page shows a session as (console/public/common.js, displayStatus), as a key and a word.
- * @returns {{key: string, word: string}}
- */
-export function stateOf(s) {
-  const agent = AGENT_IDS.includes(s.options?.agent) ? s.options.agent : 'claude';
-  // Out of memory, or not answering (console/memoryNotice.mjs): said over whatever its agent last showed.
-  const memoryWord = typeof s.memory?.word === 'string' ? printable(s.memory.word, 30) : null;
-  if (s.status === 'running') {
-    if (memoryWord) return { key: 'needs-you', word: memoryWord };
-    if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
-    // Done with its turn on a question: one it asked the session that started it (woodshed-session reply --question), or
-    // the one its last message ends on. It waits for its person's answer, so it is not done.
-    if (s.state === 'done' && (s.askedAt || s.asks)) return { key: 'needs-you', word: 'asked a question' };
-    if (s.state === 'working') return { key: 'working', word: 'working' };
-    if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };
-    // Done with its turn while a background shell waits on a job (a test run, a CI poll, a deploy): it needs nobody yet.
-    if (s.state === 'done' && s.shells > 0) return { key: 'job', word: 'waiting on a job' };
-    if (s.state === 'done') return { key: 'done', word: 'done' };
-    if (s.state === 'starting') return { key: 'starting', word: 'starting' };
-    return { key: 'idle', word: `${agent} exited` };
-  }
-  if (!LIVE.has(s.status) && s.memory?.kind === 'container') return { key: 'failed', word: memoryWord ?? 'out of memory' };
-  if (!LIVE.has(s.status) && s.kept && !s.owner) {
-    if (s.prClosedAt) return { key: 'merged', word: s.prMerged ? 'merged' : 'closed' };
-    if (s.status === 'failed') return { key: 'failed', word: 'failed' };
-    if (s.slackPostedAt) return { key: 'finished', word: 'finished' };
-    return { key: 'paused', word: s.stoppedBy ? 'stopped' : 'paused' };
-  }
-  if (s.status === 'queued' && s.owner) return { key: 'queued', word: 'waiting' };
-  if (s.status === 'failed' || (s.owner && s.stopReason === 'did not start in time')) return { key: 'failed', word: 'failed' };
-  if (s.status === 'stopped' && s.owner && !s.stoppedBy && /^(idle|ran) for /.test(s.stopReason ?? '')) return { key: 'paused', word: 'paused' };
-  if (s.cleanedAt) return { key: 'stopped', word: 'deleted' };
-  const word = printable(s.status, 30) || 'unknown';
-  return { key: word, word };
-}
+// What a console says reaches a terminal (printable), and what the page shows a session as (stateOf), live with the
+// list's filters, which read the same states on the console.
+export { printable, stateOf };
 
 /** @returns {boolean}  whether `woodshed review` can open this session: its person's own, private, and never tainted */
 export function reviewable(s, login) {
@@ -345,18 +316,9 @@ function ended(s) {
   return !s.kept || s.kind === 'ask';
 }
 
-/**
- * What a session is, as the console's page tells them apart: a review or QA run it started on a pull request
- * (console/public/common.js, isPullCheck; the console's own sessions.mjs reads its `review` or `qa`), a question from
- * Slack, a private session, or a shared one.
- * @returns {'review'|'qa'|'ask'|'private'|'shared'}
- */
-export function kindOf(s) {
-  if (s.trigger === 'review' || (s.review && typeof s.review === 'object')) return 'review';
-  if (s.trigger === 'qa' || (s.qa && typeof s.qa === 'object')) return 'qa';
-  if (s.kind === 'ask') return 'ask';
-  return s.owner ? 'private' : 'shared';
-}
+// What a session is (review, qa, ask, private, shared), as the console's page tells them apart, lives with the list's
+// filters, which the console applies too.
+export { kindOf };
 
 const PULL_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)$/;
 
@@ -374,14 +336,8 @@ export function pullRequestOf(s) {
 
 const sameLogin = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** @returns {boolean}  on the rail's Mine: your own private session, a question you asked in Slack, or a shared one
- *  you started or have */
-export function inMine(s, login) {
-  if (s.owner) return sameLogin(s.owner, login);
-  // Its asker as the console opens it to them: `openTo`, or for one made before it was kept, the plan's askerLogin.
-  if (s.kind === 'ask') return sameLogin(s.openTo === undefined ? s.askerLogin : s.openTo, login);
-  return sameLogin(s.assignee, login) || sameLogin(s.startedBy, login);
-}
+// On the rail's Mine: your own private session, a question you asked in Slack, or a shared one you started or have.
+export { inMine };
 
 /** A review's or QA's verdict, once it reported: the review's APPROVE, REQUEST_CHANGES or COMMENT, QA's check conclusion. */
 function verdictOf(s, kind) {
@@ -458,19 +414,23 @@ function memoryOf(m) {
  * Which session started this one, and which it started, among the sessions the reader can see (`seen`, the ids of the
  * console's list for them): another session's woodshed-session new, or the rail's Put under, keeps `startedFrom` on a
  * private session, and a parent that is not in the reader's own list is never named. `parentApart`: started, or later
- * taken out of its group, as work of its own, which the rail does not nest under its parent. With no list read yet,
- * neither is known.
+ * taken out of its group, as work of its own, which the rail does not nest under its parent. A filtered answer's own
+ * `family` is read first. With no list read yet, and none given, neither is known.
  * @param {object} s
  * @param {Map<string, object>|null} seen
  * @returns {{parent: string|null, parentApart: boolean, children: string[]}}
  */
 export function familyOf(s, seen) {
+  // A filtered list's answer says it (`family`, from the console's whole list: shared/sessionFilter.mjs, familyIn), since
+  // the filter may have left the parent or a child out of what was read here.
+  const given = s.family && typeof s.family === 'object' ? s.family : null;
+  if (given) {
+    const parent = typeof given.parent === 'string' && ID_RE.test(given.parent) && given.parent !== s.id ? given.parent : null;
+    const children = Array.isArray(given.children) ? given.children.filter((c) => typeof c === 'string' && ID_RE.test(c) && c !== s.id) : [];
+    return { parent, parentApart: Boolean(parent && s.startedApart), children };
+  }
   if (!seen) return { parent: null, parentApart: false, children: [] };
-  const parent = typeof s.startedFrom === 'string' && s.startedFrom !== s.id && seen.has(s.startedFrom) ? s.startedFrom : null;
-  const children = [...seen.values()]
-    .filter((c) => c.startedFrom === s.id && c.id !== s.id)
-    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
-    .map((c) => c.id);
+  const { parent, children } = familyIn(s, [...seen.values()]);
   return { parent, parentApart: Boolean(parent && s.startedApart), children };
 }
 
@@ -536,6 +496,8 @@ export function summary(s, { origin, login, appsOn = null, seen = null }) {
     createdAt: s.createdAt ?? null,
     startedAt: s.startedAt ?? null,
     stoppedAt: s.stoppedAt ?? null,
+    // When what the list tells of it last moved (shared/sessionFilter.mjs), which list --since reads.
+    changedAt: changedAtOf(s),
     stopReason: printable(s.stopReason),
     error: printable(s.error),
     // Out of memory, near it, or not answering, with what to do (console/memoryNotice.mjs); null when none of them.
@@ -563,6 +525,36 @@ export function summary(s, { origin, login, appsOn = null, seen = null }) {
     pullRequest: pullRequestChip(s),
     pullRequests: (Array.isArray(s.prs) ? s.prs : []).map((p) => pullOf(p?.url, p?.pr)).filter(Boolean),
     reviewCommand: reviewable(s, login) ? `woodshed review ${s.id}` : null,
+  };
+}
+
+/**
+ * list's filters from its options: null when none narrows it (--all alone, or nothing), which is the whole list as
+ * before them. --all with no --state lists the ended sessions too; without either, the list is the active ones, as
+ * `session list` has always shown. --since takes a time, or a span back from now (30m, 2h, 1d).
+ * @returns {object|null}
+ */
+export function listFilter(opts, nowMs, fail) {
+  const narrows = ['mine', 'kind', 'state', 'repo', 'since', 'limit'].some((k) => opts[k] !== undefined);
+  if (!narrows) return null;
+  let since = opts.since;
+  const span = typeof since === 'string' ? /^([1-9][0-9]{0,4})([mhd])$/.exec(since) : null;
+  if (span) since = new Date(nowMs - Number(span[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[span[2]]).toISOString();
+  const state = opts.state ?? (opts.all ? undefined : 'active');
+  const { filter, error } = parseFilter({ mine: opts.mine, kind: opts.kind, state, repo: opts.repo, since, limit: opts.limit });
+  if (error) throw fail(`--${error}`);
+  return filter;
+}
+
+/** The fields of a session a reader needs, for --brief: what it is, how it is and what it waits on, whose, where, the
+ *  session that started it, and its link. */
+export function brief(x, login) {
+  return {
+    id: x.id, title: x.title, kind: x.kind, state: x.state, stateWord: x.stateWord, waitingOn: x.waitingOn, whose: whoseText(x, login), project: x.project,
+    branch: x.branch, pullRequest: x.pullRequest ? { number: x.pullRequest.number, url: x.pullRequest.url, state: x.pullRequest.state ?? null } : null,
+    verdict: x.verdict, changedAt: x.changedAt, pause: x.pause, url: x.url,
+    // The session that started it, for a scheduled check that groups the pieces of one piece of work.
+    parent: x.parent ?? null,
   };
 }
 
@@ -641,13 +633,21 @@ export async function sessionCommand({ origin, rest }, ctx) {
   // The sessions that list showed the reader, by id: the only ones summary names as a parent or a child.
   let seen = null;
 
-  async function list() {
-    const body = await ask('/api/sessions');
+  // `filter`: list's filters (shared/sessionFilter.mjs), which the console applies. One from before them answers with
+  // every session and no `filter`: the same match is applied here then, so a filter means the same on either.
+  async function list(filter = null) {
+    const body = await ask(`/api/sessions${filterQuery(filter)}`);
     appsOn = appsOnOf(body);
     const login = typeof body.login === 'string' ? printable(body.login, 60) : null;
     const sessions = Array.isArray(body.sessions) ? body.sessions.filter((s) => s && ID_RE.test(s.id)) : [];
+    const asOf = typeof body.asOf === 'string' && Number.isFinite(Date.parse(body.asOf)) ? new Date(Date.parse(body.asOf)).toISOString() : null;
+    // The whole list read, when it is one: what summary names a parent or a child from. A filtered answer carries each
+    // session's own `family` from the console's whole list instead (shared/sessionFilter.mjs, familyIn).
     seen = new Map(sessions.map((s) => [s.id, s]));
-    return { login, sessions };
+    if (!filter) return { login, sessions, asOf };
+    if (body.filter && typeof body.filter === 'object') return { login, sessions, asOf, matched: Number.isInteger(body.matched) ? body.matched : sessions.length };
+    const own = applyFilter(sessions, filter, login);
+    return { login, sessions: own.sessions, asOf, matched: own.matched };
   }
 
   // A session the reader can see, by its id and title, for get's Parent and Started.
@@ -984,7 +984,9 @@ export async function sessionCommand({ origin, rest }, ctx) {
   }
 
   if (sub === 'list') {
-    const { login, sessions } = await list();
+    const filter = listFilter(opts, now(), fail);
+    if (filter) return filteredList(filter);
+    const { login, sessions, asOf } = await list();
     const shown = sessions.filter((s) => opts.all || !ended(s)).map((s) => summary(s, { origin, login, appsOn, seen }));
     // Your own open pull requests on the console's repos that no session listed here opened: My Woodshed's group.
     let pulls = [];
@@ -1005,29 +1007,12 @@ export async function sessionCommand({ origin, rest }, ctx) {
     }
     const gone = await leftovers(sessions);
     if (json) {
-      emit({ console: origin, login, sessions: shown, pullRequests: pulls, ...(pullsError ? { pullRequestsError: pullsError } : {}),
+      emit({ console: origin, login, ...(asOf ? { asOf } : {}), sessions: opts.brief ? shown.map((x) => brief(x, login)) : shown, pullRequests: pulls, ...(pullsError ? { pullRequestsError: pullsError } : {}),
         ...(gone ? { herdrLeftovers: gone.map((m) => m.name) } : {}) });
       return EXIT.done;
     }
     if (!shown.length) say(opts.all ? 'No sessions.' : 'No sessions. --all also lists those that ended.');
-    else {
-      const rows = [['ID', 'STATE', 'KIND', 'WHOSE', 'PAUSES', 'PROJECT', 'TITLE'], ...shown.map((x) => [x.id, x.stateWord, kindText(x), whoseText(x, login), pauseText(x.pause, now()) || '-', x.project ?? '', x.title ?? ''])];
-      const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-      const indent = ' '.repeat(widths[0] + 2);
-      rows.forEach((row, i) => {
-        say(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]))).join('  ').trimEnd());
-        const x = shown[i - 1];
-        if (!x) return;
-        // What it waits on, so a done session is told from one that asks or still runs something.
-        if (waitingText(x.waitingOn)) say(`${indent}${waitingText(x.waitingOn)}`);
-        // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
-        // The session that started it, so the pieces of one piece of work can be told apart.
-        if (x.parent) say(`${indent}started by session ${x.parent}${x.parentApart ? ', as work of its own' : ''}`);
-        const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
-        for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
-        if (prs.length && x.reviewCommand) say(`${indent}review it: ${x.reviewCommand}`);
-      });
-    }
+    else sayTable(shown, login);
     if (pulls.length) {
       say('');
       say('Your open pull requests with no session:');
@@ -1039,6 +1024,45 @@ export async function sessionCommand({ origin, rest }, ctx) {
       const names = gone.map((m) => m.name).join(', ');
       say(`\nHerdr still has ${gone.length === 1 ? 'a machine' : `${gone.length} machines`} of ${gone.length === 1 ? 'a session' : 'sessions'} no longer on ${origin}: ${names}. Forget ${gone.length === 1 ? 'it' : 'them'} with: woodshed session prune`);
     }
+    return EXIT.done;
+  }
+
+  // The list as a table: each session on a line, with its pull requests and the command that reviews it under it.
+  function sayTable(shown, login) {
+    const rows = [['ID', 'STATE', 'KIND', 'WHOSE', 'PAUSES', 'PROJECT', 'TITLE'], ...shown.map((x) => [x.id, x.stateWord, kindText(x), whoseText(x, login), pauseText(x.pause, now()) || '-', x.project ?? '', x.title ?? ''])];
+    const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    const indent = ' '.repeat(widths[0] + 2);
+    rows.forEach((row, i) => {
+      say(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]))).join('  ').trimEnd());
+      const x = shown[i - 1];
+      if (!x) return;
+      // What it waits on, so a done session is told from one that asks or still runs something.
+      if (waitingText(x.waitingOn)) say(`${indent}${waitingText(x.waitingOn)}`);
+      // The session that started it, so the pieces of one piece of work can be told apart.
+      if (x.parent) say(`${indent}started by session ${x.parent}${x.parentApart ? ', as work of its own' : ''}`);
+      // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
+      const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
+      for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
+      if (prs.length && x.reviewCommand) say(`${indent}review it: ${x.reviewCommand}`);
+    });
+  }
+
+  // A list narrowed by its filters, on the console: the sessions alone. The group of your pull requests with no session,
+  // and Herdr's machines of sessions gone from the console, are both read against the whole list, so neither is here.
+  async function filteredList(filter) {
+    const { login, sessions, asOf, matched } = await list(filter);
+    const shown = sessions.map((s) => summary(s, { origin, login, appsOn, seen }));
+    if (json) {
+      emit({ console: origin, login, ...(asOf ? { asOf } : {}), filter, matched, truncated: matched > shown.length,
+        sessions: opts.brief ? shown.map((x) => brief(x, login)) : shown });
+      return EXIT.done;
+    }
+    if (!shown.length) say('No sessions match.');
+    else sayTable(shown, login);
+    // Only a whole answer may move a check on to its asOf: one --limit cut leaves out sessions that changed in the window,
+    // which a check from asOf on would skip unless they change again.
+    if (matched > shown.length) say(`${shown.length} of ${matched} shown: raise --limit, or narrow the list. Ask for the same window again without the limit before moving --since on to ${asOf ?? 'its asOf'}.`);
+    else if (asOf) say(`As of ${asOf}: pass it as --since for what changed after.`);
     return EXIT.done;
   }
 
