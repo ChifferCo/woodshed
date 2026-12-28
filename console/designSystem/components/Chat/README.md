@@ -33,7 +33,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
 - **A work log**: the tool calls between two messages, one box on `stopped` with a `line` border (`radius 8`). Its
   line is a ▸ then what was done, in words (`Ran 3 commands, edited 2 files`), `ink` 600, and `N failed` in `bad` mono
   at the right. Open, each call is a mono row: the tool's name in `slate`, what it was asked in `sub` (cut to a line),
-  and `failed` in `bad`. The log of the turn still running is open, with the `slate` ring; once the turn is over it
+  and `failed` in `bad`. Each row is a button: a click (or Enter) opens it to the whole of what it was asked, wrapped,
+  in `ink`, and again closes it; `slate-tint` under the pointer. A row opened stays open as the log is drawn again. The log of the turn still running is open, with the `slate` ring; once the turn is over it
   folds, unless the person opened or closed it.
 - **What a turn changed**: under the turn's last work log that edited a file, one box on `ground` with a `line` border
   (`radius 8`). Its line is a ▸, `Changed N files` in `ink` 600 (`Changing N files` with the `slate` ring while the
@@ -60,7 +61,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
     on and off. Under the
     options, one more row of the same look with the next number: a borderless field, `Type your own answer` in `meta`,
     for an answer of the person's own (claude's Type something). Its row's border turns `slate` while the caret is in
-    it, and it is picked (✓, `slate-tint`) once it holds text; Enter in it sends. Under them, one quiet
+    it, and it is picked (✓, `slate-tint`) once it holds text; Enter in it sends. On a phone the field is 16px, which
+    iOS will not zoom into, and every row is taller (10px padding), for a finger. Under them, one quiet
     `btn-plain` **Send answers** (**Send answer** for one question), off until every question has an answer, and a
     `meta` line: what to do next, and a `slate` text link to the TUI tab. Never orange: Send in the composer stays the
     view's one primary action.
@@ -89,6 +91,16 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   message a prompt cut off), with a plain **TUI tab** button: neutral, not `wait`, since nothing asks for the person.
   Nothing when the agent is done, or once the record ends on an interrupt. A record that ends on an open question is
   Needs you, not Working, whatever the agent's hooks said last.
+- **Jump to latest**, over the composer while the reader is further up the thread than its foot's 120px: a pill on
+  `ground` with a `line` border and a soft shadow, centred, `slate` 600 at 12.5px. It says `Jump to latest`, and once
+  something is drawn in the thread meanwhile, a `slate` dot and `New messages below`. A click takes the reader to the
+  foot, and the thread follows what comes in again. Never `wait` or `action`: it moves the reader, it changes nothing.
+- **What a screen reader is told**: the thread is a `log` that is not live, since it is drawn again as the agent
+  works; one hidden status region says each change once. A reply written since the conversation was first read:
+  `claude replied`. The status line's state as it changes: `claude is working`, `Needs you: claude asks: <what>
+  Approve or Deny, below the conversation` (`Approve plan or Keep planning` for a plan), `Needs you: claude asks a
+  question in the conversation, with options to pick`, `Approved`, `Denied`, `Claude exited`, `Not sent: text waits in
+  claude's box`. Nothing for the agent's turn ending but its reply.
 - **Not up to date**, over the status line, while a read of the thread failed or has not answered for 15 s: a `line`
   box (`radius 8`), `Not up to date` in `ink` 600, then in `sub` since when and why (`not read since 14:02:11: no answer
   in 30 s. Trying again; the TUI tab shows claude live`), and a quiet `btn-plain` **TUI tab** at the right. Neutral,
@@ -109,7 +121,7 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   composer) and **Approve plan** (claude's `Yes, manually approve edits`, so each edit still asks).
 - **The composer**: a `line` box on `ground`, `radius 12`, `amber` border while focused (the focus ring). The field has
   no border of its own, 15px (16px on a phone, which iOS will not zoom). Under it: the agent's name in a mono `line`
-  pill, a `meta` hint (`Enter to send · Shift+Enter for a new line`, none on a phone), then quiet 32px icon buttons (the paperclip for files,
+  pill, a `meta` hint (`Enter to send · Shift+Enter for a new line`, none on a phone), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
   the mic, `bad` while it listens), **■** Stop, outlined on `ground`, only while the agent works, and Send, the arrow on
   `action` with `action-ink`: the view's one primary action. Send is `chip-count` with `meta` while there is nothing to
   send. Files waiting to go are mono chips on `chip-count` over the field. A message the console refuses (a session
