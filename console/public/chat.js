@@ -225,6 +225,15 @@
     let prompt = null;
     let approval = null;
     let answered = null;
+    // On a phone, the approval whose details were folded away (its session and prompt key), until it is answered from
+    // here or another prompt is shown: the next prompt opens unfolded.
+    let foldedApproval = null;
+    // The folded details' id, this Chat's own (Home has two Chats on one page), for the fold's aria-controls.
+    const approvalId = `chat-approval-${Math.random().toString(36).slice(2, 10)}`;
+    // The fold last drawn: the line is drawn anew each second, and the focus on the fold moves to its new one.
+    let foldButton = null;
+    // A window widened past a phone's, or narrowed to one: the fold and the queued line follow at once.
+    narrow.addEventListener?.('change', () => { if (session) { drawStatus(); drawHint(); } });
     let promptReading = false;
     // The read of what the pane asks on its way, to give up on as the thread's read is (inflight).
     let promptInflight = null;
@@ -273,6 +282,9 @@
     // The agent's name, for a box whose words do not name it (Home's orchestrator's): elsewhere `Message claude` says it.
     const agentName = h('span', { class: 'chat-agent', hidden: true });
     const hint = h('span', { class: 'chat-hint' });
+    // A phone's hint, which has no room in the tools' row: under the composer while the agent works, that a message sent
+    // now waits for its turn to end. Hidden otherwise, so it takes no room.
+    const queued = h('p', { class: 'chat-queued', hidden: true });
     // The chips of the sessions `@` picked are drawn on a copy of the box's text under it (fieldMarks), the box's own
     // text then clear over them, so a chip sits in the message where it was put and the caret still moves through it.
     const fieldMarks = h('div', { class: 'chat-field-marks', 'aria-hidden': 'true' });
@@ -329,7 +341,7 @@
       document.addEventListener?.('drop', () => dropTarget(false));
     }
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
-      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col chat-foot-col' }, jump, notice, status, composer)), told);
+      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col chat-foot-col' }, jump, notice, status, composer, queued)), told);
 
     const mine = () => files.get(session?.id) ?? [];
     // Where the shown conversation's calls go: the session's own, or an agent's beside it.
@@ -724,6 +736,9 @@
       if (!session) return;
       const armed = escArmedUntil > Date.now() && working();
       hint.textContent = armed ? `Press Esc again to stop ${agent()}` : narrow.matches ? '' : working() ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
+      const waits = narrow.matches && working();
+      queued.hidden = !waits;
+      queued.textContent = waits ? `Waits for ${agent()}'s turn to end` : '';
     }
 
     // A file waiting to go: its name, and while it uploads the percent sent and a thin bar along its foot. One that did not
@@ -1254,6 +1269,7 @@
       try {
         await W.postJson(`${apiOf(session)}/answer`, { kind: 'approval', decision, key: shown.key }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
         approval = null;
+        foldedApproval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
         // The buttons go with the answer: the focus that was on one goes to the box, not to the page's top.
         // Wherever the Chat is, Home's included: `focusOnShow` is about showing a conversation, not answering one.
@@ -1541,9 +1557,24 @@
             ? `Needs you: ${agent()} asks: ${asked} Too long to show here: answer it in the TUI tab`
             : `Needs you: ${agent()} asks: ${asked} ${approveWord} or ${denyWord}, below the conversation`);
           status.classList.add('is-approval');
+          // A phone folds what is asked away (the keyboard up, a long command), keeping Needs you and the buttons: for
+          // this prompt alone, by its key.
+          const foldKey = `${session.id}\n${shown.key ?? JSON.stringify(shown)}`;
+          const foldable = narrow.matches && lines.length > 0;
+          // Another prompt opens unfolded. Not a state that moves and comes back: the same prompt, read again after a
+          // poll that said working, stays as the person left it.
+          if (foldedApproval !== null && foldedApproval !== foldKey) foldedApproval = null;
+          const folded = foldable && foldedApproval === foldKey;
+          // The line is drawn anew as it goes: the focus on the fold stays on the fold.
+          const foldFocused = foldable && foldButton !== null && document.activeElement === foldButton;
+          const fold = foldable && h('button', {
+            type: 'button', class: 'chat-fold', 'aria-expanded': String(!folded), 'aria-controls': approvalId,
+            onclick: () => { foldedApproval = folded ? null : foldKey; drawStatus(); },
+          }, folded ? 'Show details' : 'Hide details');
           status.replaceChildren(...[
             h('span', { class: 'chat-needs-text' }, h('b', null, 'Needs you'), ` · ${agent()} asks: ${asks}`),
-            lines.length > 0 && h('pre', { class: 'chat-approval' }, lines.join('\n')),
+            fold,
+            lines.length > 0 && h('pre', { class: 'chat-approval', id: approvalId, hidden: folded }, lines.join('\n')),
             approval?.error && h('p', { class: 'chat-needs-error', role: 'alert' }, `Not answered: ${approval.error}. Answer in the TUI tab.`),
             // Too long to show in full: the person answers it where they can read all of it.
             shown.complete === false && h('p', { class: 'chat-needs-error' }, 'Too long to show here in full: read and answer it in the TUI tab.'),
@@ -1554,6 +1585,8 @@
                 h('button', { type: 'button', class: 'btn btn-sm btn-plain', disabled: Boolean(busy), title: shown.plan ? `Esc: ${agent()} keeps planning, and you say what to change below` : shown.deny, onclick: () => answerApproval('deny') }, busy === 'deny' ? 'Sending…' : denyWord),
                 h('button', { type: 'button', class: 'btn btn-sm chat-answer', disabled: Boolean(busy), title: shown.approve, onclick: () => answerApproval('approve') }, busy === 'approve' ? 'Approving…' : approveWord)),
           ].filter(Boolean));
+          foldButton = fold || null;
+          if (foldFocused) fold.focus({ preventScroll: true });
           return;
         }
         const open = asking() && T.canAnswer(T.items(ownRecord()?.entries ?? []).pop());
