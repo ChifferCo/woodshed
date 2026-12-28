@@ -540,7 +540,7 @@ test('todo show, edit, step, link, unlink, hand-over, reopen and remove call the
   assert.deepEqual(out.calls[1].body, { title: 'Fix the CSV export', project: null });
   assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'done', '1'] }), 0);
   assert.equal(out.calls[2].method, 'GET', 'reads the steps first');
-  assert.deepEqual(out.calls[3], { url: base, method: 'POST', auth: `Bearer ${TOKEN}`, body: { steps: [{ text: 'Find it', done: true }, { text: 'Fix it', done: true }] } });
+  assert.deepEqual(out.calls[3], { url: `${base}/steps`, method: 'POST', auth: `Bearer ${TOKEN}`, body: { index: 0, text: 'Find it', done: true } }, 'that one step, with its text as read: never the whole list');
   assert.equal(await run({ ...args, argv: ['todo', 'link', '0a1b2c3d', 'https://example.com/a'] }), 0);
   assert.deepEqual([out.calls[4].url, out.calls[4].body], [`${base}/links`, { url: 'https://example.com/a' }]);
   assert.equal(await run({ ...args, argv: ['todo', 'unlink', '0a1b2c3d', 'https://example.com/a'] }), 0);
@@ -568,7 +568,7 @@ test('todo step checks its number and verb, edit needs a field, and a bad id or 
   assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'done', '2'] }), 1);
   assert.match(out.stderr, /give the step's number, 1 to 1/);
   assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'frob'] }), 1);
-  assert.equal(out.calls.length, 2, 'read, never written');
+  assert.equal(out.calls.length, 1, 'read, never written');
 });
 
 test('todo start starts a session on the todo with the given prompt and new\'s options', async () => {
@@ -579,4 +579,17 @@ test('todo start starts a session on the todo with the given prompt and new\'s o
   assert.match(out.stdout, /^Started session 5e550000 on the todo 0a1b2c3d: Fix the export, as part of this session's work\n/);
   assert.equal(await run({ ...args, argv: ['todo', 'start', '0a1b2c3d', 'Only the dates', '--separate', '--agent', 'codex'] }), 0);
   assert.deepEqual(out.calls[1].body, { prompt: 'Only the dates', agent: 'codex', separate: true });
+});
+
+test('todo step add sends the one step and reads nothing; remove and open send the step\'s number and text; a 409 is said', async () => {
+  const full = { ...aTodo, steps: [{ text: 'Find it', done: true }, { text: 'Fix it', done: false }] };
+  const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { todo: full }], [200, { todo: full }], [200, { todo: full }], [200, { todo: full }], [409, { error: 'that step changed since it was read: read the todo again' }]] });
+  const base = 'http://10.8.0.1:7691/todos/0a1b2c3d';
+  assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'add', 'Ship', 'it'] }), 0);
+  assert.deepEqual([out.calls[0].url, out.calls[0].body], [`${base}/steps`, { add: 'Ship it' }]);
+  assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'remove', '2'] }), 0);
+  assert.deepEqual(out.calls[2].body, { index: 1, text: 'Fix it', remove: true });
+  assert.equal(await run({ ...args, argv: ['todo', 'step', '0a1b2c3d', 'open', '1'] }), 1);
+  assert.deepEqual(out.calls[4].body, { index: 0, text: 'Find it', done: false });
+  assert.match(out.stderr, /that step changed since it was read/);
 });

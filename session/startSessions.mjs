@@ -356,20 +356,21 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       return said(answer, `Changed: ${todoLine(answer.todo)}`);
     }
     if (sub === 'step') {
+      // One step at a time on the console (POST /todos/<id>/steps), never the whole list put back: a step the drawer
+      // changed meanwhile is kept. A numbered step is sent with its text as read, which the console checks.
       const [verb, ...words] = more;
-      const { todo } = await call('GET', path);
-      const steps = todo.steps.map((st) => ({ text: st.text, done: st.done }));
+      let change;
       if (verb === 'add') {
         const textOf = words.join(' ').trim();
         if (!textOf) throw new Refused('woodshed-session todo step <id> add "<text>"');
-        steps.push({ text: textOf, done: false });
+        change = { add: textOf };
       } else if (['done', 'open', 'remove'].includes(verb)) {
+        const { todo } = await call('GET', path);
         const n = Number(words[0]);
-        if (words.length !== 1 || !Number.isInteger(n) || n < 1 || n > steps.length) throw new Refused(`give the step's number, 1 to ${steps.length}: woodshed-session todo step <id> ${verb} <n>`);
-        if (verb === 'remove') steps.splice(n - 1, 1);
-        else steps[n - 1].done = verb === 'done';
+        if (words.length !== 1 || !Number.isInteger(n) || n < 1 || n > todo.steps.length) throw new Refused(`give the step's number, 1 to ${todo.steps.length}: woodshed-session todo step <id> ${verb} <n>`);
+        change = { index: n - 1, text: todo.steps[n - 1].text, ...(verb === 'remove' ? { remove: true } : { done: verb === 'done' }) };
       } else throw new Refused('woodshed-session todo step <id> add "<text>" | done <n> | open <n> | remove <n>');
-      const answer = await call('POST', path, { steps });
+      const answer = await call('POST', `${path}/steps`, change);
       return said(answer, todoDetail(answer.todo).join('\n'));
     }
     if (sub === 'link' || sub === 'unlink') {

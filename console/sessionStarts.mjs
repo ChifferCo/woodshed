@@ -67,6 +67,9 @@
 //                                   project unless it names another
 //   GET  /todos/<id>                ->  {"todo"}: one of the person's own; 404 for any other, as one that does not exist
 //   POST /todos/<id>                {"title"?, "notes"?, "project"?, "steps"?}  ->  {"todo"}: as the drawer edits one
+//   POST /todos/<id>/steps          {"add": text} | {"index", "text", "done": true|false} | {"index", "text", "remove": true}:
+//                                   one step, on the todo as it is now (todos changeStep); 409 when the step at index is no
+//                                   longer that text
 //   POST /todos/<id>/links          {"url"}     /links/remove {"url"}
 //   POST /todos/<id>/hand-over      {"to": login, "note"?}: to another member on People whose Todos are on
 //   POST /todos/<id>/done           {"done"?: true|false, "when"?: "now"|"merged"}  ->  {"todo", "whenMerged"?}: done
@@ -122,7 +125,7 @@ export const MAX_HELD_FOR_ORCHESTRATOR = 5;
 const UNSTARTED_SUMMARY = Object.freeze({ id: null, title: ORCHESTRATOR_TITLE, status: 'not started', notStarted: true });
 const AGENTS_PATH_RE = /^\/agents(?:\/(agent-[2-9])\/(transcript|send|stop))?$/;
 const TODOS_PATH = '/todos';
-const TODO_PATH_RE = /^\/todos\/([0-9a-f]{8})(?:\/(links|links\/remove|hand-over|done|remove|start))?$/;
+const TODO_PATH_RE = /^\/todos\/([0-9a-f]{8})(?:\/(links|links\/remove|hand-over|done|remove|start|steps))?$/;
 // What the Todos routes say when a switch is off (todos/api.mjs), word for word: one for the asker, one for another.
 export const TODOS_OFF = 'Todos are off for you: turn them on in My settings';
 export const todosOffFor = (login) => `@${login} has Todos off: they turn them on in My settings`;
@@ -552,6 +555,7 @@ export function createSessionStarts({
       let todo;
       switch (action) {
         case null: todo = todos.update(id, login, body); break;
+        case 'steps': todo = todos.changeStep(id, login, body); break;
         case 'links': todo = todos.addLink(id, login, body.url); break;
         case 'links/remove': todo = todos.removeLink(id, login, body.url); break;
         case 'hand-over': {

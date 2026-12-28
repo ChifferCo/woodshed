@@ -233,6 +233,36 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return copy(todo);
   }
 
+  /**
+   * One step changed on the todo as it is now, so a change made elsewhere meanwhile (the drawer's) is kept: a whole new
+   * list (update's steps) would put back what the caller read before it. A step is named by its number and its text,
+   * and a step that is no longer the one the caller read is refused, never another changed in its place.
+   * @param {{add: string}|{index: number, text: string, done?: boolean, remove?: true}} change  index counts from 0
+   */
+  function changeStep(id, by, change) {
+    const todo = find(id, by);
+    if (change?.add !== undefined) {
+      const step = text(change.add, MAX_STEP, 'step', { required: true });
+      if (todo.steps.length >= MAX_STEPS) throw shown(`a todo has at most ${MAX_STEPS} steps`);
+      todo.steps = [...todo.steps, { text: step, done: false }];
+    } else {
+      const { index } = change ?? {};
+      if (!Number.isInteger(index) || index < 0) throw shown('index is a step\'s place, from 0');
+      if (typeof change.text !== 'string') throw shown('text is the step\'s text, as read');
+      const step = todo.steps[index];
+      if (!step || step.text !== change.text) throw shown('that step changed since it was read: read the todo again', 409);
+      if (change.remove === true) todo.steps = todo.steps.filter((_, i) => i !== index);
+      else if (typeof change.done === 'boolean') todo.steps = todo.steps.map((st, i) => (i === index ? { ...st, done: change.done } : st));
+      else throw shown('give add, done or remove');
+    }
+    if (change.done !== undefined) note(todo, by, `${todo.steps.filter((st) => st.done).length} of ${todo.steps.length} steps done`);
+    todo.updatedAt = now();
+    store.save();
+    console.log('todos: changed', { id, by, changed: ['steps'] });
+    tell('changed', todo, by, { changed: ['steps'] });
+    return copy(todo);
+  }
+
   function addLink(id, by, url) {
     const todo = find(id, by);
     const link = parseLink(url);
@@ -353,5 +383,5 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return () => subscribers.delete(fn);
   }
 
-  return { list, get, add, update, addLink, removeLink, handOver, setDone, linkSession, forSession, bySession, openWithSessions, remove, subscribe, prune };
+  return { list, get, add, update, changeStep, addLink, removeLink, handOver, setDone, linkSession, forSession, bySession, openWithSessions, remove, subscribe, prune };
 }

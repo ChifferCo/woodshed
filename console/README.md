@@ -1458,7 +1458,9 @@ them on in My settings` for the asker, `@<login> has Todos off: they turn them o
 - **`woodshed-session todo`** in a My Woodshed session (`session/startSessions.mjs`), on its start token: `add` and `list`
   through the session API's `GET` and `POST /todos`, and `show`, `edit`, `step`, `link`, `unlink`, `hand-over`, `done`,
   `reopen`, `remove` and `start` through `/todos/<id>[/<action>]` (`sessionStarts.mjs`), the Todos drawer's own actions on
-  one of the person's todos, as them. It acts as the session's person: a todo is theirs
+  one of the person's todos, as them. `step` changes one step on the todo as it is then (`POST /todos/<id>/steps`, the store's
+  `changeStep`), never the whole list put back, so a step the drawer changed meanwhile is kept: a numbered step is sent
+  with its text as read, and one that is no longer that step answers 409 `that step changed since it was read`. It acts as the session's person: a todo is theirs
   unless `--for <login>` names another member (as People spells them; anyone else is refused, and one whose Todos are
   off answers 409), and says it came from the session, `{kind: 'session', sessionId}`,
   or from their orchestrator, `{kind: 'orchestrator', sessionId}`. A session that has seen production data is refused

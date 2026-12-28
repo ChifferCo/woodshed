@@ -1295,3 +1295,29 @@ test('a session tied with when: merged after an earlier merge waits for a new on
   states['https://github.com/acme/web/pull/9'] = 'merged';
   assert.deepEqual(watch.tick(), [todo.id], '#9, the todo\'s own, does');
 });
+
+test('a session changes one step on the todo as it is now: a step the drawer added or ticked meanwhile is kept', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export', steps: ['Find it', 'Fix it'] });
+  const api = await serve({ sessions: [session], todos });
+  t.after(api.close);
+  assert.ok(isStartsPath(`/todos/${todo.id}/steps`));
+  // The session read the two steps; the drawer then ticks "Fix it" and adds a third.
+  todos.update(todo.id, 'joel', { steps: [{ text: 'Find it' }, { text: 'Fix it', done: true }, { text: 'Test it' }] });
+  const ticked = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Find it', done: true } });
+  assert.equal(ticked.status, 200);
+  assert.deepEqual(ticked.body.todo.steps, [{ text: 'Find it', done: true }, { text: 'Fix it', done: true }, { text: 'Test it', done: false }], 'the drawer\'s changes are kept');
+  const added = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { add: 'Ship it' } });
+  assert.deepEqual(added.body.todo.steps.map((st) => st.text), ['Find it', 'Fix it', 'Test it', 'Ship it']);
+  // The drawer removes "Find it": step 1 the session read is now another step, so it is refused, not changed.
+  todos.update(todo.id, 'joel', { steps: added.body.todo.steps.slice(1) });
+  const moved = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Find it', remove: true } });
+  assert.equal(moved.status, 409);
+  assert.match(moved.body.error, /changed since it was read/);
+  assert.equal(todos.get(todo.id, 'joel').steps.length, 3, 'nothing removed');
+  const removed = await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 2, text: 'Ship it', remove: true } });
+  assert.deepEqual(removed.body.todo.steps.map((st) => st.text), ['Fix it', 'Test it']);
+  assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Fix it' } })).status, 400, 'add, done or remove');
+  assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { add: '  ' } })).status, 400);
+});
