@@ -71,7 +71,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   each question in `ink`, drawn as a reply is (its paragraphs, headings, lists, `code` and links, at 14px): a plan put
   to the person reads as the agent wrote it. A question that is one paragraph is 600, as a short question has always
   been; a longer one stays 400, its headings 700.
-  - **Open** (the newest entry, not answered): each option is a full-width button, a `line`
+  - **Open** (the newest entry, not answered): the card has a 3px `wait` rule on its left, as a message from another
+    session has a `slate` one: an unanswered question is the person's to answer, so it is the needs-you colour. Each option is a full-width button, a `line`
     border (`radius 6`) on `ground`, its number in `meta` mono, the label in `ink`; `slate` border on hover. The one
     picked has a `slate` border on `slate-tint` and a `slate` ✓ at the right (`aria-pressed`). An option's description,
     when the agent gave one, is a second line under its label in `sub`, 12.5px, as claude's own picker draws it. A
@@ -83,11 +84,19 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
     iOS will not zoom into, and every row is taller (10px padding), for a finger. Under them, one quiet
     `btn-plain` **Send answers** (**Send answer** for one question), off until every question has an answer, and a
     `meta` line: what to do next, and a `slate` text link to the TUI tab. Never orange: Send in the composer stays the
-    view's one primary action.
+    view's one primary action. At the foot's right, on a keyboard, a quiet `1–4 to pick` in `meta` mono 11px (the last
+    number is the own answer's row; none on a phone).
+  - **Number keys**: while the open card or a button in it has the focus, a digit picks that option of the question
+    the focus is in (else the first one not answered yet), as a click does (a multi-select's turns on or off), set in
+    place so the focus stays and the next digit picks again; the status region says `Picked 2` (`Took off 2`). The own
+    answer's number puts the caret in its field. A digit typed in that field, or in the composer, is text. A question
+    that opens while the conversation is shown takes the focus (the card, `tabindex=-1`, with the focus ring), unless
+    the composer holds text or was typed in during the last 2 s; never on a phone, never from elsewhere on the page,
+    and not the one already open when the conversation is first read.
   - **Refused**: when the session would not type it (its pane showed another question, or none), a `bad` line over the
     button, `Not answered: <the session's reason>.`, with a `slate` link **Answer in the TUI tab**. The picks stay, to
     send again.
-  - **Closed** (answered or declined): the options as a numbered list in `sub`, the picks sent from here in `ink` 600,
+  - **Closed** (answered or declined): no `wait` rule, the plain `line` border; the options as a numbered list in `sub`, the picks sent from here in `ink` 600,
     and an answer of the person's own sent from here after them, in `ink` 600.
 - **claude's plan** (plan mode's ExitPlanMode): the question's box (`line` border on `ground`, `radius 8`), its head
   `claude's plan` in `ink` 600 and, at the right, `Waiting for your approval`, `Approved` or `Not approved` in `meta`
@@ -120,7 +129,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   `claude replied`. The status line's state as it changes: `claude is working`, `Needs you: claude asks: <what>
   Approve or Deny, below the conversation` (`Approve plan or Keep planning` for a plan), `Needs you: claude asks a
   question in the conversation, with options to pick`, `Approved`, `Denied`, `Claude exited`, `Not sent: text waits in
-  claude's box`. Nothing for the agent's turn ending but its reply, and nothing for the state a conversation is
+  claude's box`. And what the person does by key or what fails under their hand: `Picked 2`, `Press Esc again to stop
+  claude`, `build.log not added: <why>. Retry is on its chip`. Nothing for the agent's turn ending but its reply, and nothing for the state a conversation is
   opened or switched to in, which its page says: only what changes after. A switch, or the Chat no longer shown,
   empties the region, and drops anything the last conversation was about to say. After **Approve** or **Deny** pressed
   here, the focus goes to the composer, since the buttons go with the answer.
@@ -149,7 +159,23 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   `Sent when claude ends this turn` while the agent works, focus or not; none on a phone), then quiet 32px icon buttons (40px on a phone, for a finger; the paperclip for files,
   the mic, `bad` while it listens), **■** Stop, outlined on `ground`, only while the agent works, and Send, the arrow on
   `action` with `action-ink`: the view's one primary action. Send is `chip-count` with `meta` while there is nothing to
-  send. Files waiting to go are mono chips on `chip-count` over the field. A message the console refuses (a session
+  send. Stop's title says `Esc twice here, or Esc in its terminal`. Files waiting to go are mono chips on `chip-count`
+  over the field. While one uploads, its words end with the percent sent (`build.log 42%`) in `sub` (5:1 on `chip-count`; `meta` there is 4.0:1), and a 2px
+  `slate` bar along the chip's foot is set to it at each step, with no animation. One that did not go up stays: `build.log · not added` in `bad`, the
+  reason in its title (`Not added: <why>`), a `slate` **Retry** (the same file again) and ×; the status region says
+  `build.log not added: <why>. Retry is on its chip`. Send waits while a file uploads; a failed one is left out of
+  the message and stays in the box with Retry (a message the console refuses comes back beside it), and a toast says
+  `Left out of the message: build.log, which did not upload` (not "sent": the console may still refuse the message).
+  Only the name is cut short on a narrow chip: the percent or `· not added` stays in view.
+- **Keys in the composer**: Enter sends, Shift+Enter is a new line. ↑ in an empty box with the caret at its start puts
+  back the person's last message to this conversation (the last one still waiting, else their last in the record), as a
+  terminal's history does; it sends nothing, and on a phone, or while the `@` list is open (whose ↑ moves its pick), it
+  does nothing. Esc while the agent works shows `Press Esc again to stop claude` on the hint line for 2 s (said to the
+  status region too), and a second Esc within it stops the turn, as ■ does: one stray Esc never stops one. Esc while
+  the agent is not working does nothing new.
+- **Dropping a file**: while a drag that carries files is over the composer, its border is dashed `amber` (its focus
+  colour) and `Drop to attach` in `ink` 600 sits centred over it on a veil of `ground`. It goes when the drag leaves the
+  composer (not for one of its children), on the drop, and at the drag's end. A drag of text or a link shows nothing. A message the console refuses (a session
   started before Chat could send safely, whose statusd would type it blind) goes back in the field, and a toast says
   `Not sent: <why>`.
 - **A stopped session's conversation**: the thread as it was last saved, with nothing live (no Working, no open question:
