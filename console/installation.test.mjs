@@ -8,6 +8,14 @@ import { createInstallation } from './installation.mjs';
 
 const WRITES_MS = 700;
 
+async function until(what, done) {
+  const deadline = Date.now() + 15_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`not in time: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 test('a stopped installation writes no more egress certificate files, so its state folder can be removed', async (t) => {
   for (const method of ['log', 'warn', 'error']) t.mock.method(console, method, () => {});
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'installation-stop-'));
@@ -34,8 +42,11 @@ try {
   const ran = () => (fs.existsSync(runs) ? fs.readFileSync(runs, 'utf8') : '');
   t.after(async () => {
     process.env.PATH = PATH;
-    while (!ran().endsWith('ended')) await new Promise((resolve) => setTimeout(resolve, 20));
-    fs.rmSync(root, { recursive: true, force: true });
+    try {
+      if (ran()) await until('the stand-in openssl ended', () => ran().endsWith('ended'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   const installation = await createInstallation({
@@ -48,7 +59,7 @@ try {
     // A launcher that can lock a session down, which is what has the installation make its certificates.
     provider: { name: 'test', launcher: { lockDown: async () => {} } },
   });
-  while (!ran()) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until('the stand-in openssl started', ran);
 
   await installation.stop();
   const atStop = ran();

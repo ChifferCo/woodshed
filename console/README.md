@@ -2995,6 +2995,7 @@ secrets, settings, pages and session API from a config in `loadConfig`'s shape a
 run its sessions, and returns `handle` and `upgrade` for the console's server, `sessionApi` for the session API's, and
 `start` and `stop` for its loops. `stop` is async: await it before removing or reusing the state folder, since it
 resolves once the egress proxy's certificates being made there are done (each `openssl` run is given 30 s at most).
+It does not wait for a loop's run already under way or for the OIDC signing key's file, which may still write there.
 `startConsole` builds one from the environment and serves it. Another program can build one from services of its own (a
 `store` from `openServiceStore` over its own load and save, a launcher, secret and home stores in the providers' shapes)
 and serve it from its own servers. It can also pass:
