@@ -341,7 +341,9 @@ export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js', 'todos.js'];
 // What every page of the console loads, in order, before its own scripts.
 const PAGE_SCRIPTS = ['logins.cjs', 'agents.cjs', 'setupSteps.cjs', 'inviteLink.cjs', 'openPulls.cjs', 'projectColors.cjs', 'settingsIndex.cjs', 'common.js', 'settingsSearch.js', 'keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js', 'configConfirm.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'];
+// The dev console's mock designs for Home's activity lines (devFeedMock.js) load only where it asks for them.
+const FEED_MOCK = process.env.WOODSHED_DEV_FEED_MOCK === '1' ? ['devFeedMock.js'] : [];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', ...FEED_MOCK, 'home.js', 'messageBox.js', 'chatThread.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -366,6 +368,7 @@ const STATIC_FILES = {
   'sharedHome.js': 'text/javascript; charset=utf-8',
   'home.cjs': 'text/javascript; charset=utf-8',
   'home.js': 'text/javascript; charset=utf-8',
+  ...Object.fromEntries(FEED_MOCK.map((file) => [file, 'text/javascript; charset=utf-8'])),
   'dictation.js': 'text/javascript; charset=utf-8',
   'messageBox.js': 'text/javascript; charset=utf-8',
   'chatThread.cjs': 'text/javascript; charset=utf-8',

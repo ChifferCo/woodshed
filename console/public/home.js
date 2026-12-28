@@ -150,6 +150,8 @@
    */
   function createHome({ resume = () => null, navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {}, menu = () => {} } = {}) {
     const lines = [];
+    // The dev console's mock designs (devFeedMock.js, ?feed=N) draw made-up marks in the real ones' place.
+    const feedMock = window.WoodshedFeedMock ?? null;
     // How many marks were written down: each one's key, which the chat tells them apart by.
     let marked = 0;
     let groups = null;
@@ -257,6 +259,8 @@
         expand, hide),
       body);
     const el = h('div', { class: 'home-page', hidden: true }, main, panel);
+    feedMock?.connect({ open: (id) => { const s = last?.sessions?.find((x) => x.id === id); if (s) openChat(s); } });
+    feedMock?.panel({ title: panel.querySelector('.home-inbox-title'), panelEl: panel, body });
 
     function setHidden(on) {
       hidden = on;
@@ -374,7 +378,7 @@
         h('span', { class: `home-mark-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text));
     }
 
-    const marks = () => lines.map((line) => ({ at: line.at, key: line.key, build: () => markOf(line) }));
+    const marks = () => (feedMock ? feedMock.marks() : lines.map((line) => ({ at: line.at, key: line.key, build: () => markOf(line) })));
 
     // The newest mark drawn, and where: drawn again only when a new one came, or they moved between the two.
     let marksDrawn = null;
@@ -960,6 +964,7 @@
           placeholder: () => 'Ask about your sessions, answer for you, start one…',
           focusOnShow: false,
           marks,
+          marksRun: feedMock?.runSpecs ?? null,
         });
         // One conversation on a page with more: not a tab's panel.
         chat.el.removeAttribute('role');

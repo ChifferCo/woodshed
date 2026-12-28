@@ -129,8 +129,9 @@
   // has more than the conversation.
   // `marks()`: lines the page draws among the messages, in time order, which are no part of the conversation and are
   // never sent to the agent (Home's, of what moved among the person's sessions): {at: ms, key, build: () => Element}
-  // each. `redraw()` draws them again once they changed.
-  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [] }) {
+  // each. `redraw()` draws them again once they changed. `marksRun(run)`, when given, draws each run of marks between
+  // two items itself, as {sig, build} specs (the dev console's mock designs, devFeedMock.js).
+  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [], marksRun = null }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.
     let record = null;
@@ -981,10 +982,10 @@
       const shownMarks = [...marks()].sort((a, b) => a.at - b.at);
       let nextMark = 0;
       const marksUntil = (at) => {
-        while (nextMark < shownMarks.length && shownMarks[nextMark].at <= at) {
-          const mark = shownMarks[nextMark++];
-          specs.push({ sig: `m:${mark.key}`, build: mark.build });
-        }
+        const run = [];
+        while (nextMark < shownMarks.length && shownMarks[nextMark].at <= at) run.push(shownMarks[nextMark++]);
+        if (run.length && marksRun) specs.push(...marksRun(run));
+        else for (const mark of run) specs.push({ sig: `m:${mark.key}`, build: mark.build });
       };
       list.forEach((item, i) => {
         const at = Date.parse(item.at ?? '');
