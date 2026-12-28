@@ -1979,13 +1979,11 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
    the focus (Copy is the tab stop); always on a phone or a screen with no pointer that hovers. */
 .chat-reply, .chat-user { position: relative; }
 .chat-reply { min-width: 0; }
-.chat-item-foot { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 6px; height: 16px; opacity: 0; transition: opacity 0.12s; }
+.chat-item-foot { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 6px; height: 16px; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 .chat-user > .chat-item-foot { left: auto; right: 0; }
-.chat-reply:hover > .chat-item-foot, .chat-reply:focus-within > .chat-item-foot, .chat-user:hover > .chat-item-foot, .chat-user:focus-within > .chat-item-foot { opacity: 1; }
+.chat-reply:hover > .chat-item-foot, .chat-reply:focus-within > .chat-item-foot, .chat-user:hover > .chat-item-foot, .chat-user:focus-within > .chat-item-foot { opacity: 1; pointer-events: auto; }
 .chat-time { font-family: var(--mono); font-size: 11px; color: var(--meta); }
-.chat-copy-item { padding: 1px 6px; color: var(--sub); font-weight: 500; }
-.chat-copy-item:hover, .chat-copy-item:focus-visible { color: var(--slate); }
-@media (hover: none) { .chat-item-foot { position: static; opacity: 1; margin-top: 2px; } }
+@media (hover: none) { .chat-item-foot { position: static; opacity: 1; pointer-events: auto; margin-top: 2px; } }
 /* An agent's reply is read, not scanned: body text a step softer than ink (prose), so bold leads, headings and links
    stand out from it; code a quiet tint with no box; a list nested under an item indented under it. */
 .chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
@@ -2010,6 +2008,9 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-code-head { display: flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); background: var(--stopped); font-family: var(--mono); font-size: 11px; color: var(--meta); }
 .chat-copy { padding: 3px 8px; border: 0; border-radius: 4px; background: none; color: var(--slate); font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .chat-copy:hover { background: var(--slate-tint); }
+/* A reply's or a bubble's Copy (chat.js itemFoot): quieter than a code block's, and no taller than the gap it sits in. */
+.chat-copy.chat-copy-item { padding: 0 6px; line-height: 16px; color: var(--sub); font-weight: 500; }
+.chat-copy.chat-copy-item:hover, .chat-copy.chat-copy-item:focus-visible { color: var(--slate); }
 .chat-code-lang { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Wrap: long lines wrap in the box rather than scroll it; on while its button is pressed. */
 .chat-wrap { color: var(--sub); font-weight: 500; }
@@ -2215,8 +2216,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   :where(html:not(.is-tile)) .chat-opt { padding: 10px 12px; }
   :where(html:not(.is-tile)) .chat-chip button { min-width: 32px; min-height: 30px; }
   :where(html:not(.is-tile)) .chat-copy { padding: 8px 10px; }
-  :where(html:not(.is-tile)) .chat-item-foot { position: static; opacity: 1; height: auto; margin-top: -2px; }
-  :where(html:not(.is-tile)) .chat-copy-item { padding: 6px 10px; }
+  :where(html:not(.is-tile)) .chat-item-foot { position: static; opacity: 1; pointer-events: auto; height: auto; margin-top: -2px; }
+  :where(html:not(.is-tile)) .chat-copy.chat-copy-item { padding: 6px 10px; }
   :where(html:not(.is-tile)) .chat-why { padding: 4px 0; }
   :where(html:not(.is-tile)) .chat-tool { padding: 4px; }
 }

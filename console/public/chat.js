@@ -217,6 +217,9 @@
     let quietUntilTold = false;
     // The agent's last reply in the record read, so only a new one is said.
     let lastReply = null;
+    // The reader's day the thread was last drawn on: its day lines say Today and Yesterday by it, so a thread left open
+    // past midnight is drawn again (the ticker), even when no read brings anything new.
+    let drawnDay = null;
 
     // A log, but not live: it is drawn again as the agent works, and a screen reader would read its tail again on each
     // read. What changed is said once, in `told` (tell below): a reply, the agent working, what it needs.
@@ -1132,6 +1135,7 @@
       // sig is its time and its words, which change only at midnight, so a redraw keeps it as it keeps the rest.
       let prevAt = null;
       const now = Date.now();
+      drawnDay = new Date(now).toDateString();
       list.forEach((item, i) => {
         const at = Date.parse(item.at ?? '');
         if (!Number.isNaN(at)) marksUntil(at);
@@ -1555,7 +1559,8 @@
           wasWorking = now;
           drawThread(false);
           drawComposer();
-        } else if (now || Boolean(staleText()) !== notice.hasChildNodes()) drawStatus();
+        } else if (drawnDay && drawnDay !== new Date().toDateString()) drawThread(false);
+        else if (now || Boolean(staleText()) !== notice.hasChildNodes()) drawStatus();
       }, 1000);
       const moved = s.id !== session?.id;
       const was = session?.state;

@@ -38,6 +38,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
       getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+      hasChildNodes() { return this.children.length > 0; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
       dispatch(type) { for (const fn of listeners.get(type) ?? []) fn({ target: this }); },
@@ -96,6 +97,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
   const posted = [];
   const toasts = [];
   const timeouts = [];
+  const intervals = [];
 
   const h = (tag, attrs, ...children) => {
     const el = element(tag);
@@ -138,9 +140,17 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
-    setInterval: () => 0,
+    setInterval: (fn) => { intervals.push(fn); return intervals.length; },
     clearInterval() {},
   };
+  // A clock the test moves (domOpts.clock: {ms}), for what the page says by the reader's day.
+  if (domOpts.clock) {
+    const clock = domOpts.clock;
+    context.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [clock.ms])); }
+      static now() { return clock.ms; }
+    };
+  }
   vm.runInNewContext(source, context);
   const chat = W.createChat({ openTerminal() {}, openDiff() {}, ...chatOpts });
   const scroller = find(chat.el, 'chat-scroll');
@@ -166,7 +176,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     chat, scroller, threadEl, posted, toasts, find, findAll,
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
-    flush, triggerResize, flushRaf, resolveFonts,
+    flush, triggerResize, flushRaf, resolveFonts, tick() { for (const fn of intervals) fn(); },
     fireFontsDone() { for (const fn of fontListeners.get('loadingdone') ?? []) fn(); },
   };
 }
@@ -1284,4 +1294,20 @@ test('the box taking or losing the focus changes the hint alone, so a file chip\
   field.dispatch('blur');
   assert.equal(chips.children, before, 'the chips were not drawn again');
   assert.equal(find(chat.el, 'chat-hint').textContent, '');
+});
+
+test('a thread left open past midnight says Yesterday for what was Today, with no new read', async () => {
+  const clock = { ms: new Date(2026, 0, 5, 23, 50).getTime() };
+  const env = makeDom({}, { clock });
+  const { chat, threadEl, find } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'assistant', text: 'Late', at: new Date(2026, 0, 5, 23, 40).toISOString() }] });
+  chat.show({ id: 'n1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const time = thread.clockTime(new Date(2026, 0, 5, 23, 40).getTime());
+  assert.equal(find(threadEl, 'chat-day').textContent, `Today · ${time}`);
+  env.tick();
+  assert.equal(find(threadEl, 'chat-day').textContent, `Today · ${time}`, 'the same day: nothing drawn again');
+  clock.ms = new Date(2026, 0, 6, 0, 1).getTime();
+  env.tick();
+  assert.equal(find(threadEl, 'chat-day').textContent, `Yesterday · ${time}`);
 });
