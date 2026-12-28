@@ -14,8 +14,11 @@ PID_FILE=$DIR/console.pid
 PORT_FILE=$DIR/console.port
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WAIT_STEPS=60
-# The port a console this script started on 0 got.
-if [[ $PORT == 0 && -s $PORT_FILE ]]; then PORT=$(cat "$PORT_FILE"); fi
+# The port a console this script started on 0 got, while that console still runs: after a crash the port may be
+# another program's by now, and the file is dropped.
+if [[ $PORT == 0 && -s $PORT_FILE ]]; then
+  if [[ -s $PID_FILE ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then PORT=$(cat "$PORT_FILE"); else rm -f "$PORT_FILE"; fi
+fi
 
 answers() {
   [[ $PORT != 0 ]] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null

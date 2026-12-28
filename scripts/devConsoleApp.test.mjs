@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -45,6 +46,27 @@ test('start leaves the dev console answering under a session app name, with its 
   assert.equal(stopped.status, 0, stopped.stderr);
   await assert.rejects(fetch(`http://127.0.0.1:${port}/healthz`));
   assert.match(run(home, 'stop').stdout, /no dev console started/);
+});
+
+// A console started on 0 that crashed leaves its port file behind: start does not take whatever answers on that port
+// now for it, and starts one.
+test('start on 0 after a crash does not trust the port the crashed console had', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-console-app-'));
+  t.after(() => {
+    run(home, 'stop');
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const other = http.createServer((req, res) => res.end('not the console'));
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+  t.after(() => other.close());
+  const dir = path.join(home, '.cache/woodshed-dev-console');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'console.port'), String(other.address().port));
+  fs.writeFileSync(path.join(dir, 'console.pid'), '2147483646');
+  const started = run(home, 'start');
+  assert.equal(started.status, 0, started.stderr);
+  assert.doesNotMatch(started.stdout, /already answers/);
+  assert.notEqual(upAt(started), other.address().port);
 });
 
 // Open app and app shares reach this console, which has no sign-in: a real agent on the owner's credentials is never
