@@ -61,7 +61,8 @@
 //   POST /qa-screenshot?name=TC-<n>-final|TC-<n>-FAILED  a PNG body  ->  {"saved": true}: a test case's screenshot,
 //                        which the comment shows under that case (fleet.qaScreenshot); EC-<n> for an edge case. The
 //                        same refusals, 400 for another name, 409 for a name sent already or past MAX_QA_SCREENSHOTS,
-//                        413 past MAX_QA_SCREENSHOT_BYTES
+//                        413 past MAX_QA_SCREENSHOT_BYTES. {"saved": false, "why": …} when the comment would show
+//                        none (no console address, as with `consoleLinks: false`): nothing is kept
 //   *    /mcp/<name>[/...] a session's calls to one of the console's MCP servers (mcpServers.mjs), relayed with what
 //                        the server takes, which the session never holds (mcpRelay.mjs); /prod-mcp is the environment's
 //                        woodshed-prod. A production server's first call taints the session: it is locked down before
