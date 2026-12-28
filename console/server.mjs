@@ -296,7 +296,7 @@ import { createInstallation } from './installation.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { parseSavedConversation } from '../shared/savedConversation.mjs';
 import { DEFAULT_MAX_PAUSED } from './consoleSettings.mjs';
-import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, withoutAgentText, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
+import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, withoutAgentText, answerWithoutAgentText, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
 import { WEBHOOK_SECRET } from './settings.mjs';
 import { openStore } from './store.mjs';
 import { parseHandle } from './members.mjs';
@@ -3716,8 +3716,26 @@ export function createHandler({
       const view = async () => ({ agent: 'codex', set: Boolean(userSettings?.view(login).codexAuth?.set), savedAt: userSettings?.view(login).codexAuth?.savedAt ?? null });
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
     }
-    if (!isConfigWrite(pathname)) return writeRoute(req, res, pathname, login);
+    if (!isConfigWrite(pathname)) return writeRoute(req, withoutAgentTextOut(res), pathname, login);
     return askConfigChange(req, res, pathname, login, signedIn);
+  }
+
+  // The page's routes answer a session as the page sees it, its agent's words included. Through the command line's token,
+  // nothing a tainted session's agent wrote goes out (withoutAgentText), whichever route answers with it: each JSON
+  // answer is read back and written again without them.
+  function withoutAgentTextOut(res) {
+    const end = res.end.bind(res);
+    res.end = (body, ...rest) => {
+      if (typeof body === 'string' && /^\s*[[{]/.test(body)) {
+        try {
+          return end(JSON.stringify(answerWithoutAgentText(JSON.parse(body))), ...rest);
+        } catch {
+          // Not JSON after all: sent as it was.
+        }
+      }
+      return end(body, ...rest);
+    };
+    return res;
   }
 
   // A settings change from the command line's token is never made by it: it waits for its person's Confirm on a page

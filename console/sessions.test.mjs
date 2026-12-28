@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseCommand, parseTodoCommand, publicSession, sharedRunningCount, routeQa, routeTrigger, sessionsToStart, statusUpdate, woodshedRunsOn, stopReason, pauseAt, withSessionLimits, canSee, activePrivateCount, parseWorkOn, sessionOptions,
   keptIds, pullNumber, planUsageFrom, sessionLink,
-  agentsFrom, runsCodex, withoutAgentText,
+  agentsFrom, runsCodex, withoutAgentText, answerWithoutAgentText,
 } from './sessions.mjs';
 
 const HOUR = 3_600_000;
@@ -613,4 +613,16 @@ test('withoutAgentText keeps a tainted session\'s state and drops every word its
   assert.equal(withoutAgentText(s), s, 'an untainted one as it is');
   const out = withoutAgentText({ ...s, taintedAt: '2026-12-28T10:00:00.000Z' });
   assert.deepEqual([out.asks, out.shells, out.question, out.jobs, out.lastMessage], [true, 1, null, [], null]);
+});
+
+test('answerWithoutAgentText withholds a tainted session\'s words wherever an answer holds it', () => {
+  const tainted = { id: 'aaaa1111', taintedAt: '2026-12-28T10:00:00.000Z', state: 'done', asks: true, shells: 1, question: 'Refund 4242?', jobs: ['poll 4242'], lastMessage: { role: 'claude', text: '4242' } };
+  const clean = { id: 'bbbb2222', state: 'done', asks: true, question: 'Merge it?', jobs: [], lastMessage: { role: 'claude', text: 'Merge it?' } };
+  for (const answer of [tainted, { ...tainted, sent: true }, { session: tainted }, { sessions: [clean, tainted] }, { handedOff: { from: tainted, to: clean } }]) {
+    const out = answerWithoutAgentText(answer);
+    assert.ok(!JSON.stringify(out).includes('4242'), JSON.stringify(out));
+    assert.ok(JSON.stringify(out).includes('"asks":true'), 'its state stays');
+  }
+  assert.deepEqual(answerWithoutAgentText({ sessions: [clean] }), { sessions: [clean] }, 'an untainted one as it is');
+  assert.equal(answerWithoutAgentText(null), null);
 });

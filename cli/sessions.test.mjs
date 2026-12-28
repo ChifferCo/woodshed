@@ -464,6 +464,14 @@ test('session list and get say what a done session waits on: a question it asked
   assert.match(prod.out, /Waiting: +on a question, read on the console: \S+\/s\/a5a50012\n/);
   assert.doesNotMatch(prod.out, /4242/);
   assert.doesNotMatch((await c.run(['session', 'get', 'a5a50013'])).out, /Waiting:/);
+
+  // Nor through a write the command line makes, whose answer is the session merged over the listed one.
+  for (const args of [['session', 'extend', 'a5a50012', '--json'], ['session', 'limits', 'a5a50012', '--idle-hours', '4', '--json']]) {
+    const after = await c.run(args);
+    assert.equal(after.code, EXIT.done, after.err);
+    assert.ok(!JSON.stringify(after.lines).includes('4242'), `${args[1]}: ${JSON.stringify(after.lines)}`);
+    assert.deepEqual(after.lines.at(-1).session.waitingOn, { kind: 'question', text: null });
+  }
 });
 
 test('session stop, resume and remove act on your own sessions, and remove asks first', async (t) => {

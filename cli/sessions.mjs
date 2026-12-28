@@ -460,9 +460,11 @@ function memoryOf(m) {
  * @returns {{kind: 'question'|'job', text: string|null}|null}
  */
 export function waitingOf(s, word = stateOf(s).word) {
-  if (word === 'asked a question') return { kind: 'question', text: printable(s.question, 200) || null };
+  // A session that has seen production data has no text here, whatever the console sent: its agent wrote it.
+  const tainted = Boolean(s.taintedAt);
+  if (word === 'asked a question') return { kind: 'question', text: tainted ? null : printable(s.question, 200) || null };
   if (word === 'waiting on a job') {
-    const jobs = (Array.isArray(s.jobs) ? s.jobs : []).map((j) => printable(j, 100)).filter(Boolean).slice(0, 3);
+    const jobs = (Array.isArray(s.jobs) && !tainted ? s.jobs : []).map((j) => printable(j, 100)).filter(Boolean).slice(0, 3);
     return { kind: 'job', text: jobs.length ? jobs.join('; ') : null };
   }
   return null;

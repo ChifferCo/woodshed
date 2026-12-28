@@ -608,6 +608,21 @@ export function withoutAgentText(session) {
   return { ...session, lastMessage: null, question: null, jobs: [] };
 }
 
+/**
+ * An answer for a reader outside the console with withoutAgentText applied to each session in it, at any depth: a write
+ * route answers with the session itself (extend, limits, rename, stop, resume, the app's), or with it under a key of its
+ * own, and the command line merges that over the session it listed. A session is an object with an `id` and a
+ * `taintedAt`.
+ */
+export function answerWithoutAgentText(body, depth = 0) {
+  if (!body || typeof body !== 'object' || depth > 6) return body;
+  if (Array.isArray(body)) return body.map((x) => answerWithoutAgentText(x, depth + 1));
+  const own = typeof body.id === 'string' && body.taintedAt ? withoutAgentText(body) : body;
+  const out = {};
+  for (const [key, value] of Object.entries(own)) out[key] = answerWithoutAgentText(value, depth + 1);
+  return out;
+}
+
 /** @returns {string[]}  the session's pull requests, oldest first; one from before the list is its only `prUrl` */
 export function prUrlsOf(session) {
   if (Array.isArray(session?.prUrls) && session.prUrls.length) return session.prUrls;
@@ -661,7 +676,7 @@ export function statusUpdate(session, status, nowIso, { repos = [], memoryWords 
     shells: Number.isInteger(status.shells) && status.shells > 0 ? Math.min(status.shells, 99) : 0,
     // What a finished turn waits on (statusd.mjs): the shells' descriptions and the question its last message ends on.
     // The agent wrote both, so whoever reads the session from outside the console gets neither once it is tainted
-    // (waitingText).
+    // (withoutAgentText).
     jobs: status.state === 'done' && Array.isArray(status.jobs)
       ? status.jobs.filter((j) => typeof j === 'string' && j.trim()).slice(0, 3).map((j) => j.slice(0, 100)) : [],
     question: status.state === 'done' && typeof status.question === 'string' && status.question.trim() ? status.question.slice(0, 200) : null,
