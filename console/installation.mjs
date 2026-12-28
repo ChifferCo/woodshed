@@ -260,6 +260,7 @@ function mcpAccess({ loaded: given, secrets, launcher }) {
   }
   // Every relying party fetches the keys over https from the issuer's own name.
   if (!loaded.mcp.issuer.startsWith('https://') && environment) console.warn('oidcIssuer: the issuer is not https, which an MCP server may refuse', { issuer: loaded.mcp.issuer });
+  // Not awaited: the certificate maker keeps track of it, and the installation's stop waits for it (`settled`).
   if (certs) certs.caPem().catch((err) => console.error('egress: certificate authority not ready', { message: err.message }));
   return { issuer, certs, lockdown, settings: loaded.mcp, egress: certs ? { sessionUrl: loaded.egress.sessionUrl, caPem: () => certs.caPem() } : null };
 }
@@ -813,8 +814,17 @@ export async function createInstallation({ config: loaded, store, provider, trus
     egressProxy: egressProxy && sessionApi ? { server: egressProxy, port: loaded.egress.port } : null,
     appPorts,
     start,
-    /** Stops the loops; requests already in flight finish. */
-    stop: () => { members?.stop?.(); loops.stop(); handle.liveSessions?.closeAll(); },
+    /**
+     * Stops the loops at once; requests already in flight finish. Resolves when the egress certificates being made are
+     * done, so nothing of theirs is written into the state folder after it. Safe to call again.
+     * @returns {Promise<void>}
+     */
+    stop: async () => {
+      members?.stop?.();
+      loops.stop();
+      handle.liveSessions?.closeAll();
+      await access.certs?.settled();
+    },
     /**
      * `GET /api/cli/me`'s `sessionSignIns`, for a program that answers that route itself (a host serving several
      * installations passes it to handleCliApi): without it, `woodshed setup` cannot tell whether Claude Code and Codex
