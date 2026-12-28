@@ -370,7 +370,8 @@
     // ---- What moved, as the chat draws it between two messages (home.cjs, foldActivity): a line each for what needs
     // the person or concerns a pull request, and each stretch of routine churn folded into one line that opens in place.
 
-    // The folds the person opened, by their first line's key, so one stays open when its run is drawn again.
+    // The folds the person opened, by every line's key in them, so one stays open when its run is drawn again, also once
+    // its first line is dropped past MAX_LINES.
     const openFolds = new Set();
     const span = (run) => {
       const from = clock(run[0].at);
@@ -407,13 +408,15 @@
     // sit on the run's one grid, so every column lines up open or folded; ▸ is its button, and a press anywhere on the
     // line but a session's name opens it too.
     function actFold(fold, toggled) {
-      const key = fold[0].key;
+      const isOpen = () => fold.some((line) => openFolds.has(line.key));
       const words = Home.foldWords(fold);
       const rows = fold.map(actRow);
       const toggle = h('button', { type: 'button', class: 'home-act-caret', 'aria-label': `Show ${words.updates} updates` }, '▸');
       const set = (open) => {
-        if (open) openFolds.add(key);
-        else openFolds.delete(key);
+        for (const line of fold) {
+          if (open) openFolds.add(line.key);
+          else openFolds.delete(line.key);
+        }
         group.classList.toggle('is-open', open);
         toggle.setAttribute('aria-expanded', String(open));
         toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} ${words.updates} updates`);
@@ -423,7 +426,7 @@
         class: 'home-act-head',
         onclick: (e) => {
           if (e.target?.closest?.('a')) return;
-          const opening = !openFolds.has(key);
+          const opening = !isOpen();
           set(opening);
           // Opening a long fold at the foot moves the foot away: the chat stops following it, as for a work log.
           toggled?.(opening);
@@ -436,7 +439,7 @@
         h('span', { class: 'home-act-list' }, words.shown.map((x, i) => [i ? ', ' : '', whoLink(x)])),
         h('span', { class: 'home-act-count' }, `${words.more ? ` +${words.more} more` : ''} · ${words.updates} updates`)));
       const group = h('div', { class: 'home-act-fold', role: 'group' }, head, rows);
-      set(openFolds.has(key));
+      set(isOpen());
       return group;
     }
 

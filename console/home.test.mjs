@@ -449,6 +449,28 @@ test('a run of marks between two messages is one block: the churn folded under i
   assert.deepEqual(clickOn(name, { metaKey: true }), { followed: true }, 'a new tab is the browser\'s');
 });
 
+test('an open fold stays open when its first line is dropped, as the oldest are past the most the page keeps', async () => {
+  const o = mine('0c0c0c0c', { orchestrator: true, state: 'done', title: 'Orchestrator' });
+  const { home, chats, find, all } = pane({ answer: orchestratorAnswer({ state: 'running', sessionId: o.id }) });
+  const done = [mine('a', { state: 'done' }), mine('b', { state: 'done' }), mine('c', { state: 'done' })];
+  home.update({ data: { login: 'allen', sessions: [o, ...done] } });
+  home.show(true);
+  await settle();
+  chats[0].redraw = () => {};
+  chats[0].el.hidden = false;
+  home.note(done, [mine('a'), mine('b'), mine('c')], { login: 'allen' });
+  const marks = chats[0].opts.marks();
+  assert.equal(marks.length, 3);
+  const rowsOf = (block) => all(find(block, 'home-act-fold')).filter((n) => n.className === 'home-act-row');
+  const first = chats[0].opts.marksRun(marks)[0].build();
+  find(first, 'home-act-head').listeners.click({ target: {} });
+  assert.ok(rowsOf(first).every((n) => !n.hidden), 'opened');
+  // The page keeps its newest lines only: the fold's first one goes.
+  const trimmed = chats[0].opts.marksRun(marks.slice(1))[0].build();
+  assert.equal(rowsOf(trimmed).length, 2);
+  assert.ok(rowsOf(trimmed).every((n) => !n.hidden), 'still open on the lines left');
+});
+
 test('the panel is the Inbox: Needs you, Ready to merge and Needs a fix as cards, in that order, each group with its count', () => {
   const { home, find, all } = pane();
   home.show(true);
