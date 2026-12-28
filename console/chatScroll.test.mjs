@@ -1566,9 +1566,11 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   assert.deepEqual(xhrs[0].headers, { 'x-woodshed': '1', 'content-type': 'application/octet-stream' });
   assert.equal(xhrs[0].body, file);
   const chip = () => find(chat.el, 'chat-chip');
-  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log 0%');
+  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '0%');
   xhrs[0].progress(420, 1000);
-  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log 42%');
+  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log', 'only the name is cut short');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '42%');
   assert.equal(find(chip(), 'chat-chip-bar').style.width, '42%');
   // Send waits for it.
   field.value = 'Here it is';
@@ -1581,7 +1583,7 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   await env.flush();
   assert.equal(chip().className, 'chat-chip is-failed');
   assert.equal(chip().attrs.title, 'Not added: the session\'s disk is full');
-  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log · not added');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '· not added');
   assert.equal(find(chip(), 'chat-chip-bar'), null);
   assert.equal(chat.el.children.at(-1).textContent, 'build.log not added: the session\'s disk is full. Retry is on its chip');
 
@@ -1594,6 +1596,7 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   await env.flush();
   assert.equal(chip().className, 'chat-chip');
   assert.equal(find(chip(), 'chat-chip-retry'), null);
+  assert.equal(find(chip(), 'chat-chip-state'), null);
 
   // A second file fails: Send goes with the one that went up, leaves the failed one out, and says so.
   composer.ondrop({ dataTransfer: { types: ['Files'], files: [{ name: 'shot.png', size: 10, type: 'image/png' }] }, preventDefault() {} });
@@ -1604,7 +1607,7 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   await env.flush();
   const sent = posted.find((p) => p.url.endsWith('/send'));
   assert.equal(sent.body.text, 'Here it is\n/tmp/uploads/build.log');
-  assert.equal(toasts.at(-1), 'Sent without shot.png: it did not upload');
+  assert.equal(toasts.at(-1), 'Left out of the message: shot.png, which did not upload');
 });
 
 test('a drag with files over the composer shows the drop target, gone on leaving it, on drop and on dragend; a text drag shows nothing', async () => {

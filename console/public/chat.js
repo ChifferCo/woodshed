@@ -730,11 +730,12 @@
     // go up stays, its words in `bad` and why in its title, with Retry (the same file again) and ×.
     function chip(id, f) {
       const pct = Math.round((f.progress ?? 0) * 100);
-      const words = f.busy ? `${f.name} ${pct}%` : f.failed ? `${f.name} · not added` : f.name;
+      // The state apart from the name, which alone is cut short: a long name keeps its percent or `not added` in view.
+      const state = f.busy ? `${pct}%` : f.failed ? '· not added' : null;
       const take = h('button', { type: 'button', 'aria-label': `Take off ${f.name}`, onclick: () => { files.set(id, (files.get(id) ?? []).filter((x) => x !== f)); drawComposer(); } }, '×');
       const retry = f.failed && h('button', { type: 'button', class: 'chat-chip-retry', 'aria-label': `Retry ${f.name}`, onclick: () => upload(id, f) }, 'Retry');
       const node = h('span', { class: `chat-chip${f.busy ? ' is-busy' : ''}${f.failed ? ' is-failed' : ''}`, title: f.failed ? `Not added: ${f.failed}` : null },
-        h('span', { class: 'chat-chip-name' }, words), retry, take,
+        h('span', { class: 'chat-chip-name' }, f.name), state && h('span', { class: 'chat-chip-state' }, state), retry, take,
         f.busy && h('span', { class: 'chat-chip-bar', 'aria-hidden': 'true', style: `width: ${pct}%` }));
       f.node = node;
       return node;
@@ -746,8 +747,8 @@
       const pct = Math.round(f.progress * 100);
       const bar = [...f.node.children].find((c) => c.className === 'chat-chip-bar');
       if (bar) bar.style.width = `${pct}%`;
-      const name = f.node.children[0];
-      if (name) name.textContent = `${f.name} ${pct}%`;
+      const state = [...f.node.children].find((c) => c.className === 'chat-chip-state');
+      if (state) state.textContent = `${pct}%`;
     }
 
     async function attach(list) {
@@ -804,7 +805,8 @@
         if (words) field.value = `${field.value.replace(/\s*$/, '')} ${words}`.trimStart();
       }
       const paths = mine().filter((f) => f.path).map((f) => f.path);
-      // A file that did not go up is left out of the message, and said so once it has gone.
+      // A file that did not go up is left out of the message, and said so as it goes: not "sent", which the console may
+      // still refuse.
       const left = mine().filter((f) => f.failed);
       // As statusd will type it (no control characters), so the bubble is the message the agent's record will hold.
       // Each `@` chip goes as its reference (mentions.cjs): name, link, id and pull request, never its conversation.
@@ -824,7 +826,7 @@
       field.value = '';
       keepDraft(id, '');
       files.delete(id);
-      if (left.length) W.shell.toast(`Sent without ${left.map((f) => f.name).join(', ')}: ${left.length > 1 ? 'they' : 'it'} did not upload`, { ms: 6000 });
+      if (left.length) W.shell.toast(`Left out of the message: ${left.map((f) => f.name).join(', ')}, which did not upload`, { ms: 6000 });
       picked.delete(id);
       M.keepPicks(storage(), id, '', []);
       hideMentions();

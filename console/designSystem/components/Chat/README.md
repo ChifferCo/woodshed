@@ -164,7 +164,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   `slate` bar along the chip's foot grows with it. One that did not go up stays: `build.log · not added` in `bad`, the
   reason in its title (`Not added: <why>`), a `slate` **Retry** (the same file again) and ×; the status region says
   `build.log not added: <why>. Retry is on its chip`. Send waits while a file uploads; a failed one is left out of
-  the message, and a toast says `Sent without build.log: it did not upload`.
+  the message, and a toast says `Left out of the message: build.log, which did not upload` (not "sent": the console may
+  still refuse the message). Only the name is cut short on a narrow chip: the percent or `· not added` stays in view.
 - **Keys in the composer**: Enter sends, Shift+Enter is a new line. ↑ in an empty box with the caret at its start puts
   back the person's last message to this conversation (the last one still waiting, else their last in the record), as a
   terminal's history does; it sends nothing, and on a phone, or while the `@` list is open (whose ↑ moves its pick), it

@@ -2186,6 +2186,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-chip { position: relative; overflow: hidden; }
 .chat-chip.is-busy { color: var(--meta); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its percent, or `· not added`, after the name: never cut, so only a long name is. */
+.chat-chip-state { flex: none; padding-left: 0.5ch; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
 /* While a file uploads: how much has gone, a thin slate bar along the chip's foot (and the percent in its words). */
 .chat-chip-bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--slate); transition: width 0.15s; }
