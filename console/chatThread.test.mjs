@@ -629,9 +629,11 @@ test('dayLabel: today, yesterday, a date, and the year when not this one', () =>
   const time = chat.clockTime(at(2026, 11, 28));
   assert.equal(chat.dayLabel(at(2026, 11, 28), now), `Today · ${time}`);
   assert.equal(chat.dayLabel(at(2026, 11, 27), now), `Yesterday · ${time}`);
-  assert.match(chat.dayLabel(at(2026, 11, 21), now), new RegExp(`^.*21.* · ${time}$`));
-  assert.doesNotMatch(chat.dayLabel(at(2026, 11, 21), now), /2026/);
-  assert.match(chat.dayLabel(at(2025, 5, 3), now), /2025/);
+  // As the reader's locale writes the date (its calendar's year, its digits), with the year only when not this one's.
+  const date = (ms, year) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
+  assert.equal(chat.dayLabel(at(2026, 11, 21), now), `${date(at(2026, 11, 21), false)} · ${time}`);
+  assert.equal(chat.dayLabel(at(2025, 5, 3), now), `${date(at(2025, 5, 3), true)} · ${chat.clockTime(at(2025, 5, 3))}`);
+  assert.notEqual(date(at(2025, 5, 3), true), date(at(2025, 5, 3), false), 'an older year is written');
 });
 
 test('doingNow: the running turn\'s newest tool call, cut to its first line, and none while it writes', () => {

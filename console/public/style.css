@@ -1979,7 +1979,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
    the focus (Copy is the tab stop); always on a phone or a screen with no pointer that hovers. */
 .chat-reply, .chat-user { position: relative; }
 .chat-reply { min-width: 0; }
-.chat-item-foot { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 6px; height: 18px; opacity: 0; transition: opacity 0.12s; }
+.chat-item-foot { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 6px; height: 16px; opacity: 0; transition: opacity 0.12s; }
 .chat-user > .chat-item-foot { left: auto; right: 0; }
 .chat-reply:hover > .chat-item-foot, .chat-reply:focus-within > .chat-item-foot, .chat-user:hover > .chat-item-foot, .chat-user:focus-within > .chat-item-foot { opacity: 1; }
 .chat-time { font-family: var(--mono); font-size: 11px; color: var(--meta); }

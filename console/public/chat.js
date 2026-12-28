@@ -114,7 +114,8 @@
     const wrap = h('button', {
       type: 'button', class: 'chat-copy chat-wrap', title: 'Wrap long lines', 'aria-pressed': String(on),
       onclick: () => {
-        const next = !wrapped.has(block.text);
+        // From this block's own state: another block of the same text may have changed the set since it was drawn.
+        const next = wrap.getAttribute('aria-pressed') !== 'true';
         if (next) {
           wrapped.add(block.text);
           if (wrapped.size > WRAPS_KEPT) wrapped.delete(wrapped.values().next().value);
@@ -249,8 +250,9 @@
     field.addEventListener('blur', () => setTimeout(hideMentions, 150));
     // Enter's hint shows while the box has the focus, where the keys are.
     let fieldFocused = false;
-    field.addEventListener('focus', () => { fieldFocused = true; drawComposer(); });
-    field.addEventListener('blur', () => { fieldFocused = false; drawComposer(); });
+    // The hint alone: drawing the composer again would replace a file chip's × under a click that blurred the box.
+    field.addEventListener('focus', () => { fieldFocused = true; drawHint(); });
+    field.addEventListener('blur', () => { fieldFocused = false; drawHint(); });
     field.addEventListener('click', drawMentions);
     // The caret moved by a key that types nothing (←, →, Home, End, a page key): the list follows it, or closes.
     field.addEventListener('keyup', (e) => { if (/^(Arrow(Left|Right)|Home|End|Page(Up|Down))$/.test(e.key)) drawMentions(); });
@@ -606,8 +608,13 @@
       stopButton.hidden = !busy;
       sendButton.disabled = Boolean(T.notReady({ text: field.value, files: mine(), sending: sending.has(id) }));
       micButton.classList.toggle('is-live', Boolean(recognition));
-      hint.textContent = narrow.matches ? '' : busy ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
+      drawHint();
       keepAtFoot();
+    }
+
+    function drawHint() {
+      if (!session) return;
+      hint.textContent = narrow.matches ? '' : working() ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
     }
 
     async function attach(list) {

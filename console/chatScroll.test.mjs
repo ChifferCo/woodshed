@@ -37,6 +37,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
       get lastChild() { return this.children[this.children.length - 1] ?? null; },
       classList: { add() {}, remove() {}, toggle() {} },
       setAttribute(k, v) { this.attrs[k] = v; },
+      getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
       dispatch(type) { for (const fn of listeners.get(type) ?? []) fn({ target: this }); },
@@ -1254,4 +1255,33 @@ test('Wrap turns a code block\'s long lines to wrap, and it stays wrapped as the
   assert.equal(code().className, 'chat-code is-wrapped');
   find(code(), 'chat-wrap').onclick();
   assert.equal(code().className, 'chat-code');
+});
+
+test('Wrap on two blocks of the same code wraps each from its own button', async () => {
+  const env = makeDom();
+  const { chat, threadEl, findAll } = env;
+  const block = '```js\nconst same = 1;\n```';
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'assistant', text: `${block}\n\n${block}`, at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'r3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const [a, b] = findAll(threadEl, 'chat-code');
+  env.find(a, 'chat-wrap').onclick();
+  env.find(b, 'chat-wrap').onclick();
+  assert.equal(a.className, 'chat-code is-wrapped');
+  assert.equal(b.className, 'chat-code is-wrapped');
+  assert.equal(env.find(b, 'chat-wrap').attrs['aria-pressed'], 'true');
+});
+
+test('the box taking or losing the focus changes the hint alone, so a file chip\'s × is not drawn away under its click', async () => {
+  const env = makeDom({}, { narrow: false });
+  const { chat, find } = env;
+  chat.show({ id: 'k3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const chips = find(chat.el, 'chat-chips');
+  const field = find(chat.el, 'chat-field');
+  const before = chips.children;
+  field.dispatch('focus');
+  field.dispatch('blur');
+  assert.equal(chips.children, before, 'the chips were not drawn again');
+  assert.equal(find(chat.el, 'chat-hint').textContent, '');
 });
