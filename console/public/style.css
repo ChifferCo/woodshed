@@ -1444,6 +1444,7 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 /* A name reached by the keyboard is never under the ellipsis: the names wrap while one has the focus. */
 .home-act-names:focus-within { display: block; white-space: normal; }
 .home-act-names:focus-within > .home-act-list { overflow: visible; white-space: normal; }
+.home-act-names:focus-within .home-act-who { white-space: normal; overflow-wrap: anywhere; }
 .home-act-count { flex: none; }
 .home-act-names .home-act-who { max-width: none; overflow: visible; font-weight: 500; }
 .home-act-head:hover .home-act-count { color: var(--sub); }
