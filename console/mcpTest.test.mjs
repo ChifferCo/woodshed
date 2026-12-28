@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import { holdPort } from '../test/heldPort.mjs';
 import { createMcpServers, mcpSettings } from './mcpServers.mjs';
 import { createMcpTester } from './mcpTest.mjs';
 import { createOidcIssuer, verifyJwt } from './oidcIssuer.mjs';
@@ -208,11 +209,10 @@ test('a refusal, an unreachable host and an unknown name each come back as what 
   assert.match(refused.error, /orders-api/);
   assert.ok(!JSON.stringify(refused).includes(SECRET_BODY));
 
-  // A port nothing listens on.
-  const closed = http.createServer();
-  await new Promise((r) => closed.listen(0, '127.0.0.1', r));
-  const { port } = closed.address();
-  await new Promise((r) => closed.close(r));
+  // A port nothing listens on, held so that nothing else takes it meanwhile (test/heldPort.mjs).
+  const held = holdPort();
+  t.after(() => held.close());
+  const { port } = held;
   const away = await tester.run({ server: { name: 'gone', url: `http://127.0.0.1:${port}/mcp?key=in-the-query` }, by: 'ana' });
   assert.deepEqual(away, { ok: false, status: null, error: `The console could not reach 127.0.0.1:${port}: nothing is listening on that port.` });
   assert.ok(!JSON.stringify(logged).includes('in-the-query'), 'the log names the host, never the query');

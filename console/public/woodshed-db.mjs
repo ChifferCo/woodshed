@@ -83,16 +83,15 @@ function listen(kind, port, flag) {
       if (err.code === 'EADDRINUSE') fail(`port ${port} is in use on this computer: pick another with ${flag} <port>`);
       fail(`could not listen on ${port}: ${err.message}`);
     });
-    server.listen(Number(port), '127.0.0.1', resolve);
+    // 0 lets the system pick, and the strings below name the port it got.
+    server.listen(Number(port), '127.0.0.1', () => resolve(server.address().port));
   });
 }
 
 // `kinds`: the databases the installation runs, each with its own port here.
 const { user, password, database, kinds } = await connectionDetails();
-const pgPort = values['pg-port'];
-const mongoPort = values['mongo-port'];
-if (kinds.includes('postgres')) await listen('pg', pgPort, '--pg-port');
-if (kinds.includes('mongo')) await listen('mongo', mongoPort, '--mongo-port');
+const pgPort = kinds.includes('postgres') ? await listen('pg', values['pg-port'], '--pg-port') : null;
+const mongoPort = kinds.includes('mongo') ? await listen('mongo', values['mongo-port'], '--mongo-port') : null;
 const secret = encodeURIComponent(password);
 // RDS refuses connections without TLS; it is RDS's own, end to end, and its name is not localhost, hence require.
 if (kinds.includes('postgres')) console.log(`Postgres  postgres://${user}:${secret}@localhost:${pgPort}/${database}?sslmode=require`);

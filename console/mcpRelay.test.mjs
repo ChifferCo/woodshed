@@ -126,10 +126,10 @@ async function fakeMcp(t) {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'query' }] } }));
     });
   });
-  // An odd high port on loopback, as no installation uses.
-  await new Promise((resolve) => server.listen(47913, '127.0.0.1', resolve));
+  // A port the system picks: a fixed one can be another test's, or another run's, at the same moment.
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  return { url: 'http://127.0.0.1:47913/mcp', seen };
+  return { url: `http://127.0.0.1:${server.address().port}/mcp`, seen };
 }
 
 async function relayOn(t, { taint, settings, servers: kept = [], secrets = null }) {

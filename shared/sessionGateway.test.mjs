@@ -9,7 +9,17 @@ test('the gateway carries each port to the one place it names, and refuses a lis
   const target = net.createServer((s) => s.end('from the console'));
   await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
   t.after(() => target.close());
-  const free = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+  // The gateway binds the port it is given: one held until the test ends, so no other test takes it meanwhile. A socket
+  // bound to a port the system picks and not listening holds it, and on Linux the gateway's own bind shares it, as
+  // test/heldPort.mjs explains (shared/ imports nothing outside itself). Elsewhere it is let go first.
+  const { TCP, constants } = process.binding('tcp_wrap');
+  const held = new TCP(constants.SERVER);
+  held.bind('127.0.0.1', 0);
+  const address = {};
+  held.getsockname(address);
+  const free = address.port;
+  if (process.platform === 'linux') t.after(() => held.close());
+  else held.close();
   const servers = await startGateway({ routes: [{ listen: free, host: '127.0.0.1', port: target.address().port }] });
   t.after(() => servers.forEach((s) => s.close()));
   const said = await new Promise((resolve, reject) => {

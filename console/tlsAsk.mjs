@@ -100,7 +100,8 @@ export function createTlsAskHandler({ config, sessions, now = Date.now }) {
  * @returns {Promise<http.Server|null>}
  */
 export function startTlsAsk({ config, sessions }) {
-  if (!config.tlsAskPort) return Promise.resolve(null);
+  // 0 lets the system pick, as tests do; its listening line says the port it got.
+  if (config.tlsAskPort == null) return Promise.resolve(null);
   const server = http.createServer(createTlsAskHandler({ config, sessions }));
   return new Promise((resolve, reject) => {
     server.once('error', reject);

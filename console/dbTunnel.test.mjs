@@ -175,15 +175,6 @@ test('a tunnel address for a database the installation does not run is dropped',
   assert.deepEqual(tunnelTargetsFor(targets, []), { pg: null, mongo: null });
 });
 
-function freePort() {
-  return new Promise((resolve) => {
-    const s = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
-}
-
 function sendThrough(port, message) {
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, '127.0.0.1', () => socket.write(message));
@@ -198,8 +189,9 @@ function sendThrough(port, message) {
 test('woodshed-db.mjs prints the connection strings and carries a local connection to each database', async (t) => {
   const { tunnel, port } = await consoleWith(t);
   const { token } = tunnel.issue('mia-dev');
-  const [pgPort, mongoPort] = [await freePort(), await freePort()];
-  const child = spawn(process.execPath, [SCRIPT, `http://127.0.0.1:${port}`, '--pg-port', String(pgPort), '--mongo-port', String(mongoPort)], {
+  // Port 0 for each, which the script binds and names in its connection strings: a port picked here and let go could be
+  // another test's by the time the script binds it.
+  const child = spawn(process.execPath, [SCRIPT, `http://127.0.0.1:${port}`, '--pg-port', '0', '--mongo-port', '0'], {
     env: { ...isolatedEnv(), WOODSHED_TOKEN: token },
   });
   t.after(() => child.kill());
@@ -211,8 +203,9 @@ test('woodshed-db.mjs prints the connection strings and carries a local connecti
     });
     child.on('exit', (code) => reject(new Error(`exited ${code}`)));
   });
-  assert.match(printed, new RegExp(`postgres://woodshed_mia_dev:p{48}@localhost:${pgPort}/woodshed_mia_dev\\?sslmode=require`));
-  assert.match(printed, new RegExp(`mongodb://woodshed_mia_dev:p{48}@localhost:${mongoPort}/woodshed_mia_dev\\?authSource=woodshed_mia_dev`));
+  const pgPort = Number(/postgres:\/\/woodshed_mia_dev:p{48}@localhost:(\d+)\/woodshed_mia_dev\?sslmode=require/.exec(printed)?.[1]);
+  const mongoPort = Number(/mongodb:\/\/woodshed_mia_dev:p{48}@localhost:(\d+)\/woodshed_mia_dev\?authSource=woodshed_mia_dev/.exec(printed)?.[1]);
+  assert.ok(pgPort > 0 && mongoPort > 0 && pgPort !== mongoPort, printed);
   assert.equal(await sendThrough(pgPort, 'select 1'), 'pg:select 1');
   assert.equal(await sendThrough(mongoPort, 'ping'), 'mongo:ping');
 });

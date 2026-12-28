@@ -21,6 +21,8 @@
 // DEV_CONSOLE_APP_PORTS=7701-7703 puts session apps on those ports of localhost, in place of `<id>.apps.localhost`.
 // DEV_CONSOLE_SESSION_APP=1, in a session (SESSION_ID set), also answers under the session's app name,
 // `<SESSION_ID>.<SESSION_APP_DOMAIN>`, as Woodshed's own app does behind the console's app proxy (scripts/devConsoleApp.sh).
+// Port 0 lets the system pick it, for tests that start several side by side: `dev console: listening { port }` says
+// which, once it answers.
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -753,13 +755,19 @@ function serveSessionApp(consolePort) {
   });
   return new Promise((resolve, reject) => {
     front.once('error', reject).listen(Number(port), '127.0.0.1', () => {
-      console.log('dev console: answering as the session\'s app too', { port, consolePort, appDomain: appDomain || null });
-      resolve();
+      console.log('dev console: answering as the session\'s app too', { port: front.address().port, consolePort, appDomain: appDomain || null });
+      resolve(front.address().port);
     });
   });
 }
 
-const consolePort = sessionApp ? await freePort() : port;
+// Behind the session's app name the console has a port of its own, which the system picks (0): one picked here and let
+// go could be another program's by the time the console binds it. The first start says which port it got, and a
+// restart binds that one again.
+let consolePort = sessionApp ? '0' : port;
+// Resolved by the first start that listens, whichever it is: a restart before then (SIGHUP) is still waited for.
+let consoleListened;
+const consoleUp = new Promise((resolve) => { consoleListened = resolve; });
 
 // The Woodshed card on Console settings follows a made-up clone, four commits behind its made-up upstream, never this
 // checkout (devWoodshedClone.mjs). Update ends the console with code 75, and it is started again here, as install.sh's
@@ -856,7 +864,7 @@ const teamGeminiDev = process.env.DEV_CONSOLE_TEAM_GEMINI === '1' ? devTeamGemin
 let child = null;
 function startConsole() {
   child = spawn(process.execPath, [server], {
-    stdio: 'inherit',
+    stdio: ['inherit', 'pipe', 'inherit'],
     env: {
       ...inherited, PATH: [devGhDir, memoryChat?.binDir, realCodex?.binDir, realClaude?.binDir, agentsChat?.binDir, newChat?.binDir, openCodeChat?.binDir, grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter), WOODSHED_HOST: '127.0.0.1', WOODSHED_PORT: consolePort, WOODSHED_STATE_DIR: stateDir,
       WOODSHED_POLL_GITHUB: '0', GH_TOKEN: 'dev',
@@ -894,6 +902,19 @@ function startConsole() {
       // Polling is off here, so the receiver never listens and nothing arrives.
       ...(webhookPort ? { WOODSHED_LOCAL_WEBHOOK_PORT: String(webhookPort), ...(repoSettingsDev ? {} : devSecrets(path.join(stateDir, 'webhook-secrets'))) } : {}),
     },
+  });
+  // Its output goes on to this one's, and its listening line says the port it got.
+  let seen = '';
+  child.stdout.on('data', (chunk) => {
+    process.stdout.write(chunk);
+    if (seen === null) return;
+    seen = (seen + chunk).slice(-4096);
+    const got = /console: listening \{\s*host: [^,]*,\s*port: (\d+)/.exec(seen);
+    if (got) {
+      seen = null;
+      consolePort = got[1];
+      consoleListened(got[1]);
+    }
   });
   child.on('exit', (code) => {
     if (code === RESTART_EXIT_CODE || restarting) {
@@ -942,7 +963,10 @@ function answersOn(onPort) {
 }
 
 // The port people open answers only once the console behind it does, so devConsoleApp.sh's start never returns into a 502.
+await consoleUp;
 if (sessionApp) {
   while (!(await answersOn(consolePort))) await new Promise((resolve) => setTimeout(resolve, 100));
-  await serveSessionApp(consolePort);
+  console.log('dev console: listening', { port: await serveSessionApp(consolePort) });
+} else {
+  console.log('dev console: listening', { port: Number(consolePort) });
 }
