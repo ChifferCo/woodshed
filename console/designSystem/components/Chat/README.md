@@ -33,8 +33,10 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
 - **A work log**: the tool calls between two messages, one box on `stopped` with a `line` border (`radius 8`). Its
   line is a ▸ then what was done, in words (`Ran 3 commands, edited 2 files`), `ink` 600, and `N failed` in `bad` mono
   at the right. Open, each call is a mono row: the tool's name in `slate`, what it was asked in `sub` (cut to a line),
-  and `failed` in `bad`. Each row is a button: a click (or Enter) opens it to the whole of what it was asked, wrapped,
-  in `ink`, and again closes it; `slate-tint` under the pointer. A row opened stays open as the log is drawn again. The log of the turn still running is open, with the `slate` ring; once the turn is over it
+  and `failed` in `bad`. A click on a row opens it to the whole of what it was asked, wrapped, in `ink`, and again
+  closes it; `slate-tint` under the pointer. A drag that selects its text opens nothing, so a command can be copied. The
+  tool's name is the row's button (described by the call's text), for the keyboard. A row opened stays open as the log
+  is drawn again. The log of the turn still running is open, with the `slate` ring; once the turn is over it
   folds, unless the person opened or closed it.
 - **What a turn changed**: under the turn's last work log that edited a file, one box on `ground` with a `line` border
   (`radius 8`). Its line is a ▸, `Changed N files` in `ink` 600 (`Changing N files` with the `slate` ring while the
@@ -100,7 +102,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   `claude replied`. The status line's state as it changes: `claude is working`, `Needs you: claude asks: <what>
   Approve or Deny, below the conversation` (`Approve plan or Keep planning` for a plan), `Needs you: claude asks a
   question in the conversation, with options to pick`, `Approved`, `Denied`, `Claude exited`, `Not sent: text waits in
-  claude's box`. Nothing for the agent's turn ending but its reply.
+  claude's box`. Nothing for the agent's turn ending but its reply, and nothing for the state a conversation is
+  opened or switched to in, which its page says: only what changes after.
 - **Not up to date**, over the status line, while a read of the thread failed or has not answered for 15 s: a `line`
   box (`radius 8`), `Not up to date` in `ink` 600, then in `sub` since when and why (`not read since 14:02:11: no answer
   in 30 s. Trying again; the TUI tab shows claude live`), and a quiet `btn-plain` **TUI tab** at the right. Neutral,

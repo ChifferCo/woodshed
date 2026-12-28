@@ -798,10 +798,15 @@ test('the thread is not read out as it redraws: one status region says a new rep
     { role: 'assistant', text: 'Already there', at: '2026-01-01T00:00:05Z' },
   ];
   env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  // Shown at rest: the state it is shown in, and the reply already there, are not said.
+  chat.show({ id: 't1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+  // The agent starts a turn: said.
   chat.show({ id: 't1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
   await env.flush();
   await env.flush();
-  // The reply that was there when the conversation was first read is not said; that the agent works is.
   assert.equal(told.textContent, 'claude is working');
 
   env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'A new one', at: '2026-01-01T00:00:09Z' }] });
@@ -843,10 +848,14 @@ test('a work log\'s call opens to its whole text on a click, and stays open thro
 
   const row = findAll(threadEl, 'chat-tool')[0];
   const button = row.children[0];
+  // The tool's name is the button, described by the call's text; the row takes the click.
   assert.equal(button.tag, 'button');
+  assert.equal(button.textContent, 'Bash');
   assert.equal(button.attrs['aria-expanded'], 'false');
-  assert.match(button.textContent, /BACKOFF_MS/);
-  button.onclick();
+  const text = row.children[1];
+  assert.equal(button.attrs['aria-describedby'], text.attrs.id);
+  assert.match(text.textContent, /BACKOFF_MS/);
+  row.onclick();
   assert.equal(row.className, 'chat-tool is-open');
   assert.equal(button.attrs['aria-expanded'], 'true');
 
@@ -859,8 +868,9 @@ test('a work log\'s call opens to its whole text on a click, and stays open thro
   assert.equal(again.children[0].attrs['aria-expanded'], 'true');
 
   // A click closes it again.
-  again.children[0].onclick();
+  again.onclick();
   assert.equal(again.className, 'chat-tool');
+  assert.equal(again.children[0].attrs['aria-expanded'], 'false');
 });
 
 test('coming back to a conversation drawn from the page\'s copy, a read that adds no reply says nothing', async () => {
@@ -894,4 +904,36 @@ test('coming back to a conversation drawn from the page\'s copy, a read that add
   await env.flush();
   await env.flush();
   assert.equal(told.textContent, 'nothing yet');
+});
+
+test('a conversation switched to is shown quietly, whatever the last one was doing: only what changes after is said', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'q1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+
+  // From one at rest to one that works: nothing said for it.
+  chat.show({ id: 'q2', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+
+  // From one that works to another that works, and back to the first: nothing either.
+  chat.show({ id: 'q3', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+
+  // Its turn ends and the next begins: said, as on any page.
+  chat.show({ id: 'q3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'q3', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude is working');
 });

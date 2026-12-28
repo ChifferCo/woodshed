@@ -2010,12 +2010,11 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-work-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .chat-work-failed { flex: none; font-family: var(--mono); font-size: 11px; color: var(--bad); }
 .chat-work ul { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 7px 12px 9px; list-style: none; border-top: 1px solid var(--line-soft); }
-.chat-tool { min-width: 0; font-family: var(--mono); font-size: 12px; }
-/* A call is a button the width of the log: a click opens it to its whole text, wrapped (chat.js workLog). */
-.chat-tool-row { display: flex; align-items: baseline; gap: 10px; width: calc(100% + 8px); min-width: 0; margin: 0 -4px; padding: 1px 4px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.chat-tool-row:hover { background: var(--slate-tint); }
-.chat-tool.is-open .chat-tool-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
-.chat-tool-name { flex: none; min-width: 5.5em; color: var(--slate); }
+.chat-tool { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 0 -4px; padding: 1px 4px; border-radius: 4px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
+/* A click on a call opens it to its whole text, wrapped (chat.js workLog); its name is the button for the keyboard. */
+.chat-tool:hover { background: var(--slate-tint); }
+.chat-tool.is-open .chat-tool-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); cursor: text; }
+.chat-tool-name { flex: none; min-width: 5.5em; margin: 0; padding: 0; border: 0; background: none; color: var(--slate); font: inherit; text-align: left; cursor: pointer; }
 .chat-tool-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); }
 .chat-tool-failed { flex: none; color: var(--bad); }
 /* What a turn changed, under its last work log that edited a file: its files in the Diff tab's own rows (.rv-file),
@@ -2189,7 +2188,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   :where(html:not(.is-tile)) .chat-opt { padding: 10px 12px; }
   :where(html:not(.is-tile)) .chat-chip button { min-width: 32px; min-height: 30px; }
   :where(html:not(.is-tile)) .chat-copy { padding: 8px 10px; }
-  :where(html:not(.is-tile)) .chat-tool-row { padding: 4px; }
+  :where(html:not(.is-tile)) .chat-tool { padding: 4px; }
 }
 
 /* ---- the rail's hover card (session.js railPeek, components/RailPeek) ---- */

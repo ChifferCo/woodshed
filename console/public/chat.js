@@ -185,10 +185,14 @@
     let threadSigs = [];
     // Something was drawn in the thread while the reader was up it, for the jump button to say so.
     let unseen = false;
-    // What the status region last said, by its key, so each change is said once.
+    // What the status region last said, by its key, so each change is said once; and whether the next state is the one
+    // a conversation was just shown in, which is not said.
     let toldKey = null;
+    let quietUntilTold = false;
     // The agent's last reply in the record read, so only a new one is said.
     let lastReply = null;
+    // Each tool row's text gets an id of its own, for its button's description.
+    let toolIds = 0;
 
     // A log, but not live: it is drawn again as the agent works, and a screen reader would read its tail again on each
     // read. What changed is said once, in `told` (tell below): a reply, the agent working, what it needs.
@@ -304,10 +308,16 @@
       setTimeout(() => { told.textContent = words; }, 50);
     }
 
-    // The status line's state, said once each time it changes, by its key (renderStatus draws it every second).
+    // The status line's state, said once each time it changes, by its key (renderStatus draws it every second). The
+    // state a conversation is shown in is not said, whatever the last one's was: the person opened it, and its page says
+    // it. Only what changes after is.
     function tell(key, words) {
       if (key === toldKey) return;
       toldKey = key;
+      if (quietUntilTold) {
+        quietUntilTold = false;
+        return;
+      }
       if (words) speak(words);
     }
 
@@ -715,15 +725,23 @@
 
     function workLog(item, live) {
       const open = foldOf(item.key, live);
-      // Each call is cut to a line; a click (or Enter) opens it to its whole text, wrapped, and is kept as the log's fold is.
+      // Each call is cut to a line; a click on it opens it to its whole text, wrapped, and is kept as the log's fold is.
+      // The row takes the click, so its text can still be selected and copied: a drag that ends with text selected in it
+      // opens nothing. The tool's name is the row's button, for the keyboard (Enter or Space reach the row as a click).
       const rows = item.tools.map((tool, n) => {
         const key = `${session.id}:${item.key}:tool:${n}`;
         const wide = folds.get(key) === true;
         const cls = (on) => `chat-tool${tool.error ? ' is-failed' : ''}${on ? ' is-open' : ''}`;
-        const row = h('li', { class: cls(wide) });
+        // Unique on a page with two Chats (Home's): the mention list's id is this Chat's own.
+        const textId = `${mentionMenu.id}-tool-${toolIds++}`;
         const button = h('button', {
-          type: 'button', class: 'chat-tool-row', 'aria-expanded': String(wide), title: tool.text || null,
+          type: 'button', class: 'chat-tool-name', 'aria-expanded': String(wide), 'aria-describedby': textId,
+        }, tool.tool);
+        const row = h('li', {
+          class: cls(wide), title: tool.text || null,
           onclick: () => {
+            const selected = typeof window.getSelection === 'function' ? window.getSelection() : null;
+            if (selected && !selected.isCollapsed && row.contains(selected.anchorNode)) return;
             const opening = folds.get(key) !== true;
             folds.set(key, opening);
             row.className = cls(opening);
@@ -731,10 +749,9 @@
             toggledDetails(opening);
           },
         },
-        h('span', { class: 'chat-tool-name' }, tool.tool),
-        h('span', { class: 'chat-tool-text' }, tool.text || ''),
+        button,
+        h('span', { class: 'chat-tool-text', id: textId }, tool.text || ''),
         tool.error && h('span', { class: 'chat-tool-failed' }, 'failed'));
-        row.append(button);
         return row;
       });
       // A click is the person's choice, kept across redraws; the open the page sets while the log is live is not.
@@ -1484,6 +1501,8 @@
         pendingDetailsCheck = false;
         following = true;
         unseen = false;
+        toldKey = null;
+        quietUntilTold = true;
         const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);
