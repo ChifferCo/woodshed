@@ -191,8 +191,6 @@
     let quietUntilTold = false;
     // The agent's last reply in the record read, so only a new one is said.
     let lastReply = null;
-    // Each tool row's text gets an id of its own, for its button's description.
-    let toolIds = 0;
 
     // A log, but not live: it is drawn again as the agent works, and a screen reader would read its tail again on each
     // read. What changed is said once, in `told` (tell below): a reply, the agent working, what it needs.
@@ -303,9 +301,12 @@
 
     // Said to a screen reader through the status region. Emptied first, so the same words said again (a second turn's
     // Working) are read again.
+    // Each thing said is numbered: one put in after a newer one, or after a switch to another conversation, is dropped.
+    let spoken = 0;
     function speak(words) {
+      const mine = ++spoken;
       told.textContent = '';
-      setTimeout(() => { told.textContent = words; }, 50);
+      setTimeout(() => { if (mine === spoken) told.textContent = words; }, 50);
     }
 
     // The status line's state, said once each time it changes, by its key (renderStatus draws it every second). The
@@ -732,8 +733,9 @@
         const key = `${session.id}:${item.key}:tool:${n}`;
         const wide = folds.get(key) === true;
         const cls = (on) => `chat-tool${tool.error ? ' is-failed' : ''}${on ? ' is-open' : ''}`;
-        // Unique on a page with two Chats (Home's): the mention list's id is this Chat's own.
-        const textId = `${mentionMenu.id}-tool-${toolIds++}`;
+        // The same each time the log is drawn, and unique on a page with two Chats (Home's): the mention list's id is
+        // this Chat's own, and the rest is the row's place in the record.
+        const textId = `${mentionMenu.id}-tool-${item.key}-${n}`;
         const button = h('button', {
           type: 'button', class: 'chat-tool-name', 'aria-expanded': String(wide), 'aria-describedby': textId,
         }, tool.tool);
@@ -1008,12 +1010,17 @@
       const id = session?.id;
       const shown = prompt?.id === id ? prompt.prompt : null;
       if (!shown || approval?.busy) return;
+      // Asked here, before the line is drawn again: its buttons are drawn anew as the answer goes (Approving…), which
+      // takes the focus from the one pressed.
+      const fromButton = status.contains(document.activeElement);
       approval = { busy: decision, error: null };
       drawStatus();
       try {
         await W.postJson(`${apiOf(session)}/answer`, { kind: 'approval', decision, key: shown.key }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
         approval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
+        // The buttons go with the answer: the focus that was on one goes to the box, not to the page's top.
+        if (fromButton && focusOnShow && id === session?.id) setTimeout(() => field.focus({ preventScroll: true }), 0);
         prompt = { id, prompt: null };
         W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on`
           : shown.plan ? `${agent()} keeps planning: say what to change below` : `Denied: ${agent()} was told no`);
@@ -1438,6 +1445,9 @@
     function show(s) {
       el.hidden = !s;
       if (!s) {
+        // Not shown: nothing it said, or was about to, stays in its status region.
+        spoken++;
+        told.textContent = '';
         if (recognition) recognition.abort();
         recognition = null;
         session = null;
@@ -1503,6 +1513,10 @@
         unseen = false;
         toldKey = null;
         quietUntilTold = true;
+        // What the last conversation said, or was about to, is not this one's: a screen reader browsing the region
+        // would find it there.
+        spoken++;
+        told.textContent = '';
         const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);

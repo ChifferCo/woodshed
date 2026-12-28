@@ -103,7 +103,9 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   Approve or Deny, below the conversation` (`Approve plan or Keep planning` for a plan), `Needs you: claude asks a
   question in the conversation, with options to pick`, `Approved`, `Denied`, `Claude exited`, `Not sent: text waits in
   claude's box`. Nothing for the agent's turn ending but its reply, and nothing for the state a conversation is
-  opened or switched to in, which its page says: only what changes after.
+  opened or switched to in, which its page says: only what changes after. A switch, or the Chat no longer shown,
+  empties the region, and drops anything the last conversation was about to say. After **Approve** or **Deny** pressed
+  here, the focus goes to the composer, since the buttons go with the answer.
 - **Not up to date**, over the status line, while a read of the thread failed or has not answered for 15 s: a `line`
   box (`radius 8`), `Not up to date` in `ink` 600, then in `sub` since when and why (`not read since 14:02:11: no answer
   in 30 s. Trying again; the TUI tab shows claude live`), and a quiet `btn-plain` **TUI tab** at the right. Neutral,

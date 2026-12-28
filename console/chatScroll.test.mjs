@@ -937,3 +937,45 @@ test('a conversation switched to is shown quietly, whatever the last one was doi
   await env.flush();
   assert.equal(told.textContent, 'claude is working');
 });
+
+test('switching to another conversation clears what the last one said, and what it was about to say', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'c1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'c1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude is working');
+
+  // Said, then another conversation: the region is empty there.
+  chat.show({ id: 'c2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  assert.equal(told.textContent, '');
+
+  // About to say something (its words are put in a moment later), then a switch: it is never said.
+  chat.show({ id: 'c2', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  chat.show({ id: 'c3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+});
+
+test('a Chat no longer shown keeps nothing in its status region', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'h1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'h1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  chat.show(null);
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+});
