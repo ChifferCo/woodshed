@@ -749,8 +749,10 @@
         }, tool.tool);
         const row = h('li', {
           class: cls(wide), title: tool.text || null,
-          onclick: () => {
-            const selected = typeof window.getSelection === 'function' ? window.getSelection() : null;
+          onclick: (e) => {
+            // A mouse's click that ends a drag over the text is a selection, not a toggle. A key's (Enter or Space on the
+            // name, whose click has no count) always toggles, whatever is selected.
+            const selected = e?.detail !== 0 && typeof window.getSelection === 'function' ? window.getSelection() : null;
             if (selected && !selected.isCollapsed && row.contains(selected.anchorNode)) return;
             const opening = folds.get(key) !== true;
             folds.set(key, opening);
@@ -1028,7 +1030,8 @@
         approval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
         // The buttons go with the answer: the focus that was on one goes to the box, not to the page's top.
-        if (fromButton && focusOnShow && id === session?.id) setTimeout(() => field.focus({ preventScroll: true }), 0);
+        // Wherever the Chat is, Home's included: `focusOnShow` is about showing a conversation, not answering one.
+        if (fromButton && id === session?.id) setTimeout(() => field.focus({ preventScroll: true }), 0);
         prompt = { id, prompt: null };
         W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on`
           : shown.plan ? `${agent()} keeps planning: say what to change below` : `Denied: ${agent()} was told no`);
