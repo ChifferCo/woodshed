@@ -179,7 +179,7 @@ export const COMMANDS = [
       { name: 'repo', value: 'owner/name', check: /^[A-Za-z0-9][\w.-]{0,99}(\/[\w.-]{1,100})?$/, about: 'only those on this repo, or on the project of this name' },
       { name: 'since', value: 'time', check: SINCE, about: 'only those that changed since: a time (2026-12-28T09:00:00Z, such as the last list\'s asOf) or a span back from now (30m, 2h, 1d)' },
       { name: 'limit', value: 'n', check: /^[1-9][0-9]{0,2}$/, about: 'at most this many, newest first (1 to 500); --json says how many matched' },
-      { name: 'brief', about: 'with --json, only the fields a reader needs of each: id, title, kind, state, whose, project, branch, pull request, changedAt, link' },
+      { name: 'brief', about: 'with --json, only the fields a reader needs of each: id, title, kind, state, what it waits on, whose, project, branch, pull request, changedAt, link, and the session that started it' },
     ],
   },
   { path: ['session', 'get', '<id>'], effect: 'read', about: 'one session: its state, kind, branch, pull request, its app, and when it pauses or stops', args: [id()] },

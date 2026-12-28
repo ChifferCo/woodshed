@@ -476,7 +476,7 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
 
   const brief = await c.run(['session', 'list', '--mine', '--brief', '--json']);
   const one = brief.lines[0].sessions.find((s) => s.id === 'adad0012');
-  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'waitingOn', 'whose']);
+  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'parent', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'waitingOn', 'whose']);
   assert.deepEqual([one.state, one.whose, one.project], ['needs-you', 'mine', 'app']);
 
   // The console's own answer to the query: the filter as it read it, how many matched, and the time to ask since.
@@ -544,19 +544,39 @@ test('session list --state needs-you finds one done on a question, and a filtere
 });
 
 test('a filtered session list names a parent and children the filter left out, from the whole list on the console', async (t) => {
-  const c = await consoleFor(t, { extra: [
+  const family = () => [
     { id: 'b8b80010', owner: 'mia-dev', title: 'Parent', status: 'running', state: 'working', createdAt: iso(T0 - 7_000_000) },
     { id: 'b8b80011', owner: 'mia-dev', title: 'Asking child', status: 'running', state: 'needs-you', startedFrom: 'b8b80010', createdAt: iso(T0 - 6_000_000) },
     { id: 'b8b80012', owner: 'mia-dev', title: 'Paused child', status: 'stopped', stopReason: 'idle for 2 h', startedFrom: 'b8b80010', createdAt: iso(T0 - 5_000_000) },
-  ] });
+    { id: 'b8b80013', owner: 'mia-dev', title: 'Apart', status: 'stopped', stopReason: 'idle for 2 h', startedFrom: 'b8b80010', startedApart: true, createdAt: iso(T0 - 4_000_000) },
+    // Started from octocat's own session, which mia-dev cannot see.
+    { id: 'b8b80014', owner: 'mia-dev', title: 'From a hidden one', status: 'running', state: 'working', startedFrom: 'eeee0005', createdAt: iso(T0 - 3_000_000) },
+  ];
   for (const oldConsole of [false, true]) {
-    const d = oldConsole ? await consoleFor(t, { oldConsole, extra: c.sessions.filter((s) => s.id.startsWith('b8b8')) }) : c;
+    const d = await consoleFor(t, { oldConsole, extra: family() });
     const child = (await d.run(['session', 'list', '--state', 'needs-you', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80011');
     assert.equal(child.parent, 'b8b80010', `oldConsole: ${oldConsole}: the parent, though not asking`);
     const parent = (await d.run(['session', 'list', '--state', 'running', '--repo', 'acme/app', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80010');
-    assert.deepEqual(parent.children, ['b8b80011', 'b8b80012'], `oldConsole: ${oldConsole}: the paused child too`);
+    assert.deepEqual(parent.children, ['b8b80011', 'b8b80012', 'b8b80013'], `oldConsole: ${oldConsole}: the paused children too`);
     const text = await d.run(['session', 'list', '--state', 'needs-you']);
     assert.match(text.out, /b8b80011 .*Asking child\n +started by session b8b80010\n/);
+    // Started as work of its own: said so, filtered or not.
+    const apart = (await d.run(['session', 'list', '--state', 'paused', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80013');
+    assert.deepEqual([apart.parent, apart.parentApart], ['b8b80010', true]);
+    assert.match((await d.run(['session', 'list', '--state', 'paused'])).out, /b8b80013 .*\n +started by session b8b80010, as work of its own\n/);
+    // --brief carries the parent, for a scheduled check that groups them.
+    const brief = (await d.run(['session', 'list', '--state', 'needs-you', '--brief', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80011');
+    assert.equal(brief.parent, 'b8b80010');
+    // A parent started by someone else's session, which the reader cannot see, is never named.
+    const hidden = (await d.run(['session', 'list', '--mine', '--state', 'running', '--json'])).lines[0].sessions.find((x) => x.id === 'b8b80014');
+    assert.deepEqual([hidden.parent, hidden.children], [null, []]);
+    assert.ok(!JSON.stringify((await d.run(['session', 'list', '--mine', '--json'])).lines).includes('eeee0005"'), 'octocat\'s session named nowhere');
+    // --since with the parent left out: the child that changed names it all the same.
+    const { asOf } = (await d.run(['session', 'list', '--mine', '--limit', '1', '--json'])).lines[0];
+    Object.assign(d.sessions.find((x) => x.id === 'b8b80011'), { state: 'done', asks: true, question: 'Go on?', changedAt: new Date(Date.parse(asOf) + 1000).toISOString() });
+    const since = (await d.run(['session', 'list', '--mine', '--since', asOf, '--json'])).lines[0].sessions;
+    assert.deepEqual(since.map((x) => [x.id, x.parent]), [['b8b80011', 'b8b80010']], 'only the child changed, and it names its parent');
+    assert.match((await d.run(['session', 'list', '--mine', '--since', asOf])).out, /b8b80011 +asked a question .*\n +asked: Go on\?\n +started by session b8b80010\n/);
   }
 });
 

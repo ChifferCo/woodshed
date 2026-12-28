@@ -546,12 +546,15 @@ export function listFilter(opts, nowMs, fail) {
   return filter;
 }
 
-/** The fields of a session a reader needs, for --brief: what it is, how it is and what it waits on, whose, where, and its link. */
+/** The fields of a session a reader needs, for --brief: what it is, how it is and what it waits on, whose, where, the
+ *  session that started it, and its link. */
 export function brief(x, login) {
   return {
     id: x.id, title: x.title, kind: x.kind, state: x.state, stateWord: x.stateWord, waitingOn: x.waitingOn, whose: whoseText(x, login), project: x.project,
     branch: x.branch, pullRequest: x.pullRequest ? { number: x.pullRequest.number, url: x.pullRequest.url, state: x.pullRequest.state ?? null } : null,
     verdict: x.verdict, changedAt: x.changedAt, pause: x.pause, url: x.url,
+    // The session that started it, for a scheduled check that groups the pieces of one piece of work.
+    parent: x.parent ?? null,
   };
 }
 

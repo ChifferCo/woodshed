@@ -560,8 +560,9 @@ person's sessions through an MCP server, reads a few sessions instead of the who
 | `--limit <n>` | at most n of them, newest first (1 to 500) |
 
 With any of them and no `--state`, the list is the active sessions, as without filters; `--all` with no `--state` keeps
-the ended ones too. `--brief` gives, in `--json`, only `id`, `title`, `kind`, `state`, `stateWord`, `whose`, `project`,
-`branch`, `pullRequest`, `verdict`, `changedAt`, `pause` and `url` of each session.
+the ended ones too. `--brief` gives, in `--json`, only `id`, `title`, `kind`, `state`, `stateWord`, `waitingOn`, `whose`,
+`project`, `branch`, `pullRequest`, `verdict`, `changedAt`, `pause`, `url` and `parent` (the session that started it,
+to group the pieces of one piece of work) of each session.
 
 A filtered `--json` list also says `filter` (as the console read it), `matched` (how many matched before the limit),
 `truncated`, and `asOf`, the console's time when it answered: pass it as `--since` next time for what changed after.
