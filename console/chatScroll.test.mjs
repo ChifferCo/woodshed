@@ -1851,3 +1851,69 @@ test('widening past a phone takes the fold and the queued line away at once, and
   assert.equal(queued.hidden, true);
   assert.equal(find(chat.el, 'chat-hint').textContent, 'Sent when claude ends this turn');
 });
+
+test('an opened log, an opened call and a question\'s picks stay on their items when old entries drop off the front of the read', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, find, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 3000;
+  const t = (s) => `2026-12-28T09:12:${String(s).padStart(2, '0')}.000Z`;
+  const ask = (s, questions, answered) => ({ role: 'tool', tool: 'AskUserQuestion', at: t(s), questions, ...(answered && { answered: true }) });
+  const entries = [
+    { role: 'user', text: 'One', at: t(0) },
+    { role: 'tool', tool: 'Bash', text: 'ls', at: t(1) },
+    { role: 'tool', tool: 'Read', text: 'a.js', at: t(2) },
+    { role: 'assistant', text: 'Done one.', at: t(3) },
+    { role: 'user', text: 'Two', at: t(4) },
+    { role: 'tool', tool: 'Bash', text: 'npm test', at: t(5) },
+    { role: 'tool', tool: 'Read', text: 'b.js', at: t(6) },
+    { role: 'assistant', text: 'Done two.', at: t(7) },
+    { role: 'user', text: 'Three', at: t(8) },
+    { role: 'tool', tool: 'Bash', text: 'git status', at: t(9) },
+    { role: 'tool', tool: 'Edit', text: 'c.js', at: t(10) },
+    { role: 'assistant', text: 'Done three.', at: t(11) },
+    ask(12, [{ question: 'Earlier?', options: ['Yes', 'No'] }], true),
+    { role: 'user', text: 'Four', at: t(13) },
+    { role: 'tool', tool: 'Grep', text: 'TODO', at: t(14) },
+    ask(15, [{ question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] }, { question: 'Which file?', options: ['a.js', 'b.js'] }]),
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 'k1', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+
+  const logs = () => findAll(threadEl, 'chat-work');
+  const logOf = (text) => logs().find((l) => l.textContent.includes(text));
+  const openLogs = () => logs().filter((l) => l.open).map((l) => findAll(l, 'chat-tool-text').map((x) => x.textContent).join(','));
+  const openCalls = () => findAll(threadEl, 'chat-tool').filter((r) => r.className.includes('is-open')).map((r) => find(r, 'chat-tool-text').textContent);
+  const card = () => findAll(threadEl, 'chat-ask').find((c) => c.className.includes('is-open'));
+  const pressed = () => findAll(card(), 'chat-opt').map((r) => r.attrs['aria-pressed']);
+  const ownFields = () => findAll(card(), 'chat-opt-own-field');
+
+  // The person opens the second log, opens the first call of the third, picks Spaces and types a file of their own.
+  const second = logOf('b.js');
+  second.children[0].onclick();
+  assert.equal(openLogs().length, 0, 'the click is kept for the next draw');
+  findAll(logOf('c.js'), 'chat-tool')[1].onclick();
+  findAll(card(), 'chat-opt')[1].onclick();
+  const own = ownFields()[1];
+  own.value = 'd.js';
+  own.oninput({ target: own });
+
+  // The record moved on past the read's limit: the next read starts four entries later, and says it is partial.
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: true, entries: entries.slice(4) });
+  await env.flush();
+  assert.match(find(threadEl, 'chat-note').textContent, /Older messages are left out/);
+  assert.deepEqual(openLogs(), ['npm test,b.js'], 'the log opened is still the one open, and no other');
+  assert.deepEqual(openCalls(), ['c.js'], 'the call opened is still the one open');
+  assert.equal(findAll(threadEl, 'chat-ask').length, 2);
+  assert.deepEqual(pressed(), ['false', 'true', 'false', 'false', 'false', 'true'], 'Spaces, and the own answer of the second question');
+  assert.deepEqual(ownFields().map((f) => f.value), ['', 'd.js']);
+
+  // And again, one more off the front, with the log closed: it stays closed.
+  logOf('b.js').children[0].onclick();
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: true, entries: entries.slice(5) });
+  await env.flush();
+  assert.deepEqual(openLogs(), []);
+  assert.deepEqual(openCalls(), ['c.js']);
+  assert.deepEqual(ownFields().map((f) => f.value), ['', 'd.js']);
+});
