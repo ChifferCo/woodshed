@@ -306,13 +306,20 @@
     field.setAttribute('aria-controls', mentionMenu.id);
     field.setAttribute('aria-expanded', 'false');
     // Over the composer while a file is dragged over it: what letting go does. A drag of text or a link shows nothing.
+    // Enters of a drag with files into the composer or its children, not yet left (ondragleave).
+    let dragDepth = 0;
     const dropLabel = h('div', { class: 'chat-drop', 'aria-hidden': 'true', hidden: true }, 'Drop to attach');
     const composer = h('div', {
       class: 'chat-composer',
-      ondragenter: (e) => { if (hasFiles(e)) { e.preventDefault(); dropTarget(true); } },
+      ondragenter: (e) => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; dropTarget(true); } },
       ondragover: (e) => { if (hasFiles(e)) { e.preventDefault(); dropTarget(true); } },
       // Only when the drag leaves the composer: moving over the box or a button in it is a leave of the one before.
-      ondragleave: (e) => { if (!composer.contains(e.relatedTarget)) dropTarget(false); },
+      // Safari gives no relatedTarget on a dragleave, so the enters and leaves are counted too: a leave into a child
+      // follows that child's enter, and the composer is left only once every enter has had its leave.
+      ondragleave: (e) => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 && !composer.contains(e.relatedTarget)) dropTarget(false);
+      },
       ondrop: dropped,
     }, dropLabel, mentionMenu, mentionLive, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
@@ -695,6 +702,7 @@
     }
 
     function dropTarget(on) {
+      if (!on) dragDepth = 0;
       dropLabel.hidden = !on;
       composer.classList.toggle('is-drop', on);
     }

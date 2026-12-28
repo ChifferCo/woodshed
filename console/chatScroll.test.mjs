@@ -1639,4 +1639,12 @@ test('a drag with files over the composer shows the drop target, gone on leaving
   drag('dragover', files);
   drag('drop', files);
   assert.equal(label.hidden, true);
+  // Safari's dragleave has no relatedTarget: into a child (its enter first, then the composer's leave) it stays; out of
+  // the child and the composer, it goes.
+  drag('dragenter', files);
+  drag('dragenter', files, { target: field });
+  drag('dragleave', files, { relatedTarget: null });
+  assert.equal(label.hidden, false, 'still over a child of the composer');
+  drag('dragleave', files, { relatedTarget: null });
+  assert.equal(label.hidden, true);
 });
