@@ -722,7 +722,7 @@
       const pct = Math.round((f.progress ?? 0) * 100);
       const words = f.busy ? `${f.name} ${pct}%` : f.failed ? `${f.name} · not added` : f.name;
       const take = h('button', { type: 'button', 'aria-label': `Take off ${f.name}`, onclick: () => { files.set(id, (files.get(id) ?? []).filter((x) => x !== f)); drawComposer(); } }, '×');
-      const retry = f.failed && h('button', { type: 'button', class: 'chat-chip-retry', onclick: () => upload(id, f) }, 'Retry');
+      const retry = f.failed && h('button', { type: 'button', class: 'chat-chip-retry', 'aria-label': `Retry ${f.name}`, onclick: () => upload(id, f) }, 'Retry');
       const node = h('span', { class: `chat-chip${f.busy ? ' is-busy' : ''}${f.failed ? ' is-failed' : ''}`, title: f.failed ? `Not added: ${f.failed}` : null },
         h('span', { class: 'chat-chip-name' }, words), retry, take,
         f.busy && h('span', { class: 'chat-chip-bar', 'aria-hidden': 'true', style: `width: ${pct}%` }));
