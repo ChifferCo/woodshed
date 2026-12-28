@@ -451,9 +451,30 @@ function memoryOf(m) {
   };
 }
 
+/**
+ * Which session started this one, and which it started, among the sessions the reader can see (`seen`, the ids of the
+ * console's list for them): another session's woodshed-session new, or the rail's Put under, keeps `startedFrom` on a
+ * private session, and a parent that is not in the reader's own list is never named. `parentApart`: started, or later
+ * taken out of its group, as work of its own, which the rail does not nest under its parent. With no list read yet,
+ * neither is known.
+ * @param {object} s
+ * @param {Map<string, object>|null} seen
+ * @returns {{parent: string|null, parentApart: boolean, children: string[]}}
+ */
+export function familyOf(s, seen) {
+  if (!seen) return { parent: null, parentApart: false, children: [] };
+  const parent = typeof s.startedFrom === 'string' && s.startedFrom !== s.id && seen.has(s.startedFrom) ? s.startedFrom : null;
+  const children = [...seen.values()]
+    .filter((c) => c.startedFrom === s.id && c.id !== s.id)
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+    .map((c) => c.id);
+  return { parent, parentApart: Boolean(parent && s.startedApart), children };
+}
+
 /** The fields the command line prints of a session, with the console's text made printable. */
-export function summary(s, { origin, login, appsOn = null }) {
+export function summary(s, { origin, login, appsOn = null, seen = null }) {
   const { key, word } = stateOf(s);
+  const family = familyOf(s, seen);
   const hours = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
   const kind = kindOf(s);
   return {
@@ -472,6 +493,10 @@ export function summary(s, { origin, login, appsOn = null }) {
     assignee: printable(s.assignee, 60),
     stoppedBy: printable(s.stoppedBy, 60),
     startedBy: printable(s.startedBy, 60),
+    // The session that started it, or that it was put under on the rail (`startedFrom`), and the ones it started: below.
+    parent: family.parent,
+    parentApart: family.parentApart,
+    children: family.children,
     verdict: verdictOf(s, kind),
     project: printable(s.project, 60),
     repo: printable(s.repo, 100),
@@ -585,13 +610,23 @@ export async function sessionCommand({ origin, rest }, ctx) {
 
   // What the console's last list said of session apps, for summary's app link.
   let appsOn = null;
+  // The sessions that list showed the reader, by id: the only ones summary names as a parent or a child.
+  let seen = null;
 
   async function list() {
     const body = await ask('/api/sessions');
     appsOn = appsOnOf(body);
     const login = typeof body.login === 'string' ? printable(body.login, 60) : null;
-    return { login, sessions: Array.isArray(body.sessions) ? body.sessions.filter((s) => s && ID_RE.test(s.id)) : [] };
+    const sessions = Array.isArray(body.sessions) ? body.sessions.filter((s) => s && ID_RE.test(s.id)) : [];
+    seen = new Map(sessions.map((s) => [s.id, s]));
+    return { login, sessions };
   }
+
+  // A session the reader can see, by its id and title, for get's Parent and Started.
+  const named = (id) => {
+    const title = printable(seen?.get(id)?.title);
+    return `${id}${title ? `  ${title}` : ''}`;
+  };
 
   async function find(id) {
     const { login, sessions } = await list();
@@ -646,7 +681,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       }
       const s = got.sessions.find((x) => x.id === id);
       if (!s) throw fail(`Session ${id} is no longer on ${origin}'s list: it was removed.`);
-      const shown = summary(s, { origin, login: got.login, appsOn });
+      const shown = summary(s, { origin, login: got.login, appsOn, seen });
       if (shown.stateWord !== lastWord && (s.status === 'queued' || s.status === 'starting')) {
         lastWord = shown.stateWord;
         if (json) emit({ event: 'status', id, status: s.status, state: shown.state });
@@ -734,7 +769,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
   async function addToHerdr(s, login, { afterAdd = null, keptAsIs = false } = {}) {
     const name = machineName(s.id);
     const added = await addMachine(ctx.hc, { name, via: ctx.via(s.id) });
-    const shown = summary(s, { origin, login, appsOn });
+    const shown = summary(s, { origin, login, appsOn, seen });
     if (keptAsIs && added.action === 'kept') return { name, added, shown, agent: null, after: null };
     const after = afterAdd ? await afterAdd(name) : null;
     const agent = await agentOn(ctx.hc, name, { place: ctx.placeHerdrAgent !== false }).catch(() => ({ inHerdr: null, address: null }));
@@ -892,7 +927,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
     };
     const s = await ask('/api/my/sessions', { method: 'POST', body });
     if (!ID_RE.test(String(s.id))) throw fail(`${origin} answered with no session id`);
-    const shown = summary(s, { origin, login: s.owner ?? null, appsOn });
+    const shown = summary(s, { origin, login: s.owner ?? null, appsOn, seen });
     if (json) emit({ event: 'started', session: shown });
     say(`Started session ${shown.id}${shown.title ? `: ${shown.title}` : ''}`);
     say(`  ${shown.url}`);
@@ -922,7 +957,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
 
   if (sub === 'list') {
     const { login, sessions } = await list();
-    const shown = sessions.filter((s) => opts.all || !ended(s)).map((s) => summary(s, { origin, login, appsOn }));
+    const shown = sessions.filter((s) => opts.all || !ended(s)).map((s) => summary(s, { origin, login, appsOn, seen }));
     // Your own open pull requests on the console's repos that no session listed here opened: My Woodshed's group.
     let pulls = [];
     let pullsError = null;
@@ -956,6 +991,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
         const x = shown[i - 1];
         if (!x) return;
         // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
+        // The session that started it, so the pieces of one piece of work can be told apart.
+        if (x.parent) say(`${indent}started by session ${x.parent}${x.parentApart ? ', as work of its own' : ''}`);
         const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
         for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
         if (prs.length && x.reviewCommand) say(`${indent}review it: ${x.reviewCommand}`);
@@ -1087,7 +1124,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
           if (last) toAdd.delete(id);
           else toAdd.set(id, tries + 1);
           const error = printable(err.message, 500);
-          if (json) emit({ event: 'herdr-not-added', at: stamp(), session: summary(s, { origin, login: got.login, appsOn }), error, again: !last, ...(last ? { bringBack: `woodshed session herdr ${id}` } : {}) });
+          if (json) emit({ event: 'herdr-not-added', at: stamp(), session: summary(s, { origin, login: got.login, appsOn, seen }), error, again: !last, ...(last ? { bringBack: `woodshed session herdr ${id}` } : {}) });
           else say(`${stamp().slice(11, 19)}  ${id}  not added to Herdr: ${error}${last ? `. Add it with: woodshed session herdr ${id}` : '; trying again'}`);
           continue;
         }
@@ -1138,10 +1175,10 @@ export async function sessionCommand({ origin, rest }, ctx) {
         if (!wanted(e.session, got.login)) continue;
         // Back at work after a question or a turn: nothing to tell, but Herdr's record of it is put right.
         if (e.quiet) {
-          if (inHerdr && records.has(e.session.id)) ctx.stdout.write(herdrRecord(e, summary(e.session, { origin, login: got.login, appsOn })));
+          if (inHerdr && records.has(e.session.id)) ctx.stdout.write(herdrRecord(e, summary(e.session, { origin, login: got.login, appsOn, seen })));
           continue;
         }
-        const x = summary(e.session, { origin, login: got.login, appsOn });
+        const x = summary(e.session, { origin, login: got.login, appsOn, seen });
         const machine = e.event === 'paused' || e.event === 'stopped' ? await machineOf(x) : null;
         if (inHerdr) {
           ctx.stdout.write(herdrRecord(e, x, { machine }));
@@ -1262,11 +1299,11 @@ export async function sessionCommand({ origin, rest }, ctx) {
     // What it said since the message went in. What a session that has seen production data said stays on the console.
     const said = turn.ended || turn.noReply || turn.stillHeld || turn.s.taintedAt ? [] : (await conversation()).filter((e) => e.role === 'assistant' && e.at && Date.parse(e.at) >= turn.deliveredAt);
     if (json) {
-      emit({ event: 'turn', session: summary(turn.s, { origin, login, appsOn }), ended: Boolean(turn.ended), noReply: Boolean(turn.noReply), held: Boolean(turn.stillHeld), said });
+      emit({ event: 'turn', session: summary(turn.s, { origin, login, appsOn, seen }), ended: Boolean(turn.ended), noReply: Boolean(turn.noReply), held: Boolean(turn.stillHeld), said });
       return turnCode(turn);
     }
     say(turnLine(turn.s, turn));
-    if (turn.s.taintedAt) say(`It has seen production data: read what it said on the console, ${summary(turn.s, { origin, login, appsOn }).url}`);
+    if (turn.s.taintedAt) say(`It has seen production data: read what it said on the console, ${summary(turn.s, { origin, login, appsOn, seen }).url}`);
     for (const e of said) say(entryText(e));
     return turnCode(turn);
   }
@@ -1298,7 +1335,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
 
   if (sub === 'wait') {
     const turn = await waitTurn();
-    if (json) emit({ event: 'turn', session: summary(turn.s, { origin, login, appsOn }), ended: Boolean(turn.ended) });
+    if (json) emit({ event: 'turn', session: summary(turn.s, { origin, login, appsOn, seen }), ended: Boolean(turn.ended) });
     else say(turnLine(turn.s, turn));
     return turnCode(turn);
   }
@@ -1360,12 +1397,12 @@ export async function sessionCommand({ origin, rest }, ctx) {
     // Stop does. One a person stopped, or that is stopping, has nothing left to do.
     const settled = s.status === 'stopping' || (!LIVE.has(s.status) && (s.stoppedBy || !['stopped', 'failed'].includes(s.status)));
     if (settled) {
-      if (json) emit({ event: 'stopped', session: summary(s, { origin, login, appsOn }), already: true });
+      if (json) emit({ event: 'stopped', session: summary(s, { origin, login, appsOn, seen }), already: true });
       say(`Session ${id} is not running: it is ${stateOf(s).word}.`);
       return EXIT.done;
     }
     const after = await ask(`/api/sessions/${id}/stop`, { method: 'POST', body: {}, deadlineMs: STOP_DEADLINE_MS });
-    if (json) emit({ event: 'stopped', session: summary({ ...s, ...after }, { origin, login, appsOn }), already: !LIVE.has(s.status) });
+    if (json) emit({ event: 'stopped', session: summary({ ...s, ...after }, { origin, login, appsOn, seen }), already: !LIVE.has(s.status) });
     // The console's stop answers when it is done, and says nothing of whether the checkpoint pushed: none is made of a
     // session still in line, and a failed one does not hold the stop. So this claims no push.
     say(LIVE.has(s.status) ? `Stopped session ${id}.` : `Session ${id} was already ${stateOf(s).word}: it is marked stopped by you, and waits on nobody now.`);
@@ -1376,13 +1413,13 @@ export async function sessionCommand({ origin, rest }, ctx) {
   async function resumeAndWait() {
     if (LIVE.has(s.status)) {
       if (s.status === 'stopping') throw fail(`Session ${id} is stopping: resume it once it has stopped.`);
-      if (json) emit({ event: 'resumed', session: summary(s, { origin, login, appsOn }), already: true });
+      if (json) emit({ event: 'resumed', session: summary(s, { origin, login, appsOn, seen }), already: true });
       say(`Session ${id} is already ${stateOf(s).word}.`);
       if (s.status === 'running') return stateOf(s).key === 'needs-you' ? EXIT.waiting : EXIT.done;
       return opts.wait === false ? EXIT.done : follow(id);
     }
     const after = await ask(`/api/my/sessions/${id}/resume`, { method: 'POST', body: opts.parent ? { herdrParent: true } : {} });
-    if (json) emit({ event: 'resumed', session: summary({ ...s, ...after }, { origin, login, appsOn }), already: false });
+    if (json) emit({ event: 'resumed', session: summary({ ...s, ...after }, { origin, login, appsOn, seen }), already: false });
     say(`Resuming session ${id}${s.title ? `: ${printable(s.title)}` : ''}`);
     if (opts.wait === false) return EXIT.done;
     return follow(id);
@@ -1409,7 +1446,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
     // The console reads its conversation and stops it, pushing its work, before it answers: up to a few minutes.
     const next = await ask(`/api/my/sessions/${id}/handoff`, { method: 'POST', body, deadlineMs: HANDOFF_DEADLINE_MS });
     if (!ID_RE.test(String(next.id))) throw fail(`${origin} answered with no session id`);
-    const shown = summary(next, { origin, login, appsOn });
+    const shown = summary(next, { origin, login, appsOn, seen });
     if (json) emit({ event: 'handed-off', from: id, session: shown });
     // The agent the console started, as its answer says; the one asked for when the answer does not name one.
     const handedTo = next.options?.agent ? agentOfSession(next) : opts.agent;
@@ -1459,7 +1496,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
     // Both are start's alone: with no action, or with stop, they would be ignored without a word.
     if (opts.app !== undefined && opts.action !== 'start') throw fail('--app picks the app to start: use it with start');
     if (opts.wait === false && opts.action !== 'start') throw fail('--no-wait is for start: stop and the state never wait');
-    const x = summary(s, { origin, login, appsOn });
+    const x = summary(s, { origin, login, appsOn, seen });
     if (s.kind === 'ask') throw fail(`Session ${id} answers a question from Slack: it has no app.`, { code: EXIT.refused, status: 'refused' });
     if (!servesApps(appsOn)) throw fail(`${origin} serves no session apps: a session's app opens only on a console with an app domain or app ports.`, { code: EXIT.refused, status: 'refused' });
     if (s.status !== 'running') {
@@ -1485,7 +1522,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       if (err.http === 409) throw fail(err.message, { code: EXIT.refused, status: 'refused' });
       throw err;
     }
-    const asked = summary({ ...s, ...after }, { origin, login, appsOn });
+    const asked = summary({ ...s, ...after }, { origin, login, appsOn, seen });
     if (opts.action === 'stop') {
       // `stopping` false: no stop ran. With the app still up, the project's app has no stop command; a stop already
       // running is said as stopping. A console from before it says nothing, and the state is taken as it reads.
@@ -1519,7 +1556,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       const got = await list();
       const latest = got.sessions.find((y) => y.id === id);
       if (!latest || latest.status !== 'running') throw fail(`Session ${id} stopped while its app was starting.`);
-      last = summary(latest, { origin, login: got.login, appsOn });
+      last = summary(latest, { origin, login: got.login, appsOn, seen });
       // Up only as the app asked for: with several, another one's servers still answering (one with no stop command,
       // left beside it) is not this one up.
       if (last.app === 'running' && !isOther(last)) {
@@ -1560,7 +1597,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       throw err;
     }
     const shown = shareView(answer);
-    const x = summary(s, { origin, login, appsOn });
+    const x = summary(s, { origin, login, appsOn, seen });
     const ends = x.pause ? ` (it ${x.pause.why === 'lifetime' ? 'stops' : 'pauses'} ${pauseText(x.pause, now()).replace(/, \w+$/, '')})` : '';
     const lasts = `Sharing ends when the session pauses or stops${ends}: woodshed session limits ${id} keeps it up longer.`;
     if (opts.link) {
@@ -1592,7 +1629,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
   }
 
   if (sub === 'get') {
-    const x = summary(s, { origin, login, appsOn });
+    const x = summary(s, { origin, login, appsOn, seen });
     if (json) {
       emit({ session: x });
       return EXIT.done;
@@ -1608,6 +1645,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
       }[x.kind]],
       ['Whose', x.kind === 'review' || x.kind === 'qa' ? (x.startedBy ? `for @${x.startedBy}${x.inMine ? ' (you)' : ''}` : '')
         : x.mine ? 'yours' : x.shared ? `shared${x.assignee ? `, @${x.assignee} has it` : ', nobody has it'}` : `@${x.owner}`],
+      ['Parent', x.parent ? `${named(x.parent)}${x.parentApart ? ', started as work of its own' : ''}` : ''],
+      ['Started', x.children.map(named).join('; ')],
       ['Project', [x.project, x.branch && `branch ${x.branch}`].filter(Boolean).join(', ')],
       ['Agent', [x.agent, x.model].filter(Boolean).join(', ')],
       ['Pauses', x.pause ? `${pauseText(x.pause, now())} (${x.pause.at.slice(0, 16).replace('T', ' ')} UTC)` : LIVE.has(x.status) ? 'not yet: it is busy, or starting' : 'not running'],
@@ -1626,7 +1665,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
 
   if (sub === 'extend') {
     if (s.status !== 'running') throw fail(`Session ${id} is not running: it is ${stateOf(s).word}. Only a running session can be extended.`, { code: EXIT.refused, status: 'refused' });
-    const after = summary({ ...s, ...(await ask(`/api/sessions/${id}/extend`, { method: 'POST', body: {}, policy400: true })) }, { origin, login, appsOn });
+    const after = summary({ ...s, ...(await ask(`/api/sessions/${id}/extend`, { method: 'POST', body: {}, policy400: true })) }, { origin, login, appsOn, seen });
     if (json) emit({ event: 'extended', session: after });
     say(after.pause ? `Session ${id} now ${after.pause.why === 'lifetime' ? 'stops' : 'pauses'} ${pauseText(after.pause, now()).replace(/, \w+$/, '')}.` : `Session ${id} was extended.`);
     return EXIT.done;
@@ -1645,7 +1684,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
         body[key] = value;
       }
     }
-    const after = summary({ ...s, ...(await ask(`/api/sessions/${id}/limits`, { method: 'POST', body })) }, { origin, login, appsOn });
+    const after = summary({ ...s, ...(await ask(`/api/sessions/${id}/limits`, { method: 'POST', body })) }, { origin, login, appsOn, seen });
     if (json) emit({ event: 'limits', session: after });
     const runs = after.runsOn ? `${after.runsOn.idleHours} h idle, ${after.runsOn.lifetimeHours} h lifetime` : 'its new limits';
     say(`Session ${id} runs on ${runs}${after.pause ? `; it ${after.pause.why === 'lifetime' ? 'stops' : 'pauses'} ${pauseText(after.pause, now()).replace(/, \w+$/, '')}` : ''}.`);

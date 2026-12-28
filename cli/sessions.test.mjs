@@ -2096,3 +2096,38 @@ test('session list and get say a session ran out of memory, and what to do', asy
   const [{ session }] = (await c.run(['session', 'get', '0e0e0015', '--json'])).lines;
   assert.deepEqual([session.state, session.stateWord, session.memory.kind, session.memory.next], ['failed', 'out of memory', 'container', 'Resume it to start again.']);
 });
+
+test('session list and get name the session that started each, and those it started, only among the ones you can see', async (t) => {
+  const c = await consoleFor(t, { extra: [
+    { id: '2a2a0001', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Orchestrator', status: 'running', state: 'working', orchestrator: true },
+    { id: '2a2a0002', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'A piece', status: 'running', state: 'working', startedFrom: '2a2a0001', createdAt: iso(T0 - 60_000) },
+    { id: '2a2a0003', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Work of its own', status: 'running', state: 'working', startedFrom: '2a2a0001', startedApart: true, createdAt: iso(T0 - 120_000) },
+    // Octocat's session is not mia-dev's to see: a startedFrom naming it, or a session gone from the list, names nothing.
+    { id: '2a2a0004', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Odd parent', status: 'running', state: 'working', startedFrom: 'eeee0005' },
+    { id: '2a2a0005', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', title: 'Parent removed', status: 'running', state: 'working', startedFrom: '9f9f9f9f' },
+    { id: '2a2a0006', owner: 'octocat', kind: 'task', trigger: 'my-woodshed', title: 'Octocat\'s piece', status: 'running', state: 'working', startedFrom: '2a2a0001' },
+  ] });
+  const [listed] = (await c.run(['session', 'list', '--json'])).lines;
+  const by = new Map(listed.sessions.map((s) => [s.id, s]));
+  assert.deepEqual([by.get('2a2a0001').parent, by.get('2a2a0001').children], [null, ['2a2a0003', '2a2a0002']]);
+  assert.deepEqual([by.get('2a2a0002').parent, by.get('2a2a0002').parentApart, by.get('2a2a0002').children], ['2a2a0001', false, []]);
+  assert.deepEqual([by.get('2a2a0003').parent, by.get('2a2a0003').parentApart], ['2a2a0001', true]);
+  assert.deepEqual([by.get('2a2a0004').parent, by.get('2a2a0005').parent], [null, null]);
+  assert.equal(by.get('2a2a0006'), undefined);
+  // startedBy stays the person, as before.
+  assert.equal(by.get('2a2a0002').startedBy, by.get('2a2a0001').startedBy);
+  assert.equal(JSON.stringify(listed).includes('eeee0005'), false);
+
+  const list = await c.run(['session', 'list']);
+  assert.match(list.out, /2a2a0002 .*A piece\n +started by session 2a2a0001\n/);
+  assert.match(list.out, /2a2a0003 .*Work of its own\n +started by session 2a2a0001, as work of its own\n/);
+  assert.doesNotMatch(list.out, /started by session (eeee0005|9f9f9f9f)/);
+
+  const parent = await c.run(['session', 'get', '2a2a0001']);
+  assert.match(parent.out, /Started: +2a2a0003  Work of its own; 2a2a0002  A piece\n/);
+  assert.doesNotMatch(parent.out, /Parent:/);
+  const child = await c.run(['session', 'get', '2a2a0003']);
+  assert.match(child.out, /Parent: +2a2a0001  Orchestrator, started as work of its own\n/);
+  const [{ session }] = (await c.run(['session', 'get', '2a2a0004', '--json'])).lines;
+  assert.deepEqual([session.parent, session.parentApart, session.children], [null, false, []]);
+});
