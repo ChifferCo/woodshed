@@ -708,3 +708,30 @@ test('doingNow: the running turn\'s newest tool call, cut to its first line, and
   assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }])), null);
   assert.equal(chat.doingNow(items([{ role: 'user', text: 'go' }, { role: 'tool', tool: 'Bash', text: 'x'.repeat(300) }])).length, 'running '.length + 161);
 });
+
+test('Load earlier messages: who can, and how a read of the newest joins what was loaded', () => {
+  const e = (n, extra = {}) => ({ role: 'user', text: `m${n}`, at: `2026-12-28T09:00:${String(n).padStart(2, '0')}.000Z`, id: String(n * 10), ...extra });
+  const read = { entries: [e(3), e(4)], partial: true };
+  assert.equal(chat.canLoadEarlier(read, false), true);
+  assert.equal(chat.canLoadEarlier(read, true), false, 'a stopped session');
+  assert.equal(chat.canLoadEarlier({ ...read, saved: true }, false), false, 'its kept copy');
+  assert.equal(chat.canLoadEarlier({ ...read, partial: false }, false), false, 'nothing left out');
+  assert.equal(chat.canLoadEarlier({ ...read, noEarlier: true }, false), false, 'a statusd that would not read back');
+  assert.equal(chat.canLoadEarlier({ entries: [{ role: 'user', text: 'x', at: null }], partial: true }, false), false, 'an image from before ids');
+
+  const { record, added } = chat.withEarlier({ ...read, id: 's' }, { entries: [e(1), e(2), e(3)], partial: false });
+  assert.equal(added, 2, 'one already shown is not shown twice');
+  assert.deepEqual(record.entries.map((x) => x.text), ['m1', 'm2', 'm3', 'm4']);
+  assert.equal(record.partial, false);
+  assert.equal(record.keepsEarlier, true);
+  // A newest read that moved on: joined at its first entry, what came before it kept.
+  const next = chat.withNewest(record, { entries: [e(4), e(5)], partial: true, writtenAt: 2 });
+  assert.deepEqual(next.entries.map((x) => x.text), ['m1', 'm2', 'm3', 'm4', 'm5']);
+  assert.equal(next.partial, false, 'the start was reached');
+  // Not joined: the whole record read, a first entry not shown, or one whose id names another entry.
+  assert.equal(chat.withNewest(record, { entries: [e(4)], partial: false }).entries.length, 1);
+  assert.equal(chat.withNewest(record, { entries: [e(9)], partial: true }).entries.length, 1);
+  assert.equal(chat.withNewest(record, { entries: [e(4, { at: 'another time' })], partial: true }).entries.length, 1);
+  // Before a load, a read is shown as it came.
+  assert.equal(chat.withNewest(read, { entries: [e(4), e(5)], partial: true }).entries.length, 2);
+});

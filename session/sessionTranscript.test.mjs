@@ -701,3 +701,212 @@ test('a plan is kept whole past a message\'s limit, and one past MAX_PLAN says i
   assert.equal(entryOf(huge).plan.length, MAX_PLAN + 1);
   assert.equal(entryOf(huge).planCut, true);
 });
+
+// ---- Entry ids, and reading back from one (`before`): the Chat's Load earlier messages.
+
+// A claude turn: the person's message, a reply that says something and runs a tool on one line (two entries), and the
+// tool's result, padded as a tool's output pads a real record.
+function claudeTurn(n, { pad = 0, failed = false } = {}) {
+  const when = new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
+  return [
+    line({ type: 'user', timestamp: when, message: { role: 'user', content: `Message ${n}` } }),
+    line({ type: 'assistant', timestamp: when, message: { role: 'assistant', content: [{ type: 'text', text: `Reply ${n}` }, { type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command: `step ${n}` } }] } }),
+    line({ type: 'user', timestamp: when, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, is_error: failed, content: 'x'.repeat(pad) }] } }),
+  ].join('\n');
+}
+
+test('each entry\'s id is where its line starts in the record, and its order in the line past the first', () => {
+  const text = `${claudeTurn(1)}\n${claudeTurn(2)}\n`;
+  const entries = parseClaudeTranscript(text, { base: 0 });
+  const starts = [0];
+  for (const l of text.split('\n').slice(0, -1)) starts.push(starts.at(-1) + Buffer.byteLength(l) + 1);
+  assert.deepEqual(entries.map((e) => [e.id, e.text]), [
+    [String(starts[0]), 'Message 1'], [String(starts[1]), 'Reply 1'], [`${starts[1]}.1`, 'step 1'],
+    [String(starts[3]), 'Message 2'], [String(starts[4]), 'Reply 2'], [`${starts[4]}.1`, 'step 2'],
+  ]);
+  // Without `base`, a parser called on a text alone gives none, as before ids.
+  assert.equal(parseClaudeTranscript(text)[0].id, undefined);
+  // Read from anywhere, a Buffer or a string with multi-byte text before it: the same ids.
+  const wide = `${line({ type: 'user', timestamp: at, message: { role: 'user', content: 'Ünïcödé ✓ 🙂' } })}\n${text}`;
+  const whole = parseClaudeTranscript(Buffer.from(wide), { base: 0 });
+  const from = Buffer.byteLength(wide.split('\n')[0]) + 1;
+  const later = parseClaudeTranscript(Buffer.from(wide).subarray(from), { base: from });
+  assert.deepEqual(later.map((e) => e.id), whole.slice(1).map((e) => e.id));
+  assert.deepEqual(parseClaudeTranscript(wide, { base: 0 }).map((e) => e.id), whole.map((e) => e.id));
+});
+
+test('a read of the newest entries and reads back from them give each entry the same id, to the record\'s start', async (t) => {
+  const dir = home(t);
+  const claudeDir = path.join(dir, 'claude');
+  fs.mkdirSync(claudeDir);
+  // 260 turns of 64 KB: 16 MB, past four TAIL_BYTES, three entries a turn, so a read back takes several chunks and its
+  // chunks' edges fall inside lines. Turn 150's tool failed: its result comes after the entries a read back ends at.
+  const turns = Array.from({ length: 260 }, (_, i) => claudeTurn(i, { pad: 64 * 1024, failed: i === 150 }));
+  const text = `${turns.join('\n')}\n`;
+  const file = path.join(claudeDir, 'long.jsonl');
+  fs.writeFileSync(file, text);
+  const whole = parseClaudeTranscript(Buffer.from(text), { base: 0 });
+  assert.equal(whole.length, 780);
+  const opts = { agent: 'claude', claudeDir, codexHome: dir };
+  const newest = await readSessionTranscript(opts);
+  assert.equal(newest.partial, true);
+  assert.equal(newest.earlier, undefined, 'a read of the newest says nothing of reading back');
+  assert.deepEqual(newest.entries.map((e) => e.id), whole.slice(-newest.entries.length).map((e) => e.id));
+  // Back from the first entry, again and again: each read ends where the last began, the entries the whole record's.
+  let shown = newest.entries;
+  const reads = [];
+  for (let more = newest.partial; more;) {
+    const read = await readSessionTranscript({ ...opts, before: shown[0].id, limit: 300, since: newest.writtenAt });
+    assert.equal(read.earlier, true);
+    assert.ok(read.entries.length <= 300);
+    reads.push(read.entries.length);
+    shown = [...read.entries, ...shown];
+    more = read.partial;
+  }
+  assert.ok(reads.length >= 2, `${reads} reads back`);
+  assert.deepEqual(shown.map((e) => [e.id, e.text]), whole.map((e) => [e.id, e.text]));
+  assert.equal(shown.find((e) => e.text === 'step 150').error, true, 'the result after a read\'s end still marks its call');
+  // A read back from the second entry: the first, and nothing before it.
+  assert.deepEqual(await readSessionTranscript({ ...opts, before: whole[1].id }).then((r) => [r.entries.map((e) => e.text), r.partial]), [['Message 0'], false]);
+  // From the second entry of a line: the line's first, and what came before.
+  const second = whole.findIndex((e) => e.id.includes('.'));
+  assert.deepEqual((await readSessionTranscript({ ...opts, before: whole[second].id })).entries.map((e) => e.id), whole.slice(0, second).map((e) => e.id));
+  // An id that names no line's start here (another record's, or one past its end) reads none, not some other entries.
+  for (const before of [String(Number(whole[3].id) + 1), String(text.length + 10), 'msg_1']) {
+    assert.deepEqual(await readSessionTranscript({ ...opts, before }).then((r) => [r.entries, r.partial, r.earlier]), [[], false, true], before);
+  }
+});
+
+test('reading back finds the same entries, with the same ids, in each agent\'s file record', async (t) => {
+  const dir = home(t);
+  const records = {
+    codex: [
+      line({ timestamp: at, type: 'session_meta', payload: { id: 'x' } }),
+      line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Fix it' }] } }),
+      line({ timestamp: at, type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['bash', '-lc', 'npm test'] }) } }),
+      line({ timestamp: at, type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: JSON.stringify({ output: 'no', metadata: { exit_code: 1 } }) } }),
+      line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] } }),
+    ].join('\n'),
+    grok: fixture('transcript-grok-updates.jsonl'),
+    antigravity: fixture('transcript-agy-full.jsonl'),
+  };
+  const parsers = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript };
+  for (const [agent, text] of Object.entries(records)) {
+    const file = path.join(dir, `${agent}.jsonl`);
+    fs.writeFileSync(file, text);
+    const whole = parsers[agent](Buffer.from(text), { base: 0 });
+    const read = await readSessionTranscript({ agent, codexHome: dir, home: dir, file });
+    assert.deepEqual(read.entries.map((e) => [e.id, e.text]), whole.map((e) => [e.id, e.text]), agent);
+    assert.ok(whole.every((e) => /^\d+(\.\d+)?$/.test(e.id)), agent);
+    assert.equal(new Set(whole.map((e) => e.id)).size, whole.length, `${agent}: each id its own`);
+    for (let i = 1; i < whole.length; i++) {
+      const back = await readSessionTranscript({ agent, codexHome: dir, home: dir, file, before: whole[i].id });
+      assert.deepEqual(back.entries.map((e) => [e.id, e.text, e.error ?? false]), whole.slice(0, i).map((e) => [e.id, e.text, e.error ?? false]), `${agent} before ${i}`);
+      assert.equal(back.partial, false);
+    }
+  }
+  // Grok Build's reply streamed over several lines is one entry, with the id of the line it began on.
+  const grok = parseGrokUpdates(Buffer.from(records.grok), { base: 0 });
+  const looking = grok.find((e) => e.text === 'Looking at it.');
+  assert.ok(records.grok.slice(Number(looking.id)).startsWith('{'), 'the id is a line\'s start');
+  // A compressed codex rollout reads back from its unpacked bytes.
+  if (typeof zlib.zstdCompressSync === 'function') {
+    const zst = path.join(dir, 'rollout.jsonl.zst');
+    fs.writeFileSync(zst, zlib.zstdCompressSync(Buffer.from(records.codex)));
+    const whole = parseCodexRollout(Buffer.from(records.codex), { base: 0 });
+    const read = await readSessionTranscript({ agent: 'codex', codexHome: dir, file: zst });
+    assert.deepEqual(read.entries.map((e) => e.id), whole.map((e) => e.id));
+    const back = await readSessionTranscript({ agent: 'codex', codexHome: dir, file: zst, before: whole.at(-1).id });
+    assert.deepEqual(back.entries.map((e) => e.id), whole.slice(0, -1).map((e) => e.id));
+  }
+  // An agent with no record yet answers none, and says it read back.
+  assert.deepEqual(await readSessionTranscript({ agent: 'antigravity', before: '0' }), { agent: 'antigravity', entries: [], partial: false, writtenAt: null, earlier: true });
+});
+
+test('OpenCode\'s entries are named by their message row, and read back from one a message at a time', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-back-'));
+  const file = openCodeDb(home, {});
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(OPENCODE_SCHEMA);
+  const t = 1763900000000;
+  db.prepare('INSERT INTO session VALUES (?,?,?,?,?,?,?,?)').run('ses_a', 'p', null, '/work/app', 'a', t, t, null);
+  const msg = db.prepare('INSERT INTO message VALUES (?,?,?,?,?)');
+  const part = db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)');
+  // 450 turns: the person's message, then the agent's with a reply and a command. Past the 400 messages a read takes.
+  const id = (n) => String(n).padStart(6, '0');
+  for (let n = 0; n < 450; n++) {
+    const when = t + n * 10;
+    msg.run(`msg_${id(n)}a`, 'ses_a', when, when, JSON.stringify({ role: 'user', time: { created: when } }));
+    part.run(`prt_${id(n)}a`, `msg_${id(n)}a`, 'ses_a', when, when, JSON.stringify({ type: 'text', text: `Message ${n}` }));
+    msg.run(`msg_${id(n)}b`, 'ses_a', when + 1, when + 1, JSON.stringify({ role: 'assistant', time: { created: when + 1 } }));
+    part.run(`prt_${id(n)}b`, `msg_${id(n)}b`, 'ses_a', when + 2, when + 2, JSON.stringify({ type: 'text', text: `Reply ${n}` }));
+    part.run(`prt_${id(n)}c`, `msg_${id(n)}b`, 'ses_a', when + 3, when + 3, JSON.stringify({ type: 'tool', tool: 'bash', state: { status: n === 3 ? 'error' : 'completed', input: { command: `step ${n}` } } }));
+  }
+  db.close();
+  const opts = { agent: 'opencode', home, root: '/work/app' };
+  const newest = await readSessionTranscript(opts);
+  assert.equal(newest.partial, true);
+  assert.deepEqual(newest.entries.slice(-3).map((e) => e.id), [`msg_${id(449)}a`, `msg_${id(449)}b`, `msg_${id(449)}b.1`]);
+  let shown = newest.entries;
+  for (let more = true; more;) {
+    const read = await readSessionTranscript({ ...opts, before: shown[0].id });
+    assert.equal(read.earlier, true);
+    shown = [...read.entries, ...shown];
+    more = read.partial;
+  }
+  assert.equal(shown.length, 1350);
+  assert.deepEqual(shown.slice(0, 3).map((e) => [e.id, e.text]), [[`msg_${id(0)}a`, 'Message 0'], [`msg_${id(0)}b`, 'Reply 0'], [`msg_${id(0)}b.1`, 'step 0']]);
+  assert.equal(new Set(shown.map((e) => e.id)).size, 1350);
+  assert.equal(shown.find((e) => e.text === 'step 3').error, true);
+  // Before the second entry of a message: its first, and the messages before it.
+  const back = await readSessionTranscript({ ...opts, before: `msg_${id(1)}b.1` });
+  assert.deepEqual(back.entries.map((e) => e.text), ['Message 0', 'Reply 0', 'step 0', 'Message 1', 'Reply 1']);
+  assert.equal(back.partial, false);
+  // A message the conversation does not hold reads none.
+  assert.deepEqual((await readSessionTranscript({ ...opts, before: 'msg_nope' })).entries, []);
+});
+
+test('a Grok Build read that starts in the middle of a streamed reply leaves its end out, and a read back shows the reply once, whole', async (t) => {
+  const dir = home(t);
+  const update = (u, ts) => line({ timestamp: ts, method: 'session/update', params: { sessionId: 's', update: u } });
+  const pad = (n) => update({ sessionUpdate: 'tool_call', toolCallId: `p${n}`, kind: 'execute', title: 'bash', status: 'completed', rawInput: { command: `pad ${n}`, fill: 'x'.repeat(64 * 1024) } }, 1763900000 + n);
+  const chunks = Array.from({ length: 200 }, (_, i) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `${String(i).padStart(3, '0')}${'y'.repeat(1000)} ` } }, 1763900100));
+  // 1 MB before the reply, the reply over 200 lines, 3.95 MB after: the newest 4 MB start inside the reply.
+  const lines = [
+    update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Start' } }, 1763900000),
+    ...Array.from({ length: 16 }, (_, n) => pad(n)),
+    ...chunks,
+    ...Array.from({ length: 62 }, (_, n) => pad(100 + n)),
+  ];
+  const text = `${lines.join('\n')}\n`;
+  const file = path.join(dir, 'updates.jsonl');
+  fs.writeFileSync(file, text);
+  const replyFrom = Buffer.byteLength(lines.slice(0, 17).join('\n')) + 1;
+  const replyTo = replyFrom + Buffer.byteLength(chunks.join('\n'));
+  const cut = Buffer.byteLength(text) - 4 * 1024 * 1024;
+  assert.ok(cut > replyFrom && cut < replyTo, 'the newest read starts inside the reply');
+
+  const whole = parseGrokUpdates(Buffer.from(text), { base: 0 });
+  const opts = { agent: 'grok', home: dir, file };
+  const newest = await readSessionTranscript(opts);
+  assert.equal(newest.partial, true);
+  assert.ok(newest.entries.every((e) => e.role !== 'assistant'), 'no fragment of the reply');
+  assert.equal(newest.entries[0].text, 'pad 100');
+  const back = await readSessionTranscript({ ...opts, before: newest.entries[0].id });
+  const shown = [...back.entries, ...newest.entries];
+  assert.deepEqual(shown.map((e) => [e.id, e.text]), whole.map((e) => [e.id, e.text]));
+  assert.equal(shown.filter((e) => e.role === 'assistant').length, 1, 'the reply once');
+  assert.ok(shown.find((e) => e.role === 'assistant').text.startsWith('000'), 'from its first chunk');
+});
+
+test('a read back from the second entry of the record\'s first line gives its first', async (t) => {
+  const dir = home(t);
+  const file = path.join(dir, 'first.jsonl');
+  fs.writeFileSync(file, `${line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Before the call' }, { type: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls', fill: 'z'.repeat(300 * 1024) } }] } })}\n`);
+  const read = await readSessionTranscript({ agent: 'claude', file, limit: 1 });
+  assert.deepEqual(read.entries.map((e) => e.id), ['0.1']);
+  const back = await readSessionTranscript({ agent: 'claude', file, before: '0.1' });
+  assert.deepEqual([back.entries.map((e) => [e.id, e.text]), back.partial], [[['0', 'Before the call']], false]);
+});

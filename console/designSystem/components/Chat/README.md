@@ -103,6 +103,12 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   mono, then the plan itself as the agent's reply is drawn (Markdown), at 14px. Its approval is on the Needs you line.
   A plan past 32,000 characters is cut, with a `meta` line saying the TUI tab has the whole plan, and its approval is
   answered there (**Answer in the TUI tab**): the person approves only what they read.
+- **Older messages left out**, at the thread's top: the note `Older messages are left out: this shows the newest of a
+  long conversation.`, and under it, centred, a small plain button **Load earlier messages** (`btn-sm btn-plain`,
+  `Loading earlier messages…` while it reads) while a running session's agent can read back. What it loads is put
+  above, with the reader's place kept, and said once in the status region (`Loaded 300 earlier messages`), never made
+  live. A read that failed says `Not loaded: <why>.` in `bad`, under the button. A stopped session's note ends `Earlier
+  messages were not kept.`, with no button; nor has a session from an image before it.
 - **A note**, such as `Interrupted` or older messages being left out: centred `meta` mono, 11.5px. A turn Esc or ■ Stop
   cut short says `Interrupted` (claude's and codex's alike); codex's turn ended by No at its approval says `Denied: <the
   command>`. A compaction says `Conversation compacted: the agent carries on from a summary of what came before`, in

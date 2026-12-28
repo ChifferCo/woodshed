@@ -599,6 +599,54 @@
   }
 
   /**
+   * Load earlier messages. A read of the newest entries is at most the newest 300 of the agent's record
+   * (session/sessionTranscript.mjs); `…/transcript?before=<the first entry's id>` reads the ones before it. What was
+   * loaded stays in the thread while the conversation is shown: each later read of the newest is joined to it by id.
+   */
+
+  /**
+   * Whether the thread can go earlier: a running session's read that left older entries out, from a statusd whose entries
+   * have ids (one from before them has none, and would ignore `before`), and none of its reads back said it cannot. A
+   * stopped session's kept copy holds no more than it shows (shared/savedConversation.mjs).
+   * @param {{partial?: boolean, saved?: boolean, entries?: {id?: string}[], noEarlier?: boolean}|null} record
+   * @param {boolean} ended  the session is not running, and its Chat shows the copy it kept
+   */
+  function canLoadEarlier(record, ended) {
+    const first = record?.entries?.[0];
+    return Boolean(record?.partial) && !ended && !record.saved && !record.noEarlier && typeof first?.id === 'string' && first.id !== '';
+  }
+
+  /**
+   * The thread after a read of the newest entries: the read, joined to what was loaded before it once the person loaded
+   * earlier messages (`keepsEarlier`), by the read's first entry, found by its id among what is shown. The entries
+   * shown before that one stay: those loaded, and those that dropped off the front of the newest read since. A read that
+   * holds the whole record (not partial), or whose first entry is not among them (another conversation, or the record
+   * moved on past all that was shown while the page was away), is shown as it came, and what was loaded is dropped.
+   * @param {object|null} shown  the record the thread shows, or null
+   * @param {{entries: object[], partial: boolean}} read  the newest entries, as the read answered them
+   */
+  function withNewest(shown, read) {
+    if (!shown?.keepsEarlier || !read.partial || !read.entries.length) return read;
+    const first = read.entries[0];
+    if (typeof first.id !== 'string' || !first.id) return read;
+    const at = shown.entries.findIndex((e) => e.id === first.id && e.role === first.role && e.at === first.at);
+    if (at === -1) return read;
+    return { ...read, entries: [...shown.entries.slice(0, at), ...read.entries], partial: shown.partial, keepsEarlier: true, noEarlier: shown.noEarlier };
+  }
+
+  /**
+   * The thread after a read back from its first entry: the entries read put before it, partial while more remain.
+   * @param {object} shown  the record the thread shows
+   * @param {{entries: object[], partial: boolean}} read  `before`'s answer
+   * @returns {{record: object, added: number}}
+   */
+  function withEarlier(shown, read) {
+    const have = new Set(shown.entries.map((e) => e.id));
+    const added = read.entries.filter((e) => typeof e.id === 'string' && e.id && !have.has(e.id));
+    return { record: { ...shown, entries: [...added, ...shown.entries], partial: Boolean(read.partial), keepsEarlier: true }, added: added.length };
+  }
+
+  /**
    * Whether the plan an approval asks about is in the thread whole: the newest plan in the record, still open, and not
    * cut. Otherwise its approval is left to the TUI tab, as one too long to show is: the person approves only what they
    * read.
@@ -866,5 +914,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { itemKeys, pendingTag, clockTime, dayLabel, needsDivider, doingNow, sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { itemKeys, canLoadEarlier, withNewest, withEarlier, pendingTag, clockTime, dayLabel, needsDivider, doingNow, sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

@@ -45,6 +45,7 @@
  .opt.own .l{color:var(--meta)} .opt.own.on .l{color:var(--ink)} .opt.own.caret{border-color:var(--slate)}
  .many{margin:0 0 4px;font-size:12.5px;color:var(--meta)}
  .ask-foot{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--meta)}
+ .earlier{display:flex;flex-direction:column;align-items:center;gap:8px}
  .plain{padding:2px 8px;border:1px solid var(--line);border-radius:4px;background:var(--ground);color:var(--ink);font-size:11.5px;font-weight:600}
  .link{color:var(--slate);font-weight:600}
  .ask-err{margin:8px 0 0;font-size:12.5px;color:var(--bad)}
@@ -106,6 +107,7 @@
  .ended .resume{padding:2px 10px;border-radius:4px;background:var(--action);color:var(--action-ink);font-size:11.5px;font-weight:600}
 </style>
 <div class="col">
+ <div class="earlier"><p class="note">Older messages are left out: this shows the newest of a long conversation.</p><span class="plain">Load earlier messages</span></div>
  <p class="note day">Yesterday · 18:40</p>
  <div class="user"><div class="bubble">Why do webhook deliveries fail after a deploy?</div><div class="foot">18:40 <b>Copy</b></div></div>
  <div class="work"><div class="sum"><span class="caret">▸</span><span class="what">Read 1 file, ran 3 commands</span><span class="failed">1 failed</span></div></div>

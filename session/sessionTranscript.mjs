@@ -39,7 +39,10 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, at: string|null}} Entry
+ *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, at: string|null, id?: string}} Entry
+ *   id: what the entry is in the agent's record, the same on every read (numbered, openCodeEntries): where its line
+ *   starts, in bytes, and its order in the line past the first (`1048576`, `1048576.2`); OpenCode's, its message
+ *   row's id (`msg_0123…`, `msg_0123….1`). A reader before ids, or a parser called without `base`, gives none.
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
  *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
  *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
@@ -99,21 +102,70 @@ function askedQuestions(block) {
   return questions.length ? questions : null;
 }
 
-// Lines of a JSONL text; with `partial`, the first is the end of a line cut by the read and is dropped.
-function records(text, partial) {
-  const lines = text.split('\n');
-  if (partial) lines.shift();
+// Lines of a JSONL text; with `partial`, the first is the end of a line cut by the read and is dropped. Each record comes
+// with where its line starts in the agent's record, in bytes, when `base` says where the text starts (null without it):
+// what an entry's id is made of (numbered). A Buffer is read line by line, so a position is exact whatever the bytes
+// hold; a string's lines are measured as UTF-8.
+function records(text, partial, base = null) {
   const out = [];
-  for (const line of lines) {
-    if (!line.trim()) continue;
+  const take = (line, at) => {
+    if (!line.trim()) return;
     try {
-      out.push(JSON.parse(line));
+      out.push({ r: JSON.parse(line), at });
     } catch {
       // The line being written as it was read.
     }
+  };
+  if (Buffer.isBuffer(text)) {
+    let from = 0;
+    let first = true;
+    while (from < text.length) {
+      let end = text.indexOf(0x0a, from);
+      if (end === -1) end = text.length;
+      if (!(first && partial)) take(text.toString('utf8', from, end), base === null ? null : base + from);
+      first = false;
+      from = end + 1;
+    }
+    return out;
   }
+  let pos = base;
+  text.split('\n').forEach((line, i) => {
+    const at = pos;
+    if (pos !== null) pos += Buffer.byteLength(line) + 1;
+    if (!(i === 0 && partial)) take(line, at);
+  });
   return out;
 }
+
+/**
+ * The records of a JSONL text, each yielded to a parser that pushes the entries it makes of it to `entries`. With
+ * `base`, each entry made of a line gets that line's id: where the line starts in the agent's record, in bytes, and,
+ * past its first entry, its order among the line's entries (`1048576`, `1048576.2`). The same on every read, wherever
+ * the read began: the console's Chat keys an item by it (console/public/chatThread.cjs, itemKeys), and asks for the
+ * entries before one (readSessionTranscript's `before`).
+ */
+function* numbered(text, partial, base, entries) {
+  for (const { r, at } of records(text, partial, base)) {
+    const from = entries.length;
+    yield r;
+    if (at === null) continue;
+    for (let k = from; k < entries.length; k++) entries[k].id = k === from ? String(at) : `${at}.${k - from}`;
+  }
+}
+
+// A file record's entry id as [position, order in its line]; null for anything else.
+const FILE_ID = /^(\d{1,15})(?:\.(\d{1,4}))?$/;
+function fileIdOf(id) {
+  const m = FILE_ID.exec(String(id ?? ''));
+  return m ? [Number(m[1]), Number(m[2] ?? 0)] : null;
+}
+const sooner = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+
+/**
+ * What a `before` may be, as statusd and the console check it: a file record's entry id (`1048576`, `1048576.2`), or
+ * OpenCode's, its message row's id and the entry's order in the message past its first (`msg_0123…`, `msg_0123….1`).
+ */
+export const ENTRY_ID = /^[A-Za-z0-9_]{1,48}(?:\.\d{1,4})?$/;
 
 // Text claude's transcript keeps in a person's turn that the person did not write: a slash command's wrapper and
 // output, a hook's or the harness's notes.
@@ -142,11 +194,11 @@ function typedCommand(text) {
  *   edit's path is given relative to
  * @returns {Entry[]}
  */
-export function parseClaudeTranscript(text, { partial = false, root } = {}) {
+export function parseClaudeTranscript(text, { partial = false, root, base = null } = {}) {
   const entries = [];
   // Each tool run by its id, for the result claude files in the next turn: is_error says it failed.
   const tools = new Map();
-  for (const r of records(text, partial)) {
+  for (const r of numbered(text, partial, base, entries)) {
     // A compaction: claude goes on from a summary of what came before, in the same transcript (measured on Claude Code
     // 2.1.341, auto and /compact alike). The summary is filed as the person's message; it is claude's own, and the Chat
     // shows a line for the compaction instead.
@@ -357,7 +409,7 @@ function codexInterrupt(at, denied) {
   return { role: 'user', text: '[Request interrupted by user]', at, ...(denied && { denied }) };
 }
 
-export function parseCodexRollout(text, { partial = false, root } = {}) {
+export function parseCodexRollout(text, { partial = false, root, base = null } = {}) {
   const entries = [];
   const tools = new Map();
   // The helpers the rollout's scripts stored, by key: what a later `eval(load(key))(…)` calls (codexScriptCalls).
@@ -370,7 +422,7 @@ export function parseCodexRollout(text, { partial = false, root } = {}) {
     if (!(last?.role === 'user' && last.text === '[Request interrupted by user]')) entries.push(codexInterrupt(at, aborted?.denied ?? null));
     aborted = null;
   };
-  for (const r of records(text, partial)) {
+  for (const r of numbered(text, partial, base, entries)) {
     const at = typeof r.timestamp === 'string' ? r.timestamp : null;
     if (r.type === 'event_msg' && r.payload?.type === 'turn_aborted') {
       // `replaced` is a turn a new message took over: that message comes next, and says so itself.
@@ -481,16 +533,32 @@ const unixAt = (t) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t 
  * @param {{partial?: boolean, root?: string}} [opts]
  * @returns {Entry[]}
  */
-export function parseGrokUpdates(text, { partial = false, root } = {}) {
+export function parseGrokUpdates(text, { partial = false, root, base = null } = {}) {
   const entries = [];
   const tools = new Map();
-  // The entry the next chunk of the same role adds to: any other update between them starts a new one.
+  // The entry the next chunk of the same role adds to: any other update between them starts a new one. It keeps the id
+  // of the line it began on.
   let open = null;
-  for (const r of records(text, partial)) {
+  // A read that starts past the record's start (base > 0) may start in the middle of a message streamed over several
+  // lines: its first chunks are that message's end, whose id would be whichever chunk the read began on, another on each
+  // read. They are left out, up to the first other update or a chunk of the other role; a read back from the first
+  // entry kept gets the whole message, with the id of the line it began on.
+  let midway = base !== null && base > 0 ? '' : null;
+  for (const r of numbered(text, partial, base, entries)) {
     const u = r?.params?.update;
     if (!u || typeof u.sessionUpdate !== 'string') continue;
     const at = unixAt(r.timestamp);
     const kind = u.sessionUpdate;
+    if (midway !== null) {
+      // A thought among the chunks is neither: skipped with them, it says nothing of whose message they are.
+      if (kind === 'agent_thought_chunk') continue;
+      const chunkRole = kind === 'user_message_chunk' ? 'user' : kind === 'agent_message_chunk' ? 'assistant' : null;
+      if (chunkRole && (midway === '' || midway === chunkRole)) {
+        midway = chunkRole;
+        continue;
+      }
+      midway = null;
+    }
     if (kind === 'user_message_chunk' || kind === 'agent_message_chunk') {
       const role = kind === 'user_message_chunk' ? 'user' : 'assistant';
       const said = ACP_TEXT(u.content);
@@ -577,11 +645,11 @@ function agyDiffs(name, args, root) {
  *   where agy writes `/plan ` before each message: the person's own words are what is shown
  * @returns {Entry[]}
  */
-export function parseAntigravityTranscript(text, { partial = false, root, planPrefix = false } = {}) {
+export function parseAntigravityTranscript(text, { partial = false, root, planPrefix = false, base = null } = {}) {
   const entries = [];
   // The tool entries still waiting for their result step, oldest first.
   const waiting = [];
-  for (const r of records(text, partial)) {
+  for (const r of numbered(text, partial, base, entries)) {
     const at = typeof r?.created_at === 'string' ? r.created_at : null;
     if (r?.type === 'USER_INPUT') {
       let said = typeof r.content === 'string' ? (AGY_REQUEST.exec(r.content)?.[1] ?? r.content.split('<ADDITIONAL_METADATA>')[0]) : '';
@@ -723,47 +791,58 @@ function openCodeDiffs(tool, input, root) {
 }
 
 /**
- * The entries of OpenCode's messages and their parts, oldest first.
- * @param {{role: string, data: object, at: number|null, parts: object[]}[]} messages
+ * The entries of OpenCode's messages and their parts, oldest first. A message with its row's `id` gives each of its
+ * entries an id: the row's, and past its first entry, its order among the message's (`msg_0123…`, `msg_0123….2`).
+ * @param {{id?: string, data: object, at: number|null, parts: object[]}[]} messages
  * @returns {Entry[]}
  */
 export function openCodeEntries(messages, { root } = {}) {
   const entries = [];
   for (const m of messages) {
-    const at = msAt(m.data?.time?.created ?? m.at);
-    if (m.data?.role === 'user') {
-      const said = m.parts.filter((p) => p?.type === 'text' && !p.synthetic && !p.ignored && typeof p.text === 'string').map((p) => p.text).join('\n\n').trim();
-      if (said) entries.push({ role: 'user', text: cut(said), at });
-      continue;
-    }
-    if (m.data?.role !== 'assistant') continue;
-    for (const p of m.parts) {
-      const pat = msAt(p?.time?.start ?? p?.state?.time?.start) ?? at;
-      if (p?.type === 'text' && typeof p.text === 'string' && p.text.trim() && !p.synthetic) {
-        entries.push({ role: 'assistant', text: cut(p.text.trim(), 'assistant'), at: pat });
-      } else if (p?.type === 'tool' && p.state) {
-        const input = p.state.input ?? null;
-        const entry = { role: 'tool', tool: String(p.tool || 'tool'), text: toolLine(input) || String(p.state.title ?? '').slice(0, 300), at: pat };
-        if (p.state.status === 'error') entry.error = true;
-        else {
-          const diffs = openCodeDiffs(entry.tool, input, root);
-          if (diffs) entry.diffs = diffs;
-        }
-        entries.push(entry);
-      }
-    }
-    // Esc ends a turn with the assistant message's error: the same note claude writes.
-    if (m.data?.error?.name === 'MessageAbortedError') entries.push({ role: 'user', text: '[Request interrupted by user]', at });
+    const from = entries.length;
+    ownEntries(m, entries, root);
+    if (typeof m.id === 'string' && m.id) for (let k = from; k < entries.length; k++) entries[k].id = k === from ? m.id : `${m.id}.${k - from}`;
   }
   return entries;
 }
 
+// One OpenCode message's entries, added to `entries`.
+function ownEntries(m, entries, root) {
+  const at = msAt(m.data?.time?.created ?? m.at);
+  if (m.data?.role === 'user') {
+    const said = m.parts.filter((p) => p?.type === 'text' && !p.synthetic && !p.ignored && typeof p.text === 'string').map((p) => p.text).join('\n\n').trim();
+    if (said) entries.push({ role: 'user', text: cut(said), at });
+    return;
+  }
+  if (m.data?.role !== 'assistant') return;
+  for (const p of m.parts) {
+    const pat = msAt(p?.time?.start ?? p?.state?.time?.start) ?? at;
+    if (p?.type === 'text' && typeof p.text === 'string' && p.text.trim() && !p.synthetic) {
+      entries.push({ role: 'assistant', text: cut(p.text.trim(), 'assistant'), at: pat });
+    } else if (p?.type === 'tool' && p.state) {
+      const input = p.state.input ?? null;
+      const entry = { role: 'tool', tool: String(p.tool || 'tool'), text: toolLine(input) || String(p.state.title ?? '').slice(0, 300), at: pat };
+      if (p.state.status === 'error') entry.error = true;
+      else {
+        const diffs = openCodeDiffs(entry.tool, input, root);
+        if (diffs) entry.diffs = diffs;
+      }
+      entries.push(entry);
+    }
+  }
+  // Esc ends a turn with the assistant message's error: the same note claude writes.
+  if (m.data?.error?.name === 'MessageAbortedError') entries.push({ role: 'user', text: '[Request interrupted by user]', at });
+}
+
 /**
  * The newest OpenCode conversation of the checkout, from its database.
+ * @param {{dbFile: string, root?: string, since?: number|null, before?: string|null}} opts  before: an entry's id
+ *   (openCodeEntries): the messages before its message are read instead of the newest, with its own message for the
+ *   entries before it in that message. One the conversation does not hold reads none
  * @returns {Promise<{entries: Entry[], partial: boolean, writtenAt: number}|{unchanged: true, writtenAt: number}|null>}
  *   null: no database, no node:sqlite, or no conversation in the checkout yet
  */
-export async function readOpenCode({ dbFile, root, since = null }) {
+export async function readOpenCode({ dbFile, root, since = null, before = null }) {
   if (!(await fs.stat(dbFile).catch(() => null))) return null;
   const mod = await sqlite();
   if (!mod?.DatabaseSync) return null;
@@ -775,12 +854,13 @@ export async function readOpenCode({ dbFile, root, since = null }) {
     if (!session) return null;
     const latest = db.prepare('SELECT MAX(time_updated) AS t FROM part WHERE session_id = ?').get(session.id)?.t ?? 0;
     const writtenAt = Math.max(Number(session.time_updated) || 0, Number(latest) || 0);
+    if (before !== null) return { ...openCodeBefore(db, session.id, before, root), writtenAt };
     if (since !== null && writtenAt === since) return { unchanged: true, writtenAt };
     const rows = db.prepare('SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?')
       .all(session.id, OPENCODE_MESSAGES + 1);
     const partial = rows.length > OPENCODE_MESSAGES;
     const kept = rows.slice(0, OPENCODE_MESSAGES).reverse();
-    const byId = new Map(kept.map((r) => [r.id, { data: parseJson(r.data) ?? {}, at: Number(r.time_created) || null, parts: [] }]));
+    const byId = new Map(kept.map((r) => [r.id, { id: r.id, data: parseJson(r.data) ?? {}, at: Number(r.time_created) || null, parts: [] }]));
     if (kept.length) {
       const parts = db.prepare('SELECT message_id, data FROM part WHERE session_id = ? AND time_created >= ? ORDER BY time_created, id')
         .all(session.id, Number(kept[0].time_created) || 0);
@@ -799,16 +879,100 @@ export async function readOpenCode({ dbFile, root, since = null }) {
   }
 }
 
-// The end of a file, and whether it was cut.
+// The messages of an OpenCode conversation before an entry's (readOpenCode's `before`), oldest first: up to
+// OPENCODE_MESSAGES of them, and its own message for the entries before it there.
+function openCodeBefore(db, sessionId, before, root) {
+  const [messageId, order = '0'] = String(before).split('.');
+  const anchor = db.prepare('SELECT id, time_created, data FROM message WHERE session_id = ? AND id = ?').get(sessionId, messageId);
+  if (!anchor) return { entries: [], partial: false };
+  const rows = db.prepare(`SELECT id, time_created, data FROM message WHERE session_id = ? AND (time_created < ? OR (time_created = ? AND id < ?))
+    ORDER BY time_created DESC, id DESC LIMIT ?`).all(sessionId, anchor.time_created, anchor.time_created, anchor.id, OPENCODE_MESSAGES + 1);
+  const kept = [...rows.slice(0, OPENCODE_MESSAGES).reverse(), anchor];
+  const byId = new Map(kept.map((r) => [r.id, { id: r.id, data: parseJson(r.data) ?? {}, at: Number(r.time_created) || null, parts: [] }]));
+  // Their parts alone, by message: a part read by time could be any later message's.
+  const parts = db.prepare('SELECT message_id, data FROM part WHERE session_id = ? AND message_id IN (SELECT value FROM json_each(?)) ORDER BY time_created, id')
+    .all(sessionId, JSON.stringify(kept.map((r) => r.id)));
+  for (const p of parts) byId.get(p.message_id)?.parts.push(parseJson(p.data) ?? {});
+  const all = openCodeEntries([...byId.values()], { root });
+  // The anchor message's own entries before the one named: its first has the row's id, the rest their order.
+  const cut = all.findIndex((e) => e.id === (Number(order) ? `${messageId}.${Number(order)}` : messageId));
+  const own = (e) => e.id === messageId || String(e.id).startsWith(`${messageId}.`);
+  const entries = cut === -1 ? all.filter((e) => !own(e)) : all.slice(0, cut);
+  return { entries, partial: rows.length > OPENCODE_MESSAGES };
+}
+
+// The end of a file: its lines from the first that starts in its last TAIL_BYTES (a line cut by the read's start is
+// left out), where that line starts (base, for the entries' ids), and whether anything was left out before it.
 async function tail(file, size) {
   const handle = await fs.open(file);
   try {
-    const start = Math.max(0, size - TAIL_BYTES);
-    const { buffer, bytesRead } = await handle.read({ buffer: Buffer.alloc(size - start), position: start });
-    return { text: buffer.subarray(0, bytesRead).toString('utf8'), partial: start > 0 };
+    const { buf, base } = await readLines(handle, Math.max(0, size - TAIL_BYTES), size);
+    return { buf, base, partial: base > 0 };
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * The bytes of a record from `start` to `end`, from the first line that starts at or after `start`: the byte before it
+ * is read too, so a line that starts right at `start` is kept, and one cut by it is not.
+ * @param {import('node:fs/promises').FileHandle|Buffer} source  a file, or a record already in memory (a codex rollout
+ *   unpacked)
+ * @returns {Promise<{buf: Buffer, base: number}>}  base: where buf starts in the record
+ */
+async function readLines(source, start, end) {
+  const from = Math.max(0, start - 1);
+  let buf;
+  if (Buffer.isBuffer(source)) buf = source.subarray(from, end);
+  else {
+    const { buffer, bytesRead } = await source.read({ buffer: Buffer.alloc(Math.max(0, end - from)), position: from });
+    buf = buffer.subarray(0, bytesRead);
+  }
+  if (start === 0) return { buf, base: 0 };
+  const nl = buf.indexOf(0x0a);
+  return nl === -1 ? { buf: buf.subarray(buf.length), base: from + buf.length } : { buf: buf.subarray(nl + 1), base: from + nl + 1 };
+}
+
+// A read before an entry (readSessionTranscript's `before`): at most this many TAIL_BYTES back from it, a chunk at a
+// time until it holds more entries than asked for, so one read holds at most this much of the record in memory.
+export const BEFORE_CHUNKS = 4;
+// And this much after it, for the results the record files after a call made before it (claude's tool_result says
+// whether it failed or was answered) and the rest of a reply streamed over several lines (Grok Build's chunks): the
+// entries of that part are left out of the answer.
+const AFTER_BYTES = 256 * 1024;
+
+/**
+ * The entries of a file record before the one `before` names, oldest first, at most `max`.
+ * @param {import('node:fs/promises').FileHandle|Buffer} source
+ * @param {(buf: Buffer, opts: {base: number}) => Entry[]} parse
+ * @returns {Promise<{entries: Entry[], partial: boolean}>}  partial: the read stopped before the record's start. An id
+ *   that names no line's start in this record (another conversation's, or one past its end) reads none
+ */
+async function entriesBefore(source, size, before, max, parse) {
+  const at = fileIdOf(before);
+  if (!at || at[0] >= size) return { entries: [], partial: false };
+  if (at[0] > 0) {
+    // A line starts there only if the byte before ends the one before it.
+    const byte = Buffer.isBuffer(source) ? source[at[0] - 1] : (await source.read({ buffer: Buffer.alloc(1), position: at[0] - 1 })).buffer[0];
+    if (byte !== 0x0a) return { entries: [], partial: false };
+  }
+  // The entries of the id's own line before it (an ordinal past 0) need that whole line: it is read through a chunk past
+  // its start, not just AFTER_BYTES, so a long tool input on it cannot cut the text before it.
+  const end = Math.min(size, at[0] + (at[1] > 0 ? TAIL_BYTES : AFTER_BYTES));
+  let start = at[0];
+  let entries = [];
+  // Once at least, at byte zero too: the first line's own entries before an ordinal.
+  for (let chunk = 1; chunk <= BEFORE_CHUNKS && (chunk === 1 || start > 0); chunk++) {
+    start = Math.max(0, at[0] - chunk * TAIL_BYTES);
+    // Read whole, from the new start to the end: a line the last chunk began in the middle of is joined to its start.
+    const { buf, base } = await readLines(source, start, end);
+    entries = parse(buf, { base }).filter((e) => {
+      const id = fileIdOf(e.id);
+      return id && sooner(id, at);
+    });
+    if (entries.length > max) break;
+  }
+  return { entries: entries.slice(-max), partial: start > 0 || entries.length > max };
 }
 
 /**
@@ -865,57 +1029,69 @@ async function newestRollout(codexHome, skip = null) {
 }
 
 /**
- * The newest conversation of the session's agent, newest entries last.
+ * The newest conversation of the session's agent, newest entries last; or, with `before`, the entries before one.
  * @param {{agent: string, claudeDir: string, codexHome: string, home?: string, root?: string,
- *          limit?: number, since?: number, writtenFrom?: number, resume?: string|null, skip?: Set<string>|null,
- *          file?: string|null}} opts
+ *          limit?: number, since?: number, before?: string|null, writtenFrom?: number, resume?: string|null,
+ *          skip?: Set<string>|null, file?: string|null}} opts
  *   agent: claude, codex, grok, opencode or antigravity (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
  *   the home the other agents keep theirs in. root: the repo, which edits' paths are given relative to, and whose conversations are read.
- *   since: the writtenAt of the caller's last answer. writtenFrom, resume: which of claude's are this session's
+ *   since: the writtenAt of the caller's last answer. before: an entry's id (Entry's `id`), for the entries of the same
+ *   record before it, read back from it (entriesBefore, OpenCode's openCodeBefore); `since` does not apply to it.
+ *   writtenFrom, resume: which of claude's are this session's
  *   (ownClaudeTranscript). skip: the session's other agents' records (agents.mjs): claude's by name, codex's by path.
  *   file: the record itself, for an agent that knows its own (agents.mjs); undefined reads the newest, null none yet
- * @returns {Promise<{agent: string, entries: Entry[], partial: boolean, writtenAt: number|null}|{agent: string, unchanged: true, writtenAt: number}>}
+ * @returns {Promise<{agent: string, entries: Entry[], partial: boolean, writtenAt: number|null, earlier?: true}|{agent: string, unchanged: true, writtenAt: number}>}
  *   partial: older entries were left out, by the read or by the limit. unchanged: the newest record is still the
- *   one written at `since`, so the caller's entries stand
+ *   one written at `since`, so the caller's entries stand. earlier: the answer to a `before`, which says this reader
+ *   read back from it: a statusd from before `before` ignores it and answers the newest entries, without it
  */
-export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, writtenFrom = 0, resume = null, skip = null, file, planPrefix = false }) {
+export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, before = null, writtenFrom = 0, resume = null, skip = null, file, planPrefix = false }) {
   const max = Math.max(1, Math.min(MAX_ENTRIES, Math.trunc(Number(limit)) || MAX_ENTRIES));
+  const back = before !== null && before !== undefined;
+  const earlier = back ? { earlier: true } : {};
+  const none = { agent, entries: [], partial: false, writtenAt: null, ...earlier };
   if (agent === 'opencode') {
-    const read = await readOpenCode({ dbFile: opencodeDb, root, since });
-    if (!read) return { agent, entries: [], partial: false, writtenAt: null };
+    const read = await readOpenCode({ dbFile: opencodeDb, root, since: back ? null : since, before: back ? String(before) : null });
+    if (!read) return none;
     if (read.unchanged) return { agent, unchanged: true, writtenAt: read.writtenAt };
-    return { agent, entries: capDiffs(read.entries.slice(-max)), partial: read.partial || read.entries.length > max, writtenAt: read.writtenAt };
+    return { agent, entries: capDiffs(read.entries.slice(-max)), partial: read.partial || read.entries.length > max, writtenAt: read.writtenAt, ...earlier };
   }
   // agy's record is the one its own hooks named (statusd, agents.mjs): none until its first message.
-  if (agent === 'antigravity' && file === undefined) return { agent, entries: [], partial: false, writtenAt: null };
+  if (agent === 'antigravity' && file === undefined) return none;
   const newest = file !== undefined ? await fileStat(file)
     : agent === 'codex' ? await newestRollout(codexHome, skip)
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })
         : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
-  if (!newest) return { agent, entries: [], partial: false, writtenAt: null };
-  if (since !== null && newest.stat.mtimeMs === since) return { agent, unchanged: true, writtenAt: since };
-  let text;
-  let partial = false;
+  if (!newest) return none;
+  if (!back && since !== null && newest.stat.mtimeMs === since) return { agent, unchanged: true, writtenAt: since };
+  const parser = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
+  const parse = (buf, { base, partial = false }) => parser(buf, { partial, base, root, planPrefix });
+  const answer = (read) => ({ agent, entries: capDiffs(read.entries), partial: read.partial, writtenAt: newest.stat.mtimeMs, ...earlier });
+  let source;
   if (newest.file.endsWith('.zst')) {
     if (newest.stat.size > MAX_COMPRESSED_BYTES || typeof zlib.zstdDecompressSync !== 'function') {
-      return { agent, entries: [], partial: true, writtenAt: newest.stat.mtimeMs };
+      return { agent, entries: [], partial: true, writtenAt: newest.stat.mtimeMs, ...earlier };
     }
     try {
-      text = zlib.zstdDecompressSync(await fs.readFile(newest.file), { maxOutputLength: MAX_DECOMPRESSED_BYTES }).toString('utf8');
+      source = zlib.zstdDecompressSync(await fs.readFile(newest.file), { maxOutputLength: MAX_DECOMPRESSED_BYTES });
     } catch (err) {
       if (err?.code !== 'ERR_BUFFER_TOO_LARGE') throw err;
-      return { agent, entries: [], partial: true, writtenAt: newest.stat.mtimeMs };
+      return { agent, entries: [], partial: true, writtenAt: newest.stat.mtimeMs, ...earlier };
     }
-  } else {
-    ({ text, partial } = await tail(newest.file, newest.stat.size));
+    if (back) return answer(await entriesBefore(source, source.length, String(before), max, parse));
+    const all = parse(source, { base: 0 });
+    return answer({ entries: all.slice(-max), partial: all.length > max });
   }
-  const parse = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
-  const all = parse(text, { partial, root, planPrefix });
-  return {
-    agent,
-    // The newest edits keep their hunks within the answer's bound; older ones their files and counts.
-    entries: capDiffs(all.slice(-max)),
-    partial: partial || all.length > max,
-    writtenAt: newest.stat.mtimeMs,
-  };
+  if (back) {
+    const handle = await fs.open(newest.file);
+    try {
+      return answer(await entriesBefore(handle, newest.stat.size, String(before), max, parse));
+    } finally {
+      await handle.close();
+    }
+  }
+  const { buf, base, partial } = await tail(newest.file, newest.stat.size);
+  const all = parse(buf, { base });
+  // The newest edits keep their hunks within the answer's bound; older ones their files and counts.
+  return answer({ entries: all.slice(-max), partial: partial || all.length > max });
 }

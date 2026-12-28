@@ -1436,7 +1436,9 @@ worktree) behind a stand-in `gh`: its card shows a chip for each (`devAppsSessio
 "memory" for a test run that allocates until it is killed, or "nearly" and "memory" for one that holds just under the
 limit; `kill -USR2 <the dev console's pid>` ends its container as killed for memory, as a launcher reports it.
 `/s/c0de5e55` (codex) and `/s/c1a0de00` (claude) open on a Chat tab that works: the real statusd over a private tmux,
-whose pane runs a stand-in agent (`devChatAgent.mjs`) writing the agents' real record formats. `/s/c1a0de02` is that
+whose pane runs a stand-in agent (`devChatAgent.mjs`) writing the agents' real record formats. `/s/c1a0de10` is that claude over a
+long conversation, 1,200 entries before its example one, for Chat's Load earlier messages (four loads back to its start).
+`/s/c1a0de02` is that
 claude started from a Claude home holding an earlier session's conversation, as a private session started while another
 runs is: its Chat stays empty until it is sent a message. The stand-in claude fires claude's hooks into a state file of
 its own, and with `DEV_CONSOLE_SESSION_API_PORT=<port>` its statusd reaches the session API there and tells the console

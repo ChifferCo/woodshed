@@ -203,6 +203,20 @@ and anything else the agent asks only in its terminal stays **Answer in the TUI 
 the **TUI** tab (`?tab=tui`; `?tab=agent`, its old name, still opens it): hooks, Remote Control and Resume work as before. A session that is not running has
 no Chat tab and shows its start or its end there, unless it kept its conversation: then its Chat shows it read-only.
 
+**Load earlier messages.** A read of the conversation is its newest 300 entries, from the last 4 MB of the agent's
+record (session/sessionTranscript.mjs). While a running session's read left older ones out, the thread's top says so
+with **Load earlier messages**, which reads `GET /api/sessions/<id>/transcript?before=<its first entry's id>&limit=300`
+(an agent's own `…/agents/<agent-N>/transcript` likewise) and puts what came before the first entry, keeping the
+reader's place, and says `Loaded N earlier messages` in the status region. Each entry's `id` is its place in the
+agent's own record, the same on every read (session/README.md, `GET /transcript?before=`); the console passes `before`
+on only when it is one (letters, digits, `_`, and a dot and its order: a 400 otherwise, never dropped). What was loaded
+stays while the conversation is shown: each later read of the newest is joined to it at its first entry's id, and a
+read that cannot be joined (the record started again, or moved on past what was shown) is shown alone. A switch to
+another conversation drops it. A session's statusd from before `before` answers the newest entries without `earlier:
+true`, which the page takes as nothing to read back; an image from before ids gives entries without one, and shows no
+button. It works only for sessions started on an image built after it shipped. A read back is a conversation read: the
+command line's are cut at a lockdown, and none is made of a tainted session.
+
 **A stopped session's conversation.** At the stop's checkpoint, and every 5 minutes while the agent's record changes,
 statusd sends the conversation as Chat draws it to the session API (`POST /conversation`, shared/savedConversation.mjs:
 the newest 300 entries, at most 4 MB, the oldest dropped first and the thread saying so). The console keeps the last one
@@ -212,7 +226,9 @@ takes both, and Forget my Claude home and Remove My Woodshed every one of the ow
 paused or failed, its Chat reads that copy (`GET /api/sessions/<id>/transcript` answers it with `saved: true` and
 `savedAt`), with no composer: in its place, how it ended, when the conversation was kept, **Details** (the TUI tab's
 end) and a private session's **Resume** (a shared one's is on the pane bar). Once it runs again, Chat reads the live
-record, which the copy was made from, so nothing shows twice. A question from Slack, a QA run and a review keep none,
+record, which the copy was made from, so nothing shows twice. The copy holds no more than it shows: a read back from it
+(`before`, below) answers no entries with `earlierKept: false`, and its thread says `Earlier messages were not kept.`
+A question from Slack, a QA run and a review keep none,
 nor does a session that has seen production data: statusd sends nothing once tainted, the session API refuses one
 whose lockdown began (409), and the console shows none of a tainted session's. The console logs `sessionApi:
 conversation kept` with the entries and bytes, or `conversation refused, the session has seen production data`;
