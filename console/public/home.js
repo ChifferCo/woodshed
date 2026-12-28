@@ -406,7 +406,7 @@
     // A stretch of routine lines: one line naming its sessions, which opens in place to show each. The line and its rows
     // sit on the run's one grid, so every column lines up open or folded; ▸ is its button, and a press anywhere on the
     // line but a session's name opens it too.
-    function actFold(fold) {
+    function actFold(fold, toggled) {
       const key = fold[0].key;
       const words = Home.foldWords(fold);
       const rows = fold.map(actRow);
@@ -423,7 +423,10 @@
         class: 'home-act-head',
         onclick: (e) => {
           if (e.target?.closest?.('a')) return;
-          set(!openFolds.has(key));
+          const opening = !openFolds.has(key);
+          set(opening);
+          // Opening a long fold at the foot moves the foot away: the chat stops following it, as for a work log.
+          toggled?.(opening);
         },
       },
       h('time', { class: 'home-act-at' }, span(fold)),
@@ -437,15 +440,15 @@
       return group;
     }
 
-    function activityOf(run) {
+    function activityOf(run, toggled = null) {
       // The grid is inside its container, which is what a narrow chat lays it out by (style.css).
       return h('div', { class: 'home-act' }, h('div', { class: 'home-act-grid' },
-        Home.foldActivity(run).map((part) => (part.fold ? actFold(part.fold) : actRow(part.line)))));
+        Home.foldActivity(run).map((part) => (part.fold ? actFold(part.fold, toggled) : actRow(part.line)))));
     }
 
     const marks = () => lines.map((line) => ({ at: line.at, key: line.key, line, build: () => activityOf([line]) }));
     // A run of them between two messages is drawn as one: drawn again when a line joins it.
-    const marksRun = (run) => [{ sig: `act:${run.map((m) => m.key).join(',')}`, build: () => activityOf(run.map((m) => m.line)) }];
+    const marksRun = (run, { toggled = null } = {}) => [{ sig: `act:${run.map((m) => m.key).join(',')}`, build: () => activityOf(run.map((m) => m.line), toggled) }];
 
     // The newest mark drawn, and where: drawn again only when a new one came, or they moved between the two.
     let marksDrawn = null;

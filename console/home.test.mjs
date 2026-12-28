@@ -418,7 +418,8 @@ test('a run of marks between two messages is one block: the churn folded under i
   home.note(two, three, { login: 'allen' });
   const marks = chats[0].opts.marks();
   assert.equal(marks.length, 4);
-  const specs = chats[0].opts.marksRun(marks);
+  const toggles = [];
+  const specs = chats[0].opts.marksRun(marks, { toggled: (opening) => toggles.push(opening) });
   assert.equal(specs.length, 1, 'the run is drawn as one');
   assert.match(specs[0].sig, /^act:/);
   const block = specs[0].build();
@@ -435,6 +436,7 @@ test('a run of marks between two messages is one block: the churn folded under i
   head.listeners.click({ target: head });
   assert.ok(folded.every((n) => !n.hidden), 'a press on its line opens it in place');
   assert.equal(caret.attrs['aria-expanded'], 'true');
+  assert.deepEqual(toggles, [true], 'the chat is told a fold opened, so it stops following its foot');
   assert.ok(find(specs[0].build(), 'home-act-grid').children[0].children.slice(1).every((n) => !n.hidden), 'and it stays open when the run is drawn again');
   assert.match(kids[1].textContent, /Session aasks you something$/);
   assert.equal(find(kids[1], 'home-act-dot').className, 'home-act-dot is-needs-you', 'with the session\'s state dot');
