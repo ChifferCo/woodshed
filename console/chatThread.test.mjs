@@ -7,7 +7,7 @@ import { parseCodexRollout } from '../session/sessionTranscript.mjs';
 
 const at = '2026-11-19T10:00:00.000Z';
 
-test('a run of tool calls between messages is one work log, keyed by where it starts', () => {
+test('a run of tool calls between messages is one work log, keyed by its first call', () => {
   const entries = [
     { role: 'user', text: 'Fix the login bug', at },
     { role: 'assistant', text: 'Looking at it.', at },
@@ -20,13 +20,13 @@ test('a run of tool calls between messages is one work log, keyed by where it st
   ];
   const items = chat.items(entries);
   assert.deepEqual(items.map((i) => i.kind), ['user', 'assistant', 'work', 'assistant', 'note', 'work']);
-  assert.equal(items[2].key, 2);
+  assert.equal(items[2].key, `${at}:work:0`);
   assert.equal(items[2].tools.length, 3);
   assert.equal(items[2].failed, 1);
   assert.equal(items[4].text, 'Interrupted');
-  assert.equal(items[5].key, 7);
+  assert.equal(items[5].key, `${at}:work:1`);
   // An entry added after a work log leaves its key where it was, so a fold the person opened stays open.
-  assert.equal(chat.items([...entries, { role: 'tool', tool: 'Read', text: 'b', at }])[5].key, 7);
+  assert.equal(chat.items([...entries, { role: 'tool', tool: 'Read', text: 'b', at }])[5].key, `${at}:work:1`);
 });
 
 test('a work log is summed up by what its tools did, claude\'s names and codex\'s', () => {
@@ -68,13 +68,13 @@ test("a turn's changes are its files, each once, under its last work log that ed
     { role: 'tool', tool: 'Bash', text: 'npm test', at },
   ]);
   const changes = chat.turnChanges(list);
-  assert.deepEqual([...changes.keys()], [4, 10]);
-  const first = changes.get(4);
-  assert.equal(first.turn, 1, 'kept by its first work log, which stays put as the turn goes on');
+  assert.deepEqual([...changes.keys()], [`${at}:work:1`, `${at}:work:2`]);
+  const first = changes.get(`${at}:work:1`);
+  assert.equal(first.turn, `${at}:work:0`, 'kept by its first work log, which stays put as the turn goes on');
   assert.deepEqual(first.files.map((f) => [f.path, f.op, f.add, f.del, f.edits.length, f.cut]), [['a.js', 'edit', 3, 1, 2, false], ['b.js', 'add', 1, 0, 1, true]]);
   assert.deepEqual(first.files[0].edits.map((e) => e.hunks[0].lines), [['-one', '+two'], ['+x', '+y']]);
   assert.deepEqual([first.add, first.del, first.commands, first.cut], [4, 1, true, true]);
-  const second = changes.get(10);
+  const second = changes.get(`${at}:work:2`);
   assert.deepEqual(second.files.map((f) => [f.path, f.op]), [['README.md', 'edit'], ['old.md', 'delete']]);
   assert.equal(second.commands, false, 'only its own commands count');
   // A file made and then edited stays new; one edited and then written whole was rewritten.
@@ -84,7 +84,7 @@ test("a turn's changes are its files, each once, under its last work log that ed
     { role: 'tool', tool: 'Edit', diffs: [diff('m.js', 'edit', 1, 1, ['-a', '+b'])] },
     { role: 'tool', tool: 'Write', diffs: [diff('m.js', 'add', 1, 0, ['+c'])] },
   ]));
-  assert.deepEqual(again.get(0).files.map((f) => [f.path, f.op]), [['n.js', 'add'], ['m.js', 'rewrite']]);
+  assert.deepEqual(again.get('i:0:work').files.map((f) => [f.path, f.op]), [['n.js', 'add'], ['m.js', 'rewrite']]);
 });
 
 test('a question the agent asked is its own item, out of the work log around it', () => {
@@ -95,7 +95,69 @@ test('a question the agent asked is its own item, out of the work log around it'
     { role: 'tool', tool: 'Read', text: 'a.js' },
   ]);
   assert.deepEqual(list.map((i) => i.kind), ['work', 'ask', 'work']);
-  assert.deepEqual(list[1], { kind: 'ask', key: 1, questions: q, answered: true, declined: false, at: undefined });
+  assert.deepEqual(list[1], { kind: 'ask', key: 'i:1:ask', questions: q, answered: true, declined: false, at: undefined });
+});
+
+test('an item\'s key is what it is, so it stays on its item when entries drop off the front of the read', () => {
+  const t = (s) => `2026-12-28T09:12:${String(s).padStart(2, '0')}.000Z`;
+  const q = [{ question: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] }];
+  const entries = [
+    { role: 'user', text: 'Start', at: t(0) },
+    { role: 'tool', tool: 'Read', text: 'a.js', at: t(1) },
+    { role: 'assistant', text: 'Read it.', at: t(2) },
+    { role: 'user', text: 'Edit it', at: t(3) },
+    { role: 'tool', tool: 'Edit', text: 'a.js', at: t(4), diffs: [{ path: 'a.js', op: 'edit', add: 1, del: 0, hunks: [] }] },
+    { role: 'tool', tool: 'Bash', text: 'npm test', at: t(5) },
+    { role: 'tool', tool: 'AskUserQuestion', questions: q, at: t(6) },
+    { role: 'tool', tool: 'ExitPlanMode', plan: 'Do it', at: t(7) },
+    { role: 'event', event: 'compacted', at: t(8) },
+    { role: 'tool', tool: 'Read', text: 'b.js', at: t(9) },
+  ];
+  const whole = chat.items(entries);
+  assert.ok(whole.every((item) => typeof item.key === 'string'), 'every key is a string');
+  assert.equal(whole.find((i) => i.kind === 'work' && i.tools[0].tool === 'Edit').key, `${t(4)}:work:0`, 'a work log: its first call\'s');
+  assert.equal(whole.find((i) => i.kind === 'ask').key, `${t(6)}:ask:0`);
+  assert.equal(whole.find((i) => i.kind === 'plan').key, `${t(7)}:plan:0`);
+  const byKey = (list) => new Map(list.map((item) => [item.key, item]));
+  const was = byKey(whole);
+  for (const drop of [1, 2, 3, 4]) {
+    const after = chat.items(entries.slice(drop));
+    for (const item of after) {
+      assert.ok(was.has(item.key), `${item.key} was a key before ${drop} dropped`);
+      assert.equal(was.get(item.key).kind, item.kind);
+      assert.equal(was.get(item.key).at, item.at);
+    }
+    // turnChanges follows the same keys, for the log and for its turn.
+    const ch = chat.turnChanges(after);
+    assert.deepEqual([...ch.keys()], [`${t(4)}:work:0`]);
+    assert.equal(ch.get(`${t(4)}:work:0`).turn, `${t(4)}:work:0`);
+  }
+});
+
+test('two items written at the same time get keys of their own, and a missing time falls back to the place in the read', () => {
+  const at = '2026-12-28T09:12:03.123Z';
+  const list = chat.items([
+    { role: 'tool', tool: 'Bash', text: 'ls', at },
+    { role: 'assistant', text: 'One', at },
+    { role: 'tool', tool: 'Bash', text: 'pwd', at },
+    { role: 'tool', tool: 'AskUserQuestion', questions: [{ question: 'A?', options: ['x'] }], at },
+    { role: 'tool', tool: 'AskUserQuestion', questions: [{ question: 'B?', options: ['y'] }], at },
+    { role: 'user', text: 'No time', at: null },
+    { role: 'tool', tool: 'Read', text: 'c.js' },
+  ]);
+  assert.deepEqual(list.map((i) => i.key), [
+    `${at}:work:0`, `${at}:assistant:0`, `${at}:work:1`, `${at}:ask:0`, `${at}:ask:1`, 'i:5:user', 'i:6:work',
+  ]);
+  assert.equal(new Set(list.map((i) => i.key)).size, list.length);
+});
+
+test('an entry the record names is keyed by its id, before its time or place', () => {
+  const list = chat.items([
+    { role: 'tool', tool: 'Bash', text: 'ls', at: '2026-12-28T09:12:03.123Z', id: 'e-41' },
+    { role: 'tool', tool: 'AskUserQuestion', questions: [{ question: 'A?', options: ['x'] }], at: null, id: 7 },
+    { role: 'user', text: 'Hi', at: '2026-12-28T09:12:04.000Z', id: '' },
+  ]);
+  assert.deepEqual(list.map((i) => i.key), ['id:e-41', 'id:7', '2026-12-28T09:12:04.000Z:user:0']);
 });
 
 test('markdown reads into blocks: paragraphs, headings, lists, quotes, tables, rules and fenced code', () => {

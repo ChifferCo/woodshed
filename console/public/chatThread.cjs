@@ -260,34 +260,57 @@
   }
 
   /**
+   * What keys a thread's items (items()): what each is, never where it sits in the read. The read is the newest entries
+   * of the record (session/sessionTranscript.mjs, MAX_ENTRIES), so once a conversation is longer every new entry drops
+   * one from the front and every place moves; a key made of the entry itself stays on its item, and so do the person's
+   * folds, picks and answers kept by it (chat.js). A fresh one for each read; each key is a string:
+   *   `id:<id>` for an entry the record names,
+   *   else `<at>:<kind>:<n>`, n its order among the items of that kind written at the same time,
+   *   else, with no time, `i:<index>:<kind>`, its place in the read: the one key that moves with it.
+   * @returns {(entry: {at?: string|null, id?: string|number|null}, kind: string, index: number) => string}
+   */
+  function itemKeys() {
+    const seen = new Map();
+    return (entry, kind, index) => {
+      if (entry.id !== undefined && entry.id !== null && entry.id !== '') return `id:${entry.id}`;
+      if (typeof entry.at !== 'string' || !entry.at) return `i:${index}:${kind}`;
+      const same = `${entry.at}:${kind}`;
+      const n = seen.get(same) ?? 0;
+      seen.set(same, n + 1);
+      return `${same}:${n}`;
+    };
+  }
+
+  /**
    * The entries as the thread shows them.
    * @param {{role: string, text: string, tool?: string, error?: boolean, at: string|null}[]} entries
-   * @returns {object[]}  {kind: 'user'|'assistant'|'note', text, at}, {kind: 'plan', key, text, answered, declined, at}
-   *   and {kind: 'work', key, tools, failed, at}; a work
-   *   log's key is its first entry's place in the list, which stays put as entries come after it
+   * @returns {object[]}  {kind: 'user'|'assistant'|'note', key, text, at}, {kind: 'ask', key, questions, …},
+   *   {kind: 'plan', key, text, answered, declined, at} and {kind: 'work', key, tools, failed, at}. Each key is
+   *   itemKeys()'s, a string: a work log's is its first tool entry's, which stays put as entries come after it
    */
   function items(entries) {
     const out = [];
+    const keyOf = itemKeys();
     entries.forEach((entry, index) => {
       if (entry.role === 'tool' && entry.questions) {
-        out.push({ kind: 'ask', key: index, questions: entry.questions, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+        out.push({ kind: 'ask', key: keyOf(entry, 'ask', index), questions: entry.questions, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
       } else if (entry.role === 'tool' && typeof entry.plan === 'string') {
         // claude's plan, for the person to approve: shown whole, apart from the work around it.
-        out.push({ kind: 'plan', key: index, text: entry.plan, cut: entry.planCut === true, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
+        out.push({ kind: 'plan', key: keyOf(entry, 'plan', index), text: entry.plan, cut: entry.planCut === true, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
       } else if (entry.role === 'event') {
-        if (entry.event === 'compacted') out.push({ kind: 'note', text: COMPACTED, at: entry.at });
+        if (entry.event === 'compacted') out.push({ kind: 'note', key: keyOf(entry, 'note', index), text: COMPACTED, at: entry.at });
       } else if (entry.role === 'tool') {
         const last = out[out.length - 1];
         if (last?.kind === 'work') {
           last.tools.push(entry);
           if (entry.error) last.failed++;
           last.until = entry.at;
-        } else out.push({ kind: 'work', key: index, tools: [entry], failed: entry.error ? 1 : 0, at: entry.at, until: entry.at });
+        } else out.push({ kind: 'work', key: keyOf(entry, 'work', index), tools: [entry], failed: entry.error ? 1 : 0, at: entry.at, until: entry.at });
       } else if (entry.role === 'user' && INTERRUPTED.test(entry.text.trim())) {
         // codex's interrupt note names the command when the turn ended at its approval, refused.
-        out.push({ kind: 'note', text: entry.denied ? `Denied: ${entry.denied}` : 'Interrupted', at: entry.at });
+        out.push({ kind: 'note', key: keyOf(entry, 'note', index), text: entry.denied ? `Denied: ${entry.denied}` : 'Interrupted', at: entry.at });
       } else if (entry.role === 'user' || entry.role === 'assistant') {
-        out.push({ kind: entry.role, text: entry.text, at: entry.at });
+        out.push({ kind: entry.role, key: keyOf(entry, entry.role, index), text: entry.text, at: entry.at });
       }
     });
     return out;
@@ -299,8 +322,8 @@
    * with every edit of that file in order and the counts summed; the list shows under the turn's last work log that
    * edited a file, which is where `key` points.
    * @param {object[]} list  items()'s answer
-   * @returns {Map<number, {key: number, turn: number, files: object[], add: number, del: number, commands: boolean, cut: boolean}>}
-   *   by the work log's key it shows under. turn: the key of the turn's first work log, which stays put as the turn
+   * @returns {Map<string, {key: string, turn: string, files: object[], add: number, del: number, commands: boolean, cut: boolean}>}
+   *   by the work log's key it shows under (items()'s, a string). turn: the key of the turn's first work log, which stays put as the turn
    *   goes on. files: {path, op: 'edit'|'add'|'delete'|'rewrite', to?, add, del, cut, edits: [{hunks, all?, cut?}]}.
    *   commands: the turn ran commands, which can change files the record does not show
    */
@@ -843,5 +866,5 @@
     return { clear: true, toast: 'Sent' };
   }
 
-  return { pendingTag, clockTime, dayLabel, needsDivider, doingNow, sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
+  return { itemKeys, pendingTag, clockTime, dayLabel, needsDivider, doingNow, sessionMessage, turnSince, planShownWhole, readFailure, boxSendOutcome, consoleRefused, reconcile, typeable, lastUserAt, sendTimeoutMs, pendingLabel, notReady, keptRecords, oneAtATime, markdown, inline, items, toolKind, workSummary, turnChanges, stillPending, elapsed, turnStart, midTurn, endedByStop, canAnswer, answerBody, ownText, approvalText };
 });

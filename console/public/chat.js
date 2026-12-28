@@ -211,7 +211,9 @@
     const pending = new Map();
     const files = new Map();
     const sending = new Set();
-    // The work logs a person opened or closed, by session and key, so a redraw keeps them as they were left.
+    // The work logs a person opened or closed, by session and key, so a redraw keeps them as they were left. An item's
+    // key is what it is, never its place in the read (chatThread.cjs, itemKeys), so these, the tool rows, the diffs and
+    // the question cards' picks below stay on their items when old entries drop off the front of a long record.
     const folds = new Map();
     // Per question card (session and key): the option picked for each question (its index, or 'own'; a multi-select
     // question's, the indexes turned on), what was typed as an answer of the person's own for each, and where its answer
@@ -943,8 +945,9 @@
         const wide = folds.get(key) === true;
         const cls = (on) => `chat-tool${tool.error ? ' is-failed' : ''}${on ? ' is-open' : ''}`;
         // The same each time the log is drawn, and unique on a page with two Chats (Home's): the mention list's id is
-        // this Chat's own, and the rest is the row's place in the record.
-        const textId = `${mentionMenu.id}-tool-${item.key}-${n}`;
+        // this Chat's own, and the rest is the log's key (chatThread.cjs, itemKeys), made safe for an id, and the row's
+        // place in the log.
+        const textId = `${mentionMenu.id}-tool-${encodeURIComponent(item.key)}-${n}`;
         const button = h('button', {
           type: 'button', class: 'chat-tool-name', 'aria-expanded': String(wide), 'aria-describedby': textId,
         }, tool.tool);
