@@ -161,6 +161,11 @@ sendScreenshots() {
     bytes=$(stat -c %s "$file")
     if [ "$bytes" -gt "$MAX_SCREENSHOT_BYTES" ]; then say "Screenshot not sent, over $((MAX_SCREENSHOT_BYTES / 1024 / 1024)) MB ($bytes bytes): $name"; continue; fi
     code=$(sendRecording "/qa-screenshot?name=${name%.png}" image/png "$file")
+    # A repo whose QA comment shows none (`consoleLinks: false`): the console keeps none, so the rest stay here too.
+    if [ "$code" = 200 ] && [ "$(jq -r '.saved' /tmp/qa-recording-reply.json 2>/dev/null)" = false ]; then
+      say "Screenshots not sent: the console keeps none for this repo ($(jq -r '.why // empty' /tmp/qa-recording-reply.json 2>/dev/null))"
+      return 0
+    fi
     say "Screenshot $name sent to the console ($((bytes / 1024)) KB, status: $code)"
     [ "$code" = 200 ] && sent=$((sent + 1))
   done < <(ls -1 "$DIR/screenshots" 2>/dev/null | grep -E '^(TC|EC)-[1-9][0-9]{0,2}-(final|FAILED)\.png$' \

@@ -1000,7 +1000,8 @@ URL on top of each env file's Repo settings values
   at all means the tests saved no `.qa/screenshots/TC-N-final.png` (`ls .qa/screenshots` in the checkout). The console
   logs `fleet: QA screenshot saved` with the `name`, or `sessionApi: a QA screenshot not saved` with the store's error.
   A screenshot whose case the report has no `## TC-N:` section for is in the fold after the report. A comment with no
-  address for the console shows none, as for the still above.
+  address for the console shows none, as for the still above, and the console keeps none then (`fleet: QA screenshot not
+  kept, the comment shows none`; the terminal says `Screenshots not sent: the console keeps none for this repo`).
 - **A QA session finished but its pull request has no QA check.** `fleet: QA finished` says `checkPosted: false`, and
   `fleet: QA check failed` gives GitHub's reply: a 403 means the installation has not accepted the App's Checks: write.
   `fleet: QA check skipped, not the pull request's commit` means the report named a commit that was neither the one the

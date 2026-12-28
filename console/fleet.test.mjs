@@ -3469,6 +3469,35 @@ test('a QA session\'s screenshots are kept as stills, and its comment shows each
   assert.doesNotMatch(calls.checks.at(-1).summary, /<img/, 'the check carries the report as the session wrote it');
 });
 
+test('a QA run on a repo whose project file says consoleLinks: false keeps no screenshot, unless its recordings are public', async () => {
+  const saved = [];
+  const qaRecordings = {
+    async saveVideo(id, n) { return { key: `${id}/video-${n}.webm` }; },
+    async savePoster(id, png) { saved.push(png.toString()); return { path: `/qa-poster/${id}/${'e'.repeat(32)}.png` }; },
+  };
+  const { fleet, calls } = qaSetup({ qaRecordings, consoleLinks: async () => false });
+  await fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  const [session] = fleet.sessions();
+  const answer = await fleet.qaScreenshot(session, Buffer.from('png1'), 'TC-1-final');
+  assert.equal(answer.saved, false);
+  assert.match(answer.why, /no console address/);
+  assert.deepEqual(saved, [], 'nothing stored at a link that opens with no sign-in');
+  assert.equal(session.qa.screenshots, undefined);
+  // The run and its report go on as before.
+  await fleet.qaFinished(session, { verdict: QA_VERDICT, report: '## TC-1: a ✅', sha: 'a'.repeat(40), costUsd: 1 });
+  await settle();
+  assert.match(calls.comments.at(-1).body, /## TC-1: a ✅/);
+  assert.doesNotMatch(calls.comments.at(-1).body, /<img|qa-poster/);
+
+  // A public run's recordings name the console whatever consoleLinks says, and its comment shows them: kept.
+  const gates = { ...QA_GATES, qa: { ...QA_GATES.qa, recordings: 'public' } };
+  const pub = qaSetup({ qaRecordings, gates, consoleLinks: async () => false });
+  await pub.fleet.handleQaLabel({ number: 7, label: 'qa', login: 'joel' });
+  const [shared] = pub.fleet.sessions();
+  assert.deepEqual(await pub.fleet.qaScreenshot(shared, Buffer.from('png2'), 'TC-1-final'), { saved: true });
+  assert.deepEqual(saved, ['png2']);
+});
+
 test('a public repo\'s QA run links its videos with no sign-in, while its comments still name no console otherwise', async () => {
   const qaRecordings = {
     async saveVideo(id, n) { return { key: `${id}/video-${n}.webm` }; },

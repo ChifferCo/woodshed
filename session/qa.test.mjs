@@ -34,6 +34,12 @@ else
   for f in TC-2-final TC-10-final EC-1-final TC-2-FAILED TC-1-final; do printf '\\x89PNG\\r\\n\\x1a\\n%s' "$f" > ".qa/screenshots/$f.png"; done
   printf 'other' > .qa/screenshots/overview.png
   [ -n "\${FAKE_SHOT_LINK:-}" ] && ln -s "$FAKE_SHOT_LINK" .qa/screenshots/TC-3-final.png
+  # More than the console takes: TC-11 to TC-30, which sort after the five above.
+  [ -n "\${FAKE_SHOT_MANY:-}" ] && for n in $(seq 11 30); do printf '\x89PNG\r\n\x1a\nTC-%s' "$n" > ".qa/screenshots/TC-$n-final.png"; done
+  # One byte over 2 MB.
+  [ -n "\${FAKE_SHOT_BIG:-}" ] && { printf '\x89PNG\r\n\x1a\n' > .qa/screenshots/TC-3-final.png; truncate -s 2097153 .qa/screenshots/TC-3-final.png; }
+  # The folder itself a link, to one outside the checkout that holds a screenshot of its own.
+  [ -n "\${FAKE_SHOT_DIR_LINK:-}" ] && { mv .qa/screenshots "$FAKE_SHOT_DIR_LINK" && ln -s "$FAKE_SHOT_DIR_LINK" .qa/screenshots; }
   # The browser's recording, where the MCP config claude was given says to write it.
   for a in "$@"; do [ "\${prev:-}" = --mcp-config ] && cp "$a" .qa/mcp-seen.json; prev=$a; done
   # Playwright writes it only as the browser closes, which qaBrowser.mjs may still be doing after claude has gone: a
@@ -49,7 +55,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-async function runQa(t, { shotLink = null, skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
+async function runQa(t, { shotLink = null, shotMany = false, shotBig = false, shotDirLink = null, shotsKept = true, skip = false, app = 'running', noReport = false, leak = false, screen = null, opaque = false, pin = false, notes = null, planted = false, remuxFail = false, twoPages = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-'));
   const sessionDir = path.join(dir, 'session');
   const bin = path.join(dir, 'fakebin');
@@ -113,7 +119,7 @@ fi
       }
       if (req.url.startsWith('/qa-screenshot')) {
         shots.push({ url: req.url, authorization: req.headers.authorization, type: req.headers['content-type'], body: body.toString('latin1'), before: reports.length });
-        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+        res.writeHead(200, { 'content-type': 'application/json' }).end(shotsKept ? '{"saved":true}' : '{"saved":false,"why":"the QA comment on this repo names no console address"}');
         return;
       }
       if (req.url.startsWith('/qa-log')) {
@@ -130,7 +136,7 @@ fi
   const env = {
     ...isolatedEnv(), PATH: `${bin}:${process.env.PATH}`, SESSION_DIR: sessionDir, REPO_DIR: repo, PR: '7', QA_BASE: 'stacked-base',
     SESSION_ID: '0a1b2c3d', SESSION_TOKEN: 'tok', WOODSHED_CONSOLE_URL: `http://127.0.0.1:${consoleServer.address().port}`,
-    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(shotLink ? { FAKE_SHOT_LINK: shotLink } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
+    STATUSD_PORT: String(statusd.address().port), QA_SCRIPT: QA_MJS, QA_FFMPEG: ffmpeg, QA_APP_WAIT_SECONDS: '6', QA_RUNNING: path.join(dir, 'qa-running'), ...(skip ? { FAKE_SKIP: '1' } : {}), ...(noReport ? { FAKE_NO_REPORT: '1' } : {}), ...(leak ? { FAKE_LEAK: '1' } : {}), ...(screen ? { FAKE_SCREEN: screen } : {}), ...(opaque ? { FAKE_OPAQUE: '1' } : {}), ...(twoPages ? { FAKE_TWO: '1' } : {}), ...(shotLink ? { FAKE_SHOT_LINK: shotLink } : {}), ...(shotMany ? { FAKE_SHOT_MANY: '1' } : {}), ...(shotBig ? { FAKE_SHOT_BIG: '1' } : {}), ...(shotDirLink ? { FAKE_SHOT_DIR_LINK: shotDirLink } : {}), ...(remuxFail ? { FAKE_REMUX_FAIL: '1' } : {}), ...(notes ? { QA_NOTES: notes } : {}), ...(pin ? { REGISTRY_PIN: '3999', WOODSHED_INSTALL_SECRETS: 'REGISTRY_PIN' } : {}),
   };
   const output = await new Promise((resolve, reject) => {
     const child = spawn('bash', [QA_SH], { env });
@@ -219,6 +225,41 @@ test('each test case\'s screenshots go to the console in the report\'s order, be
   assert.ok(shots.every((s) => !s.body.includes('outside')), 'a link is not followed');
   assert.match(output, /Screenshot not sent, not a file: TC-3-final\.png/);
   assert.match(output, /Screenshot TC-1-final\.png sent to the console \(0 KB, status: 200\)/);
+  assert.equal(reports.length, 1);
+});
+
+test('no more than 16 screenshots are sent, in the report\'s order, and the rest are named as left behind', async (t) => {
+  const { shots, reports, output } = await runQa(t, { shotMany: true });
+  const sent = shots.map((s) => s.url.replace('/qa-screenshot?name=', ''));
+  assert.deepEqual(sent, ['TC-1-final', 'TC-2-FAILED', 'TC-2-final', 'TC-10-final', ...Array.from({ length: 12 }, (_, i) => `TC-${i + 11}-final`)]);
+  for (let n = 23; n <= 30; n++) assert.match(output, new RegExp(`Screenshot not sent, past 16: TC-${n}-final\\.png`));
+  assert.match(output, /Screenshot not sent, past 16: EC-1-final\.png/);
+  assert.equal(reports.length, 1, 'the report still goes');
+});
+
+test('a screenshot over 2 MB stays in the session, and the others still go', async (t) => {
+  const { shots, reports, output } = await runQa(t, { shotBig: true });
+  assert.ok(!shots.some((s) => s.url.endsWith('TC-3-final')), 'the big one is not sent');
+  assert.equal(shots.length, 5);
+  assert.match(output, /Screenshot not sent, over 2 MB \(2097153 bytes\): TC-3-final\.png/);
+  assert.equal(reports.length, 1);
+});
+
+test('a screenshots folder that is a link is not followed: nothing in it is sent, and the report still goes', async (t) => {
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sh-shots-')), 'elsewhere');
+  t.after(() => fs.rmSync(path.dirname(outside), { recursive: true, force: true }));
+  const { shots, reports, output } = await runQa(t, { shotDirLink: outside });
+  assert.ok(fs.existsSync(path.join(outside, 'TC-1-final.png')), 'the link pointed at real screenshots');
+  assert.deepEqual(shots, []);
+  assert.match(output, /Screenshots not sent: their folder is a link/);
+  assert.equal(reports.length, 1);
+});
+
+test('a console that keeps no screenshot for the repo gets no more after the first, and the report still goes', async (t) => {
+  const { shots, reports, output } = await runQa(t, { shotsKept: false });
+  assert.deepEqual(shots.map((s) => s.url), ['/qa-screenshot?name=TC-1-final']);
+  assert.match(output, /Screenshots not sent: the console keeps none for this repo \(the QA comment on this repo names no console address\)/);
+  assert.doesNotMatch(output, /Screenshot TC-1-final\.png sent/);
   assert.equal(reports.length, 1);
 });
 
