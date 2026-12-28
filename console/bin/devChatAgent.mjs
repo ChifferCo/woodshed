@@ -13,9 +13,11 @@
 // cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "ask" and "mcp" an MCP tool's dialog as Claude Code
 // 2.1.346 draws it under an ask rule, taller than the pane so its top scrolls off
 // (shared/__fixtures__/pane-permission-mcp-tall-2.1.346-whole.txt), "plan" has it write a plan (ExitPlanMode) and wait on
-// its plan approval (shared/__fixtures__/pane-plan-approval.txt: Esc keeps it planning, rows 1 and 2 go ahead), and
-// "/compact" compacts the conversation as claude does: a compact_boundary record, then the summary filed as the person's
-// message, in the same transcript.
+// its plan approval (shared/__fixtures__/pane-plan-approval.txt: Esc keeps it planning, rows 1 and 2 go ahead),
+// "question" has it ask claude's AskUserQuestion, one question of three options, in claude's own picker
+// (shared/__fixtures__/claudePicker.mjs): the Chat tab's open question card, whose picks statusd types into it, and
+// "/compact" compacts the conversation as claude does: a compact_boundary record, then the summary filed as the
+// person's message, in the same transcript.
 // The approval is a stand-in: its words are codex 0.167's own (its title and options, from the strings in the codex
 // binary: `Would you like to run the following command?`, `Yes, just this once`, `Yes, and don't ask again for this
 // command in this session`, `No, and tell Codex what to do differently`, `Press enter to confirm or esc to cancel`), and
@@ -36,6 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { createPicker } from '../../shared/__fixtures__/claudePicker.mjs';
 
 const [format, dir, repo, ...flags] = process.argv.slice(2);
 // How far back the seeded conversation is written: yesterday, this morning, then a few minutes ago, so Chat draws its
@@ -290,6 +293,16 @@ const PLAN_ROWS = ['Yes, and use auto mode', 'Yes, manually approve edits', 'Tel
 const PLAN = ['# Plan: back off for longer', '', '## Steps', '', '1. Change `BACKOFF_MS` in `console/webhookDispatch.mjs`.', '2. Run its tests.'];
 // The ExitPlanMode call waiting on the plan approval.
 let planCall = null;
+// claude's AskUserQuestion, for a message that says "question": the call waiting on it, and its picker in the pane
+// (shared/__fixtures__/claudePicker.mjs, drawn as Claude Code draws it, so statusd types the Chat tab's answers into it).
+const QUESTIONS = [{
+  question: 'Which backoff should the dispatcher use?', header: 'Backoff', multiSelect: false,
+  // The descriptions the stand-in picker draws under each label, so statusd's check of the screen against the record
+  // (panePrompt.mjs, matchQuestion) finds the same options.
+  options: ['5 s, 15 s, 45 s', '2 s, 4 s, 8 s', 'Exponential with jitter'].map((label) => ({ label, description: `${label} is one of the options` })),
+}];
+let askCall = null;
+let picker = null;
 let started = 0;
 let typed = '';
 let timers = [];
@@ -332,6 +345,8 @@ function draw() {
     out(`${rule}\n Bash command\n Run the migration\n${dashes}\n │ npm run migrate\n${dashes}\n Do you want to proceed?\n`);
     CLAUDE_APPROVAL.forEach((label, i) => out(`${i === approvalAt ? ' ❯' : '  '} ${i + 1}. ${label}\n`));
     out(' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n');
+  } else if (screen === 'question') {
+    out(`${picker.render()}\n`);
   } else if (screen === 'plan') {
     const rule = '─'.repeat(60);
     const dashes = '╌'.repeat(60);
@@ -459,6 +474,15 @@ function submit(text) {
     draw();
     return;
   }
+  if (format === 'claude' && /\bquestion\b/i.test(text)) {
+    askCall = `call_${++call}`;
+    write({ type: 'assistant', timestamp: now(), message: { role: 'assistant', content: [{ type: 'tool_use', id: askCall, name: 'AskUserQuestion', input: { questions: QUESTIONS } }] } });
+    hook('PermissionRequest');
+    picker = createPicker({ questions: QUESTIONS.map((q) => ({ ...q, options: q.options.map((o) => o.label) })) });
+    screen = 'question';
+    draw();
+    return;
+  }
   if (/\bask\b/i.test(text)) {
     hook('PermissionRequest');
     screen = 'asking';
@@ -473,7 +497,35 @@ function submit(text) {
 
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
+// claude's picker takes its keys as Claude Code's does; once it closes, the answer (or Esc) is the call's result.
+const PICKER_KEYS = { '\x1b[A': 'Up', '\x1b[B': 'Down', '\x1b[C': 'Right', '\x1b[D': 'Left', '\x1bOA': 'Up', '\x1bOB': 'Down', '\x1bOC': 'Right', '\x1bOD': 'Left', '\r': 'Enter', '\t': 'Tab', '\x1b': 'Escape' };
+function questionKeys(chunk) {
+  for (const seq of chunk.match(/\x1b\[[A-D]|\x1bO[A-D]|[\s\S]/g) ?? []) {
+    if (PICKER_KEYS[seq] || /^[0-9]$/.test(seq)) picker.press(PICKER_KEYS[seq] ?? seq);
+    else picker.type(seq);
+    const done = picker.state.done;
+    if (!done) continue;
+    if (done.cancelled) {
+      write({ type: 'user', timestamp: now(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: askCall, is_error: true, content: 'The user doesn\'t want to proceed with this tool use.' }] } });
+      said('user', '[Request interrupted by user for tool use]');
+      stop({ next: false, interrupted: true });
+    } else {
+      const answers = QUESTIONS.map((q, i) => {
+        const p = picker.state.picks[i];
+        const words = p === 'own' ? picker.state.typed[i] : Array.isArray(p) ? p.map((n) => q.options[n]?.label).join(', ') : q.options[p]?.label;
+        return `"${q.question}"="${words ?? ''}"`;
+      }).join(', ');
+      write({ type: 'user', timestamp: now(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: askCall, content: `User has answered your questions: ${answers}. You can now continue with the user's answers in mind.` }] } });
+      hook('PostToolUse');
+      work('Use the backoff picked');
+    }
+    return;
+  }
+  draw();
+}
+
 process.stdin.on('data', (chunk) => {
+  if (screen === 'question') return questionKeys(chunk);
   for (let i = 0; i < chunk.length; i++) {
     const c = chunk[i];
     // Ctrl+C cancels Grok Build's turn (Esc never does); at a prompt, as anywhere else, it ends the stand-in.
