@@ -41,7 +41,8 @@ const [format, dir, repo, ...flags] = process.argv.slice(2);
 // How far back the seeded conversation is written: yesterday, this morning, then a few minutes ago, so Chat draws its
 // day and pause lines over it. What the pane writes as it runs is now.
 let backdate = 0;
-const now = () => new Date(Date.now() - backdate).toISOString();
+const nowMs = () => Date.now() - backdate;
+const now = () => new Date(nowMs()).toISOString();
 const named = flags.indexOf('--session-id');
 const id = named !== -1 && /^[0-9a-f-]{36}$/.test(flags[named + 1] ?? '') ? flags[named + 1] : crypto.randomUUID();
 let file;
@@ -87,17 +88,17 @@ if (format === 'grok') {
 const held = format === 'codex' ? fs.openSync(file, 'a') : null;
 const write = (record) => (held !== null ? fs.writeSync(held, `${JSON.stringify(record)}\n`) : fs.appendFileSync(file, `${JSON.stringify(record)}\n`));
 // A Grok Build update, in its envelope.
-const update = (u) => write({ timestamp: Date.now() / 1000, method: 'session/update', params: { sessionId: id, update: u } });
+const update = (u) => write({ timestamp: nowMs() / 1000, method: 'session/update', params: { sessionId: id, update: u } });
 // OpenCode's rows: a message, a part of the newest one, and the session's last change.
 function ocMessage(role, extra = {}) {
-  const t = Date.now();
+  const t = nowMs();
   oc.message = oc.next('msg');
   oc.db.prepare('INSERT INTO message VALUES (?,?,?,?,?)').run(oc.message, oc.sessionId, t, t, JSON.stringify({ role, time: { created: t }, ...extra }));
   oc.db.prepare('UPDATE session SET time_updated = ? WHERE id = ?').run(t, oc.sessionId);
 }
 function ocPart(data) {
   if (!oc.message) ocMessage('assistant');
-  const t = Date.now();
+  const t = nowMs();
   oc.db.prepare('INSERT INTO part VALUES (?,?,?,?,?,?)').run(oc.next('prt'), oc.message, oc.sessionId, t, t, JSON.stringify(data));
   oc.db.prepare('UPDATE session SET time_updated = ? WHERE id = ?').run(t, oc.sessionId);
 }
@@ -111,7 +112,7 @@ function said(role, text) {
     for (const chunk of [text.slice(0, half), text.slice(half)]) if (chunk) update({ sessionUpdate: role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', content: { type: 'text', text: chunk } });
   } else if (format === 'opencode') {
     if (role === 'user' || !oc.message) ocMessage(role);
-    ocPart({ type: 'text', text, time: { start: Date.now(), end: Date.now() } });
+    ocPart({ type: 'text', text, time: { start: nowMs(), end: nowMs() } });
     // The person's next message starts the agent's reply in a message of its own.
     if (role === 'user') oc.message = null;
   } else if (format === 'codex') {
@@ -145,7 +146,7 @@ function ran(tool, input, failed = false) {
       : tool === 'Edit' ? ['edit', { filePath, oldString: input.old, newString: input.new }]
         : tool === 'Script' ? ['write', { filePath, content: `${input.lines.join('\n')}\n` }]
           : ['bash', { command: input, description: 'Run the tests' }];
-    const t = Date.now();
+    const t = nowMs();
     ocPart({ type: 'tool', tool: name, callID: callId, state: failed
       ? { status: 'error', input: args, error: 'exit code 1', time: { start: t, end: t } }
       : { status: 'completed', input: args, output: 'ok', title: name, metadata: {}, time: { start: t, end: t } } });
