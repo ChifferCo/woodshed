@@ -2010,8 +2010,11 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-work-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .chat-work-failed { flex: none; font-family: var(--mono); font-size: 11px; color: var(--bad); }
 .chat-work ul { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 7px 12px 9px; list-style: none; border-top: 1px solid var(--line-soft); }
-.chat-tool { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-family: var(--mono); font-size: 12px; }
-.chat-tool-name { flex: none; min-width: 5.5em; color: var(--slate); }
+.chat-tool { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 0 -4px; padding: 1px 4px; border-radius: 4px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
+/* A click on a call opens it to its whole text, wrapped (chat.js workLog); its name is the button for the keyboard. */
+.chat-tool:hover { background: var(--slate-tint); }
+.chat-tool.is-open .chat-tool-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); cursor: text; }
+.chat-tool-name { flex: none; min-width: 5.5em; margin: 0; padding: 0; border: 0; background: none; color: var(--slate); font: inherit; text-align: left; cursor: pointer; }
 .chat-tool-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); }
 .chat-tool-failed { flex: none; color: var(--bad); }
 /* What a turn changed, under its last work log that edited a file: its files in the Diff tab's own rows (.rv-file),
@@ -2064,6 +2067,11 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-empty .spin { margin-bottom: 4px; }
 /* The foot: how the agent is doing, in a word, then the composer. */
 .chat-foot { flex: none; padding: 4px 0 16px; background: var(--ground); }
+.chat-foot-col { position: relative; }
+/* Over the composer while the reader is up the thread: back to the foot, with a slate dot when something came in. */
+.chat-jump { position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); color: var(--slate); font-size: 12.5px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px rgba(27, 34, 50, 0.14); cursor: pointer; }
+.chat-jump:hover { border-color: var(--slate); }
+.chat-jump-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--slate); }
 .chat-status { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; font-size: 12.5px; color: var(--sub); }
 .chat-status:empty { display: none; }
 /* The thread is behind the agent (a read failed, or has not answered): neutral, nothing asks for the person. */
@@ -2173,6 +2181,14 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   /* 16px, since iOS zooms in on a smaller field it focuses. */
   :where(html:not(.is-tile)) .chat-field { min-height: 22px; font-size: 16px; }
   :where(html:not(.is-tile)) .chat-user { max-width: 90%; }
+  /* 16px in the own answer's field too, which iOS would zoom into as it does the box. */
+  :where(html:not(.is-tile)) .chat-opt-own-field { font-size: 16px; }
+  /* Room for a finger: 40px buttons, and taller options, chips' × and Copy. */
+  :where(html:not(.is-tile)) :is(.chat-icon, .chat-send, .chat-stop) { width: 40px; height: 40px; border-radius: 10px; }
+  :where(html:not(.is-tile)) .chat-opt { padding: 10px 12px; }
+  :where(html:not(.is-tile)) .chat-chip button { min-width: 32px; min-height: 30px; }
+  :where(html:not(.is-tile)) .chat-copy { padding: 8px 10px; }
+  :where(html:not(.is-tile)) .chat-tool { padding: 4px; }
 }
 
 /* ---- the rail's hover card (session.js railPeek, components/RailPeek) ---- */

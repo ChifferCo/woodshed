@@ -740,3 +740,302 @@ test('a question is drawn as markdown, and each option shows its description und
   assert.equal(find(rows[0], 'chat-opt-label').textContent, 'ApproveStart on it');
   assert.equal(find(rows[1], 'chat-opt-desc'), null);
 });
+
+test('a reader up the thread gets Jump to latest, which says so once something comes in, and takes them back down', async () => {
+  const env = makeDom();
+  const { chat, scroller, find } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 2000;
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 'j1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  const jump = find(chat.el, 'chat-jump');
+  assert.equal(jump.hidden, true, 'at the foot, no button');
+
+  // Just over the foot (within STICK_PX): the reader sees the foot already.
+  scroller.scrollTop = 1350;
+  scroller.dispatch('scroll');
+  assert.equal(jump.hidden, true);
+
+  scroller.scrollTop = 400;
+  scroller.dispatch('scroll');
+  assert.equal(jump.hidden, false);
+  assert.match(jump.textContent, /Jump to latest/);
+
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:09Z' }] });
+  scroller.scrollHeight = 2300;
+  await env.flush();
+  assert.equal(scroller.scrollTop, 400, 'the reader keeps their place');
+  assert.match(jump.textContent, /New messages below/);
+  assert.equal(jump.children[0].hidden, false, 'the dot shows');
+
+  jump.onclick();
+  assert.equal(scroller.scrollTop, 1700);
+  assert.equal(jump.hidden, true);
+  // Following again: the next poll keeps the reader at the foot, with no button.
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [...entries, { role: 'assistant', text: 'More', at: '2026-01-01T00:00:09Z' }, { role: 'assistant', text: 'Last', at: '2026-01-01T00:00:12Z' }] });
+  scroller.scrollHeight = 2500;
+  await env.flush();
+  assert.equal(scroller.scrollTop, 1900);
+  assert.equal(jump.hidden, true);
+});
+
+test('the thread is not read out as it redraws: one status region says a new reply and what the agent does, once each', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  assert.equal(threadEl.attrs['aria-live'], 'off');
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  assert.equal(told.attrs.role, 'status');
+
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Already there', at: '2026-01-01T00:00:05Z' },
+  ];
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  // Shown at rest: the state it is shown in, and the reply already there, are not said.
+  chat.show({ id: 't1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+  // The agent starts a turn: said.
+  chat.show({ id: 't1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude is working');
+
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'assistant', text: 'A new one', at: '2026-01-01T00:00:09Z' }] });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude replied');
+
+  // Read again with nothing new: nothing said again.
+  told.textContent = 'cleared by the test';
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [...entries, { role: 'assistant', text: 'A new one', at: '2026-01-01T00:00:09Z' }] });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'cleared by the test');
+
+  // The agent needs the person: said with what it asks of them.
+  env.setPrompt({ prompt: null });
+  chat.show({ id: 't1', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.match(told.textContent, /^Needs you: claude is asking something it shows in its terminal/);
+});
+
+test('a work log\'s call opens to its whole text on a click, and stays open through a redraw', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const long = 'grep -rn "BACKOFF_MS" console/ providers/aws/lambda/ --include=*.mjs | sort | head -40';
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Find the backoff', at: '2026-01-01T00:00:00Z' },
+      { role: 'tool', tool: 'Bash', text: long, at: '2026-01-01T00:00:01Z' },
+    ],
+  });
+  // The turn runs: its log is the live one.
+  chat.show({ id: 'w1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+
+  const row = findAll(threadEl, 'chat-tool')[0];
+  const button = row.children[0];
+  // The tool's name is the button, described by the call's text; the row takes the click.
+  assert.equal(button.tag, 'button');
+  assert.equal(button.textContent, 'Bash');
+  assert.equal(button.attrs['aria-expanded'], 'false');
+  const text = row.children[1];
+  assert.equal(button.attrs['aria-describedby'], text.attrs.id);
+  assert.match(text.textContent, /BACKOFF_MS/);
+  row.onclick();
+  assert.equal(row.className, 'chat-tool is-open');
+  assert.equal(button.attrs['aria-expanded'], 'true');
+
+  // The turn ends, and the log is drawn again as a past one: the call is still open.
+  chat.show({ id: 'w1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const again = findAll(threadEl, 'chat-tool')[0];
+  assert.notEqual(again, row);
+  assert.equal(again.className, 'chat-tool is-open');
+  assert.equal(again.children[0].attrs['aria-expanded'], 'true');
+
+  // A click closes it again.
+  again.onclick();
+  assert.equal(again.className, 'chat-tool');
+  assert.equal(again.children[0].attrs['aria-expanded'], 'false');
+});
+
+test('coming back to a conversation drawn from the page\'s copy, a read that adds no reply says nothing', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Hello', at: '2026-01-01T00:00:05Z' },
+  ];
+  const s1 = { id: 'k1', status: 'running', state: 'done', kind: 'task', owner: 'local' };
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show(s1);
+  await env.flush();
+  await env.flush();
+
+  // Another conversation, then back: s1 is drawn from the copy kept, and its first read answers unchanged.
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Other', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'k2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  env.setTranscript({ unchanged: true });
+  chat.show(s1);
+  await env.flush();
+  await env.flush();
+  told.textContent = 'nothing yet';
+
+  // The next read adds a tool call and no reply: nothing is said.
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'tool', tool: 'Bash', text: 'ls', at: '2026-01-01T00:00:09Z' }] });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'nothing yet');
+});
+
+test('a conversation switched to is shown quietly, whatever the last one was doing: only what changes after is said', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'q1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+
+  // From one at rest to one that works: nothing said for it.
+  chat.show({ id: 'q2', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+
+  // From one that works to another that works, and back to the first: nothing either.
+  chat.show({ id: 'q3', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+
+  // Its turn ends and the next begins: said, as on any page.
+  chat.show({ id: 'q3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'q3', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude is working');
+});
+
+test('switching to another conversation clears what the last one said, and what it was about to say', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'c1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'c1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'claude is working');
+
+  // Said, then another conversation: the region is empty there.
+  chat.show({ id: 'c2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  assert.equal(told.textContent, '');
+
+  // About to say something (its words are put in a moment later), then a switch: it is never said.
+  chat.show({ id: 'c2', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  chat.show({ id: 'c3', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+});
+
+test('a Chat no longer shown keeps nothing in its status region', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'h1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  chat.show({ id: 'h1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  chat.show(null);
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, '');
+});
+
+test('opening a long call at the foot shows Jump to latest at once, with no scroll or redraw after', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll, find } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Run it', at: '2026-01-01T00:00:00Z' },
+      { role: 'tool', tool: 'Bash', text: 'a very long command', at: '2026-01-01T00:00:01Z' },
+    ],
+  });
+  chat.show({ id: 'jt', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 600);
+  const jump = find(chat.el, 'chat-jump');
+  assert.equal(jump.hidden, true);
+
+  // The call opens onto 400px more, which pushes the foot away from a reader who stays where they are.
+  findAll(threadEl, 'chat-tool')[0].onclick();
+  scroller.scrollHeight = 1600;
+  env.flushRaf();
+  assert.equal(jump.hidden, false);
+  assert.match(jump.textContent, /Jump to latest/);
+});
+
+test('closing a call that brings the foot back within reach takes Jump to latest away at once', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll, find } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Run it', at: '2026-01-01T00:00:00Z' },
+      { role: 'tool', tool: 'Bash', text: 'a very long command', at: '2026-01-01T00:00:01Z' },
+      { role: 'assistant', text: 'Done', at: '2026-01-01T00:00:05Z' },
+    ],
+  });
+  chat.show({ id: 'jc', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const jump = find(chat.el, 'chat-jump');
+
+  // 60px up from the foot: reading, not following, and the foot within reach.
+  scroller.scrollTop = 540;
+  scroller.dispatch('scroll');
+  assert.equal(jump.hidden, true);
+
+  const row = findAll(threadEl, 'chat-tool')[0];
+  row.onclick();
+  scroller.scrollHeight = 1400;
+  env.flushRaf();
+  assert.equal(jump.hidden, false, 'the open call pushed the foot 260px away');
+
+  row.onclick();
+  scroller.scrollHeight = 1200;
+  env.flushRaf();
+  assert.equal(jump.hidden, true, 'closed, the foot is 60px away again');
+});

@@ -183,12 +183,27 @@
     let updating = false;
     let pendingDetailsCheck = false;
     let threadSigs = [];
+    // Something was drawn in the thread while the reader was up it, for the jump button to say so.
+    let unseen = false;
+    // What the status region last said, by its key, so each change is said once; and whether the next state is the one
+    // a conversation was just shown in, which is not said.
+    let toldKey = null;
+    let quietUntilTold = false;
+    // The agent's last reply in the record read, so only a new one is said.
+    let lastReply = null;
 
-    const thread = h('div', { class: 'chat-col chat-thread', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' });
+    // A log, but not live: it is drawn again as the agent works, and a screen reader would read its tail again on each
+    // read. What changed is said once, in `told` (tell below): a reply, the agent working, what it needs.
+    const thread = h('div', { class: 'chat-col chat-thread', role: 'log', 'aria-live': 'off', 'aria-label': 'Conversation' });
+    const told = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
     const scroller = h('div', { class: 'chat-scroll' }, thread);
     const status = h('div', { class: 'chat-status' });
     // Over the status: the thread is not up to date, and why. Never silent: the TUI tab is the way to follow meanwhile.
     const notice = h('div', { class: 'chat-stale', role: 'status' });
+    // Over the composer while the reader is up the thread: back to its foot, and whether anything came in meanwhile.
+    const jumpWord = h('span', null, 'Jump to latest');
+    const jump = h('button', { type: 'button', class: 'chat-jump', hidden: true, onclick: () => jumpToFoot() },
+      h('span', { class: 'chat-jump-dot', 'aria-hidden': 'true', hidden: true }), jumpWord);
     const chips = h('div', { class: 'chat-chips', hidden: true });
     const field = h('textarea', {
       class: 'chat-field', rows: '1', placeholder: 'Message claude', 'aria-label': 'Message claude', enterkeyhint: 'enter',
@@ -222,7 +237,7 @@
       mentionMenu, mentionLive, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
-      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col' }, notice, status, composer)));
+      scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col chat-foot-col' }, jump, notice, status, composer)), told);
 
     const mine = () => files.get(session?.id) ?? [];
     // Where the shown conversation's calls go: the session's own, or an agent's beside it.
@@ -259,11 +274,60 @@
       if (!session || el.hidden) return;
       if (!nearFoot()) following = false;
       lastScrollTop = scroller.scrollTop;
+      // What was opened pushed the foot away: Jump to latest shows now, not at the next scroll or read.
+      drawJump();
     }
 
     function keepAtFoot() {
       resolveDetailsToggle();
       if (session && following && !el.hidden) pinToFoot();
+      drawJump();
+    }
+
+    // Shown while the reader is further up than STICK_PX: a reader just over the foot sees it already.
+    function drawJump() {
+      if (following) unseen = false;
+      const show = Boolean(session) && !following && !nearFoot();
+      jump.hidden = !show;
+      if (!show) return;
+      jump.firstChild.hidden = !unseen;
+      jumpWord.textContent = unseen ? 'New messages below' : 'Jump to latest';
+    }
+
+    function jumpToFoot() {
+      following = true;
+      unseen = false;
+      pinToFoot();
+      drawJump();
+    }
+
+    // Said to a screen reader through the status region. Emptied first, so the same words said again (a second turn's
+    // Working) are read again.
+    // Each thing said is numbered: one put in after a newer one, or after a switch to another conversation, is dropped.
+    let spoken = 0;
+    function speak(words) {
+      const mine = ++spoken;
+      told.textContent = '';
+      setTimeout(() => { if (mine === spoken) told.textContent = words; }, 50);
+    }
+
+    // The status line's state, said once each time it changes, by its key (renderStatus draws it every second). The
+    // state a conversation is shown in is not said, whatever the last one's was: the person opened it, and its page says
+    // it. Only what changes after is.
+    function tell(key, words) {
+      if (key === toldKey) return;
+      toldKey = key;
+      if (quietUntilTold) {
+        quietUntilTold = false;
+        return;
+      }
+      if (words) speak(words);
+    }
+
+    // The agent's last reply in a record, to tell a new one from one already said.
+    function lastReplyOf(rec) {
+      const reply = T.items(rec?.entries ?? []).findLast((item) => item.kind === 'assistant');
+      return reply ? `${reply.at ?? ''}|${reply.text}` : '';
     }
 
     function onScroll() {
@@ -278,6 +342,7 @@
       // down it: following again there let the next resize or poll pull them the rest of the way down.
       else if (atFoot) following = true;
       lastScrollTop = top;
+      drawJump();
     }
     scroller.addEventListener('scroll', onScroll, { passive: true });
     if (typeof ResizeObserver === 'function') {
@@ -287,7 +352,13 @@
     document.fonts?.addEventListener?.('loadingdone', keepAtFoot);
 
     function toggledDetails(opening) {
-      if (!opening) return;
+      // Closing one can bring the foot back within reach: Jump to latest follows, once the closed log is laid out (a
+      // work log's own <details> closes only after its summary's click).
+      if (!opening) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drawJump);
+        else setTimeout(drawJump, 0);
+        return;
+      }
       // Opening a long work log or diff pushes the foot away so the reader can inspect it; stop following if it did.
       pendingDetailsCheck = true;
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolveDetailsToggle);
@@ -663,10 +734,38 @@
 
     function workLog(item, live) {
       const open = foldOf(item.key, live);
-      const rows = item.tools.map((tool) => h('li', { class: `chat-tool${tool.error ? ' is-failed' : ''}` },
-        h('span', { class: 'chat-tool-name' }, tool.tool),
-        h('span', { class: 'chat-tool-text', title: tool.text || null }, tool.text || ''),
-        tool.error && h('span', { class: 'chat-tool-failed' }, 'failed')));
+      // Each call is cut to a line; a click on it opens it to its whole text, wrapped, and is kept as the log's fold is.
+      // The row takes the click, so its text can still be selected and copied: a drag that ends with text selected in it
+      // opens nothing. The tool's name is the row's button, for the keyboard (Enter or Space reach the row as a click).
+      const rows = item.tools.map((tool, n) => {
+        const key = `${session.id}:${item.key}:tool:${n}`;
+        const wide = folds.get(key) === true;
+        const cls = (on) => `chat-tool${tool.error ? ' is-failed' : ''}${on ? ' is-open' : ''}`;
+        // The same each time the log is drawn, and unique on a page with two Chats (Home's): the mention list's id is
+        // this Chat's own, and the rest is the row's place in the record.
+        const textId = `${mentionMenu.id}-tool-${item.key}-${n}`;
+        const button = h('button', {
+          type: 'button', class: 'chat-tool-name', 'aria-expanded': String(wide), 'aria-describedby': textId,
+        }, tool.tool);
+        const row = h('li', {
+          class: cls(wide), title: tool.text || null,
+          onclick: (e) => {
+            // A mouse's click that ends a drag over the text is a selection, not a toggle. A key's (Enter or Space on the
+            // name, whose click has no count) always toggles, whatever is selected.
+            const selected = e?.detail !== 0 && typeof window.getSelection === 'function' ? window.getSelection() : null;
+            if (selected && !selected.isCollapsed && row.contains(selected.anchorNode)) return;
+            const opening = folds.get(key) !== true;
+            folds.set(key, opening);
+            row.className = cls(opening);
+            button.setAttribute('aria-expanded', String(opening));
+            toggledDetails(opening);
+          },
+        },
+        button,
+        h('span', { class: 'chat-tool-text', id: textId }, tool.text || ''),
+        tool.error && h('span', { class: 'chat-tool-failed' }, 'failed'));
+        return row;
+      });
       // A click is the person's choice, kept across redraws; the open the page sets while the log is live is not.
       const details = h('details', { class: `chat-work${live ? ' is-live' : ''}`, open: open || null },
         h('summary', { onclick: () => { const opening = !details.open; folds.set(`${session.id}:${item.key}`, opening); toggledDetails(opening); } },
@@ -921,12 +1020,18 @@
       const id = session?.id;
       const shown = prompt?.id === id ? prompt.prompt : null;
       if (!shown || approval?.busy) return;
+      // Asked here, before the line is drawn again: its buttons are drawn anew as the answer goes (Approving…), which
+      // takes the focus from the one pressed.
+      const fromButton = status.contains(document.activeElement);
       approval = { busy: decision, error: null };
       drawStatus();
       try {
         await W.postJson(`${apiOf(session)}/answer`, { kind: 'approval', decision, key: shown.key }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
         approval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
+        // The buttons go with the answer: the focus that was on one goes to the box, not to the page's top.
+        // Wherever the Chat is, Home's included: `focusOnShow` is about showing a conversation, not answering one.
+        if (fromButton && id === session?.id) setTimeout(() => field.focus({ preventScroll: true }), 0);
         prompt = { id, prompt: null };
         W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on`
           : shown.plan ? `${agent()} keeps planning: say what to change below` : `Denied: ${agent()} was told no`);
@@ -1076,9 +1181,11 @@
         if (stick) scroller.scrollTop = scroller.scrollHeight;
         else if (changed && scroller.scrollTop !== top) scroller.scrollTop = top;
         lastScrollTop = scroller.scrollTop;
+        if (changed && !stick && threadSigs.length) unseen = true;
       } finally {
         updating = false;
       }
+      drawJump();
     }
 
     // Over the composer: what the agent is doing, as a word. Yellow only when it waits on the person.
@@ -1107,6 +1214,7 @@
       if (ended()) {
         status.className = 'chat-status is-ended';
         status.replaceChildren(...[endedFoot(session, ownRecord())].flat().filter(Boolean));
+        tell('ended', '');
         return;
       }
       const state = session.state;
@@ -1114,6 +1222,7 @@
       if (state === 'needs-you' && !asking() && answered?.id === session.id) {
         status.className = 'chat-status';
         status.replaceChildren(h('span', null, h('b', null, answered.decision === 'approve' ? 'Approved' : 'Denied'), ` · waiting for ${agent()}`));
+        tell(`answered:${answered.decision}`, answered.decision === 'approve' ? 'Approved' : 'Denied');
         return;
       }
       if (state === 'needs-you' || asking()) {
@@ -1135,6 +1244,10 @@
           const busy = approval?.busy;
           // claude's plan: what it asks is the plan in the thread, and Deny keeps it planning.
           const [approveWord, denyWord] = shown.plan ? ['Approve plan', 'Keep planning'] : ['Approve', 'Deny'];
+          const asked = /[.?!]$/.test(asks) ? asks : `${asks}.`;
+          tell(`approval:${shown.key ?? asks}`, shown.complete === false
+            ? `Needs you: ${agent()} asks: ${asked} Too long to show here: answer it in the TUI tab`
+            : `Needs you: ${agent()} asks: ${asked} ${approveWord} or ${denyWord}, below the conversation`);
           status.classList.add('is-approval');
           status.replaceChildren(...[
             h('span', { class: 'chat-needs-text' }, h('b', null, 'Needs you'), ` · ${agent()} asks: ${asks}`),
@@ -1152,6 +1265,8 @@
           return;
         }
         const open = asking() && T.canAnswer(T.items(ownRecord()?.entries ?? []).pop());
+        tell(`needs:${asking() ? (open ? 'open' : 'asking') : 'pane'}`, open ? `Needs you: ${agent()} asks a question in the conversation, with options to pick`
+          : asking() ? `Needs you: ${agent()} asks a question, answered in the TUI tab` : `Needs you: ${agent()} is asking something it shows in its terminal, on the TUI tab`);
         status.replaceChildren(
           h('span', null, h('b', null, 'Needs you'), open ? ` · ${agent()} asks above: pick your answers there`
             : asking() ? ` · ${agent()} asks above; it takes the answer in its terminal` : ` · ${agent()} is asking something it shows in its terminal`),
@@ -1161,6 +1276,7 @@
       if (working()) {
         const since = T.turnSince(record?.entries ?? [], pendingOf(session.id));
         status.className = 'chat-status is-working';
+        tell('working', `${agent()} is working`);
         status.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []));
         return;
@@ -1168,6 +1284,7 @@
       if (state !== 'done' && state !== 'starting' && state) {
         status.className = 'chat-status';
         status.replaceChildren(h('span', null, h('b', null, `${W.agentTitle(session)} exited`), ' · the TUI tab shows its terminal'));
+        tell('exited', `${W.agentTitle(session)} exited`);
         return;
       }
       // Text waits in the agent's box, unsent: a draft in the TUI tab, or a message a prompt cut off. Messages from here
@@ -1177,10 +1294,12 @@
         status.replaceChildren(
           h('span', null, h('b', null, 'Not sent'), ` · text waits in ${agent()}'s box: send or clear it in the TUI tab, and messages from here follow`),
           h('button', { type: 'button', class: 'btn btn-sm btn-plain', onclick: openTerminal }, 'TUI tab'));
+        tell('box', `Not sent: text waits in ${agent()}'s box`);
         return;
       }
       status.className = 'chat-status';
       status.replaceChildren();
+      tell('idle', '');
     }
 
     function drawStatus() {
@@ -1279,6 +1398,11 @@
         }
         record = { id, ...answer };
         kept.keep(keyOf(session), record);
+        // A reply written since the last read of this conversation, said once: never the ones already there when it
+        // was first read, or kept from an earlier look.
+        const reply = lastReplyOf(record);
+        if (wasCurrent && reply && reply !== lastReply) speak(`${agent()} replied`);
+        lastReply = reply;
         drawThread(false);
         // The record can end the turn (an interrupt) before the console's state says so: Stop goes with it.
         drawComposer();
@@ -1332,6 +1456,9 @@
     function show(s) {
       el.hidden = !s;
       if (!s) {
+        // Not shown: nothing it said, or was about to, stays in its status region.
+        spoken++;
+        told.textContent = '';
         if (recognition) recognition.abort();
         recognition = null;
         session = null;
@@ -1385,12 +1512,22 @@
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);
+        // The copy's last reply is the one already shown: a first read that answers unchanged must not leave it unknown,
+        // or the next read that adds anything would say it again.
+        lastReply = record ? lastReplyOf(record) : null;
         current = false;
         readError = null;
         readAt = 0;
         threadSigs = [];
         pendingDetailsCheck = false;
         following = true;
+        unseen = false;
+        toldKey = null;
+        quietUntilTold = true;
+        // What the last conversation said, or was about to, is not this one's: a screen reader browsing the region
+        // would find it there.
+        spoken++;
+        told.textContent = '';
         const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);
