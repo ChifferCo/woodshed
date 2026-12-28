@@ -35,6 +35,10 @@
   const KEPT = 8;
   const MAX_FILES = 8;
   const MAX_FILE_MB = 25;
+  // How long a first Esc in the composer waits for the second that stops the agent's turn.
+  const ESC_ARMED_MS = 2000;
+  // A box typed in this recently is being written in: a new question leaves the focus there.
+  const TYPING_MS = 2000;
   const SEND_TIMEOUT_MS = 20_000;
   // A message from another session folds past this, to a few lines and Show all.
   const FOLD_CHARS = 700;
@@ -91,6 +95,27 @@
       if (t.t === 'i') return h('em', null, t.in ? inlineNodes(t.in) : t.v);
       if (t.t === 'a') return h('a', { href: t.href, target: '_blank', rel: 'noopener noreferrer' }, t.v);
       return t.v;
+    });
+  }
+
+  // A file posted to a session's upload route, with what has been sent as it goes: fetch says nothing of an upload's
+  // progress, XMLHttpRequest's `upload.onprogress` does. The same headers and body as the fetch it replaced.
+  // Resolves to {ok, body}: ok false with no body for a network failure.
+  function sendFile(url, file, progress) {
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.setRequestHeader('x-woodshed', '1');
+      xhr.setRequestHeader('content-type', 'application/octet-stream');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total) progress(Math.min(1, e.loaded / e.total)); };
+      xhr.onload = () => {
+        let body = null;
+        try { body = JSON.parse(xhr.responseText); } catch { body = null; }
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, body });
+      };
+      xhr.onerror = () => resolve({ ok: false, body: null });
+      xhr.onabort = xhr.onerror;
+      xhr.send(file);
     });
   }
 
@@ -243,7 +268,7 @@
     const picker = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { attach([...picker.files]); picker.value = ''; } });
     const attachButton = icon('attach', { class: 'chat-icon', title: 'Add a file or a picture', 'aria-label': 'Add a file or a picture', onclick: () => picker.click() });
     const micButton = icon('mic', { class: 'chat-icon', title: 'Dictate', 'aria-label': 'Dictate', hidden: !W.dictation?.available, onclick: () => (recognition ? recognition.stop() : listen()) });
-    const stopButton = icon('stop', { class: 'chat-stop', title: 'Stop the agent\'s turn (Esc in its terminal)', 'aria-label': 'Stop', onclick: interrupt });
+    const stopButton = icon('stop', { class: 'chat-stop', title: 'Stop the agent\'s turn (Esc twice here, or Esc in its terminal)', 'aria-label': 'Stop', onclick: interrupt });
     const sendButton = icon('send', { class: 'chat-send', title: 'Send', 'aria-label': 'Send', onclick: send });
     // The agent's name, for a box whose words do not name it (Home's orchestrator's): elsewhere `Message claude` says it.
     const agentName = h('span', { class: 'chat-agent', hidden: true });
@@ -255,6 +280,16 @@
     field.addEventListener('blur', () => setTimeout(hideMentions, 150));
     // Enter's hint shows while the box has the focus, where the keys are.
     let fieldFocused = false;
+    // Until when a first Esc waits for its second (escPressed).
+    let escArmedUntil = 0;
+    // When the box's text last changed by the person's hand: a question that opens then leaves the focus with it
+    // (focusNewQuestion). Sending empties it without counting.
+    let lastKeyAt = 0;
+    // The open question card last drawn, the one that last took the focus, and whether this conversation's first read
+    // has been drawn (its open question is not a new one).
+    let liveCard = null;
+    let focusedAsk = null;
+    let askSeen = false;
     // The hint alone: drawing the composer again would replace a file chip's × under a click that blurred the box.
     field.addEventListener('focus', () => { fieldFocused = true; drawHint(); });
     field.addEventListener('blur', () => { fieldFocused = false; drawHint(); });
@@ -270,9 +305,29 @@
     field.setAttribute('aria-autocomplete', 'list');
     field.setAttribute('aria-controls', mentionMenu.id);
     field.setAttribute('aria-expanded', 'false');
-    const composer = h('div', { class: 'chat-composer', ondragover: (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }, ondrop: dropped },
-      mentionMenu, mentionLive, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
+    // Over the composer while a file is dragged over it: what letting go does. A drag of text or a link shows nothing.
+    // Enters of a drag with files into the composer or its children, not yet left (ondragleave).
+    let dragDepth = 0;
+    const dropLabel = h('div', { class: 'chat-drop', 'aria-hidden': 'true', hidden: true }, 'Drop to attach');
+    const composer = h('div', {
+      class: 'chat-composer',
+      ondragenter: (e) => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; dropTarget(true); } },
+      ondragover: (e) => { if (hasFiles(e)) { e.preventDefault(); dropTarget(true); } },
+      // Only when the drag leaves the composer: moving over the box or a button in it is a leave of the one before.
+      // Safari gives no relatedTarget on a dragleave, so the enters and leaves are counted too: a leave into a child
+      // follows that child's enter, and the composer is left only once every enter has had its leave.
+      ondragleave: (e) => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 && !composer.contains(e.relatedTarget)) dropTarget(false);
+      },
+      ondrop: dropped,
+    }, dropLabel, mentionMenu, mentionLive, chips, h('div', { class: 'chat-field-wrap' }, fieldMarks, field),
       h('div', { class: 'chat-tools' }, agentName, hint, h('span', { class: 'chat-grow' }), attachButton, micButton, stopButton, sendButton), picker);
+    // A drag that ends anywhere (dropped elsewhere, or Esc) takes the drop target off.
+    if (typeof document !== 'undefined') {
+      document.addEventListener?.('dragend', () => dropTarget(false));
+      document.addEventListener?.('drop', () => dropTarget(false));
+    }
     const el = h('div', { class: 'pane-view is-chat', role: 'tabpanel', hidden: true },
       scroller, h('div', { class: 'chat-foot' }, h('div', { class: 'chat-col chat-foot-col' }, jump, notice, status, composer)), told);
 
@@ -404,6 +459,7 @@
 
     function changed() {
       if (!session) return;
+      lastKeyAt = Date.now();
       keepDraft(session.id, field.value);
       M.keepPicks(storage(), session.id, field.value, pickedHere());
       fit();
@@ -583,9 +639,46 @@
     // Enter sends and Shift+Enter makes a new line, on a keyboard; a phone's Return is a new line, and its Send sends.
     function keydown(e) {
       if (!e.isComposing && mentionKey(e)) return e.preventDefault();
+      if (e.key === 'Escape' && !e.isComposing) return escPressed(e);
+      if (e.key === 'ArrowUp' && !e.isComposing && recall()) return e.preventDefault();
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || narrow.matches) return;
       e.preventDefault();
       send();
+    }
+
+    // ↑ in an empty box, the caret at its start, puts back the person's last message to this conversation, as a
+    // terminal's history does: the last one still waiting, else the last of theirs in the record. It sends nothing. Not
+    // on a phone, whose keyboard has no ↑; the mention list's own ↑ came first (mentionKey).
+    function recall() {
+      if (narrow.matches || field.value || field.selectionStart !== 0) return false;
+      const waiting = pendingOf(session?.id).at(-1)?.text;
+      const last = waiting ?? T.items(ownRecord()?.entries ?? []).findLast((item) => item.kind === 'user' && !T.sessionMessage(item.text))?.text;
+      if (!last) return false;
+      field.value = last;
+      field.setSelectionRange?.(last.length, last.length);
+      changed();
+      return true;
+    }
+
+    // Esc stops the agent's turn, as in its terminal, but only with a second press within ESC_ARMED_MS: the first says
+    // so on the hint line, so one stray Esc never stops a turn. Not while the agent is not working.
+    function escPressed(e) {
+      if (!working()) return;
+      e.preventDefault();
+      // A held Esc repeats its keydown: that is one press, never the second.
+      if (e.repeat) return;
+      const now = Date.now();
+      if (escArmedUntil > now) {
+        escArmedUntil = 0;
+        drawHint();
+        interrupt();
+        return;
+      }
+      escArmedUntil = now + ESC_ARMED_MS;
+      const id = session.id;
+      drawHint();
+      speak(`Press Esc again to stop ${agent()}`);
+      setTimeout(() => { if (id === session?.id) drawHint(); }, ESC_ARMED_MS + 50);
     }
 
     function pasted(e) {
@@ -596,18 +689,28 @@
     }
 
     function dropped(e) {
+      dropTarget(false);
       const list = [...(e.dataTransfer?.files ?? [])];
       if (!list.length) return;
       e.preventDefault();
       attach(list);
     }
 
+    // A drag that carries files (from the computer or another page's): never text or a link.
+    function hasFiles(e) {
+      return [...(e.dataTransfer?.types ?? [])].includes('Files');
+    }
+
+    function dropTarget(on) {
+      if (!on) dragDepth = 0;
+      dropLabel.hidden = !on;
+      composer.classList.toggle('is-drop', on);
+    }
+
     function drawComposer() {
       if (!session) return;
       const id = session.id;
-      chips.replaceChildren(...mine().map((f) => h('span', { class: `chat-chip${f.busy ? ' is-busy' : ''}` },
-        h('span', { class: 'chat-chip-name' }, f.busy ? `${f.name}…` : f.name),
-        h('button', { type: 'button', 'aria-label': `Take off ${f.name}`, onclick: () => { files.set(id, mine().filter((x) => x !== f)); drawComposer(); } }, '×'))));
+      chips.replaceChildren(...mine().map((f) => chip(id, f)));
       chips.hidden = !mine().length;
       const busy = working();
       stopButton.hidden = !busy;
@@ -619,7 +722,33 @@
 
     function drawHint() {
       if (!session) return;
-      hint.textContent = narrow.matches ? '' : working() ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
+      const armed = escArmedUntil > Date.now() && working();
+      hint.textContent = armed ? `Press Esc again to stop ${agent()}` : narrow.matches ? '' : working() ? `Sent when ${agent()} ends this turn` : fieldFocused ? 'Enter to send · Shift+Enter for a new line' : '';
+    }
+
+    // A file waiting to go: its name, and while it uploads the percent sent and a thin bar along its foot. One that did not
+    // go up stays, its words in `bad` and why in its title, with Retry (the same file again) and ×.
+    function chip(id, f) {
+      const pct = Math.round((f.progress ?? 0) * 100);
+      // The state apart from the name, which alone is cut short: a long name keeps its percent or `not added` in view.
+      const state = f.busy ? `${pct}%` : f.failed ? '· not added' : null;
+      const take = h('button', { type: 'button', 'aria-label': `Take off ${f.name}`, onclick: () => { files.set(id, (files.get(id) ?? []).filter((x) => x !== f)); drawComposer(); } }, '×');
+      const retry = f.failed && h('button', { type: 'button', class: 'chat-chip-retry', 'aria-label': `Retry ${f.name}`, onclick: () => upload(id, f) }, 'Retry');
+      const node = h('span', { class: `chat-chip${f.busy ? ' is-busy' : ''}${f.failed ? ' is-failed' : ''}`, title: f.failed ? `Not added: ${f.failed}` : null },
+        h('span', { class: 'chat-chip-name' }, f.name), state && h('span', { class: 'chat-chip-state' }, state), retry, take,
+        f.busy && h('span', { class: 'chat-chip-bar', 'aria-hidden': 'true', style: `width: ${pct}%` }));
+      f.node = node;
+      return node;
+    }
+
+    // The percent sent, set on the chip in place: drawing the composer at each step would take a × from under a click.
+    function drawProgress(id, f) {
+      if (id !== session?.id || !f.node) return;
+      const pct = Math.round(f.progress * 100);
+      const bar = [...f.node.children].find((c) => c.className === 'chat-chip-bar');
+      if (bar) bar.style.width = `${pct}%`;
+      const state = [...f.node.children].find((c) => c.className === 'chat-chip-state');
+      if (state) state.textContent = `${pct}%`;
     }
 
     async function attach(list) {
@@ -629,20 +758,28 @@
       if (mine().length + list.length > MAX_FILES) return W.shell.toast(`At most ${MAX_FILES} files in one message`);
       const big = list.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
       if (big) return W.shell.toast(`${big.name || 'That file'} is over ${MAX_FILE_MB} MB`);
-      await Promise.all(list.map(async (file) => {
-        const entry = { name: file.name || `picture.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '')}`, path: null, busy: true };
+      await Promise.all(list.map((file) => {
+        const entry = { name: file.name || `picture.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '')}`, path: null, file, uploads };
         files.set(id, [...(files.get(id) ?? []), entry]);
-        drawComposer();
-        const res = await fetch(`${uploads}/upload?${new URLSearchParams({ name: entry.name, pane: 'none' })}`, {
-          method: 'POST', headers: { 'x-woodshed': '1', 'content-type': 'application/octet-stream' }, body: file,
-        }).catch(() => null);
-        const body = await res?.json().catch(() => ({}));
-        if (!res?.ok || !body?.path) {
-          W.shell.toast(`${entry.name} not added: ${body?.error || 'the upload failed'}`);
-          files.set(id, (files.get(id) ?? []).filter((f) => f !== entry));
-        } else Object.assign(entry, { path: body.path, busy: false });
-        if (id === session?.id) drawComposer();
+        return upload(id, entry);
       }));
+    }
+
+    // One file up to the session, its chip following: busy with the percent sent, then its path, or failed with why.
+    async function upload(id, entry) {
+      // Already on its way (a double-click on Retry): one upload of it at a time.
+      if (entry.busy) return;
+      Object.assign(entry, { busy: true, failed: null, progress: 0 });
+      if (id === session?.id) drawComposer();
+      const url = `${entry.uploads}/upload?${new URLSearchParams({ name: entry.name, pane: 'none' })}`;
+      const { ok, body } = await sendFile(url, entry.file, (done) => { entry.progress = done; drawProgress(id, entry); });
+      // Taken off meanwhile: nothing to put back.
+      if (!(files.get(id) ?? []).includes(entry)) return;
+      if (!ok || !body?.path) {
+        Object.assign(entry, { busy: false, failed: body?.error || 'the upload failed' });
+        if (id === session?.id) speak(`${entry.name} not added: ${entry.failed}. Retry is on its chip`);
+      } else Object.assign(entry, { path: body.path, busy: false });
+      if (id === session?.id) drawComposer();
     }
 
     function listen() {
@@ -670,6 +807,9 @@
         if (words) field.value = `${field.value.replace(/\s*$/, '')} ${words}`.trimStart();
       }
       const paths = mine().filter((f) => f.path).map((f) => f.path);
+      // A file that did not go up is left out of the message, and said so as it goes: not "sent", which the console may
+      // still refuse.
+      const left = mine().filter((f) => f.failed);
       // As statusd will type it (no control characters), so the bubble is the message the agent's record will hold.
       // Each `@` chip goes as its reference (mentions.cjs): name, link, id and pull request, never its conversation.
       const sentPicks = M.kept(field.value, pickedHere());
@@ -687,7 +827,11 @@
       pending.set(id, [...pendingOf(id), sent]);
       field.value = '';
       keepDraft(id, '');
-      files.delete(id);
+      // A file that did not go up stays in the box with its Retry, to go with the next message (or this one again, if
+      // the console refuses it and puts it back).
+      if (left.length) files.set(id, left);
+      else files.delete(id);
+      if (left.length) W.shell.toast(`Left out of the message: ${left.map((f) => f.name).join(', ')}, which did not upload`, { ms: 6000 });
       picked.delete(id);
       M.keepPicks(storage(), id, '', []);
       hideMentions();
@@ -936,6 +1080,8 @@
       const refreshed = () => {
         if (answers.get(key)?.state === 'refused') answers.delete(key);
       };
+      // A click or its number's key: set in place (sync), so the focus stays where it is and the next key picks again.
+      // A refusal shown under the options goes with the new pick, which draws the card again.
       const pick = (q, qi, oi) => {
         const next = [...(picks.get(key) ?? [])];
         if (q.multiSelect) {
@@ -943,12 +1089,18 @@
           next[qi] = on.includes(oi) ? on.filter((n) => n !== oi) : [...on, oi];
         } else next[qi] = oi;
         picks.set(key, next);
+        const wasRefused = answers.get(key)?.state === 'refused';
         refreshed();
-        drawThread(false);
+        if (wasRefused) drawThread(false);
+        else sync();
+        return isOn(q, qi, oi);
       };
       // Typing marks the own row picked (turned on, for a multi-select one) without drawing the card again, which would
       // take the field from under the person's fingers: the rows and Send are set in place (sync below).
       const rows = [];
+      // Each question's own-answer field, and its group of options, for the number keys (digit below).
+      const ownFields = [];
+      const groups = [];
       let send = null;
       let note = null;
       const noteText = (body) => (body ? `${agent()} gets ${several ? 'them' : 'it'} in its terminal`
@@ -969,7 +1121,7 @@
       const optionRow = (q, qi, oi, label) => {
         const mark = h('span', { class: 'chat-opt-mark', 'aria-hidden': 'true', hidden: !isOn(q, qi, oi) }, '✓');
         const row = h('button', {
-          type: 'button', class: 'chat-opt', 'aria-pressed': isOn(q, qi, oi) ? 'true' : 'false', onclick: () => pick(q, qi, oi),
+          type: 'button', class: 'chat-opt', 'aria-pressed': isOn(q, qi, oi) ? 'true' : 'false', 'data-keep': `opt:${key}:${qi}:${oi}`, onclick: () => pick(q, qi, oi),
         }, h('span', { class: 'chat-opt-n' }, `${oi + 1}.`),
         h('span', { class: 'chat-opt-label' }, label, q.descriptions?.[oi] && h('span', { class: 'chat-opt-desc' }, q.descriptions[oi])), mark);
         rows.push({ q, qi, oi, row, mark });
@@ -1006,6 +1158,7 @@
           },
         });
         input.value = typed[qi] ?? '';
+        ownFields[qi] = input;
         const row = h('div', { class: 'chat-opt chat-opt-own', 'aria-pressed': ownOn(q, qi) ? 'true' : 'false', onclick: () => input.focus() },
           h('span', { class: 'chat-opt-n' }, `${q.options.length + 1}.`), input, mark);
         rows.push({ q, qi, oi: 'own', row, mark });
@@ -1016,8 +1169,10 @@
           const own = sent && T.ownText(typed[qi]) && ownOn(q, qi) && h('li', { class: 'is-picked' }, T.ownText(typed[qi]));
           return (q.options.length > 0 || own) && h('ol', null, ...q.options.map((o, oi) => h('li', { class: sent && isOn(q, qi, oi) ? 'is-picked' : null }, o)), own);
         }
-        return h('div', { class: 'chat-opts', role: 'group', 'aria-label': q.multiSelect ? `${q.question} (pick any)` : q.question },
+        const group = h('div', { class: 'chat-opts', role: 'group', 'aria-label': q.multiSelect ? `${q.question} (pick any)` : q.question },
           ...q.options.map((o, oi) => optionRow(q, qi, oi, o)), ownRow(q, qi));
+        groups[qi] = group;
+        return group;
       };
       const body = T.answerBody(item, chosen, typed);
       const agentTab = (text) => h('button', { type: 'button', class: 'chat-link', onclick: openTerminal }, text);
@@ -1025,17 +1180,46 @@
       if (live) {
         send = h('button', { type: 'button', class: 'btn btn-sm btn-plain chat-ask-send', disabled: !body, onclick: () => sendAnswers(item, key) }, several ? 'Send answers' : 'Send answer');
         note = h('span', { class: 'chat-ask-note' }, noteText(body), ' · or answer in the ', agentTab('TUI tab'));
-        foot = h('div', { class: 'chat-ask-foot' }, send, note);
+        // The number keys, on a keyboard: each option's, and the own answer's row last.
+        const most = Math.max(...item.questions.map((q) => q.options.length + 1));
+        foot = h('div', { class: 'chat-ask-foot' }, send, note, !narrow.matches && h('span', { class: 'chat-ask-keys', 'aria-hidden': 'true' }, `1–${most} to pick`));
       }
+      // A digit while the card or a button in it has the focus picks that option of the question the focus is in (else
+      // the first not answered yet), as a click does: a multi-select's turns on or off. The own answer's number goes to
+      // its field. In that field, as in the composer, a digit is text.
+      const hasAnswer = (q, qi) => {
+        const p = (picks.get(key) ?? [])[qi];
+        return q.multiSelect ? Boolean(p?.length) || Boolean(T.ownText((owns.get(key) ?? [])[qi])) : p !== undefined && p !== null;
+      };
+      const digit = (e) => {
+        if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        if (ownFields.includes(e.target)) return;
+        const inGroup = groups.findIndex((g) => g?.contains(e.target));
+        const unanswered = item.questions.findIndex((q, qi) => !hasAnswer(q, qi));
+        const qi = inGroup !== -1 ? inGroup : Math.max(0, unanswered);
+        const q = item.questions[qi];
+        const n = Number(e.key);
+        if (n <= q.options.length) {
+          e.preventDefault();
+          speak(pick(q, qi, n - 1) ? `Picked ${n}` : `Took off ${n}`);
+        } else if (n === q.options.length + 1 && ownFields[qi]) {
+          e.preventDefault();
+          ownFields[qi].focus();
+        }
+      };
       const refused = sent?.state === 'refused' && !item.answered && !item.declined
         && h('p', { class: 'chat-ask-error', role: 'alert' }, `Not answered: ${sent.error}. `, agentTab('Answer in the TUI tab'));
-      return h('div', { class: `chat-ask${live ? ' is-open' : ''}` },
+      const card = h('div', live ? {
+        class: 'chat-ask is-open', role: 'group', 'aria-label': `${agent()} asks`, tabindex: '-1', 'data-keep': `ask:${key}`, onkeydown: digit,
+      } : { class: 'chat-ask' },
         h('div', { class: 'chat-ask-head' }, h('b', null, `${agent()} asks`), h('span', { class: 'chat-ask-state' }, said)),
         // The question as claude wrote it, markdown and all: a plan put to the person is paragraphs, lists and code.
         ...item.questions.map((q, qi) => h('div', { class: 'chat-ask-q' },
           h('div', { class: 'chat-said chat-ask-text' }, markdownNodes(q.question)),
           q.multiSelect && h('p', { class: 'chat-ask-many' }, 'Pick any'), optionList(q, qi))),
         refused, foot);
+      if (live) liveCard = { key, node: card };
+      return card;
     }
 
     async function sendAnswers(item, key) {
@@ -1255,7 +1439,7 @@
             const again = [...thread.querySelectorAll('[data-keep]')].find((n) => n.dataset.keep === typing.dataset.keep);
             if (again) {
               again.focus({ preventScroll: true });
-              if (caret[0] !== null) again.setSelectionRange(caret[0], caret[1]);
+              if (typeof caret[0] === 'number' && typeof again.setSelectionRange === 'function') again.setSelectionRange(caret[0], caret[1]);
             }
           }
         }
@@ -1269,6 +1453,31 @@
         updating = false;
       }
       drawJump();
+      focusNewQuestion();
+    }
+
+    // A question that opens while the conversation is shown takes the focus, for its number keys, unless the person is
+    // writing: the box holds text, or was typed in a moment ago. Never from somewhere else on the page, and not on a
+    // phone, which has no number keys to pick with. The one open when the conversation was first read is not new.
+    function focusNewQuestion() {
+      const node = liveCard?.node;
+      const key = node && thread.contains(node) ? liveCard.key : null;
+      if (!askSeen) {
+        if (!ownRecord()) return;
+        askSeen = true;
+        focusedAsk = key;
+        return;
+      }
+      if (!key || key === focusedAsk) return;
+      // Typed in a moment ago with nothing in the box: asked again at the next draw, once the typing has stopped.
+      if (!field.value.trim() && Date.now() - lastKeyAt < TYPING_MS) return;
+      focusedAsk = key;
+      if (narrow.matches || el.hidden || field.value.trim()) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !el.contains(active)) return;
+      // Already in the card (its own answer's field, put there before this read): the focus stays where it is.
+      if (node.contains(active)) return;
+      node.focus({ preventScroll: true });
     }
 
     // Over the composer: what the agent is doing, as a word. Yellow only when it waits on the person.
@@ -1480,6 +1689,8 @@
             record = { ...record, savedAt: answer.savedAt };
             drawStatus();
           }
+          // A question held back while the box was typed in takes the focus once the typing stops.
+          focusNewQuestion();
           return;
         }
         record = { id, ...answer };
@@ -1609,6 +1820,11 @@
         pendingDetailsCheck = false;
         following = true;
         unseen = false;
+        escArmedUntil = 0;
+        // The question open when a conversation is shown is not a new one: only one that opens after takes the focus.
+        focusedAsk = null;
+        askSeen = false;
+        dropTarget(false);
         toldKey = null;
         quietUntilTold = true;
         // What the last conversation said, or was about to, is not this one's: a screen reader browsing the region

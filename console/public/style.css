@@ -2088,6 +2088,9 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-diff-foot { margin: 0; padding: 8px 12px 9px; font-size: 12.5px; color: var(--sub); }
 /* What the agent asked: its own card, out of the work log, answered in the terminal. */
 .chat-ask { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); font-size: 14px; }
+/* An open question needs the person: a 3px wait rule on its left, as a message from another session has a slate one.
+   Closed cards keep the plain border. */
+.chat-ask.is-open { border-left: 3px solid var(--wait); }
 .chat-ask-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 12.5px; color: var(--sub); }
 .chat-ask-head b { color: var(--ink); }
 .chat-ask-state { font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
@@ -2115,6 +2118,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-ask-many { margin: 0 0 4px; font-size: 12.5px; color: var(--meta); }
 .chat-ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 .chat-ask-note { font-size: 12px; color: var(--meta); }
+/* The number keys' hint, at the foot's right; never on a phone (chat.js draws none there either). */
+.chat-ask-keys { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--meta); }
 .chat-ask-error { margin: 8px 0 0; font-size: 12.5px; color: var(--bad); }
 .chat-link { padding: 0; border: 0; background: none; color: var(--slate); font: inherit; font-weight: 600; cursor: pointer; }
 .chat-link:hover { text-decoration: underline; }
@@ -2178,9 +2183,23 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-send:disabled { background: var(--chip-count); color: var(--meta); cursor: default; }
 .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chat-chip { display: flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; padding: 1px 2px 1px 9px; border-radius: 8px; background: var(--chip-count); font-family: var(--mono); font-size: 12px; color: var(--ink); }
-.chat-chip.is-busy { color: var(--meta); }
+.chat-chip { position: relative; overflow: hidden; }
+.chat-chip.is-busy { color: var(--sub); }
 .chat-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its percent, or `· not added`, after the name: never cut, so only a long name is. */
+.chat-chip-state { flex: none; padding-left: 0.5ch; white-space: nowrap; }
 .chat-chip button { padding: 0 6px; border: 0; background: none; color: var(--sub); font-size: 15px; cursor: pointer; }
+/* While a file uploads: how much has gone, a thin slate bar along the chip's foot (and the percent in its words), set
+   straight to each reported step, with no motion of its own. */
+.chat-chip-bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--slate); }
+/* One that did not go up: its words in bad, why in its title, and Retry beside the ×. */
+.chat-chip.is-failed { color: var(--bad); }
+.chat-chip .chat-chip-retry { padding: 0 4px 0 6px; color: var(--slate); font-family: "Red Hat Display", system-ui, sans-serif; font-size: 11.5px; font-weight: 600; }
+.chat-chip .chat-chip-retry:hover { text-decoration: underline; }
+/* A file dragged over the composer: a dashed amber border (its focus colour) and what letting go does, centred. */
+.chat-composer.is-drop { border-style: dashed; border-color: var(--amber); }
+.chat-drop { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; border-radius: inherit; background: color-mix(in srgb, var(--ground) 88%, transparent); color: var(--ink); font-size: 13.5px; font-weight: 600; pointer-events: none; }
+.chat-drop[hidden] { display: none; }
 /* `@` a session (chat.js, mentions.cjs, components/SessionMention). A picked session is a chip in the box: the box's text is clear over a copy
    of it (.chat-field-marks), whose chips are slate on slate-tint, padded by a shadow so no letter moves. */
 .chat-composer { position: relative; }
@@ -2248,6 +2267,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   /* Room for a finger: 40px buttons, and taller options, chips' × and Copy. */
   :where(html:not(.is-tile)) :is(.chat-icon, .chat-send, .chat-stop) { width: 40px; height: 40px; border-radius: 10px; }
   :where(html:not(.is-tile)) .chat-opt { padding: 10px 12px; }
+  :where(html:not(.is-tile)) .chat-ask-keys { display: none; }
+  :where(html:not(.is-tile)) .chat-chip .chat-chip-retry { min-height: 30px; padding: 0 8px; }
   :where(html:not(.is-tile)) .chat-chip button { min-width: 32px; min-height: 30px; }
   :where(html:not(.is-tile)) .chat-copy { padding: 8px 10px; }
   :where(html:not(.is-tile)) .chat-item-foot { position: static; opacity: 1; pointer-events: auto; height: auto; margin-top: -2px; }

@@ -69,7 +69,8 @@ function makeDom(chatOpts = {}, domOpts = {}) {
         return false;
       },
       querySelectorAll() { return []; },
-      focus() {},
+      // With domOpts.trackFocus, focus() moves the document's activeElement, for what takes the focus.
+      focus() { if (domOpts.trackFocus) document.activeElement = this; },
       get textContent() { return textOf(this); },
       set textContent(v) { this.children = [String(v)]; },
     };
@@ -135,8 +136,19 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     },
   };
 
+  // XMLHttpRequest, as the composer's uploads use it: each request is kept for the test to move (progress) and answer.
+  const xhrs = [];
+  class XMLHttpRequest {
+    constructor() { this.headers = {}; this.upload = {}; this.status = 0; this.responseText = ''; xhrs.push(this); }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader(k, v) { this.headers[k] = v; }
+    send(body) { this.body = body; }
+    progress(loaded, total) { this.upload.onprogress?.({ lengthComputable: true, loaded, total }); }
+    respond(status, body) { this.status = status; this.responseText = JSON.stringify(body); this.onload?.(); }
+  }
+
   const context = {
-    window, document, navigator: domOpts.navigator ?? {}, console, crypto, location: { origin: 'http://localhost:7690' }, ResizeObserver, AbortSignal, AbortController, DOMException,
+    window, document, XMLHttpRequest, URLSearchParams, navigator: domOpts.navigator ?? {}, console, crypto, location: { origin: 'http://localhost:7690' }, ResizeObserver, AbortSignal, AbortController, DOMException,
     requestAnimationFrame: (fn) => rafQueue.push(fn),
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout() {},
@@ -173,7 +185,8 @@ function makeDom(chatOpts = {}, domOpts = {}) {
   };
 
   return {
-    chat, scroller, threadEl, posted, toasts, find, findAll,
+    chat, scroller, threadEl, posted, toasts, find, findAll, xhrs, document,
+    fireDoc(type, e = {}) { for (const fn of docListeners.get(type) ?? []) fn(e); },
     setTranscript(a) { nextAnswer = a; },
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts, tick() { for (const fn of intervals) fn(); },
@@ -452,7 +465,7 @@ test('marks between two messages go to marksRun as one run, and opening one of i
   env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
   chat.show({ id: 's8', status: 'running', state: 'done', kind: 'task', owner: 'local' });
   await env.flush();
-  assert.deepEqual(threadEl.children.map((c) => (c.className === 'run' ? c.textContent : c.className)), ['chat-user', 'ab', 'chat-said', 'cd']);
+  assert.deepEqual(threadEl.children.map((c) => (c.className === 'run' ? c.textContent : c.className)), ['chat-note chat-day', 'chat-user', 'ab', 'chat-reply', 'cd']);
   assert.ok(runs.includes('ab') && runs.includes('cd'), 'each run between two messages is handed over whole');
   assert.equal(scroller.scrollTop, 900);
   // The person opens a fold in the last run, which grows the thread by 400px.
@@ -1345,4 +1358,325 @@ test('a thread left open past midnight says Yesterday for what was Today, with n
   clock.ms = new Date(2026, 0, 6, 0, 1).getTime();
   env.tick();
   assert.equal(find(threadEl, 'chat-day').textContent, `Yesterday · ${time}`);
+});
+
+// ---- Answering and files: number keys on a question, ↑ to bring a message back, Esc twice to stop, upload progress and
+// Retry, and the drop target.
+
+const askEntries = (multiSelect = false) => [
+  { role: 'user', text: 'Pick a backoff', at: '2026-01-01T00:00:00Z' },
+  { role: 'tool', tool: 'AskUserQuestion', at: '2026-01-01T00:00:05Z', questions: [{ question: 'Which backoff?', options: ['5 s', '2 s', 'Jitter'], ...(multiSelect && { multiSelect: true }) }] },
+];
+const key = (k, target, extra = {}) => ({ key: k, target, preventDefault() { this.prevented = true; }, ...extra });
+
+test('a digit picks that option of the open question in place, as a click does, and says so', async () => {
+  const env = makeDom({}, { narrow: false });
+  const { chat, threadEl, find, findAll } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: askEntries() });
+  chat.show({ id: 'q1', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+  const card = find(threadEl, 'chat-ask');
+  assert.equal(card.className, 'chat-ask is-open');
+  assert.equal(card.attrs.tabindex, '-1');
+  assert.equal(find(card, 'chat-ask-keys').textContent, '1–4 to pick');
+  const rows = findAll(card, 'chat-opt');
+  const e = key('2', card);
+  card.onkeydown(e);
+  assert.equal(e.prevented, true);
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['false', 'true', 'false', 'false']);
+  assert.equal(find(threadEl, 'chat-ask'), card, 'set in place: the card is not drawn again, so the focus stays');
+  await env.flush();
+  assert.equal(chat.el.children.at(-1).textContent, 'Picked 2');
+  // From a button in the card, too; Ctrl with a digit, and 9, pick nothing.
+  card.onkeydown(key('3', rows[0]));
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['false', 'false', 'true', 'false']);
+  card.onkeydown(key('1', card, { ctrlKey: true }));
+  card.onkeydown(key('9', card));
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['false', 'false', 'true', 'false']);
+});
+
+test('a digit toggles a multi-select option, the own row\'s number focuses its field, and digits typed there stay text', async () => {
+  const env = makeDom({}, { narrow: false, trackFocus: true });
+  const { chat, threadEl, find, findAll, document } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: askEntries(true) });
+  chat.show({ id: 'q2', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+  const card = find(threadEl, 'chat-ask');
+  const rows = findAll(card, 'chat-opt');
+  card.onkeydown(key('1', card));
+  card.onkeydown(key('3', card));
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['true', 'false', 'true', 'false']);
+  card.onkeydown(key('1', card));
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['false', 'false', 'true', 'false']);
+  await env.flush();
+  assert.equal(chat.el.children.at(-1).textContent, 'Took off 1');
+  const own = find(card, 'chat-opt-own-field');
+  card.onkeydown(key('4', card));
+  assert.equal(document.activeElement, own);
+  const typed = key('2', own);
+  card.onkeydown(typed);
+  assert.equal(typed.prevented, undefined, 'a digit in the own answer\'s field is text');
+  assert.deepEqual(rows.map((r) => r.attrs['aria-pressed']), ['false', 'false', 'true', 'false']);
+});
+
+test('the keys hint is not drawn on a phone', async () => {
+  const env = makeDom();
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: askEntries() });
+  env.chat.show({ id: 'q3', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(env.find(env.threadEl, 'chat-ask-keys'), null);
+});
+
+test('a question that opens while the conversation is shown takes the focus, unless the box is being written in', async () => {
+  const work = [{ role: 'user', text: 'Pick a backoff', at: '2026-01-01T00:00:00Z' }, { role: 'tool', tool: 'Read', text: 'a.mjs', at: '2026-01-01T00:00:02Z' }];
+  const env = makeDom({}, { narrow: false, trackFocus: true });
+  const { chat, threadEl, find, document } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: work });
+  chat.show({ id: 'q4', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  document.activeElement = null;
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: askEntries() });
+  chat.show({ id: 'q4', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await env.flush();
+  await env.flush();
+  assert.equal(document.activeElement, find(threadEl, 'chat-ask'));
+
+  // Held back by typing, then the person puts the caret in the card's own field before the next read: it stays there.
+  const early = makeDom({}, { narrow: false, trackFocus: true });
+  early.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: work });
+  early.chat.show({ id: 'q7', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await early.flush();
+  const box = early.find(early.chat.el, 'chat-field');
+  box.value = 'x';
+  box.oninput();
+  box.value = '';
+  early.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: askEntries() });
+  early.chat.show({ id: 'q7', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await early.flush();
+  await early.flush();
+  const card = early.find(early.threadEl, 'chat-ask');
+  assert.notEqual(early.document.activeElement, card, 'typed in a moment ago: not yet');
+  const own = early.find(card, 'chat-opt-own-field');
+  own.focus();
+  early.chat.show({ id: 'q7', status: 'running', state: 'needs-you', kind: 'task', owner: 'local', at: 1 });
+  await new Promise((r) => setTimeout(r, 2100));
+  early.tick();
+  await early.flush();
+  await early.flush();
+  assert.equal(early.document.activeElement, own, 'the caret stays in the own answer\'s field');
+
+  // One open when the conversation is first shown is not new.
+  const shown = makeDom({}, { narrow: false, trackFocus: true });
+  shown.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: askEntries() });
+  shown.chat.show({ id: 'q5', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await shown.flush();
+  await shown.flush();
+  assert.notEqual(shown.document.activeElement, shown.find(shown.threadEl, 'chat-ask'));
+
+  // Text in the box: the focus stays where the person writes.
+  const writing = makeDom({}, { narrow: false, trackFocus: true });
+  writing.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: work });
+  writing.chat.show({ id: 'q6', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await writing.flush();
+  const field = writing.find(writing.chat.el, 'chat-field');
+  writing.document.activeElement = field;
+  field.value = 'half a thought';
+  writing.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: askEntries() });
+  writing.chat.show({ id: 'q6', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await writing.flush();
+  await writing.flush();
+  assert.equal(writing.document.activeElement, field);
+});
+
+test('↑ in an empty box brings back the last message, the waiting one first, and sends nothing; not on a phone', async () => {
+  const entries = [
+    { role: 'user', text: 'First message', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Reply', at: '2026-01-01T00:00:05Z' },
+    { role: 'user', text: 'Make it back off for longer', at: '2026-01-01T00:00:10Z' },
+    { role: 'assistant', text: 'Done', at: '2026-01-01T00:00:15Z' },
+  ];
+  const env = makeDom({}, { narrow: false });
+  const { chat, find, posted } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show({ id: 'u1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const field = find(chat.el, 'chat-field');
+  field.value = '';
+  field.selectionStart = 0;
+  const e = key('ArrowUp', field);
+  field.onkeydown(e);
+  assert.equal(field.value, 'Make it back off for longer');
+  assert.equal(e.prevented, true);
+  assert.equal(posted.length, 0, 'nothing is sent');
+  // A box with text, or the caret past its start, keeps ↑ for moving the caret.
+  field.selectionStart = 5;
+  const moved = key('ArrowUp', field);
+  field.onkeydown(moved);
+  assert.equal(moved.prevented, undefined);
+
+  // A message sent from here that the record does not hold yet comes back first.
+  field.value = 'Then open the pull request';
+  field.onkeydown(key('Enter', field));
+  await env.flush();
+  assert.equal(field.value, '');
+  field.selectionStart = 0;
+  field.onkeydown(key('ArrowUp', field));
+  assert.equal(field.value, 'Then open the pull request');
+  assert.equal(posted.filter((p) => p.url.endsWith('/send')).length, 1);
+
+  const phone = makeDom();
+  phone.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  phone.chat.show({ id: 'u2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await phone.flush();
+  const box = phone.find(phone.chat.el, 'chat-field');
+  box.selectionStart = 0;
+  box.onkeydown(key('ArrowUp', box));
+  assert.equal(box.value, '');
+});
+
+test('Esc stops the turn only with a second press within 2 s, says so first, and does nothing while the agent is not working', async () => {
+  const clock = { ms: Date.parse('2026-01-01T00:01:00Z') };
+  const env = makeDom({}, { narrow: false, clock });
+  const { chat, find, posted } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Go', at: '2026-01-01T00:00:50Z' }] });
+  chat.show({ id: 'e1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  const field = find(chat.el, 'chat-field');
+  const hint = find(chat.el, 'chat-hint');
+  assert.equal(find(chat.el, 'chat-stop').attrs.title, 'Stop the agent\'s turn (Esc twice here, or Esc in its terminal)');
+  const interrupts = () => posted.filter((p) => p.url.endsWith('/interrupt')).length;
+  field.onkeydown(key('Escape', field));
+  assert.equal(hint.textContent, 'Press Esc again to stop claude');
+  assert.equal(interrupts(), 0, 'one Esc stops nothing');
+  field.onkeydown(key('Escape', field, { repeat: true }));
+  assert.equal(interrupts(), 0, 'a held Esc\'s repeats are not a second press');
+  await env.flush();
+  assert.equal(chat.el.children.at(-1).textContent, 'Press Esc again to stop claude');
+  // Past the 2 s: the hint goes back, and the next Esc is a first one again.
+  clock.ms += 2100;
+  await env.flush();
+  assert.equal(hint.textContent, 'Sent when claude ends this turn');
+  field.onkeydown(key('Escape', field));
+  assert.equal(interrupts(), 0);
+  clock.ms += 500;
+  field.onkeydown(key('Escape', field));
+  await env.flush();
+  assert.equal(interrupts(), 1);
+
+  const idle = makeDom({}, { narrow: false });
+  idle.chat.show({ id: 'e2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await idle.flush();
+  const box = idle.find(idle.chat.el, 'chat-field');
+  const esc = key('Escape', box);
+  box.onkeydown(esc);
+  box.onkeydown(key('Escape', box));
+  assert.equal(esc.prevented, undefined);
+  assert.equal(idle.posted.length, 0);
+  assert.equal(idle.find(idle.chat.el, 'chat-hint').textContent, '');
+});
+
+test('an upload shows its percent and bar, a failed one stays with Retry, and Send leaves it out and says so', async () => {
+  const env = makeDom({}, { narrow: false });
+  const { chat, find, findAll, posted, toasts, xhrs } = env;
+  chat.show({ id: 'f1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const composer = find(chat.el, 'chat-composer');
+  const field = find(chat.el, 'chat-field');
+  const file = { name: 'build.log', size: 1000, type: 'text/plain' };
+  composer.ondrop({ dataTransfer: { types: ['Files'], files: [file] }, preventDefault() {} });
+  assert.equal(xhrs.length, 1);
+  assert.equal(xhrs[0].method, 'POST');
+  assert.equal(xhrs[0].url, '/api/sessions/f1/upload?name=build.log&pane=none');
+  assert.deepEqual(xhrs[0].headers, { 'x-woodshed': '1', 'content-type': 'application/octet-stream' });
+  assert.equal(xhrs[0].body, file);
+  const chip = () => find(chat.el, 'chat-chip');
+  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '0%');
+  xhrs[0].progress(420, 1000);
+  assert.equal(find(chip(), 'chat-chip-name').textContent, 'build.log', 'only the name is cut short');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '42%');
+  assert.equal(find(chip(), 'chat-chip-bar').style.width, '42%');
+  // Send waits for it.
+  field.value = 'Here it is';
+  field.onkeydown(key('Enter', field));
+  assert.equal(posted.length, 0);
+  assert.match(toasts.at(-1), /still uploading/);
+
+  xhrs[0].respond(507, { error: 'the session\'s disk is full' });
+  await env.flush();
+  await env.flush();
+  assert.equal(chip().className, 'chat-chip is-failed');
+  assert.equal(chip().attrs.title, 'Not added: the session\'s disk is full');
+  assert.equal(find(chip(), 'chat-chip-state').textContent, '· not added');
+  assert.equal(find(chip(), 'chat-chip-bar'), null);
+  assert.equal(chat.el.children.at(-1).textContent, 'build.log not added: the session\'s disk is full. Retry is on its chip');
+
+  // Retry sends the same file again, once for a double-click, and it goes up this time.
+  const retry = find(chip(), 'chat-chip-retry');
+  retry.onclick();
+  retry.onclick();
+  assert.equal(xhrs.length, 2);
+  assert.equal(xhrs[1].body, file);
+  assert.equal(chip().className, 'chat-chip is-busy');
+  xhrs[1].respond(200, { path: '/tmp/uploads/build.log' });
+  await env.flush();
+  assert.equal(chip().className, 'chat-chip');
+  assert.equal(find(chip(), 'chat-chip-retry'), null);
+  assert.equal(find(chip(), 'chat-chip-state'), null);
+
+  // A second file fails: Send goes with the one that went up, leaves the failed one out, and says so.
+  composer.ondrop({ dataTransfer: { types: ['Files'], files: [{ name: 'shot.png', size: 10, type: 'image/png' }] }, preventDefault() {} });
+  xhrs[2].respond(500, {});
+  await env.flush();
+  assert.equal(findAll(chat.el, 'chat-chip').length, 2);
+  field.onkeydown(key('Enter', field));
+  await env.flush();
+  const sent = posted.find((p) => p.url.endsWith('/send'));
+  assert.equal(sent.body.text, 'Here it is\n/tmp/uploads/build.log');
+  assert.equal(toasts.at(-1), 'Left out of the message: shot.png, which did not upload');
+  // It stays in the box with Retry, for the next message; the one that went up has gone with this one.
+  assert.deepEqual(findAll(chat.el, 'chat-chip').map((c) => find(c, 'chat-chip-name').textContent), ['shot.png']);
+  assert.ok(find(chip(), 'chat-chip-retry'));
+});
+
+test('a drag with files over the composer shows the drop target, gone on leaving it, on drop and on dragend; a text drag shows nothing', async () => {
+  const env = makeDom({}, { narrow: false });
+  const { chat, find } = env;
+  chat.show({ id: 'd1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  const composer = find(chat.el, 'chat-composer');
+  const label = find(chat.el, 'chat-drop');
+  const field = find(chat.el, 'chat-field');
+  const files = { types: ['Files'], files: [] };
+  const drag = (type, dataTransfer, extra = {}) => {
+    const e = { dataTransfer, preventDefault() { this.prevented = true; }, ...extra };
+    composer[`on${type}`](e);
+    return e;
+  };
+  assert.equal(label.hidden, true);
+  assert.equal(label.textContent, 'Drop to attach');
+  const text = drag('dragenter', { types: ['text/plain', 'text/uri-list'] });
+  drag('dragover', { types: ['text/plain', 'text/uri-list'] });
+  assert.equal(label.hidden, true, 'text or a link: nothing');
+  assert.equal(text.prevented, undefined);
+  assert.equal(drag('dragenter', files).prevented, true);
+  assert.equal(label.hidden, false);
+  drag('dragleave', files, { relatedTarget: field });
+  assert.equal(label.hidden, false, 'onto a child of the composer: still over it');
+  drag('dragleave', files, { relatedTarget: null });
+  assert.equal(label.hidden, true);
+  drag('dragover', files);
+  env.fireDoc('dragend');
+  assert.equal(label.hidden, true);
+  drag('dragover', files);
+  drag('drop', files);
+  assert.equal(label.hidden, true);
+  // Safari's dragleave has no relatedTarget: into a child (its enter first, then the composer's leave) it stays; out of
+  // the child and the composer, it goes.
+  drag('dragenter', files);
+  drag('dragenter', files, { target: field });
+  drag('dragleave', files, { relatedTarget: null });
+  assert.equal(label.hidden, false, 'still over a child of the composer');
+  drag('dragleave', files, { relatedTarget: null });
+  assert.equal(label.hidden, true);
 });
