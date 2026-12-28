@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import http from 'node:http';
-import net from 'node:net';
 
 import { createAppPorts, parseAppPorts, requireAppPortsSafe } from './appPorts.mjs';
 import { createConsoleUpgrade, createHandler } from './server.mjs';
@@ -55,15 +54,6 @@ function listen(server, port = 0) {
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-function freePort() {
-  return new Promise((resolve) => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
 function request(port, path, { method = 'GET', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
@@ -93,25 +83,28 @@ async function consoleWithAppPorts(t) {
   const statusPort = await listen(statusd);
   const session = { id: '0a1b2c3d', status: 'running', kind: 'pr', app: 'running', token: 'tok', terminalToken: 'term', endpoint: { host: '127.0.0.1', termPort: 1, statusPort } };
   const fleet = { sessions: () => [session], find: (id) => (id === session.id ? session : null), stop: async () => {}, slackWaiting: () => new Set() };
-  const appPortList = [await freePort(), await freePort()];
+  // The app ports' servers listen first, on ports the system picks, and the config names those: a port picked, let go
+  // and bound again can be another test's by then.
+  let handle;
+  let upgrade;
+  const servers = [statusd];
+  const serve = async (port) => {
+    const server = http.createServer((req, res) => { handle(req, res); });
+    server.on('upgrade', (...args) => upgrade(...args));
+    servers.push(server);
+    return listen(server, port);
+  };
+  t.after(() => servers.forEach((s) => s.close()));
+  const appPortList = [await serve(0), await serve(0)];
   const config = {
     host: '127.0.0.1', port: 0, publicUrl: 'https://mac.tail1.ts.net', extraHosts: [], repo: 'o/r', label: 'woodshed',
     projects: [{ name: 'r', repo: 'o/r', default: true }],
     maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1, askIdleMs: 1 }, appDomain: '', appPorts: appPortList,
   };
   const appPorts = createAppPorts({ store: store(), config, isActive: (id) => fleet.find(id)?.status === 'running' });
-  const handle = createHandler({ config, fleet, appPorts });
-  const upgrade = createConsoleUpgrade({ config, fleet, appPorts });
-  const servers = [statusd];
-  const serve = async (port) => {
-    const server = http.createServer((req, res) => { handle(req, res); });
-    server.on('upgrade', upgrade);
-    servers.push(server);
-    return listen(server, port);
-  };
+  handle = createHandler({ config, fleet, appPorts });
+  upgrade = createConsoleUpgrade({ config, fleet, appPorts });
   const consolePort = await serve(0);
-  for (const p of appPortList) await serve(p);
-  t.after(() => servers.forEach((s) => s.close()));
   return { consolePort, appPortList, session };
 }
 

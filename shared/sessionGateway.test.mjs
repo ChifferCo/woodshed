@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 
 import net from 'node:net';
 
+import { holdPort } from '../test/heldPort.mjs';
 import { parseOutbound, parsePorts, startGateway } from './sessionGateway.mjs';
 
 test('the gateway carries each port to the one place it names, and refuses a list it cannot carry', async (t) => {
   const target = net.createServer((s) => s.end('from the console'));
   await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
   t.after(() => target.close());
-  const free = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+  // The gateway binds the port it is given: one held until the test ends, so no other test takes it meanwhile.
+  const held = holdPort();
+  t.after(() => held.close());
+  const free = held.handOver();
   const servers = await startGateway({ routes: [{ listen: free, host: '127.0.0.1', port: target.address().port }] });
   t.after(() => servers.forEach((s) => s.close()));
   const said = await new Promise((resolve, reject) => {

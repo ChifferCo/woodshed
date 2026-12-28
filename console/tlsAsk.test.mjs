@@ -90,15 +90,6 @@ test('the handler answers 200 only for a loopback GET of an allowed name, and lo
   assert.equal(asked.at(-1).refused, 6, 'the refusals counted since the last line, this one included');
 });
 
-function freePort() {
-  return new Promise((resolve) => {
-    const probe = http.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
 function status(port, domain, headers = {}) {
   return new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port, path: `/tls-ask?domain=${domain}`, headers }, (res) => {
@@ -111,7 +102,7 @@ function status(port, domain, headers = {}) {
 test('startTlsAsk listens on loopback only, and not at all without a port', async (t) => {
   t.mock.method(console, 'log', () => {});
   assert.equal(await startTlsAsk({ config: { ...config, tlsAskPort: null }, sessions }), null);
-  const server = await startTlsAsk({ config: { ...config, tlsAskPort: await freePort() }, sessions });
+  const server = await startTlsAsk({ config: { ...config, tlsAskPort: 0 }, sessions });
   t.after(() => server.close());
   assert.equal(server.address().address, '127.0.0.1');
   assert.equal(await status(server.address().port, '0a1b2c3d.woodshed.203-0-113-10.sslip.io'), 200);

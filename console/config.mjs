@@ -355,7 +355,9 @@ function guardedNetwork(env) {
 
 export function loadConfig(env = process.env, { readGhToken = true } = {}) {
   refuseRetiredNames(env);
-  const port = number(envValue(env, 'PORT'), 7690);
+  // 0 lets the system pick a free port, which the console's listening line says: for tests, which start consoles side
+  // by side and must never hand one a port another may have taken meanwhile.
+  const port = envValue(env, 'PORT') === '0' ? 0 : number(envValue(env, 'PORT'), 7690);
   const publicUrl = (envValue(env, 'PUBLIC_URL') || `http://localhost:${port}`).replace(/\/+$/, '');
   const sessionEnv = readSessionEnv(envValue(env, 'SESSION_ENV_FILE'));
   const app = githubApp(env);
