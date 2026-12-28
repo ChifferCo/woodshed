@@ -1474,6 +1474,9 @@
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);
+        // The copy's last reply is the one already shown: a first read that answers unchanged must not leave it unknown,
+        // or the next read that adds anything would say it again.
+        lastReply = record ? lastReplyOf(record) : null;
         current = false;
         readError = null;
         readAt = 0;
@@ -1481,7 +1484,6 @@
         pendingDetailsCheck = false;
         following = true;
         unseen = false;
-        lastReply = null;
         const label = placeholder(agent());
         field.placeholder = label;
         field.setAttribute('aria-label', label);

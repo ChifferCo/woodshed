@@ -862,3 +862,36 @@ test('a work log\'s call opens to its whole text on a click, and stays open thro
   again.children[0].onclick();
   assert.equal(again.className, 'chat-tool');
 });
+
+test('coming back to a conversation drawn from the page\'s copy, a read that adds no reply says nothing', async () => {
+  const env = makeDom();
+  const { chat, scroller, findAll } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  const entries = [
+    { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' },
+    { role: 'assistant', text: 'Hello', at: '2026-01-01T00:00:05Z' },
+  ];
+  const s1 = { id: 'k1', status: 'running', state: 'done', kind: 'task', owner: 'local' };
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries });
+  chat.show(s1);
+  await env.flush();
+  await env.flush();
+
+  // Another conversation, then back: s1 is drawn from the copy kept, and its first read answers unchanged.
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Other', at: '2026-01-01T00:00:00Z' }] });
+  chat.show({ id: 'k2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  env.setTranscript({ unchanged: true });
+  chat.show(s1);
+  await env.flush();
+  await env.flush();
+  told.textContent = 'nothing yet';
+
+  // The next read adds a tool call and no reply: nothing is said.
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: [...entries, { role: 'tool', tool: 'Bash', text: 'ls', at: '2026-01-01T00:00:09Z' }] });
+  await env.flush();
+  await env.flush();
+  assert.equal(told.textContent, 'nothing yet');
+});
