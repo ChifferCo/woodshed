@@ -206,7 +206,23 @@ function ran(tool, input, failed = false) {
 // Seed a primary pane's example conversation. A fresh session or an extra pane starts with its own first message.
 const fresh = process.env.DEV_CHAT_AGENT_FRESH === '1' || Boolean(process.env.WOODSHED_AGENT_ID);
 if (format === 'codex' && !fresh) write({ timestamp: now(), type: 'session_meta', payload: { id, cwd: repo } });
+if (!fresh && Number(process.env.DEV_CHAT_AGENT_LONG) > 0) longHistory(Number(process.env.DEV_CHAT_AGENT_LONG));
 if (!fresh) pastConversation();
+// A long conversation before the example one (DEV_CHAT_AGENT_LONG turns, devChatSession.mjs's `longHistory`): five
+// entries a turn, the person's message, three tool calls and a reply, from six days ago up to the example's start. Past
+// the newest 300 entries a read answers, for the Chat's Load earlier messages.
+function longHistory(turns) {
+  const from = 6 * 24 * 3_600_000;
+  const to = 27 * 3_600_000;
+  for (let n = 1; n <= turns; n++) {
+    backdate = from - ((from - to) * (n - 1)) / turns;
+    said('user', `Turn ${n}: check delivery ${n}'s retries`);
+    ran('Read', 'console/webhookDispatch.mjs');
+    ran('Bash', `rg -n "delivery-${n}" console/webhookDispatch.mjs`);
+    ran('Bash', `node --test console/webhookDispatch.test.mjs --test-name-pattern=delivery-${n}`);
+    said('assistant', `Turn ${n}: delivery ${n} retries as it should.`);
+  }
+}
 function pastConversation() {
   backdate = 26 * 3_600_000;
   said('user', 'Why do webhook deliveries fail after a deploy?');

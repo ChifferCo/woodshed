@@ -95,6 +95,9 @@ function makeDom(chatOpts = {}, domOpts = {}) {
 
   let nextAnswer = { agent: 'claude', writtenAt: 1000, partial: false, entries: [] };
   let promptAnswer = { prompt: null };
+  // A read back (`before=`): what setEarlier answers it with, given the URL; every read's URL, in order.
+  let earlierAnswer = null;
+  const reads = [];
   const posted = [];
   const toasts = [];
   const timeouts = [];
@@ -120,7 +123,11 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     agentTitle: () => 'Claude',
     shell: { toast(words) { toasts.push(words); } },
     fitField() {},
-    getJson: async (url) => (url.includes('/prompt') ? promptAnswer : nextAnswer),
+    getJson: async (url) => {
+      reads.push(url);
+      if (url.includes('before=') && earlierAnswer) return earlierAnswer(url);
+      return url.includes('/prompt') ? promptAnswer : nextAnswer;
+    },
     postJson: async (url, body) => { posted.push({ url, body }); return domOpts.postAnswer ?? { ok: true }; },
   };
 
@@ -188,6 +195,8 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     chat, scroller, threadEl, posted, toasts, find, findAll, xhrs, document,
     fireDoc(type, e = {}) { for (const fn of docListeners.get(type) ?? []) fn(e); },
     setTranscript(a) { nextAnswer = a; },
+    setEarlier(fn) { earlierAnswer = fn; },
+    reads,
     setPrompt(p) { promptAnswer = p; },
     flush, triggerResize, flushRaf, resolveFonts, tick() { for (const fn of intervals) fn(); },
     fireFontsDone() { for (const fn of fontListeners.get('loadingdone') ?? []) fn(); },
@@ -1916,4 +1925,185 @@ test('an opened log, an opened call and a question\'s picks stay on their items 
   assert.deepEqual(openLogs(), []);
   assert.deepEqual(openCalls(), ['c.js']);
   assert.deepEqual(ownFields().map((f) => f.value), ['', 'd.js']);
+});
+
+// ---- Load earlier messages: a long record's newest 300 entries, and the ones before them read back on a click.
+
+// A record of n entries, each with its id (a line's byte position, as session/sessionTranscript.mjs gives them), the
+// person's and the agent's in turn, a second apart.
+function longRecord(n) {
+  return Array.from({ length: n }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', text: `${i % 2 ? 'Reply' : 'Message'} ${i}`, id: String(i * 100),
+    at: new Date(Date.UTC(2026, 11, 28, 9, 0, i)).toISOString(),
+  }));
+}
+// What statusd answers a read back from `before`: up to 300 entries of `all` before it.
+const backFrom = (all) => (url) => {
+  const before = new URL(url, 'http://x').searchParams.get('before');
+  const at = all.findIndex((e) => e.id === before);
+  const from = Math.max(0, at - 300);
+  return { agent: 'claude', entries: all.slice(from, at), partial: from > 0, writtenAt: 1000, earlier: true };
+};
+const earlierButton = (env) => env.findAll(env.threadEl, 'btn-plain').find((b) => /earlier/i.test(b.textContent)) ?? null;
+// Each item drawn 100px tall, so the thread's height follows what it holds.
+function tallThread(env) {
+  Object.defineProperty(env.scroller, 'scrollHeight', { configurable: true, get: () => env.threadEl.children.length * 100 });
+}
+const userTexts = (env) => env.findAll(env.threadEl, 'chat-bubble').map((b) => b.textContent);
+
+test('Load earlier messages shows while the newest read left older ones out, and reads them back before the thread\'s first, keeping the reader\'s place', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, find, findAll } = env;
+  scroller.clientHeight = 600;
+  tallThread(env);
+  const all = longRecord(800);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: all.slice(-300) });
+  env.setEarlier(backFrom(all));
+  chat.show({ id: 'e1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.match(find(threadEl, 'chat-note').textContent, /^Older messages are left out/);
+  const button = earlierButton(env);
+  assert.ok(button, 'the button shows');
+  assert.equal(button.textContent, 'Load earlier messages');
+  assert.equal(userTexts(env)[0], 'Message 500');
+
+  // The reader goes to the top, where the button is, and clicks it.
+  scroller.scrollTop = 0;
+  scroller.dispatch('scroll');
+  const placeBefore = scroller.scrollHeight - scroller.scrollTop;
+  // Where the first message shown is on screen: its top, from the scroller's.
+  const onScreen = (text) => threadEl.children.findIndex((c) => c.className === 'chat-user' && find(c, 'chat-bubble').textContent === text) * 100 - scroller.scrollTop;
+  const was = onScreen('Message 500');
+  button.onclick();
+  assert.equal(earlierButton(env).textContent, 'Loading earlier messages…');
+  await env.flush();
+  assert.ok(env.reads.some((u) => u.endsWith('/transcript?before=50000&limit=300')), env.reads.join(' '));
+  assert.equal(userTexts(env)[0], 'Message 200', 'the 300 before it, put before it');
+  assert.equal(userTexts(env).length, 300);
+  assert.equal(scroller.scrollHeight - scroller.scrollTop, placeBefore, 'what was on screen stays as far from the foot');
+  assert.ok(scroller.scrollTop > 0, 'the reader is not at the top of what was loaded');
+  assert.equal(onScreen('Message 500'), was, 'the message that was first shown has not moved on screen');
+  // Said once its moment comes (speak), and a poll meanwhile keeps all of it.
+  await env.flush();
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  assert.equal(told.textContent, 'Loaded 300 earlier messages');
+  assert.equal(userTexts(env)[0], 'Message 200');
+  assert.ok(earlierButton(env), 'still more before them');
+
+  // Again: the last 200, and the button goes at the record's start, the note with it.
+  scroller.scrollTop = 0;
+  scroller.dispatch('scroll');
+  const placeAgain = scroller.scrollHeight - scroller.scrollTop;
+  earlierButton(env).onclick();
+  await env.flush();
+  assert.ok(env.reads.some((u) => u.includes('before=20000&')));
+  assert.equal(userTexts(env)[0], 'Message 0');
+  assert.equal(userTexts(env).length, 400);
+  assert.equal(scroller.scrollHeight - scroller.scrollTop, placeAgain);
+  await env.flush();
+  assert.equal(told.textContent, 'Loaded 200 earlier messages');
+  assert.equal(earlierButton(env), null);
+  assert.equal(findAll(threadEl, 'chat-note').some((n) => /Older messages/.test(n.textContent)), false);
+});
+
+test('a poll while earlier messages are loaded keeps them, joined by id, and a switch to another conversation drops them', async () => {
+  const env = makeDom();
+  const { chat, scroller } = env;
+  scroller.clientHeight = 600;
+  tallThread(env);
+  let all = longRecord(700);
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: all.slice(-300) });
+  env.setEarlier((url) => backFrom(all)(url));
+  chat.show({ id: 'p1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  earlierButton(env).onclick();
+  await env.flush();
+  assert.equal(userTexts(env)[0], 'Message 100');
+
+  // The agent writes 20 more: the newest read moves on by 20, its first 20 dropping off its front.
+  all = longRecord(720);
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: true, entries: all.slice(-300) });
+  chat.show({ id: 'p1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  const texts = userTexts(env);
+  assert.equal(texts[0], 'Message 100', 'what was loaded stays');
+  assert.equal(texts.at(-1), 'Message 718', 'the new ones come after');
+  assert.equal(texts.length, 310, 'and none between them is lost');
+  assert.ok(earlierButton(env), 'more before still');
+
+  // Another conversation, and back: the kept copy is the newest read alone.
+  env.setTranscript({ agent: 'claude', writtenAt: 5, partial: false, entries: [{ role: 'user', text: 'Other', at: null, id: '0' }] });
+  chat.show({ id: 'p2', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.deepEqual(userTexts(env), ['Other']);
+  env.setTranscript({ agent: 'claude', writtenAt: 2000, partial: true, entries: all.slice(-300) });
+  chat.show({ id: 'p1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(userTexts(env)[0], 'Message 420', 'what was loaded was dropped');
+  assert.equal(userTexts(env).length, 150);
+
+  // A record that starts again (a new conversation in the same session) drops it too: its read holds it whole.
+  earlierButton(env).onclick();
+  await env.flush();
+  assert.equal(userTexts(env)[0], 'Message 120');
+  env.setTranscript({ agent: 'claude', writtenAt: 3000, partial: false, entries: [{ role: 'user', text: 'Fresh start', at: null, id: '0' }] });
+  chat.show({ id: 'p1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.deepEqual(userTexts(env), ['Fresh start']);
+});
+
+test('an old image, a stopped session and a short conversation show no Load earlier messages', async () => {
+  // An image from before ids: its entries have none, and its statusd would ignore `before`.
+  const old = makeDom();
+  old.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: longRecord(300).map(({ id, ...e }) => e) });
+  old.chat.show({ id: 'o1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await old.flush();
+  assert.match(old.find(old.threadEl, 'chat-note').textContent, /^Older messages are left out: this shows the newest of a long conversation\.$/);
+  assert.equal(earlierButton(old), null);
+
+  // One with ids whose statusd answers a read back with the newest entries, without `earlier`: the button goes.
+  const mixed = makeDom();
+  mixed.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: longRecord(600).slice(-300) });
+  mixed.setEarlier(() => ({ agent: 'claude', writtenAt: 1000, partial: true, entries: longRecord(600).slice(-300) }));
+  mixed.chat.show({ id: 'm1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await mixed.flush();
+  earlierButton(mixed).onclick();
+  await mixed.flush();
+  assert.equal(earlierButton(mixed), null);
+  assert.equal(mixed.findAll(mixed.threadEl, 'chat-bubble').length, 150, 'nothing joined');
+  assert.match(mixed.find(mixed.threadEl, 'chat-note').textContent, /^Older messages are left out/);
+
+  // A stopped session's kept copy: the note says nothing earlier was kept.
+  const stopped = makeDom();
+  stopped.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, saved: true, savedAt: '2026-12-28T10:00:00.000Z', entries: longRecord(600).slice(-300) });
+  stopped.chat.show({ id: 's1', status: 'stopped', state: 'done', kind: 'task', owner: 'local', conversationSavedAt: '2026-12-28T10:00:00.000Z' });
+  await stopped.flush();
+  assert.equal(stopped.find(stopped.threadEl, 'chat-note').textContent,
+    'Older messages are left out: this shows the newest of a long conversation. Earlier messages were not kept.');
+  assert.equal(earlierButton(stopped), null);
+
+  // A short conversation: no note, no button.
+  const short = makeDom();
+  short.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: longRecord(6) });
+  short.chat.show({ id: 'h1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await short.flush();
+  assert.equal(short.findAll(short.threadEl, 'chat-note').some((n) => /Older/.test(n.textContent)), false);
+  assert.equal(earlierButton(short), null);
+});
+
+test('a read back that fails says why and keeps the button to try again', async () => {
+  const env = makeDom();
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: true, entries: longRecord(400).slice(-300) });
+  env.setEarlier(() => { throw new Error('the session did not answer: try again in a moment'); });
+  env.chat.show({ id: 'f1', status: 'running', state: 'done', kind: 'task', owner: 'local' });
+  await env.flush();
+  earlierButton(env).onclick();
+  await env.flush();
+  assert.equal(env.find(env.threadEl, 'chat-earlier-error').textContent, 'Not loaded: the session did not answer: try again in a moment.');
+  assert.equal(earlierButton(env).textContent, 'Load earlier messages');
+  env.setEarlier(backFrom(longRecord(400)));
+  earlierButton(env).onclick();
+  await env.flush();
+  assert.equal(env.find(env.threadEl, 'chat-earlier-error'), null);
+  assert.equal(env.findAll(env.threadEl, 'chat-bubble')[0].textContent, 'Message 0');
 });

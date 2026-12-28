@@ -144,8 +144,10 @@ function restoreEarlierHome(recordDir, restoredFile) {
  * restoredHome: the session starts from a Claude home holding an earlier session's conversation (restoreEarlierHome),
  * as a private session started while another runs does, and its stand-in writes nothing until it is sent a message.
  * lastSaid: what the stand-in's example conversation ends on, said by the agent (a question it asks, for Home's Answer).
+ * longHistory: that many turns of five entries each before the example conversation (devChatAgent.mjs), past the newest
+ * 300 a read answers, for the Chat's Load earlier messages.
  */
-export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', lastSaid = '', memoryLimitBytes = null }) {
+export async function startDevChatSession({ id, token, agent, nextPath, real = false, terminalToken = '', restoredHome = false, consoleUrl = '', lastSaid = '', memoryLimitBytes = null, longHistory = 0 }) {
   if (!onPath('tmux') || (real && (!onPath(agent) || !onPath('ttyd')))) return null;
   const ownCodexAuth = path.join(os.homedir(), '.codex', 'auth.json');
   if (real && agent === 'codex' && !fs.existsSync(ownCodexAuth)) {
@@ -209,6 +211,7 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
     ...(!real && { XDG_DATA_HOME: path.join(home, '.local', 'share') }),
     ...(restoredHome && { DEV_CHAT_AGENT_FRESH: '1' }),
     ...(lastSaid && { DEV_CHAT_AGENT_LAST_SAID: lastSaid }),
+    ...(longHistory && { DEV_CHAT_AGENT_LONG: String(longHistory) }),
     ...(realCodex && { CODEX_HOME: codexHome }) };
   // Under the agent's own command name (argv[0]), which tmux reports as the pane's command: statusd tells the agent from
   // the shell it leaves behind by that name (session/agentPane.mjs), as it does a real one.

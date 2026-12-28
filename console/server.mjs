@@ -134,7 +134,9 @@
 //                                   the session's own below, and its stop
 //   GET  /api/sessions/<id>/transcript?limit=<n>&since=<writtenAt>  the conversation so far (what was asked, said and
 //        run), for the Chat tab; `since` answers {unchanged: true} while the agent wrote nothing newer
-//        (session/sessionTranscript.mjs)
+//        (session/sessionTranscript.mjs). `before=<id>` (an entry's id) answers the entries before that one instead,
+//        with `earlier: true` from a statusd that read back (one from before it ignores `before`); a stopped session's
+//        kept copy holds no more than it shows, so it answers none, with `earlierKept: false`
 //   GET  /review?session=claude-<id>, /reviews/claude-<id>/...   the Review tab: the shed's own review page and its calls,
 //                                carried to the session that answers them (reviewProxy.mjs)
 //   GET  /manifest.webmanifest, the icons   install as an app (the shed's pwa.mjs), before sign-in
@@ -493,6 +495,24 @@ const LIMIT_ACTION_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(extend|limits)$/;
 const QA_LOG_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(qa|review)-log$/;
 const TERMINAL_RE = /^\/api\/sessions\/([0-9a-f]{8})\/(upload|image|scroll|send|interrupt|answer|prompt|applog|diff|transcript)$/;
 // The agents started beside a private session's own (session/agents.mjs): the list, a start, and each one's Chat routes.
+// What a transcript read passes on to statusd, each checked: a limit, a since (a writtenAt), and a before (an entry's
+// id: a record's byte position and the entry's order in its line, or OpenCode's message id; sessionTranscript.mjs,
+// ENTRY_ID). A malformed before is refused, never dropped: dropped, the read would answer the newest entries.
+const BEFORE_RE = /^[A-Za-z0-9_]{1,48}(?:\.\d{1,4})?$/;
+function transcriptQuery(url) {
+  const limit = url.searchParams.get('limit');
+  const since = url.searchParams.get('since');
+  const before = url.searchParams.get('before');
+  if (before !== null && !BEFORE_RE.test(before)) return { error: 'before is not an entry\'s id' };
+  return {
+    before,
+    params: new URLSearchParams({
+      ...(limit && /^\d{1,4}$/.test(limit) && { limit }),
+      ...(since && /^\d{1,16}(\.\d{1,6})?$/.test(since) && { since }),
+      ...(before !== null && { before }),
+    }),
+  };
+}
 const AGENTS_RE = /^\/api\/sessions\/([0-9a-f]{8})\/agents(?:\/(agent-[2-9])\/(transcript|send|interrupt|answer|prompt|stop))?$/;
 // The skills in the repo change with a merge; an hour is soon enough for a / list.
 const SKILLS_FRESH_MS = 60 * 60_000;
@@ -2530,7 +2550,7 @@ export function createHandler({
 
   // A stopped or paused session's Chat: the conversation it kept, in the live route's shape with `saved` and `savedAt`,
   // or 404 when it is gone from the store. With `since`, {unchanged: true} while it is still the one the page has.
-  async function savedConversationReply(res, session, since) {
+  async function savedConversationReply(res, session, since, before = null) {
     let text;
     try {
       text = await homes.getText(conversationKey(sessionHomeName(session)));
@@ -2541,6 +2561,8 @@ export function createHandler({
     const saved = text ? parseSavedConversation(text) : null;
     if (!saved) return reply(res, 404, { error: 'no conversation was kept for this session' });
     const savedAt = saved.savedAt ?? session.conversationSavedAt;
+    // The copy is the newest entries the session read at its last save, and nothing before them was kept.
+    if (before !== null) return reply(res, 200, { agent: saved.agent, entries: [], partial: false, writtenAt: saved.writtenAt, earlier: true, earlierKept: false, saved: true, savedAt });
     if (since && saved.writtenAt !== null && String(saved.writtenAt) === since) return reply(res, 200, { agent: saved.agent, unchanged: true, writtenAt: saved.writtenAt, savedAt });
     return reply(res, 200, { ...saved, saved: true, savedAt });
   }
@@ -2709,12 +2731,9 @@ export function createHandler({
     }
     const base = `/agents/${agentId}`;
     if (req.method === 'GET' && (action === 'transcript' || action === 'prompt')) {
-      const limit = action === 'transcript' ? url.searchParams.get('limit') : null;
-      const since = action === 'transcript' ? url.searchParams.get('since') : null;
-      const params = new URLSearchParams({
-        ...(limit && /^\d{1,4}$/.test(limit) && { limit }),
-        ...(since && /^\d{1,16}(\.\d{1,6})?$/.test(since) && { since }),
-      });
+      const query = action === 'transcript' ? transcriptQuery(url) : { params: new URLSearchParams() };
+      if (query.error) return reply(res, 400, { error: query.error });
+      const { params } = query;
       return toStatusd(req, res, session, { method: 'GET', path: `${base}/${action}${params.size ? `?${params}` : ''}` });
     }
     if (req.method !== 'POST' || action === 'transcript' || action === 'prompt') return reply(res, 405, { error: 'not that method' });
@@ -3603,22 +3622,19 @@ export function createHandler({
     return reply(res, 404, { error: 'not found' });
   }
 
-  // A running session's applog, diff, transcript or prompt, read from its statusd for whoever may open it.
+  // A running session's applog, diff, transcript or prompt, read from its statusd for whoever may open it. A
+  // transcript read, `before` or not, is one: the command line's are cut at a lockdown below (cliTranscripts).
   function statusdRead(req, res, url, login, [, id, what]) {
+    const query = what === 'transcript' ? transcriptQuery(url) : { params: new URLSearchParams() };
+    if (query.error) return reply(res, 400, { error: query.error });
     const session = runningFor(id, login);
     if (!session && what === 'transcript') {
       const ended = findFor(id, login);
-      if (ended && !ACTIVE_STATUSES.has(ended.status) && keptConversation(ended)) return savedConversationReply(res, ended, url.searchParams.get('since'));
+      if (ended && !ACTIVE_STATUSES.has(ended.status) && keptConversation(ended)) return savedConversationReply(res, ended, url.searchParams.get('since'), query.before);
     }
     if (!session) return reply(res, findFor(id, login) ? 409 : 404, { error: 'the session is not running' });
-    const limit = what === 'transcript' ? url.searchParams.get('limit') : null;
-    const since = what === 'transcript' ? url.searchParams.get('since') : null;
-    const params = new URLSearchParams({
-      ...(limit && /^\d{1,4}$/.test(limit) && { limit }),
-      ...(since && /^\d{1,16}(\.\d{1,6})?$/.test(since) && { since }),
-    });
-    const query = params.size ? `?${params}` : '';
-    return toStatusd(req, res, session, { method: 'GET', path: `/${what}${query}` });
+    const { params } = query;
+    return toStatusd(req, res, session, { method: 'GET', path: `/${what}${params.size ? `?${params}` : ''}` });
   }
 
   // The command line's conversation reads still being answered, by session: cut the moment its lockdown starts, before

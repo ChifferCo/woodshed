@@ -563,8 +563,8 @@ export function createAgents({
       if (stopped.length) log.log('agents: every agent stopped', { why, stopped: stopped.length });
     },
 
-    /** The conversation, for the Chat tab, as statusd's GET /transcript reads the session's own. */
-    async transcript(id, { limit, since } = {}) {
+    /** The conversation, for the Chat tab, as statusd's GET /transcript reads the session's own; `before` reads back. */
+    async transcript(id, { limit, since, before } = {}) {
       const a = find(id);
       const file = a.agent === 'codex' ? await rolloutOf(a)
         : a.agent === 'claude' ? transcriptOf(a, await readJson(a.stateFile))
@@ -575,6 +575,7 @@ export function createAgents({
         ...(a.agent === 'grok' && { grokHome: a.grokHome, conversation: a.conversation }),
         ...(a.agent === 'antigravity' && { planPrefix: a.permissionMode === 'plan' }),
         ...(limit ? { limit } : {}), ...(since !== undefined && since !== null ? { since } : {}),
+        ...(before ? { before } : {}),
       });
     },
 

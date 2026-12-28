@@ -507,8 +507,35 @@ test('GET /transcript answers the newest entries of claude\'s transcript for the
   const { status, body } = await call('GET', '/transcript?limit=1');
   assert.equal(status, 200);
   assert.equal(body.agent, 'claude');
-  assert.deepEqual(body.entries, [{ role: 'assistant', text: 'Fixed.', at: null }]);
+  // Its id: where its line starts in the record (sessionTranscript.mjs, numbered).
+  const second = String(Buffer.byteLength(turn('user', 'Fix it')) + 1);
+  assert.deepEqual(body.entries, [{ role: 'assistant', text: 'Fixed.', at: null, id: second }]);
   assert.equal(body.partial, true);
+  assert.equal('earlier' in body, false, 'a read of the newest is as it was');
+});
+
+test('GET /transcript?before= answers the entries before an id, says it read back, and refuses what is no id', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-home-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const { repo, call } = await statusdWithApp(t, { app: false, env: { HOME: home } });
+  const dir = path.join(home, '.claude', 'projects', repo.replace(/[/.]/g, '-'));
+  await fs.mkdir(dir, { recursive: true });
+  const turn = (type, text) => JSON.stringify({ type, message: { role: type, content: [{ type: 'text', text }] } });
+  await fs.writeFile(path.join(dir, 'abc.jsonl'), `${['One', 'Two', 'Three', 'Four'].map((w, i) => turn(i % 2 ? 'assistant' : 'user', w)).join('\n')}\n`);
+
+  const newest = (await call('GET', '/transcript?limit=2')).body;
+  assert.deepEqual(newest.entries.map((e) => e.text), ['Three', 'Four']);
+  assert.equal(newest.partial, true);
+  // Back from the first shown, `since` and all: the two before it, and nothing more before them.
+  const back = await call('GET', `/transcript?before=${newest.entries[0].id}&limit=1&since=${newest.writtenAt}`);
+  assert.equal(back.status, 200);
+  assert.deepEqual([back.body.entries.map((e) => e.text), back.body.partial, back.body.earlier], [['Two'], true, true]);
+  const start = (await call('GET', `/transcript?before=${back.body.entries[0].id}`)).body;
+  assert.deepEqual([start.entries.map((e) => [e.text, e.id]), start.partial, start.earlier], [[['One', '0']], false, true]);
+  assert.equal((await call('GET', '/transcript?before=0', 'wrong')).status, 401);
+  for (const bad of ['', '1.2.3', '../x', 'a'.repeat(60), '1%200']) {
+    assert.deepEqual(await call('GET', `/transcript?before=${bad}`), { status: 400, body: { error: 'before is not an entry\'s id' } }, bad);
+  }
 });
 
 test('a project with no app says none, and never runs a start or a stop', async (t) => {
@@ -1764,6 +1791,10 @@ test('an agent beside the session\'s own starts in its own tmux session, and its
     if (!picked) await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(JSON.stringify(picked).includes('Blue'), JSON.stringify(picked));
+  // Its conversation is read back from an entry as the session's own is, and a `before` that is no id is refused.
+  assert.equal((await call('GET', '/agents/agent-2/transcript?before=0', 'sess')).body.earlier, true);
+  assert.equal('earlier' in (await call('GET', '/agents/agent-2/transcript', 'sess')).body, false);
+  assert.equal((await call('GET', '/agents/agent-2/transcript?before=..', 'sess')).status, 400);
 
   assert.deepEqual((await call('POST', '/agents/agent-2/stop', 'sess', '{}')).body, { stopped: 'agent-2' });
   assert.deepEqual((await call('GET', '/agents', 'sess')).body, { agents: [] });

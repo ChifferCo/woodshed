@@ -42,6 +42,9 @@
 //   GET  /transcript?limit=<n>&since=<writtenAt>   the conversation so far from the agent's own record of it, for the
 //                     console's Chat tab: what was asked, said and run (sessionTranscript.mjs). With `since`, only
 //                     {unchanged: true} while nothing was written after it
+//   GET  /transcript?before=<id>&limit=<n>   the entries before the one with that id (each entry's `id`), oldest first,
+//                     partial while more remain before them, and `earlier: true`, which says this statusd read back: one
+//                     from before it ignores `before` and answers the newest entries without it. `since` does not apply
 //   POST /interrupt   Esc typed into the agent's pane (Ctrl+C into Grok Build's, which Esc never stops): every agent
 //                     stops its turn on it
 //   GET  /agents      the agents started beside the session's own (agents.mjs), each with its state: a private coding
@@ -97,7 +100,7 @@ import { MAX_QUESTION, Refusal, answerApproval, answerQuestions, capturePrompt, 
 import { createReviewHost } from './reviewShed/host.mjs';
 import { createCodeEditor } from './codeEditor.mjs';
 import { readSessionDiff } from './sessionDiff.mjs';
-import { antigravityRecord, ownClaudeTranscript, readSessionTranscript } from './sessionTranscript.mjs';
+import { ENTRY_ID, antigravityRecord, ownClaudeTranscript, readSessionTranscript } from './sessionTranscript.mjs';
 import { fitConversation } from '../shared/savedConversation.mjs';
 import { ENGINE_NAMES, viewersOf } from '../shared/databases/index.mjs';
 import { expandPath, loadProject, usesVariable } from '../shared/project.mjs';
@@ -932,7 +935,7 @@ async function ownRollout() {
 
 // The session's own agent's conversation, as the Chat tab reads it (sessionTranscript.mjs): for GET /transcript, and
 // for the copy the console keeps (saveConversation).
-async function readOwnConversation({ limit, since } = {}) {
+async function readOwnConversation({ limit, since, before } = {}) {
   const claimed = agents?.claimed();
   return readSessionTranscript({
     agent: AGENT,
@@ -948,7 +951,21 @@ async function readOwnConversation({ limit, since } = {}) {
     ...(CODEX ? { file: await ownRollout() } : {}),
     ...(limit ? { limit } : {}),
     ...(since !== undefined ? { since } : {}),
+    ...(before ? { before } : {}),
   });
+}
+
+// A transcript read's query: its limit, its since, and its before, an entry's id (ENTRY_ID) or a 400.
+function transcriptQuery(req) {
+  const params = new URL(req.url, 'http://statusd').searchParams;
+  const before = params.get('before');
+  if (before !== null && !ENTRY_ID.test(before)) return { error: 'before is not an entry\'s id' };
+  const since = Number(params.get('since'));
+  return {
+    limit: Number(params.get('limit')) || undefined,
+    since: params.get('since') && Number.isFinite(since) ? since : undefined,
+    before: before ?? undefined,
+  };
 }
 
 async function transcriptTail() {
@@ -2352,12 +2369,12 @@ async function handle(req, res) {
     return diff.ok ? reply(res, 200, diff) : reply(res, diff.status, { error: diff.error });
   }
   if (route === 'GET /transcript') {
-    const params = new URL(req.url, 'http://statusd').searchParams;
-    const limit = params.get('limit');
-    const since = Number(params.get('since'));
+    const { error, limit, since, before } = transcriptQuery(req);
+    if (error) return reply(res, 400, { error });
     const read = await readOwnConversation({
-      ...(limit ? { limit: Number(limit) } : {}),
-      ...(params.get('since') && Number.isFinite(since) ? { since } : {}),
+      ...(limit ? { limit } : {}),
+      ...(since !== undefined ? { since } : {}),
+      ...(before ? { before } : {}),
     }).catch((err) => {
       console.warn('statusd: transcript not read', { message: err?.message });
       return null;
@@ -2420,12 +2437,9 @@ async function agentsReply(req, res, route, pathname) {
     if (!AGENT_ID_RE.test(id ?? '') || pathname.split('/').length !== 4) return reply(res, 404, { error: 'not found' });
     const op = `${req.method} ${action}`;
     if (op === 'GET transcript') {
-      const params = new URL(req.url, 'http://statusd').searchParams;
-      const since = Number(params.get('since'));
-      return reply(res, 200, await agents.transcript(id, {
-        limit: Number(params.get('limit')) || undefined,
-        since: params.get('since') && Number.isFinite(since) ? since : undefined,
-      }));
+      const { error, ...query } = transcriptQuery(req);
+      if (error) return reply(res, 400, { error });
+      return reply(res, 200, await agents.transcript(id, query));
     }
     if (op === 'POST send') {
       let text;

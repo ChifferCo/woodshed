@@ -191,6 +191,10 @@
     const kept = T.keptRecords(KEPT);
     // Whether `record` is as the session's record stands now: false for a kept copy until its first read answers.
     let current = false;
+    // Load earlier messages (chatThread.cjs, withEarlier): the read back on its way, {id, before}, and why the last one
+    // failed. What it loaded is in `record` alone, never in `kept`: a switch to another conversation drops it.
+    let earlierRead = null;
+    let earlierError = null;
     // A session's own conversation by its id and start: a Resume's is another, and an agent's id already holds its start.
     const keyOf = (s) => `${s.id}~${s.startedAt ?? ''}`;
     let readError = null;
@@ -1301,7 +1305,7 @@
       const waiting = T.stillPending(pendingOf(session.id), record.entries);
       pending.set(session.id, waiting);
       const list = T.items(record.entries);
-      if (record.partial) specs.push({ sig: 'partial', build: () => h('p', { class: 'chat-note' }, 'Older messages are left out: this shows the newest of a long conversation.') });
+      if (record.partial) specs.push(earlierSpec());
       const who = agent();
       const isEnded = ended();
       if (!list.length && !waiting.length && isEnded) specs.push({ sig: 'empty:ended', build: () => h('p', { class: 'chat-empty' }, 'No messages were saved from this session.') });
@@ -1386,6 +1390,62 @@
       return specs;
     }
 
+    // Over the thread's first entry while older ones are left out: the note, and while the session's statusd can read
+    // back (chatThread.cjs, canLoadEarlier), Load earlier messages. A stopped session's copy kept no more than it shows.
+    function earlierSpec() {
+      const can = T.canLoadEarlier(record, ended());
+      const loading = earlierRead?.id === session.id;
+      const words = `Older messages are left out: this shows the newest of a long conversation.${record.saved ? ' Earlier messages were not kept.' : ''}`;
+      return {
+        sig: `partial:${can}:${loading}:${record.saved ? 'saved' : ''}:${can ? earlierError ?? '' : ''}`,
+        build: () => h('div', { class: 'chat-earlier' },
+          h('p', { class: 'chat-note' }, words),
+          can ? h('button', { type: 'button', class: 'btn btn-sm btn-plain', 'data-keep': 'earlier', disabled: loading, onclick: loadEarlier },
+            loading ? 'Loading earlier messages…' : 'Load earlier messages') : null,
+          can && earlierError ? h('p', { class: 'chat-note chat-earlier-error' }, `Not loaded: ${earlierError}.`) : null),
+      };
+    }
+
+    // Load earlier messages: the entries before the thread's first, put before it with the reader's place kept, and
+    // said through the status region. From the click on, each read of the newest is joined to what is shown
+    // (keepsEarlier), so none drops the entries this read ends at while it is on its way.
+    async function loadEarlier() {
+      if (!session || earlierRead || !T.canLoadEarlier(record, ended())) return;
+      const id = session.id;
+      const before = record.entries[0].id;
+      record = { ...record, keepsEarlier: true };
+      earlierRead = { id, before };
+      earlierError = null;
+      drawThread(false);
+      let answer = null;
+      let failed = null;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), READ_TIMEOUT_MS);
+      try {
+        answer = await W.getJson(`${apiOf(session)}/transcript?before=${encodeURIComponent(before)}&limit=${LIMIT}`, { signal: controller.signal });
+      } catch (err) {
+        failed = T.readFailure(err, READ_TIMEOUT_MS).error ?? 'try again';
+      } finally {
+        clearTimeout(timeout);
+      }
+      // Another conversation shown meanwhile: it dropped this one's read (show).
+      if (earlierRead?.id !== id || earlierRead.before !== before || session?.id !== id) return;
+      earlierRead = null;
+      if (failed) earlierError = failed;
+      else if (answer?.earlier !== true || answer.earlierKept === false) {
+        // A statusd from before `before`, which answered the newest entries instead, or a copy that kept no more: the
+        // note stays, with no button.
+        record = { ...record, noEarlier: true };
+      } else if (record.entries[0]?.id === before) {
+        const { record: next, added } = T.withEarlier(record, answer);
+        record = next;
+        drawThread(false, { keepPlace: true });
+        speak(added ? `Loaded ${added} earlier message${added === 1 ? '' : 's'}` : 'No earlier messages');
+        return;
+      }
+      drawThread(false);
+    }
+
     // Under a reply or a bubble: when it was written, and Copy for its text as the record holds it (Markdown and all).
     // Shown on hover and on the focus (Copy is its tab stop), always on a phone.
     function itemFoot(item, what) {
@@ -1424,7 +1484,9 @@
       }, `@${p.title}`)));
     }
 
-    function drawThread(follow) {
+    // keepPlace: entries were put before the thread's first (loadEarlier). What was on screen stays where it was: as far
+    // from the foot as before, since nothing came after it.
+    function drawThread(follow, { keepPlace = false } = {}) {
       if (!session) return;
       if (follow) {
         pendingDetailsCheck = false;
@@ -1433,8 +1495,9 @@
         resolveDetailsToggle();
       }
       // Following alone says it (onScroll keeps it): a reader who moved up a little is reading, not at the foot.
-      const stick = following;
+      const stick = following && !keepPlace;
       const top = scroller.scrollTop;
+      const fromFoot = scroller.scrollHeight - top;
       const specs = messageSpecs();
       let same = 0;
       while (same < threadSigs.length && same < specs.length && threadSigs[same] === specs[same].sig) same++;
@@ -1465,9 +1528,11 @@
         // Size the foot before pinning so a newly shown Working or Needs you bar does not push the foot up after.
         renderStatus();
         if (stick) scroller.scrollTop = scroller.scrollHeight;
+        else if (keepPlace) scroller.scrollTop = scroller.scrollHeight - fromFoot;
         else if (changed && scroller.scrollTop !== top) scroller.scrollTop = top;
         lastScrollTop = scroller.scrollTop;
-        if (changed && !stick && threadSigs.length) unseen = true;
+        // What was put above is not new below.
+        if (changed && !stick && !keepPlace && threadSigs.length) unseen = true;
       } finally {
         updating = false;
       }
@@ -1729,8 +1794,10 @@
           focusNewQuestion();
           return;
         }
-        record = { id, ...answer };
-        kept.keep(keyOf(session), record);
+        // The copy kept for a later look is the read alone; the thread joins it to what was loaded earlier.
+        const newest = { id, ...answer };
+        kept.keep(keyOf(session), newest);
+        record = T.withNewest(record?.id === id ? record : null, newest);
         // A reply written since the last read of this conversation, said once: never the ones already there when it
         // was first read, or kept from an earlier look.
         const reply = lastReplyOf(record);
@@ -1846,6 +1913,9 @@
         // The conversation as it was last read, drawn now: the read below only asks whether it changed since.
         record = kept.get(keyOf(s)) ?? null;
         if (record) kept.keep(keyOf(s), record);
+        // What the last one loaded earlier, or was loading, is not this one's.
+        earlierRead = null;
+        earlierError = null;
         // The copy's last reply is the one already shown: a first read that answers unchanged must not leave it unknown,
         // or the next read that adds anything would say it again.
         lastReply = record ? lastReplyOf(record) : null;

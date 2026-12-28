@@ -11,6 +11,8 @@
 // /s/62000c0d and /s/0c0de0c0 are the same over a stand-in Grok Build and OpenCode, writing each one's own record (its
 // updates.jsonl, its SQLite database) for the real statusd to read. The Grok Build one's pane bar shows Plan 62%, from
 // a made-up weekly allowance in that home's unified.jsonl, the line a session's Plan chip reads.
+// /s/c1a0de10 is the same claude over a long conversation, 1,200 entries before the example one, for Chat's Load
+// earlier messages.
 // /s/c1a0de02 is the same claude, started from a Claude home that holds an earlier session's conversation, as a private
 // session started while another runs is: its Chat stays empty until it is sent a message. /s/a6e1a6e1 is @local's own
 // session on that codex, whose pane bar's agent switch starts a stand-in claude or codex beside it (session/agents.mjs).
@@ -132,10 +134,13 @@ const codexChat = await startDevChatSession({ id: CODEX_CHAT_ID, ...tokensOf(COD
 // conversation there too. Without it, it reaches no console, and is read at the console's own looks alone.
 const chatConsoleUrl = process.env.DEV_CONSOLE_SESSION_API_PORT ? `http://127.0.0.1:${process.env.DEV_CONSOLE_SESSION_API_PORT}` : '';
 const claudeChat = await startDevChatSession({ id: CLAUDE_CHAT_ID, ...tokensOf(CLAUDE_CHAT_ID), agent: 'claude', consoleUrl: chatConsoleUrl, nextPath: [codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+// A long conversation, past the newest 300 entries a read answers: the Chat's Load earlier messages, twice and more.
+const LONG_CHAT_ID = 'c1a0de10';
+const longChat = await startDevChatSession({ id: LONG_CHAT_ID, ...tokensOf(LONG_CHAT_ID), agent: 'claude', longHistory: 240, nextPath: [claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 // Grok Build and OpenCode, private sessions of @local's: their records in their own shapes (devChatAgent.mjs).
 const GROK_CHAT_ID = '62000c0d';
 const OPENCODE_CHAT_ID = '0c0de0c0';
-const grokChat = await startDevChatSession({ id: GROK_CHAT_ID, ...tokensOf(GROK_CHAT_ID), agent: 'grok', nextPath: [claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
+const grokChat = await startDevChatSession({ id: GROK_CHAT_ID, ...tokensOf(GROK_CHAT_ID), agent: 'grok', nextPath: [longChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 const openCodeChat = await startDevChatSession({ id: OPENCODE_CHAT_ID, ...tokensOf(OPENCODE_CHAT_ID), agent: 'opencode', nextPath: [grokChat?.binDir, claudeChat?.binDir, codexChat?.binDir, twoApps.binDir, basePath].filter(Boolean).join(path.delimiter) });
 // A private session just started while another runs: its Claude home, restored from its owner's, holds an earlier
 // session's conversation, and its own claude has written nothing yet. Its Chat is empty until it is sent a message.
@@ -496,6 +501,10 @@ Verdict: APPROVE
   ...(claudeChat ? [session(CLAUDE_CHAT_ID, 26705, 'Why webhook deliveries fail after a deploy', {
     status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat',
     ref: claudeChat.ref, endpoint: { host: '127.0.0.1', statusPort: claudeChat.port, termPort: claudeChat.termPort ?? claudeChat.port },
+  })] : []),
+  ...(longChat ? [session(LONG_CHAT_ID, 26709, 'A long conversation about webhook retries', {
+    status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat',
+    ref: longChat.ref, endpoint: { host: '127.0.0.1', statusPort: longChat.port, termPort: longChat.termPort ?? longChat.port },
   })] : []),
   ...(memoryChat ? [session(MEMORY_ID, null, 'Run the whole test suite at once', {
     kind: 'task', trigger: 'my-woodshed', owner: 'local', status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null,
@@ -929,6 +938,7 @@ function startConsole() {
     liveTerminal?.close();
     codexChat?.close();
     claudeChat?.close();
+    longChat?.close();
     grokChat?.close();
     openCodeChat?.close();
     newChat?.close();

@@ -342,10 +342,51 @@ test('the transcript a phone scrolls is read from the running session\'s statusd
   await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?limit=300&since=1763550000123.456`);
   await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?since=1%26limit%3D9`);
   assert.deepEqual(asked.map((a) => a.url), ['/transcript?limit=50', '/transcript', '/transcript', '/transcript?limit=300&since=1763550000123.456', '/transcript']);
+  // Load earlier messages: `before`, an entry's id (a record's byte position and its order in the line, or OpenCode's
+  // message id), passed on as it is. One that is no id is refused, never dropped: dropped, the newest would answer.
+  await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?before=1048576.2&limit=300`);
+  await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?before=msg_01JABCDEF0123456789.1`);
+  assert.deepEqual(asked.slice(5).map((a) => a.url), ['/transcript?limit=300&before=1048576.2', '/transcript?before=msg_01JABCDEF0123456789.1']);
+  for (const bad of ['', '1%26since%3D9', '1.2.3', '..%2Fx', 'a'.repeat(49), '1.12345']) {
+    const refused = await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?before=${bad}`);
+    assert.deepEqual([refused.status, (await refused.json()).error], [400, 'before is not an entry\'s id'], bad);
+  }
   assert.ok(asked.every((a) => a.method === 'GET' && a.authorization === 'Bearer tok'));
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/transcript`)).status, 409);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/transcript?before=12`)).status, 409, 'nothing kept: not running, as before');
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/transcript`)).status, 404);
-  assert.equal(asked.length, 5, 'nothing asked for a stopped or unknown session');
+  assert.equal(asked.length, 7, 'nothing asked for a stopped or unknown session, nor with a malformed before');
+});
+
+test('a command line\'s read back from an entry is a conversation read, cut off when the session\'s lockdown starts', async (t) => {
+  let asked = 0;
+  // A statusd that holds the answer: the lockdown comes while the read is on its way.
+  const statusd = http.createServer(() => { asked++; });
+  const statusPort = await listen(statusd);
+  t.after(() => statusd.closeAllConnections?.());
+  t.after(() => statusd.close());
+  const session = { id: '0a1b2c3d', status: 'running', title: 't', token: 'tok', owner: 'mia-dev', kind: 'task', trigger: 'my-woodshed', endpoint: { host: '127.0.0.1', termPort: 1, statusPort } };
+  const locking = [];
+  const fleet = { sessions: () => [session], find: (id) => (id === session.id ? session : null), isLocked: () => false, onLocking: (fn) => locking.push(fn) };
+  const cli = createCliSignIn({ store: { state: {}, save() {} } });
+  const auth = { enabled: () => true, available: () => true, sessionFor: async () => null };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const server = http.createServer(createHandler({ config, fleet, auth, cli }));
+  const port = await listen(server);
+  t.after(() => server.close());
+  const { deviceCode, userCode } = cli.start({ name: 'laptop' });
+  cli.decide({ code: userCode, login: 'mia-dev', approve: true });
+  const { token } = cli.poll(deviceCode);
+
+  const read = fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?before=1048576`, { headers: { host: `localhost:${port}`, authorization: `Bearer ${token}` } });
+  for (let i = 0; i < 50 && !asked; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(asked, 1, 'the read reached the session');
+  for (const fn of locking) fn(session.id);
+  await assert.rejects(read.then((res) => res.text()), 'the read was cut off');
+  session.taintedAt = '2026-12-28T10:00:00.000Z';
+  const after = await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/transcript?before=1048576`, { headers: { host: `localhost:${port}`, authorization: `Bearer ${token}` } });
+  assert.equal(after.status, 409, 'and none is read once it is tainted');
+  assert.equal(asked, 1);
 });
 
 test('a stopped session\'s Chat reads the conversation it kept, only for whoever may open it, and never a tainted one\'s', async (t) => {
@@ -380,6 +421,9 @@ test('a stopped session\'s Chat reads the conversation it kept, only for whoever
 
   assert.deepEqual(await get('0a1b2c3d'), { status: 200, body: { ...conversation, saved: true, savedAt: at } });
   assert.deepEqual(await get('0a1b2c3d', '?since=1764064800000'), { status: 200, body: { agent: 'claude', unchanged: true, writtenAt: 1764064800000, savedAt: at } });
+  // The copy kept only the newest entries: nothing earlier, said so for the page to say it.
+  assert.deepEqual(await get('0a1b2c3d', '?before=1048576&limit=300'), { status: 200, body: { agent: 'claude', entries: [], partial: false, writtenAt: 1764064800000, earlier: true, earlierKept: false, saved: true, savedAt: at } });
+  assert.equal((await get('0a1b2c3d', '?before=x%20y')).status, 400);
   assert.equal((await get('0a1b2c3d', '?since=5')).body.entries.length, 2, 'another since: the whole of it');
   assert.equal((await get('1b2c3d4e')).body.savedAt, at, 'a shared session\'s, with the record\'s time when the file has none');
   assert.equal((await get('2c3d4e5f')).status, 409, 'nothing kept: not running, as before');
@@ -3587,6 +3631,12 @@ test('another agent in a private session: its owner\'s alone, checked as New ses
     ['POST', '/agents/agent-2/interrupt', '{}'],
     ['POST', '/agents/agent-2/stop', '{}'],
   ]);
+  // Its read back from an entry, checked as the session's own is.
+  assert.equal((await call('/api/sessions/0a1b2c3d/agents/agent-2/transcript?before=4096.1&limit=300', undefined, 'GET')).status, 200);
+  assert.equal(asked.at(-1).url, '/agents/agent-2/transcript?limit=300&before=4096.1');
+  const passed = asked.length;
+  assert.equal((await call('/api/sessions/0a1b2c3d/agents/agent-2/transcript?before=4096%26x', undefined, 'GET')).status, 400);
+  assert.equal(asked.length, passed, 'a before that is no id reaches nothing');
   hasGrok = true;
   assert.equal((await call('/api/sessions/0a1b2c3d/agents', { agent: 'grok', permissionMode: 'plan' })).status, 200);
   assert.deepEqual(allowed.at(-1), ['0a1b2c3d', 'grok']);

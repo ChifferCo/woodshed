@@ -2124,6 +2124,9 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-link { padding: 0; border: 0; background: none; color: var(--slate); font: inherit; font-weight: 600; cursor: pointer; }
 .chat-link:hover { text-decoration: underline; }
 .chat-note { margin: 0; text-align: center; font-family: var(--mono); font-size: 11.5px; color: var(--meta); }
+/* Over the thread's first entry while older ones are left out: the note, and under it a quiet Load earlier messages. */
+.chat-earlier { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.chat-earlier .chat-earlier-error { color: var(--bad); }
 /* When the thread moves on a day, or after a pause of over half an hour: the note's words between two line rules. */
 .chat-day { display: flex; align-items: center; gap: 12px; }
 .chat-day::before, .chat-day::after { content: ""; flex: 1; border-top: 1px solid var(--line-soft); }
