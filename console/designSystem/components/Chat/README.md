@@ -158,8 +158,10 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
     row under what is asked. At the right of `Needs you · claude asks: …`, a quiet **Hide details** in `sub`,
     underlined in `line` (`aria-expanded`, `aria-controls` the box), folds the box of what it would run away, for the
     keyboard and a long command that would leave the thread no room; folded it says **Show details** in `slate`.
-    `Needs you`, what is asked and the three buttons stay in view. The fold is that prompt's alone, by its key: the next
-    approval, and the same one asked again after an answer, open unfolded. A plan's approval, with no box, has none.
+    `Needs you`, what is asked and the three buttons stay in view. The fold is that prompt's alone, by its key: another
+    approval, and the same one asked again after an answer from here, open unfolded; a state that flickers off Needs
+    you and back on the same prompt keeps it. Widened past a phone's width, the line is the desktop's at once (no fold,
+    the box shown); narrowed again, the fold is as it was left. A plan's approval, with no box, has none.
     The desktop, and a tile, are as above.
 - **The composer**: a `line` box on `ground`, `radius 12`, `amber` border while focused (the focus ring). The field has
   no border of its own, 15px (16px on a phone, which iOS will not zoom). Under it: the agent's name in a mono `line`

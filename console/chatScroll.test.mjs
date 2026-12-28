@@ -125,7 +125,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => domOpts.media ?? ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
   const document = {
     hidden: false,
     activeElement: null,
@@ -1796,4 +1796,58 @@ test('on a desktop, or with nothing to show, an approval has no fold', async () 
   await bare.flush();
   assert.equal(bare.find(bare.chat.el, 'chat-approval'), null);
   assert.equal(bare.find(bare.chat.el, 'chat-fold'), null, 'nothing to fold');
+});
+
+test('a fold stays through a state that flickers off needs-you and back on the same prompt', async () => {
+  const env = makeDom();
+  const { chat, find } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Go', at: '2026-01-01T00:00:50Z' }] });
+  env.setPrompt(approvalPrompt('a'));
+  const needs = { id: 'f4', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' };
+  chat.show(needs);
+  await env.flush();
+  await env.flush();
+  const status = find(chat.el, 'chat-status');
+  find(status, 'chat-fold').onclick();
+  assert.equal(find(status, 'chat-approval').hidden, true);
+  // One poll says working (a hook's word), the next needs-you again, the pane still showing the same prompt.
+  chat.show({ ...needs, state: 'working' });
+  await env.flush();
+  chat.show(needs);
+  await env.flush();
+  await env.flush();
+  assert.equal(find(status, 'chat-fold').textContent, 'Show details');
+  assert.equal(find(status, 'chat-approval').hidden, true, 'still folded');
+});
+
+test('widening past a phone takes the fold and the queued line away at once, and narrowing brings them back', async () => {
+  const listeners = [];
+  const media = { matches: true, addEventListener(type, fn) { if (type === 'change') listeners.push(fn); } };
+  const env = makeDom({}, { media });
+  const { chat, find } = env;
+  env.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: [{ role: 'user', text: 'Go', at: '2026-01-01T00:00:50Z' }] });
+  env.setPrompt(approvalPrompt('a'));
+  const needs = { id: 'f5', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' };
+  chat.show(needs);
+  await env.flush();
+  await env.flush();
+  const status = find(chat.el, 'chat-status');
+  find(status, 'chat-fold').onclick();
+  assert.equal(find(status, 'chat-approval').hidden, true);
+  media.matches = false;
+  for (const fn of listeners) fn({ matches: false });
+  assert.equal(find(status, 'chat-fold'), null, 'no fold on a desktop');
+  assert.equal(find(status, 'chat-approval').hidden, false, 'the command shown');
+  media.matches = true;
+  for (const fn of listeners) fn({ matches: true });
+  assert.equal(find(status, 'chat-fold').textContent, 'Show details', 'the phone\'s fold, as it was left');
+
+  chat.show({ ...needs, state: 'working' });
+  await env.flush();
+  const queued = find(chat.el, 'chat-queued');
+  assert.equal(queued.hidden, false);
+  media.matches = false;
+  for (const fn of listeners) fn({ matches: false });
+  assert.equal(queued.hidden, true);
+  assert.equal(find(chat.el, 'chat-hint').textContent, 'Sent when claude ends this turn');
 });

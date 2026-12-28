@@ -225,12 +225,15 @@
     let prompt = null;
     let approval = null;
     let answered = null;
-    // On a phone, the approval whose details were folded away (its session and prompt key): the next prompt opens unfolded.
+    // On a phone, the approval whose details were folded away (its session and prompt key), until it is answered from
+    // here or another prompt is shown: the next prompt opens unfolded.
     let foldedApproval = null;
     // The folded details' id, this Chat's own (Home has two Chats on one page), for the fold's aria-controls.
     const approvalId = `chat-approval-${Math.random().toString(36).slice(2, 10)}`;
     // The fold last drawn: the line is drawn anew each second, and the focus on the fold moves to its new one.
     let foldButton = null;
+    // A window widened past a phone's, or narrowed to one: the fold and the queued line follow at once.
+    narrow.addEventListener?.('change', () => { if (session) { drawStatus(); drawHint(); } });
     let promptReading = false;
     // The read of what the pane asks on its way, to give up on as the thread's read is (inflight).
     let promptInflight = null;
@@ -1516,9 +1519,6 @@
     function renderStatus() {
       if (!session) return;
       renderNotice();
-      // A fold lasts while its prompt is up: once answered, or the line no longer needs the person, the next opens
-      // unfolded, even one that asks the same again (its key is the same).
-      if (ended() || !(session.state === 'needs-you' || asking()) || (!asking() && answered?.id === session.id)) foldedApproval = null;
       if (ended()) {
         status.className = 'chat-status is-ended';
         status.replaceChildren(...[endedFoot(session, ownRecord())].flat().filter(Boolean));
@@ -1561,6 +1561,9 @@
           // this prompt alone, by its key.
           const foldKey = `${session.id}\n${shown.key ?? JSON.stringify(shown)}`;
           const foldable = narrow.matches && lines.length > 0;
+          // Another prompt opens unfolded. Not a state that moves and comes back: the same prompt, read again after a
+          // poll that said working, stays as the person left it.
+          if (foldedApproval !== null && foldedApproval !== foldKey) foldedApproval = null;
           const folded = foldable && foldedApproval === foldKey;
           // The line is drawn anew as it goes: the focus on the fold stays on the fold.
           const foldFocused = foldable && foldButton !== null && document.activeElement === foldButton;
