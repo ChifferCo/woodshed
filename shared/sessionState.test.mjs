@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import {
   classifyPane,
   parseTranscriptTail,
+  lastQuestion,
+  questionOf,
   classifyStatus,
   compareSessions,
   STATUS_LABEL,
@@ -372,4 +374,28 @@ test('a cancel hint not at the very bottom, or with no option over it, is no dia
   // A shell's prompt right under the hint, with no blank line between, as after claude exited.
   assert.equal(classifyPane(`${tall.trimEnd()}\n woodshed@abc:/work/app$ \n`), null);
   assert.equal(classifyPane('1. Yes\n2. No\nesc to cancel\n$ '), null);
+});
+
+test('questionOf: the question a message ends on, never one in its middle', () => {
+  assert.equal(questionOf('Two tests are flaky.\n\nShall I start sessions to fix the flaky tests?'), 'Shall I start sessions to fix the flaky tests?');
+  assert.equal(questionOf('Done.\n\n- **Want me to open the pull request?**'), 'Want me to open the pull request?');
+  assert.equal(questionOf('Should I merge it (once CI passes)?"'), 'Should I merge it (once CI passes)?');
+  assert.equal(questionOf('Is this right? I went ahead and did it.'), null);
+  assert.equal(questionOf('```\nwhat?\n```'), null);
+  assert.equal(questionOf(''), null);
+  assert.equal(questionOf(null), null);
+  // A long last line keeps its last sentence.
+  assert.equal(questionOf(`${'All of it ran. '.repeat(20)}Shall I go on?`), 'Shall I go on?');
+  assert.ok(questionOf(`${'why '.repeat(80)}?`).length <= 200);
+});
+
+test('lastQuestion: read from claude\'s whole last message, not the card\'s cut copy, and never from the person\'s', () => {
+  const rec = (role, text) => JSON.stringify({ type: role, message: { role, content: [{ type: 'text', text }] } });
+  const long = `${'A long report line.\n'.repeat(60)}Shall I start sessions to fix the flaky tests?`;
+  const tail = ['fragment', rec('user', 'look at CI'), rec('assistant', long), JSON.stringify({ type: 'last-prompt' })].join('\n');
+  assert.equal(lastQuestion(tail), 'Shall I start sessions to fix the flaky tests?');
+  assert.ok(parseTranscriptTail(tail).message.text.endsWith('…'), 'the card\'s copy is cut before the question');
+  assert.equal(lastQuestion(['fragment', rec('assistant', 'Shall I?'), rec('user', 'yes, why not?')].join('\n')), null);
+  assert.equal(lastQuestion(rec('assistant', 'Ready to merge?'), { partial: false }), 'Ready to merge?');
+  assert.equal(lastQuestion(null), null);
 });

@@ -237,10 +237,13 @@ export function stateOf(s) {
   if (s.status === 'running') {
     if (memoryWord) return { key: 'needs-you', word: memoryWord };
     if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
+    // Done with its turn on a question: one it asked the session that started it (woodshed-session reply --question), or
+    // the one its last message ends on. It waits for its person's answer, so it is not done.
+    if (s.state === 'done' && (s.askedAt || s.asks)) return { key: 'needs-you', word: 'asked a question' };
     if (s.state === 'working') return { key: 'working', word: 'working' };
     if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };
-    // Done with its turn while a background shell waits on a job of its pull request: it needs nobody yet.
-    if (s.state === 'done' && s.shells > 0 && s.prUrl) return { key: 'job', word: 'waiting on a job' };
+    // Done with its turn while a background shell waits on a job (a test run, a CI poll, a deploy): it needs nobody yet.
+    if (s.state === 'done' && s.shells > 0) return { key: 'job', word: 'waiting on a job' };
     if (s.state === 'done') return { key: 'done', word: 'done' };
     if (s.state === 'starting') return { key: 'starting', word: 'starting' };
     return { key: 'idle', word: `${agent} exited` };
@@ -451,6 +454,28 @@ function memoryOf(m) {
   };
 }
 
+/**
+ * What a running session's finished turn waits on: `question` with the question it ends on, or `job` with what its
+ * background shells run (`Run the test suite; Watch CI`).
+ * @returns {{kind: 'question'|'job', text: string|null}|null}
+ */
+export function waitingOf(s, word = stateOf(s).word) {
+  // A session that has seen production data has no text here, whatever the console sent: its agent wrote it.
+  const tainted = Boolean(s.taintedAt);
+  if (word === 'asked a question') return { kind: 'question', text: tainted ? null : printable(s.question, 200) || null };
+  if (word === 'waiting on a job') {
+    const jobs = (Array.isArray(s.jobs) && !tainted ? s.jobs : []).map((j) => printable(j, 100)).filter(Boolean).slice(0, 3);
+    return { kind: 'job', text: jobs.length ? jobs.join('; ') : null };
+  }
+  return null;
+}
+
+/** @returns {string}  `asked: <question>` or `running: <jobs>`, the status line under a session; '' for none */
+export function waitingText(w) {
+  if (!w?.text) return '';
+  return `${w.kind === 'question' ? 'asked' : 'running'}: ${w.text}`;
+}
+
 /** The fields the command line prints of a session, with the console's text made printable. */
 export function summary(s, { origin, login, appsOn = null }) {
   const { key, word } = stateOf(s);
@@ -462,6 +487,9 @@ export function summary(s, { origin, login, appsOn = null }) {
     status: printable(s.status, 30),
     state: key,
     stateWord: word,
+    // What it waits on, in a line: the question it asked, or the jobs still running in it. Null otherwise, and the text
+    // null for a session that has seen production data, whose agent's words the console does not hand out.
+    waitingOn: waitingOf(s, word),
     kind,
     // Your own private session: what resume, remove, connect and herdr act on.
     mine: Boolean(s.owner) && s.owner === login,
@@ -955,6 +983,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
         say(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]))).join('  ').trimEnd());
         const x = shown[i - 1];
         if (!x) return;
+        // What it waits on, so a done session is told from one that asks or still runs something.
+        if (waitingText(x.waitingOn)) say(`${indent}${waitingText(x.waitingOn)}`);
         // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
         const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
         for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
@@ -1221,7 +1251,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
   const entryText = (e) => `[${e.role === 'assistant' ? 'said' : 'asked'}${timeOf(e.at)}] ${e.text.trim().slice(0, 20_000).split(/\r?\n/).map((line) => printable(line, 20_000)).join('\n')}`;
 
   // 0 done with its turn, 2 it needs you (a message still held behind its question too), 1 it stopped first or never took the message up.
-  const turnCode = ({ s: x, ended, noReply }) => (ended || noReply ? EXIT.failed : x.state === 'needs-you' ? EXIT.waiting : EXIT.done);
+  // Waiting on the person as `get` and `wait` say it: a question its last message ends on is theirs to answer too.
+  const turnCode = ({ s: x, ended, noReply }) => (ended || noReply ? EXIT.failed : stateOf(x).key === 'needs-you' ? EXIT.waiting : EXIT.done);
 
   function turnLine(x, { ended, noReply, stillHeld }) {
     if (stillHeld) return `Session ${id} needs you: your message is held until it is answered, on the console or with woodshed session connect ${id}.`;
@@ -1601,6 +1632,9 @@ export async function sessionCommand({ origin, rest }, ctx) {
     const rows = [
       ['Session', `${x.id}${x.title ? `  ${x.title}` : ''}`],
       ['State', `${x.stateWord} (${x.status})`],
+      // What it waits on; a session that has seen production data says only which, its agent's words being the console's.
+      ['Waiting', !x.waitingOn ? '' : x.waitingOn.text ? waitingText(x.waitingOn)
+        : `${x.waitingOn.kind === 'question' ? 'on a question' : 'on a job'}${s.taintedAt ? `, read on the console: ${x.url}` : ''}`],
       ['Kind', {
         private: 'private', shared: 'shared', ask: 'a question from Slack',
         review: `a review of pull request #${x.pullRequest?.number ?? '?'}, started by the console`,

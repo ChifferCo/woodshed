@@ -224,6 +224,12 @@ export function startedSummary(s, { publicUrl, linkQuery = null }) {
   return {
     id: s.id, title: text(s.title, 200), status: s.status, state: s.state ?? null, project: s.project ?? null, branch: s.branch ?? null,
     agent: agents.agentOfSession(s), prUrl: s.prUrl ?? null, lastMessage: tainted ? null : text(s.lastMessage?.text, 500),
+    // What its finished turn waits on: the question its last message ends on, and the jobs its shells still run. Its
+    // agent wrote both, so none of a tainted session's.
+    asks: s.state === 'done' && s.asks === true,
+    shells: s.state === 'done' && Number.isInteger(s.shells) ? s.shells : 0,
+    question: tainted || s.state !== 'done' ? null : text(s.question, 200),
+    jobs: tainted || s.state !== 'done' || !Array.isArray(s.jobs) ? [] : s.jobs.slice(0, 3),
     ...(tainted ? { tainted: true } : {}),
     ...(s.startedApart ? { separate: true } : {}),
     createdAt: s.createdAt ?? null, startedAt: s.startedAt ?? null, stoppedAt: s.stoppedAt ?? null, stopReason: text(s.stopReason, 200),

@@ -268,6 +268,61 @@ export function parseTranscriptTail(tailText, { partial = true } = {}) {
   return { message, turn };
 }
 
+/** How much of a question the status line keeps: one line in a list. */
+const QUESTION_MAX = 200;
+
+/**
+ * The question a message ends on, or null: its last line (bullets, emphasis and closing quotes taken off) ending in a
+ * question mark, as claude ends a turn that waits for its person ("Shall I start sessions to fix the flaky tests?").
+ * A question earlier in the message, followed by more text, is not one it waits on. A long last line keeps only its
+ * last sentence.
+ * @param {string} text
+ * @returns {string|null}
+ */
+export function questionOf(text) {
+  if (typeof text !== 'string') return null;
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  // Code fences close a block, never ask.
+  const last = (lines.at(-1) ?? '').replace(/^(?:[-*+>]|\d+[.)])\s+/, '').replace(/[*_`"')\]\u201d\u2019]+$/, '').replace(/^[*_`]+/, '').trim();
+  if (!last.endsWith('?')) return null;
+  let question = last;
+  if (question.length > QUESTION_MAX) {
+    // Its last sentence: from after the last full stop, exclamation or question mark before the end.
+    const start = Math.max(question.slice(0, -1).lastIndexOf('. '), question.slice(0, -1).lastIndexOf('! '), question.slice(0, -1).lastIndexOf('? '));
+    if (start >= 0) question = question.slice(start + 2);
+    if (question.length > QUESTION_MAX) question = `\u2026${question.slice(-(QUESTION_MAX - 1))}`;
+  }
+  return question;
+}
+
+/**
+ * The question claude ended its last turn on, from the tail of its transcript: the whole text of its last message, not
+ * the card's cut-down copy, since a long message asks at its end. Null when the last message with text is the person's,
+ * or asks nothing.
+ * @param {string} tailText
+ * @param {{partial?: boolean}} [opts]  as parseTranscriptTail's
+ * @returns {string|null}
+ */
+export function lastQuestion(tailText, { partial = true } = {}) {
+  if (typeof tailText !== 'string') return null;
+  const all = tailText.split('\n');
+  const lines = (partial ? all.slice(1) : all).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let rec;
+    try {
+      rec = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    const role = rec?.message?.role || rec?.type;
+    if (role !== 'assistant' && role !== 'user') continue;
+    const text = textFromRecord(rec);
+    if (!text) continue;
+    return role === 'assistant' ? questionOf(text) : null;
+  }
+  return null;
+}
+
 /**
  * The session's state, from the pane where possible and the transcript where not.
  *
