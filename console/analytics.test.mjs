@@ -502,7 +502,7 @@ test('behind a hosting proxy an owner sees only the repos GitHub says they write
       if (project.repo === 'o/down') throw new Error('HTTP 502');
       return (writes[project.repo] ?? []).includes(login);
     },
-    async recentPulls() { return { pulls: [pull({ number: 1, url: `https://github.com/${project.repo}/pull/1`, author: 'cy', title: `in ${project.repo}` })], total: 1, truncated: false }; },
+    async recentPulls() { return { pulls: [pull({ number: 1, url: `https://github.com/${project.repo}/pull/1`, author: 'cy', title: `in ${project.repo}`, createdAt: new Date(Date.now() - 3 * DAY).toISOString() })], total: 1, truncated: false }; },
   });
   const sessions = config.projects.map((p, i) => ({ id: `ffff000${i}`, project: p.name, repo: p.repo, createdAt: new Date(Date.now() - DAY).toISOString(), startedBy: 'cy', title: `on ${p.repo}`, kind: 'issue', prUrl: `https://github.com/${p.repo}/pull/1` }));
   const analytics = createAnalytics({ config, sessions: () => sessions, state: () => ({}), githubFor });

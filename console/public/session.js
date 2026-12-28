@@ -1559,6 +1559,7 @@
       h('div', { class: 'rsub' },
         h('span', { class: 'rsub-text' }, sub),
         W.hasPrs(s) ? W.prChips(s, { asLink: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, W.ref(s)),
+        prepButton(s),
         W.isUnassigned(s) && data.assignable && takeButton(s),
         live && W.canExtend(s, data) && extendButton(s),
         resumeAction(s)),
@@ -1619,6 +1620,7 @@
         h('span', { class: 'rword' }, h('b', null, st.word.charAt(0).toUpperCase() + st.word.slice(1)),
           timer && [' ', h('span', { class: 'timer', title: timer.full, 'aria-label': timer.full }, timer.short)]),
         action || (W.hasPrs(s) ? W.prChips(s, { asLink: true, max: 1, bare: true }) : h('span', { class: `rref${s.kind === 'pr' ? ' is-pr' : ''}` }, String(W.ref(s) ?? '').replace(/^PR /, ''))),
+        !action && prepButton(s),
         h('span', { class: 'rmarks' }, starButton(s), menuButton(s, inGroup ? `${s.id}:copy` : s.id))),
       inGroup && h('div', { class: 'rin' }, 'In ', h('a', { href: sessionHref(inGroup) }, inGroup.title)),
       // The todo it was started from (todos.js): opens the drawer on it.
@@ -1910,6 +1912,69 @@
     running: 'dot zone-dot is-working', idle: 'dot', working: 'dot zone-dot is-working', waiting: 'dot zone-dot is-waiting', finished: 'dot zone-dot is-finished',
     paused: 'dot ring is-paused', needs: 'dot zone-dot is-waiting', unassigned: 'dot zone-dot is-waiting',
   };
+
+  // ↻ Prepare review context, beside a card's pull request chips: prepares the Review of each of its pull requests
+  // that is green (open, every check passed: W.greenPulls), as opening its Review tab does, which starts the review's
+  // analysis and Q&A in the session (session/reviewShed/host.mjs), so each is written by the time the person opens it.
+  // Nothing opens: the reads are the tab's own, through the console (reviewProxy.mjs), and a session answers the
+  // analysis once per container, so a second click only reads. One card at a time or many, each its own click. Kept
+  // across renders.
+  // `prepped` holds each session prepared by what it was then: its run (startedAt) and its green pull requests, so a
+  // resume in a new container, or another pull request going green, offers ↻ again.
+  const prep = { busy: new Set(), prepped: new Set() };
+  const prepKey = (s, pulls) => `${s.id}|${s.startedAt ?? ''}|${pulls.join(',')}`;
+
+  /** @returns {Promise<string[]>}  what did not start, a line each for the toast; none means every review started */
+  async function prepareOne(s, pulls) {
+    const read = async (review) => {
+      const res = await fetch(`/reviews/${review}`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error || `the console answered ${res.status}`);
+      // The session could not make that review (a checkout equal to its base, a pull request GitHub did not give).
+      if (body?.ok === false && body.status === 'missing') throw new Error(body.error || 'no review');
+      return body;
+    };
+    const failed = [];
+    for (const n of pulls) {
+      try {
+        const body = await read(`claude-${s.id}-pr${n}`);
+        // The pull request checked out is the checkout's review, which the session names instead.
+        if (body?.ok === false && body.status === 'checkout') await read(typeof body.review === 'string' ? body.review : `claude-${s.id}`);
+      } catch (err) {
+        failed.push(`#${n}: ${err.message}`);
+      }
+    }
+    return failed;
+  }
+
+  async function prepSession(s, pulls) {
+    if (prep.busy.has(s.id)) return;
+    prep.busy.add(s.id);
+    render();
+    const failed = await prepareOne(s, pulls).catch((err) => [err.message]);
+    prep.busy.delete(s.id);
+    // A session with any review not started keeps its ↻, so it can be tried again.
+    if (!failed.length) prep.prepped.add(prepKey(s, pulls));
+    else W.shell.toast(`Review context not started, ${s.title || s.id}: ${failed.join('; ')}`, { ms: 8000 });
+    render();
+  }
+
+  function prepButton(s) {
+    const pulls = W.greenPulls(s);
+    if (!pulls.length) return null;
+    const busy = prep.busy.has(s.id);
+    const done = prep.prepped.has(prepKey(s, pulls));
+    const which = pulls.map((n) => `#${n}`).join(', ');
+    // An icon alone, the rail's own glyphs (no icon set): ↻, turning while it works, then ✓. Its words are its tooltip
+    // and its accessible name.
+    const tip = done ? `Review context started for ${which}: its analysis and Q&A are being written`
+      : busy ? `Preparing review context for ${which}…` : `Prepare review context (${which})`;
+    return h('button', {
+      type: 'button', class: `btn-prep${busy ? ' is-busy' : ''}${done ? ' is-done' : ''}`, disabled: busy || done,
+      title: tip, 'aria-label': tip,
+      onclick: () => prepSession(s, pulls),
+    }, h('span', { 'aria-hidden': 'true' }, done ? '✓' : '↻'));
+  }
 
   // `card` draws each session: with its group under it on Mine, and as the copy of a nested one on Needs you.
   function zone(key, title, sessions, card = (s) => railCard(s)) {
