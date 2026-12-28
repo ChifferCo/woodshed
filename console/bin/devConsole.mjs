@@ -765,7 +765,9 @@ function serveSessionApp(consolePort) {
 // go could be another program's by the time the console binds it. The first start says which port it got, and a
 // restart binds that one again.
 let consolePort = sessionApp ? '0' : port;
-let consoleUp = null;
+// Resolved by the first start that listens, whichever it is: a restart before then (SIGHUP) is still waited for.
+let consoleListened;
+const consoleUp = new Promise((resolve) => { consoleListened = resolve; });
 
 // The Woodshed card on Console settings follows a made-up clone, four commits behind its made-up upstream, never this
 // checkout (devWoodshedClone.mjs). Update ends the console with code 75, and it is started again here, as install.sh's
@@ -902,19 +904,17 @@ function startConsole() {
     },
   });
   // Its output goes on to this one's, and its listening line says the port it got.
-  consoleUp = new Promise((resolve) => {
-    let seen = '';
-    child.stdout.on('data', (chunk) => {
-      process.stdout.write(chunk);
-      if (seen === null) return;
-      seen = (seen + chunk).slice(-4096);
-      const got = /console: listening \{\s*host: [^,]*,\s*port: (\d+)/.exec(seen);
-      if (got) {
-        seen = null;
-        consolePort = got[1];
-        resolve(got[1]);
-      }
-    });
+  let seen = '';
+  child.stdout.on('data', (chunk) => {
+    process.stdout.write(chunk);
+    if (seen === null) return;
+    seen = (seen + chunk).slice(-4096);
+    const got = /console: listening \{\s*host: [^,]*,\s*port: (\d+)/.exec(seen);
+    if (got) {
+      seen = null;
+      consolePort = got[1];
+      consoleListened(got[1]);
+    }
   });
   child.on('exit', (code) => {
     if (code === RESTART_EXIT_CODE || restarting) {
