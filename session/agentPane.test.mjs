@@ -178,7 +178,7 @@ test('hc\'s refusal is said by its kind: a prompt open, or an agent no longer id
   assert.deepEqual(await hcPane(run).send('hi'), { sent: false, why: 'blocked' });
   ({ run } = fakeRun({ 'hc get': CLAUDE_RUNNING, 'hc read': read(fixture('pane-done.txt')), 'hc send': refused('status_mismatch') }));
   assert.deepEqual(await hcPane(run).send('hi'), { sent: false, why: 'status_mismatch' });
-  ({ run } = fakeRun({ 'hc get': CLAUDE_RUNNING, 'hc read': read(fixture('pane-done.txt')), 'hc send': new Error('spawn hc ENOENT') }));
+  ({ run } = fakeRun({ 'hc get': CLAUDE_RUNNING, 'hc read': read(fixture('pane-done.txt')), 'hc send': Object.assign(new Error('spawn hc ENOENT'), { code: 'ENOENT' }) }));
   assert.deepEqual(await hcPane(run).send('hi'), { sent: false, why: 'not-sent' });
 });
 

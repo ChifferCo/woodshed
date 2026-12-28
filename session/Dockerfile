@@ -399,6 +399,8 @@ COPY --chown=node:node woodshed/session/tmux.conf /home/node/.tmux.conf
 COPY woodshed/session/gh.sh /usr/local/bin/gh
 # Grok Build's machine policy, root-owned: no repo-defined MCP server starts in a Grok session (the file says why).
 COPY --chmod=644 woodshed/session/grokRequirements.toml /etc/grok/requirements.toml
+# Give Codex the memory warning after a tool call, independently of the checkout and user config.
+COPY --chmod=644 woodshed/session/codexHooks.json /etc/codex/hooks.json
 
 # The entrypoint and statusd read it: it is where the project file and the app are.
 ENV REPO_DIR=${REPO_DIR}

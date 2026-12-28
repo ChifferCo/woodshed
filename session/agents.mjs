@@ -27,6 +27,7 @@ import registry from '../shared/agents.cjs';
 import { hcPane, tmuxPane } from './agentPane.mjs';
 import { antigravityState, claudeState, claudeWithHerdr, codexState, grokState, opencodeState, herdrState, lastInterruptAt, openToolCalls, paneState, withHerdr } from './agentState.mjs';
 import { Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
+import { memoryMarker } from './memory.mjs';
 import { createPaneLock } from './paneLock.mjs';
 import { modeFlags, runSettings } from './antigravitySettings.mjs';
 import { antigravityRecord, readSessionTranscript } from './sessionTranscript.mjs';
@@ -438,6 +439,8 @@ export function createAgents({
     const stateFile = path.join(stateDir, `woodshed-${id}-state.json`);
     const promptFile = options.prompt ? path.join(stateDir, `woodshed-${id}-prompt.md`) : null;
     await fs.rm(stateFile, { force: true });
+    // A stopped agent's id can be reused before memory pressure subsides.
+    await fs.rm(memoryMarker(stateFile), { force: true });
     if (promptFile) await fs.writeFile(promptFile, `${options.prompt}\n`, { mode: 0o600 });
     const conversation = ['claude', 'grok'].includes(options.agent) ? randomUUID() : null;
     // An agy's settings are its own: its permission mode, and the team's key or the owner's login (antigravitySettings.mjs).
@@ -522,6 +525,10 @@ export function createAgents({
     /** The agents running beside the session's own, oldest first. */
     async list() {
       return Promise.all([...agents.values()].map(view));
+    },
+
+    memoryMarkers() {
+      return [...agents.values()].map((a) => memoryMarker(a.stateFile));
     },
 
     /** The records the session's own agent must not read as its own: claude's by name, codex's by path. */

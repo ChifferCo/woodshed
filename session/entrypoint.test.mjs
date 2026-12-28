@@ -98,6 +98,7 @@ test('a review-only session writes no prompt, and claude starts with none', () =
   assert.match(out, /after writePrompt/);
   assert.equal(prompt, null);
   assert.match(rules, /You are running in a Woodshed session/);
+  assert.match(rules, /(?:Session memory limit is .*|No finite session memory limit reported by the cgroup\.) `free -h`/);
   assert.match(fn('startAgent'), /REVIEW_ONLY:-\}" = 1 \]; then\n\s+agentRun "\$SESSION_DIR\/bin\/claude\$\(claudeFlags\)"\n/);
 });
 

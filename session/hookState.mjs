@@ -8,12 +8,13 @@
 // Each firing writes the state to STATE_FILE; statusd reads it on every /status. A file, not a socket: it outlives
 // a statusd restart, and a hook that finds nobody listening loses nothing.
 //
-// It must print nothing (except for agy, above). What a UserPromptSubmit hook writes to stdout is added to claude's context.
+// Only agy's answer and a PostToolUse memory warning go to stdout, which can become the agent's context.
 //
 // Pressing Esc fires no hook at all, mid-turn or on a dialog (measured on Claude Code 2.1.311), so a turn cut short
 // is read from the transcript's `[Request interrupted by user` record instead: see claudeState in statusd.mjs.
 
 import fs from 'node:fs';
+import { warnAfterTool } from './memory.mjs';
 import { isMain } from '../shared/isMain.mjs';
 import { pullsOpened, recordOpened } from './openedPulls.mjs';
 
@@ -127,7 +128,7 @@ export function runningShells(payload) {
   return tasks.filter((t) => t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(String(t?.command ?? ''))).length;
 }
 
-function main() {
+async function main() {
   let payload;
   try {
     payload = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -163,6 +164,7 @@ function main() {
   const promptAt = eventOf(payload) === 'UserPromptSubmit' ? at : lastPromptAt();
   fs.writeFileSync(tmp, JSON.stringify({ state, event: eventOf(payload), at, shells: runningShells(payload), transcript, promptAt }));
   fs.renameSync(tmp, STATE_FILE);
+  if (payload.hook_event_name === 'PostToolUse') await warnAfterTool();
 }
 
 /** @returns {number|null}  the promptAt the state file holds now, or null with none to read */
@@ -175,4 +177,4 @@ function lastPromptAt() {
   }
 }
 
-if (isMain(import.meta.url)) main();
+if (isMain(import.meta.url)) await main();

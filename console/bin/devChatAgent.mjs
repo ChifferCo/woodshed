@@ -407,6 +407,13 @@ function work(text) {
   started = Date.now();
   clock = setInterval(draw, 1000);
   draw();
+  // The automatic warning must not itself launch another memory hog.
+  if (text.startsWith('[Woodshed] watch your memory!')) {
+    return after(1000, () => {
+      said('assistant', 'I’ll wait for memory to free up before starting another job.');
+      stop();
+    });
+  }
   if (/memory/i.test(text)) return runOutOfMemory(text);
   const fail = /fail/i.test(text);
   after(3000, () => ran('Read', 'console/webhookDispatch.mjs'));

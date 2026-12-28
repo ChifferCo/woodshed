@@ -3,7 +3,7 @@
 // cannot tell (null); stateReader picks the ones a session has and puts them together.
 //
 //   claude  its own hooks (hookState.mjs), the transcript for a turn ended by Esc, the pane until the first hook
-//   codex   its pane alone (paneStates.mjs): codex has no hooks
+//   codex   its pane alone (paneStates.mjs): its memory hook reports no state
 //   grok    Grok Build's own hooks (hookState.mjs, which it runs from /etc/grok/requirements.toml), its pane for an
 //           approval and until the first hook, and whether its program runs at all
 //   opencode  its pane alone (paneStates.mjs), and whether its program runs
@@ -97,7 +97,7 @@ export function claudeState({ paneText, hook, interruptedAt, transcriptAt, openT
 }
 
 /**
- * Codex writes no hooks: its pane is all there is, and a pane with no codex on it is starting or has ended.
+ * Codex reports state through its pane alone. A pane with no codex on it is starting or has ended.
  * @param {StateInput} input
  * @returns {Reading}
  */

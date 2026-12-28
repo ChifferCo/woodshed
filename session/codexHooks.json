@@ -1,0 +1,5 @@
+{
+  "hooks": {
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node /opt/woodshed/session/memory.mjs hook" }] }]
+  }
+}
