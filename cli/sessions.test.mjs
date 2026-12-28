@@ -132,7 +132,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // A console's real handler and command line sign-in over a made-up fleet: mia-dev's sessions, octocat's, and shared
 // ones. A session the fleet starts or resumes takes the next of `script`'s steps each time the list is read, as a start
 // moves while the command line waits. The command line is signed in as mia-dev before each test.
-async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {}, viewPrefs = null } = {}) {
+async function consoleFor(t, { script = [], refuse = null, claudeToken = true, savedDefault = 'app', writers = null, stopTimesOut = false, hc = fakeHc(), app = fakeApp(null, { missing: true }), relativeConfig = false, tty = true, terminal = null, extra = [], onSleep = null, signal = undefined, githubSessions = null, appDomain = null, appScript = [], env = {}, viewPrefs = null, oldConsole = false } = {}) {
   const locking = new Set();
   const lockingListeners = [];
   let clock = T0;
@@ -285,6 +285,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const credentials = createCredentials({ platform: 'test', dir: path.join(dir, 'woodshed') });
   let answer = null;
   const listFailures = [];
+  const listUrls = [];
   const run = async (args) => {
     let out = '';
     let err = '';
@@ -301,6 +302,11 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
           if (status === null) return Promise.reject(new TypeError('fetch failed'));
           return Promise.resolve(new Response('The upstream is unavailable', { status }));
         }
+        if (String(url).includes('/api/sessions?')) {
+          listUrls.push(String(url));
+          // A console from before list's filters reads the path alone, and answers with every session.
+          if (oldConsole) return fetch(String(url).replace(/\?.*$/, ''), init);
+        }
         return fetch(url, init);
       },
       // The person approves the code at once, as signed in to the console.
@@ -311,7 +317,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const signed = await run(['login', '--console', origin]);
   assert.equal(signed.code, EXIT.done, signed.err);
   const lockDown = (id) => { locking.add(id); for (const fn of lockingListeners) fn(id); };
-  return { origin, run, calls, sessions, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, now, appShares, lockDown };
+  return { origin, run, calls, sessions, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, listUrls, now, appShares, lockDown, token: () => credentials.find(origin)?.token };
 }
 
 // A start as the fleet moves it: in line, starting, each step, then running.
@@ -431,6 +437,85 @@ test('session list shows your sessions and the shared ones, their state, and whe
   const missing = await c.run(['session', 'get', 'eeee0005']);
   assert.equal(missing.code, EXIT.failed);
   assert.match(missing.err, /No session eeee0005 that you can see/);
+});
+
+test('session list --mine --state --kind --repo --limit asks the console for those alone', async (t) => {
+  const extra = [
+    { id: 'abab0010', owner: null, title: 'Review of #12', status: 'stopped', kept: false, trigger: 'review', review: { conclusion: 'APPROVE' }, startedBy: 'mia-dev' },
+    { id: 'acac0011', owner: null, title: 'Review of #13', status: 'running', state: 'working', trigger: 'review', review: {}, startedBy: 'octocat' },
+    { id: 'adad0012', owner: 'mia-dev', title: 'On tools', status: 'running', state: 'needs-you', repo: 'acme/tools', project: 'tools' },
+  ];
+  const c = await consoleFor(t, { extra });
+  const ids = (out) => out.lines[0].sessions.map((s) => s.id).sort();
+
+  const mine = await c.run(['session', 'list', '--mine', '--json']);
+  assert.equal(mine.code, EXIT.done, mine.err);
+  // Mine, not ended: your own, and the shared one you have; not your review that ended, nor octocat's.
+  assert.deepEqual(ids(mine), ['1a1a0007', 'aaaa0001', 'adad0012', 'bbbb0002']);
+  assert.match(c.listUrls.at(-1), /\/api\/sessions\?mine=1&state=active$/, 'the console narrows it');
+  assert.equal(mine.lines[0].matched, 4);
+  assert.equal(mine.lines[0].pullRequests, undefined, 'no group of pull requests read against a narrowed list');
+
+  const reviews = await c.run(['session', 'list', '--kind', 'review', '--all', '--mine', '--json']);
+  assert.deepEqual(ids(reviews), ['abab0010'], '--all keeps the ended ones');
+  assert.equal(reviews.lines[0].sessions[0].verdict, 'APPROVE');
+
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'needs-you', '--json'])), ['adad0012', 'cccc0003']);
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'paused', '--json'])), ['1b1b0008', '1c1c0009', 'bbbb0002']);
+  assert.deepEqual(ids(await c.run(['session', 'list', '--repo', 'acme/tools', '--json'])), ['adad0012']);
+  assert.equal((await c.run(['session', 'list', '--repo', 'app', '--json'])).lines[0].matched, 8, 'or the project\'s name: this console has one, app, which every session is on');
+
+  const limited = await c.run(['session', 'list', '--mine', '--limit', '2', '--json']);
+  assert.equal(limited.lines[0].sessions.length, 2);
+  assert.deepEqual([limited.lines[0].matched, limited.lines[0].truncated], [4, true]);
+  const text = await c.run(['session', 'list', '--mine', '--limit', '2']);
+  assert.match(text.out, /^ID +STATE/);
+  assert.match(text.out, /2 of 4 shown: raise --limit/);
+  assert.match(text.out, /As of \d{4}-\d{2}-\d{2}T[\d:.]+Z: pass it as --since/);
+
+  const brief = await c.run(['session', 'list', '--mine', '--brief', '--json']);
+  const one = brief.lines[0].sessions.find((s) => s.id === 'adad0012');
+  assert.deepEqual(Object.keys(one).sort(), ['branch', 'changedAt', 'id', 'kind', 'pause', 'project', 'pullRequest', 'state', 'stateWord', 'title', 'url', 'verdict', 'whose']);
+  assert.deepEqual([one.state, one.whose, one.project], ['needs-you', 'mine', 'app']);
+
+  // The console's own answer to the query: the filter as it read it, how many matched, and the time to ask since.
+  const raw = async (query) => {
+    const res = await fetch(`${c.origin}/api/sessions${query}`, { headers: { authorization: `Bearer ${c.token()}` } });
+    return { status: res.status, body: await res.json() };
+  };
+  const answered = await raw('?mine=1&limit=1');
+  assert.equal(answered.status, 200);
+  assert.deepEqual([answered.body.filter, answered.body.matched, answered.body.sessions.length], [{ mine: true, limit: 1 }, 5, 1]);
+  assert.match(answered.body.asOf, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(await raw('?state=sleepy'), { status: 400, body: { error: 'state takes active, waiting, running, needs-you, paused, failed, ended, separated by commas: not sleepy' } });
+  const whole = await raw('');
+  assert.equal(whole.body.filter, undefined, 'no query: the whole list, as the page has it');
+  assert.equal(whole.body.sessions.length, 10);
+
+  const bad = await c.run(['session', 'list', '--state', 'sleepy']);
+  assert.equal(bad.code, EXIT.failed);
+  assert.match(bad.err, /--state takes active, waiting, running, needs-you, paused, failed, ended/);
+  assert.equal((await c.run(['session', 'list', '--limit', '501'])).code, EXIT.failed);
+});
+
+test('session list --since lists what changed after a time or a span, and a console from before the filters is filtered here', async (t) => {
+  const extra = [
+    { id: 'aeae0013', owner: 'mia-dev', title: 'Changed lately', status: 'running', state: 'done', changedAt: iso(T0 - 5 * 60_000) },
+  ];
+  for (const oldConsole of [false, true]) {
+    const c = await consoleFor(t, { extra, oldConsole });
+    const recent = await c.run(['session', 'list', '--mine', '--since', '30m', '--json']);
+    assert.equal(recent.code, EXIT.done, recent.err);
+    assert.deepEqual(recent.lines[0].sessions.map((s) => s.id), ['aeae0013'], `oldConsole: ${oldConsole}`);
+    assert.equal(recent.lines[0].filter.since, iso(c.now() - 30 * 60_000), 'a span back from now');
+    assert.equal(recent.lines[0].sessions[0].changedAt, iso(T0 - 5 * 60_000));
+    const at = await c.run(['session', 'list', '--since', iso(T0 - 2 * 3_600_000), '--json']);
+    assert.ok(at.lines[0].sessions.length > 1, 'everything started an hour ago changed since two hours ago');
+    // Unfiltered, as before: the whole list, its group of pull requests, and no filter.
+    const plain = await c.run(['session', 'list', '--json']);
+    assert.equal(plain.lines[0].filter, undefined);
+    assert.ok(Array.isArray(plain.lines[0].pullRequests));
+  }
 });
 
 test('session stop, resume and remove act on your own sessions, and remove asks first', async (t) => {

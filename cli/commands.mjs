@@ -31,6 +31,9 @@ const PULL = /^(#?[0-9]{1,9}|https:\/\/[^\s\u0000-\u001f]{1,400})$/;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HOURS = /^(default|[0-9]{1,4}(\.[0-9]{1,2})?)$/;
 const KINDS = /^(private|shared|review|qa|ask)(,(private|shared|review|qa|ask))*$/;
+const LIST_STATES = /^(active|waiting|running|needs-you|paused|failed|ended)(,(active|waiting|running|needs-you|paused|failed|ended))*$/;
+// A time, or a span back from now: what `session list --since` takes (cli/sessions.mjs, sinceOf).
+const SINCE = /^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,12}(Z|[+-][0-9]{2}:[0-9]{2})|[1-9][0-9]{0,4}[mhd])$/;
 const REVIEWERS = /^[a-z]+(\+[a-z]+)*$/;
 
 const id = (about = 'the session, as woodshed session list shows it') => ({ name: 'id', about, check: SESSION_ID });
@@ -166,8 +169,17 @@ export const COMMANDS = [
     options: PARENT.map((o) => ({ ...o, with: o.name === 'parent' ? [] : o.with })),
   },
   {
-    path: ['session', 'list'], effect: 'read', about: 'your sessions and the shared ones you can see, with their state, kind and when each pauses or stops by itself',
-    options: [{ name: 'all', about: 'also those that ended' }],
+    path: ['session', 'list'], effect: 'read', about: 'your sessions and the shared ones you can see, with their state, kind and when each pauses or stops by itself; the filters narrow it on the console',
+    options: [
+      { name: 'all', about: 'also those that ended' },
+      { name: 'mine', about: 'only those on your Mine: your own, the questions you asked, and the shared sessions, reviews and QA runs you started or have' },
+      { name: 'kind', value: 'kinds', check: KINDS, about: 'only these, separated by commas: private, shared, review, qa, ask' },
+      { name: 'state', value: 'states', check: LIST_STATES, about: 'only these, separated by commas: active (what the list shows without --all: not ended), waiting, running, needs-you, paused, failed, ended' },
+      { name: 'repo', value: 'owner/name', check: /^[A-Za-z0-9][\w.-]{0,99}(\/[\w.-]{1,100})?$/, about: 'only those on this repo, or on the project of this name' },
+      { name: 'since', value: 'time', check: SINCE, about: 'only those that changed since: a time (2026-12-28T09:00:00Z, such as the last list\'s asOf) or a span back from now (30m, 2h, 1d)' },
+      { name: 'limit', value: 'n', check: /^[1-9][0-9]{0,2}$/, about: 'at most this many, newest first (1 to 500); --json says how many matched' },
+      { name: 'brief', about: 'with --json, only the fields a reader needs of each: id, title, kind, state, whose, project, branch, pull request, changedAt, link' },
+    ],
   },
   { path: ['session', 'get', '<id>'], effect: 'read', about: 'one session: its state, kind, branch, pull request, its app, and when it pauses or stops', args: [id()] },
   { path: ['session', 'app', '<id>'], effect: 'read', about: 'whether a running session\'s app is up, and its link to open in a browser', args: [id()] },

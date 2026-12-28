@@ -448,7 +448,7 @@ before the line ends (Ctrl-C, a cut network) hangs up everything the line starte
 | `session wait <id>` | Waits until the session's agent is done with its turn, or needs you, or the session stops. `--json`: `{"event":"turn","session":{…},"ended"}`. | 0 done, 2 needs you, 1 stopped |
 | `session read <id> [--last N]` | The last `N` (10, up to 100) messages of its conversation, what was asked and what its agent said, as its Chat tab shows them: of the last 300 entries statusd gives, tool calls among them, so after a turn of many tool calls fewer may come back. Only while it runs, and never for a session that has seen production data, whose conversation is read on the console alone. `--json`: `{"event":"conversation","session","entries":[{role, text, at}]}`. | 0, 3 not running, or one that has seen production data |
 | `session herdr <id> [--parent[=T]]` | Makes one of your sessions a machine in Herdr, `woodshed-<id>`, so it shows in the app's sidebar beside this computer: below. A paused or stopped one is resumed first, and waited for as `resume` does; with `--parent`, resumed waiting for its agent's terminal from here. | 0 connected, 2 connected and the session needs you, 1 its start failed, `hc` could not add it, or `--parent` and its agent's terminal was already there, 3 no `hc`, one older than 0.1.21, a shared session, one that has seen production data, `--parent` outside a Herdr terminal, or run inside a Woodshed session (`in-session`: nothing resumed or added) |
-| `session list [--all]` | Your sessions and the shared ones you can see, as the console's page shows them to you: id, state (the page's words), kind (below), whose, when it pauses or stops by itself, project and title. Under each, every pull request it opened, as the console's chips read it (`#123 open · approved · checks 3 passing`; `not read yet` before the console has read it), and `review it: woodshed review <id>` under your own sessions'. Then your own open pull requests on the console's repos that no listed session opened (My Woodshed's Pull requests group). Ended shared sessions only with `--all`; a review or QA run has ended once it stops, since nothing of it is kept to resume. With `hc` here, it also names the `woodshed-<id>` machines in Herdr whose session is no longer on the console (`herdrLeftovers` in `--json`), and says to run `prune`. | 0 |
+| `session list [--all]` | Your sessions and the shared ones you can see, as the console's page shows them to you: id, state (the page's words), kind (below), whose, when it pauses or stops by itself, project and title. Under each, every pull request it opened, as the console's chips read it (`#123 open · approved · checks 3 passing`; `not read yet` before the console has read it), and `review it: woodshed review <id>` under your own sessions'. Then your own open pull requests on the console's repos that no listed session opened (My Woodshed's Pull requests group). Ended shared sessions only with `--all`; a review or QA run has ended once it stops, since nothing of it is kept to resume. With `hc` here, it also names the `woodshed-<id>` machines in Herdr whose session is no longer on the console (`herdrLeftovers` in `--json`), and says to run `prune`. Filters, which the console applies (`GET /api/sessions?mine=1&state=…`, below): `--mine`, `--kind`, `--state`, `--repo`, `--since`, `--limit`; and `--brief`. | 0 |
 | `session get <id>` | One session: state, kind, whose, branch, agent, pull request, a review's or QA's verdict, its app, when it pauses or stops, and the hours it runs on. | 0, 1 none you can see |
 | `session app <id> [start [--app NAME] [--no-wait]\|stop]` | A running session's app, as the page's Open app, Start app and Stop app: whether it is up and the link that opens it. `start` starts it (or `NAME`, one of the project's apps) and waits up to 5 minutes for it to come up; `stop` stops it. Below. | 0 up, asked or stopping, 2 the project file names no app (Set up app on the page), 1 not up in time, its start failed, or the app was still stopping, 3 not running, a question from Slack, a console that serves no session apps, the session refused, or `stop` with no stop command in the project file |
 | `session app <id> share [--members on\|off \| --link [--hours 1\|24\|168] [--path /page] \| --revoke <link id>]` | Who besides you can open your private session's app, as the page's Share the app: the Members of this console switch and the live links, each with its id, who made it and when it ends (never a link's secret). `--members` turns the switch on or off; `--link` makes a link anyone can open, for an hour, a day (the default) or a week, landing on `--path` when given, and prints it once; `--revoke` ends one link. Below. | 0, 3 a shared session, one not running (for `--link` or `--members on`), one that has seen production data, ten links already, or a console that serves no apps or lends them ports, 1 an expiry the page does not offer, an unknown link, or anything else, 2 the sign-in ended |
@@ -535,6 +535,38 @@ suggests to start an app again name it with `--app` when it is one of several an
 no app exits 2: Set up app, which asks the session's agent to write one, is on the console's page only. With
 `--json`, `app` prints `{"event":"app","session":{…}}`, and `start` an `app-starting` event, then `app-running` or
 `app-not-up` with the session; `stop` an `app-stopping`.
+
+### Narrowing the session list
+
+`session list` lists every session you can see, which on a busy console is hundreds of reviews and QA runs. Its
+filters narrow it on the console, so only what was asked for is sent: a scheduled check, or an agent following one
+person's sessions through an MCP server, reads a few sessions instead of the whole list.
+
+| Option | Only the sessions |
+| --- | --- |
+| `--mine` | on your Mine, as the console's rail has it: your own, the questions you asked in Slack, and the shared sessions, reviews and QA runs you started or have |
+| `--kind <kinds>` | of these kinds, separated by commas: `private`, `shared`, `review`, `qa`, `ask` (as `session watch --kind`) |
+| `--state <states>` | in any of these, separated by commas: `active` (not ended: what the list shows without `--all`), `waiting` (in line or starting), `running`, `needs-you`, `paused` (stopped and kept to resume), `failed`, `ended` (nothing kept to resume) |
+| `--repo <owner/name>` | on that repo, or on the project of that name |
+| `--since <time>` | that changed at or after a time (`2026-12-28T09:00:00Z`) or a span back from now (`30m`, `2h`, `1d`) |
+| `--limit <n>` | at most n of them, newest first (1 to 500) |
+
+With any of them and no `--state`, the list is the active sessions, as without filters; `--all` with no `--state` keeps
+the ended ones too. `--brief` gives, in `--json`, only `id`, `title`, `kind`, `state`, `stateWord`, `whose`, `project`,
+`branch`, `pullRequest`, `verdict`, `changedAt`, `pause` and `url` of each session.
+
+A filtered `--json` list also says `filter` (as the console read it), `matched` (how many matched before the limit),
+`truncated`, and `asOf`, the console's time when it answered: pass it as `--since` next time for what changed after.
+A session changes when what the list tells of it moves (its status, its agent's state, its name, who has it, its pull
+request, verdict or app, how it ended): the console stamps it `changedAt` then, and not at each read of its status. A
+filtered list has no group of your pull requests with no session, and names no Herdr machines of sessions gone from
+the console, since both are read against the whole list. A console from before the filters answers with every session,
+and the command line applies the same filters to that answer (`shared/sessionFilter.mjs`), so a filter means the same
+on either.
+
+    woodshed session list --mine --state active --brief --json
+    woodshed session list --mine --since 2026-12-28T09:00:00Z --json    # what changed since the last check's asOf
+    woodshed session list --kind review --state needs-you,failed --repo acme/app
 
 ### Sharing a session's app
 

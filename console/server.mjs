@@ -295,6 +295,7 @@ import { applyStored, createGitHubAppSetup, supervisorOf } from './githubAppSetu
 import { createInstallation } from './installation.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { parseSavedConversation } from '../shared/savedConversation.mjs';
+import { applyFilter, parseFilter } from '../shared/sessionFilter.mjs';
 import { DEFAULT_MAX_PAUSED } from './consoleSettings.mjs';
 import { ACTIVE_STATUSES, activePrivateCount, pausedPrivate, canSee, isQa, isReview, linkQueryString, prUrlsOf, publicSession, sessionOptions, sharedRunningCount, woodshedRunsOn } from './sessions.mjs';
 import { WEBHOOK_SECRET } from './settings.mjs';
@@ -1706,6 +1707,23 @@ export function createHandler({
     send: (login, event, data) => liveSessions.sendTo(login, event, data), find: findFor,
     arrangeOn: (login) => viewPrefs?.arrangePage(login) ?? true,
   });
+
+  /**
+   * GET /api/sessions's answer, narrowed by its query when it has one (`woodshed session list`'s filters,
+   * shared/sessionFilter.mjs): the sessions asked for, `filter` as read, `matched` before the limit, and `asOf`, the time
+   * a scheduled check passes back as `since`. With no query it is the whole list, as the page has always had it.
+   * @returns {{status: number, body: object}}
+   */
+  function sessionsAnswer(login, url) {
+    const words = Object.fromEntries(['mine', 'kind', 'state', 'repo', 'since', 'limit'].map((k) => [k, url.searchParams.get(k)]));
+    const { filter, error } = parseFilter(words);
+    if (error) return { status: 400, body: { error } };
+    const asOf = new Date().toISOString();
+    const body = sessionsBody(login);
+    if (!filter) return { status: 200, body: { ...body, asOf } };
+    const { sessions, matched } = applyFilter(body.sessions, filter, login);
+    return { status: 200, body: { ...body, sessions, filter, matched, asOf } };
+  }
 
   function sessionsBody(login) {
     const all = fleet.sessions();
@@ -3682,7 +3700,8 @@ export function createHandler({
     }
     if (pathname === '/api/sessions') {
       // Nor its last words, which the list carries for the page's cards.
-      const body = sessionsBody(login);
+      const { status, body } = sessionsAnswer(login, url);
+      if (status !== 200) return reply(res, status, body);
       return reply(res, 200, { ...body, sessions: body.sessions.map((x) => (x.taintedAt ? { ...x, lastMessage: null } : x)) });
     }
     return reply(res, 200, await projectsView(login));
@@ -4053,7 +4072,10 @@ export function createHandler({
     if (pathname === '/api/people') return peopleReply(res);
     if (pathname === '/api/analytics') return analyticsReply(res, url.searchParams.get('days'), user.login);
     if (pathname === '/api/people/slack-search') return slackSearchReply(res, url.searchParams.get('q'));
-    if (pathname === '/api/sessions') return reply(res, 200, sessionsBody(user.login), { 'x-woodshed-page': shellVersion() });
+    if (pathname === '/api/sessions') {
+      const { status, body } = sessionsAnswer(user.login, url);
+      return reply(res, status, body, status === 200 ? { 'x-woodshed-page': shellVersion() } : undefined);
+    }
     if (pathname === '/api/sessions/live') {
       // Behind a hosting proxy, the identity the stream opened with is good for a minute after the person was taken
       // out: only the program can say they are gone, so a hosted console pushes the list only when it is asked

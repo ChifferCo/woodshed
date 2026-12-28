@@ -59,6 +59,7 @@ import {
 } from './hc.mjs';
 import { changes, eventDetail, herdrClear, herdrRecord, parseEvery, parseKinds, unreachableText } from './watch.mjs';
 import agents from '../shared/agents.cjs';
+import { applyFilter, changedAtOf, filterQuery, inMine, kindOf, LIMIT_MAX, parseFilter } from '../shared/sessionFilter.mjs';
 
 const { AGENT_IDS, agentOfSession, agent: agentInfo } = agents;
 
@@ -138,6 +139,15 @@ Commands:
   list [--all]               your sessions and the shared ones you can see, with their state, kind (private,
                              shared, a review or QA of a pull request, ask) and when each pauses or stops by
                              itself; --all also lists those that ended
+      --mine                 only those on your Mine
+      --kind <kinds>         only these, separated by commas: private, shared, review, qa, ask
+      --state <states>       only these, separated by commas: active (not ended), waiting, running, needs-you,
+                             paused, failed, ended
+      --repo <owner/name>    only those on this repo, or on the project of this name
+      --since <time>         only those that changed since a time (the last list's asOf) or a span (30m, 2h, 1d)
+      --limit <n>            at most n, newest first (1 to ${LIMIT_MAX})
+      --brief                with --json, a few fields of each session only
+                             The console applies the filters; a filtered list has no pull requests with no session.
   get <id>                   one session: its state, kind, branch, pull request, its app, and when it pauses or stops
   app <id> [start|stop]      whether a running session's app is up, and its link to open in a browser; start starts
                              it (one to three minutes) and waits until it is up, stop stops it
@@ -342,18 +352,9 @@ function ended(s) {
   return !s.kept || s.kind === 'ask';
 }
 
-/**
- * What a session is, as the console's page tells them apart: a review or QA run it started on a pull request
- * (console/public/common.js, isPullCheck; the console's own sessions.mjs reads its `review` or `qa`), a question from
- * Slack, a private session, or a shared one.
- * @returns {'review'|'qa'|'ask'|'private'|'shared'}
- */
-export function kindOf(s) {
-  if (s.trigger === 'review' || (s.review && typeof s.review === 'object')) return 'review';
-  if (s.trigger === 'qa' || (s.qa && typeof s.qa === 'object')) return 'qa';
-  if (s.kind === 'ask') return 'ask';
-  return s.owner ? 'private' : 'shared';
-}
+// What a session is (review, qa, ask, private, shared), as the console's page tells them apart, lives with the list's
+// filters, which the console applies too.
+export { kindOf };
 
 const PULL_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)$/;
 
@@ -371,14 +372,8 @@ export function pullRequestOf(s) {
 
 const sameLogin = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** @returns {boolean}  on the rail's Mine: your own private session, a question you asked in Slack, or a shared one
- *  you started or have */
-export function inMine(s, login) {
-  if (s.owner) return sameLogin(s.owner, login);
-  // Its asker as the console opens it to them: `openTo`, or for one made before it was kept, the plan's askerLogin.
-  if (s.kind === 'ask') return sameLogin(s.openTo === undefined ? s.askerLogin : s.openTo, login);
-  return sameLogin(s.assignee, login) || sameLogin(s.startedBy, login);
-}
+// On the rail's Mine: your own private session, a question you asked in Slack, or a shared one you started or have.
+export { inMine };
 
 /** A review's or QA's verdict, once it reported: the review's APPROVE, REQUEST_CHANGES or COMMENT, QA's check conclusion. */
 function verdictOf(s, kind) {
@@ -483,6 +478,8 @@ export function summary(s, { origin, login, appsOn = null }) {
     createdAt: s.createdAt ?? null,
     startedAt: s.startedAt ?? null,
     stoppedAt: s.stoppedAt ?? null,
+    // When what the list tells of it last moved (shared/sessionFilter.mjs), which list --since reads.
+    changedAt: changedAtOf(s),
     stopReason: printable(s.stopReason),
     error: printable(s.error),
     // Out of memory, near it, or not answering, with what to do (console/memoryNotice.mjs); null when none of them.
@@ -510,6 +507,33 @@ export function summary(s, { origin, login, appsOn = null }) {
     pullRequest: pullRequestChip(s),
     pullRequests: (Array.isArray(s.prs) ? s.prs : []).map((p) => pullOf(p?.url, p?.pr)).filter(Boolean),
     reviewCommand: reviewable(s, login) ? `woodshed review ${s.id}` : null,
+  };
+}
+
+/**
+ * list's filters from its options: null when none narrows it (--all alone, or nothing), which is the whole list as
+ * before them. --all with no --state lists the ended sessions too; without either, the list is the active ones, as
+ * `session list` has always shown. --since takes a time, or a span back from now (30m, 2h, 1d).
+ * @returns {object|null}
+ */
+export function listFilter(opts, nowMs, fail) {
+  const narrows = ['mine', 'kind', 'state', 'repo', 'since', 'limit'].some((k) => opts[k] !== undefined);
+  if (!narrows) return null;
+  let since = opts.since;
+  const span = typeof since === 'string' ? /^([1-9][0-9]{0,4})([mhd])$/.exec(since) : null;
+  if (span) since = new Date(nowMs - Number(span[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[span[2]]).toISOString();
+  const state = opts.state ?? (opts.all ? undefined : 'active');
+  const { filter, error } = parseFilter({ mine: opts.mine, kind: opts.kind, state, repo: opts.repo, since, limit: opts.limit });
+  if (error) throw fail(`--${error}`);
+  return filter;
+}
+
+/** The fields of a session a reader needs, for --brief: what it is, how it is, whose, where, and its link. */
+export function brief(x, login) {
+  return {
+    id: x.id, title: x.title, kind: x.kind, state: x.state, stateWord: x.stateWord, whose: whoseText(x, login), project: x.project,
+    branch: x.branch, pullRequest: x.pullRequest ? { number: x.pullRequest.number, url: x.pullRequest.url, state: x.pullRequest.state ?? null } : null,
+    verdict: x.verdict, changedAt: x.changedAt, pause: x.pause, url: x.url,
   };
 }
 
@@ -586,11 +610,18 @@ export async function sessionCommand({ origin, rest }, ctx) {
   // What the console's last list said of session apps, for summary's app link.
   let appsOn = null;
 
-  async function list() {
-    const body = await ask('/api/sessions');
+  // `filter`: list's filters (shared/sessionFilter.mjs), which the console applies. One from before them answers with
+  // every session and no `filter`: the same match is applied here then, so a filter means the same on either.
+  async function list(filter = null) {
+    const body = await ask(`/api/sessions${filterQuery(filter)}`);
     appsOn = appsOnOf(body);
     const login = typeof body.login === 'string' ? printable(body.login, 60) : null;
-    return { login, sessions: Array.isArray(body.sessions) ? body.sessions.filter((s) => s && ID_RE.test(s.id)) : [] };
+    const sessions = Array.isArray(body.sessions) ? body.sessions.filter((s) => s && ID_RE.test(s.id)) : [];
+    const asOf = typeof body.asOf === 'string' && Number.isFinite(Date.parse(body.asOf)) ? new Date(Date.parse(body.asOf)).toISOString() : null;
+    if (!filter) return { login, sessions, asOf };
+    if (body.filter && typeof body.filter === 'object') return { login, sessions, asOf, matched: Number.isInteger(body.matched) ? body.matched : sessions.length };
+    const own = applyFilter(sessions, filter, login);
+    return { login, sessions: own.sessions, asOf, matched: own.matched };
   }
 
   async function find(id) {
@@ -921,7 +952,9 @@ export async function sessionCommand({ origin, rest }, ctx) {
   }
 
   if (sub === 'list') {
-    const { login, sessions } = await list();
+    const filter = listFilter(opts, now(), fail);
+    if (filter) return filteredList(filter);
+    const { login, sessions, asOf } = await list();
     const shown = sessions.filter((s) => opts.all || !ended(s)).map((s) => summary(s, { origin, login, appsOn }));
     // Your own open pull requests on the console's repos that no session listed here opened: My Woodshed's group.
     let pulls = [];
@@ -942,25 +975,12 @@ export async function sessionCommand({ origin, rest }, ctx) {
     }
     const gone = await leftovers(sessions);
     if (json) {
-      emit({ console: origin, login, sessions: shown, pullRequests: pulls, ...(pullsError ? { pullRequestsError: pullsError } : {}),
+      emit({ console: origin, login, ...(asOf ? { asOf } : {}), sessions: opts.brief ? shown.map((x) => brief(x, login)) : shown, pullRequests: pulls, ...(pullsError ? { pullRequestsError: pullsError } : {}),
         ...(gone ? { herdrLeftovers: gone.map((m) => m.name) } : {}) });
       return EXIT.done;
     }
     if (!shown.length) say(opts.all ? 'No sessions.' : 'No sessions. --all also lists those that ended.');
-    else {
-      const rows = [['ID', 'STATE', 'KIND', 'WHOSE', 'PAUSES', 'PROJECT', 'TITLE'], ...shown.map((x) => [x.id, x.stateWord, kindText(x), whoseText(x, login), pauseText(x.pause, now()) || '-', x.project ?? '', x.title ?? ''])];
-      const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-      const indent = ' '.repeat(widths[0] + 2);
-      rows.forEach((row, i) => {
-        say(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]))).join('  ').trimEnd());
-        const x = shown[i - 1];
-        if (!x) return;
-        // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
-        const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
-        for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
-        if (prs.length && x.reviewCommand) say(`${indent}review it: ${x.reviewCommand}`);
-      });
-    }
+    else sayTable(shown, login);
     if (pulls.length) {
       say('');
       say('Your open pull requests with no session:');
@@ -972,6 +992,39 @@ export async function sessionCommand({ origin, rest }, ctx) {
       const names = gone.map((m) => m.name).join(', ');
       say(`\nHerdr still has ${gone.length === 1 ? 'a machine' : `${gone.length} machines`} of ${gone.length === 1 ? 'a session' : 'sessions'} no longer on ${origin}: ${names}. Forget ${gone.length === 1 ? 'it' : 'them'} with: woodshed session prune`);
     }
+    return EXIT.done;
+  }
+
+  // The list as a table: each session on a line, with its pull requests and the command that reviews it under it.
+  function sayTable(shown, login) {
+    const rows = [['ID', 'STATE', 'KIND', 'WHOSE', 'PAUSES', 'PROJECT', 'TITLE'], ...shown.map((x) => [x.id, x.stateWord, kindText(x), whoseText(x, login), pauseText(x.pause, now()) || '-', x.project ?? '', x.title ?? ''])];
+    const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    const indent = ' '.repeat(widths[0] + 2);
+    rows.forEach((row, i) => {
+      say(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]))).join('  ').trimEnd());
+      const x = shown[i - 1];
+      if (!x) return;
+      // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
+      const prs = x.pullRequests.length ? x.pullRequests : [x.pullRequest].filter(Boolean);
+      for (const p of prs) say(`${indent}${pullText(p)}${p.title && p.title !== x.title ? `  ${p.title}` : ''}`);
+      if (prs.length && x.reviewCommand) say(`${indent}review it: ${x.reviewCommand}`);
+    });
+  }
+
+  // A list narrowed by its filters, on the console: the sessions alone. The group of your pull requests with no session,
+  // and Herdr's machines of sessions gone from the console, are both read against the whole list, so neither is here.
+  async function filteredList(filter) {
+    const { login, sessions, asOf, matched } = await list(filter);
+    const shown = sessions.map((s) => summary(s, { origin, login, appsOn }));
+    if (json) {
+      emit({ console: origin, login, ...(asOf ? { asOf } : {}), filter, matched, truncated: matched > shown.length,
+        sessions: opts.brief ? shown.map((x) => brief(x, login)) : shown });
+      return EXIT.done;
+    }
+    if (!shown.length) say('No sessions match.');
+    else sayTable(shown, login);
+    if (matched > shown.length) say(`${shown.length} of ${matched} shown: raise --limit, or narrow the list.`);
+    if (asOf) say(`As of ${asOf}: pass it as --since for what changed after.`);
     return EXIT.done;
   }
 

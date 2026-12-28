@@ -1,0 +1,198 @@
+// Which sessions a list asks for: `woodshed session list`'s filters (cli/sessions.mjs), sent to the console as GET
+// /api/sessions's query (console/server.mjs, sessionsBody), which answers with those alone. The command line applies the
+// same match to the answer of a console from before the query (one that does not echo `filter`), so a filter means the
+// same thing whichever console answers. The console's page sends none, and gets the whole list as before.
+//
+//   mine=1                  only the sessions on the rail's Mine: your own private ones, questions you asked in Slack,
+//                           shared ones you started or have, and the reviews and QA runs you started
+//   kind=review,qa          only these kinds: private, shared, review, qa, ask
+//   state=active,failed     only these states (STATES below); `active` is what `session list` shows without --all
+//   repo=owner/name         only the sessions on that repo, or on the project of that name
+//   since=<ISO time>        only those that changed at or after it (`changedAt`; the answer's `asOf` is the next one)
+//   limit=N                 at most N, newest first; the answer's `matched` says how many there were in all
+//
+// A session's `changedAt` is stamped by the console (console/fleet.mjs, update) when anything a reader of the list is
+// told moves: `CHANGE_FIELDS`. A session's change time is the latest of that stamp and the times its record keeps
+// (created, started, stopped...), so a record from before the stamp still has one.
+
+export const KINDS = ['private', 'shared', 'review', 'qa', 'ask'];
+
+/**
+ * The states a list may ask for, each from the record's own fields:
+ *   active     anything not ended for good: in line, starting, running, stopping, failed or paused (resumable)
+ *   waiting    in line or starting
+ *   running    running, whatever its agent is doing
+ *   needs-you  running, asking its person something
+ *   paused     stopped and kept to resume
+ *   failed     failed to start, or failed (kept or not)
+ *   ended      ended for good: nothing of it is kept to resume
+ */
+export const STATES = ['active', 'waiting', 'running', 'needs-you', 'paused', 'failed', 'ended'];
+
+export const LIMIT_MAX = 500;
+
+// The record's fields whose change is a change to a reader of the list: its status, its agent's state, its name, who
+// has it, its pull request and verdict, its app, and how it ended.
+export const CHANGE_FIELDS = [
+  'status', 'state', 'title', 'assignee', 'prUrl', 'app', 'error', 'stopReason', 'stoppedBy', 'prClosedAt', 'slackPostedAt',
+  'cleanedAt', 'askedAt', 'kept', 'taintedAt', 'memory', 'review', 'qa',
+];
+
+const LIVE = new Set(['queued', 'starting', 'running', 'stopping']);
+const ID_RE = /^[0-9a-f]{8}$/;
+const REPO_RE = /^[A-Za-z0-9][\w.-]{0,99}(\/[\w.-]{1,100})?$/;
+
+const sameLogin = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * What a session is, as the console's page tells them apart: a review or QA run it started on a pull request
+ * (console/public/common.js, isPullCheck; the console's own sessions.mjs reads its `review` or `qa`), a question from
+ * Slack, a private session, or a shared one.
+ * @returns {'review'|'qa'|'ask'|'private'|'shared'}
+ */
+export function kindOf(s) {
+  if (s.trigger === 'review' || (s.review && typeof s.review === 'object')) return 'review';
+  if (s.trigger === 'qa' || (s.qa && typeof s.qa === 'object')) return 'qa';
+  if (s.kind === 'ask') return 'ask';
+  return s.owner ? 'private' : 'shared';
+}
+
+/** @returns {boolean}  on the rail's Mine: your own private session, a question you asked in Slack, or a shared one
+ *  you started or have */
+export function inMine(s, login) {
+  if (s.owner) return sameLogin(s.owner, login);
+  // Its asker as the console opens it to them: `openTo`, or for one made before it was kept, the plan's askerLogin.
+  if (s.kind === 'ask') return sameLogin(s.openTo === undefined ? s.askerLogin : s.openTo, login);
+  return sameLogin(s.assignee, login) || sameLogin(s.startedBy, login);
+}
+
+/** @returns {boolean}  a session that ended for good: nothing of it is kept to resume */
+export function endedForGood(s) {
+  if (LIVE.has(s.status)) return false;
+  if (s.owner) return false;
+  return !s.kept || s.kind === 'ask';
+}
+
+/** @returns {Set<string>}  the states of STATES a session is in */
+function statesOf(s) {
+  const out = new Set();
+  const failed = s.status === 'failed' || (s.owner && s.stopReason === 'did not start in time');
+  if (endedForGood(s)) return failed ? out.add('ended').add('failed') : out.add('ended');
+  out.add('active');
+  if (s.status === 'queued' || s.status === 'starting') out.add('waiting');
+  else if (s.status === 'running') {
+    out.add('running');
+    if (s.state === 'needs-you' || (typeof s.memory?.word === 'string' && s.memory.word)) out.add('needs-you');
+  } else if (failed) out.add('failed');
+  else if (!LIVE.has(s.status)) out.add('paused');
+  return out;
+}
+
+/** @returns {string|null}  when the session last changed as a reader of the list sees it, as an ISO time */
+export function changedAtOf(s) {
+  const times = [s.changedAt, s.createdAt, s.queuedAt, s.startedAt, s.resumedAt, s.stoppingAt, s.stoppedAt, s.prClosedAt, s.cleanedAt]
+    .map((t) => (typeof t === 'string' ? Date.parse(t) : NaN))
+    .filter(Number.isFinite);
+  // The latest of them all: a change made without the console's update (so not stamped) still counts by its own time.
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+
+/**
+ * Whether an update to a session changes what a reader of the list is told, so it is stamped `changedAt`.
+ * @param {object} session  the record before the update
+ * @param {object} fields  what the update sets
+ */
+export function changesListed(session, fields) {
+  const same = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return CHANGE_FIELDS.some((key) => Object.hasOwn(fields, key) && !same(session[key], fields[key]));
+}
+
+const list = (value) => String(value).split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
+
+/**
+ * A list's filter from its words, the command line's options or the console's query alike.
+ * @param {{mine?: any, kind?: string, state?: string, repo?: string, since?: string, limit?: string|number}} words
+ * @returns {{filter: object|null, error: string|null}}  filter null when nothing narrows the list
+ */
+export function parseFilter(words) {
+  const filter = {};
+  const truthy = (v) => v === true || v === '1' || v === 'true';
+  if (words.mine !== undefined && words.mine !== null && words.mine !== false) {
+    if (!truthy(words.mine)) return { filter: null, error: 'mine takes 1' };
+    filter.mine = true;
+  }
+  if (words.kind !== undefined && words.kind !== null) {
+    const kinds = list(words.kind);
+    const unknown = kinds.find((k) => !KINDS.includes(k));
+    if (unknown || !kinds.length) return { filter: null, error: `kind takes ${KINDS.join(', ')}, separated by commas${unknown ? `: not ${unknown.slice(0, 40)}` : ''}` };
+    filter.kinds = [...new Set(kinds)];
+  }
+  if (words.state !== undefined && words.state !== null) {
+    const states = list(words.state);
+    const unknown = states.find((k) => !STATES.includes(k));
+    if (unknown || !states.length) return { filter: null, error: `state takes ${STATES.join(', ')}, separated by commas${unknown ? `: not ${unknown.slice(0, 40)}` : ''}` };
+    filter.states = [...new Set(states)];
+  }
+  if (words.repo !== undefined && words.repo !== null) {
+    const repo = String(words.repo).trim();
+    if (!REPO_RE.test(repo)) return { filter: null, error: 'repo takes owner/name, or a project\'s name' };
+    filter.repo = repo;
+  }
+  if (words.since !== undefined && words.since !== null) {
+    const at = Date.parse(String(words.since));
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(String(words.since)) || !Number.isFinite(at)) return { filter: null, error: 'since takes a time, such as 2026-12-28T09:00:00Z' };
+    filter.since = new Date(at).toISOString();
+  }
+  if (words.limit !== undefined && words.limit !== null) {
+    const n = Number(words.limit);
+    if (!/^[0-9]{1,3}$/.test(String(words.limit)) || n < 1 || n > LIMIT_MAX) return { filter: null, error: `limit takes a number from 1 to ${LIMIT_MAX}` };
+    filter.limit = n;
+  }
+  return { filter: Object.keys(filter).length ? filter : null, error: null };
+}
+
+/** The filter as a query string for GET /api/sessions, '' for none. */
+export function filterQuery(filter) {
+  if (!filter) return '';
+  const q = new URLSearchParams();
+  if (filter.mine) q.set('mine', '1');
+  if (filter.kinds) q.set('kind', filter.kinds.join(','));
+  if (filter.states) q.set('state', filter.states.join(','));
+  if (filter.repo) q.set('repo', filter.repo);
+  if (filter.since) q.set('since', filter.since);
+  if (filter.limit) q.set('limit', String(filter.limit));
+  return `?${q}`;
+}
+
+/**
+ * @param {object} s  a session as the console lists it; `project` is its project's name
+ * @returns {boolean}  whether it is one the filter asks for (all but the limit, which `applyFilter` takes)
+ */
+export function matches(s, filter, login) {
+  if (!filter) return true;
+  if (!s || !ID_RE.test(s.id ?? '')) return false;
+  if (filter.mine && !inMine(s, login)) return false;
+  if (filter.kinds && !filter.kinds.includes(kindOf(s))) return false;
+  if (filter.states) {
+    const has = statesOf(s);
+    if (!filter.states.some((st) => has.has(st))) return false;
+  }
+  if (filter.repo) {
+    const want = filter.repo.toLowerCase();
+    if (String(s.repo ?? '').toLowerCase() !== want && String(s.project ?? '').toLowerCase() !== want) return false;
+  }
+  if (filter.since) {
+    const at = changedAtOf(s);
+    if (!at || at < filter.since) return false;
+  }
+  return true;
+}
+
+/**
+ * The sessions a filter asks for, in the list's own order (newest first), at most its limit.
+ * @returns {{sessions: object[], matched: number}}  `matched`: how many matched before the limit
+ */
+export function applyFilter(sessions, filter, login) {
+  const all = filter ? sessions.filter((s) => matches(s, filter, login)) : sessions;
+  return { sessions: filter?.limit ? all.slice(0, filter.limit) : all, matched: all.length };
+}

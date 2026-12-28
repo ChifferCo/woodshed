@@ -5606,6 +5606,20 @@ async function runningSessions(count, state = 'done') {
   return { ...ctx, sessions, reads };
 }
 
+test('a session is stamped changedAt when what the list tells of it moves, not at every read of its status', async () => {
+  const { fleet, sessions: [s], statuses, advance } = await runningSessions(1);
+  const ran = s.changedAt;
+  assert.ok(ran, 'running is a change');
+  advance(60_000);
+  await fleet.tick();
+  assert.equal(s.changedAt, ran, 'a status read that says the same is no change');
+  advance(60_000);
+  statuses[s.id] = { state: 'needs-you' };
+  await fleet.tick();
+  assert.equal(s.state, 'needs-you');
+  assert.ok(s.changedAt > ran, 'asking its person is');
+});
+
 test('a message sent to a session reads it again in a moment, and the live check reads it and working ones for 30 s', async () => {
   const { fleet, sessions: [sent, working, idle], statuses, reads, runLater, advance } = await runningSessions(3);
   statuses[working.id] = { state: 'working' };

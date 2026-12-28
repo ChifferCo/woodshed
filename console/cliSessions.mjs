@@ -3,6 +3,7 @@
 // (cliSettings.mjs) allow `woodshed settings` to reach that person's shared Claude settings and own files for their repos.
 //
 //   GET  /api/sessions                      woodshed session list, and the wait on a start: what that person sees
+//                                           (its query narrows it: mine, kind, state, repo, since, limit; shared/sessionFilter.mjs)
 //   GET  /api/my/projects                   the repos that person may start on, for --repo
 //   GET  /api/my/pulls                      woodshed session list and review pulls: their open pull requests
 //   POST /api/my/pulls/<number>/review      woodshed review start: the console's review of their own open pull
