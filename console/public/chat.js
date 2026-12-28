@@ -767,6 +767,8 @@
 
     // One file up to the session, its chip following: busy with the percent sent, then its path, or failed with why.
     async function upload(id, entry) {
+      // Already on its way (a double-click on Retry): one upload of it at a time.
+      if (entry.busy) return;
       Object.assign(entry, { busy: true, failed: null, progress: 0 });
       if (id === session?.id) drawComposer();
       const url = `${entry.uploads}/upload?${new URLSearchParams({ name: entry.name, pane: 'none' })}`;
@@ -1473,6 +1475,8 @@
       if (narrow.matches || el.hidden || field.value.trim()) return;
       const active = document.activeElement;
       if (active && active !== document.body && !el.contains(active)) return;
+      // Already in the card (its own answer's field, put there before this read): the focus stays where it is.
+      if (node.contains(active)) return;
       node.focus({ preventScroll: true });
     }
 

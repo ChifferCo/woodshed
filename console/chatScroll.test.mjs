@@ -1441,6 +1441,30 @@ test('a question that opens while the conversation is shown takes the focus, unl
   await env.flush();
   assert.equal(document.activeElement, find(threadEl, 'chat-ask'));
 
+  // Held back by typing, then the person puts the caret in the card's own field before the next read: it stays there.
+  const early = makeDom({}, { narrow: false, trackFocus: true });
+  early.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: work });
+  early.chat.show({ id: 'q7', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await early.flush();
+  const box = early.find(early.chat.el, 'chat-field');
+  box.value = 'x';
+  box.oninput();
+  box.value = '';
+  early.setTranscript({ agent: 'claude', writtenAt: 2000, partial: false, entries: askEntries() });
+  early.chat.show({ id: 'q7', status: 'running', state: 'needs-you', kind: 'task', owner: 'local' });
+  await early.flush();
+  await early.flush();
+  const card = early.find(early.threadEl, 'chat-ask');
+  assert.notEqual(early.document.activeElement, card, 'typed in a moment ago: not yet');
+  const own = early.find(card, 'chat-opt-own-field');
+  own.focus();
+  early.chat.show({ id: 'q7', status: 'running', state: 'needs-you', kind: 'task', owner: 'local', at: 1 });
+  await new Promise((r) => setTimeout(r, 2100));
+  early.tick();
+  await early.flush();
+  await early.flush();
+  assert.equal(early.document.activeElement, own, 'the caret stays in the own answer\'s field');
+
   // One open when the conversation is first shown is not new.
   const shown = makeDom({}, { narrow: false, trackFocus: true });
   shown.setTranscript({ agent: 'claude', writtenAt: 1000, partial: false, entries: askEntries() });
@@ -1587,8 +1611,10 @@ test('an upload shows its percent and bar, a failed one stays with Retry, and Se
   assert.equal(find(chip(), 'chat-chip-bar'), null);
   assert.equal(chat.el.children.at(-1).textContent, 'build.log not added: the session\'s disk is full. Retry is on its chip');
 
-  // Retry sends the same file again, and it goes up this time.
-  find(chip(), 'chat-chip-retry').onclick();
+  // Retry sends the same file again, once for a double-click, and it goes up this time.
+  const retry = find(chip(), 'chat-chip-retry');
+  retry.onclick();
+  retry.onclick();
   assert.equal(xhrs.length, 2);
   assert.equal(xhrs[1].body, file);
   assert.equal(chip().className, 'chat-chip is-busy');
