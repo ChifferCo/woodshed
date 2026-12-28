@@ -433,6 +433,47 @@ test('session list shows your sessions and the shared ones, their state, and whe
   assert.match(missing.err, /No session eeee0005 that you can see/);
 });
 
+test('session list and get say what a done session waits on: a question it asked, or a job still running', async (t) => {
+  const done = { owner: 'mia-dev', status: 'running', state: 'done' };
+  const c = await consoleFor(t, { extra: [
+    { ...done, id: 'a5a50010', title: 'Orchestrator', asks: true, question: 'Shall I start sessions to fix the flaky tests?', lastMessage: { role: 'claude', text: 'Two flaky tests. Shall I start sessions to fix the flaky tests?' } },
+    // A test run in the background, on a branch with no pull request yet.
+    { ...done, id: 'a5a50011', title: 'Tests', shells: 1, jobs: ['Run the whole test suite'] },
+    { ...done, id: 'a5a50012', title: 'Prod', taintedAt: iso(T0), asks: true, question: 'Refund customer 4242 now?', jobs: [], lastMessage: { role: 'claude', text: 'Refund customer 4242 now?' } },
+    { ...done, id: 'a5a50013', title: 'Finished' },
+  ] });
+  const text = await c.run(['session', 'list']);
+  assert.equal(text.code, EXIT.done, text.err);
+  assert.match(text.out, /a5a50010 +asked a question +private +mine .*Orchestrator\n +asked: Shall I start sessions to fix the flaky tests\?\n/);
+  assert.match(text.out, /a5a50011 +waiting on a job +private +mine .*Tests\n +running: Run the whole test suite\n/);
+  assert.match(text.out, /a5a50012 +asked a question +private +mine .*Prod\n/);
+  assert.match(text.out, /a5a50013 +done +private +mine .*Finished\n/);
+  assert.doesNotMatch(text.out, /4242/, 'nothing a tainted session\'s agent wrote reaches the command line');
+
+  const json = (await c.run(['session', 'list', '--json'])).lines[0].sessions;
+  const of = (id) => json.find((x) => x.id === id);
+  assert.deepEqual([of('a5a50010').state, of('a5a50010').waitingOn], ['needs-you', { kind: 'question', text: 'Shall I start sessions to fix the flaky tests?' }]);
+  assert.deepEqual([of('a5a50011').state, of('a5a50011').waitingOn], ['job', { kind: 'job', text: 'Run the whole test suite' }]);
+  assert.deepEqual([of('a5a50012').state, of('a5a50012').waitingOn], ['needs-you', { kind: 'question', text: null }]);
+  assert.deepEqual([of('a5a50013').state, of('a5a50013').waitingOn], ['done', null]);
+  assert.ok(!JSON.stringify(json).includes('4242'));
+
+  assert.match((await c.run(['session', 'get', 'a5a50010'])).out, /State: +asked a question \(running\)\nWaiting: +asked: Shall I start sessions to fix the flaky tests\?\n/);
+  assert.match((await c.run(['session', 'get', 'a5a50011'])).out, /Waiting: +running: Run the whole test suite\n/);
+  const prod = await c.run(['session', 'get', 'a5a50012']);
+  assert.match(prod.out, /Waiting: +on a question, read on the console: \S+\/s\/a5a50012\n/);
+  assert.doesNotMatch(prod.out, /4242/);
+  assert.doesNotMatch((await c.run(['session', 'get', 'a5a50013'])).out, /Waiting:/);
+
+  // Nor through a write the command line makes, whose answer is the session merged over the listed one.
+  for (const args of [['session', 'extend', 'a5a50012', '--json'], ['session', 'limits', 'a5a50012', '--idle-hours', '4', '--json']]) {
+    const after = await c.run(args);
+    assert.equal(after.code, EXIT.done, after.err);
+    assert.ok(!JSON.stringify(after.lines).includes('4242'), `${args[1]}: ${JSON.stringify(after.lines)}`);
+    assert.deepEqual(after.lines.at(-1).session.waitingOn, { kind: 'question', text: null });
+  }
+});
+
 test('session stop, resume and remove act on your own sessions, and remove asks first', async (t) => {
   const c = await consoleFor(t);
   const stopped = await c.run(['session', 'stop', 'aaaa0001']);
@@ -702,6 +743,12 @@ test('session commands wait on a person to sign in, and say so once the sign-in 
 
 test('the state words and pause times are the page\'s', () => {
   assert.deepEqual(stateOf({ status: 'running', state: 'needs-you' }), { key: 'needs-you', word: 'needs you' });
+  // Done with its turn on a question, asked of the session that started it or in its last message: not done.
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', askedAt: iso(T0) }), { key: 'needs-you', word: 'asked a question' });
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', asks: true, question: 'Merge it?' }), { key: 'needs-you', word: 'asked a question' });
+  // A job running in the background, with a pull request or without.
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', shells: 1 }), { key: 'job', word: 'waiting on a job' });
+  assert.deepEqual(stateOf({ status: 'running', state: 'done', shells: 0 }), { key: 'done', word: 'done' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'codex' } }), { key: 'idle', word: 'codex exited' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'opencode' } }), { key: 'idle', word: 'opencode exited' });
   assert.deepEqual(stateOf({ status: 'running', state: null, options: { agent: 'nobody' } }), { key: 'idle', word: 'claude exited' }, 'an agent it does not know is claude');
@@ -1973,6 +2020,14 @@ test('session send --wait types a message in, waits for the turn on it, and prin
   const held = await c.run(['session', 'send', 'c0c0aa01', 'Then the tests.', '--wait']);
   assert.equal(held.code, EXIT.done, held.err);
   assert.match(held.out, /^Held for session c0c0aa01: .+\nSession c0c0aa01 is done\.\n\[said \d\d:\d\d\] Its answer\.\n$/);
+
+  // A turn that ends on a question is waiting on its person, as get and wait say it.
+  steps.push(() => { session.state = 'working'; said('user', 'And the CI?', 0); });
+  steps.push(() => { Object.assign(session, { state: 'done', asks: true, question: 'Shall I start sessions to fix the flaky tests?' }); said('assistant', 'Shall I start sessions to fix the flaky tests?', 1); });
+  const question = await c.run(['session', 'send', 'c0c0aa01', 'And the CI?', '--wait']);
+  assert.equal(question.code, EXIT.waiting, question.err);
+  assert.match(question.out, /Shall I start sessions to fix the flaky tests\?/);
+  Object.assign(session, { asks: false, question: null });
 
   // Held behind a question only its person can answer: said, not waited on, and the message left in line.
   session.state = 'working';

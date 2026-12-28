@@ -152,12 +152,16 @@ export function parseArgs(argv) {
 /** @returns {string[]}  the lines `list` and `get` print for one session */
 export function describe(s) {
   // Out of memory or not answering says that, over whatever its agent last showed (console/memoryNotice.mjs).
-  const word = s.memory?.word || (s.status === 'running' ? s.state : null);
+  // A finished turn that asked a question, or still runs a job in the background, is not done (the console's own words).
+  const waits = s.status === 'running' && s.state === 'done' ? (s.asks ? 'asked a question' : s.shells > 0 ? 'waiting on a job' : null) : null;
+  const word = s.memory?.word || waits || (s.status === 'running' ? s.state : null);
   const state = word ? `${s.status}, ${word}` : s.status;
   const lines = [`${s.id}  ${state}  ${s.title ?? ''}`.trimEnd(), `  ${s.url}`];
   const facts = [s.branch ? `branch ${s.branch}` : null, s.prUrl ? `PR ${s.prUrl}` : null, s.agent && s.agent !== 'claude' ? s.agent : null].filter(Boolean);
   if (facts.length) lines.push(`  ${facts.join(', ')}`);
   if (s.error || s.stopReason) lines.push(`  ${s.error ? 'failed' : 'stopped'}: ${s.error ?? s.stopReason}`);
+  if (waits === 'asked a question' && s.question) lines.push(`  asked: ${s.question}`);
+  if (waits === 'waiting on a job' && s.jobs?.length) lines.push(`  running: ${s.jobs.join('; ')}`);
   if (s.lastMessage) lines.push(`  last: ${s.lastMessage.split('\n')[0].slice(0, 200)}`);
   if (s.tainted) lines.push('  has seen production data: what it says stays on the console');
   lines.push(...memoryLines(s.memory));

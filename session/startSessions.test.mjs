@@ -192,6 +192,20 @@ test('a session that has seen production data is said to be so, with no last lin
   assert.deepEqual(lines.slice(2), ['  has seen production data: what it says stays on the console']);
 });
 
+test('a session done with its turn says what it waits on: a question, or a job; a tainted one only which', () => {
+  const base = { id: 'c0c0c0c0', status: 'running', state: 'done', title: 'Orchestrator', url: 'https://console.example/s/c0c0c0c0', lastMessage: null };
+  const asked = describe({ ...base, asks: true, question: 'Shall I start sessions to fix the flaky tests?' });
+  assert.match(asked[0], /^c0c0c0c0 {2}running, asked a question {2}Orchestrator$/);
+  assert.ok(asked.includes('  asked: Shall I start sessions to fix the flaky tests?'));
+  const job = describe({ ...base, shells: 1, jobs: ['Run the test suite'] });
+  assert.match(job[0], /running, waiting on a job/);
+  assert.ok(job.includes('  running: Run the test suite'));
+  const prod = describe({ ...base, asks: true, question: null, tainted: true });
+  assert.match(prod[0], /running, asked a question/);
+  assert.ok(!prod.some((l) => l.startsWith('  asked:')));
+  assert.match(describe(base)[0], /running, done/);
+});
+
 test('new --separate asks for work of its own, and says so', async () => {
   const { out, args } = io({ files: { '/tmp/token': TOKEN }, answers: [[201, { session: { ...started, separate: true } }]] });
   assert.equal(await run({ ...args, argv: ['new', '--separate', 'Audit', 'the', 'refund', 'flow'] }), 0);

@@ -2275,6 +2275,17 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
   :where(html:not(.is-tile)) .chat-copy.chat-copy-item { padding: 6px 10px; }
   :where(html:not(.is-tile)) .chat-why { padding: 4px 0; }
   :where(html:not(.is-tile)) .chat-tool { padding: 4px; }
+  /* The hint's words have no room in the tools' row: while the agent works, under the composer, that a message waits. */
+  :where(html:not(.is-tile)) .chat-queued { margin: 6px 4px 0; font-size: 12px; line-height: 1.4; color: var(--meta); }
+  :where(html:not(.is-tile)) .chat-queued[hidden] { display: none; }
+  /* An approval is a sheet at the pane's foot, over the composer: rounded top corners, a wait rule along its top, a soft
+     shadow up the thread. Its details fold away (chat-fold), keeping Needs you and the buttons, which go under them. */
+  :where(html:not(.is-tile)) .chat-status.is-approval { margin: 0 -12px 8px; padding: 12px 12px 10px; gap: 10px; border: 0; border-top: 2px solid var(--wait); border-radius: 16px 16px 0 0; background: var(--ground); box-shadow: 0 -6px 20px rgba(27, 34, 50, 0.14); }
+  :where(html:not(.is-tile)) .chat-status.is-approval .chat-needs-text { flex: 1 1 0; }
+  :where(html:not(.is-tile)) .chat-status.is-approval .chat-needs-actions { order: 5; flex: 1 1 100%; justify-content: flex-end; }
+  :where(html:not(.is-tile)) .chat-fold { flex: none; align-self: flex-start; margin: -6px -4px 0 0; padding: 6px 4px; border: 0; background: none; color: var(--sub); font: inherit; font-size: 12.5px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; cursor: pointer; }
+  :where(html:not(.is-tile)) .chat-fold:hover, :where(html:not(.is-tile)) .chat-fold[aria-expanded="false"] { color: var(--slate); text-decoration-color: currentColor; }
+  :where(html:not(.is-tile)) .chat-approval[hidden] { display: none; }
 }
 
 /* ---- the rail's hover card (session.js railPeek, components/RailPeek) ---- */

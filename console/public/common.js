@@ -157,9 +157,13 @@
       // waits for an answer: its person's, passed on by that session.
       if (s.state === 'done' && s.askedAt) return { key: 'needs-you', word: 'asked a question' };
       if (s.state === 'working') return { key: 'working', word: 'working' };
+      // Done with its turn on a question its last message ends on ("Shall I start sessions to fix the flaky tests?"):
+      // asking its person, not finished.
+      if (s.state === 'done' && s.asks) return { key: 'needs-you', word: 'asked a question' };
       if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };
-      // Done with its turn, but a background shell that waits on a job still runs on a pull request: it needs nobody yet.
-      if (s.state === 'done' && s.shells > 0 && s.prUrl) return { key: 'job', word: 'waiting on a job' };
+      // Done with its turn, but a background shell that waits on a job still runs (a test run, a CI poll, a deploy): it
+      // needs nobody yet, with a pull request or without.
+      if (s.state === 'done' && s.shells > 0) return { key: 'job', word: 'waiting on a job' };
       if (s.state === 'done') return { key: 'done', word: 'done' };
       if (s.state === 'starting') return { key: 'starting', word: 'starting' };
       return { key: 'idle', word: `${agentOf(s)} exited` };
