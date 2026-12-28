@@ -18,27 +18,35 @@
 // told moves: `CHANGE_FIELDS`. A session's change time is the latest of that stamp and the times its record keeps
 // (created, started, stopped...), so a record from before the stamp still has one.
 
+import { stateOf } from './sessionWord.mjs';
+
 export const KINDS = ['private', 'shared', 'review', 'qa', 'ask'];
 
 /**
- * The states a list may ask for, each from the record's own fields:
- *   active     anything not ended for good: in line, starting, running, stopping, failed or paused (resumable)
+ * The states a list may ask for, each the list's own word for the session (sessionWord.mjs, stateOf), so a filter asks
+ * for what the list says:
+ *   active     not ended for good: what the list shows without --all, so also a session stopped by a person or a failed
+ *              one, whose record is kept to resume. For running, waiting and paused alone: running,waiting,paused
  *   waiting    in line or starting
  *   running    running, whatever its agent is doing
- *   needs-you  running, asking its person something
- *   paused     stopped and kept to resume
+ *   needs-you  running and asking its person something (needs you, or out of memory or not answering)
+ *   paused     paused by itself, at its idle time or lifetime: the list's `paused`
+ *   stopped    stopped by a person, or for another reason, and kept to resume: the list's `stopped`
+ *   finished   kept after its pull request merged or closed, or it was posted to Slack: the list's `merged`, `closed`,
+ *              `finished`
  *   failed     failed to start, or failed (kept or not)
  *   ended      ended for good: nothing of it is kept to resume
  */
-export const STATES = ['active', 'waiting', 'running', 'needs-you', 'paused', 'failed', 'ended'];
+export const STATES = ['active', 'waiting', 'running', 'needs-you', 'paused', 'stopped', 'finished', 'failed', 'ended'];
 
 export const LIMIT_MAX = 500;
 
 // The record's fields whose change is a change to a reader of the list: its status, its agent's state, its name, who
-// has it, its pull request and verdict, its app, and how it ended.
+// has it, what it waits on (a question it asked, a job its shells run), its pull request and verdict, its app, and how it
+// ended.
 export const CHANGE_FIELDS = [
   'status', 'state', 'title', 'assignee', 'prUrl', 'app', 'error', 'stopReason', 'stoppedBy', 'prClosedAt', 'slackPostedAt',
-  'cleanedAt', 'askedAt', 'kept', 'taintedAt', 'memory', 'review', 'qa',
+  'cleanedAt', 'askedAt', 'asks', 'question', 'jobs', 'shells', 'kept', 'taintedAt', 'memory', 'review', 'qa',
 ];
 
 const LIVE = new Set(['queued', 'starting', 'running', 'stopping']);
@@ -76,18 +84,19 @@ export function endedForGood(s) {
   return !s.kept || s.kind === 'ask';
 }
 
-/** @returns {Set<string>}  the states of STATES a session is in */
+/** @returns {Set<string>}  the states of STATES a session is in, from the list's own key and word for it */
 function statesOf(s) {
   const out = new Set();
-  const failed = s.status === 'failed' || (s.owner && s.stopReason === 'did not start in time');
-  if (endedForGood(s)) return failed ? out.add('ended').add('failed') : out.add('ended');
+  const { key, word } = stateOf(s);
+  if (key === 'failed') out.add('failed');
+  if (endedForGood(s)) return out.add('ended');
   out.add('active');
   if (s.status === 'queued' || s.status === 'starting') out.add('waiting');
   else if (s.status === 'running') {
     out.add('running');
-    if (s.state === 'needs-you' || (typeof s.memory?.word === 'string' && s.memory.word)) out.add('needs-you');
-  } else if (failed) out.add('failed');
-  else if (!LIVE.has(s.status)) out.add('paused');
+    if (key === 'needs-you') out.add('needs-you');
+  } else if (key === 'merged' || key === 'finished') out.add('finished');
+  else if (key !== 'failed' && !LIVE.has(s.status)) out.add(word === 'paused' ? 'paused' : 'stopped');
   return out;
 }
 

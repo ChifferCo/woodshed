@@ -461,7 +461,8 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
   assert.equal(reviews.lines[0].sessions[0].verdict, 'APPROVE');
 
   assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'needs-you', '--json'])), ['adad0012', 'cccc0003']);
-  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'paused', '--json'])), ['1b1b0008', '1c1c0009', 'bbbb0002']);
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'paused', '--json'])), ['1c1c0009', 'bbbb0002'], 'paused by itself');
+  assert.deepEqual(ids(await c.run(['session', 'list', '--state', 'finished', '--json'])), ['1b1b0008'], 'merged, as the list says');
   assert.deepEqual(ids(await c.run(['session', 'list', '--repo', 'acme/tools', '--json'])), ['adad0012']);
   assert.equal((await c.run(['session', 'list', '--repo', 'app', '--json'])).lines[0].matched, 8, 'or the project\'s name: this console has one, app, which every session is on');
 
@@ -488,14 +489,14 @@ test('session list --mine --state --kind --repo --limit asks the console for tho
   assert.deepEqual([answered.body.filter, answered.body.matched, answered.body.sessions.length], [{ mine: true, limit: 1 }, 5, 1]);
   assert.match(answered.body.asOf, /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(answered.body.sessions[0].family, { parent: null, children: [] }, 'each with its family, from the whole list');
-  assert.deepEqual(await raw('?state=sleepy'), { status: 400, body: { error: 'state takes active, waiting, running, needs-you, paused, failed, ended, separated by commas: not sleepy' } });
+  assert.deepEqual(await raw('?state=sleepy'), { status: 400, body: { error: 'state takes active, waiting, running, needs-you, paused, stopped, finished, failed, ended, separated by commas: not sleepy' } });
   const whole = await raw('');
   assert.equal(whole.body.filter, undefined, 'no query: the whole list, as the page has it');
   assert.equal(whole.body.sessions.length, 10);
 
   const bad = await c.run(['session', 'list', '--state', 'sleepy']);
   assert.equal(bad.code, EXIT.failed);
-  assert.match(bad.err, /--state takes active, waiting, running, needs-you, paused, failed, ended/);
+  assert.match(bad.err, /--state takes active, waiting, running, needs-you, paused, stopped, finished, failed, ended/);
   assert.equal((await c.run(['session', 'list', '--limit', '501'])).code, EXIT.failed);
 });
 

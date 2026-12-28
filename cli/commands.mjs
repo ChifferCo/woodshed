@@ -31,7 +31,8 @@ const PULL = /^(#?[0-9]{1,9}|https:\/\/[^\s\u0000-\u001f]{1,400})$/;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HOURS = /^(default|[0-9]{1,4}(\.[0-9]{1,2})?)$/;
 const KINDS = /^(private|shared|review|qa|ask)(,(private|shared|review|qa|ask))*$/;
-const LIST_STATES = /^(active|waiting|running|needs-you|paused|failed|ended)(,(active|waiting|running|needs-you|paused|failed|ended))*$/;
+const LIST_STATE = '(active|waiting|running|needs-you|paused|stopped|finished|failed|ended)';
+const LIST_STATES = new RegExp(`^${LIST_STATE}(,${LIST_STATE})*$`);
 // A time, or a span back from now: what `session list --since` takes (cli/sessions.mjs, sinceOf).
 const SINCE = /^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,12}(Z|[+-][0-9]{2}:[0-9]{2})|[1-9][0-9]{0,4}[mhd])$/;
 const REVIEWERS = /^[a-z]+(\+[a-z]+)*$/;
@@ -174,7 +175,7 @@ export const COMMANDS = [
       { name: 'all', about: 'also those that ended' },
       { name: 'mine', about: 'only those on your Mine: your own, the questions you asked, and the shared sessions, reviews and QA runs you started or have' },
       { name: 'kind', value: 'kinds', check: KINDS, about: 'only these, separated by commas: private, shared, review, qa, ask' },
-      { name: 'state', value: 'states', check: LIST_STATES, about: 'only these, separated by commas: active (what the list shows without --all: not ended), waiting, running, needs-you, paused, failed, ended' },
+      { name: 'state', value: 'states', check: LIST_STATES, about: 'only these, separated by commas: waiting, running, needs-you, paused (by itself), stopped (by a person, or otherwise, and kept), finished, failed, ended; active is what the list shows without --all, stopped and failed ones too: for running, waiting and paused alone, running,waiting,paused' },
       { name: 'repo', value: 'owner/name', check: /^[A-Za-z0-9][\w.-]{0,99}(\/[\w.-]{1,100})?$/, about: 'only those on this repo, or on the project of this name' },
       { name: 'since', value: 'time', check: SINCE, about: 'only those that changed since: a time (2026-12-28T09:00:00Z, such as the last list\'s asOf) or a span back from now (30m, 2h, 1d)' },
       { name: 'limit', value: 'n', check: /^[1-9][0-9]{0,2}$/, about: 'at most this many, newest first (1 to 500); --json says how many matched' },

@@ -14,6 +14,8 @@ const sessions = [
   { id: 'eeee0005', owner: 'joel', status: 'queued', repo: 'acme/tools', project: 'tools', createdAt: iso(T0 - 30_000) },
   { id: 'ffff0006', owner: null, status: 'failed', kept: false, kind: 'ask', openTo: 'joel', repo: 'acme/app', project: 'app', createdAt: iso(T0 - 5_000_000) },
   { id: '1a1a0007', owner: 'octocat', status: 'running', state: 'done', repo: 'acme/app', project: 'app', createdAt: iso(T0 - 100_000) },
+  { id: '2b2b0008', owner: 'joel', status: 'stopped', stoppedBy: 'joel', stopReason: 'stopped from the console', repo: 'acme/app', project: 'app', createdAt: iso(T0 - 9_500_000), stoppedAt: iso(T0 - 9_000_000) },
+  { id: '2c2c0009', owner: null, status: 'stopped', kept: true, prClosedAt: iso(T0 - 9_000_000), prMerged: true, startedBy: 'octocat', repo: 'acme/app', project: 'app', createdAt: iso(T0 - 9_900_000) },
 ];
 
 const pick = (words, login = 'joel') => {
@@ -47,15 +49,18 @@ test('filterQuery writes what parseFilter reads back', () => {
 });
 
 test('the filters pick by Mine, kind, state, repo or project, and change time, newest first up to the limit', () => {
-  assert.deepEqual(pick({ mine: '1' }), ['aaaa0001', 'bbbb0002', 'dddd0004', 'eeee0005', 'ffff0006'], 'yours, the shared one you have, the question you asked');
-  assert.deepEqual(pick({ mine: '1', state: 'active' }), ['aaaa0001', 'bbbb0002', 'dddd0004', 'eeee0005'], 'not the question that ended');
+  assert.deepEqual(pick({ mine: '1' }), ['aaaa0001', 'bbbb0002', 'dddd0004', 'eeee0005', 'ffff0006', '2b2b0008'], 'yours, the shared one you have, the question you asked');
+  assert.deepEqual(pick({ mine: '1', state: 'active' }), ['aaaa0001', 'bbbb0002', 'dddd0004', 'eeee0005', '2b2b0008'], 'not the question that ended; the one you stopped is kept, so active');
+  assert.deepEqual(pick({ mine: '1', state: 'running,waiting,paused' }), ['aaaa0001', 'bbbb0002', 'dddd0004', 'eeee0005'], 'at work, in line or paused by itself: not the one you stopped');
   assert.deepEqual(pick({ kind: 'review' }), ['cccc0003']);
   assert.deepEqual(pick({ state: 'ended' }), ['cccc0003', 'ffff0006']);
   assert.deepEqual(pick({ state: 'failed' }), ['ffff0006'], 'a failed one, kept or not');
   assert.deepEqual(pick({ state: 'running' }), ['aaaa0001', 'dddd0004', '1a1a0007']);
   assert.deepEqual(pick({ state: 'needs-you' }), ['dddd0004']);
   assert.deepEqual(pick({ state: 'waiting' }), ['eeee0005']);
-  assert.deepEqual(pick({ state: 'paused' }), ['bbbb0002']);
+  assert.deepEqual(pick({ state: 'paused' }), ['bbbb0002'], 'paused by itself, at its idle time');
+  assert.deepEqual(pick({ state: 'stopped' }), ['2b2b0008'], 'stopped by a person, as the list says');
+  assert.deepEqual(pick({ state: 'finished' }), ['2c2c0009'], 'merged');
   assert.deepEqual(pick({ state: 'waiting,paused' }), ['bbbb0002', 'eeee0005'], 'any of them');
   assert.deepEqual(pick({ repo: 'ACME/tools' }), ['dddd0004', 'eeee0005'], 'a repo, whatever its case');
   assert.deepEqual(pick({ repo: 'tools' }), ['dddd0004', 'eeee0005'], 'or a project\'s name');
@@ -66,7 +71,7 @@ test('the filters pick by Mine, kind, state, repo or project, and change time, n
   const { filter } = parseFilter({ mine: '1', limit: '2' });
   const limited = applyFilter(sessions, filter, 'joel');
   assert.deepEqual(limited.sessions.map((s) => s.id), ['aaaa0001', 'bbbb0002']);
-  assert.equal(limited.matched, 5);
+  assert.equal(limited.matched, 6);
   assert.deepEqual(applyFilter(sessions, null, 'joel'), { sessions, matched: sessions.length }, 'no filter: all of them');
   assert.equal(matches({ id: 'nope', status: 'running' }, parseFilter({ state: 'running' }).filter, 'joel'), false, 'not a session id');
 });
@@ -84,6 +89,8 @@ test('changedAtOf is the latest of the stamp and the record\'s own times, and ch
   assert.equal(changesListed(s, { state: 'needs-you' }), true);
   assert.equal(changesListed(s, { review: { conclusion: 'APPROVE' } }), true);
   assert.equal(changesListed(s, { status: 'stopped' }), true);
+  assert.equal(changesListed(s, { shells: 1 }), true, 'a job started in its shells');
+  assert.equal(changesListed({ ...s, asks: [] }, { asks: [{ id: 'q1' }] }), true, 'a question asked');
 });
 
 test('a filtered list names each session\'s parent and children from the whole visible list, never one out of sight', () => {

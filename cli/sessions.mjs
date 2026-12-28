@@ -60,6 +60,7 @@ import {
 import { changes, eventDetail, herdrClear, herdrRecord, parseEvery, parseKinds, unreachableText } from './watch.mjs';
 import agents from '../shared/agents.cjs';
 import { applyFilter, changedAtOf, filterQuery, inMine, kindOf, LIMIT_MAX, parseFilter } from '../shared/sessionFilter.mjs';
+import { printable, stateOf, UNPRINTABLE_RE } from '../shared/sessionWord.mjs';
 
 const { AGENT_IDS, agentOfSession, agent: agentInfo } = agents;
 
@@ -141,8 +142,10 @@ Commands:
                              itself; --all also lists those that ended
       --mine                 only those on your Mine
       --kind <kinds>         only these, separated by commas: private, shared, review, qa, ask
-      --state <states>       only these, separated by commas: active (not ended), waiting, running, needs-you,
-                             paused, failed, ended
+      --state <states>       only these, separated by commas: waiting, running, needs-you, paused (by itself),
+                             stopped (by a person, or otherwise), finished, failed, ended. active is what the
+                             list shows without --all, stopped and failed ones too; running,waiting,paused is
+                             what is at work, in line, or paused by itself
       --repo <owner/name>    only those on this repo, or on the project of this name
       --since <time>         only those that changed since a time (the last list's asOf) or a span (30m, 2h, 1d)
       --limit <n>            at most n, newest first (1 to ${LIMIT_MAX})
@@ -227,48 +230,9 @@ const APP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // The tabs session show opens a session on (console/pageLayout.mjs, TABS).
 const SHOW_TABS = ['chat', 'tui', 'terminal', 'review'];
 
-// What a console says reaches a terminal: never a control character or a direction override, which could move the
-// cursor, retitle the window or make one id read as another. Other text, accents and all, is kept.
-// eslint-disable-next-line no-control-regex
-const UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
-export function printable(text, most = 200) {
-  if (text === null || text === undefined) return null;
-  return String(text).replace(UNPRINTABLE_RE, ' ').slice(0, most);
-}
-
-/**
- * What the console's page shows a session as (console/public/common.js, displayStatus), as a key and a word.
- * @returns {{key: string, word: string}}
- */
-export function stateOf(s) {
-  const agent = AGENT_IDS.includes(s.options?.agent) ? s.options.agent : 'claude';
-  // Out of memory, or not answering (console/memoryNotice.mjs): said over whatever its agent last showed.
-  const memoryWord = typeof s.memory?.word === 'string' ? printable(s.memory.word, 30) : null;
-  if (s.status === 'running') {
-    if (memoryWord) return { key: 'needs-you', word: memoryWord };
-    if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
-    if (s.state === 'working') return { key: 'working', word: 'working' };
-    if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };
-    // Done with its turn while a background shell waits on a job of its pull request: it needs nobody yet.
-    if (s.state === 'done' && s.shells > 0 && s.prUrl) return { key: 'job', word: 'waiting on a job' };
-    if (s.state === 'done') return { key: 'done', word: 'done' };
-    if (s.state === 'starting') return { key: 'starting', word: 'starting' };
-    return { key: 'idle', word: `${agent} exited` };
-  }
-  if (!LIVE.has(s.status) && s.memory?.kind === 'container') return { key: 'failed', word: memoryWord ?? 'out of memory' };
-  if (!LIVE.has(s.status) && s.kept && !s.owner) {
-    if (s.prClosedAt) return { key: 'merged', word: s.prMerged ? 'merged' : 'closed' };
-    if (s.status === 'failed') return { key: 'failed', word: 'failed' };
-    if (s.slackPostedAt) return { key: 'finished', word: 'finished' };
-    return { key: 'paused', word: s.stoppedBy ? 'stopped' : 'paused' };
-  }
-  if (s.status === 'queued' && s.owner) return { key: 'queued', word: 'waiting' };
-  if (s.status === 'failed' || (s.owner && s.stopReason === 'did not start in time')) return { key: 'failed', word: 'failed' };
-  if (s.status === 'stopped' && s.owner && !s.stoppedBy && /^(idle|ran) for /.test(s.stopReason ?? '')) return { key: 'paused', word: 'paused' };
-  if (s.cleanedAt) return { key: 'stopped', word: 'deleted' };
-  const word = printable(s.status, 30) || 'unknown';
-  return { key: word, word };
-}
+// What a console says reaches a terminal (printable), and what the page shows a session as (stateOf), live with the
+// list's filters, which read the same states on the console.
+export { printable, stateOf };
 
 /** @returns {boolean}  whether `woodshed review` can open this session: its person's own, private, and never tainted */
 export function reviewable(s, login) {

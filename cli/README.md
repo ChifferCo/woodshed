@@ -546,7 +546,7 @@ person's sessions through an MCP server, reads a few sessions instead of the who
 | --- | --- |
 | `--mine` | on your Mine, as the console's rail has it: your own, the questions you asked in Slack, and the shared sessions, reviews and QA runs you started or have |
 | `--kind <kinds>` | of these kinds, separated by commas: `private`, `shared`, `review`, `qa`, `ask` (as `session watch --kind`) |
-| `--state <states>` | in any of these, separated by commas: `active` (not ended: what the list shows without `--all`), `waiting` (in line or starting), `running`, `needs-you`, `paused` (stopped and kept to resume), `failed`, `ended` (nothing kept to resume) |
+| `--state <states>` | in any of these, separated by commas, each the list's own word for it (the same rule, `shared/sessionWord.mjs`): `waiting` (in line or starting), `running`, `needs-you`, `paused` (paused by itself, at its idle time or lifetime), `stopped` (stopped by a person, or for another reason, and kept to resume), `finished` (merged, closed, or posted to Slack), `failed`, `ended` (nothing kept to resume). `active` is what the list shows without `--all`: everything not ended, stopped and failed sessions too. For only what is at work, in line or paused by itself: `--state running,waiting,paused` |
 | `--repo <owner/name>` | on that repo, or on the project of that name |
 | `--since <time>` | that changed at or after a time (`2026-12-28T09:00:00Z`) or a span back from now (`30m`, `2h`, `1d`) |
 | `--limit <n>` | at most n of them, newest first (1 to 500) |
