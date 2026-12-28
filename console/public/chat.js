@@ -274,6 +274,8 @@
       if (!session || el.hidden) return;
       if (!nearFoot()) following = false;
       lastScrollTop = scroller.scrollTop;
+      // What was opened pushed the foot away: Jump to latest shows now, not at the next scroll or read.
+      drawJump();
     }
 
     function keepAtFoot() {

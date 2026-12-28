@@ -979,3 +979,29 @@ test('a Chat no longer shown keeps nothing in its status region', async () => {
   await env.flush();
   assert.equal(told.textContent, '');
 });
+
+test('opening a long call at the foot shows Jump to latest at once, with no scroll or redraw after', async () => {
+  const env = makeDom();
+  const { chat, scroller, threadEl, findAll, find } = env;
+  scroller.clientHeight = 600;
+  scroller.scrollHeight = 1200;
+  env.setTranscript({
+    agent: 'claude', writtenAt: 1000, partial: false,
+    entries: [
+      { role: 'user', text: 'Run it', at: '2026-01-01T00:00:00Z' },
+      { role: 'tool', tool: 'Bash', text: 'a very long command', at: '2026-01-01T00:00:01Z' },
+    ],
+  });
+  chat.show({ id: 'jt', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await env.flush();
+  assert.equal(scroller.scrollTop, 600);
+  const jump = find(chat.el, 'chat-jump');
+  assert.equal(jump.hidden, true);
+
+  // The call opens onto 400px more, which pushes the foot away from a reader who stays where they are.
+  findAll(threadEl, 'chat-tool')[0].onclick();
+  scroller.scrollHeight = 1600;
+  env.flushRaf();
+  assert.equal(jump.hidden, false);
+  assert.match(jump.textContent, /Jump to latest/);
+});
