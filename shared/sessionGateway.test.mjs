@@ -3,17 +3,23 @@ import assert from 'node:assert/strict';
 
 import net from 'node:net';
 
-import { holdPort } from '../test/heldPort.mjs';
 import { parseOutbound, parsePorts, startGateway } from './sessionGateway.mjs';
 
 test('the gateway carries each port to the one place it names, and refuses a list it cannot carry', async (t) => {
   const target = net.createServer((s) => s.end('from the console'));
   await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
   t.after(() => target.close());
-  // The gateway binds the port it is given: one held until the test ends, so no other test takes it meanwhile.
-  const held = holdPort();
-  t.after(() => held.close());
-  const free = held.handOver();
+  // The gateway binds the port it is given: one held until the test ends, so no other test takes it meanwhile. A socket
+  // bound to a port the system picks and not listening holds it, and on Linux the gateway's own bind shares it, as
+  // test/heldPort.mjs explains (shared/ imports nothing outside itself). Elsewhere it is let go first.
+  const { TCP, constants } = process.binding('tcp_wrap');
+  const held = new TCP(constants.SERVER);
+  held.bind('127.0.0.1', 0);
+  const address = {};
+  held.getsockname(address);
+  const free = address.port;
+  if (process.platform === 'linux') t.after(() => held.close());
+  else held.close();
   const servers = await startGateway({ routes: [{ listen: free, host: '127.0.0.1', port: target.address().port }] });
   t.after(() => servers.forEach((s) => s.close()));
   const said = await new Promise((resolve, reject) => {
