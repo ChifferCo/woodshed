@@ -426,6 +426,7 @@ test('a run of marks between two messages is one block: the churn folded under i
   assert.deepEqual(kids.map((k) => k.className), ['home-act-fold', 'home-act-row is-key', 'home-act-row is-key']);
   const head = find(kids[0], 'home-act-head');
   assert.match(head.textContent, /Session a, Session b · 2 updates$/, 'the fold names its sessions');
+  assert.equal(find(head, 'home-act-count').textContent, ' · 2 updates', 'the count apart from the names, which alone shorten');
   const folded = all(kids[0]).filter((n) => n.className === 'home-act-row');
   assert.equal(folded.length, 2, 'and holds each of its lines');
   assert.ok(folded.every((n) => n.hidden), 'folded until opened');

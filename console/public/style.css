@@ -1438,7 +1438,9 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-act-caret { justify-self: center; width: 14px; padding: 0; border: 0; background: none; color: var(--meta); font: 400 10px/1.5 var(--mono); cursor: pointer; }
 .home-act-caret:hover { color: var(--sub); }
 .home-act-fold.is-open .home-act-caret { transform: rotate(90deg); }
-.home-act-names { grid-column: 3 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-act-names { grid-column: 3 / -1; min-width: 0; display: flex; align-items: baseline; white-space: pre; }
+.home-act-list { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-act-count { flex: none; }
 .home-act-names .home-act-who { max-width: none; overflow: visible; font-weight: 500; }
 .home-act-head:hover .home-act-count { color: var(--sub); }
 @container (max-width: 460px) {

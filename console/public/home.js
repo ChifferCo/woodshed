@@ -428,9 +428,10 @@
       },
       h('time', { class: 'home-act-at' }, span(fold)),
       toggle,
+      // The names shorten with an ellipsis in a narrow chat; how many more and how many updates always show.
       h('span', { class: 'home-act-names' },
-        words.shown.map((x, i) => [i ? ', ' : '', whoLink(x)]), words.more ? ` +${words.more} more` : '',
-        h('span', { class: 'home-act-count' }, ` · ${words.updates} updates`)));
+        h('span', { class: 'home-act-list' }, words.shown.map((x, i) => [i ? ', ' : '', whoLink(x)])),
+        h('span', { class: 'home-act-count' }, `${words.more ? ` +${words.more} more` : ''} · ${words.updates} updates`)));
       const group = h('div', { class: 'home-act-fold', role: 'group' }, head, rows);
       set(openFolds.has(key));
       return group;
