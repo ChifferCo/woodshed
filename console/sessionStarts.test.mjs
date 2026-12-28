@@ -12,7 +12,7 @@ const NOW = Date.parse('2026-11-23T12:00:00.000Z');
 
 // A console's session API with only these routes: a made-up fleet, and New session's start as a stand-in that records
 // what it was asked and answers as server.mjs's startMine does.
-async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null, todosOn = undefined } = {}) {
+async function serve({ sessions, startMine = null, allowed = () => true, canWrite = () => true, send = null, statusd = null, resumeMine = null, agentAction = null, show = null, waitMs = 60_000, noReplyMs = 60_000, orchestratorOf = undefined, orchestratorOn = undefined, todos = null, memberLogin = null, todosOn = undefined, prView = undefined } = {}) {
   const asked = [];
   const fleet = {
     sessions: () => sessions,
@@ -45,7 +45,7 @@ async function serve({ sessions, startMine = null, allowed = () => true, canWrit
   };
   let next = 0;
   const starts = createSessionStarts({
-    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin, todosOn,
+    fleet, config: { publicUrl: 'https://console.example' }, allowed, canWrite, statusd, resumeMine, agentAction, show, waitMs, noReplyMs, pollMs: 10, orchestratorOf, orchestratorOn, todos, memberLogin, todosOn, prView,
     startMine: startMine ?? (async (login, body) => {
       asked.push({ login, body });
       const made = { id: `5e55${String(next++).padStart(4, '0')}`, owner: login, title: body.name || 'Named from the prompt', status: 'queued', branch: body.workOn || `woodshed/${login}-x`,
@@ -1248,4 +1248,50 @@ test('a todo a session tied with when: merged is ticked by the watch once that s
   state = 'merged';
   assert.deepEqual(watch.tick(), [todo.id]);
   assert.ok(todos.get(todo.id, 'joel').doneAt);
+});
+
+test('a todo handed over shows its new owner\'s session none of the earlier owner\'s private sessions, nor what merged', async (t) => {
+  // Mia's private session merged a pull request that ticked the todo; she opened it again and handed it to Joel.
+  const mias = { id: 'aaaa00f1', owner: 'mia', status: 'running', prUrl: 'https://github.com/acme/web/pull/7' };
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'mia', title: 'Fix the export' });
+  todos.linkSession(todo.id, 'mia', mias.id);
+  todos.setDone(todo.id, null, true, { system: true, prs: [mias.prUrl] });
+  todos.setDone(todo.id, 'mia', false);
+  todos.handOver(todo.id, 'mia', 'joel');
+  const api = await serve({ sessions: [session, mias], todos, startMine: null });
+  t.after(api.close);
+
+  const seen = [];
+  seen.push((await api.call('GET', '/todos', { token })).body.todos[0]);
+  seen.push((await api.call('GET', `/todos/${todo.id}`, { token })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}`, { token, body: { notes: 'mine now' } })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}/done`, { token, body: { when: 'merged' } })).body.todo);
+  seen.push((await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} })).body.todo);
+  for (const shown of seen) {
+    const text = JSON.stringify(shown);
+    assert.doesNotMatch(text, /aaaa00f1/, 'no session of Mia\'s');
+    assert.doesNotMatch(text, /pull\/7/, 'no pull request that ticked it');
+    assert.equal(shown.tickedPrs, undefined);
+  }
+  assert.deepEqual(seen.at(-1).sessions, ['aaaa0001', seen.at(-1).sessions[1]], 'Joel\'s own sessions are shown');
+  assert.equal(seen.at(-1).sessions.length, 2);
+  assert.ok(todos.get(todo.id, 'joel').sessions.includes('aaaa00f1'), 'the store keeps it: only what is shown leaves it out');
+});
+
+test('a session tied with when: merged after an earlier merge waits for a new one', async (t) => {
+  const { token, session } = holder({ prUrl: 'https://github.com/acme/web/pull/9', prUrls: ['https://github.com/acme/web/pull/7', 'https://github.com/acme/web/pull/9'] });
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const states = { 'https://github.com/acme/web/pull/7': 'merged', 'https://github.com/acme/web/pull/9': 'open' };
+  const prView = (url) => (states[url] ? { state: states[url] } : null);
+  const api = await serve({ sessions: [session], todos, prView });
+  t.after(api.close);
+  const tied = await api.call('POST', `/todos/${todo.id}/done`, { token, body: { when: 'merged' } });
+  assert.equal(tied.body.todo.history.at(-1).what, 'tied a session to it, done when its pull request merges');
+  const watch = createTodoWatch({ todos, find: (id) => api.fleet.find(id), prView });
+  assert.deepEqual(watch.tick(), [], '#7 merged before the tie: it does not tick it');
+  states['https://github.com/acme/web/pull/9'] = 'merged';
+  assert.deepEqual(watch.tick(), [todo.id], '#9, the todo\'s own, does');
 });

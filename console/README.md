@@ -1470,7 +1470,11 @@ them on in My settings` for the asker, `@<login> has Todos off: they turn them o
   console logs `sessionStarts: todo added` with the session and the todo, or `sessionStarts: todo refused` with why.
   `todo done <id>` marks a todo done (its history says `done: a session marked it done`, never which session), and
   `todo done <id> --when-merged` ties the calling session to it as a session started from the todo is, so the todos'
-  watch ticks it once a pull request of that session's merges (`todos/watch.mjs`). The session's rules
+  watch ticks it once a pull request of that session's merges (`todos/watch.mjs`): its pull requests merged already
+  go in the todo's `tickedPrs` at the tie, so an earlier merge never ticks it, and its history says `tied a session to
+  it, done when its pull request merges`. Every todo the session API answers with is shown as the drawer shows one
+  (`todoShown`): no `tickedPrs`, and only the linked sessions that are the person's own, since a todo handed over keeps
+  its earlier owner's private sessions. The session's rules
   (`session/prompt.md`) and the first prompt of a session started from a todo (`todos/api.mjs`, `todoPrompt`) tell it
   when to. `todo start <id>` starts a session as `woodshed-session new` does (nested under the calling one, no looser
   mode) with the todo's prompt, linked to the todo. A hand-over goes only to someone on People whose Todos are on (409

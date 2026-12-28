@@ -301,14 +301,19 @@ export function createTodos(store, { now = Date.now, newId = () => randomBytes(4
     return copy(todo);
   }
 
-  /** A session started from the todo: the todo lists it, and `forSession` finds the todo from it. */
-  function linkSession(id, by, sessionId, { system = false } = {}) {
+  /**
+   * A session started from the todo: the todo lists it, and `forSession` finds the todo from it.
+   * @param {{system?: boolean, skipPrs?: string[], what?: string}} [options]  skipPrs: pull requests of the session merged
+   *   already, which never tick the todo (watch.mjs), as a merge that ticked it once does not; what: its history line
+   */
+  function linkSession(id, by, sessionId, { system = false, skipPrs = [], what = 'started a session' } = {}) {
     if (!SESSION_ID_RE.test(String(sessionId ?? ''))) throw shown('a session id is 8 hex characters');
     const todo = find(id, by, { system });
     if (todo.sessions.includes(sessionId)) return copy(todo);
     todo.sessions = [...todo.sessions, sessionId].slice(-MAX_SESSIONS);
+    if (skipPrs.length) todo.tickedPrs = [...new Set([...(todo.tickedPrs ?? []), ...skipPrs])].slice(-MAX_SESSIONS * 4);
     // The id stays out of the history, which a later owner reads too: the session may be its starter's alone.
-    note(todo, by, 'started a session');
+    note(todo, by, what);
     store.save();
     console.log('todos: session linked', { id, by, session: sessionId });
     tell('sessionLinked', todo, by, { sessionId });
