@@ -603,7 +603,15 @@ export function createSessionStarts({
             project: typeof body.project === 'string' && body.project ? body.project : current.project ?? undefined,
           });
           if (answer.status !== 201) return reply(res, answer.status, answer.body);
-          const linked = todos.linkSession(id, login, answer.body.session.id);
+          let linked;
+          try {
+            linked = todos.linkSession(id, login, answer.body.session.id);
+          } catch (err) {
+            // Handed over or removed while the session launched: it runs all the same, and its id is not lost.
+            if (!err?.shown) throw err;
+            console.log('sessionStarts: session started, the todo not linked', { from: session.id, id, session: answer.body.session.id, why: err.message });
+            return reply(res, 201, { ...answer.body, todo: null, notLinked: `started, but not linked to the todo: ${err.message}` });
+          }
           console.log('todos: session started from a todo', { login, todo: id, session: answer.body.session.id, from: session.id });
           return reply(res, 201, { ...answer.body, todo: todoShown(linked, login) });
         }
@@ -897,6 +905,9 @@ export function createSessionStarts({
     if (prompt.length > MAX_PROMPT_CHARS) return refuse(400, 'prompt too long', `the prompt is over ${MAX_PROMPT_CHARS} characters`);
     if (!(await allowed(login))) return refuse(403, 'not a member', `@${login} can no longer use this console`);
     if (!(await canWrite(login))) return refuse(403, 'write access gone', `@${login} no longer has write access to the repo on GitHub`);
+    // Asked again after the checks above, which wait on others: a session whose lockdown began meanwhile hands no prompt
+    // to a session with none.
+    if (lockedNow(from)) return refuse(403, 'seen production data', 'this session has seen production data: it starts no session. Ask your person here');
     const branch = typeof body.branch === 'string' ? body.branch.trim() : '';
     if (branch && from.branch && branch === from.branch) return refuse(400, 'same branch', `${branch} is this session's own branch: give the new session one of its own, or none`);
     // Any agent New session offers (shared/agents.cjs), with New session's own checks in startMine: Grok Build and

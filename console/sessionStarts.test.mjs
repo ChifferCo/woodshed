@@ -1321,3 +1321,42 @@ test('a session changes one step on the todo as it is now: a step the drawer add
   assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { index: 0, text: 'Fix it' } })).status, 400, 'add, done or remove');
   assert.equal((await api.call('POST', `/todos/${todo.id}/steps`, { token, body: { add: '  ' } })).status, 400);
 });
+
+test('a todo handed over while its session launched: the session still started, and its id is in the answer', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  const sessions = [session];
+  const api = await serve({ sessions, todos, startMine: async (login, body) => {
+    todos.handOver(todo.id, 'joel', 'mia');
+    const made = { id: '5e550009', owner: login, title: body.name, status: 'queued', startedFrom: body.startedFrom, createdAt: new Date(NOW).toISOString(), options: {} };
+    sessions.push(made);
+    return { status: 201, body: made };
+  } });
+  t.after(api.close);
+  const out = await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} });
+  assert.equal(out.status, 201);
+  assert.equal(out.body.session.id, '5e550009');
+  assert.equal(out.body.todo, null);
+  assert.match(out.body.notLinked, /not linked to the todo: no such todo/);
+  assert.deepEqual(todos.get(todo.id, 'mia').sessions, [], 'Mia\'s todo gets no session of Joel\'s');
+});
+
+test('a start whose session\'s lockdown began during its checks starts nothing, from a todo or not', async (t) => {
+  const { token, session } = holder();
+  const todos = createTodos({ state: {}, save() {} }, { now: () => NOW });
+  const todo = todos.add({ by: 'joel', title: 'Fix the export' });
+  let checks = 0;
+  const locked = new Set();
+  // The route's own checks pass first; the lockdown begins at the start's own write-access check.
+  const api = await serve({ sessions: [session], todos, canWrite: async () => { if (++checks > 1) locked.add(session.id); return true; } });
+  t.after(api.close);
+  api.fleet.isLocked = (s) => locked.has(s.id);
+  const out = await api.call('POST', `/todos/${todo.id}/start`, { token, body: {} });
+  assert.equal(out.status, 403);
+  assert.match(out.body.error, /production data/);
+  assert.equal(api.asked.length, 0, 'nothing launched');
+  const plain = await api.call('POST', '/sessions', { token, body: { prompt: 'what it saw' } });
+  assert.equal(plain.status, 403);
+  assert.equal(api.asked.length, 0);
+});

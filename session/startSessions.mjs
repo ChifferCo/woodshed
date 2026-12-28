@@ -409,6 +409,7 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     return said(answer, [
       `Started session ${session.id} on the todo ${plain(id, 8)}${session.title ? `: ${plain(session.title, 200)}` : ''}, ${session.separate ? 'on its own' : 'as part of this session\'s work'}`,
       `  ${session.url}`,
+      ...(answer.notLinked ? [`  ${plain(answer.notLinked, 300)}`] : []),
       `Follow it with: woodshed-session get ${session.id}`,
     ].join('\n'));
 

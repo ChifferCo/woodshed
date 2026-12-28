@@ -1479,7 +1479,9 @@ them on in My settings` for the asker, `@<login> has Todos off: they turn them o
   its earlier owner's private sessions. The session's rules
   (`session/prompt.md`) and the first prompt of a session started from a todo (`todos/api.mjs`, `todoPrompt`) tell it
   when to. `todo start <id>` starts a session as `woodshed-session new` does (nested under the calling one, no looser
-  mode) with the todo's prompt, linked to the todo. A hand-over goes only to someone on People whose Todos are on (409
+  mode) with the todo's prompt, linked to the todo; one handed over or removed while the session launched answers 201
+  with the session and `notLinked` (`sessionStarts: session started, the todo not linked`). Every start asks again
+  right before the launch whether the calling session's lockdown began during its checks, and starts nothing if so. A hand-over goes only to someone on People whose Todos are on (409
   otherwise), and a todo of anyone else answers 404, as one that does not exist. Each change is asked again right
   before it is made of a session's lockdown, as an add is. The console logs `sessionStarts: todo changed` with the
   action, `todo tied to the session, done when its pull request merges`, `todos: session started from a todo` with
