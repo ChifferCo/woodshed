@@ -1415,16 +1415,38 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; margin-right: 4px
 .home-sess > .home-talk-note { padding: 12px 14px; }
 .home-sess-chat.pane-view.is-chat { flex: 1 1 auto; }
 .home-sess-chat .chat-col { padding: 0 14px; }
-/* What moved among the person's sessions, a quiet mark among the orchestrator's messages: drawn by the page, never sent. */
-.home-mark { margin: 0; align-self: center; max-width: 100%; text-align: center; font: 400 11.5px/1.5 var(--mono); color: var(--meta); overflow-wrap: anywhere; }
-.home-mark-who { color: var(--sub); font-family: "Red Hat Display", system-ui, sans-serif; font-weight: 600; text-decoration: none; }
-.home-mark-who:hover { text-decoration: underline; }
+/* What moved among the person's sessions, among the orchestrator's messages: drawn by the page, never sent. Each run
+   between two messages is one block, left-aligned in columns (time, state dot, name, what happened). What needs the
+   person or concerns a pull request is a line of its own; a stretch of routine churn is one line naming its sessions,
+   which opens in place (home.cjs foldActivity). Narrower than 460px, what happened goes under the name. */
+.home-act { align-self: stretch; min-width: 0; container-type: inline-size; }
+.home-act-grid { display: grid; grid-template-columns: max-content 14px minmax(0, max-content) minmax(0, 1fr); column-gap: 10px; row-gap: 3px; align-items: baseline; font: 400 11.5px/1.5 var(--mono); color: var(--meta); }
+.home-act-row { display: contents; }
+.home-act-at { white-space: nowrap; color: var(--meta); }
+.home-act-dot { display: inline-flex; align-items: center; height: 1em; transform: translateY(1px); }
+.home-act-who { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font: 600 11.5px/1.5 "Red Hat Display", system-ui, sans-serif; text-decoration: none; }
+.home-act-who:hover { text-decoration: underline; }
+.home-act-row.is-key > .home-act-who { color: var(--ink); }
+.home-act-what { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; overflow-wrap: anywhere; }
+:where(.home-act-row.is-key) .home-mark-what { color: var(--sub); }
 .home-mark-what.is-wait { color: var(--wait); }
 .home-mark-what.is-bad { color: var(--bad); }
 .home-mark-what.is-done { color: var(--green); }
-.chat-thread > .home-mark + .home-mark { margin-top: -10px; }
-.home-marks { flex: 0 1 auto; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0 0 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.home-marks .home-mark { text-align: left; }
+.home-act-fold, .home-act-head { display: contents; }
+.home-act-row[hidden] { display: none; }
+.home-act-head > * { cursor: pointer; }
+.home-act-caret { justify-self: center; width: 14px; padding: 0; border: 0; background: none; color: var(--meta); font: 400 10px/1.5 var(--mono); cursor: pointer; }
+.home-act-caret:hover { color: var(--sub); }
+.home-act-fold.is-open .home-act-caret { transform: rotate(90deg); }
+.home-act-names { grid-column: 3 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-act-names .home-act-who { max-width: none; overflow: visible; font-weight: 500; }
+.home-act-head:hover .home-act-count { color: var(--sub); }
+@container (max-width: 460px) {
+  .home-act-grid { grid-template-columns: max-content 14px minmax(0, 1fr); }
+  .home-act-row > .home-act-what { grid-column: 3; margin-bottom: 4px; }
+  .home-act-who { max-width: none; }
+}
+.home-marks { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0 0 12px; }
 .home-marks[hidden] { display: none; }
 /* The Inbox: a group per kind of thing that needs the person, each a `group-label` head with its dot and count over its
    cards. A group with nothing is left out. */

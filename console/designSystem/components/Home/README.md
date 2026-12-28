@@ -46,13 +46,21 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   shows the conversation it kept, read-only, with `Paused · Read-only. Resume it to write to it.` in the composer's
   place. Off, there is no conversation and no box: one `sub` line, `Turn on the orchestrator in My settings to talk to
   your sessions from here.`, and a line of the same kind while it starts, is outside its hours or has none kept.
-- **The marks of what moved** (`home-mark`): a line per change among the person's sessions, in the conversation's
-  time order among its messages, centred, in `meta` mono 11.5px: `15:41 · ` the session's name in `sub` Red Hat
-  Display 600 (a link to it), then what happened in `sub`, or in its tone: `wait` for `asks you something`, `bad` for a
-  failing check or changes requested, `green` for checks passed, approved or merged. The page writes them down as the
-  list comes in, on any of the console's session pages, and keeps them only while it is open. They are the page's
+- **What moved** (`home-act`): the changes among the person's sessions, in the conversation's time order among its
+  messages. Each run of them between two messages is one block, left-aligned in columns on one grid: the time in `meta`
+  mono 11.5px, the session's state dot (the rail's), its name in Red Hat Display 600 (`sub`, `ink` on a line that
+  matters), then what happened. What needs the person or concerns a pull request stands on its own line, always: it
+  asks something, failed, stopped, pushed to its branch, and every pull request line (opened, approved, checks failing
+  or passed, merged), the pull request's chip first and the rest beside it, in its tone: `wait` for `asks you
+  something`, `bad` for a failing check or changes requested, `green` for checks passed, approved or merged. The
+  routine churn (started, working, working again, done with its turn, paused, in review) folds: a stretch of two or
+  more between those lines is one line, `15:24–15:30 ▸ Refund flow audit, Write the billing page copy +1 more · 5
+  updates`, naming its sessions (three at most), which opens in place on ▸ or a press on the line (`home.cjs`
+  `foldActivity`, `foldWords`); a lone routine line stays a line. A session's name opens it in the panel, as a row
+  does. Narrower than 460px (a phone, or a wide panel), what happened goes under the name. The page writes them down as
+  the list comes in, on any of the console's session pages, and keeps them only while it is open. They are the page's
   alone: never sent to the orchestrator, which a message for each move would wake, at a cost. With no conversation
-  shown (off, starting, none kept) they are a list of their own under the note's line, left-aligned.
+  shown (off, starting, none kept) they are a block of their own under the note's line.
 - **The panel** is the Inbox. Its bar: `Inbox` (`home-inbox-title`, Red Hat Display 600 15px, `ink`) and its count,
   how many sessions it holds, in `wait` mono 12px 600 (none while it is empty); then, on the right, square quiet icon
   buttons (`home-panel-icon`, never orange): **⤢** opens what the panel shows as a page (the Inbox alone at

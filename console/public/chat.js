@@ -130,7 +130,7 @@
   // `marks()`: lines the page draws among the messages, in time order, which are no part of the conversation and are
   // never sent to the agent (Home's, of what moved among the person's sessions): {at: ms, key, build: () => Element}
   // each. `redraw()` draws them again once they changed. `marksRun(run)`, when given, draws each run of marks between
-  // two items itself, as {sig, build} specs (the dev console's mock designs, devFeedMock.js).
+  // two items itself, as {sig, build} specs: Home folds the routine ones (home.js, activityOf).
   function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [], marksRun = null }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.

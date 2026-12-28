@@ -4,7 +4,8 @@
 // The left column is the orchestrator's own Chat (chat.js): its status on the head (GET /api/my/orchestrator), with
 // Resume when it is stopped, and its conversation, its box pinned at the foot: what is sent there goes to it, as from
 // its page. Off, Home says where to turn it on and holds no conversation. Among its messages, in time order, quiet marks
-// of what moved among the person's sessions (home.cjs, changes: `12:03 · Fix login asks you something`), written down
+// of what moved among the person's sessions (home.cjs, changes: `12:03 Fix login asks you something`), what matters on
+// its own line and the routine churn folded into one (foldActivity), written down
 // here as the lists come in, so they hold what happened while the page was open, wherever in the console it was. The
 // page draws them alone: they are never sent to the orchestrator, which a message for each move would wake, and cost.
 //
@@ -150,8 +151,6 @@
    */
   function createHome({ resume = () => null, navigate = (href) => { window.location.href = href; }, refresh = () => {}, orchestratorChanged = () => {}, menu = () => {} } = {}) {
     const lines = [];
-    // The dev console's mock designs (devFeedMock.js, ?feed=N) draw made-up marks in the real ones' place.
-    const feedMock = window.WoodshedFeedMock ?? null;
     // How many marks were written down: each one's key, which the chat tells them apart by.
     let marked = 0;
     let groups = null;
@@ -192,7 +191,7 @@
     const orchLine = h('p', { class: 'home-orch', hidden: true });
     const talkNote = h('p', { class: 'home-talk-note', hidden: true });
     // With no conversation to put them in, the marks of what moved are a quiet list of their own under the note.
-    const marksList = h('ol', { class: 'home-marks', 'aria-label': 'What moved', hidden: true });
+    const marksList = h('div', { class: 'home-marks', role: 'group', 'aria-label': 'What moved', hidden: true });
     const talk = h('section', { class: 'home-talk', 'aria-label': 'Your orchestrator', hidden: true }, talkNote, marksList);
     // The way to the panel when it is not beside the chat: hidden on a desktop, and always on a phone, its sheet. It
     // carries the Inbox's count.
@@ -259,8 +258,6 @@
         expand, hide),
       body);
     const el = h('div', { class: 'home-page', hidden: true }, main, panel);
-    feedMock?.connect({ open: (id) => { const s = last?.sessions?.find((x) => x.id === id); if (s) openChat(s); } });
-    feedMock?.panel({ title: panel.querySelector('.home-inbox-title'), panelEl: panel, body });
 
     function setHidden(on) {
       hidden = on;
@@ -370,15 +367,84 @@
       if (found.length && !el.hidden) drawMarks();
     }
 
-    // A mark of what moved: the time, the session's name (a link to it) and what happened, in its tone.
-    function markOf(line) {
-      return h('p', { class: 'home-mark' },
-        h('time', { class: 'home-mark-at', datetime: new Date(line.at).toISOString() }, clock(line.at)), ' · ',
-        h('a', { class: 'home-mark-who', href: `/s/${line.id}` }, line.title), ' ',
-        h('span', { class: `home-mark-what${line.tone ? ` is-${line.tone}` : ''}` }, line.text));
+    // ---- What moved, as the chat draws it between two messages (home.cjs, foldActivity): a line each for what needs
+    // the person or concerns a pull request, and each stretch of routine churn folded into one line that opens in place.
+
+    // The folds the person opened, by their first line's key, so one stays open when its run is drawn again.
+    const openFolds = new Set();
+    const span = (run) => {
+      const from = clock(run[0].at);
+      const to = clock(run.at(-1).at);
+      return from === to ? from : `${from}–${to}`;
+    };
+
+    // A session's name: it opens that session in the panel, as a row does, while it is on the list; else its page.
+    function whoLink({ id, title }) {
+      return h('a', {
+        class: 'home-act-who', href: `/s/${id}`,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+          const s = last?.sessions?.find((x) => x.id === id);
+          if (!s) return;
+          e.preventDefault();
+          openChat(s);
+        },
+      }, title);
     }
 
-    const marks = () => (feedMock ? feedMock.marks() : lines.map((line) => ({ at: line.at, key: line.key, build: () => markOf(line) })));
+    // A line: the time, the session's state dot, its name, then its pull request's chip and what happened, in its tone.
+    function actRow(line) {
+      const chip = line.pr && W.prChip({ prUrl: line.pr.url, pr: line.pr.pr, repo: line.repo }, { asLink: true, bare: true });
+      return h('div', { class: `home-act-row${line.routine ? '' : ' is-key'}` },
+        h('time', { class: 'home-act-at', datetime: new Date(line.at).toISOString() }, clock(line.at)),
+        h('span', { class: `home-act-dot is-${line.state}`, 'aria-hidden': 'true' }, h('span', { class: 'dot' })),
+        whoLink(line),
+        h('span', { class: 'home-act-what' }, chip,
+          h('span', { class: `home-mark-what${line.tone ? ` is-${line.tone}` : ''}` }, chip ? line.short : line.text)));
+    }
+
+    // A stretch of routine lines: one line naming its sessions, which opens in place to show each. The line and its rows
+    // sit on the run's one grid, so every column lines up open or folded; ▸ is its button, and a press anywhere on the
+    // line but a session's name opens it too.
+    function actFold(fold) {
+      const key = fold[0].key;
+      const words = Home.foldWords(fold);
+      const rows = fold.map(actRow);
+      const toggle = h('button', { type: 'button', class: 'home-act-caret', 'aria-label': `Show ${words.updates} updates` }, '▸');
+      const set = (open) => {
+        if (open) openFolds.add(key);
+        else openFolds.delete(key);
+        group.classList.toggle('is-open', open);
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} ${words.updates} updates`);
+        for (const row of rows) row.hidden = !open;
+      };
+      const head = h('div', {
+        class: 'home-act-head',
+        onclick: (e) => {
+          if (e.target?.closest?.('a')) return;
+          set(!openFolds.has(key));
+        },
+      },
+      h('time', { class: 'home-act-at' }, span(fold)),
+      toggle,
+      h('span', { class: 'home-act-names' },
+        words.shown.map((x, i) => [i ? ', ' : '', whoLink(x)]), words.more ? ` +${words.more} more` : '',
+        h('span', { class: 'home-act-count' }, ` · ${words.updates} updates`)));
+      const group = h('div', { class: 'home-act-fold', role: 'group' }, head, rows);
+      set(openFolds.has(key));
+      return group;
+    }
+
+    function activityOf(run) {
+      // The grid is inside its container, which is what a narrow chat lays it out by (style.css).
+      return h('div', { class: 'home-act' }, h('div', { class: 'home-act-grid' },
+        Home.foldActivity(run).map((part) => (part.fold ? actFold(part.fold) : actRow(part.line)))));
+    }
+
+    const marks = () => lines.map((line) => ({ at: line.at, key: line.key, line, build: () => activityOf([line]) }));
+    // A run of them between two messages is drawn as one: drawn again when a line joins it.
+    const marksRun = (run) => [{ sig: `act:${run.map((m) => m.key).join(',')}`, build: () => activityOf(run.map((m) => m.line)) }];
 
     // The newest mark drawn, and where: drawn again only when a new one came, or they moved between the two.
     let marksDrawn = null;
@@ -389,7 +455,7 @@
       marksDrawn = key;
       if (inChat) chat.redraw?.();
       marksList.hidden = !lines.length || inChat;
-      marksList.replaceChildren(...(marksList.hidden ? [] : lines.map((line) => h('li', null, markOf(line)))));
+      marksList.replaceChildren(...(marksList.hidden ? [] : [activityOf(lines)]));
     }
 
     function chips(row) {
@@ -964,7 +1030,7 @@
           placeholder: () => 'Ask about your sessions, answer for you, start one…',
           focusOnShow: false,
           marks,
-          marksRun: feedMock?.runSpecs ?? null,
+          marksRun,
         });
         // One conversation on a page with more: not a tab's panel.
         chat.el.removeAttribute('role');

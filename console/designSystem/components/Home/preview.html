@@ -1,4 +1,4 @@
-<!-- @dsCard group="Pages" height=1720 subtitle="Home: the rail's entry, the orchestrator's chat with the marks of what moved, and the Inbox of what needs you: Needs you, Ready to merge and Needs a fix as cards that hold their controls, then every session of yours in the rail's zones, a row each that opens it in the panel, Stopped folded; a session opened in the panel from its Inbox card, dragged wider by its divider; the empty Inbox; a narrow pane; and the phone's sheet" -->
+<!-- @dsCard group="Pages" height=1720 subtitle="Home: the rail's entry, the orchestrator's chat with what moved (routine churn folded, what matters on its own line), and the Inbox of what needs you: Needs you, Ready to merge and Needs a fix as cards that hold their controls, then every session of yours in the rail's zones, a row each that opens it in the panel, Stopped folded; a session opened in the panel from its Inbox card, dragged wider by its divider; the empty Inbox; a narrow pane; and the phone's sheet" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:16px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;font-size:15px;line-height:1.5;display:flex;flex-direction:column;gap:16px}
@@ -15,8 +15,13 @@
  .orch a{color:var(--slate)}
  .talk{flex:1;min-height:0;border-top:1px solid var(--line-soft);padding-top:12px;display:flex;flex-direction:column;gap:12px}
  .bubble{align-self:flex-end;padding:8px 14px;border:1px solid var(--line);border-radius:14px 14px 4px 14px;background:var(--slate-tint);font-size:14px}
- .mark{align-self:center;font:400 11.5px/1.5 "Red Hat Mono",monospace;color:var(--meta)}
- .mark b{font:600 11.5px "Red Hat Display",sans-serif;color:var(--sub)} .w{color:var(--wait)} .g{color:var(--green)}
+ .act{display:grid;grid-template-columns:max-content 14px minmax(0,max-content) minmax(0,1fr);column-gap:10px;row-gap:3px;align-items:baseline;font:400 11.5px/1.5 "Red Hat Mono",monospace;color:var(--meta)}
+ .act b{font:600 11.5px "Red Hat Display",sans-serif;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .act .key b{color:var(--ink)} .act .row,.act .key{display:contents}
+ .act .what{color:var(--sub)} .act .fold{grid-column:3/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .act .fold b{font-weight:500}
+ .act i{font-style:normal;justify-self:center} .act .adot{width:6px;height:6px;border-radius:50%;justify-self:center;align-self:center;background:var(--slate)}
+ .act .adot.w{background:var(--wait)} .act .adot.g{background:var(--green)} .act .adot.r{border:1.5px solid #a39d92;background:none}
+ .act .chip{font:600 11px "Red Hat Mono",monospace;color:var(--green);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-right:8px}
+ .w{color:var(--wait)} .g{color:var(--green)}
  .composer{margin-top:auto;margin-bottom:12px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--meta);font-size:14px}
  .said{font-size:13.5px}
  .panel{position:relative;width:380px;flex:none;border-left:1px solid var(--line-soft);display:flex;flex-direction:column}
@@ -81,8 +86,12 @@
   <div class="talk">
    <span class="bubble">What needs me right now?</span>
    <span class="said">Invoice PDF export asks which PDF library to use. One pull request needs a fix; I'd tell it.</span>
-   <span class="mark">15:31 · <b>Invoice PDF export</b> <span class="w">asks you something</span></span>
-   <span class="mark">15:41 · <b>Pause the importer</b> <span class="g">PR #26340 approved</span></span>
+   <div class="act">
+    <span>15:24–15:30</span><i>▸</i><span class="fold"><b>Refund flow audit</b>, <b>Write the billing page copy</b> · 5 updates</span>
+    <span class="key"><span>15:31</span><span class="adot w"></span><b>Invoice PDF export</b><span class="w">asks you something</span></span>
+    <span class="key"><span>15:36</span><span class="adot r"></span><b>Refund flow audit</b><span class="what">stopped</span></span>
+    <span class="key"><span>15:41</span><span class="adot g"></span><b>Pause the importer</b><span><span class="chip">#26340 ✓</span><span class="g">approved</span></span></span>
+   </div>
    <div class="composer">Ask about your sessions, answer for you, start one…</div>
   </div>
  </div>
