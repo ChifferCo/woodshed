@@ -77,7 +77,9 @@ test("a test run of any runner is a waiting job: Node's own, pytest, go, cargo, 
   // A runner in watch mode never ends: not a job. `gh run watch` ends with its run: one.
   assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [job('node --test --watch'), job('bun test --watch'), job('npx jest --watchAll'),
     job('npm test -- --watch'), job('pytest-watch tests/'), job('ptw -- -x')] }), 0);
-  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [job('gh run watch 12345 --exit-status')] }), 1);
+  // A watch that ends with its checks is a job, flag or not.
+  assert.equal(runningShells({ hook_event_name: 'Stop', background_tasks: [job('gh run watch 12345 --exit-status'), job('gh pr checks 605 --watch'),
+    job('gh pr checks --watch --fail-fast')] }), 3);
 });
 
 test('the jobs a turn waits on are named by claude\'s own description, else the start of the command, three at most', () => {

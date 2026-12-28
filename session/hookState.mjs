@@ -124,15 +124,18 @@ const WAITING_JOB_RE = new RegExp([
 ].join('|'));
 
 // A test runner in watch mode never ends, as a dev server does not: `node --test --watch`, `jest --watchAll`,
-// `bun test --watch`, `pytest-watch` (ptw). `gh run watch` is no flag and ends with its run, so it stays a job.
-const NEVER_ENDS_RE = /(?:^|\s)--watch(?:All)?\b|\bpytest-watch\b|\bptw\b/;
+// `bun test --watch`, `pytest-watch` (ptw). Only a test runner's: `gh pr checks --watch` and `gh run watch` end with
+// their checks, so they stay jobs.
+const TEST_RUNNER_RE = /\bnode\s+(\S+\s+)*--test\b|\b(npm|yarn|pnpm)\s+(run\s+)?test\b|\bnpx\s+(jest|vitest|playwright)\b|\b(jest|vitest|pytest|bun\s+test|go\s+test|cargo\s+test|make\s+test)\b/;
+const WATCH_FLAG_RE = /(?:^|\s)--watch(?:All)?\b/;
+const neverEnds = (command) => /\bpytest-watch\b|\bptw\b/.test(command) || (TEST_RUNNER_RE.test(command) && WATCH_FLAG_RE.test(command));
 
 function waitingShells(payload) {
   if (eventOf(payload) !== 'Stop') return [];
   const tasks = Array.isArray(payload?.background_tasks) ? payload.background_tasks : [];
   return tasks.filter((t) => {
     const command = String(t?.command ?? '');
-    return t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(command) && !NEVER_ENDS_RE.test(command);
+    return t?.type === 'shell' && t?.status === 'running' && WAITING_JOB_RE.test(command) && !neverEnds(command);
   });
 }
 
