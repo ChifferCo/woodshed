@@ -96,9 +96,10 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
   const sameRun = (session, project, entry) => (session.workflow ?? session.workflowIssue)?.file === entry.workflow
     && String(session.repo).toLowerCase() === project.repo.toLowerCase();
 
-  // A prompt run is over once it reported; an issue session once it stopped, even when a person resumes it later.
+  // A prompt run is over once it reported; an issue session once it stopped, even when a person resumes it later, or once
+  // a person has it (took it, was given it, or commented on it while nobody had).
   const isGoing = (session) => ACTIVE_STATUSES.has(session.status) && session.status !== 'stopping'
-    && !session.workflow?.reported && !session.workflowIssue?.over;
+    && !session.workflow?.reported && !session.workflowIssue?.over && !(session.workflowIssue && session.assignee);
 
   async function start({ project, entry, claims }, { issue, input }) {
     const key = `${project.name}\n${entry.workflow}`;
@@ -119,7 +120,17 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
       if (busy.length && entry.whenRunning !== 'replace') {
         return no(409, 'a run of this workflow is still going (workflowSessions whenRunning: refuse)', { id: busy[0].id });
       }
-      for (const session of busy) await fleet.stop(session, 'Replaced by a newer run of its workflow');
+      for (const session of busy) {
+        // A running issue session holds work of its own: it is stopped only once that is pushed.
+        const requireCheckpoint = Boolean(session.workflowIssue) && session.status === 'running';
+        try {
+          await fleet.stop(session, 'Replaced by a newer run of its workflow', { requireCheckpoint });
+        } catch (err) {
+          if (!requireCheckpoint || !err.shown) throw err;
+          // The push's own error stays in the console's log: a job's output may be public.
+          return no(409, 'the running session\'s work could not be pushed, so it keeps running and nothing new started', { id: session.id });
+        }
+      }
       const name = workflowName(entry.workflow);
       const repoUrl = `https://github.com/${project.repo}`;
       const runUrl = /^\d+$/.test(String(claims.run_id)) ? `${repoUrl}/actions/runs/${claims.run_id}` : repoUrl;

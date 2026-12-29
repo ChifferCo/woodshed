@@ -712,6 +712,9 @@ printf 'header = "Authorization: Bearer %s"\n' "$jwt" \
 An entry that only starts issue sessions leaves out `prompt`, `maxUsd` and `slack`. One with `prompt` and `maxUsd` too
 takes both kinds of call, and they share its `perDay` and one-at-a-time.
 
+**Send only issues the workflow opened itself, or that someone with write access has vetted.** The console does not check
+who wrote an issue, and its text is what a session that can push is asked to do.
+
 **The session** is the one the label starts: on the issue's own branch, with the same comment on the issue, pushing and
 opening a pull request, which is reviewed and posted as any session's is. It differs in whose it is: `workflow:<the
 file's name>`, never the run's actor, so it runs on the team's Anthropic key and nobody is assigned to it. It has no
@@ -723,8 +726,9 @@ resumable), a repo whose `pullRequests.runsOn` names another console, or a proje
 always an issue of the caller's own repo, and `input` cannot go with it.
 
 **One at a time** counts the workflow's issue session for as long as it runs or waits in line, its pull request's
-review included: it ends when it is posted to Slack or pauses idle. `whenRunning: replace` stops it, its work pushed. One
-a person resumed is theirs, and counts no more; one the console resumed, for review feedback say, still counts.
+review included: it ends when it is posted to Slack or pauses idle. `whenRunning: replace` stops it once its work is
+pushed; a push that fails leaves it running, and the call gets 409. One a person has (took, was given, or commented on
+while nobody had it) or resumed is theirs, and counts no more; one the console resumed, for review feedback say, still counts.
 
 `GET` answers its `status` as the console has it (`queued`, `starting`, `running`, `stopping`, `stopped` or `failed`)
 with `issue` and no `conclusion` or `report`: the pull request is its result, so a job has no reason to wait for it.

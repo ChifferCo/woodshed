@@ -229,3 +229,24 @@ test('issue is refused without issues: true, and a refused issue stops no runnin
   assert.deepEqual(stopped, [['00000001', 'Replaced by a newer run of its workflow']]);
   assert.equal(sessions.length, 2);
 });
+
+test('replace keeps an issue session whose work cannot be pushed, and leaves one a person has', async (t) => {
+  const { ask, sessions, stopped, fleet } = await issueSetup(t, { entry: { ...TICKETS, whenRunning: 'replace', perDay: 5 } });
+  assert.equal((await ask({ issue: 7 })).status, 202);
+  sessions[0].status = 'running';
+  const stop = fleet.stop;
+  const asked = [];
+  fleet.stop = async (session, reason, opts) => {
+    asked.push(opts);
+    throw Object.assign(new Error('its work could not be pushed (remote: refused)'), { shown: true });
+  };
+  const kept = await ask({ issue: 8 });
+  assert.deepEqual([kept.status, kept.body], [409, { error: 'the running session\'s work could not be pushed, so it keeps running and nothing new started', id: '00000001' }]);
+  assert.deepEqual(asked, [{ requireCheckpoint: true }]);
+  assert.deepEqual([sessions.length, sessions[0].status], [1, 'running']);
+
+  fleet.stop = stop;
+  sessions[0].assignee = 'joel';
+  assert.equal((await ask({ issue: 8 })).status, 202);
+  assert.deepEqual(stopped, []);
+});
