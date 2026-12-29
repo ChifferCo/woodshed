@@ -4,7 +4,7 @@ import http from 'node:http';
 
 import { createCliSignIn } from './cliSignIn.mjs';
 import { createHandler } from './server.mjs';
-import { MAX_INBOX, SENT_HEAD, STARTED_NOTE, createSessionInbox } from './sessionInbox.mjs';
+import { MAX_INBOX, SENT_HEAD, STARTED_NOTE, TAKES_UP_MS, createSessionInbox } from './sessionInbox.mjs';
 import { createSessionStarts, newStartToken, startTokenHash } from './sessionStarts.mjs';
 import { publicSession } from './sessions.mjs';
 
@@ -107,7 +107,17 @@ test('the last sign-in to ask is answered, and what was left for the one before 
   const c = await consoleFor(t);
   await c.call(c.first, '/api/sessions/aaaa0001/send', { text: 'one', inbox: true });
   await c.leave('aaaa0001', { text: 'to the first', to: c.other.id });
-  await c.call(c.second, '/api/sessions/aaaa0001/send', { text: 'two', inbox: true });
+  // Not while the session may still be answering the first: what it says would go to the second.
+  const takeOver = () => c.call(c.second, '/api/sessions/aaaa0001/send', { text: 'two', inbox: true });
+  assert.equal((await takeOver()).status, 409, 'just typed in, not shown as working yet');
+  c.pass(TAKES_UP_MS);
+  for (const busy of [{ state: 'working' }, { state: 'needs-you' }, { pendingMessages: [{ text: 'held' }] }]) {
+    Object.assign(c.sessions[0], busy);
+    assert.equal((await takeOver()).status, 409, JSON.stringify(busy));
+    Object.assign(c.sessions[0], { state: 'done', pendingMessages: [] });
+  }
+  assert.equal(c.sent.length, 1, 'and none of them was typed in');
+  assert.equal((await takeOver()).status, 200);
   await c.leave('aaaa0001', { text: 'to the second' });
   assert.deepEqual(texts(await c.call(c.first, INBOX)), ['to the first']);
   assert.deepEqual(texts(await c.call(c.second, INBOX)), ['to the second']);
@@ -120,10 +130,12 @@ test('a revoked sign-in\'s messages are deleted and its address is gone; an expi
   await c.call(c.first, '/api/sessions/aaaa0001/send', { text: 'hi', inbox: true });
   await c.leave('aaaa0001', { text: 'secret plan' });
   c.cli.revoke('mia', c.first.id);
-  assert.equal(c.sessions[0].inbox, null);
+  assert.deepEqual([c.sessions[0].inbox.to, c.sessions[0].inbox.messages], [null, []]);
   assert.equal((await c.call(c.first, INBOX)).status, 401);
   assert.equal((await c.leave('aaaa0001', { text: 'more' })).status, 404);
   await c.call(c.second, '/api/sessions/aaaa0001/send', { text: 'hi', inbox: true });
+  await c.leave('aaaa0001', { text: 'numbered on' });
+  assert.equal((await c.call(c.second, INBOX)).body.messages[0].n, 2, 'a number is never used twice: an old --after would drop it unread');
   c.pass(91 * 86_400_000);
   assert.equal((await c.leave('aaaa0001', { text: 'more' })).status, 404);
 });

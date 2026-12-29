@@ -2275,6 +2275,11 @@ test('session inbox --wait asks until the session leaves a message, and --after 
   const none = await c.run(['session', 'inbox', 'c0c0aa01']);
   assert.equal(none.code, EXIT.done, none.err);
   assert.match(none.out, /does not answer to this sign-in: write to it with woodshed session send c0c0aa01 --inbox/);
+  let slept = 0;
+  steps.push(() => { slept += 1; });
+  assert.equal((await c.run(['session', 'inbox', 'c0c0aa01', '--wait'])).code, EXIT.refused, 'nothing can come to it');
+  assert.equal(slept, 0, 'so it does not wait');
+  steps.length = 0;
   assert.equal((await c.run(['session', 'send', 'c0c0aa01', 'Which', 'port?', '--inbox'])).code, EXIT.done);
   assert.match(c.calls.find(([k]) => k === 'send')[1].text, /reply --inbox "<answer>"\]\n\nWhich port\?$/);
 

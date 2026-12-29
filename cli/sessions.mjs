@@ -1422,7 +1422,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       if (after) await ask(`/api/sessions/${id}/inbox/confirm`, { method: 'POST', body: { upTo: after } });
       for (;;) {
         got = await ask(`/api/sessions/${id}/inbox?after=${after}`);
-        if (got.messages?.length || !opts.wait || !LIVE.has(got.status) || got.state === 'needs-you' || now() >= until) break;
+        if (got.messages?.length || !opts.wait || !got.open || !LIVE.has(got.status) || got.state === 'needs-you' || now() >= until) break;
         await sleep(POLL_MS);
       }
     } catch (err) {
@@ -1440,6 +1440,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
     } else if (!got.open) say(`Session ${id} does not answer to this sign-in: write to it with woodshed session send ${id} --inbox "<message>".`);
     else say(`No message from session ${id}${ended ? `, which is ${got.status}` : needsPerson ? `: it needs you, ${url}` : opts.wait ? ' yet: run this again to go on waiting' : ''}.`);
     if (messages.length || !opts.wait) return EXIT.done;
+    // Nothing can come to this sign-in: not a wait to run again.
+    if (!got.open) return EXIT.refused;
     return ended ? EXIT.failed : needsPerson ? EXIT.waiting : EXIT.done;
   }
 

@@ -503,7 +503,8 @@ URL on top of each env file's Repo settings values
   ended`. `open: false` in `--json` is a sign-in the session does not answer to: another one wrote to it since, or it
   was never written to with `--inbox` (a client connected again has a new sign-in). `sessionStarts: refused` with
   `action: 'inbox'` gives the `status`: 404 no address or its sign-in ended, 429 20 unread, 403 production data
-  (console/README.md, "Messages between them").
+  (console/README.md, "Messages between them"). A `send --inbox` refused with `may still be answering another agent` is
+  another sign-in's turn under way: `sessionInbox: refused, the session may still be answering another sign-in`.
 - **A person's orchestrator did not start in their hours, or did not stop at their end.** My settings' Home orchestrator
   says why in Right now (console/README.md, "The orchestrator"). The console logs `orchestrator: not started` with
   `why` (New session's own refusal, tried again after 10 minutes), `started for working hours` or `resumed for working

@@ -13,14 +13,18 @@
 //
 // Only the person's own private session has one, never one that has seen production data: it neither posts nor is read.
 //
-// Kept on the session's record, so it goes with it: `inbox: {to, seq, messages: [{n, for, at, text, question}]}`. `to` is
-// the last sign-in that asked for it. Messages left for an earlier one stay that one's. A sign-in that is revoked takes
-// its messages and its address with it.
+// Kept on the session's record, so it goes with it: `inbox: {to, askedAt, seq, messages: [{n, for, at, text, question}]}`. `to` is
+// the last sign-in that asked for it, at `askedAt`. Messages left for an earlier one stay that one's, and none takes the
+// address over while the session may still be answering the one that has it. A sign-in that is revoked takes its messages
+// and its address with it; `seq` stays, so a number is never used twice.
 
 import { mayStartSessions } from './sessionStarts.mjs';
 
 /** Messages one sign-in may have waiting in one session. */
 export const MAX_INBOX = 20;
+
+/** How long a message just typed in may take to show as the session working. */
+export const TAKES_UP_MS = 30_000;
 
 /** What the session's agent is told at the end of its first prompt. */
 export const STARTED_NOTE = '\n\n[An agent of your person\'s, outside Woodshed, started this session and reads what you leave in its inbox. When you are done, or need an answer from it, run: woodshed-session reply --inbox "<message>" (add --question when you need its answer, then end your turn: the answer comes typed in here).]';
@@ -47,12 +51,21 @@ export function createSessionInbox({ fleet, cli, now = Date.now }) {
     return session;
   }
 
+  // Whether the session may still be answering the sign-in that has the address: mid-turn, at a prompt, with a message
+  // held, or with that sign-in's own typed in too lately to show.
+  const answering = (session) => session.state === 'working' || session.state === 'needs-you' || Boolean(session.pendingMessages?.length)
+    || now() - Date.parse(session.inbox.askedAt) < TAKES_UP_MS;
+
   /** The sign-in `tokenId` of `login`'s becomes where the session's replies go. */
   function open(id, { login, tokenId }) {
     const session = own(id, login);
-    if (session.inbox?.to === tokenId) return;
-    fleet.setInbox(session, { seq: 0, messages: [], ...session.inbox, to: tokenId });
-    console.log('sessionInbox: opened', { id: session.id, login, token: tokenId });
+    const same = session.inbox?.to === tokenId;
+    if (!same && has(session) && answering(session)) {
+      console.log('sessionInbox: refused, the session may still be answering another sign-in', { id: session.id, token: tokenId, to: session.inbox.to });
+      throw refused(409, 'this session may still be answering another agent: wait until it is done with its turn, or send without --inbox');
+    }
+    fleet.setInbox(session, { seq: 0, messages: [], ...session.inbox, to: tokenId, askedAt: new Date(now()).toISOString() });
+    if (!same) console.log('sessionInbox: opened', { id: session.id, login, token: tokenId });
   }
 
   /** @returns {boolean}  whether a reply of the session's has somewhere to go */
@@ -69,7 +82,7 @@ export function createSessionInbox({ fleet, cli, now = Date.now }) {
     const kept = messages.filter((m) => lives(session, m.for));
     if (kept.filter((m) => m.for === to).length >= MAX_INBOX) throw refused(429, `${MAX_INBOX} messages already wait there unread: ask your person here, and end your turn`);
     const at = new Date(now()).toISOString();
-    fleet.setInbox(session, { to, seq: seq + 1, messages: [...kept, { n: seq + 1, for: to, at, text, question }] });
+    fleet.setInbox(session, { ...session.inbox, seq: seq + 1, messages: [...kept, { n: seq + 1, for: to, at, text, question }] });
     console.log('sessionInbox: message left', { id: session.id, token: to, n: seq + 1, chars: text.length, question });
     return { at };
   }
@@ -96,8 +109,7 @@ export function createSessionInbox({ fleet, cli, now = Date.now }) {
       const { inbox } = session;
       if (!inbox || (inbox.to !== tokenId && !inbox.messages.some((m) => m.for === tokenId))) continue;
       const messages = inbox.messages.filter((m) => m.for !== tokenId);
-      const to = inbox.to === tokenId ? null : inbox.to;
-      fleet.setInbox(session, to || messages.length ? { ...inbox, to, messages } : null);
+      fleet.setInbox(session, { ...inbox, to: inbox.to === tokenId ? null : inbox.to, messages });
       console.log('sessionInbox: closed, its sign-in ended', { id: session.id, token: tokenId });
     }
   });
