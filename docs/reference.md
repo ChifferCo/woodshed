@@ -724,7 +724,7 @@ always an issue of the caller's own repo, and `input` cannot go with it.
 
 **One at a time** counts the workflow's issue session for as long as it runs or waits in line, its pull request's
 review included: it ends when it is posted to Slack or pauses idle. `whenRunning: replace` stops it, its work pushed. One
-a person resumed is theirs, and counts no more.
+a person resumed is theirs, and counts no more; one the console resumed, for review feedback say, still counts.
 
 `GET` answers its `status` as the console has it (`queued`, `starting`, `running`, `stopping`, `stopped` or `failed`)
 with `issue` and no `conclusion` or `report`: the pull request is its result, so a job has no reason to wait for it.

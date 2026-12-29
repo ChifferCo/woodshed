@@ -6849,6 +6849,21 @@ test('a workflow\'s issue session is nobody\'s run to wait for once a person res
   assert.equal(session.workflowIssue.over, true);
 });
 
+test('the console\'s own resume of a workflow\'s issue session is the same run going on', async () => {
+  const { fleet } = setup({ issues: { 42: OPEN_ISSUE } });
+  const session = await startForWorkflow(fleet, 42);
+  await fleet.stop(session, 'Idle');
+  Object.assign(session, { kept: true });
+  await fleet.resumeShared(session, { by: 'woodshed', why: 'review feedback' });
+  assert.equal(session.workflowIssue.over, undefined);
+});
+
+test('a workflow is refused an issue on a project that is not ready, before anything of its is stopped', async () => {
+  const { fleet, store } = setup({ issues: { 42: OPEN_ISSUE }, projectBlocker: async () => MONGO_BLOCKER });
+  await assert.rejects(fleet.issueForWorkflow({ project: { name: 'r', repo: 'o/r', default: true }, number: 42 }), (err) => err.shown && err.message === `Not started: ${MONGO_WHY}`);
+  assert.equal(store.state.sessions.length, 0);
+});
+
 test('the pull request a workflow\'s issue session opened is reviewed here, on the team key', async () => {
   const { fleet, github, store } = setup({ issues: { 42: OPEN_ISSUE }, gates: { ...REVIEW_GATES, runsOn: 'woodshed-cloud[bot]' }, ownApp: () => ({ login: 'woodshed-cloud[bot]' }) });
   const session = await startForWorkflow(fleet, 42);

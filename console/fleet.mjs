@@ -2264,8 +2264,9 @@ export function createFleet({
       pendingMessages: message ? [...session.pendingMessages, message] : session.pendingMessages,
       lastActiveAt: null, checkedAt: null, app: null, appServers: null, appName: null, apps: null,
       prClosedAt: null, prMerged: null, deletesAt: null, resumedAt: nowIso(), resumedBy: by,
-      // Whoever resumed it has it now: its workflow no longer waits for it, or replaces it (workflowRuns.mjs).
-      ...(session.workflowIssue ? { workflowIssue: { ...session.workflowIssue, over: true } } : {}),
+      // Whoever resumed it has it now: its workflow no longer waits for it, or replaces it (workflowRuns.mjs). The
+      // console's own resume (review feedback, a conflict) is the same run going on.
+      ...(session.workflowIssue && by !== 'woodshed' ? { workflowIssue: { ...session.workflowIssue, over: true } } : {}),
     });
     prCheckedAt.delete(session.id);
     console.log('fleet: resuming a shared session', { id: session.id, by, why, claudeSession: Boolean(session.resumeClaude), message: Boolean(message) });
@@ -2578,6 +2579,9 @@ export function createFleet({
     if (issue.state !== 'open') throw shown(`#${number} is closed`);
     const { resumeBranch } = refuseTakenIssue(project, number);
     if (runsElsewhere(await pullRequests(project.name), project, number, 'workflow')) throw shown(`${project.repo}'s pullRequests.runsOn names another console`);
+    // createSession checks this too, but by then a run this one replaces is stopped.
+    const blocked = await projectBlocker(project);
+    if (blocked) throw shown(`Not started: ${blockerText(blocked)}`);
     return { title: issue.title, resumeBranch };
   }
 
