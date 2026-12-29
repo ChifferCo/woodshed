@@ -79,7 +79,7 @@ export const PROJECT_FIELDS = Object.freeze({
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
   workflowLinks: ['label', 'workflow'],
-  workflowSessions: ['workflow', 'events', 'prompt', 'maxUsd', 'perDay', 'whenRunning'],
+  workflowSessions: ['workflow', 'events', 'prompt', 'maxUsd', 'perDay', 'whenRunning', 'slack'],
   'pullRequests.autoMerge': ['enabled', 'tiers', 'paths', 'holdPaths', 'qaSkipPaths'],
 });
 
@@ -647,8 +647,16 @@ function workflowLinks(value) {
 // What a new run does while the workflow's last one still runs.
 export const WHEN_RUNNING = Object.freeze(['refuse', 'replace']);
 
+// A channel as chat.postMessage takes it: an ID, or a name, with or without its `#`.
+const SLACK_CHANNEL = /^(?:[CG][A-Z0-9]{8,}|#?[\p{Ll}\p{Lo}\p{N}_-]{1,80})$/u;
+
 function workflowSession(value, field) {
-  const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { perDay: 5, whenRunning: 'refuse' });
+  const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { perDay: 5, whenRunning: 'refuse', slack: null });
+  // Written but empty is refused rather than read as left out: unquoted `slack: #name` is a YAML comment, and the
+  // results would go to the pull requests' channel.
+  if (Object.hasOwn(value, 'slack') && (typeof w.slack !== 'string' || !SLACK_CHANNEL.test(w.slack))) {
+    fail(`${field}.slack must be a Slack channel's name, such as engineering, or its ID (quote a name written with its #)`);
+  }
   if (typeof w.workflow !== 'string' || !WORKFLOW_FILE.test(w.workflow)) fail(`${field}.workflow must be a workflow file, as .github/workflows/deploy.yml`);
   if (!Array.isArray(w.events) || !w.events.length || !w.events.every((e) => typeof e === 'string' && /^[a-z_]+$/.test(e))) {
     fail(`${field}.events must list the events that may start it, such as workflow_run`);
@@ -658,7 +666,7 @@ function workflowSession(value, field) {
   if (typeof w.maxUsd !== 'number' || !(w.maxUsd > 0 && w.maxUsd <= 1000)) fail(`${field}.maxUsd must be a number of dollars above 0, at most 1000`);
   if (!Number.isInteger(w.perDay) || w.perDay < 1 || w.perDay > 100) fail(`${field}.perDay must be a whole number from 1 to 100`);
   if (!WHEN_RUNNING.includes(w.whenRunning)) fail(`${field}.whenRunning must be one of ${WHEN_RUNNING.join(', ')} (it is ${JSON.stringify(w.whenRunning)})`);
-  return { workflow: w.workflow, events: [...w.events], prompt: repoPath(w.prompt, `${field}.prompt`), maxUsd: w.maxUsd, perDay: w.perDay, whenRunning: w.whenRunning };
+  return { workflow: w.workflow, events: [...w.events], prompt: repoPath(w.prompt, `${field}.prompt`), maxUsd: w.maxUsd, perDay: w.perDay, whenRunning: w.whenRunning, ...(w.slack ? { slack: w.slack } : {}) };
 }
 
 // The GitHub Actions workflows that may start a session (console/workflowRuns.mjs): nothing else may.

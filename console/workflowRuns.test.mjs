@@ -84,6 +84,12 @@ test('a listed workflow on the default branch starts a session of its own, and r
   assert.deepEqual(done.body, { id: '00000001', status: 'done', conclusion: 'success', report: 'All good.', costUsd: 0.5, url: `${AUDIENCE}/s/00000001` });
 });
 
+test('an entry\'s Slack channel goes with its run', async (t) => {
+  const { start, sessions } = await setup(t, { entry: { ...ENTRY, slack: 'engineering' } });
+  await start();
+  assert.equal(sessions[0].workflow.slack, 'engineering');
+});
+
 test('a run that ended without a report reads as no result', async (t) => {
   const { call, start, sessions } = await setup(t, { consoleLinks: false });
   const started = await start();

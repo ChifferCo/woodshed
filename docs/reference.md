@@ -639,6 +639,7 @@ workflowSessions:
     maxUsd: 10
     perDay: 5            # default 5
     whenRunning: refuse  # default; or replace
+    slack: engineering   # default: the project's channel
 ```
 
 | Field | What it does |
@@ -649,6 +650,13 @@ workflowSessions:
 | `maxUsd` | What one run may spend on Claude, in US dollars: `claude --max-budget-usd` in the session, which checks between turns, so a run can pass it by its last turn |
 | `perDay` | The most runs in any 24 hours, 1 to 100 |
 | `whenRunning` | What a call does while the last run is still going: `refuse` it (409), or `replace` the run |
+| `slack` | The channel this entry's results go to: a name (`engineering`) or an ID. Left out, the project's channel |
+
+**The Slack channel.** The console's Slack app has to be in the channel `slack` names: invite it there
+(`/invite @<the app>`). Otherwise Slack refuses the post, the console logs `slack: call refused` with
+`not_in_channel` or `channel_not_found`, and nothing goes to the project's channel instead; the workflow still gets
+its report. Give a private channel by its ID, from the bottom of its About tab. A name written with its `#` needs
+quotes.
 
 A change to the list takes up to 10 minutes to be read.
 
@@ -675,7 +683,7 @@ the session judged, or `error` when it gave none: over its budget, stopped, or f
 `{error}`: 401 for the token, 403 for a repo, workflow or event not listed, 409 while a run is going, 429 past
 `perDay`. `url` is null with `consoleLinks: false`.
 
-The report also goes to the project's Slack channel, when it has one: a line with the result, the cost and the links,
+The report also goes to Slack, to the entry's `slack` channel or else the project's, when there is one: a line with the result, the cost and the links,
 and the report in its thread. A public repo's job summary is public, so the report is scrubbed of the session's secrets
 before it leaves; a prompt that reads anything private should say what not to repeat.
 

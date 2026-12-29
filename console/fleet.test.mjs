@@ -6738,7 +6738,7 @@ test('a workflow\'s run starts on the team key with its prompt and budget, is no
   const { fleet, calls, store } = setup({ slack });
   const session = await fleet.createSession({
     kind: 'task', number: null, title: 'Workflow: post-deploy-qa', startedBy: 'workflow:post-deploy-qa', trigger: 'workflow',
-    workflow: { file: '.github/workflows/post-deploy-qa.yml', prompt: '.woodshed/post-deploy-qa.md', maxUsd: 7, input: '{"commit":"abc"}', runUrl: 'https://github.com/o/r/actions/runs/5' },
+    workflow: { file: '.github/workflows/post-deploy-qa.yml', prompt: '.woodshed/post-deploy-qa.md', maxUsd: 7, slack: 'engineering', input: '{"commit":"abc"}', runUrl: 'https://github.com/o/r/actions/runs/5' },
   });
   const [{ env }] = calls.started;
   assert.deepEqual([env.SESSION_MODE, env.WORKFLOW_PROMPT_FILE, env.WORKFLOW_MAX_USD, env.WORKFLOW_INPUT, env.BRANCH, env.GH_TOKEN, env.SESSION_KIND],
@@ -6752,7 +6752,7 @@ test('a workflow\'s run starts on the team key with its prompt and budget, is no
   assert.deepEqual([session.workflow.reported, session.workflow.conclusion, session.workflow.report], [true, 'failure', 'The cart total is wrong.']);
   assert.equal(session.status, 'stopped');
   assert.equal(session.kept, undefined, 'nothing is kept to resume');
-  assert.deepEqual(posted.map((p) => [p.workflow, p.conclusion, p.costUsd]), [['.github/workflows/post-deploy-qa.yml', 'failure', 1.25]]);
+  assert.deepEqual(posted.map((p) => [p.workflow, p.channel, p.conclusion, p.costUsd]), [['.github/workflows/post-deploy-qa.yml', 'engineering', 'failure', 1.25]]);
   await assert.rejects(fleet.resumeShared(session, { by: 'joel', why: 'console' }), /not resumed/);
 
   // One that stops before it reports says so once.

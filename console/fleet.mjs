@@ -4336,7 +4336,7 @@ export function createFleet({
     const project = projectFor(config, session);
     const publicUrl = await consoleUrlOf(project);
     await safely('workflow result in Slack', () => slack.postWorkflowResult({
-      project: project.name, repo: project.repo, workflow: session.workflow.file, conclusion, costUsd, report,
+      project: project.name, channel: session.workflow.slack ?? null, repo: project.repo, workflow: session.workflow.file, conclusion, costUsd, report,
       runUrl: session.workflow.runUrl, sessionUrl: publicUrl ? sessionLink(publicUrl, session.id, config.linkQuery) : null,
     }));
   }

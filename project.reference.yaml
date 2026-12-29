@@ -211,6 +211,10 @@ workflowSessions:
     perDay: 5
     # Default: refuse. What a new call does while the last run is still going: refuse it, or replace the run.
     whenRunning: refuse
+    # Default: left out (the project's channel). The Slack channel this entry's results go to: its name, such as
+    # engineering, or its ID, which a private channel needs. The console's Slack app must be in that channel. Quote a
+    # name written with its #, since an unquoted # starts a comment.
+    slack: engineering
 
 # Default: full. How far a private session's GitHub token reaches; a private session acts as its owner either way.
 # full is the owner's token scoped by GitHub to the console's repos of this repo's owner and the permissions sessions

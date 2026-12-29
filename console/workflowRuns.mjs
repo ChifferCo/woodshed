@@ -113,7 +113,7 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
       const session = await fleet.createSession({
         kind: 'task', number: null, title: `Workflow: ${name}`, startedBy: `workflow:${name}`, trigger: 'workflow', project, background: true,
         workflow: {
-          file: entry.workflow, prompt: entry.prompt, maxUsd: entry.maxUsd, input, event: claims.event_name,
+          file: entry.workflow, prompt: entry.prompt, maxUsd: entry.maxUsd, input, event: claims.event_name, ...(entry.slack ? { slack: entry.slack } : {}),
           runUrl: /^\d+$/.test(String(claims.run_id)) ? `${repoUrl}/actions/runs/${claims.run_id}` : repoUrl,
         },
       });

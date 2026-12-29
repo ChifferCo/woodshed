@@ -368,14 +368,15 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
   }
 
   /**
-   * What a session a GitHub Actions workflow started came to (workflowRuns.mjs), in the project's channel: a line, with
-   * the report in its thread. The report is what the session's agent wrote, so nothing in it mentions anyone.
-   * @param {{project: string, repo: string, workflow: string, conclusion: 'success'|'failure'|'error', costUsd: number|null,
+   * What a session a GitHub Actions workflow started came to (workflowRuns.mjs), in its workflowSessions entry's
+   * channel (`channel`), or else the project's: a line, with the report in its thread. The report is what the session's agent wrote, so nothing in it mentions anyone.
+   * @param {{project: string, channel?: string|null, repo: string, workflow: string, conclusion: 'success'|'failure'|'error', costUsd: number|null,
    *   report: string, runUrl: string, sessionUrl: string|null}} args
    * @returns {Promise<boolean>}  false with no channel, or when Slack did not take it
    */
-  async function postWorkflowResult({ project, repo, workflow, conclusion, costUsd, report, runUrl, sessionUrl }) {
-    const { channel: to } = channelFor(project);
+  async function postWorkflowResult({ project, channel: own = null, repo, workflow, conclusion, costUsd, report, runUrl, sessionUrl }) {
+    // An entry's channel Slack refuses is not traded for the project's: its results were not meant to go there.
+    const to = own || channelFor(project).channel;
     if (!to) return false;
     const mark = { success: '✅ passed', failure: '❌ failed', error: '⚠️ no result' }[conclusion] ?? conclusion;
     const name = workflow.split('/').pop().replace(/\.ya?ml$/, '');
@@ -384,7 +385,8 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     const posted = await call('chat.postMessage', { channel: to, text: `*${name}* on ${repo}: ${mark}${cost} · ${links}`, unfurl_links: false, unfurl_media: false });
     if (!posted) return false;
     console.log('slack: workflow result posted', { channel: to, workflow, conclusion });
-    if (posted.ts && report) await reply({ channel: to, threadTs: posted.ts, markdown: report.replace(/<([!@#])/g, '&lt;$1') });
+    // By the ID Slack answered with: the entry may name the channel.
+    if (posted.ts && report) await reply({ channel: posted.channel ?? to, threadTs: posted.ts, markdown: report.replace(/<([!@#])/g, '&lt;$1') });
     return true;
   }
 

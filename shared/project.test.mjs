@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { parseYaml } from './yamlLite.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -701,6 +702,11 @@ test('workflowSessions names each workflow once, with its events, prompt and cap
   const read = (workflowSessions) => parseProject({ version: 1, workflowSessions }).workflowSessions;
   assert.deepEqual(read([entry]), [{ ...entry, perDay: 5, whenRunning: 'refuse' }]);
   assert.deepEqual(parseProject({ version: 1 }).workflowSessions, []);
+  for (const slack of ['engineering', '#eng-qa_2', 'C0123456789']) assert.equal(read([{ ...entry, slack }])[0].slack, slack);
+  for (const slack of [null, '', 'Engineering team', 7]) assert.throws(() => read([{ ...entry, slack }]), /slack must be a Slack channel/);
+  // Unquoted, a name with its # is a comment, which must not read as left out.
+  const yaml = 'version: 1\nworkflowSessions:\n  - workflow: .github/workflows/qa.yml\n    events: [workflow_run]\n    prompt: q.md\n    maxUsd: 5\n    slack: #engineering\n';
+  assert.throws(() => parseProject(parseYaml(yaml)), /slack/);
   assert.throws(() => read([entry, entry]), /more than once/);
   assert.throws(() => read([{ ...entry, workflow: 'qa.yml' }]), /must be a workflow file/);
   assert.throws(() => read([{ ...entry, events: [] }]), /events/);
