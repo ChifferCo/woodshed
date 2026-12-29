@@ -1,49 +1,81 @@
 // node --test review/jobs.test.mjs
 //
-// The memory budget: two `claude` children at most, one for background work (the analysis, the Q&A) and one for what
-// someone is waiting on (an explain, a chat turn). Counted per kind, each new kind was a third process beside them,
+// The memory budget: two `claude` children, one for background work (the analysis, the Q&A) and one for what someone is
+// waiting on (an explain, a chat turn), and a third only where there is memory for the Q&A beside the analysis. Counted per kind, each new kind was a third process beside them,
 // about 400 MB that the box's sessions and apps were counting on.
 //
 // `claude` here is a stand-in that sleeps, found first on the PATH: this is about how many run at once, not what any
 // of them says, so nothing a model returns is faked.
 
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-test('the Q&A waits for the analysis and the chat for an explain, so two claude run at most', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-jobs-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-jobs-'));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+process.env.WOODSHED_REVIEWS = path.join(dir, 'reviews');
+
+/** Runs `check` with a `claude` that sleeps, then stops every job it started, those the stops launch included. */
+async function withSleepers(session, check) {
+  const { startJob, jobCounts, cancelJobsForSession } = await import('./jobs.mjs');
   const bin = path.join(dir, 'bin');
-  fs.mkdirSync(bin);
+  fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}:${oldPath}`;
-  process.env.WOODSHED_REVIEWS = path.join(dir, 'reviews');
-  const { startJob, jobCounts, cancelJobsForSession } = await import('./jobs.mjs');
-  const session = 'claude-1b1b1b1b';
-  const log = () => {};
+  const start = (kind, opts) => {
+    const started = startJob({ kind, session, argv: ['-p', 'x'], cwd: dir, log: () => {}, ...opts });
+    assert.equal(started.ok, true, kind);
+    return started.job;
+  };
   try {
-    const started = {};
-    for (const kind of ['analysis', 'explain', 'qa', 'chat']) {
-      started[kind] = startJob({ kind, session, argv: ['-p', 'x'], cwd: dir, log });
-      assert.equal(started[kind].ok, true, kind);
-    }
-    assert.deepEqual(jobCounts(), { running: 2, queued: 2 });
-    assert.equal(started.analysis.job.phase, 'running');
-    assert.equal(started.explain.job.phase, 'running');
-    assert.equal(started.qa.job.phase, 'queued', 'the Q&A waits for the analysis');
-    assert.equal(started.chat.job.phase, 'queued', 'a chat turn waits for the explain, not for the Q&A');
+    await check({ start, jobCounts });
   } finally {
-    cancelJobsForSession(session);
+    for (let n = jobCounts(); n.running + n.queued; n = jobCounts()) {
+      cancelJobsForSession(session);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     process.env.PATH = oldPath;
   }
-  // The queued two start as the first two are cancelled; cancel them in turn so no sleeper outlives the test.
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  cancelJobsForSession(session);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
+}
+
+for (const [why, memoryRoom] of [
+  ['little memory is left', () => 1024 ** 3],
+  ['nothing says how much is left', undefined],
+  ['the reading fails', () => { throw new Error('no cgroup'); }],
+]) {
+  test(`the Q&A waits for the analysis when ${why}, and the chat for an explain, so two claude run at most`, () => withSleepers('claude-1b1b1b1b', ({ start, jobCounts }) => {
+    const started = Object.fromEntries(['analysis', 'explain', 'qa', 'chat'].map((kind) => [kind, start(kind, { memoryRoom })]));
+    assert.deepEqual(jobCounts(), { running: 2, queued: 2 });
+    assert.equal(started.analysis.phase, 'running');
+    assert.equal(started.explain.phase, 'running');
+    assert.equal(started.qa.phase, 'queued', 'the Q&A waits for the analysis');
+    assert.equal(started.chat.phase, 'queued', 'a chat turn waits for the explain, not for the Q&A');
+  }));
+}
+
+test('with memory to spare the Q&A runs beside the analysis, one of each at most', () => withSleepers('claude-2b2b2b2b', ({ start, jobCounts }) => {
+  const memoryRoom = () => 8 * 1024 ** 3;
+  assert.equal(start('analysis', { memoryRoom }).phase, 'running');
+  assert.equal(start('qa', { memoryRoom }).phase, 'running');
+  assert.equal(start('qa', { memoryRoom }).phase, 'queued', 'a second Q&A waits for the first');
+  assert.equal(start('analysis', { memoryRoom }).phase, 'queued', 'and a second analysis for the first');
+  assert.deepEqual(jobCounts(), { running: 2, queued: 2 });
+}));
+
+test('a job queued for memory starts once the one it waited for ends, and brings the next with it', () => withSleepers('claude-3b3b3b3b', async ({ start }) => {
+  let room = 0;
+  const memoryRoom = () => room;
+  const first = start('analysis', { memoryRoom });
+  const waiting = [start('analysis', { memoryRoom }), start('qa', { memoryRoom })];
+  assert.deepEqual(waiting.map((j) => j.phase), ['queued', 'queued']);
+  room = 8 * 1024 ** 3;
+  first.child.kill();
+  await first.done;
+  assert.deepEqual(waiting.map((j) => j.phase), ['running', 'running']);
+}));
 
 test('a Codex review uses the selected model and reads the final answer from JSONL', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-codex-test-'));

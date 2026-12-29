@@ -4,6 +4,8 @@
 // a big checkout fills the cache without anyone being short.
 
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
 
 const ROOT = '/sys/fs/cgroup';
 
@@ -66,6 +68,25 @@ export async function readUsage(root = ROOT) {
     cores: quota > 0 ? quota / period : null,
     oomKills: oomKillsIn(await readOr(`${root}/memory/memory.oom_control`)),
   };
+}
+
+/**
+ * The memory the session can still take, in bytes: what is left under the container's own limit, or on its machine
+ * where that is less or there is no limit. Synchronous, as a review's job queue asks it while deciding what to start.
+ * @param {string} [root]  the cgroup's folder
+ * @param {() => number} [machineFree]
+ */
+export function readMemoryRoom(root = ROOT, machineFree = os.freemem) {
+  const read = (file) => { try { return readFileSync(`${root}/${file}`, 'utf8').trim(); } catch { return null; } };
+  const left = (limit, used, stat, inactive) => {
+    const [max, now] = [positive(read(limit)), positive(read(used))];
+    return max === null || now === null ? Infinity : max - now + (statField(read(stat), inactive) ?? 0);
+  };
+  return Math.min(
+    machineFree(),
+    left('memory.max', 'memory.current', 'memory.stat', 'inactive_file'),
+    left('memory/memory.limit_in_bytes', 'memory/memory.usage_in_bytes', 'memory/memory.stat', 'total_inactive_file'),
+  );
 }
 
 /**
