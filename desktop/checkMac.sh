@@ -110,10 +110,24 @@ settings="$HOME/Library/Application Support/Woodshed"
 mkdir -p "$settings"
 echo '{"consoleUrl":"http://localhost:7690/"}' > "$settings/settings.json"
 
+# TEMPORARY, removed before review: pictures of the native menu and notification, through the log.
+shot() {
+  screencapture -x "$work/$1.png" || return 0
+  sips -s format jpeg -s formatOptions 80 "$work/$1.png" --out "$work/$1.jpg" > /dev/null
+  echo "SHOT-BEGIN $1"; base64 -b 1000 -i "$work/$1.jpg" | sed 's/^/SHOT:/'; echo "SHOT-END $1"
+}
+open_menu() { (osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "run.woodshed.desktop")' -e 'set frontmost to true' -e 'click menu bar item 2 of menu bar 1' -e 'end tell' > /dev/null 2>&1 || true) & sleep 2; shot "$1"; osascript -e 'tell application "System Events" to key code 53' || true; sleep 1; }
+ditto "$app" "$work/none/Woodshed.app"
+perl -0777 -pi -e 's/"updateFeed"/"xpdateFeed"/ or die' "$work/none/Woodshed.app/Contents/Resources/app.asar"
+"$work/none/Woodshed.app/Contents/MacOS/Woodshed" --console=localhost:7690 --remote-debugging-port=9333 > "$work/none.log" 2>&1 &
+until_true 60 'the app with no feed shows the console' shows_console
+sleep 5; open_menu menu-none; pkill -f "$work/none/Woodshed.app/Contents/MacOS/Woodshed"; sleep 4
 log "opening version $(version_of "$app")"
 start app
 until_true 60 'the app shows the console' shows_console
 until_true 180 'the update is downloaded' grep -q 'update downloaded' "$work/app.log"
+shot note0; sleep 1; shot note1; sleep 3; shot note2; open_menu menu-ready
+/usr/bin/log show --last 2m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2>/dev/null | grep -i woodshed | tail -8 || true
 before=$(checks)
 item click "Restart to Update to $later"
 until_true 120 "Restart to Update made it version $later" is_later
@@ -128,4 +142,5 @@ until_true 30 'it looked for updates' checked_again "$before"
 sleep 5
 item exists 'Check for Updates…' | grep -q true || { log 'ERROR: the updated app did not find itself up to date'; exit 1; }
 log 'it is up to date'
+open_menu menu-check
 log 'ok'
