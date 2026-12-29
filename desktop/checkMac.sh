@@ -66,11 +66,16 @@ export SIGN_IDENTITY='Woodshed check' CHECK_ONLY=1
 # As a release job's strict umask unpacks it: releaseMac.sh is to open it to every account again.
 chmod -R go-rwx "$build"
 # The version a person has, and a later one released since.
-later=99.0.0
+version_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist"; }
+# Of the same length (9.9.9 for 0.1.0), as it is also written over the one inside the app's archive, which holds each
+# file's place and size. The app compares that one with the release's: left as it was, it would update forever.
+now=$(version_of "$build")
+later=${now//[0-9]/9}
 ditto "$build" "$work/later/Woodshed.app"
 for key in CFBundleShortVersionString CFBundleVersion; do
   /usr/libexec/PlistBuddy -c "Set :$key $later" "$work/later/Woodshed.app/Contents/Info.plist"
 done
+NOW=$now LATER=$later perl -0777 -pi -e 's/("version":\s*")\Q$ENV{NOW}\E"/$1$ENV{LATER}"/ or die "no version\n"' "$work/later/Woodshed.app/Contents/Resources/app.asar"
 "$here/releaseMac.sh" "$build" "$work/first" http://127.0.0.1:8123
 "$here/releaseMac.sh" "$work/later/Woodshed.app" "$work/release" http://127.0.0.1:8123
 log "runs on: $(lipo -archs "$build/Contents/MacOS/Woodshed")"
@@ -90,37 +95,37 @@ node "$here/../console/bin/devConsole.mjs" 7690 > "$work/console.log" 2>&1 & pid
 until_true 30 'the dev console answers' curl -fsS http://127.0.0.1:7690/api/me
 (cd "$work/release" && exec python3 -m http.server --bind 127.0.0.1 8123) > "$work/feed.log" 2>&1 & pids+=($!)
 
-version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"; }
 shows_console() { curl -fsS http://127.0.0.1:9333/json/list | jq -e 'any(.[]; .type == "page" and (.url | startswith("http://localhost:7690/")) and (.title | test("Woodshed")))'; }
-is_later() { [ "$(version)" = "$later" ]; }
+is_later() { [ "$(version_of "$app")" = "$later" ]; }
 gone() { ! pgrep -f "$app/Contents/MacOS/Woodshed"; }
 start() { "$app/Contents/MacOS/Woodshed" --console=localhost:7690 --remote-debugging-port=9333 > "$work/$1.log" 2>&1 & }
 
-# TEMPORARY, removed before review: pictures of the native menu and notification, through the log.
-menu() { osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "run.woodshed.desktop")' -e 'set frontmost to true' -e "$1" -e 'end tell'; }
-shot() {
-  screencapture -x "$work/$1.png" && sips -g pixelWidth -g pixelHeight "$work/$1.png" | tail -2 || return 0
-  sips -s format jpeg -s formatOptions 70 "$work/$1.png" --out "$work/$1.jpg" > /dev/null
-  echo "SHOT-BEGIN $1"; base64 -b 1000 -i "$work/$1.jpg" | sed 's/^/SHOT:/'; echo "SHOT-END $1"
-}
-open_menu() { (menu 'click menu bar item 2 of menu bar 1' > "$work/menu-$1.log" 2>&1 || true) & sleep 2; shot "$1"; osascript -e 'tell application "System Events" to key code 53' || true; sleep 1; cat "$work/menu-$1.log"; menu 'get name of every menu item of menu 1 of menu bar item 2 of menu bar 1' || true; }
-for dir in Woodshed woodshed-desktop; do mkdir -p "$HOME/Library/Application Support/$dir"; echo '{"consoleUrl":"http://localhost:7690","console":"http://localhost:7690"}' > "$HOME/Library/Application Support/$dir/settings.json"; done
-log "opening version $(version)"
+# The app menu's update item, through the accessibility a CI machine gives its scripts.
+item() { osascript -e "tell application \"System Events\" to tell (first process whose bundle identifier is \"run.woodshed.desktop\") to $1 menu item \"$2\" of menu 1 of menu bar item 2 of menu bar 1"; }
+checks() { grep -c 'GET /mac-update.json' "$work/feed.log" || true; }
+checked_again() { [ "$(checks)" -gt "$1" ]; }
+
+# What the app opens when it starts itself again, with no flag.
+settings="$HOME/Library/Application Support/Woodshed"
+mkdir -p "$settings"
+echo '{"consoleUrl":"http://localhost:7690/"}' > "$settings/settings.json"
+
+log "opening version $(version_of "$app")"
 start app
 until_true 60 'the app shows the console' shows_console
 until_true 180 'the update is downloaded' grep -q 'update downloaded' "$work/app.log"
-sleep 2; shot notification; open_menu menu-ready
-if menu "click menu item \"Restart to Update to $later\" of menu 1 of menu bar item 2 of menu bar 1"; then
-  log 'clicked Restart to Update'
-  until_true 120 "the app is version $later" is_later
-  until_true 60 'the app opened again by itself' pgrep -f "$app/Contents/MacOS/Woodshed"
-  sleep 6; shot reopened
-fi
-pkill -f "$app/Contents/MacOS/Woodshed" || true
+before=$(checks)
+item click "Restart to Update to $later"
+until_true 120 "Restart to Update made it version $later" is_later
+until_true 60 'it opened again by itself and looked for updates' checked_again "$before"
+pkill -f "$app/Contents/MacOS/Woodshed"
 until_true 30 'the app has quit' gone
-until_true 120 "the app is version $later" is_later
 codesign --verify --deep --strict "$app"
+before=$(checks)
 start updated
 until_true 60 'the updated app shows the console' shows_console
-sleep 4; open_menu menu-check
+until_true 30 'it looked for updates' checked_again "$before"
+sleep 5
+item exists 'Check for Updates…' | grep -q true || { log 'ERROR: the updated app did not find itself up to date'; exit 1; }
+log 'it is up to date'
 log 'ok'
