@@ -73,7 +73,8 @@ export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMe
             read(chunk);
           } catch (err) {
             broken = true;
-            log.warn('claudeRelay: copy dropped, the call goes on', { message: err.message });
+            // Its class alone: a JSON error's message quotes the answer.
+            log.warn('claudeRelay: copy dropped, the call goes on', { error: err.name });
           }
         });
       }

@@ -24,7 +24,7 @@ async function listen(t, server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function relayTo(t, answer) {
+async function relayTo(t, answer, log = quiet) {
   const calls = [];
   const upstream = await listen(t, http.createServer(async (req, res) => {
     let body = '';
@@ -33,7 +33,7 @@ async function relayTo(t, answer) {
     answer(req, res);
   }));
   const messages = [];
-  const url = await listen(t, createClaudeRelay({ upstream, onMessage: (m) => messages.push(m), log: quiet }));
+  const url = await listen(t, createClaudeRelay({ upstream, onMessage: (m) => messages.push(m), log }));
   const post = (body, headers = {}) => fetch(`${url}/v1/messages?beta=true`, {
     method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer made-up', 'content-type': 'application/json', 'x-claude-code-session-id': 's1', ...headers },
   });
@@ -74,8 +74,10 @@ test('an error of Anthropic\'s, a broken stream, and Anthropic not reached all r
   const busy = await relayTo(t, (req, res) => res.writeHead(529, { 'retry-after': '3' }).end('{"type":"error"}'));
   const res = await busy.post(TURN);
   assert.deepEqual([res.status, res.headers.get('retry-after'), await res.text()], [529, '3', '{"type":"error"}']);
-  const odd = await relayTo(t, stream('data: not json\n\n', STOP));
+  const logged = [];
+  const odd = await relayTo(t, stream('data: not json\n\n', STOP), { warn: (...args) => logged.push(args) });
   assert.equal(await (await odd.post(TURN)).text(), `data: not json\n\n${STOP}`, 'a copy that fails is dropped, never the call');
+  assert.deepEqual(logged, [['claudeRelay: copy dropped, the call goes on', { error: 'SyntaxError' }]], 'and nothing of the answer is logged');
   const cut = await relayTo(t, (req, r) => { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write(START); setTimeout(() => r.destroy(), 20); });
   await assert.rejects(async () => (await cut.post(TURN)).text());
   const url = await listen(t, createClaudeRelay({ upstream: 'http://127.0.0.1:1', onMessage() {}, log: quiet }));
