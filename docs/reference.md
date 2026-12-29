@@ -646,7 +646,7 @@ workflowSessions:
 | `workflow` | The one workflow file that may start it, in `.github/workflows/`. Each file is listed once |
 | `events` | The events whose runs may start it. `pull_request` cannot be listed |
 | `prompt` | The file holding the session's prompt, read from the default branch |
-| `maxUsd` | The most one run may spend on Claude, in US dollars: `claude --max-budget-usd` |
+| `maxUsd` | What one run may spend on Claude, in US dollars: `claude --max-budget-usd` in the session, which checks between turns, so a run can pass it by its last turn |
 | `perDay` | The most runs in any 24 hours, 1 to 100 |
 | `whenRunning` | What a call does while the last run is still going: `refuse` it (409), or `replace` the run |
 

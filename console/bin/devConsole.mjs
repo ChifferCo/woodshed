@@ -308,6 +308,11 @@ Verdict: APPROVE
   session('9c9c9c9c', 26333, 'QA: Split the billing page into steps', {
     trigger: 'qa', prUrl: null, status: 'running', state: 'working', stoppedAt: null, stopReason: null, assignee: null, head: 'f00d333', qa: {},
   }),
+  // A run a GitHub Actions workflow asked for (console/workflowRuns.mjs): no issue, no pull request, no person.
+  session('3f0c3f0c', null, 'Workflow: post-deploy-qa', {
+    kind: 'task', trigger: 'workflow', startedBy: 'workflow:post-deploy-qa', prUrl: null, assignee: null, stopReason: 'Workflow run finished: failure',
+    workflow: { file: '.github/workflows/post-deploy-qa.yml', prompt: '.woodshed/post-deploy-qa.md', maxUsd: 10, input: '{"commit":"f00d999"}', runUrl: 'https://github.com/example-org/example-repo/actions/runs/1001', reported: true, conclusion: 'failure', report: 'The cart total is wrong.', costUsd: 1.2 },
+  }),
   session('cccc3333', 26327, 'A failed start', { status: 'failed', error: 'The container did not start.' }),
   // Running, for the top bar's buttons. With no container behind it the app's links and the terminal go nowhere.
   session('dddd4444', 26328, 'Keep background shell alive for cap', { status: 'running', stoppedAt: null, stopReason: null, app: 'stopped', appServers: { frontend: false, backend: false, frontendPort: 5173, backendPort: 8080 }, hasShell: true, editor: true,
