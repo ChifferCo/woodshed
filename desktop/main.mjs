@@ -1,7 +1,8 @@
 // Woodshed's desktop app: the console in a window of its own, the session apps it opens in windows beside it, and a
 // notification and a Dock badge when one of your sessions needs you. Everything else is the console's page as a
-// browser shows it: the app holds no token and talks to nothing but the console the person typed.
-import { app, BrowserWindow, Menu, Notification, ipcMain, nativeImage, net, screen, session, shell } from 'electron';
+// browser shows it: the app holds no token and talks to nothing but the console the person typed, and on macOS the project's
+// GitHub releases, for its own updates.
+import { app, autoUpdater, BrowserWindow, dialog, Menu, Notification, ipcMain, nativeImage, net, screen, session, shell } from 'electron';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,6 +10,7 @@ import { attention, enabledKinds, NOTIFICATION_KINDS } from './attention.mjs';
 import { consoleUrlFrom, destination, isConsoleMe, consolePath, sessionShown } from './links.mjs';
 import { APP_PAGE_CHROME_CSS, consoleChromeCss, TRAFFIC_LIGHTS } from './windowChrome.mjs';
 import { overlayFor } from './overlay.mjs';
+import { CHECK_MS, createUpdates, updateFeedOf, updateItem } from './updates.mjs';
 import { createNotificationLog } from './notificationLog.mjs';
 import { CONSOLE_SIGN_IN_PATHS, PROTOCOL, browserUrl, createPending, linkInArgs, parseSetCookie, parseSignedInLink, signInPathsFrom, signInStep } from './signIn.mjs';
 
@@ -772,6 +774,47 @@ function permitted(permission, origin, details) {
   return false;
 }
 
+// --- Updates: a release build of the macOS app keeps itself up to date (updates.mjs). ---
+
+let updates = null;
+let updateNotice = null;
+function startUpdates() {
+  const pkg = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8'));
+  const feed = updateFeedOf({ platform: process.platform, packaged: app.isPackaged, pkg });
+  if (!feed) return;
+  updates = createUpdates({
+    updater: autoUpdater,
+    feed,
+    onChange: (status) => {
+      buildMenu();
+      if (status.state !== 'ready' || !Notification.isSupported()) return;
+      // Kept until it is clicked, as the sessions' are: one nothing refers to is collected, and its click does nothing.
+      updateNotice = new Notification({ title: 'An update is ready', body: 'Click to restart Woodshed now, or it updates the next time you open it.', silent: true });
+      updateNotice.on('click', () => updates.install());
+      updateNotice.show();
+    },
+    onAnswer: ({ error }) => dialog.showMessageBox(error
+      ? { type: 'warning', message: 'Woodshed could not update', detail: app.isInApplicationsFolder() ? error : 'Move Woodshed to your Applications folder, open it from there and try again.' }
+      : { type: 'info', message: 'Woodshed is up to date', detail: `Version ${app.getVersion()} is the latest.` }),
+  });
+  buildMenu();
+  updates.check();
+  setInterval(() => updates.check(), CHECK_MS);
+}
+// Electron's own app menu, with the update item under About where a Mac's apps have it.
+function appMenu() {
+  if (!updates) return { role: 'appMenu' };
+  return {
+    role: 'appMenu',
+    submenu: [
+      { role: 'about' },
+      { ...updateItem(updates.status()), click: () => (updates.status().state === 'ready' ? updates.install() : updates.check({ byPerson: true })) },
+      { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+      { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+    ],
+  };
+}
+
 // --- Menu ---
 
 function buildMenu() {
@@ -779,7 +822,7 @@ function buildMenu() {
   // Through loadConsole: during a Change console… the new console's ready answer may not be known yet.
   const goHome = () => consoleUrl && loadConsole(mainWindow, consoleUrl);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(isMac ? [{ role: 'appMenu' }] : []),
+    ...(isMac ? [appMenu()] : []),
     {
       label: 'File',
       submenu: [
@@ -855,6 +898,7 @@ if (!app.requestSingleInstanceLock()) {
     createMainWindow();
     markStarted();
     startWatching();
+    startUpdates();
     app.on('activate', () => { if (!mainWindow) createMainWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
