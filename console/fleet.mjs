@@ -239,6 +239,10 @@ export function commentConsoleUrl({ publicUrl, project, consoleLinks }) {
   return project?.default === false ? null : publicUrl;
 }
 
+// Who a comment names as the starter. A workflow's `workflow:<name>` is never written as `@workflow`, which is someone's
+// GitHub account.
+const starterName = (login) => (String(login).startsWith('workflow:') ? `the \`${String(login).slice('workflow:'.length)}\` workflow` : `@${login}`);
+
 /**
  * @param {{session: object, publicUrl: string|null, maxRunning: number, consoleName?: string}} args  `publicUrl`: null
  *   leaves out every link; `consoleName` is config.consoleName, which every comment here calls the console
@@ -247,8 +251,8 @@ export function commentConsoleUrl({ publicUrl, project, consoleLinks }) {
 export function startComment({ session, publicUrl, maxRunning, appDomain = '', linkQuery = null, consoleName = DEFAULT_CONSOLE_NAME, label = 'woodshed' }) {
   if (session.status === 'failed') return failedComment({ session, publicUrl, linkQuery, consoleName, label });
   const head = session.status === 'queued'
-    ? `Queued a session on ${consoleName} for @${session.startedBy}. It starts when ${Number.isFinite(maxRunning) ? `one of the ${maxRunning} slots frees up` : 'there is room for it'}.`
-    : `Started a session on ${consoleName} for @${session.startedBy} on \`${session.branch}\`${session.plan ? `, on @${session.plan}'s own Claude plan` : ''}.`;
+    ? `Queued a session on ${consoleName} for ${starterName(session.startedBy)}. It starts when ${Number.isFinite(maxRunning) ? `one of the ${maxRunning} slots frees up` : 'there is room for it'}.`
+    : `Started a session on ${consoleName} for ${starterName(session.startedBy)} on \`${session.branch}\`${session.plan ? `, on @${session.plan}'s own Claude plan` : ''}.`;
   const links = publicUrl
     ? [
       `Watch it and type into it: ${sessionLink(publicUrl, session.id, linkQuery)}`,
@@ -306,13 +310,13 @@ export function failedComment({ session, publicUrl, linkQuery = null, consoleNam
   // issue's readers need not see, a public repo's above all. The card says it, with its fixes; this points there.
   if (session.noClaude) {
     return [
-      `The ${consoleName} session for @${session.startedBy} did not start: it has no Claude to run on. ${noClaudeHint(publicUrl, session.id, linkQuery)}`,
+      `The ${consoleName} session for ${starterName(session.startedBy)} did not start: it has no Claude to run on. ${noClaudeHint(publicUrl, session.id, linkQuery)}`,
       '',
       `Then add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
     ].join('\n');
   }
   return [
-    `The ${consoleName} session for @${session.startedBy} failed to start. The console shows why${publicUrl ? `: ${sessionLink(publicUrl, session.id, linkQuery)}` : '.'}`,
+    `The ${consoleName} session for ${starterName(session.startedBy)} failed to start. The console shows why${publicUrl ? `: ${sessionLink(publicUrl, session.id, linkQuery)}` : '.'}`,
     '',
     `Add the \`${label}\` label again, or comment \`/woodshed <message>\`, to try again.`,
   ].join('\n');
@@ -1085,7 +1089,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false, sharedFrom = null, seed = null, workflow = null,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false, sharedFrom = null, seed = null, workflow = null, workflowIssue = null,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -1133,6 +1137,8 @@ export function createFleet({
       ...(qa ? { qa } : {}),
       ...(review ? { review } : {}),
       ...(workflow ? { workflow } : {}),
+      // The workflow that asked for this issue session (workflowRuns.mjs), which is otherwise the label's.
+      ...(workflowIssue ? { workflowIssue } : {}),
       // Started from the console by the person signed in, who may then run it on their own Claude (planFor).
       ...(trigger === 'console' && signedIn ? { signedIn: true } : {}),
       ...(assignTo ? { assignee: assignTo.login, assignedBy: assignTo.login, assignedHow: assignTo.how, assignedAt: nowIso() } : {}),
@@ -1142,6 +1148,8 @@ export function createFleet({
     // maps again for the plan (askPlan): a Slack link changed on People since never hands an earlier conversation to
     // another account.
     if (kind === 'ask') session.openTo = askerLoginOf(session, 'fleet: the asker\'s GitHub login not read, nobody opens the question in the console');
+    // Again, with nothing awaited between this and the push: a label or a comment may have started one meanwhile.
+    if (workflowIssue) refuseTakenIssue(project, number);
     state.sessions.push(session);
     store.save();
     console.log('fleet: session created', {
@@ -2256,6 +2264,8 @@ export function createFleet({
       pendingMessages: message ? [...session.pendingMessages, message] : session.pendingMessages,
       lastActiveAt: null, checkedAt: null, app: null, appServers: null, appName: null, apps: null,
       prClosedAt: null, prMerged: null, deletesAt: null, resumedAt: nowIso(), resumedBy: by,
+      // Whoever resumed it has it now: its workflow no longer waits for it, or replaces it (workflowRuns.mjs).
+      ...(session.workflowIssue ? { workflowIssue: { ...session.workflowIssue, over: true } } : {}),
     });
     prCheckedAt.delete(session.id);
     console.log('fleet: resuming a shared session', { id: session.id, by, why, claudeSession: Boolean(session.resumeClaude), message: Boolean(message) });
@@ -2503,7 +2513,7 @@ export function createFleet({
     return run;
   }
 
-  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config), signedIn = false }) {
+  async function startFromGitHub({ number, login, trigger, text, commentId, title, kind, resumeBranch, announce = true, project = defaultProject(config), signedIn = false, workflowIssue = null }) {
     const gh = githubOf(project);
     let target = { title, kind };
     if (!title) {
@@ -2516,7 +2526,7 @@ export function createFleet({
     const assignTo = members?.isAssignable(login) ? { login: assignableSpelling(login), how: trigger } : null;
     if (!assignTo) console.log('fleet: session starts unassigned, its starter cannot be assigned', { number, login, trigger });
     const session = await createSession({
-      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project, signedIn,
+      kind: target.kind, number, title: target.title, startedBy: login, trigger, prompt: text, branch, assignTo, project, signedIn, workflowIssue,
     });
     // A start refused for want of Claude runs nothing: the board and the assignee stay as they were.
     if (session.kind === 'issue' && !session.noClaude) {
@@ -2536,6 +2546,44 @@ export function createFleet({
       store.save();
     }
     return session;
+  }
+
+  // An issue has a session while the label would send to one or resume it.
+  function refuseTakenIssue(project, number) {
+    const sessions = state.sessions.filter((s) => onProject(s, project));
+    const route = routeTrigger({ sessions, number, trigger: 'label' });
+    if (route.action !== 'start') throw shown(`#${number} already has a session`);
+    return route;
+  }
+
+  /**
+   * Checks that a workflow may start the issue session of an issue (workflowRuns.mjs): an open issue of the project's
+   * own repo with no session. Refuses with an error to show; nothing is changed.
+   * @param {{project: object, number: number}} args
+   * @returns {Promise<{title: string, resumeBranch: string|null}>}
+   */
+  async function issueForWorkflow({ project, number }) {
+    let issue;
+    try {
+      issue = await githubOf(project).issue(number);
+    } catch (err) {
+      if (!/\b(404|410)\b|Not Found/.test(firstLine(err))) throw err;
+      throw Object.assign(shown(`${project.repo} has no issue #${number}`), { status: 404 });
+    }
+    // GitHub follows a transferred issue to its new repo, and answers with that one's.
+    if (!String(issue.repository_url ?? '').toLowerCase().endsWith(`/repos/${project.repo.toLowerCase()}`)) {
+      throw shown(`#${number} is not an issue of ${project.repo}: it was moved to another repo`);
+    }
+    if (issue.pull_request) throw shown(`#${number} is a pull request, not an issue`);
+    if (issue.state !== 'open') throw shown(`#${number} is closed`);
+    const { resumeBranch } = refuseTakenIssue(project, number);
+    if (runsElsewhere(await pullRequests(project.name), project, number, 'workflow')) throw shown(`${project.repo}'s pullRequests.runsOn names another console`);
+    return { title: issue.title, resumeBranch };
+  }
+
+  /** The issue session a label starts, asked for by a workflow once issueForWorkflow let it: on the team key. */
+  function startIssueForWorkflow({ project, number, title, resumeBranch, startedBy, workflowIssue }) {
+    return startFromGitHub({ number, login: startedBy, trigger: 'workflow-issue', title, kind: 'issue', resumeBranch, project, workflowIssue });
   }
 
   /**
@@ -4025,6 +4073,8 @@ export function createFleet({
     const opener = author === appLogin ? state.sessions
       .filter((s) => !isQa(s) && !isReview(s) && onProject(s, project) && (pullNumber(s.prUrl) === number || (branch && s.branch === branch))).at(-1) : null;
     const starter = opener?.startedBy ?? null;
+    // A workflow's issue session is this console's, and nobody's: its pull request is reviewed as the App's own.
+    if (starter?.startsWith('workflow:')) return { login: author, own: true };
     if (starter && !starter.endsWith('[bot]')) {
       console.log('fleet: pull request opened by a session, run as its starter', { number, sessionId: opener.id, starter, ...projectField(project) });
       return { login: starter, own: true };
@@ -4593,7 +4643,7 @@ export function createFleet({
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
-    handleTrigger, handleWebhookTrigger, workflowFinished, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
+    handleTrigger, handleWebhookTrigger, issueForWorkflow, startIssueForWorkflow, workflowFinished, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
   };

@@ -203,9 +203,12 @@ workflowSessions:
     workflow: .github/workflows/post-deploy-qa.yml
     # Required. The events whose runs may start it. pull_request cannot be listed.
     events: [workflow_run, workflow_dispatch]
-    # Required. The file in the repo that holds the session's prompt, read from the default branch.
+    # Default: false. Whether it may also start the issue session of an issue of this repo, as the label does, with
+    # {"issue": N}: that session pushes and opens a pull request. With true, prompt and maxUsd may both be left out.
+    issues: false
+    # Required, unless issues is true. The file in the repo that holds the session's prompt, read from the default branch.
     prompt: .woodshed/post-deploy-qa.md
-    # Required. The most one run may spend on Claude, in US dollars.
+    # Required, unless issues is true. The most one prompt run may spend on Claude, in US dollars.
     maxUsd: 10
     # Default: 5. The most runs it may start in any 24 hours.
     perDay: 5

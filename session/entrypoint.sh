@@ -581,7 +581,12 @@ writeRules() {
   # Plain substitution, not sed: a branch name is chosen by whoever opened the PR.
   rules=${rules//"{{BRANCH}}"/"$BRANCH"}
   rules=${rules//"{{DEFAULT_BRANCH}}"/"$DEFAULT_BRANCH"}
-  rules=${rules//"{{STARTED_BY}}"/"${STARTED_BY:-someone}"}
+  # A GitHub Actions workflow's issue session (workflow:<name>): `@workflow` would mention someone's GitHub account.
+  local by=${STARTED_BY:-someone} mention
+  mention="@$by"
+  case $by in workflow:*) by="the \`${by#workflow:}\` workflow"; mention=$by ;; esac
+  rules=${rules//"@{{STARTED_BY}}"/"$mention"}
+  rules=${rules//"{{STARTED_BY}}"/"$by"}
   rules=${rules//"{{VIA}}"/"${SESSION_URL:+[}Woodshed${SESSION_URL:+]($SESSION_URL)}"}
   # The tag that asks for the project's code review (pullRequests.review.rerun; none when it reviews every commit), or the
   # console's for a checkout whose file names no review at all (WOODSHED_REVIEW_TAG, console/defaultReview.mjs). A

@@ -520,7 +520,8 @@ certificate being made finish, and exits within 7 s, inside Docker's 10: it logs
 `console: stopped`. Terminals and tunnels are cut and reconnect.
 
 A repo's GitHub Actions workflow can also start a session, with its OIDC token and no issue: the project file's
-`workflowSessions` (docs/reference.md, "A session from a GitHub Actions workflow"; `workflowRuns.mjs`).
+`workflowSessions` (docs/reference.md, "A session from a GitHub Actions workflow"; `workflowRuns.mjs`). With the entry's
+`issues: true`, it can also start the session of an issue it opened, as the label does.
 
 ## Session states
 

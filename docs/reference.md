@@ -624,8 +624,8 @@ A label and a review reach the console through its webhooks only, not its poll.
 
 ## A session from a GitHub Actions workflow
 
-A workflow can start a session with no issue and no person, such as QA of everything in a deploy, and read what it came
-to. No secret is stored: the job calls the console with its GitHub Actions OIDC token, which the console checks. A
+A workflow can start a session with no person behind it: a run of its own prompt, such as QA of everything in a deploy,
+whose result it reads, or the [issue session](#an-issue-session-from-a-workflow) of an issue it opened. No secret is stored: the job calls the console with its GitHub Actions OIDC token, which the console checks. A
 caller to copy is in [examples/post-deploy-qa.yml](examples/post-deploy-qa.yml), with its
 [prompt](examples/post-deploy-qa.md).
 
@@ -646,6 +646,7 @@ workflowSessions:
 | --- | --- |
 | `workflow` | The one workflow file that may start it, in `.github/workflows/`. Each file is listed once |
 | `events` | The events whose runs may start it. `pull_request` cannot be listed |
+| `issues` | `true` lets it also start [issue sessions](#an-issue-session-from-a-workflow). Default `false` |
 | `prompt` | The file holding the session's prompt, read from the default branch |
 | `maxUsd` | What one run may spend on Claude, in US dollars: `claude --max-budget-usd` in the session, which checks between turns, so a run can pass it by its last turn |
 | `perDay` | The most runs in any 24 hours, 1 to 100 |
@@ -665,7 +666,7 @@ both its `job_workflow_ref` and `workflow_ref` must be the listed file on the de
 token, one added on a pull request's branch too. So the listed workflow runs its own job: it cannot be a reusable
 workflow that another one calls. Its event must be one the entry lists. One token starts one run.
 
-**The session.** It is the workflow's, not the run's actor's: it shows as `the <file> workflow`, runs on the team's
+**The session of a prompt run.** It is the workflow's, not the run's actor's: it shows as `the <file> workflow`, runs on the team's
 Anthropic key, and nobody is assigned to it. It starts on the default branch with databases and an app of its own, as
 a shared session does, and a GitHub token that only reads, so it pushes, comments and merges nothing. `session/workflow.sh`
 runs the prompt, with the workflow's input after it, headless; the session stops once it reports.
@@ -675,6 +676,7 @@ runs the prompt, with the workflow's input after it, headless; the session stops
 | Call | Answers |
 | --- | --- |
 | `POST <console>/api/workflow-runs` with `{"input": {…}}` (a JSON object, at most 2000 characters) | 202 `{id, status, url}` |
+| `POST <console>/api/workflow-runs` with `{"issue": N}` | 202 `{id, status, url, issue}`: an [issue session](#an-issue-session-from-a-workflow) |
 | `GET <console>/api/workflow-runs/<id>` | 200 `{id, status, conclusion, report, costUsd, url}`, `status` `done` once it is over |
 
 Both take `Authorization: Bearer <token>`, from `$ACTIONS_ID_TOKEN_REQUEST_URL&audience=<console>` with
@@ -687,6 +689,45 @@ With the entry's `slack` set, the report also goes to that channel: a line with 
 and the report in its thread. Without `slack` nothing is posted, not even to the channel the pull requests
 go to, and the job summary is the result. A public repo's job summary is public, so the report is scrubbed of the session's secrets
 before it leaves; a prompt that reads anything private should say what not to repeat.
+
+### An issue session from a workflow
+
+A label added by `github-actions[bot]` starts nothing, since a bot has no write access to check. A workflow that opens
+an issue, for a flaky test say, asks for its session instead:
+
+```yaml
+workflowSessions:
+  - workflow: .github/workflows/flaky-tests.yml
+    events: [schedule, workflow_dispatch]
+    issues: true
+    perDay: 3
+```
+
+```bash
+# In a job with `permissions: {id-token: write, issues: write}`, after `gh issue create`. $jwt is the job's OIDC token.
+printf 'header = "Authorization: Bearer %s"\n' "$jwt" \
+  | curl -sS --fail-with-body -K - -X POST "$WOODSHED_URL/api/workflow-runs" -H 'content-type: application/json' --data "{\"issue\": $number}"
+```
+
+An entry that only starts issue sessions leaves out `prompt`, `maxUsd` and `slack`. One with `prompt` and `maxUsd` too
+takes both kinds of call, and they share its `perDay` and one-at-a-time.
+
+**The session** is the one the label starts: on the issue's own branch, with the same comment on the issue, pushing and
+opening a pull request, which is reviewed and posted as any session's is. It differs in whose it is: `workflow:<the
+file's name>`, never the run's actor, so it runs on the team's Anthropic key and nobody is assigned to it. It has no
+cost budget: `maxUsd` is a prompt run's alone. Anyone who may comment `/woodshed` on the issue can send it messages.
+
+**Refused** (`{error}`), besides what refuses every call: 403 without `issues: true`; 404 for no such issue; 409 for a
+closed one, a pull request, an issue moved to another repo, one with a session already (running, waiting, or stopped and
+resumable), a repo whose `pullRequests.runsOn` names another console, or a project that is not ready. The number is
+always an issue of the caller's own repo, and `input` cannot go with it.
+
+**One at a time** counts the workflow's issue session for as long as it runs or waits in line, its pull request's
+review included: it ends when it is posted to Slack or pauses idle. `whenRunning: replace` stops it, its work pushed. One
+a person resumed is theirs, and counts no more.
+
+`GET` answers its `status` as the console has it (`queued`, `starting`, `running`, `stopping`, `stopped` or `failed`)
+with `issue` and no `conclusion` or `report`: the pull request is its result, so a job has no reason to wait for it.
 
 ## Databases
 

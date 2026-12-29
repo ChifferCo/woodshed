@@ -6776,3 +6776,84 @@ test('a workflow\'s run starts on the team key with its prompt and budget, is no
   await fleet.tick();
   assert.equal(posted.at(-1).report, 'The session failed to start. The console shows why.');
 });
+
+// The fleet's part of a workflow's issue session (workflowRuns.mjs): which issues it takes, and the session it starts.
+const OPEN_ISSUE = { title: 'Flaky: cart test', state: 'open', repository_url: 'https://api.github.com/repos/o/r' };
+const ASKED = { file: '.github/workflows/flaky.yml', event: 'schedule', runUrl: 'https://github.com/o/r/actions/runs/9' };
+async function startForWorkflow(fleet, number, project = { name: 'r', repo: 'o/r', default: true }) {
+  const target = await fleet.issueForWorkflow({ project, number });
+  return fleet.startIssueForWorkflow({ project, number, ...target, startedBy: 'workflow:flaky', workflowIssue: ASKED });
+}
+
+test('a workflow starts the issue session the label starts, on the team key, assigned to nobody', async () => {
+  const { fleet, calls, store } = setup({ issues: { 42: OPEN_ISSUE } });
+  const session = await startForWorkflow(fleet, 42);
+  assert.deepEqual([session.kind, session.number, session.title, session.startedBy, session.trigger, session.owner, session.assignee ?? null],
+    ['issue', 42, 'Flaky: cart test', 'workflow:flaky', 'workflow-issue', null, null]);
+  assert.equal(session.branch, `woodshed/42-${session.id}`);
+  assert.deepEqual(session.workflowIssue, ASKED);
+  const { env } = calls.started[0];
+  assert.deepEqual([env.ISSUE, env.BRANCH, env.STARTED_BY, env.SESSION_MODE, env.GH_TOKEN, env.WORKFLOW_PROMPT_FILE],
+    ['42', session.branch, 'workflow:flaky', undefined, 'gh-token', undefined], 'a session that pushes, not a prompt run');
+  assert.equal(session.plan ?? null, null);
+  assert.deepEqual(calls.reactions, [{ issue: 42 }]);
+  assert.match(calls.comments[0].body, /^Started a session on Woodshed for the `flaky` workflow on `woodshed\/42-/);
+  assert.doesNotMatch(calls.comments[0].body, /@/, 'no comment mentions @workflow');
+  assert.equal(store.state.sessions.length, 1);
+});
+
+test('a workflow is refused an issue that is missing, moved, a pull request, closed, or has a session', async () => {
+  const issues = {
+    1: { ...OPEN_ISSUE, repository_url: 'https://api.github.com/repos/o/elsewhere' },
+    2: { ...OPEN_ISSUE, pull_request: {} },
+    3: { ...OPEN_ISSUE, state: 'closed' },
+    4: OPEN_ISSUE,
+  };
+  const { fleet, github, store } = setup({ issues });
+  await assert.rejects(startForWorkflow(fleet, 1), /#1 is not an issue of o\/r/);
+  await assert.rejects(startForWorkflow(fleet, 2), /pull request, not an issue/);
+  await assert.rejects(startForWorkflow(fleet, 3), /#3 is closed/);
+  const found = github.issue;
+  github.issue = async () => { throw new Error('gh: Not Found (HTTP 404)'); };
+  await assert.rejects(startForWorkflow(fleet, 5), (err) => err.status === 404 && /o\/r has no issue #5/.test(err.message));
+  github.issue = async () => { throw new Error('gh: HTTP 502'); };
+  await assert.rejects(startForWorkflow(fleet, 5), (err) => !err.shown);
+  github.issue = found;
+  assert.equal(store.state.sessions.length, 0);
+
+  await fleet.handleTrigger({ number: 4, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  await assert.rejects(startForWorkflow(fleet, 4), /#4 already has a session/);
+  // Stopped and kept: a label would resume it.
+  Object.assign(store.state.sessions[0], { status: 'stopped', kept: true });
+  await assert.rejects(startForWorkflow(fleet, 4), /already has a session/);
+  // Its conversation deleted: there is none to have.
+  store.state.sessions[0].kept = false;
+  assert.equal((await startForWorkflow(fleet, 4)).number, 4);
+});
+
+test('a label that lands while a workflow\'s start is under way leaves one session on the issue', async () => {
+  const { fleet, store } = setup({ issues: { 42: OPEN_ISSUE } });
+  const project = { name: 'r', repo: 'o/r', default: true };
+  const target = await fleet.issueForWorkflow({ project, number: 42 });
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  await assert.rejects(fleet.startIssueForWorkflow({ project, number: 42, ...target, startedBy: 'workflow:flaky', workflowIssue: ASKED }), /already has a session/);
+  assert.equal(store.state.sessions.length, 1);
+});
+
+test('a workflow\'s issue session is nobody\'s run to wait for once a person resumes it', async () => {
+  const { fleet } = setup({ issues: { 42: OPEN_ISSUE } });
+  const session = await startForWorkflow(fleet, 42);
+  await fleet.stop(session, 'Stopped by joel');
+  Object.assign(session, { kept: true });
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'comment', text: 'carry on', commentId: 8 });
+  assert.equal(session.workflowIssue.over, true);
+});
+
+test('the pull request a workflow\'s issue session opened is reviewed here, on the team key', async () => {
+  const { fleet, github, store } = setup({ issues: { 42: OPEN_ISSUE }, gates: { ...REVIEW_GATES, runsOn: 'woodshed-cloud[bot]' }, ownApp: () => ({ login: 'woodshed-cloud[bot]' }) });
+  const session = await startForWorkflow(fleet, 42);
+  github.pull = async () => ({ ...REVIEW_PULL, user: { login: 'woodshed-cloud[bot]' }, head: { ...REVIEW_PULL.head, ref: session.branch } });
+  assert.equal((await fleet.reviewOnTag({ number: 7 })).outcome, 'started');
+  const review = store.state.sessions.at(-1);
+  assert.deepEqual([review.trigger, review.startedBy, review.plan ?? null], ['review', 'woodshed-cloud[bot]', null]);
+});

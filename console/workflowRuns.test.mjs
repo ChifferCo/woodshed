@@ -62,7 +62,7 @@ async function setup(t, { entry = ENTRY, entries = [entry], consoleLinks = true 
     return { status: res.status, body: await res.json() };
   };
   const start = (claims, input = { commit: 'abc', pullRequests: [1, 2] }) => call('POST', '/api/workflow-runs', { bearer: token(claims), body: { input } });
-  return { call, start, sessions, stopped, store };
+  return { call, start, sessions, stopped, store, fleet };
 }
 
 test('a listed workflow on the default branch starts a session of its own, and reads its result', async (t) => {
@@ -169,4 +169,63 @@ test('parseWorkflowReport takes a conclusion, a report and a cost', () => {
   assert.deepEqual(parseWorkflowReport('{"conclusion":"success","report":"ok","costUsd":null}'), { conclusion: 'success', report: 'ok', costUsd: null });
   assert.throws(() => parseWorkflowReport('{"conclusion":"pass","report":""}'), /conclusion/);
   assert.ok(parseWorkflowReport(JSON.stringify({ conclusion: 'error', report: 'x'.repeat(70_000) })).report.length < 60_100);
+});
+
+const TICKETS = { workflow: FILE, events: ['workflow_run'], issues: true, perDay: 3, whenRunning: 'refuse' };
+
+async function issueSetup(t, { entry = TICKETS } = {}) {
+  const made = await setup(t, { entry });
+  Object.assign(made.fleet, {
+    async issueForWorkflow({ number }) {
+      if (number === 9) throw Object.assign(new Error('#9 is closed'), { shown: true });
+      return { title: `Issue ${number}`, resumeBranch: null };
+    },
+    async startIssueForWorkflow({ project, number, title, startedBy, workflowIssue }) {
+      const session = { id: `0000000${made.sessions.length + 1}`, repo: project.repo, number, title, status: 'starting', startedBy, workflowIssue };
+      made.sessions.push(session);
+      return session;
+    },
+  });
+  const ask = (body) => made.call('POST', '/api/workflow-runs', { bearer: token(), body });
+  return { ...made, ask };
+}
+
+test('with issues: true a workflow starts an issue session, one at a time, and reads how it is', async (t) => {
+  const { call, ask, sessions, stopped, store } = await issueSetup(t);
+  const started = await ask({ issue: 7 });
+  assert.deepEqual([started.status, started.body], [202, { id: '00000001', status: 'starting', url: `${AUDIENCE}/s/00000001`, issue: 7 }]);
+  assert.deepEqual([sessions[0].startedBy, sessions[0].workflowIssue], ['workflow:post-deploy-qa', { file: FILE, event: 'workflow_run', runUrl: 'https://github.com/o/r/actions/runs/42' }]);
+  const read = await call('GET', '/api/workflow-runs/00000001', { bearer: token() });
+  assert.deepEqual(read.body, { id: '00000001', status: 'starting', conclusion: null, report: null, costUsd: null, url: `${AUDIENCE}/s/00000001`, issue: 7 });
+  const busy = await ask({ issue: 8 });
+  assert.deepEqual([busy.status, busy.body.id], [409, '00000001']);
+  // Resumed by a person after its run was over: not waited for.
+  sessions[0].workflowIssue.over = true;
+  assert.equal((await ask({ issue: 8 })).status, 202);
+  sessions[1].status = 'stopped';
+  assert.equal((await ask({ issue: 10 })).status, 202);
+  sessions[2].status = 'stopped';
+  assert.equal((await ask({ issue: 11 })).status, 429);
+  assert.deepEqual(stopped, []);
+  assert.equal(store.state.workflowRuns.length, 3);
+});
+
+test('issue is refused without issues: true, and a refused issue stops no running session', async (t) => {
+  const plain = await issueSetup(t, { entry: ENTRY });
+  const no = await plain.ask({ issue: 7 });
+  assert.equal(no.status, 403);
+  assert.match(no.body.error, /issues: true/);
+  assert.equal(plain.sessions.length, 0);
+
+  const { ask, stopped, sessions } = await issueSetup(t, { entry: { ...TICKETS, whenRunning: 'replace' } });
+  assert.match((await ask({ input: {} })).body.error, /names no prompt/);
+  for (const issue of ['7', 'o/other#7', 0, 1.5, -1]) assert.equal((await ask({ issue })).status, 400, String(issue));
+  assert.equal((await ask({ issue: 7, input: {} })).status, 400);
+  assert.equal((await ask({ issue: 7 })).status, 202);
+  const closed = await ask({ issue: 9 });
+  assert.deepEqual([closed.status, closed.body.error], [409, '#9 is closed']);
+  assert.deepEqual(stopped, []);
+  assert.equal((await ask({ issue: 8 })).status, 202);
+  assert.deepEqual(stopped, [['00000001', 'Replaced by a newer run of its workflow']]);
+  assert.equal(sessions.length, 2);
 });
