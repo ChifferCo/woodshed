@@ -203,6 +203,14 @@ and anything else the agent asks only in its terminal stays **Answer in the TUI 
 the **TUI** tab (`?tab=tui`; `?tab=agent`, its old name, still opens it): hooks, Remote Control and Resume work as before. A session that is not running has
 no Chat tab and shows its start or its end there, unless it kept its conversation: then its Chat shows it read-only.
 
+**The rules, apart from the page.** What a client of the console other than its pages has to get right the same way is in
+files with no page in them, scripts for the pages and modules for anything that imports them:
+`public/sessionStatus.cjs` (the status word, whether a session waits on its person, what Mine lists and in which zone),
+`public/chatState.cjs` (what the line over the composer says, the thread's rows and how each stands, what became of a
+message sent, how often to read) and `public/chatThread.cjs` (reading the conversation itself). `common.js` and
+`chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those files, never in a
+copy of it in a page's script.
+
 **Load earlier messages.** A read of the conversation is its newest 300 entries, from the last 4 MB of the agent's
 record (session/sessionTranscript.mjs). While a running session's read left older ones out, the thread's top says so
 with **Load earlier messages**, which reads `GET /api/sessions/<id>/transcript?before=<its first entry's id>&limit=300`

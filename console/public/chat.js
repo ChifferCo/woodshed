@@ -22,14 +22,12 @@
   'use strict';
   const W = window.Woodshed;
   const T = window.WoodshedChatThread;
+  // What Chat does, apart from how this page draws it (chatState.cjs): its rules are there, for every client's Chat.
+  const S = window.WoodshedChatState;
   // `@` a session in the box (mentions.cjs): the list, the chips and the reference they are sent as.
   const M = window.WoodshedMentions;
   const { h } = W;
-  // How often the thread is read while the agent works or a message waits to show, and otherwise. A read of a record
-  // that has not changed is a stat in the session (`since`).
-  const FAST_MS = 1500;
-  const SLOW_MS = 5000;
-  const LIMIT = 300;
+  const { LIMIT, READ_TIMEOUT_MS, ANSWER_TIMEOUT_MS } = S;
   // The conversations last shown, kept in the page as read, so coming back to one draws it at once and its next read
   // asks only whether it changed since (as many as the terminals kept loaded, session.js's MAX_TERMINALS).
   const KEPT = 8;
@@ -39,14 +37,9 @@
   const ESC_ARMED_MS = 2000;
   // A box typed in this recently is being written in: a new question leaves the focus there.
   const TYPING_MS = 2000;
-  const SEND_TIMEOUT_MS = 20_000;
   // A message from another session folds past this, to a few lines and Show all.
   const FOLD_CHARS = 700;
   const FOLD_LINES = 10;
-  // A read of the thread, or of what the pane asks, that has not answered in this long is given up and asked again: a
-  // connection that went dead under it (a laptop waking, a phone changing networks, a console far from the person)
-  // otherwise leaves the read waiting for good, and every read after it behind it.
-  const READ_TIMEOUT_MS = 30_000;
   // A thread not read for this long, while the session runs, says so over the composer.
   const STALE_MS = 15_000;
   // Within this of the foot, the thread follows what comes in; scrolled further up, it stays where it was put.
@@ -209,8 +202,6 @@
     let wasWorking = false;
     // When the console last said the agent was not working: the record can say a turn runs only if written after it.
     let settledAt = 0;
-    // How stale the console's state can be: it reads each session every few seconds.
-    const STATE_LAG_MS = 15_000;
     // Per session: messages sent from here that the record does not hold yet, and the files of the message being written.
     const pending = new Map();
     const files = new Map();
@@ -355,18 +346,11 @@
     const uploadsOf = (s) => s.uploadBase ?? `/api/sessions/${s.id}`;
     const pendingOf = (id) => pending.get(id) ?? [];
     const agent = () => W.agentOf(session);
-    // Working: as the console last read the agent, or as its record says, whichever knew first.
-    // The record ends on a question the agent asked and has no answer to yet.
-    const asking = () => {
-      const last = T.items(ownRecord()?.entries ?? []).pop();
-      return last?.kind === 'ask' && !last.answered && !last.declined;
-    };
     const ownRecord = () => (record?.id === session?.id ? record : null);
     // Not running: the conversation the console kept at its last save, read once, with nothing to send to.
-    const ended = () => Boolean(session) && session.status !== 'running';
-    // A record that ends on claude's open question is a turn waiting on the person, whatever its hooks said last.
-    const working = () => !ended() && !T.endedByStop(ownRecord()) && !asking()
-      && (session?.state === 'working' || (session?.state !== 'needs-you' && T.midTurn(ownRecord(), settledAt)));
+    const ended = () => S.isEnded(session);
+    const asking = () => S.isAsking(ownRecord());
+    const working = () => S.isWorking({ session, record: ownRecord(), settledAt });
 
     function pinToFoot() {
       updating = true;
@@ -839,12 +823,7 @@
       // What goes back in the box if the console refuses it: the chips, not their references.
       const asTyped = T.typeable([field.value.trim(), ...paths].filter(Boolean).join('\n'));
       sending.add(id);
-      // `after`: the last message of the person's in the record now, by the session's clock; only a later one can be
-      // this one arriving. Unknown while the record was never read.
-      // `id`: the page's own, which the console gives back once it sends a message it held.
-      // From a kept copy not read again yet, `stale`: the same words sent from elsewhere since must also be recent to
-      // read as this one (chatThread.cjs, stillPending).
-      const sent = { id: crypto.randomUUID(), text, sentAt: Date.now(), state: 'sending', ...(record?.id === id && { after: T.lastUserAt(record.entries), ...(!current && { stale: true }) }) };
+      const sent = S.newMessage({ id: crypto.randomUUID(), text, record: record?.id === id ? record : null, current });
       pending.set(id, [...pendingOf(id), sent]);
       field.value = '';
       keepDraft(id, '');
@@ -860,28 +839,19 @@
       fit();
       drawComposer();
       drawThread(true);
+      let answer = null;
+      let failure = null;
       try {
-        const answer = await W.postJson(`${api}/send`, { text, id: sent.id }, { signal: AbortSignal.timeout(T.sendTimeoutMs(text)) });
-        // Held by the console while the agent is busy: nothing has reached it yet, and the bubble says so until the
-        // agent's record holds it.
-        // An answer that could not be read (postJson gives {}) says neither: it waits as a held one does, never let go
-        // before the record or the console says what became of it.
-        sent.state = answer?.ok !== true ? 'unconfirmed' : answer.held ? 'held' : answer.unknown ? 'unknown' : 'sent';
-        if (answer?.unknown) sent.deliveredAt = Date.now();
+        // An answer that could not be read is {} (postJson).
+        answer = await W.postJson(`${api}/send`, { text, id: sent.id }, { signal: AbortSignal.timeout(T.sendTimeoutMs(text)) });
       } catch (err) {
-        // No answer from the console (none in time, the connection lost, a reply cut off or not the console's): it may
-        // have gone in, so it is not put back to send again, which could type it twice. The bubble says so, for the
-        // agent's record to settle.
-        // Unconfirmed: if the console holds it, the next read of the session says so, and it waits as held (reconcile).
-        if (!T.consoleRefused(err)) {
-          sent.state = 'unconfirmed';
-          W.shell.toast('No answer: it may have gone in, or wait to. Check the thread before sending it again', { ms: 6000 });
-          return;
-        }
-        // Back in the box, to send again, unless it is in the agent's box already (a prompt came up as it went in):
-        // sending it again would type it twice.
-        pending.set(id, pendingOf(id).filter((p) => p !== sent));
-        if (!err.typed) {
+        failure = err;
+      }
+      try {
+        const { change, putBack, toast } = S.sendOutcome({ answer, err: failure });
+        if (change) Object.assign(sent, change);
+        else pending.set(id, pendingOf(id).filter((p) => p !== sent));
+        if (putBack) {
           // The session the person moved to meanwhile keeps its own box: the text goes to its session's draft, which
           // comes back with it.
           // Before any newer draft the person began meanwhile, a blank line between, so neither is lost.
@@ -902,7 +872,7 @@
             M.keepPicks(storage(), id, draft, known);
           }
         }
-        W.shell.toast(`Not sent: ${err.message}`, { ms: 6000 });
+        if (toast) W.shell.toast(toast, { ms: 6000 });
       } finally {
         sending.delete(id);
         if (id === session?.id) {
@@ -1089,8 +1059,7 @@
       const live = open && T.canAnswer(item) && sent?.state !== 'sending' && sent?.state !== 'sent';
       const chosen = picks.get(key) ?? [];
       const typed = owns.get(key) ?? [];
-      const said = item.answered ? 'Answered' : item.declined || ended() ? 'Not answered'
-        : sent?.state === 'sending' ? 'Sending your answers…' : sent?.state === 'sent' ? `Sent, waiting for ${agent()}` : 'Waiting for your answer';
+      const said = S.askWords(item, { ended: ended(), sent, agent: agent() });
       const several = item.questions.length > 1;
       const anyMulti = item.questions.some((q) => q.multiSelect);
       // Read from the maps each time, not from this drawing's copy: typing changes them without drawing the card again.
@@ -1252,10 +1221,10 @@
       answers.set(key, { state: 'sending' });
       drawThread(false);
       try {
-        await W.postJson(`${api}/answer`, body, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+        await W.postJson(`${api}/answer`, body, { signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
         answers.set(key, { state: 'sent' });
       } catch (err) {
-        answers.set(key, { state: 'refused', error: err.name === 'TimeoutError' ? `no answer in ${SEND_TIMEOUT_MS / 1000} s` : err.message });
+        answers.set(key, { state: 'refused', error: err.name === 'TimeoutError' ? `no answer in ${ANSWER_TIMEOUT_MS / 1000} s` : err.message });
       } finally {
         if (id === session?.id) {
           drawThread(false);
@@ -1274,7 +1243,7 @@
       approval = { busy: decision, error: null };
       drawStatus();
       try {
-        await W.postJson(`${apiOf(session)}/answer`, { kind: 'approval', decision, key: shown.key }, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+        await W.postJson(`${apiOf(session)}/answer`, { kind: 'approval', decision, key: shown.key }, { signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
         approval = null;
         foldedApproval = null;
         answered = { id, decision, prompt: JSON.stringify(shown) };
@@ -1285,7 +1254,7 @@
         W.shell.toast(decision === 'approve' ? `Approved: ${agent()} carries on`
           : shown.plan ? `${agent()} keeps planning: say what to change below` : `Denied: ${agent()} was told no`);
       } catch (err) {
-        approval = { busy: null, error: err.name === 'TimeoutError' ? `no answer in ${SEND_TIMEOUT_MS / 1000} s` : err.message };
+        approval = { busy: null, error: err.name === 'TimeoutError' ? `no answer in ${ANSWER_TIMEOUT_MS / 1000} s` : err.message };
       } finally {
         if (id === session?.id) {
           drawStatus();
@@ -1304,33 +1273,7 @@
       if (!record) return [{ sig: 'loading', build: () => h('p', { class: 'chat-empty' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Reading the conversation…') }];
       const waiting = T.stillPending(pendingOf(session.id), record.entries);
       pending.set(session.id, waiting);
-      const list = T.items(record.entries);
-      if (record.partial) specs.push(earlierSpec());
       const who = agent();
-      const isEnded = ended();
-      if (!list.length && !waiting.length && isEnded) specs.push({ sig: 'empty:ended', build: () => h('p', { class: 'chat-empty' }, 'No messages were saved from this session.') });
-      else if (!list.length && !waiting.length && record.writtenAt === null && (session.state === 'working' || session.state === 'needs-you')) {
-        // The agent is at work, and Chat has no record of it: say so, rather than an empty thread.
-        specs.push({
-          sig: `norecord:${who}`,
-          build: () => h('div', { class: 'chat-empty' },
-            h('b', null, `${who} is at work, and Chat cannot read its conversation yet`),
-            h('span', null, 'This conversation continues in the ', h('button', { type: 'button', class: 'chat-link', onclick: openTerminal }, 'TUI tab'),
-              ': Chat shows it here once the agent\'s record of it is there.')),
-        });
-      } else if (!list.length && !waiting.length) {
-        specs.push({
-          sig: `empty:${who}`,
-          build: () => h('div', { class: 'chat-empty' },
-            h('b', null, `No messages with ${who} yet`),
-            h('span', null, 'Write one below. What it does shows here as it works; its terminal is on the TUI tab.')),
-        });
-      }
-      const live = working();
-      const lastAsk = list.findLastIndex((item) => item.kind === 'ask');
-      const changes = T.turnChanges(list);
-      // The turn still running: everything after the person's last message.
-      const lastTurn = list.findLastIndex((item) => item.kind === 'user');
       // The page's marks, each before the first item written after it, and the rest after the last.
       const shownMarks = [...marks()].sort((a, b) => a.at - b.at);
       let nextMark = 0;
@@ -1340,54 +1283,63 @@
         if (run.length && marksRun) specs.push(...marksRun(run, { toggled: toggledDetails }));
         else for (const mark of run) specs.push({ sig: `m:${mark.key}`, build: mark.build });
       };
-      // When each item was written: a line where the thread moves on a day, or after a pause of over half an hour. Its
-      // sig is its time and its words, which change only at midnight, so a redraw keeps it as it keeps the rest.
-      let prevAt = null;
+      // A row's sig says when to draw it again: a day line's is its time and its words, which change only at midnight.
       const now = Date.now();
       drawnDay = new Date(now).toDateString();
-      list.forEach((item, i) => {
-        const at = Date.parse(item.at ?? '');
-        if (!Number.isNaN(at)) marksUntil(at);
-        if (T.needsDivider(prevAt, at)) {
-          const words = T.dayLabel(at, now);
-          specs.push({ sig: `t:${at}:${words}`, build: () => h('p', { class: 'chat-note chat-day' }, h('span', null, words)) });
-        }
-        if (!Number.isNaN(at)) prevAt = at;
-        const from = item.kind === 'user' ? T.sessionMessage(item.text) : null;
-        if (from) specs.push({ sig: `f:${item.text}`, build: () => fromSession(from) });
-        else if (item.kind === 'user') specs.push({ sig: `u:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text)), itemFoot(item, 'your message')) });
-        else if (item.kind === 'assistant') specs.push({ sig: `a:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-reply' }, h('div', { class: 'chat-said' }, markdownNodes(item.text)), itemFoot(item, `${who}'s reply`)) });
-        else if (item.kind === 'note') specs.push({ sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) });
-        else if (item.kind === 'plan') {
-          const said = item.answered ? 'Approved' : item.declined || isEnded ? 'Not approved' : 'Waiting for your approval';
-          specs.push({ sig: `plan:${item.key}:${said}:${who}:${item.text}`, build: () => planCard(item, said) });
-        }
-        else if (item.kind === 'ask') {
-          const open = !isEnded && i === lastAsk && i === list.length - 1;
-          const key = `${session.id}:${item.key}`;
-          const sig = `ask:${key}:${open}:${item.answered}:${item.declined}:${isEnded}:${who}:${JSON.stringify([item.questions, picks.get(key) ?? null, owns.get(key) ?? null, answers.get(key) ?? null])}`;
-          specs.push({ sig, build: () => askCard(item, open) });
-        } else {
-          const liveWork = live && i === list.length - 1;
-          const sig = `w:${session.id}:${item.key}:${liveWork}:${item.failed}:${item.tools.map((t) => `${t.tool}\0${t.text || ''}\0${t.error ? 1 : 0}`).join('\x01')}`;
-          specs.push({ sig, build: () => workLog(item, liveWork) });
-          if (changes.has(item.key)) {
-            const ch = changes.get(item.key);
-            const liveDiff = live && i > lastTurn;
-            specs.push({ sig: `d:${session.id}:${ch.turn}:${liveDiff}:${JSON.stringify(ch)}`, build: () => turnDiff(ch, liveDiff) });
-          }
-        }
-      });
-      marksUntil(Infinity);
-      for (const p of waiting) {
-        specs.push({
-          sig: `p:${p.id ?? ''}:${p.state}:${who}:${p.text}`,
-          build: () => h('div', { class: 'chat-user is-pending' },
-            h('div', { class: 'chat-bubble' }, bubbleText(p.text)),
-            pendingFoot(p, who)),
-        });
+      for (const row of S.threadRows({ session, record, pending: waiting, settledAt }, now)) {
+        if (row.kind === 'pending') marksUntil(Infinity);
+        else if (row.at !== null) marksUntil(row.at);
+        specs.push(rowSpec(row, who));
       }
+      marksUntil(Infinity);
       return specs;
+    }
+
+    // One of the thread's rows (chatState.cjs, threadRows) as this page draws it.
+    function rowSpec(row, who) {
+      const { item } = row;
+      switch (row.kind) {
+        case 'earlier': return earlierSpec();
+        case 'empty': return emptySpec(row.why, who);
+        case 'day': return { sig: `t:${row.at}:${row.text}`, build: () => h('p', { class: 'chat-note chat-day' }, h('span', null, row.text)) };
+        case 'from': return { sig: `f:${item.text}`, build: () => fromSession(row.from) };
+        case 'user': return { sig: `u:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text)), itemFoot(item, 'your message')) };
+        case 'assistant': return { sig: `a:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-reply' }, h('div', { class: 'chat-said' }, markdownNodes(item.text)), itemFoot(item, `${who}'s reply`)) };
+        case 'note': return { sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) };
+        case 'plan': return { sig: `plan:${item.key}:${row.said}:${who}:${item.text}`, build: () => planCard(item, row.said) };
+        case 'ask': {
+          const key = `${session.id}:${item.key}`;
+          const sig = `ask:${key}:${row.open}:${item.answered}:${item.declined}:${ended()}:${who}:${JSON.stringify([item.questions, picks.get(key) ?? null, owns.get(key) ?? null, answers.get(key) ?? null])}`;
+          return { sig, build: () => askCard(item, row.open) };
+        }
+        case 'work': return { sig: `w:${session.id}:${item.key}:${row.live}:${item.failed}:${item.tools.map((t) => `${t.tool}\0${t.text || ''}\0${t.error ? 1 : 0}`).join('\x01')}`, build: () => workLog(item, row.live) };
+        case 'changes': return { sig: `d:${session.id}:${row.changes.turn}:${row.live}:${JSON.stringify(row.changes)}`, build: () => turnDiff(row.changes, row.live) };
+        case 'pending': return {
+          sig: `p:${row.message.id ?? ''}:${row.message.state}:${who}:${row.message.text}`,
+          build: () => h('div', { class: 'chat-user is-pending' }, h('div', { class: 'chat-bubble' }, bubbleText(row.message.text)), pendingFoot(row.message, who)),
+        };
+        default: throw new Error(`Chat has no way to draw a row of kind ${row.kind}`);
+      }
+    }
+
+    // A thread with nothing in it, and why.
+    function emptySpec(why, who) {
+      if (why === 'ended') return { sig: 'empty:ended', build: () => h('p', { class: 'chat-empty' }, 'No messages were saved from this session.') };
+      if (why === 'no-record') {
+        return {
+          sig: `norecord:${who}`,
+          build: () => h('div', { class: 'chat-empty' },
+            h('b', null, `${who} is at work, and Chat cannot read its conversation yet`),
+            h('span', null, 'This conversation continues in the ', h('button', { type: 'button', class: 'chat-link', onclick: openTerminal }, 'TUI tab'),
+              ': Chat shows it here once the agent\'s record of it is there.')),
+        };
+      }
+      return {
+        sig: `empty:${who}`,
+        build: () => h('div', { class: 'chat-empty' },
+          h('b', null, `No messages with ${who} yet`),
+          h('span', null, 'Write one below. What it does shows here as it works; its terminal is on the TUI tab.')),
+      };
     }
 
     // Over the thread's first entry while older ones are left out: the note, and while the session's statusd can read
@@ -1433,22 +1385,11 @@
       if (earlierRead?.id !== id || earlierRead.before !== before || session?.id !== id) return;
       earlierRead = null;
       if (failed) earlierError = failed;
-      else if (answer?.earlier !== true || answer.earlierKept === false) {
-        // A statusd from before `before`, which answered the newest entries instead, or a copy that kept no more: the
-        // note stays, with no button.
-        record = { ...record, noEarlier: true };
-      } else if (!answer.entries?.length && answer.partial) {
-        // Nothing found in as far as one read goes back, with more before it (a long stretch the record shows nothing
-        // of): another click would read the same, so the button goes.
-        record = { ...record, noEarlier: true };
+      else {
+        const after = S.afterEarlier(record, before, answer);
+        record = after.record;
         drawThread(false, { keepPlace: true });
-        speak('No earlier messages could be read');
-        return;
-      } else if (record.entries[0]?.id === before) {
-        const { record: next, added } = T.withEarlier(record, answer);
-        record = next;
-        drawThread(false, { keepPlace: true });
-        speak(added ? `Loaded ${added} earlier message${added === 1 ? '' : 's'}` : 'No earlier messages');
+        if (after.said) speak(after.said);
         return;
       }
       drawThread(false, { keepPlace: true });
@@ -1595,41 +1536,36 @@
     function renderStatus() {
       if (!session) return;
       renderNotice();
-      if (ended()) {
+      const line = S.statusLine({
+        session, record: ownRecord(), current, unread: Boolean(readError), settledAt, pending: pendingOf(session.id),
+        prompt: prompt?.id === session.id ? prompt.prompt : undefined, answered: answered?.id === session.id ? answered.decision : null,
+      });
+      if (line.kind === 'ended') {
         status.className = 'chat-status is-ended';
         status.replaceChildren(...[endedFoot(session, ownRecord())].flat().filter(Boolean));
         tell('ended', '');
         return;
       }
-      const state = session.state;
-      // Answered from here: the agent has it, and the console's state follows a few seconds later.
-      if (state === 'needs-you' && !asking() && answered?.id === session.id) {
+      if (line.kind === 'answered') {
+        const word = line.decision === 'approve' ? 'Approved' : 'Denied';
         status.className = 'chat-status';
-        status.replaceChildren(h('span', null, h('b', null, answered.decision === 'approve' ? 'Approved' : 'Denied'), ` · waiting for ${agent()}`));
-        tell(`answered:${answered.decision}`, answered.decision === 'approve' ? 'Approved' : 'Denied');
+        status.replaceChildren(h('span', null, h('b', null, word), ` · waiting for ${agent()}`));
+        tell(`answered:${line.decision}`, word);
         return;
       }
-      if (state === 'needs-you' || asking()) {
+      if (['reading', 'approval', 'question', 'question-in-terminal', 'terminal'].includes(line.kind)) {
         status.className = 'chat-status is-needs';
-        // Not read yet: the pane is being asked what it shows, which takes one call; the TUI tab's words wait for its answer.
-        // A plan approval is answered from the plan in the thread: until the record is read, it is still being read (a
-        // record that cannot be read leaves it to the TUI tab, below).
-        // A copy kept from an earlier look (not `current` yet) may not hold the plan either.
-        if (!asking() && (prompt?.id !== session.id || (prompt.prompt?.plan && (!ownRecord() || !current) && !readError))) {
+        if (line.kind === 'reading') {
           status.replaceChildren(h('span', null, h('b', null, 'Needs you'), ` · Reading what ${agent()} asks…`));
           return;
         }
-        let shown = !asking() && prompt.prompt?.kind === 'approval' ? prompt.prompt : null;
-        // A plan the thread does not show whole (cut, or not in the record read) is answered where it can be read.
-        // Nor one shown from a copy kept from an earlier look that could not be read again since: the plan may be another.
-        if (shown?.plan && (!current || !T.planShownWhole(T.items(ownRecord()?.entries ?? [])))) shown = { ...shown, complete: false };
-        if (shown) {
-          const { asks, lines } = T.approvalText(shown);
+        if (line.kind === 'approval') {
+          const { prompt: shown, asks, lines, whole } = line;
           const busy = approval?.busy;
           // claude's plan: what it asks is the plan in the thread, and Deny keeps it planning.
           const [approveWord, denyWord] = shown.plan ? ['Approve plan', 'Keep planning'] : ['Approve', 'Deny'];
           const asked = /[.?!]$/.test(asks) ? asks : `${asks}.`;
-          tell(`approval:${shown.key ?? asks}`, shown.complete === false
+          tell(`approval:${shown.key ?? asks}`, !whole
             ? `Needs you: ${agent()} asks: ${asked} Too long to show here: answer it in the TUI tab`
             : `Needs you: ${agent()} asks: ${asked} ${approveWord} or ${denyWord}, below the conversation`);
           status.classList.add('is-approval');
@@ -1653,8 +1589,8 @@
             lines.length > 0 && h('pre', { class: 'chat-approval', id: approvalId, hidden: folded }, lines.join('\n')),
             approval?.error && h('p', { class: 'chat-needs-error', role: 'alert' }, `Not answered: ${approval.error}. Answer in the TUI tab.`),
             // Too long to show in full: the person answers it where they can read all of it.
-            shown.complete === false && h('p', { class: 'chat-needs-error' }, 'Too long to show here in full: read and answer it in the TUI tab.'),
-            shown.complete === false
+            !whole && h('p', { class: 'chat-needs-error' }, 'Too long to show here in full: read and answer it in the TUI tab.'),
+            !whole
               ? h('span', { class: 'chat-needs-actions' }, h('button', { type: 'button', class: 'btn btn-sm chat-answer', onclick: openTerminal }, 'Answer in the TUI tab'))
               : h('span', { class: 'chat-needs-actions' },
                 h('button', { type: 'button', class: 'btn btn-sm btn-plain', onclick: openTerminal }, 'TUI tab'),
@@ -1665,35 +1601,33 @@
           if (foldFocused) fold.focus({ preventScroll: true });
           return;
         }
-        const open = asking() && T.canAnswer(T.items(ownRecord()?.entries ?? []).pop());
-        tell(`needs:${asking() ? (open ? 'open' : 'asking') : 'pane'}`, open ? `Needs you: ${agent()} asks a question in the conversation, with options to pick`
-          : asking() ? `Needs you: ${agent()} asks a question, answered in the TUI tab` : `Needs you: ${agent()} is asking something it shows in its terminal, on the TUI tab`);
+        const open = line.kind === 'question';
+        const asks = line.kind !== 'terminal';
+        tell(`needs:${asks ? (open ? 'open' : 'asking') : 'pane'}`, open ? `Needs you: ${agent()} asks a question in the conversation, with options to pick`
+          : asks ? `Needs you: ${agent()} asks a question, answered in the TUI tab` : `Needs you: ${agent()} is asking something it shows in its terminal, on the TUI tab`);
         status.replaceChildren(
           h('span', null, h('b', null, 'Needs you'), open ? ` · ${agent()} asks above: pick your answers there`
-            : asking() ? ` · ${agent()} asks above; it takes the answer in its terminal` : ` · ${agent()} is asking something it shows in its terminal`),
+            : asks ? ` · ${agent()} asks above; it takes the answer in its terminal` : ` · ${agent()} is asking something it shows in its terminal`),
           h('button', { type: 'button', class: 'btn btn-sm chat-answer', onclick: openTerminal }, open ? 'TUI tab' : 'Answer in the TUI tab'));
         return;
       }
-      if (working()) {
-        const since = T.turnSince(record?.entries ?? [], pendingOf(session.id));
+      if (line.kind === 'working') {
+        const { since, doing } = line;
         status.className = 'chat-status is-working';
         tell('working', `${agent()} is working`);
         // Its newest tool call, cut to a line. The status region is told `working` once a turn, not each call.
-        const doing = T.doingNow(T.items(ownRecord()?.entries ?? []));
         status.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }),
           h('b', null, 'Working'), ...(since ? [h('span', { class: 'chat-clock' }, T.elapsed(since))] : []),
           ...(doing ? [h('span', { class: 'chat-doing', title: doing }, `· ${doing}`)] : []));
         return;
       }
-      if (state !== 'done' && state !== 'starting' && state) {
+      if (line.kind === 'exited') {
         status.className = 'chat-status';
         status.replaceChildren(h('span', null, h('b', null, `${W.agentTitle(session)} exited`), ' · the TUI tab shows its terminal'));
         tell('exited', `${W.agentTitle(session)} exited`);
         return;
       }
-      // Text waits in the agent's box, unsent: a draft in the TUI tab, or a message a prompt cut off. Messages from here
-      // wait behind it.
-      if (session?.boxText) {
+      if (line.kind === 'box') {
         status.className = 'chat-status';
         status.replaceChildren(
           h('span', null, h('b', null, 'Not sent'), ` · text waits in ${agent()}'s box: send or clear it in the TUI tab, and messages from here follow`),
@@ -1762,10 +1696,9 @@
       }
       if (aborted || id !== session?.id || session.state !== 'needs-you') return;
       const was = prompt?.id === id ? JSON.stringify(prompt.prompt) : undefined;
-      let next = read?.prompt ?? null;
-      // The prompt just answered, still on the screen as the keys land: it is not asked again.
-      if (next && answered?.id === id && JSON.stringify(next) === answered.prompt) next = null;
-      else if (next) answered = null;
+      const after = S.promptAfterRead(read?.prompt ?? null, answered?.id === id ? answered : null);
+      const next = after.prompt;
+      answered = after.answered;
       prompt = { id, prompt: next };
       if (JSON.stringify(next) !== was) {
         if (!approval?.busy) approval = null;
@@ -1837,9 +1770,9 @@
       // A stopped session's conversation changes only with its next run, which shows it afresh: it is read once, and
       // again only when asked (the page coming back into view).
       if (!session || (ended() && ms === undefined)) return;
-      const busy = working() || pendingOf(session.id).length > 0;
+      const every = S.readEvery({ working: working(), pending: pendingOf(session.id) });
       const slower = W.tileUnfocused?.() ? UNFOCUSED_TILE_SLOWER : 1;
-      timer = setTimeout(() => (document.hidden ? schedule() : read()), ms ?? (busy ? FAST_MS : SLOW_MS) * slower);
+      timer = setTimeout(() => (document.hidden ? schedule() : read()), ms ?? every * slower);
     }
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && session) {
@@ -1887,6 +1820,7 @@
         else if (now || Boolean(staleText()) !== notice.hasChildNodes()) drawStatus();
       }, 1000);
       const moved = s.id !== session?.id;
+      settledAt = S.settledAfter({ was: moved ? null : session, session: s, settledAt });
       const was = session?.state;
       const wasBox = session?.boxText === true;
       const wasEnded = ended();
@@ -1911,8 +1845,6 @@
         answered = null;
         readPrompt(s.id);
       } else if (s.state !== 'needs-you') answered = null;
-      if (moved) settledAt = s.state === 'working' ? 0 : Date.now() - STATE_LAG_MS;
-      else if (was !== s.state && s.state !== 'working') settledAt = Date.now();
       if (moved) {
         if (recognition) recognition.abort();
         recognition = null;

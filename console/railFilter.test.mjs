@@ -102,7 +102,7 @@ function page() {
   };
   document.body = new Element(document, 'body');
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedProjectColors: require('./public/projectColors.cjs'),
   };
   const context = vm.createContext({

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import chatState from './public/chatState.cjs';
 import mentions from './public/mentions.cjs';
 
 const require = createRequire(import.meta.url);
@@ -132,7 +133,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => domOpts.media ?? ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedChatState: chatState, WoodshedMentions: mentions, matchMedia: () => domOpts.media ?? ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
   const document = {
     hidden: false,
     activeElement: null,
@@ -629,7 +630,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
   const app = el('div');
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'),
     WoodshedAgents: require('../shared/agents.cjs'),
     WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedTiles: require('./public/tiles.cjs'),
