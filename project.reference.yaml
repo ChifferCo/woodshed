@@ -195,6 +195,23 @@ workflowLinks:
     # Required. The workflow file, directly in .github/workflows/, on the default branch.
     workflow: .github/workflows/deploy.yml
 
+# Default: [] (no workflow may start a session). The GitHub Actions workflows that may start a session with their OIDC
+# token, with no issue and no person (docs/reference.md, "A session from a GitHub Actions workflow"). The console reads
+# this from the default branch.
+workflowSessions:
+  - # Required. The one workflow file that may start it, directly in .github/workflows/, on the default branch.
+    workflow: .github/workflows/post-deploy-qa.yml
+    # Required. The events whose runs may start it. pull_request cannot be listed.
+    events: [workflow_run, workflow_dispatch]
+    # Required. The file in the repo that holds the session's prompt, read from the default branch.
+    prompt: .woodshed/post-deploy-qa.md
+    # Required. The most one run may spend on Claude, in US dollars.
+    maxUsd: 10
+    # Default: 5. The most runs it may start in any 24 hours.
+    perDay: 5
+    # Default: refuse. What a new call does while the last run is still going: refuse it, or replace the run.
+    whenRunning: refuse
+
 # Default: full. How far a private session's GitHub token reaches; a private session acts as its owner either way.
 # full is the owner's token scoped by GitHub to the console's repos of this repo's owner and the permissions sessions
 # get; on an installation with WOODSHED_FULL_OWNER_TOKEN=1, the token as GitHub issued it, reaching every repo they can

@@ -695,3 +695,19 @@ test('repoFileReason gives the repo\'s own file\'s reason in one line, and never
   t.after(() => { delete process.env.WOODSHED_PROJECT_FILES_DIR; });
   assert.equal(repoFileReason(repo), reason);
 });
+
+test('workflowSessions names each workflow once, with its events, prompt and caps', () => {
+  const entry = { workflow: '.github/workflows/qa.yml', events: ['workflow_run'], prompt: '.woodshed/qa.md', maxUsd: 5 };
+  const read = (workflowSessions) => parseProject({ version: 1, workflowSessions }).workflowSessions;
+  assert.deepEqual(read([entry]), [{ ...entry, perDay: 5, whenRunning: 'refuse' }]);
+  assert.deepEqual(parseProject({ version: 1 }).workflowSessions, []);
+  assert.throws(() => read([entry, entry]), /more than once/);
+  assert.throws(() => read([{ ...entry, workflow: 'qa.yml' }]), /must be a workflow file/);
+  assert.throws(() => read([{ ...entry, events: [] }]), /events/);
+  assert.throws(() => read([{ ...entry, events: ['pull_request'] }]), /cannot list pull_request/);
+  assert.throws(() => read([{ ...entry, prompt: '../secret' }]), /inside the repo/);
+  assert.throws(() => read([{ ...entry, maxUsd: 0 }]), /maxUsd/);
+  assert.throws(() => read([{ ...entry, maxUsd: undefined }]), /maxUsd|missing/);
+  assert.throws(() => read([{ ...entry, perDay: 1.5 }]), /perDay/);
+  assert.throws(() => read([{ ...entry, whenRunning: 'queue' }]), /whenRunning/);
+});

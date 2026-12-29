@@ -1372,7 +1372,7 @@
     const needsSep = (a, i) => (i === 0 ? Boolean(a.end || body) : (a.end && !list[i - 1].end) || a.group !== list[i - 1].group);
     // Which session it is, for the phone's sheet, which covers the row it came from. A desktop's menu sits by its card.
     const head = h('div', { class: 'card-menu-head' }, h('b', null, s.title),
-      h('span', null, `${W.displayStatus(s).word} · ${W.isPrivate(s) ? 'only you' : `@${s.startedBy}`}`));
+      h('span', null, `${W.displayStatus(s).word} · ${W.isPrivate(s) ? 'only you' : s.trigger === 'workflow' ? W.personText(s.startedBy) : `@${s.startedBy}`}`));
     cardMenu.el.replaceChildren(head, ...[body].flat().filter(Boolean), ...list.map((a, i) => [
       needsSep(a, i) && h('div', { class: 'card-menu-sep', role: 'separator' }),
       grouped && a.group && a.group !== list[i - 1]?.group && h('div', { class: 'card-menu-group' }, a.group),
@@ -2530,7 +2530,8 @@
     const label = (s.project && data.projects?.find((p) => p.name === s.project)?.label) || data.label;
     const trigger = s.trigger === 'label' ? `with the ${label} label` : s.trigger === 'comment' ? 'with a /woodshed comment'
       : s.trigger === 'my-woodshed' ? 'from My Woodshed' : s.trigger === 'slack' ? 'with a question in Slack'
-        : s.trigger === 'qa' ? 'with the QA label, to test the pull request' : 'from the console';
+        : s.trigger === 'qa' ? 'with the QA label, to test the pull request'
+          : s.trigger === 'workflow' ? 'by a GitHub Actions run' : 'from the console';
     const own = window.WoodshedAgents.agent(W.agentOf(s));
     const claude = own.signIn?.optional ? `Your own ${own.product} sign-in, or the team\'s Gemini key without one` : own.signIn ? `Your own ${own.product} sign-in` : W.agentOf(s) === 'codex' ? 'Your Codex sign-in, or the team\'s OpenAI key without one' : W.isPrivate(s) ? 'Your own Claude plan' : s.plan ? `${W.personText(s.plan)}'s own Claude plan` : 'The team\'s Anthropic key';
     const row = (term, value) => value && [h('dt', null, term), h('dd', null, value)];
@@ -3156,6 +3157,9 @@
           : s.trigger === 'qa' ? h('p', null, s.qa?.conclusion
             ? `A QA session pushes nothing: its report is the QA comment and check on ${W.ref(s)}. Add the QA label to the pull request again to run QA again.`
             : `This QA session stopped before it sent a report, so ${W.ref(s)} has no QA result from it. Add the QA label to the pull request again to run QA again.`)
+            : s.trigger === 'workflow' ? h('p', null, s.workflow?.reported
+              ? `A workflow's run pushes nothing: its report went back to the workflow that asked for it (${s.workflow.conclusion === 'success' ? 'passed' : s.workflow.conclusion === 'failure' ? 'failed' : 'no result'}).`
+              : 'This run stopped before it sent a report, so the workflow that asked for it gets no result. Run the workflow again for a new one.')
             : h('p', null, 'Work in progress is committed and pushed to the branch before a stop. Comment ', h('code', null, '/woodshed …'), ` on ${W.ref(s)} to start a new session on the same branch.`),
       h('dl', null, facts.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
       // Only an admin and whoever started the run read it; the console answers anyone else 403, so the fold is not drawn for them.

@@ -44,6 +44,11 @@ export function isReview(session) {
   return Boolean(session.review);
 }
 
+/** @returns {boolean}  whether a GitHub Actions workflow started the session (workflowRuns.mjs), to run its prompt and report back */
+export function isWorkflow(session) {
+  return Boolean(session.workflow);
+}
+
 /** @returns {boolean}  whether the session holds, or waits for, one of the shared slots */
 function takesSharedSlot(session) {
   return !session.owner && !isAsk(session);

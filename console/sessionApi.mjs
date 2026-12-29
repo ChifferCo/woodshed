@@ -111,7 +111,8 @@ import { MAX_SETTINGS_BYTES, parseSyncBody } from './claudeSettings.mjs';
 import { conversationKey, sessionHomeName } from './homes.mjs';
 import { MAX_QA_LOG_BYTES, MAX_QA_SCREENSHOTS, MAX_QA_SCREENSHOT_BYTES, MAX_QA_VIDEOS, MAX_QA_VIDEO_BYTES, MAX_REPORT_CHARS, QA_SCREENSHOT_NAME_RE, isWebm, parseQaReport } from './qaSessions.mjs';
 import { MAX_QA_POSTER_BYTES, isPng } from './qaRecordings.mjs';
-import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, planStarter, runsCodex } from './sessions.mjs';
+import { ACTIVE_STATUSES, START_STEPS, isAsk, isQa, isReview, isWorkflow, planStarter, runsCodex } from './sessions.mjs';
+import { parseWorkflowReport } from './workflowRuns.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 import { MAX_CONVERSATION_BYTES, parseSavedConversation } from '../shared/savedConversation.mjs';
 import agents from '../shared/agents.cjs';
@@ -335,7 +336,7 @@ export function createSessionApi({
     }
     // Its own token, not the session token (sessionStarts.mjs).
     if (sessionStarts?.isPath(pathname)) return sessionStarts.handle(req, res);
-    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/qa-screenshot', '/review-report', '/egress', '/state-changed'];
+    const routes = ['/codex-auth', '/agent-auth', '/github-token', '/settings', '/repo-settings', '/home', '/home/restore', '/conversation', '/progress', '/claude-settings', '/attachments', '/answer', '/issues', '/qa-report', '/qa-log', '/review-log', '/qa-video', '/qa-poster', '/qa-screenshot', '/review-report', '/workflow-report', '/egress', '/state-changed'];
     const read = req.method === 'GET' && pathname === '/image-builds';
     if (!read && (req.method !== 'POST' || !routes.includes(pathname))) return reply(res, 404, { error: 'not found' });
     const session = sessionForAuthorization(req.headers.authorization, fleet.sessions());
@@ -365,6 +366,7 @@ export function createSessionApi({
     if (pathname === '/qa-poster') return qaRecordingReply(req, res, session, fleet, POSTER);
     if (pathname === '/qa-screenshot') return qaRecordingReply(req, res, session, fleet, SCREENSHOT);
     if (pathname === '/review-report') return reviewReportReply(req, res, session, fleet);
+    if (pathname === '/workflow-report') return workflowReportReply(req, res, session, fleet);
     if (pathname === '/egress') return egressReply(req, res, session, egress);
     if (pathname === '/attachments') {
       if (!attachments || !(await attachments.has(session.id))) {
@@ -383,7 +385,7 @@ export function createSessionApi({
     // A private session acts as its owner. Their own token reaches every repo the App is on that they can write to; the
     // project file's githubAccess says whether the session gets it as it is (`full`) or scoped by GitHub to the project's
     // repo (`repo`), for a repo whose content outsiders write. Read from its default branch, as the console's other gates are.
-    const readOnly = isAsk(session) || isQa(session) || isReview(session);
+    const readOnly = isAsk(session) || isQa(session) || isReview(session) || isWorkflow(session);
     const access = session.owner && githubUser && !readOnly ? await accessFor(session, own) : null;
     const ownerToken = access === 'full';
     // A coding session on a project that allows it gets workflows: write, organization_projects: write or both on top,
@@ -975,6 +977,12 @@ function reviewReportReply(req, res, session, fleet) {
   });
 }
 
+function workflowReportReply(req, res, session, fleet) {
+  return reportReply(req, res, session, {
+    kind: 'workflow', mine: isWorkflow(session), sent: Boolean(session.workflow?.reported), parse: parseWorkflowReport, finish: fleet.workflowFinished,
+  });
+}
+
 // A QA or review session's one report: read whole, parsed, then handed to the fleet, which posts it and stops the session.
 async function reportReply(req, res, session, { kind, mine, sent, parse, finish }) {
   if (!mine || !finish) {
@@ -1068,7 +1076,7 @@ async function conversationReply(req, res, session, { homes, userSettings, fleet
     return reply(res, 404, { error: 'this console keeps no Claude homes' });
   }
   // Their Chat is not read once they end: a question's thread is in Slack, a QA run's and a review's on GitHub.
-  if (isAsk(session) || isQa(session) || isReview(session)) {
+  if (isAsk(session) || isQa(session) || isReview(session) || isWorkflow(session)) {
     req.resume();
     return reply(res, 404, { error: 'this session keeps no conversation' });
   }

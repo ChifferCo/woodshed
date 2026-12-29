@@ -519,6 +519,9 @@ is not repeated, since it posts to Slack. On SIGTERM, which Docker sends before 
 certificate being made finish, and exits within 7 s, inside Docker's 10: it logs `console: stopping`, then
 `console: stopped`. Terminals and tunnels are cut and reconnect.
 
+A repo's GitHub Actions workflow can also start a session, with its OIDC token and no issue: the project file's
+`workflowSessions` (docs/reference.md, "A session from a GitHub Actions workflow"; `workflowRuns.mjs`).
+
 ## Session states
 
 The rail and the Shared page group shared sessions by state, and the Shared

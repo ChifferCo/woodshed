@@ -88,6 +88,10 @@
 #                        and fetch off, woodshed-prod on, no plugin or dependency installs, tainted.md in its rules
 #   WOODSHED_EGRESS_PROXY  the console's egress proxy (console/egressProxy.mjs): a tainted session's way out, and on AWS
 #                        a guarded session's from the start (its network reaches nothing else)
+#   SESSION_MODE=workflow  a run a GitHub Actions workflow asked for (console/workflowRuns.mjs): the default branch, its own
+#                        databases and app, a read-only GitHub token. session/workflow.sh runs the prompt in the file
+#                        WORKFLOW_PROMPT_FILE, with WORKFLOW_INPUT (the workflow's JSON) after it, within WORKFLOW_MAX_USD
+#                        dollars; WORKFLOW_RUN is the calling run's URL
 #   SESSION_MODE=qa      QA of the pull request PR against its base branch QA_BASE (console/qaSessions.mjs): its branch,
 #                        its own databases and app, a read-only GitHub token. session/qa.sh runs in claude's pane in place
 #                        of claude, and sends the report to the console, which posts it on the pull request
@@ -1291,7 +1295,7 @@ promptFlag() {
 # settings (fetchOwnerSettings), or whose owner's Herdr makes its terminal (WOODSHED_HERDR_PARENT, below), and tmux
 # everywhere else: a shared session, a question, a review and a QA run.
 agentTerminal() {
-  case "${SESSION_MODE:-}" in ask | qa | review) echo tmux; return ;; esac
+  case "${SESSION_MODE:-}" in ask | qa | review | workflow) echo tmux; return ;; esac
   if [ "${SESSION_KIND:-}" = private ] && { [ "${OWNER_TERMINAL:-}" = herdr ] || [ "${WOODSHED_HERDR_PARENT:-}" = 1 ]; }; then
     echo herdr
   else
@@ -1376,6 +1380,10 @@ startAgent() {
     # After statusd's port is open: the run asks it for the app's port and to start the app. Working from the start.
     touch /tmp/qa-running
     agentRun "until curl -s -o /dev/null http://127.0.0.1:\${STATUSD_PORT:-7682}/; do sleep 1; done; SESSION_DIR=$SESSION_DIR bash $SESSION_DIR/qa.sh"
+  elif [ "${SESSION_MODE:-}" = workflow ]; then
+    # After statusd's port is open, as a QA run: working from the start, and the app can be started through it.
+    touch /tmp/qa-running
+    agentRun "until curl -s -o /dev/null http://127.0.0.1:\${STATUSD_PORT:-7682}/; do sleep 1; done; SESSION_DIR=$SESSION_DIR bash $SESSION_DIR/workflow.sh"
   elif [ "${SESSION_MODE:-}" = review ]; then
     # The review reads the diff and sends its verdict to the console; no app, so it does not wait on statusd.
     touch /tmp/review-running
@@ -1573,6 +1581,8 @@ runSession() {
   # Resume reopens claude's own conversation, which already holds the task. Any other agent always writes its prompt.
   if [ "${SESSION_MODE:-}" = qa ]; then
     log "Prompt skipped" "(QA: session/qa.sh runs the QA prompts)"
+  elif [ "${SESSION_MODE:-}" = workflow ]; then
+    log "Prompt skipped" "(workflow: session/workflow.sh reads the project file's prompt)"
   elif [ "${SESSION_MODE:-}" = review ]; then
     log "Prompt skipped" "(review: session/review.sh runs the review prompt)"
   elif [ "${AGENT:-claude}" = claude ] && resumable; then

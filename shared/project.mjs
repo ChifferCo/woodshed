@@ -62,7 +62,7 @@ export function checkoutDir(repo) {
 
 // Each section's fields, by its path ('' is the file): project.reference.yaml writes each one, which a test checks.
 export const PROJECT_FIELDS = Object.freeze({
-  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'githubAccess', 'githubWorkflows', 'githubProjects', 'rules', 'setup', 'pullRequests'],
+  '': ['version', 'dependencies', 'env', 'envFiles', 'databases', 'services', 'app', 'apps', 'editor', 'consoleLinks', 'workflowLinks', 'workflowSessions', 'githubAccess', 'githubWorkflows', 'githubProjects', 'rules', 'setup', 'pullRequests'],
   dependencies: ['installs'],
   'dependencies.installs': ['dir', 'files', 'command', 'output'],
   envFiles: ['path', 'secret', 'defaults', 'overrides'],
@@ -79,6 +79,7 @@ export const PROJECT_FIELDS = Object.freeze({
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
   workflowLinks: ['label', 'workflow'],
+  workflowSessions: ['workflow', 'events', 'prompt', 'maxUsd', 'perDay', 'whenRunning'],
   'pullRequests.autoMerge': ['enabled', 'tiers', 'paths', 'holdPaths', 'qaSkipPaths'],
 });
 
@@ -643,10 +644,36 @@ function workflowLinks(value) {
   return all;
 }
 
+// What a new run does while the workflow's last one still runs.
+export const WHEN_RUNNING = Object.freeze(['refuse', 'replace']);
+
+function workflowSession(value, field) {
+  const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { perDay: 5, whenRunning: 'refuse' });
+  if (typeof w.workflow !== 'string' || !WORKFLOW_FILE.test(w.workflow)) fail(`${field}.workflow must be a workflow file, as .github/workflows/deploy.yml`);
+  if (!Array.isArray(w.events) || !w.events.length || !w.events.every((e) => typeof e === 'string' && /^[a-z_]+$/.test(e))) {
+    fail(`${field}.events must list the events that may start it, such as workflow_run`);
+  }
+  // Its workflow file is then the pull request's own, never the default branch's, which the console requires.
+  if (w.events.includes('pull_request')) fail(`${field}.events cannot list pull_request: such a run uses the pull request's workflow file, not the default branch's`);
+  if (typeof w.maxUsd !== 'number' || !(w.maxUsd > 0 && w.maxUsd <= 1000)) fail(`${field}.maxUsd must be a number of dollars above 0, at most 1000`);
+  if (!Number.isInteger(w.perDay) || w.perDay < 1 || w.perDay > 100) fail(`${field}.perDay must be a whole number from 1 to 100`);
+  if (!WHEN_RUNNING.includes(w.whenRunning)) fail(`${field}.whenRunning must be one of ${WHEN_RUNNING.join(', ')} (it is ${JSON.stringify(w.whenRunning)})`);
+  return { workflow: w.workflow, events: [...w.events], prompt: repoPath(w.prompt, `${field}.prompt`), maxUsd: w.maxUsd, perDay: w.perDay, whenRunning: w.whenRunning };
+}
+
+// The GitHub Actions workflows that may start a session (console/workflowRuns.mjs): nothing else may.
+function workflowSessions(value) {
+  const all = list(value, 'workflowSessions', workflowSession);
+  const files = all.map((w) => w.workflow);
+  const twice = files.filter((v, i) => files.indexOf(v) !== i);
+  if (twice.length) fail(`workflowSessions names ${[...new Set(twice)].join(', ')} more than once`);
+  return all;
+}
+
 // Only `version` must be written: everything else left out is none.
 const TOP_DEFAULTS = {
   dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: null, editor: false, consoleLinks: true, workflowLinks: null,
-  githubAccess: 'full', githubWorkflows: 'none', githubProjects: 'none', rules: null, setup: null, pullRequests: null,
+  workflowSessions: [], githubAccess: 'full', githubWorkflows: 'none', githubProjects: 'none', rules: null, setup: null, pullRequests: null,
 };
 
 /**
@@ -680,6 +707,7 @@ export function parseProject(raw) {
     editor: boolean(project.editor, 'editor'),
     consoleLinks: boolean(project.consoleLinks, 'consoleLinks'),
     workflowLinks: nullable(project.workflowLinks, 'workflowLinks', workflowLinks),
+    workflowSessions: workflowSessions(project.workflowSessions),
     githubAccess: githubAccess(project.githubAccess),
     githubWorkflows: githubWorkflows(project.githubWorkflows),
     githubProjects: githubProjects(project.githubProjects),
@@ -692,7 +720,7 @@ export function parseProject(raw) {
 /** What a repo with no project file gets: Woodshed's own rules, and nothing else. */
 export const EMPTY_PROJECT = Object.freeze({
   version: PROJECT_VERSION, dependencies: { installs: [] }, env: {}, envFiles: [], databases: [], services: [], app: null, apps: [], editor: false, consoleLinks: true,
-  workflowLinks: null, githubAccess: 'full', githubWorkflows: 'none', githubProjects: 'none', rules: null, setup: null, pullRequests: null,
+  workflowLinks: null, workflowSessions: [], githubAccess: 'full', githubWorkflows: 'none', githubProjects: 'none', rules: null, setup: null, pullRequests: null,
 });
 
 // The default branch's copy, or null when it has no such file. Anything else git fails on (no remote branch, not a

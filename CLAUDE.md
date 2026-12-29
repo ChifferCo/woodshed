@@ -271,6 +271,13 @@ URL on top of each env file's Repo settings values
   or `/woodshed` comments off, or name its label otherwise than `woodshed`: the console logs `fleet: trigger ignored,
   the repo turns it off`, and `repoTriggers: changed` with who changed it. A label of another name is not this repo's
   and starts nothing.
+- **A GitHub Actions workflow gets no session, or no result** (docs/reference.md, "A session from a GitHub Actions
+  workflow"). The job's step prints the console's answer, and the console logs `workflowRuns: refused` with `why`,
+  `repository`, `workflowRef` and `event`: the file is not under the default branch's `workflowSessions` (read every 10
+  minutes), the run is from another branch, the event is not listed, the token's audience is not the console's public
+  URL, or a cap. `workflowRuns: run started` gives the session, and `fleet: workflow run finished` or `ended without a
+  report` how it went; `slack: workflow result posted` the Slack line. In the session, the terminal shows the run
+  (`[workflow …]` lines) and `.workflow/run.jsonl` what claude did.
 - **A shared session is Unassigned, or has the wrong person.** The console logs `fleet: session starts unassigned, its
   starter cannot be assigned` when the label or comment came from someone whose People role is Contributor or Private only (Can be assigned off), and `fleet:
   session assigned` with `from`, `to`, `by` and `how` (`label`, `comment`, `console`, `take it`, `hand over`, `unassign`) on every
