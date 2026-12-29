@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readMemoryRoom } from '../usage.mjs';
 import { isGithubWrite, sectionOf, withoutPullRequest, writesAllowed } from './policy.mjs';
 
 /** statusd mounts the shed's routes here; the console maps /review and /reviews/... to this prefix. */
@@ -106,7 +107,7 @@ async function loadShed(repoDir) {
 /**
  * @param {{repoDir: string, sessionId: string, sessionKind?: string, agent?: string, model?: string, effort?: string, load?: typeof loadShed, now?: () => number,
  *          checkoutPull?: (repoDir: string) => Promise<{number: number, state: string, baseRefName: string|null}|null>,
- *          checkoutBranch?: (repoDir: string) => Promise<string>, pullWorktreesDir?: string}} opts
+ *          checkoutBranch?: (repoDir: string) => Promise<string>, pullWorktreesDir?: string, memoryRoom?: () => number}} opts
  *   `checkoutPull`: the pull request of the branch checked out (gh's by default), for its base and the page's switch
  * @returns {{handle: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<boolean>}}
  */
@@ -114,6 +115,7 @@ export function createReviewHost({
   repoDir, sessionId, sessionKind = process.env.SESSION_KIND,
   agent, model, effort,
   load = loadShed, now = Date.now, checkoutPull = ghCheckoutPull, checkoutBranch = gitBranch, pullWorktreesDir = PULL_WORKTREES_DIR,
+  memoryRoom = readMemoryRoom,
 }) {
   const sessionName = `claude-${sessionId}`;
   let shed = null;
@@ -216,6 +218,8 @@ export function createReviewHost({
     const ctx = {
       reqId, repoRoot: repoDir, readPrImage,
       reviewAgent: { agent, model, effort },
+      // Whether the Q&A may run beside the analysis rather than after it.
+      memoryRoom,
       json: (r, status, body) => json(r, status, withReviews(writable === false ? withoutPullRequest(body) : body)),
       log: (event, fields) => console.log(`review: ${event}`, fields),
       worktreePathFor: (name) => (name === sessionName ? repoDir : path.join(pullWorktreesDir, name)),

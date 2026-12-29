@@ -433,7 +433,8 @@ and uses that same credential for the contents read.
 
 - **Q&A generates questions and answers from the reviewed code.** The shed starts it when the review opens, with
   the analysis, and when a take or Re-review starts a new diff's analysis. The page and terminal join or keep that run
-  with `POST /reviews/<session>/qa?first=1`. Each round generates complete pairs in one call. Claude gets a bounded
+  with `POST /reviews/<session>/qa?first=1`. It runs beside the analysis while the host's `memoryRoom` says there is
+  memory for both (`MIN_ROOM_BESIDE_BYTES`, jobs.mjs), else after it. Each round generates complete pairs in one call. Claude gets a bounded
   saved diff excerpt and Read, Grep and Glob in a copy of the tree the diff was taken from (`snapshot`, the
   scratch index's `write-tree` for a worktree review, held from gc by `refs/woodshed-qa/<session>/<tree>` (one ref per tree, pruned to the one the record names) until the review
   is removed, or the head commit), whose blobs are written as git stores them

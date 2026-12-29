@@ -94,7 +94,7 @@ let inflightCheckouts = 0;
 function startReviewJob(ctx, { files, ...spec }) {
   const options = ctx.reviewAgent;
   return startJob({
-    ...spec, ...options, log: ctx.log, readMeminfo: ctx.readMeminfo,
+    ...spec, ...options, log: ctx.log, readMeminfo: ctx.readMeminfo, memoryRoom: ctx.memoryRoom,
     files: options?.agent === 'codex' ? (files ?? readDiff(spec.session)?.files) : undefined,
   });
 }

@@ -28,27 +28,24 @@ import {
   listReviewSessions,
 } from './store.mjs';
 
-// One analysis at a time, one explain alongside it. Three concurrent `claude`
-// processes would be well over a gigabyte on top of the interactive sessions
-// the box exists to run.
-//
-// So the limit is per SLOT, not per kind: counted per kind, every kind added
-// (the chat, then the Q&A) was another process alongside. The Q&A shares the
-// analysis's slot, being background work nobody is waiting on a sentence of;
-// the chat shares the explain's, so a question someone typed never queues
+// Two slots, background and interactive, not one per kind: counted per kind,
+// every kind added (the chat, then the Q&A) was another process alongside. The
+// chat shares the explain's slot, so a question someone typed never queues
 // behind a Q&A round. A question a reader types into the Q&A (`qa-ask`) is
 // someone waiting, so it goes in the explain's slot, with its timeout.
-const MAX_ANALYSIS_JOBS = 1;
-const MAX_EXPLAIN_JOBS = 1;
+//
+// The analysis and the Q&A are the background slot, one of each at most. Both
+// start as the review opens, and a Q&A that waited for the analysis spent more
+// than half of the time to its first question in the queue (25 of 40 s,
+// measured), so they run together where the caller says there is memory for
+// both (`memoryRoom`). Where there is not, or it cannot say, one waits for the
+// other.
 const BACKGROUND_KINDS = ['analysis', 'qa'];
 
 function slotOf(kind) {
   return BACKGROUND_KINDS.includes(kind) ? 'background' : 'interactive';
 }
 
-function limitOf(kind) {
-  return slotOf(kind) === 'background' ? MAX_ANALYSIS_JOBS : MAX_EXPLAIN_JOBS;
-}
 const MAX_QUEUED = 4;
 
 const ANALYSIS_TIMEOUT_MS = 10 * 60_000;
@@ -59,6 +56,10 @@ const QA_TIMEOUT_MS = 6 * 60_000;
 // Below this the box is already in trouble and spawning a ~400 MB model
 // process is the wrong thing to do. Surfaced as a 503, not a silent stall.
 export const MIN_AVAILABLE_BYTES = 900 * 1024 * 1024;
+
+// The room a second background run needs: the floor above, and a whole `claude`
+// more, since the run it joins has often only just started and is still growing.
+export const MIN_ROOM_BESIDE_BYTES = MIN_AVAILABLE_BYTES + 500 * 1024 * 1024;
 
 // Enough for any explain answer's JSON envelope by a wide margin; a bound
 // rather than a target.
@@ -83,13 +84,22 @@ export function findJob(predicate) {
   return null;
 }
 
-/** Running jobs in the same slot as `kind`. */
-function activeCount(kind) {
-  let n = 0;
-  for (const job of jobs.values()) {
-    if (slotOf(job.kind) === slotOf(kind) && job.phase === 'running') n += 1;
+/** Whether `job` may run now, beside what is running in its slot. */
+function mayRun(job) {
+  const beside = [...jobs.values()].filter((j) => j.phase === 'running' && slotOf(j.kind) === slotOf(job.kind));
+  if (!beside.length) return true;
+  if (slotOf(job.kind) !== 'background' || beside.some((j) => j.kind === job.kind)) return false;
+  return roomNow(job.memoryRoom) >= MIN_ROOM_BESIDE_BYTES;
+}
+
+/** Bytes the caller says are free, 0 when it cannot say: a second run is never started on a guess. */
+function roomNow(memoryRoom) {
+  try {
+    const bytes = memoryRoom?.();
+    return typeof bytes === 'number' && !Number.isNaN(bytes) ? bytes : 0;
+  } catch {
+    return 0;
   }
-  return n;
 }
 
 /**
@@ -114,12 +124,10 @@ export function availableBytes(readMeminfo) {
  * Queue or start a review model run.
  *
  * @param {{kind: 'analysis'|'explain'|'chat'|'qa'|'qa-ask', session: string, argv: string[], cwd: string,
- *          log: Function, onLine?: Function, agent?: string, model?: string, effort?: string, files?: object[]}} spec
+ *          log: Function, onLine?: Function, memoryRoom?: () => number|null, agent?: string, model?: string, effort?: string, files?: object[]}} spec
  * @returns {{ok: true, job: object} | {ok: false, status: number, error: string}}
  */
-export function startJob({ kind, session, argv, cwd, log, onLine, readMeminfo, agent, model, effort, files }) {
-  const limit = limitOf(kind);
-
+export function startJob({ kind, session, argv, cwd, log, onLine, readMeminfo, memoryRoom, agent, model, effort, files }) {
   if (availableBytes(readMeminfo) < MIN_AVAILABLE_BYTES) {
     return {
       ok: false,
@@ -141,6 +149,7 @@ export function startJob({ kind, session, argv, cwd, log, onLine, readMeminfo, a
     cwd,
     log,
     onLine,
+    memoryRoom,
     phase: 'queued',
     startedAt: null,
     queuedAt: Date.now(),
@@ -162,7 +171,7 @@ export function startJob({ kind, session, argv, cwd, log, onLine, readMeminfo, a
   });
   jobs.set(job.jobId, job);
 
-  if (activeCount(kind) >= limit) {
+  if (!mayRun(job)) {
     if (queue.length >= MAX_QUEUED) {
       jobs.delete(job.jobId);
       return { ok: false, status: 429, error: 'too many reviews queued — try again shortly' };
@@ -444,9 +453,12 @@ function finish(job, { error }) {
 function drain() {
   for (let i = 0; i < queue.length; i += 1) {
     const next = queue[i];
-    if (activeCount(next.kind) >= limitOf(next.kind)) continue;
+    if (!mayRun(next)) continue;
     queue.splice(i, 1);
     launch(next);
+    // One end can make room for two, an analysis and a Q&A. From the start
+    // again: a launch that fails at once has drained the queue under this loop.
+    drain();
     return;
   }
 }
@@ -468,7 +480,7 @@ export function cancelJobsForSession(session, reason = 'the review session was k
       child.kill('SIGTERM');
       // Escalate, the way the timeout path does. A cancelled job keeps its
       // concurrency slot until the child actually closes, and with
-      // MAX_ANALYSIS_JOBS at 1 that means a child ignoring SIGTERM leaves the
+      // one analysis at a time that means a child ignoring SIGTERM leaves the
       // replacement review queued behind a run nobody wants — self-healing
       // only when ANALYSIS_TIMEOUT_MS fires ten minutes later.
       setTimeout(function hard() {

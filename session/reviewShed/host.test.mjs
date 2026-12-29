@@ -168,6 +168,15 @@ test('opening the review starts the Q&A with the analysis, once in the container
   assert.deepEqual([done.analyses, done.qas], [[], ['claude-0a1b2c3d']]);
 });
 
+test('the shed is handed the session\'s memory room, which lets the Q&A run beside the analysis', async (t) => {
+  let given;
+  const shed = fakeShed({ account: 'octocat' });
+  const load = async () => ({ ...(await shed.load()), startReviewQaIfNone: ({ ctx }) => { given = ctx.memoryRoom(); return true; } });
+  const call = await serve(t, createReviewHost({ repoDir: '/work/x', sessionId: '0a1b2c3d', sessionKind: 'private', load, memoryRoom: () => 1234 }));
+  await call('GET', '/shed-review/reviews/claude-0a1b2c3d');
+  assert.equal(given, 1234);
+});
+
 test('a Q&A that cannot be started on opening is logged, and the review still opens', async (t) => {
   const broken = fakeShed({ account: 'a', created: true, qaThrows: true });
   const call = await serve(t, createReviewHost({ repoDir: '/w', sessionId: '0a1b2c3d', sessionKind: 'private', load: broken.load }));
