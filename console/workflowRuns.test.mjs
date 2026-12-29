@@ -90,7 +90,9 @@ test('a run that ended without a report reads as no result', async (t) => {
   assert.equal(started.body.url, null, 'consoleLinks: false names no console address');
   Object.assign(sessions[0], { status: 'failed', error: 'the image was not found\nmore' });
   const res = await call('GET', '/api/workflow-runs/00000001', { bearer: token() });
-  assert.deepEqual([res.body.status, res.body.conclusion, res.body.report], ['done', 'error', 'The run ended without a report: the image was not found']);
+  assert.deepEqual([res.body.status, res.body.conclusion, res.body.report], ['done', 'error', 'The session failed to start. The console shows why.']);
+  Object.assign(sessions[0], { status: 'stopped', stopReason: 'idle' });
+  assert.equal((await call('GET', '/api/workflow-runs/00000001', { bearer: token() })).body.report, 'The run ended without a report: idle');
 });
 
 test('only the listed file, on the default branch, for a listed event, with GitHub\'s own token', async (t) => {

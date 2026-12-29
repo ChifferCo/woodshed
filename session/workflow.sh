@@ -45,7 +45,9 @@ sendReport() {
   local body code
   body=$(mktemp)
   # The job summary of a public repo is public: scrubbed by value and pattern, as a run's log is.
-  head -c "$MAX_REPORT_BYTES" "$2" | node "$RUN_LOG" --redact > "$DIR/report.sent.md" || printf '(The report could not be scrubbed for secrets, so it is not sent.)\n' > "$DIR/report.sent.md"
+  # Scrubbed whole, then cut: a secret the cut split would no longer match.
+  if node "$RUN_LOG" --redact < "$2" > "$DIR/report.scrubbed.md"; then head -c "$MAX_REPORT_BYTES" "$DIR/report.scrubbed.md" > "$DIR/report.sent.md"
+  else printf '(The report could not be scrubbed for secrets, so it is not sent.)\n' > "$DIR/report.sent.md"; fi
   jq -n --arg conclusion "$1" --rawfile report "$DIR/report.sent.md" --arg cost "${3:-}" \
     '{conclusion: $conclusion, report: $report, costUsd: ($cost | tonumber? // null)}' > "$body"
   code=$(printf 'header = "Authorization: Bearer %s"\n' "$SESSION_TOKEN" \

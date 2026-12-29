@@ -148,13 +148,23 @@ function exampleStep() {
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-in-image-'));
 try {
-  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\necho "[101,102]"\n', { mode: 0o755 });
+  // GitHub as the step reads it: an earlier deploy at `def5678`, and two commits since, a pull request each.
+  fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh
+case "$2" in
+  */actions/workflows/*) echo def5678 ;;
+  */compare/def5678...abc1234) printf '1111111\\nabc1234\\n' ;;
+  */commits/1111111/pulls) echo 101 ;;
+  */commits/abc1234/pulls) echo 102 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
   const summary = path.join(dir, 'summary.md');
   const step = spawn('bash', ['-c', exampleStep()], {
     cwd: dir,
     env: {
       PATH: `${dir}:${process.env.PATH}`, WOODSHED_URL: PUBLIC_URL, COMMIT: 'abc1234', GITHUB_REPOSITORY: REPO, GITHUB_STEP_SUMMARY: summary,
       ACTIONS_ID_TOKEN_REQUEST_URL: `${PUBLIC_URL}/_oidc?x=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'in-image', POLL_SECONDS: '5',
+      DEPLOY_WORKFLOW: '9', DEPLOY_NUMBER: '7', DEPLOY_BRANCH: 'main',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

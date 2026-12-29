@@ -15,6 +15,9 @@ printf '%s\\n' "$@" > "$FAKE_ARGS"
 case "$FAKE" in
   budget) echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":2.5}'; exit 1 ;;
   silent) echo '{"type":"result","subtype":"success","is_error":false,"result":"Looked, wrote nothing.","total_cost_usd":0.1}' ;;
+  long) { printf 'x%.0s' $(seq 1 59990); printf '%s\\n' "$SESSION_TOKEN"; } > .workflow/report.md
+     echo success > .workflow/conclusion
+     echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1}' ;;
   *) printf 'Cart total is wrong. token=%s\\n' "$SESSION_TOKEN" > .workflow/report.md
      echo failure > .workflow/conclusion
      echo '{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":1.5}' ;;
@@ -70,6 +73,12 @@ test('the run gives claude the prompt, the input and the budget, and sends its r
   assert.equal(report.costUsd, 1.5);
   assert.match(report.report, /Cart total is wrong/);
   assert.doesNotMatch(report.report, /session-token-0123456789abcdef/);
+});
+
+test('a secret across the report\'s size limit is scrubbed before the cut', async (t) => {
+  const { report } = await run(t, { fake: 'long' });
+  assert.equal(report.report.length <= 60_000, true);
+  assert.doesNotMatch(report.report, /session-to/);
 });
 
 test('a run over its budget, one with no conclusion, and a missing prompt are no result', async (t) => {

@@ -132,8 +132,11 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     const { reported, conclusion, report, costUsd } = session.workflow;
     if (reported) return { status: 200, body: { id, status: 'done', conclusion, report, costUsd, url } };
     if (ACTIVE_STATUSES.has(session.status)) return { status: 200, body: { id, status: session.status, conclusion: null, report: null, costUsd: null, url } };
-    const why = String(session.stopReason ?? session.error ?? 'it stopped without a report').split('\n')[0];
-    return { status: 200, body: { id, status: 'done', conclusion: 'error', report: `The run ended without a report: ${why}`, costUsd: null, url } };
+    // A failed start's error is the launcher's own words, which can name the installation's account: the workflow's job
+    // summary may be public, so the console alone shows it.
+    const why = session.status === 'failed' ? 'The session failed to start. The console shows why.'
+      : `The run ended without a report: ${String(session.stopReason ?? 'it stopped').split('\n')[0]}`;
+    return { status: 200, body: { id, status: 'done', conclusion: 'error', report: why, costUsd: null, url } };
   }
 
   async function readInput(req) {

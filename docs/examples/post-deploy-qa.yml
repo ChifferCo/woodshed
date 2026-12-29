@@ -13,6 +13,7 @@ permissions:
   contents: read
   id-token: write # the job's OIDC token, which the console checks
   pull-requests: read
+  actions: read # the deploy's earlier runs, to find what this one added
 
 jobs:
   qa:
@@ -25,17 +26,35 @@ jobs:
           WOODSHED_URL: ${{ vars.WOODSHED_URL }}
           COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
+          # The deploy run that started this one; empty on workflow_dispatch.
+          DEPLOY_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          DEPLOY_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
+          # Tokens go to curl on stdin (-K -), never in its arguments, which others on the runner can read.
+          bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
           # A new token for each call: GitHub's last a few minutes, and one token starts one run.
           token() {
-            curl -sS --fail-with-body -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$WOODSHED_URL" | jq -r .value
+            bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              | curl -sS --fail-with-body -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$WOODSHED_URL" | jq -r .value
           }
-          prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/pulls" --jq '[.[].number]')
+          # Every commit since the last deploy that succeeded, so a deploy of several merges is tested whole.
+          # On workflow_dispatch, or with no earlier deploy, the one commit.
+          previous=''
+          if [ -n "${DEPLOY_WORKFLOW:-}" ]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$DEPLOY_WORKFLOW/runs?branch=$DEPLOY_BRANCH&status=success&per_page=50" \
+              --jq "[.workflow_runs[] | select(.run_number < $DEPLOY_NUMBER)][0].head_sha // empty")
+          fi
+          commits=$COMMIT
+          if [ -n "$previous" ] && [ "$previous" != "$COMMIT" ]; then
+            commits=$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$COMMIT" --jq '.commits[].sha')
+          fi
+          prs=$(for sha in $commits; do gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '.[].number'; done | jq -s -c unique)
           body=$(jq -n --arg commit "$COMMIT" --argjson prs "$prs" '{input: {commit: $commit, pullRequests: $prs}}')
-          code=$(curl -sS -o run.json -w '%{http_code}' -X POST "$WOODSHED_URL/api/workflow-runs" \
-            -H "Authorization: Bearer $(token)" -H 'content-type: application/json' --data "$body")
+          jwt=$(token)
+          code=$(bearer "$jwt" | curl -sS -K - -o run.json -w '%{http_code}' -X POST "$WOODSHED_URL/api/workflow-runs" \
+            -H 'content-type: application/json' --data "$body")
           if [ "$code" != 202 ]; then
             echo "::error::Woodshed did not start a session ($code): $(jq -r '.error // empty' run.json)"
             exit 1
@@ -45,7 +64,8 @@ jobs:
           misses=0
           while :; do
             sleep "${POLL_SECONDS:-30}"
-            code=$(curl -sS -o run.json -w '%{http_code}' -H "Authorization: Bearer $(token)" "$WOODSHED_URL/api/workflow-runs/$id") || code=000
+            jwt=$(token)
+            code=$(bearer "$jwt" | curl -sS -K - -o run.json -w '%{http_code}' "$WOODSHED_URL/api/workflow-runs/$id") || code=000
             if [ "$code" = 200 ]; then
               misses=0
               [ "$(jq -r .status run.json)" != done ] || break
