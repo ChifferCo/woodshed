@@ -22,6 +22,9 @@
 //   GET  /api/sessions/<id>/transcript      woodshed session read and send --wait: its conversation, as the Chat tab
 //                                           reads it. Never a session that has seen production data, whose conversation
 //                                           is read on the console only, as `woodshed tunnel` never opens one
+//   GET  /api/sessions/<id>/inbox           woodshed session inbox: what the session left for this very sign-in, and for
+//   POST /api/sessions/<id>/inbox/confirm   no other of the person's (sessionInbox.mjs), and that it was read. The
+//                                           token's alone: the page has no such route
 //   POST /api/sessions/<id>/rename          woodshed session rename: the name every page shows, as the title's rename
 //                                           (server.mjs, viewAction), for whoever can see the session
 //   POST /api/sessions/<id>/app/start|stop  woodshed session app: Start app and Stop app, for whoever may on the page.
@@ -85,7 +88,12 @@ export const CLI_CLAUDE_TOKEN_PATH = '/api/my/claude-token';
 /** woodshed session show (pageLayout.mjs): the command line's token alone. */
 export const CLI_SHOW_PATH = '/api/cli/show';
 
+/** woodshed session inbox (sessionInbox.mjs): the command line's token alone. */
+export const CLI_INBOX_RE = /^\/api\/sessions\/([0-9a-f]{8})\/inbox(\/confirm)?$/;
+
 const ROUTES = [
+  ['GET', /^\/api\/sessions\/[0-9a-f]{8}\/inbox$/],
+  ['POST', /^\/api\/sessions\/[0-9a-f]{8}\/inbox\/confirm$/],
   ['POST', /^\/api\/cli\/show$/],
   ['GET', /^\/api\/sessions$/],
   ['GET', /^\/api\/my\/projects$/],
@@ -143,7 +151,7 @@ export async function handleCliCall({ req, res, url, cli, reply, read, write }) 
   const { signedIn, error } = await cli.authenticate(req.headers);
   if (!signedIn) return reply(res, 401, { error });
   const { id, login } = signedIn;
-  if (req.method === 'GET') return read(req, res, url, login);
+  if (req.method === 'GET') return read(req, res, url, login, signedIn);
   // Writes only: the start's wait reads the list every few seconds.
   console.log('cliSessions: call', { login, token: id, path: pathname });
   // The sign-in itself too: a settings change waits on its person's yes, which names the sign-in that asked.

@@ -1598,6 +1598,34 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
   shows its copy, until it is sent a message or works again after the turn it asked in (`fleet.noteQuestion`,
   `askedAt`). The person answers through the session it asked, which passes it on, or in the asking session's own Chat.
 
+**An inbox for an agent outside Woodshed.** An agent on the person's computer, or in an app its person connected over
+MCP, calls the console with a command line sign-in, and a session has no way to call it. So its answers wait on the
+console until that agent asks (`console/sessionInbox.mjs`):
+
+- `woodshed session new --inbox` and `session send --inbox` make the sign-in that called the session's return address,
+  and tell its agent how to answer: `woodshed-session reply --inbox "<message>"` (`POST /inbox` on the session API),
+  with `--question` when it waits for the answer. A plain `reply` goes there too when no session started this one and
+  the person has no orchestrator on.
+- `woodshed session inbox <id> [--wait]` reads the messages (`GET /api/sessions/<id>/inbox`), and `--after <n>` says
+  which it has, which drops them (`POST …/inbox/confirm`). A read drops nothing, so an answer lost on its way is read
+  again.
+- **Who reads.** Each message is kept for the id of one sign-in, and a read gives those of the sign-in the call's own
+  token proved to be: no call names an inbox. Another sign-in of the same person's finds none, another person's gets a
+  404, and no page or session list carries them. An MCP connector that keeps a sign-in for each client it lets in so
+  keeps those clients apart; two chats of one client share its sign-in, and are told apart only by the session they ask
+  about.
+- **Who writes.** The session itself, on its start token, to the address the console recorded. Only a private coding
+  session has an inbox, and one that has seen production data, or is being locked down, neither writes to it nor has it
+  read.
+- **How long.** Until read, or its sign-in is revoked, which deletes its messages and the address; one that expired is
+  no address, and what it left goes with the next message. At most 20 wait for one sign-in in one session, and all go
+  with the session's record. A session handed off or made shared does not take its inbox along.
+- What a message says is the session's agent's: the reader takes it as information, not as its person's instructions.
+
+The console logs `sessionInbox: opened`, `message left` (with its number and `chars`, never its text) and `closed, its
+sign-in ended`, and `sessionStarts: refused` with `action: 'inbox'` and the `status`: 404 is no address, or a sign-in
+that ended. A session whose image is from before `reply --inbox` says `unknown option --inbox`: start a new one.
+
 **Helpers beside a session's own agent.** For a side task of the same work, in the same checkout and branch, a session
 starts an agent beside its own, as **+ Another agent** does, instead of a session: `woodshed-session agent new
 "<prompt>" [--agent claude|codex] [--wait]`, then `agent list`, `agent send <agent-N> "<message>" [--wait]`, `agent read

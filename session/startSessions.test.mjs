@@ -141,6 +141,20 @@ test('reply from a session its person started goes to their orchestrator, a ques
   assert.match(both.out.stdout, /^Sent to session aaaa0001\n/);
 });
 
+test('reply --inbox answers the agent outside, and so does reply with no session to answer', async () => {
+  const asked = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { sentAt: 'x', inbox: true }]] });
+  assert.equal(await run({ ...asked.args, argv: ['reply', '--inbox', '--question', 'Which', 'one?'] }), 0);
+  assert.deepEqual(asked.out.calls.map((c) => [c.method, new URL(c.url).pathname, c.body]), [['POST', '/inbox', { text: 'Which one?', question: true }]]);
+  assert.match(asked.out.stdout, /End your turn: its answer comes typed in here/);
+  const plain = io({ files: { '/tmp/token': TOKEN }, answers: [[200, { sessions: [], startedFrom: null, orchestrator: null, inbox: true }], [200, { inbox: true }]] });
+  assert.equal(await run({ ...plain.args, argv: ['reply', 'Done'] }), 0);
+  assert.equal(new URL(plain.out.calls[1].url).pathname, '/inbox');
+  const wrong = io({ files: { '/tmp/token': TOKEN } });
+  assert.notEqual(await run({ ...wrong.args, argv: ['reply', '--inbox', '--wait', 'x'] }), 0);
+  assert.notEqual(await run({ ...wrong.args, argv: ['send', 'c0c0c0c0', '--inbox', 'x'] }), 0);
+  assert.equal(wrong.out.calls.length, 0);
+});
+
 test('reply to an orchestrator that never ran goes to the console\'s own route, and names the one that started meanwhile', async () => {
   const unstarted = { id: null, title: 'Orchestrator', status: 'not started', notStarted: true };
   const held = io({ files: { '/tmp/token': TOKEN }, answers: [
