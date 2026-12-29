@@ -72,7 +72,8 @@ export async function readUsage(root = ROOT) {
 
 /**
  * The memory the session can still take, in bytes: what is left under the container's own limit, or on its machine
- * where that is less or there is no limit. Synchronous, as a review's job queue asks it while deciding what to start.
+ * where that is less or there is no limit. 0 when there is a limit and its use cannot be read. Synchronous, as a
+ * review's job queue asks it while deciding what to start.
  * @param {string} [root]  the cgroup's folder
  * @param {() => number} [machineFree]
  */
@@ -80,7 +81,10 @@ export function readMemoryRoom(root = ROOT, machineFree = os.freemem) {
   const read = (file) => { try { return readFileSync(`${root}/${file}`, 'utf8').trim(); } catch { return null; } };
   const left = (limit, used, stat, inactive) => {
     const [max, now] = [positive(read(limit)), positive(read(used))];
-    return max === null || now === null ? Infinity : max - now + (statField(read(stat), inactive) ?? 0);
+    // v1 says "no limit" with a number near 2^63.
+    if (max === null || max >= 2 ** 60) return Infinity;
+    // A limit whose use cannot be read leaves no room anyone can vouch for.
+    return now === null ? 0 : max - now + (statField(read(stat), inactive) ?? 0);
   };
   return Math.min(
     machineFree(),

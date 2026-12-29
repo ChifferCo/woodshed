@@ -480,7 +480,7 @@ export function cancelJobsForSession(session, reason = 'the review session was k
       child.kill('SIGTERM');
       // Escalate, the way the timeout path does. A cancelled job keeps its
       // concurrency slot until the child actually closes, and with
-      // MAX_ANALYSIS_JOBS at 1 that means a child ignoring SIGTERM leaves the
+      // one analysis at a time that means a child ignoring SIGTERM leaves the
       // replacement review queued behind a run nobody wants — self-healing
       // only when ANALYSIS_TIMEOUT_MS fires ten minutes later.
       setTimeout(function hard() {

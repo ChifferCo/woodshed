@@ -78,10 +78,14 @@ test('the room left is under the container\'s limit or the machine\'s, whichever
     'memory/memory.limit_in_bytes': `${8 * GB}`, 'memory/memory.usage_in_bytes': `${7 * GB}`, 'memory/memory.stat': `total_inactive_file ${2 * GB}\n`,
   });
   const unlimited = await tree({ 'memory.max': 'max', 'memory.current': `${7 * GB}` });
-  t.after(() => Promise.all([v2, v1, unlimited].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  const v2Unread = await tree({ 'memory.max': `${GB}` });
+  const v1Unread = await tree({ 'memory/memory.limit_in_bytes': `${GB}` });
+  t.after(() => Promise.all([v2, v1, unlimited, v2Unread, v1Unread].map((d) => fs.rm(d, { recursive: true, force: true }))));
   assert.equal(readMemoryRoom(v2, () => 100 * GB), 3 * GB);
   assert.equal(readMemoryRoom(v1, () => 100 * GB), 3 * GB);
   assert.equal(readMemoryRoom(v2, () => GB), GB, 'the machine has less than the limit leaves');
   assert.equal(readMemoryRoom(unlimited, () => 5 * GB), 5 * GB);
+  assert.equal(readMemoryRoom(v2Unread, () => 5 * GB), 0, 'a limit whose use cannot be read');
+  assert.equal(readMemoryRoom(v1Unread, () => 5 * GB), 0);
   assert.equal(readMemoryRoom('/no/such/dir', () => 5 * GB), 5 * GB);
 });
