@@ -1,0 +1,43 @@
+name: Desktop app
+
+# Checks the macOS app on a Mac when a pull request touches it: built as a release is, signed with a certificate made on
+# the spot, installed from its disk image, opened on the dev console and updated (desktop/checkMac.sh). It holds no
+# secret and releases nothing (desktop/README.md, "Releasing the macOS app").
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: [desktop/**, .github/workflows/desktop.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.16.0
+
+      - name: Build the app
+        working-directory: desktop
+        run: |
+          # Unsigned, for both kinds of Mac; it looks for updates on this machine, where the check serves one
+          npm ci --no-audit --no-fund
+          npx electron-builder --mac dir --universal --publish never -c.mac.identity=null -c.extraMetadata.updateFeed=http://127.0.0.1:8123/mac-update.json
+
+      - name: Sign, install, open and update it
+        run: |
+          # The release's own script with a throwaway certificate, then the app itself
+          desktop/checkMac.sh desktop/dist/mac-universal/Woodshed.app

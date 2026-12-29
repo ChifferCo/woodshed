@@ -10,8 +10,9 @@ a browser shows it, with three things a browser tab does not give:
   which `renderBadges.mjs` draws in the design system's `wait` yellow), with the same in words for screen readers.
 - **A window in cmd+tab / alt+tab** with Woodshed's mark, which keeps its size and place between starts.
 
-It holds no token and talks to nothing but the console you typed: you sign in on the console's own page, as in a
-browser, and the cookie stays in the app's profile.
+It holds no token and talks to nothing but the console you typed (and, in a released macOS app, the address its
+updates come from): you sign in on the console's own page, as in a browser, and the cookie stays in the app's
+profile.
 
 This folder is the only part of Woodshed with dependencies (Electron and electron-builder, as dev dependencies). The
 console, the sessions and the providers stay plain Node with none, and nothing outside this folder imports from it.
@@ -44,8 +45,9 @@ npm run dist -- --win         # NSIS installer
 npm run dist -- --linux       # AppImage and .deb
 ```
 
-They land in `dist/`. The builds are unsigned: macOS Gatekeeper and Windows SmartScreen warn on first open until the
-installation signs them (electron-builder's `CSC_LINK` and `CSC_KEY_PASSWORD`, and Apple's notarization).
+They land in `dist/`; the macOS ones run on Apple silicon and Intel alike. The builds are unsigned: macOS Gatekeeper and
+Windows SmartScreen warn on first open unless you sign them yourself (electron-builder's `CSC_LINK` and
+`CSC_KEY_PASSWORD`, and Apple's notarization). An app built this way never looks for updates.
 
 The icon, `icon.png`, is the console's mark (`shared/pwa.mjs`) on Apple's icon grid: a rounded tile with a margin and
 a shadow, since the Dock shows a PNG as it is and the web app's full-bleed square sits there as a box.
@@ -53,6 +55,46 @@ a shadow, since the Dock shows a PNG as it is and the web app's full-bleed squar
 
 Run from a checkout (`npm start`), macOS names the app Electron in the Dock's tooltip and the app menu: that name comes
 from Electron's own bundle, and only a built app (`npm run dist`) is called Woodshed there.
+
+## Releasing the macOS app
+
+A release is built unsigned, then signed, notarized and packaged by `releaseMac.sh`, which uses Apple's tools and Node
+alone: build on one machine and sign on another, and the one with the certificate runs no npm package. Everything is
+published by whoever releases it, at an https address of their own, `$HOME_URL` here.
+
+1. **Build** the app for both kinds of Mac, with the address it looks for updates at:
+
+   ```sh
+   cd desktop && npm ci
+   npx electron-builder --mac dir --universal --publish never -c.mac.identity=null \
+     -c.extraMetadata.updateFeed="$HOME_URL/mac-update.json"
+   ```
+
+2. **Sign, notarize and package** it, given the address this version's files will be at:
+
+   ```sh
+   desktop/releaseMac.sh desktop/dist/mac-universal/Woodshed.app release "$HOME_URL/0.2.0"
+   ```
+
+   `SIGN_IDENTITY` is a Developer ID Application certificate in the keychain, which only an Apple developer account's
+   Account Holder can make. `NOTARY_KEY_FILE`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` are an App Store Connect team API key
+   with the Developer role; `CHECK_ONLY=1` in their place makes an app to try, never to publish. Keep to the same
+   developer account from then on: an installed app takes no update signed by another.
+3. **Publish** `Woodshed-mac.dmg` (the download) and `Woodshed-mac.zip` (what an installed app updates from) at that
+   address, then `mac-update.json` at the one the build was given. It goes last: installed apps follow it at once.
+
+Each release needs a higher `version` in `package.json` (`npm version --no-git-tag-version 0.2.0` changes the lockfile
+too).
+
+A pull request that touches this folder runs the same script on a Mac with a certificate made on the spot, then
+`checkMac.sh` installs the app from its disk image, opens it on a dev console and has it update itself
+(`.github/workflows/desktop.yml`). That workflow holds no secret and releases nothing.
+
+**Updates.** A released macOS app looks for a newer version as it starts and every 6 hours, downloads it and says so. A
+click on that notification, or **Woodshed → Restart to Update**, installs it at once; otherwise the next start does.
+**Woodshed → Check for Updates…** looks now. It is Electron's own updater (`updates.mjs`), which installs only an app
+signed by the same developer. Opened from anywhere but an Applications folder, such as the disk image itself, it may
+not be able to replace itself, and says to move it there. The Windows and Linux builds do not update themselves.
 
 ## Where links go
 
@@ -167,6 +209,6 @@ anything else is refused. No page may add a `<webview>`.
 
 ## Checks
 
-`node --test desktop/*.test.mjs` (part of Woodshed's `node --test` run; a bare `desktop/` would run `main.mjs` too, which needs Electron) checks `links.mjs`, `attention.mjs` and `notificationLog.mjs`,
-which need no Electron. To see the app itself, start a dev console (`bash scripts/devConsoleApp.sh start` from the repo's root) and
+`node --test desktop/*.test.mjs` (part of Woodshed's `node --test` run; a bare `desktop/` would run `main.mjs` too, which needs Electron) checks `links.mjs`, `attention.mjs`, `notificationLog.mjs`, `updates.mjs`
+and the others that need no Electron. To see the app itself, start a dev console (`bash scripts/devConsoleApp.sh start` from the repo's root) and
 `npm start -- --console=localhost:7690`.

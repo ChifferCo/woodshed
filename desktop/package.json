@@ -32,16 +32,37 @@
       "icon.png",
       "badges/*.png",
       "!*.test.mjs",
+      "!updateFeed.mjs",
       "!renderIcon.mjs",
       "!renderBadges.mjs"
     ],
     "icon": "icon.png",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false
+    },
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
-        "dmg",
-        "zip"
-      ]
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Woodshed uses the microphone when you dictate a message."
+      }
     },
     "win": {
       "target": [
