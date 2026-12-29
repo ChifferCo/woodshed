@@ -1525,7 +1525,7 @@
       ['Runs on', !isPrivate(s) && s.plan ? `${personText(s.plan)}'s own Claude plan` : null],
       ['Last activity', activity],
       ['Started', s.startedAt ? [startedBy, ago(s.startedAt)].filter(Boolean).join(', ') : null],
-      ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
+      ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa', 'workflow'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
       ['Production data', s.taintedAt ? `Since ${ago(s.taintedAt)}` : null],
       ...startedLinks(s, data.sessions ?? []).map(([term, list]) => [term, list.map((x) => x.title).join(', ')]),
     ].filter(([, value]) => value);

@@ -5,9 +5,8 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { MESSAGE_FILE_MARK } from './sessions.mjs';
+import { MESSAGE_FILE_MARK, publicSession } from './sessions.mjs';
 import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
-import { publicSession } from './sessions.mjs';
 import { applyFilter, parseFilter } from '../shared/sessionFilter.mjs';
 import { createTodos } from './todos/store.mjs';
 
@@ -6766,4 +6765,14 @@ test('a workflow\'s run starts on the team key with its prompt and budget, is no
   await fleet.tick();
   assert.deepEqual(posted.slice(1).map((p) => [p.workflow, p.conclusion, p.report]), [['.github/workflows/nightly.yml', 'error', 'The run ended without a report: Stopped by joel']]);
   assert.equal(store.state.sessions.length, 2);
+  assert.deepEqual(Object.keys(publicSession(session).workflow).filter((k) => k === 'report' || k === 'input'), [], 'no list carries the report or input');
+
+  // A failed start's own error stays on the console.
+  const failed = await fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: weekly', startedBy: 'workflow:weekly', trigger: 'workflow',
+    workflow: { file: '.github/workflows/weekly.yml', prompt: 'w.md', maxUsd: 1, input: '{}', runUrl: 'https://github.com/o/r/actions/runs/7' },
+  });
+  Object.assign(failed, { status: 'failed', stopReason: null, error: 'User: arn:aws:sts::000000000000:assumed-role/x is not authorized' });
+  await fleet.tick();
+  assert.equal(posted.at(-1).report, 'The session failed to start. The console shows why.');
 });

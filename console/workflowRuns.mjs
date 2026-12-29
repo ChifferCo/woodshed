@@ -18,6 +18,8 @@ const MAX_BODY_BYTES = 16 * 1024;
 export const MAX_WORKFLOW_REPORT_CHARS = 60_000;
 const CONCLUSIONS = new Set(['success', 'failure', 'error']);
 const DAY_MS = 24 * 3_600_000;
+// What is said outside the console of a run whose session never started.
+export const FAILED_START = 'The session failed to start. The console shows why.';
 
 const no = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
 
@@ -134,7 +136,7 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     if (ACTIVE_STATUSES.has(session.status)) return { status: 200, body: { id, status: session.status, conclusion: null, report: null, costUsd: null, url } };
     // A failed start's error is the launcher's own words, which can name the installation's account: the workflow's job
     // summary may be public, so the console alone shows it.
-    const why = session.status === 'failed' ? 'The session failed to start. The console shows why.'
+    const why = session.status === 'failed' ? FAILED_START
       : `The run ended without a report: ${String(session.stopReason ?? 'it stopped').split('\n')[0]}`;
     return { status: 200, body: { id, status: 'done', conclusion: 'error', report: why, costUsd: null, url } };
   }

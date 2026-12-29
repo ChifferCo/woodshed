@@ -5,6 +5,7 @@
 // closed for a few days. Everything it talks to is passed in, so the tests can
 // run it against fakes.
 
+import { FAILED_START } from './workflowRuns.mjs';
 import { Readable } from 'node:stream';
 
 import { withDefaultReview } from './defaultReview.mjs';
@@ -4324,7 +4325,10 @@ export function createFleet({
     update(session, { workflow: { ...session.workflow, endChecked: true } });
     const reason = firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
     console.log('fleet: workflow run ended without a report', { id: session.id, workflow: session.workflow.file, reason });
-    await announceWorkflow(session, { conclusion: 'error', report: `The run ended without a report: ${reason}`, costUsd: null });
+    // A failed start's error is the launcher's own words, which can name the installation's account: the console alone
+    // shows it, as the workflow that asked is told (workflowRuns.mjs).
+    const report = session.status === 'failed' ? FAILED_START : `The run ended without a report: ${reason}`;
+    await announceWorkflow(session, { conclusion: 'error', report, costUsd: null });
   }
 
   async function announceWorkflow(session, { conclusion, report, costUsd }) {

@@ -64,7 +64,8 @@ jobs:
           misses=0
           while :; do
             sleep "${POLL_SECONDS:-30}"
-            jwt=$(token)
+            # GitHub not giving a token is a miss like the console not answering: the console refuses the empty one.
+            jwt=$(token) || jwt=''
             code=$(bearer "$jwt" | curl -sS -K - -o run.json -w '%{http_code}' "$WOODSHED_URL/api/workflow-runs/$id") || code=000
             if [ "$code" = 200 ]; then
               misses=0

@@ -760,5 +760,8 @@ export function publicSession({ token, terminalToken, startTokenHash, endpoint, 
   const withoutLogs = ({ share, log, ...own }) => ({ ...own, ...(log ? { hasLog: true } : {}) });
   const qa = rest.qa ? withoutLogs(rest.qa) : rest.qa;
   const review = rest.review ? withoutLogs(rest.review) : rest.review;
-  return { ...rest, ...(qa ? { qa } : {}), ...(review ? { review } : {}), pendingMessages: pendingMessages?.length ?? 0, heldIds, hasShell: Boolean(endpoint?.shellPort) };
+  // A workflow run's report and input are read by its workflow (workflowRuns.mjs) and shown on no page: kept out of
+  // every list, which they would grow by up to 60,000 characters a run.
+  const workflow = rest.workflow ? (({ report, input, ...own }) => own)(rest.workflow) : rest.workflow;
+  return { ...rest, ...(qa ? { qa } : {}), ...(review ? { review } : {}), ...(workflow ? { workflow } : {}), pendingMessages: pendingMessages?.length ?? 0, heldIds, hasShell: Boolean(endpoint?.shellPort) };
 }
