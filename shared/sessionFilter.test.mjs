@@ -98,6 +98,21 @@ test('changedAtOf is the latest of the stamp and the record\'s own times, and ch
   assert.equal(changesListed({ ...s, asks: [] }, { asks: [{ id: 'q1' }] }), true, 'a question asked');
 });
 
+test('a memory notice is a change when it starts, ends, changes kind or counts another kill, not as its bytes move', () => {
+  const near = { kind: 'near', at: iso(T0), kills: 0, usedBytes: 7_600_000_000, limitBytes: 8_000_000_000, said: '7.1 GB of 7.5 GB in use.' };
+  const killed = { ...near, kind: 'killed', at: iso(T0 + 1000), kills: 1 };
+  const counted = { kind: null, kills: 1 };
+  const moves = (from, to) => changesListed({ memory: from }, { memory: to });
+  assert.equal(moves(near, { ...near, usedBytes: near.usedBytes + 200_000_000, said: '7.3 GB of 7.5 GB in use.' }), false, 'its bytes, and the words that say them');
+  assert.equal(moves(null, near), true, 'it starts');
+  assert.equal(moves(undefined, near), true, 'on a record that never had one');
+  assert.equal(moves(near, null), true, 'it ends');
+  assert.equal(moves(near, killed), true, 'a process killed');
+  assert.equal(moves(killed, { ...killed, at: iso(T0 + 2000), kills: 2 }), true, 'another one killed');
+  assert.equal(moves(killed, counted), true, 'a kill no longer said');
+  assert.equal(moves(null, counted), false, 'a count with nothing to show');
+});
+
 test('a filtered list names each session\'s parent and children from the whole visible list, never one out of sight', () => {
   const visible = [
     { id: 'aaaa0001', owner: 'joel', status: 'running', state: 'working', createdAt: iso(T0 - 9000) },

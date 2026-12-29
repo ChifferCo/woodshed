@@ -6565,6 +6565,39 @@ test('a session near its memory limit says so, and stops saying it once it is no
   assert.equal(publicSession(session).memory, null);
 });
 
+test('a session near its memory limit is stamped changedAt as the notice starts and ends, not as its bytes move', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { fleet, sessions: [s], statuses, advance } = await runningSessions(1);
+  const GB = 1024 ** 3;
+  const read = async (memoryBytes, oomKills = 0) => {
+    advance(60_000);
+    statuses[s.id] = { state: 'working', usage: { memoryBytes, memoryLimitBytes: 8 * GB, oomKills } };
+    await fleet.tick();
+    return s.changedAt;
+  };
+  const calm = await read(3 * GB);
+  const near = await read(7.4 * GB);
+  assert.equal(s.memory.kind, 'near');
+  assert.ok(near > calm, 'near its limit is a change');
+  for (const bytes of [7.4 * GB + 4096, 7.4 * GB + 8192, 7.7 * GB]) {
+    assert.equal(await read(bytes), near, 'more bytes in use are not');
+    assert.equal(publicSession(s).memory.usedBytes, bytes, 'the notice still says the current ones');
+  }
+  assert.match(publicSession(s).memory.said, /7\.7 GB of 8 GB in use/);
+  const killed = await read(7.7 * GB, 1);
+  assert.equal(s.memory.kind, 'killed');
+  assert.ok(killed > near, 'a process killed is a change');
+  assert.equal(await read(7.6 * GB, 1), killed);
+  const again = await read(7.6 * GB, 2);
+  assert.ok(again > killed, 'another one killed is too');
+  advance(16 * 60_000);
+  const left = await read(7.6 * GB, 2);
+  assert.equal(s.memory.kind, 'near');
+  assert.ok(left > again, 'back to near its limit');
+  assert.ok(await read(3 * GB, 2) > left, 'and so is the notice ending');
+  assert.equal(publicSession(s).memory, null);
+});
+
 test('a container killed for memory stops its session as out of memory, with what to do, until it runs again', async (t) => {
   t.mock.method(console, 'warn', () => {});
   const { fleet, statuses, alive, oomKilled } = setup();
