@@ -52,6 +52,13 @@ export const CHANGE_FIELDS = [
   'review', 'qa', 'startedFrom', 'startedApart',
 ];
 
+// The part of a field that counts as its change, for one that also holds a live reading. The memory notice
+// (console/memoryNotice.mjs) carries the bytes in use, which move at every status read: what changes is its kind, or
+// when it began (`at`), which a further process killed moves too. The count kept with no notice to show is no change.
+const TOLD = {
+  memory: (m) => (m?.kind ? [m.kind, m.at] : null),
+};
+
 const LIVE = new Set(['queued', 'starting', 'running', 'stopping']);
 const ID_RE = /^[0-9a-f]{8}$/;
 const REPO_RE = /^[A-Za-z0-9][\w.-]{0,99}(\/[\w.-]{1,100})?$/;
@@ -119,7 +126,8 @@ export function changedAtOf(s) {
  */
 export function changesListed(session, fields) {
   const same = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  return CHANGE_FIELDS.some((key) => Object.hasOwn(fields, key) && !same(session[key], fields[key]));
+  const told = (key, value) => (TOLD[key] ? TOLD[key](value) : value);
+  return CHANGE_FIELDS.some((key) => Object.hasOwn(fields, key) && !same(told(key, session[key]), told(key, fields[key])));
 }
 
 const list = (value) => String(value).split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
