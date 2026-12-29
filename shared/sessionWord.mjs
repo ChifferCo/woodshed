@@ -28,7 +28,7 @@ export function stateOf(s) {
     if (memoryWord) return { key: 'needs-you', word: memoryWord };
     if (s.state === 'needs-you') return { key: 'needs-you', word: 'needs you' };
     // Done with its turn on a question: one it asked the session that started it (woodshed-session reply --question), or
-    // the one its last message ends on. It waits for its person's answer, so it is not done.
+    // the one its last message leaves with it. It waits for its person's answer, so it is not done.
     if (s.state === 'done' && (s.askedAt || s.asks)) return { key: 'needs-you', word: 'asked a question' };
     if (s.state === 'working') return { key: 'working', word: 'working' };
     if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };

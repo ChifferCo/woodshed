@@ -1052,7 +1052,9 @@ URL on top of each env file's Repo settings values
   …/claudeHooks.json` (an older image), or the hook fails: run
   `echo '{"hook_event_name":"Stop"}' | node /opt/woodshed/session/hookState.mjs`.
 - **A session says done while it asked a question, or while a job still runs in it.** statusd's `/status` sends `question`
-  (the question claude's last message ends on, `shared/sessionState.mjs` `questionOf`: its last line ending in `?`) and
+  (the question claude's last message leaves with its person, `shared/sessionState.mjs` `questionOf`: its last line ending
+  in `?`, or one asking for a decision with a remark of 300 characters at most after it, "Shall I merge? CI is green.",
+  that the message does not answer itself; an image from before that rule reads the last line alone) and
   `jobs` (the background shells the Stop hook counted in `shells`, by their descriptions); the console keeps `asks`,
   `question` and `jobs` on the session, and the page and `woodshed session list` read **asked a question** and **waiting
   on a job** from them. A shell counts only when its command matches `WAITING_JOB_RE` in `session/hookState.mjs`, an

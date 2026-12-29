@@ -376,7 +376,7 @@ test('a cancel hint not at the very bottom, or with no option over it, is no dia
   assert.equal(classifyPane('1. Yes\n2. No\nesc to cancel\n$ '), null);
 });
 
-test('questionOf: the question a message ends on, never one in its middle', () => {
+test('questionOf: the question a message ends on, whatever it asks', () => {
   assert.equal(questionOf('Two tests are flaky.\n\nShall I start sessions to fix the flaky tests?'), 'Shall I start sessions to fix the flaky tests?');
   assert.equal(questionOf('Done.\n\n- **Want me to open the pull request?**'), 'Want me to open the pull request?');
   assert.equal(questionOf('Should I merge it (once CI passes)?"'), 'Should I merge it (once CI passes)?');
@@ -389,6 +389,65 @@ test('questionOf: the question a message ends on, never one in its middle', () =
   assert.ok(questionOf(`${'why '.repeat(80)}?`).length <= 200);
 });
 
+test('questionOf: a question to the person with a short remark after it, without the remark', () => {
+  for (const [text, question] of [
+    ['Shall I merge? CI is green.', 'Shall I merge?'],
+    ['The fix is pushed.\n\nShould I open the pull request? Everything passes here.', 'Should I open the pull request?'],
+    ['Fixed.\n\n**Want me to deploy it now?**\n\nThe next window is on Monday.', 'Want me to deploy it now?'],
+    ['*Shall I merge?* CI is green.', 'Shall I merge?'],
+    ['Both work. Which do you want? I can build either today.', 'Which do you want?'],
+    ['Can you confirm the address? I cannot see it from here.', 'Can you confirm the address?'],
+    ['Shall I delete the old copies? I left them in place for now.', 'Shall I delete the old copies?'],
+    ['Shall I run this?\n\n```\nnpm run migrate\n```', 'Shall I run this?'],
+    ['```npm test``` passes.\n\nShall I merge? CI is green.', 'Shall I merge?'],
+    // After a lead, with a link as its label.
+    ['**Before you merge [#12](https://example.com/pull/12):** should a retry keep its id? I\'d keep it.', 'Before you merge #12: should a retry keep its id?'],
+    // The agent's own pick leaves the choice to the person.
+    ['- **Retries:** should a 429 count as a failure? I\'d say no.', 'Retries: should a 429 count as a failure?'],
+    ['Keep the old route, or drop it? I\u2019d drop it.', 'Keep the old route, or drop it?'],
+    ['A comment now adds a todo. Keep that, or have it reach the session? I\'d keep it.', 'Keep that, or have it reach the session?'],
+    // The last of several, past a list item that asks nothing.
+    ['Waiting on you:\n- **#12:** shall I update its branch?\n- **#13:** approve the plan.', '#12: shall I update its branch?'],
+    ['Should I fix the flaky test? Should I also bump the timeout? I\'d do both.', 'Should I also bump the timeout?'],
+    // A fact the message settles in passing does not hide the ask before it.
+    ['Shall I merge? Is it safe? Yes.', 'Shall I merge?'],
+  ]) assert.equal(questionOf(text), question, text);
+  const long = questionOf(`Shall I ${'really '.repeat(60)}merge? CI is green.`);
+  assert.ok(long.length <= 200 && long.endsWith('merge?'));
+});
+
+test('questionOf: no question to the person, in a message that goes on after one', () => {
+  for (const text of [
+    // Rhetorical, or answered.
+    'Why did it fail? The token expired.',
+    'Why did it fail? The token expired. I\'d rotate it.',
+    'What broke? I\'d say the cache.',
+    'Is it from this change? I\'d say no.',
+    'How do we know? The log says so.',
+    '**Does #12 fix #13?** No.',
+    'Should we worry? No, it only runs in tests.',
+    'Should I have kept the flag? I decided to drop it.',
+    'Should I update the docs too? I already did.',
+    // Code, a quote, a heading, a table, somebody's words.
+    '```\nShall I merge?\n```\nThat is what it prints.',
+    '````\n```\nShall I merge?\n```\n````\nThat is the example.',
+    'It prints `Shall I merge? ` and waits.',
+    '> Shall I merge? CI is green.\n\nI sent that reply.',
+    '## Shall I merge?\n\nCI is green.',
+    '| Ask | Answer |\n| --- | --- |\n| Shall I merge? | later |\n\nThat is the list.',
+    'The dialog now says "Shall I merge? " before it goes on.',
+    // An offer that needs no answer.
+    'Want me to tidy the tests as well? No need to answer: this is finished.',
+    'Want me to tidy the tests as well? Otherwise this is finished.',
+    'Do you want more detail? The pull request has it.',
+    'If you want, I can tidy the tests as well.',
+    // An address's query is no question.
+    'Shall we see https://example.com/?a=1 for the rest.',
+    // The earlier part of a long report.
+    `Shall I merge?\n\n${'The report goes on with what ran and what it showed. '.repeat(8)}`,
+  ]) assert.equal(questionOf(text), null, text);
+});
+
 test('lastQuestion: read from claude\'s whole last message, not the card\'s cut copy, and never from the person\'s', () => {
   const rec = (role, text) => JSON.stringify({ type: role, message: { role, content: [{ type: 'text', text }] } });
   const long = `${'A long report line.\n'.repeat(60)}Shall I start sessions to fix the flaky tests?`;
@@ -397,5 +456,6 @@ test('lastQuestion: read from claude\'s whole last message, not the card\'s cut 
   assert.ok(parseTranscriptTail(tail).message.text.endsWith('…'), 'the card\'s copy is cut before the question');
   assert.equal(lastQuestion(['fragment', rec('assistant', 'Shall I?'), rec('user', 'yes, why not?')].join('\n')), null);
   assert.equal(lastQuestion(rec('assistant', 'Ready to merge?'), { partial: false }), 'Ready to merge?');
+  assert.equal(lastQuestion(rec('assistant', `${'A long report line.\n'.repeat(60)}Shall I merge? CI is green.`), { partial: false }), 'Shall I merge?');
   assert.equal(lastQuestion(null), null);
 });

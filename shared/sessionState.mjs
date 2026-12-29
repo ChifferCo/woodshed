@@ -271,11 +271,51 @@ export function parseTranscriptTail(tailText, { partial = true } = {}) {
 /** How much of a question the status line keeps: one line in a list. */
 const QUESTION_MAX = 200;
 
+/** How much may follow a question that still waits on its person, links as their labels: a remark, not a report. */
+const REMARK_MAX = 300;
+
+// A question that asks its person for a decision or an action, at the start of its sentence or after a lead ("Before
+// you merge #12: should I …", "If so, shall I …"). "Is this right?" and "Why did it fail?" are not: agents write those
+// to answer them.
+const ASKS_PERSON_RE = /(?:^|[:,;(\u2013\u2014-]\s+|\b(?:and|or|but|so)\s+)(?:shall\s|should (?:I|we)\b|(?:do you )?want me to\b|do you (?:want (?:me|it|this|that|to)|prefer)\b|would you (?:like (?:me|it|this|that|to)|prefer|rather|mind)\b|(?:can|could|will) you\b|may I\b|(?:is it )?ok(?:ay)? (?:to|if|for me)\b|(?:which|what|how|where|when)\b.*\b(?:(?:do|would) you (?:want|prefer|like|rather)|(?:should|shall) (?:I|we))\b)/i;
+// Or a question the agent gives its own pick for right after, which leaves the choice to the person ("Should a 429
+// count as a failure? I'd say no."), unless it asks for a fact, where the pick is the answer ("Is it flaky? I'd say so.").
+const PICKS_RE = /^(?:I['\u2019]d |I would |I (?:recommend|suggest)\b|my (?:pick|recommendation|suggestion|vote)\b)/i;
+const ASKS_FACT_RE = /(?:^|[:,;(\u2013\u2014-]\s+|\b(?:and|or|but|so)\s+)(?:why|what|who|how|when|where|is|are|was|were|do|does|did|can|could|will)\b(?!.*\bshould\b)/i;
+// What follows a question the message settles itself: an answer, word that the agent went ahead, or that no answer is
+// needed.
+const SETTLED_RE = /^(?:(?:yes|no|nope|yep)(?=\s*(?:[,.:;!\u2013\u2014-]|$))|because\b|not (?:yet|really|needed|urgent)\b|no (?:need|rush|hurry|answer|reply)\b|(?:only if|if not|optional|otherwise|whenever|done)\b|I(?:['\u2019]ve| have)? (?:already (?:did|done)|went|gone|did(?!n| not)|done|decided|chose|chosen|picked)\b)/i;
+
+/** Text with what is not the agent's own prose dotted out, at the same length: code, quotes, headings and tables. */
+function proseOnly(text) {
+  let fence = null;
+  return text.split('\n').map((line) => {
+    const mark = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+    const inFence = fence !== null;
+    if (mark && !inFence) fence = mark;
+    else if (inFence && mark?.startsWith(fence) && line.trim() === mark) fence = null;
+    if (inFence || mark || /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:>|#{1,6}\s|\|)/.test(line)) return line.replace(/\S/g, '\u00b7');
+    return line.replace(/`[^`]*`|"[^"]*"|\u201c[^\u201d]*\u201d/g, (quoted) => quoted.replace(/[?.!]/g, '\u00b7'));
+  }).join('\n');
+}
+
+/** A question cut to the status line's length: its last sentence, then its end. */
+function clipQuestion(question) {
+  if (question.length <= QUESTION_MAX) return question;
+  // From after the last full stop, exclamation or question mark before the end.
+  const body = question.slice(0, -1);
+  const start = Math.max(body.lastIndexOf('. '), body.lastIndexOf('! '), body.lastIndexOf('? '));
+  const last = start >= 0 ? question.slice(start + 2) : question;
+  return last.length > QUESTION_MAX ? `\u2026${last.slice(-(QUESTION_MAX - 1))}` : last;
+}
+
 /**
- * The question a message ends on, or null: its last line (bullets, emphasis and closing quotes taken off) ending in a
- * question mark, as claude ends a turn that waits for its person ("Shall I start sessions to fix the flaky tests?").
- * A question earlier in the message, followed by more text, is not one it waits on. A long last line keeps only its
- * last sentence.
+ * The question a message leaves with its person, or null. Either its last line (bullets, emphasis and closing quotes
+ * taken off) ends in a question mark ("Shall I start sessions to fix the flaky tests?"), whatever it asks; or a short
+ * remark follows the question (REMARK_MAX) and it is plainly the person's to answer: it asks for a decision or gives
+ * the agent's own pick, in the agent's own prose, and the message does not settle it. "Shall I merge? CI is green." is
+ * one; "Why did it fail? The token expired." and "Is this right? I went ahead and did it." are not. A false alarm
+ * interrupts a person, so a question it cannot tell is left out.
  * @param {string} text
  * @returns {string|null}
  */
@@ -284,15 +324,28 @@ export function questionOf(text) {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   // Code fences close a block, never ask.
   const last = (lines.at(-1) ?? '').replace(/^(?:[-*+>]|\d+[.)])\s+/, '').replace(/[*_`"')\]\u201d\u2019]+$/, '').replace(/^[*_`]+/, '').trim();
-  if (!last.endsWith('?')) return null;
-  let question = last;
-  if (question.length > QUESTION_MAX) {
-    // Its last sentence: from after the last full stop, exclamation or question mark before the end.
-    const start = Math.max(question.slice(0, -1).lastIndexOf('. '), question.slice(0, -1).lastIndexOf('! '), question.slice(0, -1).lastIndexOf('? '));
-    if (start >= 0) question = question.slice(start + 2);
-    if (question.length > QUESTION_MAX) question = `\u2026${question.slice(-(QUESTION_MAX - 1))}`;
+  if (last.endsWith('?')) return clipQuestion(last);
+  return questionBeforeRemark(text);
+}
+
+/** questionOf's second case: the last question with a short remark after it that waits on the person. */
+function questionBeforeRemark(text) {
+  // Links as their labels and no bold, which would hide where a sentence starts.
+  const plain = text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, '$1').replace(/\*\*/g, '').trim();
+  const prose = proseOnly(plain);
+  const ends = [...prose.matchAll(/\?(?=[)*_]*(?:\s|$))/g)].map((m) => m.index).reverse();
+  for (const end of ends) {
+    const remark = prose.slice(end + 1).replace(/^[)*_\s]+/, '');
+    if (remark.length > REMARK_MAX) return null;
+    // Its sentence: from after the one before it on its line, without the line's bullet.
+    const line = prose.lastIndexOf('\n', end) + 1;
+    const before = [...prose.slice(line, end).matchAll(/^\s*(?:[-*+]|\d+[.)])\s+|[.!?][)*_]*\s+/g)].at(-1);
+    const start = line + (before ? before.index + before[0].length : 0);
+    const question = prose.slice(start, end).replace(/^[*_\s]+/, '');
+    const asks = ASKS_PERSON_RE.test(question) || (PICKS_RE.test(remark) && !ASKS_FACT_RE.test(question));
+    if (asks && !SETTLED_RE.test(remark)) return clipQuestion(plain.slice(start, end + 1).replace(/^[*_`\s]+/, ''));
   }
-  return question;
+  return null;
 }
 
 /**
