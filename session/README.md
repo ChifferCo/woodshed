@@ -294,6 +294,7 @@ console does with `DEV_CONSOLE_REAL_CLAUDE=1 DEV_CONSOLE_CLAUDE_RELAY=1`. Measur
 
 - Behind an address that is not Anthropic's, claude has no `/remote-control` and no `/ultrareview`; its tools are the
   same. `session/bin/claude` therefore leaves the relay out for a claude on a login, which Remote Control needs.
+  The dev console outside a Woodshed session has no wrapper, and uses the relay on a login too.
 - A subagent's calls name it in a header, and the title's and a web search's offer none of claude's own tools: none is
   copied. A compaction's summary is told by its tag.
 - A relay killed mid-message and started again costs a retry, which claude makes by itself. One that is not there when

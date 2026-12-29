@@ -87,9 +87,11 @@ async function startClaudeRelay({ id, file }) {
   let child = null;
   let closed = false;
   const start = () => {
+    // Closed while it waited to start again.
+    if (closed) return;
     child = spawn(process.execPath, [CLAUDE_RELAY], { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, CLAUDE_RELAY_PORT: String(port), CLAUDE_RELAY_FILE: file } });
     for (const out of [child.stdout, child.stderr]) out.on('data', (chunk) => process.stdout.write(`dev chat session ${id}: ${chunk}`));
-    child.on('exit', () => { if (!closed) setTimeout(start, 300); });
+    child.on('exit', () => setTimeout(start, 300));
   };
   start();
   for (let i = 0; i < 50; i++) {
@@ -100,7 +102,8 @@ async function startClaudeRelay({ id, file }) {
     await sleep(100);
   }
   return {
-    // The wrapper's variable in a Woodshed session; elsewhere it runs claude as it is, with this address.
+    // The wrapper's variable in a Woodshed session. Elsewhere the claude on the PATH runs with this address, on a login
+    // too: whoever sets the flag asked for the relay, and that pane goes without Remote Control.
     env: { WOODSHED_CLAUDE_LIVE_FILE: file, WOODSHED_CLAUDE_RELAY_PORT: String(port), ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` },
     close() {
       closed = true;
@@ -269,7 +272,7 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
     // command or edits a file: the Chat tab's approvals. A session leaves the flag out for default, since its own
     // settings name no other; here it is named, so this machine's own defaultMode cannot turn the dialog off.
     const mode = process.env.DEV_CONSOLE_REAL_CLAUDE_MODE === 'default' ? 'default' : 'auto';
-    paneCommand = `${relay ? CLAUDE_BIN : 'claude'} --settings ${settings} --permission-mode ${mode}`;
+    paneCommand = `${relay && process.env.WOODSHED_CLAUDE_AUTH ? CLAUDE_BIN : 'claude'} --settings ${settings} --permission-mode ${mode}`;
   }
   execFileSync('tmux', ['new-session', '-d', '-s', 'claude', '-x', '120', '-y', '30', '-c', repo, paneCommand], { env: tmuxEnv });
   if (real && !realCodex) await trustOnce(tmuxEnv);
