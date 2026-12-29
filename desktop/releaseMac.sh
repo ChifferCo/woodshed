@@ -39,8 +39,12 @@ sign() { codesign --force "$stamp" --options runtime --sign "$SIGN_IDENTITY" "$@
 # From the inside out: a signature covers what it holds, so signing a part later would break the one around it.
 log 'signing'
 frameworks=$app/Contents/Frameworks
-while IFS= read -r -d '' file; do sign "$file"; done < <(
-  find "$frameworks" -type f \( -name '*.dylib' -o -name '*.node' -o -name ShipIt -o -name chrome_crashpad_handler \) -print0)
+# Every program and library by what it is, not by name: Electron adds some between versions. A bundle's own program is
+# signed with its bundle, below.
+while IFS= read -r -d '' file; do
+  case $file in */"$(basename "${file%%/Versions/*}" .framework)" | *.app/Contents/MacOS/*) continue ;; esac
+  case $(file -b "$file") in Mach-O*) sign "$file" ;; esac
+done < <(find "$frameworks" -type f -print0)
 for part in "$frameworks"/*.framework; do sign "$part"; done
 for part in "$frameworks"/*.app; do sign --entitlements "$entitlements" "$part"; done
 sign --entitlements "$entitlements" "$app"
