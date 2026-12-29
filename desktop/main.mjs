@@ -1,7 +1,7 @@
 // Woodshed's desktop app: the console in a window of its own, the session apps it opens in windows beside it, and a
 // notification and a Dock badge when one of your sessions needs you. Everything else is the console's page as a
-// browser shows it: the app holds no token and talks to nothing but the console the person typed, and on macOS the project's
-// GitHub releases, for its own updates.
+// browser shows it: the app holds no token and talks to nothing but the console the person typed, and, in a
+// released macOS app, the address its build was given for updates (updates.mjs).
 import { app, autoUpdater, BrowserWindow, dialog, Menu, Notification, ipcMain, nativeImage, net, screen, session, shell } from 'electron';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';

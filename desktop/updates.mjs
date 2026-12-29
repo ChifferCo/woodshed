@@ -6,8 +6,8 @@
 export const CHECK_MS = 6 * 60 * 60_000;
 
 /**
- * Where this build looks for updates: only a macOS app the release workflow built has an address in its package.json
- * (`updateFeed`). A run from a checkout, one built by hand and the other systems' builds never look.
+ * Where this build looks for updates: only a macOS app built for a release has an address in its package.json
+ * (`updateFeed`, README.md, "Releasing the macOS app"). A run from a checkout, one built by hand and the other systems' builds never look.
  * @param {{platform: string, packaged: boolean, pkg: {updateFeed?: unknown}}} build
  * @returns {string|null}
  */

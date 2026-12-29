@@ -10,8 +10,8 @@ a browser shows it, with three things a browser tab does not give:
   which `renderBadges.mjs` draws in the design system's `wait` yellow), with the same in words for screen readers.
 - **A window in cmd+tab / alt+tab** with Woodshed's mark, which keeps its size and place between starts.
 
-It holds no token and talks to nothing but the console you typed (and, in a released macOS app, this project's GitHub
-releases, for its updates): you sign in on the console's own page, as in a browser, and the cookie stays in the app's
+It holds no token and talks to nothing but the console you typed (and, in a released macOS app, the address its
+updates come from): you sign in on the console's own page, as in a browser, and the cookie stays in the app's
 profile.
 
 This folder is the only part of Woodshed with dependencies (Electron and electron-builder, as dev dependencies). The
@@ -58,39 +58,37 @@ from Electron's own bundle, and only a built app (`npm run dist`) is called Wood
 
 ## Releasing the macOS app
 
-`.github/workflows/desktop.yml` builds, signs, notarizes and releases it. For a new version:
+A release is built unsigned, then signed, notarized and packaged by `releaseMac.sh`, which uses Apple's tools and Node
+alone: build on one machine and sign on another, and the one with the certificate runs no npm package. Everything is
+published by whoever releases it, at an https address of their own, `$HOME_URL` here.
 
-1. Change `version` in `package.json` (`npm version --no-git-tag-version 0.2.0`, which changes the lockfile too) in a
-   pull request, and merge it.
-2. Tag that commit of main `desktop-v0.2.0` and push the tag.
-3. Approve the `release` job, which waits for a reviewer of the `desktop-release` environment.
+1. **Build** the app for both kinds of Mac, with the address it looks for updates at:
 
-It makes a GitHub release with `Woodshed-mac.dmg`, the download (`releases/latest/download/Woodshed-mac.dmg` on this
-repository is always the newest), and `Woodshed-mac.zip` and `mac-update.json`, which installed apps update from. They read the **latest** release's, so a release of anything else
-in this repository must not be marked latest.
+   ```sh
+   cd desktop && npm ci
+   npx electron-builder --mac dir --universal --publish never -c.mac.identity=null \
+     -c.extraMetadata.updateFeed="$HOME_URL/mac-update.json"
+   ```
 
-Before the first one, once:
+2. **Sign, notarize and package** it, given the address this version's files will be at:
 
-- **A Developer ID Application certificate**, from the Apple developer account. Only its Account Holder can make one.
-  Export it with its private key from Keychain Access as a `.p12`, with a password. Keep to the same account from then
-  on: an installed app takes no update signed by another.
-- **An App Store Connect API key** for the notary service: a team key (Users and Access, Integrations) with the
-  Developer role, whose `.p8` downloads once.
-- **The `desktop-release` environment**, in the repository's settings, with **required reviewers** and, under deployment
-  branches and tags, the tag pattern `desktop-v*` alone. Set those before its secrets:
+   ```sh
+   desktop/releaseMac.sh desktop/dist/mac-universal/Woodshed.app release "$HOME_URL/0.2.0"
+   ```
 
-  | Secret | Value |
-  | --- | --- |
-  | `MAC_CERTIFICATE_P12` | the `.p12`, as `base64 -i certificate.p12` prints it |
-  | `MAC_CERTIFICATE_PASSWORD` | its password |
-  | `NOTARY_KEY` | the `.p8`'s text |
-  | `NOTARY_KEY_ID`, `NOTARY_ISSUER` | the key's ID, and the issuer ID above the list of keys |
+   `SIGN_IDENTITY` is a Developer ID Application certificate in the keychain, which only an Apple developer account's
+   Account Holder can make. `NOTARY_KEY_FILE`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` are an App Store Connect team API key
+   with the Developer role. Keep to the same developer account from then on: an installed app takes no update signed by
+   another.
+3. **Publish** `Woodshed-mac.dmg` (the download) and `Woodshed-mac.zip` (what an installed app updates from) at that
+   address, then `mac-update.json` at the one the build was given. It goes last: installed apps follow it at once.
 
-  They belong in the environment, never in the repository's own secrets, which any workflow on a branch can read.
+Each release needs a higher `version` in `package.json` (`npm version --no-git-tag-version 0.2.0` changes the lockfile
+too).
 
-The job that holds the certificate runs no npm package: the app comes to it already built, and `releaseMac.sh` signs it
-with Apple's tools alone. A pull request that touches this folder runs the same script on a Mac with a certificate made
-on the spot, then `checkMac.sh` installs the app from its disk image, opens it on a dev console and has it update itself.
+A pull request that touches this folder runs the same script on a Mac with a certificate made on the spot, then
+`checkMac.sh` installs the app from its disk image, opens it on a dev console and has it update itself
+(`.github/workflows/desktop.yml`). That workflow holds no secret and releases nothing.
 
 **Updates.** A released macOS app looks for a newer version as it starts and every 6 hours, downloads it and says so. A
 click on that notification, or **Woodshed → Restart to Update**, installs it at once; otherwise the next start does.

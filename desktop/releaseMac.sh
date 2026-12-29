@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Signs, notarizes and packages the macOS app electron-builder built unsigned. Apple's own tools and Node alone, so the
-# job that holds the certificate runs none of the app's npm packages (.github/workflows/desktop.yml).
+# Signs, notarizes and packages the macOS app electron-builder built unsigned. Apple's own tools and Node alone, so
+# whatever holds the certificate runs none of the app's npm packages (README.md, "Releasing the macOS app").
 #
 #   desktop/releaseMac.sh <Woodshed.app> <folder for the results> <the folder's address once released>
 #
