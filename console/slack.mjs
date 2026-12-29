@@ -368,15 +368,15 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
   }
 
   /**
-   * What a session a GitHub Actions workflow started came to (workflowRuns.mjs), in its workflowSessions entry's
-   * channel (`channel`), or else the project's: a line, with the report in its thread. The report is what the session's agent wrote, so nothing in it mentions anyone.
-   * @param {{project: string, channel?: string|null, repo: string, workflow: string, conclusion: 'success'|'failure'|'error', costUsd: number|null,
-   *   report: string, runUrl: string, sessionUrl: string|null}} args
+   * What a session a GitHub Actions workflow started came to (workflowRuns.mjs), in its workflowSessions entry's own
+   * channel and no other: a line, with the report in its thread. The report is what the session's agent wrote, so
+   * nothing in it mentions anyone.
+   * @param {{channel: string|null, repo: string, workflow: string, conclusion: 'success'|'failure'|'error',
+   *   costUsd: number|null, report: string, runUrl: string, sessionUrl: string|null}} args
    * @returns {Promise<boolean>}  false with no channel, or when Slack did not take it
    */
-  async function postWorkflowResult({ project, channel: own = null, repo, workflow, conclusion, costUsd, report, runUrl, sessionUrl }) {
-    // An entry's channel Slack refuses is not traded for the project's: its results were not meant to go there.
-    const to = own || channelFor(project).channel;
+  async function postWorkflowResult({ channel: to = null, repo, workflow, conclusion, costUsd, report, runUrl, sessionUrl }) {
+    // Never the pull requests' channel: an entry that names none is not posted anywhere.
     if (!to) return false;
     const mark = { success: '✅ passed', failure: '❌ failed', error: '⚠️ no result' }[conclusion] ?? conclusion;
     const name = workflow.split('/').pop().replace(/\.ya?ml$/, '');

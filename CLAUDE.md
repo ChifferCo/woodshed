@@ -276,8 +276,8 @@ URL on top of each env file's Repo settings values
   `repository`, `workflowRef` and `event`: the file is not under the default branch's `workflowSessions` (read every 10
   minutes), the run is from another branch, the event is not listed, the token's audience is not the console's public
   URL, or a cap. `workflowRuns: run started` gives the session, and `fleet: workflow run finished` or `ended without a
-  report` how it went; `slack: workflow result posted` the Slack line, in the entry's `slack` channel or else the
-  project's (`slack: call refused` with `not_in_channel`: the console's Slack app is not in that channel). In the session, the terminal shows the run
+  report` how it went; `slack: workflow result posted` the Slack line, in the entry's `slack` channel (none, and no line,
+  without one; `slack: call refused` with `not_in_channel`: the console's Slack app is not in that channel). In the session, the terminal shows the run
   (`[workflow …]` lines) and `.workflow/run.jsonl` what claude did.
 - **A shared session is Unassigned, or has the wrong person.** The console logs `fleet: session starts unassigned, its
   starter cannot be assigned` when the label or comment came from someone whose People role is Contributor or Private only (Can be assigned off), and `fleet:

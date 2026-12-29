@@ -458,7 +458,7 @@ test('permalink asks chat.getPermalink as a read; ephemeral answers through a Sl
   assert.deepEqual(posts.map((p) => [p.url, p.body.channel, p.body.user]), [['https://slack.com/api/chat.postEphemeral', 'C1', 'U1']], 'never posted anywhere but Slack');
 });
 
-test('a workflow\'s result goes to its entry\'s channel, or else the project\'s', async () => {
+test('a workflow\'s result goes to its entry\'s channel, and nowhere without one', async () => {
   const sent = [];
   const fetchImpl = async (url, init) => {
     sent.push(JSON.parse(init.body));
@@ -469,6 +469,8 @@ test('a workflow\'s result goes to its entry\'s channel, or else the project\'s'
   assert.equal(await slack.postWorkflowResult({ ...result, channel: 'engineering' }), true);
   assert.deepEqual(sent.map((m) => m.channel), ['engineering', 'C0ENGINEER1'], 'the thread goes to the ID Slack answered with');
   sent.length = 0;
-  await slack.postWorkflowResult(result);
-  assert.equal(sent[0].channel, 'C0PULLS0001');
+  // The console's channel and the project's own are the pull requests': an entry with none posts to neither.
+  slack.setProjectChannel({ project: 'r', channel: 'C0PROJECT01', by: 'a' });
+  for (const channel of [null, undefined]) assert.equal(await slack.postWorkflowResult({ ...result, channel }), false);
+  assert.deepEqual(sent, []);
 });

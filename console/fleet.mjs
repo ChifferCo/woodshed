@@ -4306,7 +4306,7 @@ export function createFleet({
 
   /**
    * A GitHub Actions workflow's run reported its result (POST /workflow-report): kept on the session, where the workflow
-   * that asked for it reads it (workflowRuns.mjs), and said in the project's Slack channel. Then the session stops.
+   * that asked for it reads it (workflowRuns.mjs), and said in its entry's Slack channel, when it names one. Then the session stops.
    * @param {object} session
    * @param {{conclusion: 'success'|'failure'|'error', report: string, costUsd: number|null}} result
    */
@@ -4336,7 +4336,7 @@ export function createFleet({
     const project = projectFor(config, session);
     const publicUrl = await consoleUrlOf(project);
     await safely('workflow result in Slack', () => slack.postWorkflowResult({
-      project: project.name, channel: session.workflow.slack ?? null, repo: project.repo, workflow: session.workflow.file, conclusion, costUsd, report,
+      channel: session.workflow.slack ?? null, repo: project.repo, workflow: session.workflow.file, conclusion, costUsd, report,
       runUrl: session.workflow.runUrl, sessionUrl: publicUrl ? sessionLink(publicUrl, session.id, config.linkQuery) : null,
     }));
   }
