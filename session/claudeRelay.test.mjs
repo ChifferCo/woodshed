@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createClaudeRelay } from './claudeRelay.mjs';
+import { createStreamReader, readLive, unfiledEntries } from './liveText.mjs';
+import { readSessionTranscript } from './sessionTranscript.mjs';
+
+const quiet = { log() {}, warn() {} };
+const event = (o) => `event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`;
+const START = event({ type: 'message_start', message: { id: 'msg_1' } });
+const say = (text, index = 1) => event({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } });
+const STOP = event({ type: 'message_stop' });
+const TURN = { stream: true, tools: [{ name: 'Bash', input_schema: {} }], messages: [] };
+
+async function listen(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function relayTo(t, answer) {
+  const calls = [];
+  const upstream = await listen(t, http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push({ method: req.method, url: req.url, headers: req.headers, body });
+    answer(req, res);
+  }));
+  const messages = [];
+  const url = await listen(t, createClaudeRelay({ upstream, onMessage: (m) => messages.push(m), log: quiet }));
+  const post = (body, headers = {}) => fetch(`${url}/v1/messages?beta=true`, {
+    method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer made-up', 'content-type': 'application/json', 'x-claude-code-session-id': 's1', ...headers },
+  });
+  return { url, upstream, calls, messages, post };
+}
+const stream = (...parts) => (req, res) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'r1' });
+  for (const part of parts) res.write(part);
+  res.end();
+};
+
+test('a turn goes to Anthropic and back as it was, and its text is copied as it comes', async (t) => {
+  const { upstream, calls, messages, post } = await relayTo(t, stream(START, say('One'), say(' two'), STOP));
+  const res = await post(TURN);
+  assert.equal(res.headers.get('request-id'), 'r1');
+  assert.equal(await res.text(), START + say('One') + say(' two') + STOP);
+  assert.deepEqual([calls[0].method, calls[0].url, calls[0].headers.authorization, calls[0].headers.host], ['POST', '/v1/messages?beta=true', 'Bearer made-up', new URL(upstream).host]);
+  assert.deepEqual(JSON.parse(calls[0].body), TURN);
+  assert.deepEqual(messages.map((m) => [m.id, m.session, m.blocks, m.done]), [['msg_1', 's1', ['One'], false], ['msg_1', 's1', ['One two'], false], ['msg_1', 's1', ['One two'], true]]);
+  assert.ok(!JSON.stringify(messages).includes('made-up'));
+});
+
+test('a subagent, the title, a web search and a compaction are passed on and never copied', async (t) => {
+  const { messages, post } = await relayTo(t, stream(START, say('text'), STOP));
+  for (const [body, headers] of [
+    [TURN, { 'x-claude-code-agent-id': 'a1' }],
+    [{ ...TURN, tools: undefined }],
+    [{ ...TURN, tools: [{ type: 'web_search_20250305', name: 'web_search' }] }],
+  ]) assert.match(await (await post(body, headers)).text(), /message_stop/);
+  assert.deepEqual(messages, []);
+  const summary = await relayTo(t, stream(START, say('<sum'), say('mary>1. '), STOP));
+  await (await summary.post(TURN)).text();
+  assert.deepEqual(summary.messages, []);
+});
+
+test('an error of Anthropic\'s, a broken stream, and Anthropic not reached all reach claude as they are', async (t) => {
+  const busy = await relayTo(t, (req, res) => res.writeHead(529, { 'retry-after': '3' }).end('{"type":"error"}'));
+  const res = await busy.post(TURN);
+  assert.deepEqual([res.status, res.headers.get('retry-after'), await res.text()], [529, '3', '{"type":"error"}']);
+  const odd = await relayTo(t, stream('data: not json\n\n', STOP));
+  assert.equal(await (await odd.post(TURN)).text(), `data: not json\n\n${STOP}`, 'a copy that fails is dropped, never the call');
+  const cut = await relayTo(t, (req, r) => { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write(START); setTimeout(() => r.destroy(), 20); });
+  await assert.rejects(async () => (await cut.post(TURN)).text());
+  const url = await listen(t, createClaudeRelay({ upstream: 'http://127.0.0.1:1', onMessage() {}, log: quiet }));
+  assert.equal((await fetch(`${url}/v1/messages`, { method: 'POST', body: '{}' })).status, 502);
+});
+
+test('claude hanging up ends the call to Anthropic', async (t) => {
+  let ended;
+  const gone = new Promise((resolve) => { ended = resolve; });
+  const { url } = await relayTo(t, (req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(START); res.on('close', ended); });
+  const stop = new AbortController();
+  await fetch(`${url}/v1/messages`, { method: 'POST', body: JSON.stringify(TURN), signal: stop.signal });
+  stop.abort();
+  await gone;
+});
+
+test('a character cut between two chunks is whole', () => {
+  const seen = [];
+  const read = createStreamReader({ session: 's1', onMessage: (m) => seen.push(m.blocks[0]) });
+  const bytes = Buffer.from(START + say('né → ✓'));
+  for (const byte of bytes) read(Buffer.from([byte]));
+  assert.deepEqual(seen, ['né → ✓']);
+});
+
+test('Chat has the message being written until the transcript holds it, and none of another conversation\'s', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const transcript = path.join(dir, 's1.jsonl');
+  const live = path.join(dir, 'live.json');
+  const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
+  const read = (since) => readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live, ...(since && { since }) });
+  const write = (o) => fs.writeFileSync(live, JSON.stringify({ id: 'msg_1', session: 's1', at: Date.now(), blocks: ['One', 'Two'], done: false, ...o }));
+  file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
+  const before = await read();
+  assert.equal((await read(before.writtenAt)).unchanged, true);
+  write({});
+  const during = await read(before.writtenAt);
+  assert.deepEqual(during.entries.slice(1).map((e) => [e.role, e.text, e.unfiled, e.id]), [['assistant', 'One', true, undefined], ['assistant', 'Two', true, undefined]]);
+  assert.equal((await read(during.writtenAt)).unchanged, true);
+  file({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One' }] } });
+  const filed = await read(during.writtenAt);
+  assert.deepEqual(filed.entries.map((e) => [e.text, e.unfiled]), [['Go', undefined], ['One', undefined]]);
+  write({ id: 'msg_2', session: 'another' });
+  assert.equal((await read()).entries.length, 2);
+  // Cut short: the transcript has something newer, and never this.
+  write({ id: 'msg_3', at: Date.now() - 500 });
+  file({ type: 'user', message: { role: 'user', content: '[Request interrupted by user]' } });
+  assert.equal((await read()).entries.at(-1).text, '[Request interrupted by user]');
+  assert.deepEqual(unfiledEntries(readLive(path.join(dir, 'none')), { file: transcript, buf: Buffer.alloc(0), entries: [] }), []);
+});

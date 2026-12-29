@@ -1458,7 +1458,9 @@ nothing forwards, such as `DEV_CONSOLE_REAL_CLAUDE=1 node console/bin/devConsole
 browser (the Playwright one, in a session). Every made-up session's statusd listens on loopback with a token made for the
 run. With
 `DEV_CONSOLE_REAL_CLAUDE_MODE=default` it runs in default permission mode, as a session New session starts in "default"
-does, and asks before it runs a command or edits a file, for the Chat tab's approvals. `/s/c0dea1ed` is the real
+does, and asks before it runs a command or edits a file, for the Chat tab's approvals. With
+`DEV_CONSOLE_CLAUDE_RELAY=1` too, that claude calls Anthropic through `session/claudeRelay.mjs`, a trial no session runs
+(session/README.md, "A trial: Chat as claude writes"). `/s/c0dea1ed` is the real
 `codex` the same way, once `codex login` has signed this machine in (`DEV_CONSOLE_REAL_CODEX`); with
 `DEV_CONSOLE_REAL_CODEX_MODE=plan` it runs with plan mode's read-only sandbox and asks before it writes, for the Chat
 tab's approvals.

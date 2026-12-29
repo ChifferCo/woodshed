@@ -15,6 +15,9 @@
 // state is claude's own and the console reads it as for a real session; and ttyd serves its pane, for the TUI tab.
 // It answers claude's folder-trust question itself, once.
 //
+// With DEV_CONSOLE_CLAUDE_RELAY=1 as well, the real claude calls Anthropic through session/claudeRelay.mjs, started here
+// and started again if it ends, and Chat shows each message as it is written.
+//
 // With `real` and the codex agent, the pane runs the real `codex` with the flags a session gives it in auto mode
 // (codexFlags in session/entrypoint.sh), on this machine's Codex sign-in (~/.codex/auth.json, from `codex login`):
 // a CODEX_HOME of its own holds a copy, with the clone trusted as a session's checkout is, and the copy goes back at
@@ -43,6 +46,8 @@ const HERDR_VARIABLES = ['WOODSHED_TERMINAL', 'WOODSHED_HC_BIN', 'HC_TERMINAL_ID
 const WOODSHED = path.join(HERE, '..', '..');
 const HOOKS = path.join(WOODSHED, 'session', 'claudeHooks.json');
 const HOOK_STATE = path.join(WOODSHED, 'session', 'hookState.mjs');
+const CLAUDE_RELAY = path.join(WOODSHED, 'session', 'claudeRelay.mjs');
+const CLAUDE_BIN = path.join(WOODSHED, 'session', 'bin', 'claude');
 const THEME = 'theme={"background":"#14171d","foreground":"#d6d3cd","cursor":"#E87D09","cursorAccent":"#14171d","selectionBackground":"#2c2013"}';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const AUTHOR = ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev Console', '-c', 'commit.gpgsign=false'];
@@ -73,6 +78,35 @@ function realHooks(file) {
     .map((entry) => ({ ...entry, hooks: entry.hooks.filter((x) => x.command.endsWith('/hookState.mjs')).map((x) => ({ ...x, command: `node ${HOOK_STATE}` })) }))
     .filter((entry) => entry.hooks.length)]));
   fs.writeFileSync(file, JSON.stringify({ hooks: own }));
+}
+
+// claude's relay on a free port, and the environment its claude and statusd find it by. A relay that ends is started
+// again on the same port: claude tries a refused call again by itself.
+async function startClaudeRelay({ id, file }) {
+  const port = await freePort();
+  let child = null;
+  let closed = false;
+  const start = () => {
+    child = spawn(process.execPath, [CLAUDE_RELAY], { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, CLAUDE_RELAY_PORT: String(port), CLAUDE_RELAY_FILE: file } });
+    for (const out of [child.stdout, child.stderr]) out.on('data', (chunk) => process.stdout.write(`dev chat session ${id}: ${chunk}`));
+    child.on('exit', () => { if (!closed) setTimeout(start, 300); });
+  };
+  start();
+  for (let i = 0; i < 50; i++) {
+    const up = await new Promise((resolve) => {
+      const probe = net.connect(port, '127.0.0.1', () => { probe.destroy(); resolve(true); }).on('error', () => resolve(false));
+    });
+    if (up) break;
+    await sleep(100);
+  }
+  return {
+    // The wrapper's variable in a Woodshed session; elsewhere it runs claude as it is, with this address.
+    env: { WOODSHED_CLAUDE_LIVE_FILE: file, WOODSHED_CLAUDE_RELAY_PORT: String(port), ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` },
+    close() {
+      closed = true;
+      child.kill();
+    },
+  };
 }
 
 // claude asks whether to trust a folder it has not opened before. Its first option is `No, exit` (Claude Code 2.x), so
@@ -216,6 +250,11 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
   // Under the agent's own command name (argv[0]), which tmux reports as the pane's command: statusd tells the agent from
   // the shell it leaves behind by that name (session/agentPane.mjs), as it does a real one.
   const standIn = `exec -a ${agents.agent(agent).command} ${process.execPath} ${AGENT} ${agent} ${recordDir} ${repo}`;
+  let relay = null;
+  if (real && !realCodex && process.env.DEV_CONSOLE_CLAUDE_RELAY === '1') {
+    relay = await startClaudeRelay({ id, file: path.join(root, 'claude-live.json') });
+    Object.assign(tmuxEnv, relay.env);
+  }
   let paneCommand = `bash -c '${standIn}'`;
   if (realCodex) {
     // A session's flags for its permission mode (codexFlags in session/entrypoint.sh): auto, or, with
@@ -230,7 +269,7 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
     // command or edits a file: the Chat tab's approvals. A session leaves the flag out for default, since its own
     // settings name no other; here it is named, so this machine's own defaultMode cannot turn the dialog off.
     const mode = process.env.DEV_CONSOLE_REAL_CLAUDE_MODE === 'default' ? 'default' : 'auto';
-    paneCommand = `claude --settings ${settings} --permission-mode ${mode}`;
+    paneCommand = `${relay ? CLAUDE_BIN : 'claude'} --settings ${settings} --permission-mode ${mode}`;
   }
   execFileSync('tmux', ['new-session', '-d', '-s', 'claude', '-x', '120', '-y', '30', '-c', repo, paneCommand], { env: tmuxEnv });
   if (real && !realCodex) await trustOnce(tmuxEnv);
@@ -294,9 +333,9 @@ exec -a opencode '${process.execPath}' '${AGENT}' opencode "$HOME" "$PWD" "$@"
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   // What it was sent and its state: the rest is warnings of what a made-up session lacks (gh, a branch on GitHub).
-  const relay = (chunk) => { if (/(statusd|agents): (text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed|a process was killed for memory)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
-  child.stdout.on('data', relay);
-  child.stderr.on('data', relay);
+  const passOn = (chunk) => { if (/(statusd|agents): (text sent|text not sent|message held|held message|agent interrupted|answer typed|answer refused|claude state changed|agent started|agent stopped|agent state changed|a process was killed for memory)/.test(String(chunk))) process.stdout.write(`dev chat session ${id}: ${chunk}`); };
+  child.stdout.on('data', passOn);
+  child.stderr.on('data', passOn);
   let binDir = null;
   let ref = null;
   {
@@ -318,6 +357,7 @@ PATH='${nextPath}' exec docker "$@"
     },
     close() {
       cgroup?.close();
+      relay?.close();
       child.kill();
       ttyd?.kill();
       try {

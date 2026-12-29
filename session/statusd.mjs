@@ -934,8 +934,9 @@ async function ownRollout() {
 }
 
 // The session's own agent's conversation, as the Chat tab reads it (sessionTranscript.mjs): for GET /transcript, and
-// for the copy the console keeps (saveConversation).
-async function readOwnConversation({ limit, since, before } = {}) {
+// for the copy the console keeps (saveConversation). `live`: with the message claude is writing, for Chat alone, where
+// claude runs through its relay (WOODSHED_CLAUDE_LIVE_FILE, claudeRelay.mjs: a trial the dev console alone sets).
+async function readOwnConversation({ limit, since, before, live } = {}) {
   const claimed = agents?.claimed();
   return readSessionTranscript({
     agent: AGENT,
@@ -949,6 +950,7 @@ async function readOwnConversation({ limit, since, before } = {}) {
     // agy's record is the one its own hooks named last: none before its first message.
     ...(ANTIGRAVITY ? { file: antigravityRecord(await hookState()), planPrefix: process.env.PERMISSION_MODE === 'plan' } : {}),
     ...(CODEX ? { file: await ownRollout() } : {}),
+    ...(CLAUDE && live ? { live: process.env.WOODSHED_CLAUDE_LIVE_FILE || null } : {}),
     ...(limit ? { limit } : {}),
     ...(since !== undefined ? { since } : {}),
     ...(before ? { before } : {}),
@@ -2372,6 +2374,7 @@ async function handle(req, res) {
     const { error, limit, since, before } = transcriptQuery(req);
     if (error) return reply(res, 400, { error });
     const read = await readOwnConversation({
+      live: true,
       ...(limit ? { limit } : {}),
       ...(since !== undefined ? { since } : {}),
       ...(before ? { before } : {}),
