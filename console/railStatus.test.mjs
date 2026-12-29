@@ -206,6 +206,9 @@ test('on Mine, Needs you holds only what asks, Running what works, and Idle what
     [stopped({ state: 'done', stopReason: 'ran for 8 h' }), 'idle'],
     // Paused on a question it asked: that still waits on its person.
     [stopped({ state: 'needs-you', stopReason: 'idle for 1 h' }), 'needs'],
+    [stopped({ state: 'done', asks: true, stopReason: 'idle for 1 h' }), 'needs'],
+    [stopped({ state: 'done', asks: true, stopReason: 'idle for 1 h', stoppedBy: 'ann' }), 'stopped'],
+    [stopped({ state: null, asks: true, stopReason: 'idle for 1 h' }), 'idle'],
     [stopped({ state: 'done', stopReason: 'idle for 1 h', stoppedBy: 'ann' }), 'stopped'],
     [stopped({ status: 'failed', stopReason: 'did not start in time' }), 'stopped'],
     [{ status: 'stopped', kept: true, slackPostedAt: '2026-12-04T10:00:00Z', assignee: 'ann' }, 'finished'],

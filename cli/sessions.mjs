@@ -59,7 +59,7 @@ import {
 } from './hc.mjs';
 import { changes, eventDetail, herdrClear, herdrRecord, parseEvery, parseKinds, unreachableText } from './watch.mjs';
 import agents from '../shared/agents.cjs';
-import { applyFilter, changedAtOf, familyIn, filterQuery, inMine, kindOf, LIMIT_MAX, parseFilter } from '../shared/sessionFilter.mjs';
+import { applyFilter, changedAtOf, familyIn, filterQuery, inMine, kindOf, LIMIT_MAX, parseFilter, pausedAsking } from '../shared/sessionFilter.mjs';
 import { printable, stateOf, UNPRINTABLE_RE } from '../shared/sessionWord.mjs';
 
 const { AGENT_IDS, agentOfSession, agent: agentInfo } = agents;
@@ -142,7 +142,8 @@ Commands:
                              itself; --all also lists those that ended
       --mine                 only those on your Mine
       --kind <kinds>         only these, separated by commas: private, shared, review, qa, ask
-      --state <states>       only these, separated by commas: waiting, running, needs-you, paused (by itself),
+      --state <states>       only these, separated by commas: waiting, running, needs-you (paused while it asked
+                             you something, too), paused (by itself),
                              stopped (by a person, or otherwise), finished, failed, ended. active is what the
                              list shows without --all, stopped and failed ones too; running,waiting,paused is
                              what is at work, in line, or paused by itself
@@ -435,14 +436,18 @@ export function familyOf(s, seen) {
 }
 
 /**
- * What a running session's finished turn waits on: `question` with the question it ends on, or `job` with what its
- * background shells run (`Run the test suite; Watch CI`).
- * @returns {{kind: 'question'|'job', text: string|null}|null}
+ * What a session waits on. A running one done with its turn: `question` with the question it ends on, or `job` with what
+ * its background shells run (`Run the test suite; Watch CI`). One that paused by itself while it asked its person
+ * (pausedAsking): that `question`, or `prompt` for a choice or an approval that was on its screen, whose words the console
+ * does not have.
+ * @returns {{kind: 'question'|'job'|'prompt', text: string|null}|null}
  */
 export function waitingOf(s, word = stateOf(s).word) {
   // A session that has seen production data has no text here, whatever the console sent: its agent wrote it.
   const tainted = Boolean(s.taintedAt);
-  if (word === 'asked a question') return { kind: 'question', text: tainted ? null : printable(s.question, 200) || null };
+  const paused = pausedAsking(s);
+  if (paused === 'prompt') return { kind: 'prompt', text: null };
+  if (word === 'asked a question' || paused === 'question') return { kind: 'question', text: tainted ? null : printable(s.question, 200) || null };
   if (word === 'waiting on a job') {
     const jobs = (Array.isArray(s.jobs) && !tainted ? s.jobs : []).map((j) => printable(j, 100)).filter(Boolean).slice(0, 3);
     return { kind: 'job', text: jobs.length ? jobs.join('; ') : null };
@@ -456,6 +461,8 @@ export function waitingText(w) {
   return `${w.kind === 'question' ? 'asked' : 'running'}: ${w.text}`;
 }
 
+const WAITS_ON = { question: 'on a question', job: 'on a job', prompt: 'on a choice or an approval on its screen' };
+
 /** The fields the command line prints of a session, with the console's text made printable. */
 export function summary(s, { origin, login, appsOn = null, seen = null }) {
   const { key, word } = stateOf(s);
@@ -468,7 +475,7 @@ export function summary(s, { origin, login, appsOn = null, seen = null }) {
     status: printable(s.status, 30),
     state: key,
     stateWord: word,
-    // What it waits on, in a line: the question it asked, or the jobs still running in it. Null otherwise, and the text
+    // What it waits on, in a line: the question it asked (paused on it too), or the jobs still running in it. Null otherwise, and the text
     // null for a session that has seen production data, whose agent's words the console does not hand out.
     waitingOn: waitingOf(s, word),
     kind,
@@ -1038,6 +1045,8 @@ export async function sessionCommand({ origin, rest }, ctx) {
       if (!x) return;
       // What it waits on, so a done session is told from one that asks or still runs something.
       if (waitingText(x.waitingOn)) say(`${indent}${waitingText(x.waitingOn)}`);
+      // A paused one's state says only that: with no text to show, that it waits is said here.
+      else if (x.waitingOn && x.state === 'paused') say(`${indent}waits ${WAITS_ON[x.waitingOn.kind]}`);
       // The session that started it, so the pieces of one piece of work can be told apart.
       if (x.parent) say(`${indent}started by session ${x.parent}${x.parentApart ? ', as work of its own' : ''}`);
       // Every pull request it opened, newest last, as its chips show them; the command that reviews it, when you can.
@@ -1695,7 +1704,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       ['State', `${x.stateWord} (${x.status})`],
       // What it waits on; a session that has seen production data says only which, its agent's words being the console's.
       ['Waiting', !x.waitingOn ? '' : x.waitingOn.text ? waitingText(x.waitingOn)
-        : `${x.waitingOn.kind === 'question' ? 'on a question' : 'on a job'}${s.taintedAt ? `, read on the console: ${x.url}` : ''}`],
+        : `${WAITS_ON[x.waitingOn.kind]}${s.taintedAt ? `, read on the console: ${x.url}` : ''}`],
       ['Kind', {
         private: 'private', shared: 'shared', ask: 'a question from Slack',
         review: `a review of pull request #${x.pullRequest?.number ?? '?'}, started by the console`,

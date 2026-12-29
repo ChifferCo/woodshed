@@ -637,6 +637,55 @@ test('session list and get say what a done session waits on: a question it asked
   }
 });
 
+test('a session paused while it asked still says so in list and get, and a tainted one never what it asked', async (t) => {
+  const paused = { owner: 'mia-dev', status: 'stopped', state: 'done', stopReason: 'idle for 1 h', stoppedAt: iso(T0 - 60_000) };
+  const c = await consoleFor(t, { extra: [
+    { ...paused, id: 'a7a70010', title: 'Asked', asks: true, question: 'Shall I build it with these four answers?' },
+    { ...paused, id: 'a7a70011', title: 'Approval', state: 'needs-you', asks: false, question: null },
+    { ...paused, id: 'a7a70012', title: 'Prod', taintedAt: iso(T0), asks: true, question: 'Refund customer 4242 now?', jobs: ['Export 4242'], lastMessage: { role: 'claude', text: 'Refund customer 4242 now?' } },
+    { ...paused, id: 'a7a70013', title: 'Prod approval', taintedAt: iso(T0), state: 'needs-you', lastMessage: { role: 'claude', text: 'Running the refund of 4242' } },
+    { ...paused, id: 'a7a70014', title: 'Just done' },
+    { ...paused, id: 'a7a70015', title: 'Stopped by you', asks: true, question: 'Old one?', stoppedBy: 'mia-dev' },
+  ] });
+  const waits = { a7a70010: { kind: 'question', text: 'Shall I build it with these four answers?' }, a7a70011: { kind: 'prompt', text: null }, a7a70012: { kind: 'question', text: null }, a7a70013: { kind: 'prompt', text: null } };
+  const picked = async (...args) => (await c.run(['session', 'list', '--mine', ...args, '--json'])).lines[0].sessions.filter((x) => x.id.startsWith('a7a7'));
+  for (const args of [['--state', 'needs-you'], ['--state', 'needs-you', '--brief'], ['--state', 'needs-you', '--since', iso(T0 - 120_000)]]) {
+    const found = await picked(...args);
+    assert.deepEqual(Object.fromEntries(found.map((x) => [x.id, x.waitingOn]).sort()), waits, args.join(' '));
+    for (const x of found) assert.deepEqual([x.state, x.stateWord], ['paused', 'paused'], 'still said to be paused: answering it resumes it');
+  }
+  const all = await picked('--state', 'paused');
+  assert.deepEqual(all.map((x) => x.id).sort(), ['a7a70010', 'a7a70011', 'a7a70012', 'a7a70013', 'a7a70014']);
+  assert.equal(all.find((x) => x.id === 'a7a70014').waitingOn, null);
+  assert.equal((await c.run(['session', 'get', 'a7a70015', '--json'])).lines[0].session.waitingOn, null, 'a person stopped it: it waits on nobody');
+
+  const text = (await c.run(['session', 'list', '--mine'])).out;
+  assert.match(text, /a7a70010 +paused .*Asked\n +asked: Shall I build it with these four answers\?\n/);
+  assert.match(text, /a7a70011 +paused .*Approval\n +waits on a choice or an approval on its screen\n/);
+  assert.match(text, /a7a70012 +paused .*Prod\n +waits on a question\n/);
+  assert.match((await c.run(['session', 'get', 'a7a70010'])).out, /State: +paused \(stopped\)\nWaiting: +asked: Shall I build it with these four answers\?\n/);
+  assert.match((await c.run(['session', 'get', 'a7a70011'])).out, /Waiting: +on a choice or an approval on its screen\n/);
+
+  // The console's own answers, whatever a command line prints of them.
+  const headers = { authorization: `Bearer ${c.token()}`, 'content-type': 'application/json' };
+  for (const [path, init] of [['/api/sessions?state=paused', {}], ['/api/sessions', {}], ['/api/sessions/a7a70012/limits', { method: 'POST', body: '{"idleHours":3}' }]]) {
+    const res = await fetch(`${c.origin}${path}`, { ...init, headers });
+    const raw = await res.text();
+    assert.equal(res.status, 200, raw);
+    assert.match(raw, /a7a70012/);
+    assert.doesNotMatch(raw, /4242/, path);
+  }
+  // And every command: list, filtered, brief or whole, get, and writes, which answer with the session.
+  for (const args of [
+    ['list'], ['list', '--json'], ['list', '--state', 'needs-you'], ['list', '--state', 'needs-you', '--json'], ['list', '--state', 'needs-you', '--brief', '--json'],
+    ...['a7a70012', 'a7a70013'].flatMap((id) => [['get', id], ['get', id, '--json'], ['limits', id, '--idle-hours', '4', '--json'], ['stop', id, '--json']]),
+  ]) {
+    const out = await c.run(['session', ...args]);
+    assert.equal(out.code, EXIT.done, `${args.join(' ')}: ${out.err}`);
+    assert.doesNotMatch(out.out + out.err, /4242/, args.join(' '));
+  }
+});
+
 test('session stop, resume and remove act on your own sessions, and remove asks first', async (t) => {
   const c = await consoleFor(t);
   const stopped = await c.run(['session', 'stop', 'aaaa0001']);
