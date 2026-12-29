@@ -61,8 +61,10 @@ security list-keychains -d user -s "$work/check.keychain-db"
 security import "$work/certificate.p12" -k "$work/check.keychain-db" -P check -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple: -s -k check "$work/check.keychain-db" > /dev/null
 sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/certificate.pem"
-export SIGN_IDENTITY='Woodshed check'
+export SIGN_IDENTITY='Woodshed check' CHECK_ONLY=1
 
+# As a release job's strict umask unpacks it: releaseMac.sh is to open it to every account again.
+chmod -R go-rwx "$build"
 # The version a person has, and a later one released since.
 later=99.0.0
 ditto "$build" "$work/later/Woodshed.app"
@@ -80,6 +82,9 @@ hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/volume" "$work/firs
 [ "$(readlink "$work/volume/Applications")" = /Applications ]
 ditto "$work/volume/Woodshed.app" "$app"
 hdiutil detach -quiet "$work/volume"
+closed=$(find "$app" ! -type l ! -perm -o=r)
+[ -z "$closed" ] || { log "ERROR: only the account that installed it can read: $closed"; exit 1; }
+log 'every account can read the installed app'
 
 node "$here/../console/bin/devConsole.mjs" 7690 > "$work/console.log" 2>&1 & pids+=($!)
 until_true 30 'the dev console answers' curl -fsS http://127.0.0.1:7690/api/me

@@ -8,8 +8,8 @@
 #
 #   SIGN_IDENTITY   the certificate's name or SHA-1 in the keychain, a Developer ID Application one for a release
 #   NOTARY_KEY_FILE, NOTARY_KEY_ID, NOTARY_ISSUER
-#                   the App Store Connect API key Apple's notary service takes; none of the three skips notarization,
-#                   which is only for the pull request's check
+#                   the App Store Connect API key Apple's notary service takes
+#   CHECK_ONLY=1    in place of those three: not notarized, and with looser rules than a release, for trying it out
 set -euo pipefail
 
 app=${1:?the .app} out=${2:?the results folder} address=${3:?the address of the results}
@@ -18,9 +18,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 log() { printf 'releaseMac: %s\n' "$*"; }
 fail() { printf 'releaseMac: ERROR: %s\n' "$*" >&2; exit 1; }
 
-given=0
-for name in NOTARY_KEY_FILE NOTARY_KEY_ID NOTARY_ISSUER; do [ -z "${!name:-}" ] || given=$((given + 1)); done
-case $given in 0) notarize=no ;; 3) notarize=yes ;; *) fail 'set all of NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER, or none' ;; esac
+# Asked for by name: files made without notarization look the same as a release's.
+notarize=yes
+if [ "${CHECK_ONLY:-}" = 1 ]; then
+  notarize=no
+  log 'CHECK_ONLY: not notarized, never publish the result'
+else
+  for name in NOTARY_KEY_FILE NOTARY_KEY_ID NOTARY_ISSUER; do [ -n "${!name:-}" ] || fail "$name is not set (CHECK_ONLY=1 makes an app to try, not to release)"; done
+fi
+
+# Whatever umask unpacked the app, every account of a Mac can open it, and the disk image made from it.
+umask 022
+chmod -R u+rwX,go+rX "$app"
 
 # Apple's timestamp server is asked only for a release: a certificate made for a check needs none.
 stamp=--timestamp
@@ -42,7 +51,10 @@ frameworks=$app/Contents/Frameworks
 # Every program and library by what it is, not by name: Electron adds some between versions. A bundle's own program is
 # signed with its bundle, below.
 while IFS= read -r -d '' file; do
-  case $file in */"$(basename "${file%%/Versions/*}" .framework)" | *.app/Contents/MacOS/*) continue ;; esac
+  case $file in
+    *.framework/Versions/*) [ "$(basename "$file")" != "$(basename "${file%%/Versions/*}" .framework)" ] || continue ;;
+    *.app/Contents/MacOS/*) continue ;;
+  esac
   case $(file -b "$file") in Mach-O*) sign "$file" ;; esac
 done < <(find "$frameworks" -type f -print0)
 for part in "$frameworks"/*.framework; do sign "$part"; done
@@ -50,11 +62,12 @@ for part in "$frameworks"/*.app; do sign --entitlements "$entitlements" "$part";
 sign --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
+field() { node -p 'JSON.parse(require("fs").readFileSync(0, "utf8"))[process.argv[1]]' "$1"; }
 # notarytool exits 0 for an app Apple turned down, so its answer is read.
 notarize() {
   local answer status id
   answer=$(xcrun notarytool submit "$1" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --timeout 60m --output-format json)
-  status=$(jq -r .status <<< "$answer") id=$(jq -r .id <<< "$answer")
+  status=$(field status <<< "$answer") id=$(field id <<< "$answer")
   log "notary: $(basename "$1") $status ($id)"
   [ "$status" = Accepted ] && return
   xcrun notarytool log "$id" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" >&2 || true

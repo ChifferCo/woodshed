@@ -78,8 +78,8 @@ published by whoever releases it, at an https address of their own, `$HOME_URL` 
 
    `SIGN_IDENTITY` is a Developer ID Application certificate in the keychain, which only an Apple developer account's
    Account Holder can make. `NOTARY_KEY_FILE`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` are an App Store Connect team API key
-   with the Developer role. Keep to the same developer account from then on: an installed app takes no update signed by
-   another.
+   with the Developer role; `CHECK_ONLY=1` in their place makes an app to try, never to publish. Keep to the same
+   developer account from then on: an installed app takes no update signed by another.
 3. **Publish** `Woodshed-mac.dmg` (the download) and `Woodshed-mac.zip` (what an installed app updates from) at that
    address, then `mac-update.json` at the one the build was given. It goes last: installed apps follow it at once.
 
