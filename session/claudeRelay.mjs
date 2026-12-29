@@ -22,9 +22,13 @@ import { createLiveWriter, createStreamReader } from './liveText.mjs';
 const HOP_BY_HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer']);
 const passedOn = (headers, also = []) => Object.fromEntries(Object.entries(headers).filter(([name]) => !HOP_BY_HOP.has(name) && !also.includes(name)));
 
-/** @returns {boolean}  a call that may write a message of the conversation: a subagent's names its agent in a header */
+/**
+ * @returns {boolean}  a call that may write a message of the conversation: claude names its session in a header, which
+ *   a command it runs that calls Anthropic itself does not, and a subagent's names its agent too
+ */
 function mayBeTurn(req) {
-  return req.method === 'POST' && /^\/v1\/messages(\?|$)/.test(req.url) && !req.headers['x-claude-code-agent-id'];
+  return req.method === 'POST' && /^\/v1\/messages(\?|$)/.test(req.url)
+    && Boolean(req.headers['x-claude-code-session-id']) && !req.headers['x-claude-code-agent-id'];
 }
 
 /**
@@ -61,7 +65,7 @@ export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMe
     }, (answer) => {
       res.writeHead(answer.statusCode, passedOn(answer.headers));
       if (copied && answer.statusCode === 200 && /^text\/event-stream/.test(answer.headers['content-type'] ?? '') && isTurn(Buffer.concat(sent).toString())) {
-        const read = createStreamReader({ session: req.headers['x-claude-code-session-id'] ?? null, onMessage });
+        const read = createStreamReader({ session: req.headers['x-claude-code-session-id'], onMessage });
         let broken = false;
         answer.on('data', (chunk) => {
           if (broken) return;

@@ -56,10 +56,11 @@ test('a turn goes to Anthropic and back as it was, and its text is copied as it 
   assert.ok(!JSON.stringify(messages).includes('made-up'));
 });
 
-test('a subagent, the title, a web search and a compaction are passed on and never copied', async (t) => {
+test('a subagent, a command\'s own call, the title, a web search and a compaction are passed on and never copied', async (t) => {
   const { messages, post } = await relayTo(t, stream(START, say('text'), STOP));
   for (const [body, headers] of [
     [TURN, { 'x-claude-code-agent-id': 'a1' }],
+    [TURN, { 'x-claude-code-session-id': '' }],
     [{ ...TURN, tools: undefined }],
     [{ ...TURN, tools: [{ type: 'web_search_20250305', name: 'web_search' }] }],
   ]) assert.match(await (await post(body, headers)).text(), /message_stop/);
@@ -124,4 +125,23 @@ test('Chat has the message being written until the transcript holds it, and none
   file({ type: 'user', message: { role: 'user', content: '[Request interrupted by user]' } });
   assert.equal((await read()).entries.at(-1).text, '[Request interrupted by user]');
   assert.deepEqual(unfiledEntries(readLive(path.join(dir, 'none')), { file: transcript, buf: Buffer.alloc(0), entries: [] }), []);
+});
+
+test('a message filed as Chat reads is shown from the transcript, not left as the copy', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const transcript = path.join(dir, 's1.jsonl');
+  const live = path.join(dir, 'live.json');
+  const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
+  file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
+  fs.writeFileSync(live, JSON.stringify({ id: 'msg_1', session: 's1', at: Date.now(), blocks: ['One'], done: true }));
+  const readFileSync = fs.readFileSync.bind(fs);
+  // claude files the message just as the live file is read.
+  t.mock.method(fs, 'readFileSync', (name, ...rest) => {
+    const text = readFileSync(name, ...rest);
+    if (name === live) file({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One' }] } });
+    return text;
+  });
+  const { entries } = await readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live });
+  assert.deepEqual(entries.map((e) => [e.text, e.unfiled]), [['Go', undefined], ['One', undefined]]);
 });

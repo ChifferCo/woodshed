@@ -1062,13 +1062,14 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   }
   // agy's record is the one its own hooks named (statusd, agents.mjs): none until its first message.
   if (agent === 'antigravity' && file === undefined) return none;
+  // Read before the transcript is looked up, whose size then bounds what is read of it: a message filed in between is
+  // found there, and shown once.
+  const writing = live && agent === 'claude' && !back ? readLive(live) : null;
   const newest = file !== undefined ? await fileStat(file)
     : agent === 'codex' ? await newestRollout(codexHome, skip)
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })
         : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
   if (!newest) return none;
-  // Read before the transcript: a message filed in between is found there, and shown once.
-  const writing = live && agent === 'claude' && !back ? readLive(live) : null;
   const writtenAt = Math.max(newest.stat.mtimeMs, writing?.mtimeMs ?? 0);
   if (!back && since !== null && writtenAt === since) return { agent, unchanged: true, writtenAt: since };
   const parser = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
