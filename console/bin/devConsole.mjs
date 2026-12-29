@@ -439,6 +439,15 @@ Verdict: APPROVE
   session('ba5ed001', null, 'A private session paused when idle', { kind: 'task', trigger: 'my-woodshed', owner: 'local', stopReason: 'idle for 1 h', prUrl: null, conversationSavedAt: savedConversations.ba5ed001 }),
   // Paused at the idle limit while it asked a question: Needs you on the rail, where the one above is Idle.
   session('ba5ed002', null, 'A private session paused on a question', { kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'needs-you', stopReason: 'idle for 1 h', prUrl: null }),
+  // The same pause on the other way to ask: a question its last message ends on. The second has seen production data.
+  session('ba5ed003', null, 'A private session paused after asking', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'done', asks: true, question: 'Shall I build it with these four answers?', stopReason: 'idle for 1 h', prUrl: null,
+    lastMessage: { role: 'claude', at: now, text: 'The plan is ready.\n\nShall I build it with these four answers?' },
+  }),
+  session('ba5ed004', null, 'A production session paused after asking', {
+    kind: 'task', trigger: 'my-woodshed', owner: 'local', state: 'done', asks: true, question: 'Refund customer 4242?', stopReason: 'idle for 1 h', prUrl: null, taintedAt: now,
+    lastMessage: { role: 'claude', at: now, text: 'Order 42 was charged twice. Refund customer 4242?' },
+  }),
   session('c0dec0d1', null, 'Stopped Codex session', { kind: 'task', trigger: 'my-woodshed', owner: 'local', options: { agent: 'codex' }, prUrl: null, conversationSavedAt: savedConversations.c0dec0d1 }),
   // A private claude of @local's with a conversation and a saved home (devShareableHome.mjs), whose ⋯ menu offers
   // Make shared (fleet.mjs makeShared). The shared session it makes is queued for the launcher, which starts nothing here.

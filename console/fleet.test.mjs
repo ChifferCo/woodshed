@@ -8,6 +8,7 @@ import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
 import { MESSAGE_FILE_MARK } from './sessions.mjs';
 import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
 import { publicSession } from './sessions.mjs';
+import { applyFilter, parseFilter } from '../shared/sessionFilter.mjs';
 import { createTodos } from './todos/store.mjs';
 
 const APPROVAL_GRACE_MS = 5 * 60_000;
@@ -5646,6 +5647,45 @@ test('a session is stamped changedAt when what the list tells of it moves, not a
     await fleet.tick();
     assert.ok(s.changedAt > last, `${field} alone is a change`);
   }
+});
+
+test('pausing on an open question is a change that keeps it, and a Resume, its answer or a person\'s Stop ends it', async () => {
+  const { fleet, statuses, advance } = setup();
+  const s = await fleet.startPrivate({ owner: 'joel', prompt: 'Plan it' });
+  const asking = { state: 'done', question: 'Shall I build it?' };
+  const waits = (since) => applyFilter(fleet.sessions(), parseFilter({ mine: '1', state: 'needs-you', since }).filter, 'joel').sessions.map((x) => x.id);
+  statuses[s.id] = asking;
+  await fleet.tick();
+  const asked = s.changedAt;
+  advance(60_000);
+  const checked = new Date(Date.parse(asked) + 1000).toISOString();
+  await fleet.tick();
+  assert.deepEqual([s.changedAt, waits(checked)], [asked, []], 'read again, still asking: no change');
+  await fleet.stop(s, 'idle for 1 h');
+  assert.equal(s.status, 'stopped');
+  assert.deepEqual(waits(checked), [s.id], 'a check since then hears that it paused on its question');
+  const paused = s.changedAt;
+  advance(60_000);
+  await fleet.tick();
+  await fleet.tick();
+  assert.equal(s.changedAt, paused, 'nothing stamps it while it stays paused');
+
+  await fleet.resumePrivate({ owner: 'joel', id: s.id });
+  assert.deepEqual(waits(), [], 'resumed: the old turn\'s question is not shown before its agent is read');
+  await fleet.tick();
+  assert.deepEqual([s.status, waits()], ['running', [s.id]], 'resumed and not answered: its agent still asks it');
+  statuses[s.id] = { state: 'done', question: null };
+  await fleet.tick();
+  await fleet.stop(s, 'idle for 1 h');
+  assert.deepEqual([s.status, waits()], ['stopped', []], 'answered, then paused: it waits on nothing');
+
+  await fleet.resumePrivate({ owner: 'joel', id: s.id });
+  statuses[s.id] = asking;
+  await fleet.tick();
+  await fleet.stop(s, 'idle for 1 h');
+  assert.deepEqual(waits(), [s.id]);
+  await fleet.stop(s, 'stopped from the console', { by: 'joel' });
+  assert.deepEqual(waits(), [], 'marked stopped by its person');
 });
 
 test('a message sent to a session reads it again in a moment, and the live check reads it and working ones for 30 s', async () => {

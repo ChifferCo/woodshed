@@ -30,7 +30,8 @@ export const KINDS = ['private', 'shared', 'review', 'qa', 'ask'];
  *              For running, waiting and paused alone: running,waiting,paused
  *   waiting    in line or starting
  *   running    running, whatever its agent is doing
- *   needs-you  running and asking its person something (needs you, or out of memory or not answering)
+ *   needs-you  asking its person something: running (needs you, asked a question, or out of memory or not answering), or
+ *              paused by itself while it asked (pausedAsking), which is in `paused` too
  *   paused     paused by itself, at its idle time or lifetime: the list's `paused`
  *   stopped    stopped by a person, or for another reason, and kept to resume: the list's `stopped`
  *   finished   kept after its pull request merged or closed, or it was posted to Slack: the list's `merged`, `closed`,
@@ -94,6 +95,20 @@ export function endedForGood(s) {
   return !s.kept || s.kind === 'ask';
 }
 
+/**
+ * What a session that paused by itself still asks its person: the console keeps the state it paused in. The page's Needs
+ * you is the same rule (console/public/common.js, mineZone). It ends as the pause does: a Resume starts it with no
+ * state, and one its person stopped, or that finished or failed, is not `paused` any more. What it asked is agent text,
+ * for the caller to withhold of a session that has seen production data (cli/sessions.mjs, waitingOf).
+ * @returns {'question'|'prompt'|null}  `question`: its last message ends on one; `prompt`: a choice or an approval was
+ *   open on its screen
+ */
+export function pausedAsking(s) {
+  if (stateOf(s).word !== 'paused' || endedForGood(s)) return null;
+  if (s.state === 'needs-you') return 'prompt';
+  return s.state === 'done' && s.asks ? 'question' : null;
+}
+
 /** @returns {Set<string>}  the states of STATES a session is in, from the list's own key and word for it */
 function statesOf(s) {
   const out = new Set();
@@ -107,6 +122,7 @@ function statesOf(s) {
     if (key === 'needs-you') out.add('needs-you');
   } else if (key === 'merged' || key === 'finished') out.add('finished');
   else if (key !== 'failed' && !LIVE.has(s.status)) out.add(word === 'paused' ? 'paused' : 'stopped');
+  if (pausedAsking(s)) out.add('needs-you');
   return out;
 }
 

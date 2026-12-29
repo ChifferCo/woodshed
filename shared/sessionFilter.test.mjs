@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { applyFilter, changedAtOf, changesListed, familyIn, filterQuery, matches, parseFilter } from './sessionFilter.mjs';
+import { applyFilter, changedAtOf, changesListed, familyIn, filterQuery, matches, parseFilter, pausedAsking } from './sessionFilter.mjs';
 
 const iso = (ms) => new Date(ms).toISOString();
 const T0 = Date.parse('2026-12-28T10:00:00Z');
@@ -128,4 +128,32 @@ test('a filtered list names each session\'s parent and children from the whole v
   assert.deepEqual(parent.family, { parent: null, children: ['bbbb0002', 'cccc0003'] });
   assert.deepEqual(familyIn(visible[3], visible), { parent: null, children: [] }, 'a parent the reader cannot see is never named');
   assert.equal(applyFilter(visible, null, 'joel').sessions[0].family, undefined, 'no filter: the list as it was');
+});
+
+test('a session paused by itself while it asked is in needs-you and paused, until it is resumed, stopped or finished', () => {
+  const paused = { id: 'aaaa0001', owner: 'joel', status: 'stopped', stopReason: 'idle for 1 h', state: 'done', asks: true, question: 'Merge it?' };
+  const shared = { ...paused, owner: null, kept: true };
+  const inState = (s, state) => matches(s, parseFilter({ state }).filter, 'joel');
+  for (const s of [paused, { ...paused, stopReason: 'ran for 12 h' }, shared]) {
+    assert.equal(pausedAsking(s), 'question');
+    assert.equal(pausedAsking({ ...s, state: 'needs-you', asks: false, question: null }), 'prompt');
+    assert.deepEqual(['needs-you', 'paused', 'active', 'running', 'stopped'].map((state) => inState(s, state)), [true, true, true, false, false]);
+  }
+  for (const [why, s] of [
+    ['it asked nothing', { ...paused, asks: false, question: null }],
+    ['it worked when it paused', { ...paused, state: 'working' }],
+    ['its person stopped it', { ...paused, stoppedBy: 'joel' }],
+    ['stopped for another reason', { ...paused, stopReason: 'container exited' }],
+    ['resumed, in line', { ...paused, status: 'queued', state: null, stopReason: null }],
+    ['resumed, and stopped before its agent was read again', { ...paused, state: null }],
+    ['failed', { ...paused, status: 'failed' }],
+    ['shared, stopped by a person', { ...shared, stoppedBy: 'joel' }],
+    ['shared, its pull request merged', { ...shared, prClosedAt: iso(T0), prMerged: true }],
+    ['shared, posted to Slack', { ...shared, slackPostedAt: iso(T0) }],
+    ['shared, nothing of it kept', { ...shared, kept: false }],
+    ['a question from Slack, which has answered', { ...shared, kind: 'ask' }],
+  ]) {
+    assert.equal(pausedAsking(s), null, why);
+    assert.equal(inState(s, 'needs-you'), false, why);
+  }
 });

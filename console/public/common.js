@@ -344,7 +344,8 @@
     // Stopped mid-question: the state it stopped in is kept with it (askedAt is not: the fleet clears it on a stop).
     // A failed one asks nothing it can still answer, whatever was on its screen.
     if (displayStatus(s).key === 'failed') return 'stopped';
-    if (s.state === 'needs-you') return 'needs';
+    // A copy of this rule is the command line's (shared/sessionFilter.mjs, pausedAsking): change both.
+    if (s.state === 'needs-you' || (s.state === 'done' && s.asks)) return 'needs';
     return PAUSE_REASON_RE.test(s.stopReason ?? '') ? 'idle' : 'stopped';
   }
 
