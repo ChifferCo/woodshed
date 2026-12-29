@@ -96,14 +96,31 @@ is_later() { [ "$(version)" = "$later" ]; }
 gone() { ! pgrep -f "$app/Contents/MacOS/Woodshed"; }
 start() { "$app/Contents/MacOS/Woodshed" --console=localhost:7690 --remote-debugging-port=9333 > "$work/$1.log" 2>&1 & }
 
+# TEMPORARY, removed before review: pictures of the native menu and notification, through the log.
+menu() { osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "run.woodshed.desktop")' -e 'set frontmost to true' -e "$1" -e 'end tell'; }
+shot() {
+  screencapture -x "$work/$1.png" && sips -g pixelWidth -g pixelHeight "$work/$1.png" | tail -2 || return 0
+  sips -s format jpeg -s formatOptions 70 "$work/$1.png" --out "$work/$1.jpg" > /dev/null
+  echo "SHOT-BEGIN $1"; base64 -b 1000 -i "$work/$1.jpg" | sed 's/^/SHOT:/'; echo "SHOT-END $1"
+}
+open_menu() { (menu 'click menu bar item 2 of menu bar 1' > "$work/menu-$1.log" 2>&1 || true) & sleep 2; shot "$1"; osascript -e 'tell application "System Events" to key code 53' || true; sleep 1; cat "$work/menu-$1.log"; menu 'get name of every menu item of menu 1 of menu bar item 2 of menu bar 1' || true; }
+for dir in Woodshed woodshed-desktop; do mkdir -p "$HOME/Library/Application Support/$dir"; echo '{"consoleUrl":"http://localhost:7690","console":"http://localhost:7690"}' > "$HOME/Library/Application Support/$dir/settings.json"; done
 log "opening version $(version)"
 start app
 until_true 60 'the app shows the console' shows_console
 until_true 180 'the update is downloaded' grep -q 'update downloaded' "$work/app.log"
-pkill -f "$app/Contents/MacOS/Woodshed"
+sleep 2; shot notification; open_menu menu-ready
+if menu "click menu item \"Restart to Update to $later\" of menu 1 of menu bar item 2 of menu bar 1"; then
+  log 'clicked Restart to Update'
+  until_true 120 "the app is version $later" is_later
+  until_true 60 'the app opened again by itself' pgrep -f "$app/Contents/MacOS/Woodshed"
+  sleep 6; shot reopened
+fi
+pkill -f "$app/Contents/MacOS/Woodshed" || true
 until_true 30 'the app has quit' gone
 until_true 120 "the app is version $later" is_later
 codesign --verify --deep --strict "$app"
 start updated
 until_true 60 'the updated app shows the console' shows_console
+sleep 4; open_menu menu-check
 log 'ok'
