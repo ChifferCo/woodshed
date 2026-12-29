@@ -62,6 +62,7 @@ async function consoleFor(t) {
     call: (signedIn, pathname, body, headers) => request(origin, pathname, signedIn?.token, body, headers),
     leave: (id, body) => request(apiOrigin, '/inbox', startTokens[id], body),
     replyTargets: (id) => request(apiOrigin, '/sessions', startTokens[id]),
+    signIn,
     pass: (ms) => { clock += ms; },
   };
 }
@@ -133,11 +134,34 @@ test('a revoked sign-in\'s messages are deleted and its address is gone; an expi
   assert.deepEqual([c.sessions[0].inbox.to, c.sessions[0].inbox.messages], [null, []]);
   assert.equal((await c.call(c.first, INBOX)).status, 401);
   assert.equal((await c.leave('aaaa0001', { text: 'more' })).status, 404);
+  c.pass(TAKES_UP_MS);
   await c.call(c.second, '/api/sessions/aaaa0001/send', { text: 'hi', inbox: true });
   await c.leave('aaaa0001', { text: 'numbered on' });
   assert.equal((await c.call(c.second, INBOX)).body.messages[0].n, 2, 'a number is never used twice: an old --after would drop it unread');
   c.pass(91 * 86_400_000);
   assert.equal((await c.leave('aaaa0001', { text: 'more' })).status, 404);
+});
+
+test('a sign-in that ends with its request under way hands no answer to the next one', async (t) => {
+  for (const ends of ['revoked', 'expired']) {
+    const c = await consoleFor(t);
+    const asker = c.first;
+    // The next one's sign-in is newer, so that it lives on when the asker's expires.
+    await c.call(asker, '/api/sessions/aaaa0001/send', { text: 'one', inbox: true });
+    c.pass(TAKES_UP_MS);
+    const next = ends === 'revoked' ? c.second : (c.pass(89 * 86_400_000), c.signIn('mia'));
+    if (ends === 'revoked') c.cli.revoke('mia', asker.id); else c.pass(2 * 86_400_000);
+    const claim = () => c.call(next, '/api/sessions/aaaa0001/send', { text: 'two', inbox: true });
+    for (const busy of [{ pendingMessages: [{ text: 'one' }] }, { state: 'working' }, { state: 'needs-you' }, { leftInBox: 'one' }]) {
+      Object.assign(c.sessions[0], busy);
+      assert.equal((await claim()).status, 409, `${ends}: ${JSON.stringify(busy)}`);
+      assert.equal((await c.leave('aaaa0001', { text: 'for the one that left' })).status, 404, 'its answer goes to nobody');
+      Object.assign(c.sessions[0], { state: 'done', pendingMessages: [], leftInBox: null });
+    }
+    assert.equal((await claim()).status, 200, 'free once nothing is under way');
+    await c.leave('aaaa0001', { text: 'for the next' });
+    assert.deepEqual(texts(await c.call(next, INBOX)), ['for the next']);
+  }
 });
 
 test('a session that has seen production data, or is being locked down, neither leaves a message nor is read', async (t) => {

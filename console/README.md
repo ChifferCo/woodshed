@@ -1618,8 +1618,9 @@ console until that agent asks (`console/sessionInbox.mjs`):
   session has an inbox, and one that has seen production data, or is being locked down, neither writes to it nor has it
   read.
 - **One at a time.** The last sign-in to ask has the address. Another one's `--inbox` is refused while the session may
-  still be answering it (mid-turn, at a prompt, a message held, or one typed in within 30 s), so an answer under way
-  never goes to the wrong agent.
+  still be answering it (mid-turn, at a prompt, a message held or left in its box, or one typed in within 30 s), so an
+  answer under way never goes to the wrong agent. That holds when the first sign-in was revoked or expired meanwhile:
+  its answer is refused, and goes to nobody.
 - **How long.** Until read, or its sign-in is revoked, which deletes its messages and the address; one that expired is
   no address, and what it left goes with the next message. At most 20 wait for one sign-in in one session, and all go
   with the session's record. A session handed off or made shared does not take its inbox along.

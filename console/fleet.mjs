@@ -1427,7 +1427,11 @@ export function createFleet({
       }
       heldWhy.delete(session.id);
       // The list as it is now: a message held while this one went in stays.
-      update(session, { pendingMessages: withoutFirst(session.pendingMessages, held) });
+      update(session, {
+        pendingMessages: withoutFirst(session.pendingMessages, held),
+        // Perhaps an outside agent's request: its inbox stays its own until the session shows as working (sessionInbox.mjs).
+        ...(session.inbox && { inbox: { ...session.inbox, askedAt: nowIso() } }),
+      });
       if (!boxed) noteDelivered(session, messageId);
       // In the agent's box with no Enter: inTheBox said so; it is not sent, and not typed again.
       if (!boxed) console.log('fleet: held message sent', { id: session.id, chars: text.length, left: session.pendingMessages.length });

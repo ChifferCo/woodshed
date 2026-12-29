@@ -15,8 +15,8 @@
 //
 // Kept on the session's record, so it goes with it: `inbox: {to, askedAt, seq, messages: [{n, for, at, text, question}]}`. `to` is
 // the last sign-in that asked for it, at `askedAt`. Messages left for an earlier one stay that one's, and none takes the
-// address over while the session may still be answering the one that has it. A sign-in that is revoked takes its messages
-// and its address with it; `seq` stays, so a number is never used twice.
+// address over while the session may still be answering the one before, ended or not. A sign-in that is revoked takes its
+// messages and its address with it; `seq` stays, so a number is never used twice.
 
 import { mayStartSessions } from './sessionStarts.mjs';
 
@@ -51,16 +51,17 @@ export function createSessionInbox({ fleet, cli, now = Date.now }) {
     return session;
   }
 
-  // Whether the session may still be answering the sign-in that has the address: mid-turn, at a prompt, with a message
-  // held, or with that sign-in's own typed in too lately to show.
-  const answering = (session) => session.state === 'working' || session.state === 'needs-you' || Boolean(session.pendingMessages?.length)
-    || now() - Date.parse(session.inbox.askedAt) < TAKES_UP_MS;
+  // Whether the session may still be answering the last sign-in that asked, one that has ended since too: not done with
+  // its turn, with a message held or left in its box, or with one typed in too lately to show (`askedAt`, which the
+  // fleet moves on as a held message goes in). Its answer must not go to the next sign-in.
+  const answering = (session) => Boolean(session.inbox) && (session.state !== 'done' || Boolean(session.pendingMessages?.length)
+    || Boolean(session.leftInBox) || now() - Date.parse(session.inbox.askedAt) < TAKES_UP_MS);
 
   /** The sign-in `tokenId` of `login`'s becomes where the session's replies go. */
   function open(id, { login, tokenId }) {
     const session = own(id, login);
     const same = session.inbox?.to === tokenId;
-    if (!same && has(session) && answering(session)) {
+    if (!same && answering(session)) {
       console.log('sessionInbox: refused, the session may still be answering another sign-in', { id: session.id, token: tokenId, to: session.inbox.to });
       throw refused(409, 'this session may still be answering another agent: wait until it is done with its turn, or send without --inbox');
     }
