@@ -674,7 +674,7 @@ export function statusUpdate(session, status, nowIso, { repos = [], memoryWords 
   const update = {
     state: status.state,
     shells: Number.isInteger(status.shells) && status.shells > 0 ? Math.min(status.shells, 99) : 0,
-    // What a finished turn waits on (statusd.mjs): the shells' descriptions and the question its last message ends on.
+    // What a finished turn waits on (statusd.mjs): the shells' descriptions and the question its last message leaves.
     // The agent wrote both, so whoever reads the session from outside the console gets neither once it is tainted
     // (withoutAgentText).
     jobs: status.state === 'done' && Array.isArray(status.jobs)

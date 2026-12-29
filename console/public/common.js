@@ -157,7 +157,7 @@
       // waits for an answer: its person's, passed on by that session.
       if (s.state === 'done' && s.askedAt) return { key: 'needs-you', word: 'asked a question' };
       if (s.state === 'working') return { key: 'working', word: 'working' };
-      // Done with its turn on a question its last message ends on ("Shall I start sessions to fix the flaky tests?"):
+      // Done with its turn on a question its last message leaves with its person ("Shall I start sessions to fix the flaky tests?"):
       // asking its person, not finished.
       if (s.state === 'done' && s.asks) return { key: 'needs-you', word: 'asked a question' };
       if (s.state === 'done' && s.slackWaiting) return { key: 'review', word: 'in review' };

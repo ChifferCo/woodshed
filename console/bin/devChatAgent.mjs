@@ -7,7 +7,7 @@
 // tests, an edit of one line (codex's apply_patch, claude's Edit with its result's hunk), and a new file (a patch in
 // codex 0.167's exec script, claude's Write), each turn's its own, for the Chat's per-turn diffs. A message that
 // says "fail" has a tool call fail, one that says "memory" runs a real process that allocates until the stand-in
-// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "background" ends its turn with a test run still going, one that says "question" ends it on a question, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
+// cgroup kills it (runOutOfMemory, devCgroup.mjs), "nearly" and "memory" one that holds just under the limit, and one that says "background" ends its turn with a test run still going, one that says "question" ends it on a question, "remark" on a question with a remark after it, "rhetorical" on one it answers itself, and one that says "ask" waits on an approval first: ↑/↓ and Enter in the TUI tab,
 // y or n, or the Chat tab's Approve and Deny (session/panePrompt.mjs reads it as it reads codex's). Esc stops the turn.
 // For claude, "ask" draws claude's own permission dialog as Claude Code 2.1.341 draws it (its key hint ends `esc to
 // cancel`: shared/__fixtures__/pane-permission-bash-2.1.341.txt), "ask" and "mcp" an MCP tool's dialog as Claude Code
@@ -461,6 +461,17 @@ function work(text) {
   if (/\bquestion\b/i.test(text)) {
     after(2000, () => {
       said('assistant', 'Two tests fail now and then on CI: `chatScroll.test.mjs` and `fleet.test.mjs`.\n\nShall I start sessions to fix the flaky tests?');
+      stop();
+    });
+    return;
+  }
+  // "remark" ends it on a question to the person with a remark after it, which waits on them all the same, and
+  // "rhetorical" on one the message answers, which does not (shared/sessionState.mjs, questionOf).
+  if (/\b(?:remark|rhetorical)\b/i.test(text)) {
+    after(2000, () => {
+      said('assistant', /\bremark\b/i.test(text)
+        ? 'The retry fix is pushed and reviewed.\n\nShall I merge it? CI is green.'
+        : 'I looked into the failed delivery.\n\nWhy did it fail? The token expired, and the next delivery went through.');
       stop();
     });
     return;

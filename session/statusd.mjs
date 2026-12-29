@@ -1361,7 +1361,7 @@ async function status() {
     // Only a finished turn has shells that matter: they are what it is still waiting on.
     shells: state === 'done' ? hook?.shells ?? 0 : 0,
     // What a finished turn waits on, for its status line: those shells' descriptions, and the question its last message
-    // ends on, which the person answers (a done session that asks is not finished).
+    // leaves with its person (questionOf), which they answer (a done session that asks is not finished).
     jobs: state === 'done' && Array.isArray(hook?.jobs) ? hook.jobs.slice(0, 3) : [],
     question: state === 'done' && tail ? lastQuestion(tail.text, { partial: tail.partial }) : null,
     lastMessage: tail ? parseTranscriptTail(tail.text, { partial: tail.partial }).message : null,

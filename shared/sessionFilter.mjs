@@ -100,7 +100,7 @@ export function endedForGood(s) {
  * you is the same rule (console/public/common.js, mineZone). It ends as the pause does: a Resume starts it with no
  * state, and one its person stopped, or that finished or failed, is not `paused` any more. What it asked is agent text,
  * for the caller to withhold of a session that has seen production data (cli/sessions.mjs, waitingOf).
- * @returns {'question'|'prompt'|null}  `question`: its last message ends on one; `prompt`: a choice or an approval was
+ * @returns {'question'|'prompt'|null}  `question`: its last message left one with them; `prompt`: a choice or an approval was
  *   open on its screen
  */
 export function pausedAsking(s) {
