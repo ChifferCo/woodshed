@@ -1,4 +1,4 @@
-<!-- @dsCard group="Cards" height=900 subtitle="A repo that needs setup: the fix for an admin; whom to ask for anyone else; Ready and Needs setup on a Repos row; paused sessions at the limit on New session" -->
+<!-- @dsCard group="Cards" height=1180 subtitle="A repo that needs setup: the fix for an admin; whom to ask for anyone else; Ready and Needs setup on a Repos row; paused sessions at the limit on New session; the ring when New session is pressed" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:20px;background:var(--ground);color:var(--ink);font-family:"Red Hat Display",system-ui,sans-serif;display:grid;gap:14px;max-width:560px}
@@ -21,6 +21,7 @@
  .name{font-size:13.5px;font-weight:600}
  .name a{color:var(--ink)}
  .help{font-size:12px;color:var(--sub)}
+ .nudged{box-shadow:0 0 0 3px var(--amber)}
  .cap{font:600 11px "Red Hat Display",system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--label);margin:0}
 </style>
 <p class="cap">An admin</p>
@@ -46,3 +47,7 @@
   <div class="row"><div><div class="name"><a href="#">Try the new importer</a></div><div class="help">Failed · 6 days ago · did not start in time</div></div><button class="btn" type="button" style="margin:0">Remove</button></div>
  </div>
  <div><button class="btn" type="button" style="margin:0">Remove all 20</button></div></div>
+<p class="cap">Nudged: New session pressed while the card is in the way (the ring pulses once, 0.9 s)</p>
+<div class="card nudged"><div class="head"><b class="mono">acme/api</b><span class="pill warn">Needs setup</span></div>
+ <p class="reason">acme/api's project file asks for a Mongo database, and this console only runs Postgres.</p>
+ <p class="sub">Pick another repo above to start a session now.</p></div>
