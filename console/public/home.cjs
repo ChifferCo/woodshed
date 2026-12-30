@@ -100,11 +100,14 @@
       const said = (s.memory?.word ? s.memory.said : s.lastMessage?.text)?.replace(/\s+/g, ' ').trim() || null;
       const live = W.isLive(s);
       const asked = W.displayStatus(s).word === 'asked a question';
+      // Whom it asked: a session it sent the question to (fleet.mjs noteQuestion), the one that started it or another,
+      // such as the orchestrator; or, with none, its person, in its last message.
+      const askedWhom = !asked || !s.askedAt ? null : s.askedOf && s.askedOf === s.startedFrom ? 'the session that started it' : 'another session';
       // Its state, the card's line in `wait`: one the console paused on its question says so, since Resume, in its
       // Chat, comes before the answer.
       const state = !live ? 'Paused · asked you a question'
         : s.memory?.word ? `${s.memory.word.charAt(0).toUpperCase()}${s.memory.word.slice(1)}`
-          : asked ? 'Asked the session that started it a question' : said ? 'Needs you · asked you a question' : 'Needs you · asks you something on its screen';
+          : askedWhom ? `Asked ${askedWhom} a question` : asked || said ? 'Needs you · asked you a question' : 'Needs you · asks you something on its screen';
       const question = said && said.length > QUOTE_MAX ? `${said.slice(0, QUOTE_MAX - 1).trimEnd()}…` : said;
       // With nothing it said to quote: where to answer.
       const text = question || (!live ? 'Open its chat to resume it and answer.' : 'It shows a choice or an approval on its screen: answer it in its chat.');
