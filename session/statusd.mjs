@@ -111,6 +111,8 @@ import { EXEC_PATH, handleExecUpgrade } from './execPipe.mjs';
 const run = promisify(execFile);
 
 const PORT = Number(process.env.STATUSD_PORT || 7682);
+// Where the relay keeps the message a claude is writing, when its owner has it on (liveChat/start.sh).
+const LIVE_CHAT_DIR = process.env.WOODSHED_LIVE_CHAT_DIR || null;
 // Every interface in a session, where the console reaches it from another host. STATUSD_HOST is the dev console's
 // alone (console/bin/devChatSession.mjs), to keep a made-up session's statusd on loopback: the fleet never sets it, so
 // it is in no PER_SESSION_ENV.
@@ -705,6 +707,7 @@ const agents = process.env.SESSION_KIND === 'private' && !ASK && !QA && process.
   opencodeEnv: opencodeBeside,
   antigravityEnv: antigravityBeside,
   claudeEnv: AGENTS.agent(AGENT).teamCredential ? undefined : claudeBeside,
+  liveDir: LIVE_CHAT_DIR,
   uploadsDir: process.env.UPLOADS_DIR || '/tmp/uploads',
   stateDir: process.env.WOODSHED_AGENT_STATE_DIR || '/tmp',
   tainted: () => tainted(),
@@ -934,8 +937,8 @@ async function ownRollout() {
 }
 
 // The session's own agent's conversation, as the Chat tab reads it (sessionTranscript.mjs): for GET /transcript, and
-// for the copy the console keeps (saveConversation).
-async function readOwnConversation({ limit, since, before } = {}) {
+// for the copy the console keeps (saveConversation). `live`: with the message claude is writing, for Chat alone (liveChat/README.md).
+async function readOwnConversation({ limit, since, before, live } = {}) {
   const claimed = agents?.claimed();
   return readSessionTranscript({
     agent: AGENT,
@@ -949,6 +952,7 @@ async function readOwnConversation({ limit, since, before } = {}) {
     // agy's record is the one its own hooks named last: none before its first message.
     ...(ANTIGRAVITY ? { file: antigravityRecord(await hookState()), planPrefix: process.env.PERMISSION_MODE === 'plan' } : {}),
     ...(CODEX ? { file: await ownRollout() } : {}),
+    ...(CLAUDE && live ? { live: LIVE_CHAT_DIR } : {}),
     ...(limit ? { limit } : {}),
     ...(since !== undefined ? { since } : {}),
     ...(before ? { before } : {}),
@@ -2372,6 +2376,7 @@ async function handle(req, res) {
     const { error, limit, since, before } = transcriptQuery(req);
     if (error) return reply(res, 400, { error });
     const read = await readOwnConversation({
+      live: true,
       ...(limit ? { limit } : {}),
       ...(since !== undefined ? { since } : {}),
       ...(before ? { before } : {}),

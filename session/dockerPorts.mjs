@@ -21,7 +21,7 @@ const execFileAsync = promisify(execFile);
 export const POLL_MS = 5_000;
 // The session's own: its Redis, then its terminals, status, viewers and editor (entrypoint.sh's header). A container
 // publishing one of these is not forwarded, even before the session listens on it.
-export const SESSION_PORTS = Object.freeze([6379, 7681, 7682, 7683, 7684, 7685, 7686, 7687, 7688]);
+export const SESSION_PORTS = Object.freeze([6379, 7681, 7682, 7683, 7684, 7685, 7686, 7687, 7688, 7689]);
 const SESSION_LABEL = 'woodshed.session';
 // One line a container: its id, its session label, then its ports as `docker ps` writes them.
 export const PS_FORMAT = `{{.ID}}\t{{.Label "${SESSION_LABEL}"}}\t{{.Ports}}`;

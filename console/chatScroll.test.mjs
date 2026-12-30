@@ -855,6 +855,28 @@ test('a reader up the thread gets Jump to latest, which says so once something c
   assert.equal(jump.hidden, true);
 });
 
+test('a reply still being written is not said to a screen reader as it grows, and once when the record holds it', async () => {
+  const env = makeDom();
+  const { chat, threadEl, findAll } = env;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  const asked = { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' };
+  const read = async (writtenAt, ...entries) => {
+    env.setTranscript({ agent: 'claude', writtenAt, partial: false, entries: [asked, ...entries] });
+    await env.flush();
+    await env.flush();
+  };
+  chat.show({ id: 't1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await read(1000);
+  told.textContent = 'cleared by the test';
+  const reply = { role: 'assistant', at: '2026-01-01T00:00:09Z' };
+  await read(2000, { ...reply, text: 'One', unfiled: true });
+  await read(3000, { ...reply, text: 'One two', unfiled: true });
+  assert.match(threadEl.textContent, /One two/);
+  assert.equal(told.textContent, 'cleared by the test');
+  await read(4000, { ...reply, text: 'One two', id: '10' });
+  assert.equal(told.textContent, 'claude replied');
+});
+
 test('the thread is not read out as it redraws: one status region says a new reply and what the agent does, once each', async () => {
   const env = makeDom();
   const { chat, scroller, threadEl, findAll } = env;

@@ -46,7 +46,7 @@ const GIT_KEYS = {
   push: ['default', 'autosetupremote', 'followtags'],
   rebase: ['autosquash', 'autostash', 'updaterefs', 'stat'],
   rerere: ['enabled', 'autoupdate'],
-  // Never showUntrackedFiles: the Diff tab and the stop's checkpoint read `git status --porcelain` for new files.
+  // Never showUntrackedFiles: the Diff view and the stop's checkpoint read `git status --porcelain` for new files.
   status: ['short', 'branch', 'submodulesummary', 'showstash'],
   tag: ['sort'],
 };

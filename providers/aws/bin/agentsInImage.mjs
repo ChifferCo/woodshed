@@ -23,6 +23,9 @@
 // With IN_IMAGE_TERMINAL=herdr the owner's Agent terminal is Herdr (My settings): the session's agent runs in a Herdr
 // terminal, and so do the agents beside it, which the check then looks for with `hc ls` rather than `tmux ls`.
 //
+// With IN_IMAGE_LIVE_CHAT=1 the owner has Live Chat on (session/liveChat): it checks that the start says so, that the
+// session's claude and the one beside it have the relay's address and the shell none, and that a killed relay comes back.
+//
 // The checkout's session/ and shared/ are copied over the image's, to try a start change before the image is built.
 // Needs Docker. The container runs the repo's code, so it is handed no GitHub credential of yours: its session API hands
 // out a placeholder, and git fetches a public repo without one. For a private repo, IN_IMAGE_GH_TOKEN gives the token
@@ -59,6 +62,7 @@ const WOODSHED = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '
 // The agent's first message, which its pane shows: how the TUI's websocket tells it from the session's own.
 const MARK = 'agents-in-image-marker';
 const TERMINAL = process.env.IN_IMAGE_TERMINAL === 'herdr' ? 'herdr' : 'tmux';
+const LIVE_CHAT = process.env.IN_IMAGE_LIVE_CHAT === '1';
 // Antigravity CLI beside the session's own, on the team key (see the top).
 const ANTIGRAVITY = process.env.IN_IMAGE_ANTIGRAVITY === '1';
 const TEAM_KEY_VALUE = 'AIza-agentsInImage-not-a-real-team-key';
@@ -114,6 +118,7 @@ function serve(fleet) {
       ownFiles: async () => ({}),
       gitIdentity: () => ({ name: null, email: null }),
       terminal: () => TERMINAL,
+      liveChat: () => LIVE_CHAT,
     },
   });
   const server = http.createServer((req, res) => { handle(req, res); });
@@ -211,6 +216,13 @@ try {
     ? JSON.parse(docker('exec', CONTAINER, 'hc', 'ls', '--json')).terminals.map((x) => `${x.name}: ${x.state}`).join('\n')
     : docker('exec', CONTAINER, 'tmux', 'ls');
   console.log(`--- ${TERMINAL === 'herdr' ? 'Herdr terminals' : 'tmux sessions'}\n${tmux}`);
+  // Each claude's address, then a relay killed and the one that takes its place.
+  const live = !LIVE_CHAT ? null : docker('exec', CONTAINER, 'bash', '-c', `
+for p in $(pgrep -f 'claude/versions|bin/claude .*--settings'); do tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep '^ANTHROPIC_BASE_URL='; done | sort | uniq -c
+old=$(pgrep -f '[r]elay.mjs 7689'); kill -9 $old; sleep 3; new=$(pgrep -f '[r]elay.mjs 7689')
+[ -n "$new" ] && [ "$new" != "$old" ] && (exec 3<>/dev/tcp/127.0.0.1/7689) && echo 'relay: back'
+tr '\\0' '\\n' < /proc/$new/environ | cut -d= -f1 | sort | xargs echo 'relay environment:'`);
+  if (live) console.log(`--- Live Chat\n${live}`);
   log = printNew();
   const out = JSON.parse(checked.split('\n').at(-1));
   const passed = /statusd: Codex agent beside claude set up \{ own: false \}/.test(log)
@@ -219,6 +231,8 @@ try {
     && /^agent-2:/m.test(tmux) && /^agent-3:/m.test(tmux) && /^claude:/m.test(tmux)
     && (!ANTIGRAVITY || (/^agent-4:/m.test(tmux) && out.agy?.answered && googleSeen.length > 0 && googleSeen.every((c) => c.teamKey && !c.hasAuthorization)))
     && new RegExp(`Claude started .*terminal: ${TERMINAL}\\)`).test(log)
+    && LIVE_CHAT === /Live Chat started/.test(log)
+    && (!LIVE_CHAT || (/^\s*[2-9]\d* ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:7689$/m.test(live) && /relay: back/.test(live) && !/TOKEN|WOODSHED/.test(live)))
     && out.tuiAgent.hasMark && !out.tuiOwn.hasMark && out.tuiOwn.bytes > 0;
   if (ANTIGRAVITY) console.log(`--- the stand-in for Google saw ${googleSeen.length} call(s): ${googleSeen.map((c) => `${c.path} (team key: ${c.teamKey}, authorization header: ${c.hasAuthorization})`).join(', ') || 'none'}`);
   console.log(passed ? `--- PASSED: the start wrote what the agents need, statusd started a claude and a codex${ANTIGRAVITY ? ' and an Antigravity CLI on the team key' : ''} beside its own, and the TUI attaches to each`

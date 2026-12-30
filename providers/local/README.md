@@ -255,7 +255,7 @@ How it works:
   the machine, and to name a stack after the session with its own ports (`session/hostDocker.md`).
 - `session/dockerPorts.mjs` forwards each TCP port the machine's containers publish to the same port on the session's
   127.0.0.1, where tools such as Supabase's CLI dial them, and stops when the container goes. A port something in the
-  session already listens on, or one of the session's own (6379, 7681 to 7688), is left alone. Its log is
+  session already listens on, or one of the session's own (6379, 7681 to 7689), is left alone. Its log is
   `/tmp/woodshed-docker-ports.log` in the session.
 
 What to know:

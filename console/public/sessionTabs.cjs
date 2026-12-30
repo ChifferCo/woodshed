@@ -30,9 +30,10 @@
   }
 
   /**
-   * The tab a session can show now: Review needs a branch, Terminal a shell, Diff and App log a running coding session.
-   * Terminal and Review each hold two views on the bar (session.js, TAB_GROUPS), and one it cannot show falls back to the
-   * other of its pair first, as a click on the bar's tab does; anything else falls back to TUI. Chat on a session that is
+   * The tab a session can show now: Review needs a branch or a running coding session's checkout, Terminal a shell,
+   * Diff and App log a running coding session. Terminal holds two views on the bar (session.js, TAB_GROUPS): with no
+   * shell it falls back to the App log first, as a click on the bar's tab does. Diff of a session that ended falls back
+   * to Review; anything else falls back to TUI. Chat on a session that is
    * not running is not a fallback: the page draws its start or how it ended there (session.js, viewOf) and Chat comes
    * back once it runs.
    * @param {string} tab
@@ -41,7 +42,7 @@
    */
   function shown(tab, s, hasShell) {
     const live = s.status === 'running' && s.kind !== 'ask';
-    if (tab === 'review' && !s.branch) return live ? 'diff' : 'tui';
+    if (tab === 'review' && !s.branch && !live) return 'tui';
     if (tab === 'terminal' && !hasShell) return live ? 'applog' : 'tui';
     // Once it has ended, what it pushed is in Review. One still starting shows TUI meanwhile: Diff comes once it runs.
     const ended = !['queued', 'starting', 'running'].includes(s.status);
@@ -49,6 +50,16 @@
     if (tab === 'applog' && !live) return 'tui';
     return tab;
   }
+
+  // The narrowest pane that holds the diff beside the conversation, each still wide enough to read.
+  const DIFF_BESIDE_MIN = 800;
+  /**
+   * Whether Diff opens as a panel beside what the pane shows, rather than in its place: beside Chat and TUI alone, in a
+   * pane with room for both.
+   * @param {string} view  the tab showing
+   * @param {number} width  the pane's, in px
+   */
+  const diffBeside = (view, width) => (view === 'chat' || view === 'tui') && width >= DIFF_BESIDE_MIN;
 
   /**
    * Which tab a render shows, given the tab asked for and the session as the page has it. Until a lookup for this route
@@ -344,6 +355,6 @@
     return true;
   }
 
-  return { KEY, LEAVING_KEY, RELOADED_FOR_KEY, reloadFor, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
+  return { KEY, LEAVING_KEY, RELOADED_FOR_KEY, reloadFor, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, diffBeside, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
     leaving, correctsMemory, otherLogin, lookups, memory, withPatch };
 });

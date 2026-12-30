@@ -1163,6 +1163,15 @@ URL on top of each env file's Repo settings values
   `typed`, how many questions it had answered before it stopped. `TMUX= tmux capture-pane -p -t claude` in the session
   shows what it read. A Claude Code or codex that draws its picker otherwise reads as `no-picker` for every answer:
   capture its pane into `shared/__fixtures__/` and fix the reader.
+- **Live Chat is on and Chat still shows each message only once it is finished, or claude has no `/remote-control`.** The
+  setting reaches a session at its start (`userSettings: live Chat changed`, then `sessionApi: settings handed out` with
+  `liveChat`). The session's log says `Live Chat started` with the port, `Live Chat left off` (its claude's calls go
+  through the console or a proxy) or `WARNING: Live Chat did not start`; no line at all is the setting off, another agent or an
+  image from before it. A claude signed in for Remote Control is off the relay by design, and one on the relay has no
+  `/remote-control`: `/woodshed:remote-control` signs in and reopens it. `liveChat: relay ended, starting it again` with
+  the exit code is the relay crashing; claude retries a refused call by itself. `liveChat: copy dropped` is a stream it
+  could not read (Chat is late for that message alone), and `liveChat: Anthropic not reached` a call that failed, which
+  claude shows as a 502 (session/liveChat/README.md).
 - **Files attached to New session are missing in the session.** The console
   logs `attachments: staged`, `claimed` and `handed out`; the session's log says
   `Attachments fetched` or `WARNING: attachments not fetched` with the status.
@@ -1222,7 +1231,7 @@ URL on top of each env file's Repo settings values
   GitHub` on My settings must have been done before the session started. A
   session from an image before `session/reviewShed/` 404s for the page. Its state
   is under `/tmp/woodshed-reviews`.
-- **The Diff tab says it could not read the diff, or misses a change.** statusd logs `statusd: diff read` with the
+- **The Diff view says it could not read the diff, or misses a change.** statusd logs `statusd: diff read` with the
   file count, `aheadBy`, `uncommitted`, `bytes`, `tooLarge` (files shown with counts only) and `baseFetched`, or `statusd: diff not read` with the
   reason; the console logs `console: statusd unreachable` with `path: '/diff'`. `baseFetched: false` means the default branch
   could not be fetched, so the diff is against the copy of it the checkout already had. A file `.gitignore` names never
@@ -1401,7 +1410,8 @@ stand-in `gh` in the container that checks the pull request out by git from its 
 `providers/aws/bin/agentsInImage.mjs <image>` is the copy for the agents a private session's owner starts beside its own
 (`session/agents.mjs`): it copies the checkout's `session/` and `shared/` over the image's, runs a private claude start,
 then starts a claude and a codex through statusd's `/agents` and opens the TUI tab's ttyd for each, and prints PASSED or
-FAILED. `IN_IMAGE_TERMINAL=herdr` runs it with the owner's Agent terminal set to Herdr.
+FAILED. `IN_IMAGE_TERMINAL=herdr` runs it with the owner's Agent terminal set to Herdr, and `IN_IMAGE_LIVE_CHAT=1`
+with their Live Chat on, checking that the relay runs, comes back when killed, and is the claudes' address.
 `providers/aws/bin/herdrParentInImage.mjs <image> [entrypoint.sh]` is the copy for a private session started with
 `woodshed session new --herdr --parent`: it runs the whole start under ECS's init (`--init`) and waits for the agent's
 terminal, which a terminal in this computer's Herdr makes once the machine is added with `--via 'docker exec -i
@@ -1465,7 +1475,9 @@ nothing forwards, such as `DEV_CONSOLE_REAL_CLAUDE=1 node console/bin/devConsole
 browser (the Playwright one, in a session). Every made-up session's statusd listens on loopback with a token made for the
 run. With
 `DEV_CONSOLE_REAL_CLAUDE_MODE=default` it runs in default permission mode, as a session New session starts in "default"
-does, and asks before it runs a command or edits a file, for the Chat tab's approvals. `/s/c0dea1ed` is the real
+does, and asks before it runs a command or edits a file, for the Chat tab's approvals. With
+`DEV_CONSOLE_CLAUDE_RELAY=1` too, that claude calls Anthropic through Live Chat's relay
+(session/liveChat/README.md). `/s/c0dea1ed` is the real
 `codex` the same way, once `codex login` has signed this machine in (`DEV_CONSOLE_REAL_CODEX`); with
 `DEV_CONSOLE_REAL_CODEX_MODE=plan` it runs with plan mode's read-only sandbox and asks before it writes, for the Chat
 tab's approvals.

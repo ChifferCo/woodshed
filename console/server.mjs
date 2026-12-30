@@ -37,6 +37,7 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/live-chat            {"on": bool}  whether Chat shows claude's words as it writes them in my private sessions
 //   POST /api/my/slack-post           {"on": bool}  whether my sessions post their PR to Slack as me (needs Slack connected)
 //   POST /api/my/slack-post/connect   {}  Slack's Allow page for me, {url}; /complete {"url"} finishes it with the address Slack
 //                                     sent me to; /disconnect removes the sign-in (slackMcpLogin.mjs)
@@ -120,7 +121,7 @@
 //   GET  /api/skills             the repo's skills and commands, for New session's / list
 //   GET  /api/pulls?project=<name>   the project's open pull requests, for New session's Work on list
 //   GET  /api/sessions/<id>/applog  the end of the session's app logs: its start, the backend's and the frontend's
-//   GET  /api/sessions/<id>/diff    the Diff tab: the checkout against the default branch, uncommitted work included, as a plain diff
+//   GET  /api/sessions/<id>/diff    the Diff view: the checkout against the default branch, uncommitted work included, as a plain diff
 //   POST /api/sessions/<id>/interrupt  Esc to the session's agent, the Chat tab's Stop: it ends the agent's turn
 //   GET  /api/sessions/<id>/prompt  what the agent's pane asks now (a question picker, an approval), for the Chat tab
 //   POST /api/sessions/<id>/answer  the Chat tab's answer to it, which the session types only once its pane shows that
@@ -3210,6 +3211,24 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
+  async function myLiveChatWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setLiveChat(login, body?.on);
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { liveChat: userSettings.liveChat(login) });
+  }
+
   /**
    * My settings' Slack row (userSettings.setSlackPost, slackMcpLogin.mjs): `{on}` turns posting on or off; `connect`
    * answers Slack's Allow page for this person, `complete` takes the address Slack sent them to, `disconnect` removes
@@ -3534,6 +3553,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/live-chat') return myLiveChatWrite(req, res, login);
     const slackPostRoute = /^\/api\/my\/slack-post(?:\/(connect|complete|disconnect))?$/.exec(pathname);
     if (slackPostRoute) return mySlackPostWrite(req, res, login, slackPostRoute[1] ?? '');
     if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);
