@@ -14,7 +14,8 @@ import agents from './agents.cjs';
 export const MAX_CONVERSATION_BYTES = 4 * 1024 * 1024;
 // As many entries as the Chat tab asks for (sessionTranscript.mjs, MAX_ENTRIES).
 export const MAX_CONVERSATION_ENTRIES = 300;
-// `event`: something that happened to the conversation itself, a compaction (session/sessionTranscript.mjs).
+// `event`: something that happened to the conversation itself, a compaction, or the agent's thinking in words
+// (session/sessionTranscript.mjs).
 const ROLES = new Set(['user', 'assistant', 'tool', 'event']);
 
 /**
