@@ -635,7 +635,9 @@ The **Agent terminal** row beside it picks what your private sessions run claude
 changed` in the log): **tmux**, the default, or **Herdr**, the session image's pinned herdr-core, whose terminal the
 TUI tab attaches to and your own Herdr can too (session/README.md, "What a container does"). It reaches your next
 private session in the session API's `/settings` answer (`terminal`); shared sessions, reviews, QA runs and questions
-are in tmux whatever it says. `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
+are in tmux whatever it says. The **Live Chat** row under it, off until you turn it on, has Chat show claude's words as it
+writes them in your private Claude Code sessions (`POST /api/my/live-chat {"on": bool}`, `userSettings: live Chat
+changed`, the `/settings` answer's `liveChat`; `session/liveChat/README.md`). `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
 `session herdr <id> --parent` with the resume), for that run alone: the session runs in Herdr and waits for its agent's
 terminal from the person's own (`WOODSHED_HERDR_PARENT`; session/README.md). Resume asks again, so a session on a project whose repo you can no longer write
 to does not start (403). The form

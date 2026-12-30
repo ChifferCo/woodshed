@@ -418,9 +418,10 @@
       if (words) speak(words);
     }
 
-    // The agent's last reply in a record, to tell a new one from one already said.
+    // The agent's last reply in a record, to tell a new one from one already said. One still being written
+    // (session/liveChat) is said once, when the record holds it.
     function lastReplyOf(rec) {
-      const reply = T.items(rec?.entries ?? []).findLast((item) => item.kind === 'assistant');
+      const reply = T.items((rec?.entries ?? []).filter((e) => !e.unfiled)).findLast((item) => item.kind === 'assistant');
       return reply ? `${reply.at ?? ''}|${reply.text}` : '';
     }
 

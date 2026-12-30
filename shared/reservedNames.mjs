@@ -27,5 +27,5 @@ export const CONSOLE_SECRETS = Object.freeze([
 // engine's `viewers`): the app's ports cannot be these.
 export const SESSION_PORTS = Object.freeze({
   6379: 'Redis', 7681: "claude's terminal (ttyd)", 7682: 'statusd', 7683: 'redis-commander', 7684: 'the shell terminal (ttyd)',
-  7688: 'the editor (openvscode-server)',
+  7688: 'the editor (openvscode-server)', 7689: "Chat's relay (session/liveChat)",
 });

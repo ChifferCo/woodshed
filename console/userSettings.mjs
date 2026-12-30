@@ -317,6 +317,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // False while a Grok Build or OpenCode sign-in saved before the wider default is still kept out of it.
       expandedReviewDefault: usesExpandedReviewDefault(login),
       terminal: terminal(login),
+      liveChat: liveChat(login),
       slackPost: slackPost(login),
       limits: { ...record?.limits },
       github: { connected: Boolean(github?.connectedAt), connectedAt: github?.connectedAt ?? null, name: github?.name ?? null, email: github?.email ?? null },
@@ -721,6 +722,16 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   /**
+   * Whether Chat shows claude's words as it writes them in the person's private sessions (session/liveChat). Off until
+   * they turn it on; their next session reads it from the /settings answer, as it does the terminal.
+   */
+  function setLiveChat(login, on) {
+    if (typeof on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { shown: true, status: 400 });
+    touch(login, { liveChat: on || null });
+    console.log('userSettings: live Chat changed', { login, on });
+  }
+
+  /**
    * Whether the console posts the person's private sessions' pull requests to Slack as them, with their own token, once it passed
    * its review and suites (prAnnouncer.mjs). Off by default, and On only with Slack connected (setSlackConnection): the
    * channel is the bot's own for the project, never typed here.
@@ -781,6 +792,11 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     const saved = recordFor(login)?.slackPost;
     if (!saved?.connected) return { on: false, connected: null, expired: false, ...(places ? { places: {} } : {}) };
     return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired), ...(places ? { places: { ...saved.places } } : {}) };
+  }
+
+  /** @returns {boolean}  whether the person turned live Chat on */
+  function liveChat(login) {
+    return recordFor(login)?.liveChat === true;
   }
 
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */
@@ -850,7 +866,7 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   return {
-    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setSlackPost, setSlackConnection, setSlackExpired, slackPost, slackMcp, saveSlackMcp, removeSlackMcp, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
+    view, refresh, askedAbout: (login) => askedAt.has(loginKey(login)), setClaudeToken, removeClaudeToken, claudeToken, setCodexAuth, removeCodexAuth, codexAuth, setAgentAuth, removeAgentAuth, agentAuth, agentAuthTurn, setOwnTokenForShared, usesOwnTokenForShared, setOwnCodexForReviews, usesOwnCodexForReviews, setOwnAgentForReviews, usesOwnAgentForReviews, setReviewAgents, reviewAgents, setReviewModels, checkReviewModels, reviewModels, usesExpandedReviewDefault, acceptedReviewDefault, setTerminal, terminal, setLiveChat, liveChat, setSlackPost, setSlackConnection, setSlackExpired, slackPost, slackMcp, saveSlackMcp, removeSlackMcp, setLimits, limitsFor, setOrchestrator, orchestrator, orchestratorLogins, file, saveFile, resetFile, ownFiles,
     githubCredentials, saveGitHub, forgetGitHub, setGitIdentity, gitIdentity, noteHome, removeAll,
   };
 }
