@@ -12,6 +12,23 @@
   until the app has been started in the session. Files in `console/public/` are read on each request; after changing
   the console's server code (`console/*.mjs`), stop and start the app again.
 - Under `## Proof` in the pull request: the tests that ran, and for a page, what the page showed.
+- **Review your change before you open its pull request**, so that the review on the pull request finds little. Once the
+  work is done, tested and committed:
+  1. Run `/code-review medium` on the branch (an agent without that command reviews `git diff origin/main...HEAD`
+     itself, from the start, as if someone else wrote it). Hold the diff against `CLAUDE.md`, `.woodshed/review.md`
+     and `.woodshed/riskAreas.md` too, as they are on `origin/main`, which is what the pull request's review reads.
+  2. When the change touches anything `.woodshed/riskAreas.md` lists, also have a second agent review it, of another
+     kind than you: from Claude Code, `woodshed-session agent new --agent codex --wait "<prompt>"`. Name the commits
+     and those three files in its prompt, tell it to change nothing, and stop it once it answered (`woodshed-session
+     agent stop <agent-N>`). If it cannot run here, go on without it and say so under `## Proof`.
+  3. Fix what is real, and run again the tests and the proof your fixes touch. Then review the fixes alone, from the
+     last commit reviewed (`git diff <that commit>..HEAD`). What you leave as it is needs a reason, not a fix.
+  4. Then open the pull request. Say under `## Proof`, in one line, what reviewed it and what that changed.
+
+  A change to words alone, such as docs or a comment, needs only your own read of the diff.
+- **Answer a review with one push.** Wait until the review of the pull request has finished, read every finding, fix all
+  that are real together, review those fixes as in step 3, and push once: on a pull request that is ready, each push
+  starts another review. A draft gets none, so do not wait for one there.
 - This repo is public: every branch, commit, pull request and comment is too, from the first push. Keep out of them
   anything about the installation you run in: links to its console, Slack, Notion or other private repos, its log
   lines, account ids, domains and people's emails, and screenshots that show its data. Prove a change with the dev
