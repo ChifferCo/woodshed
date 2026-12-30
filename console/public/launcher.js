@@ -35,8 +35,6 @@
   // The same, short, for the agent's card on New session.
   const CARD_LINES = { claude: 'Your Claude plan', codex: 'Your sign-in or the team key', antigravity: 'Your Google plan or the team key' };
   const cardLine = (id) => CARD_LINES[id] ?? `Your ${A.agent(id).product} sign-in`;
-  // Codex's models and efforts are OpenAI's catalog's, as the console reads it for you (GET /api/my/codex-models,
-  // codexModels.mjs).
 
   // Antigravity CLI's built-in models, as agy names them for --model: shown until the console's live list (below) arrives.
   const ANTIGRAVITY_MODELS = [['', 'default', 'Antigravity\u2019s own default'], ['gemini-3.1-pro-low', 'gemini-3.1-pro-low', 'Gemini 3.1 Pro, low reasoning'],
@@ -722,6 +720,8 @@
     // The Codex catalog, asked for the first time Codex is picked and again on each pick after, since OpenAI changes it.
     let codexCatalog = null;
     const catalogNote = h('p', { class: 'sub lcatalog-note', hidden: true });
+    // Codex's models and efforts are OpenAI's catalog's, as the console reads it for you (GET /api/my/codex-models,
+    // codexModels.mjs).
     function codexModelOptions() {
       return withDefaultModel('codex', [['', 'default', 'Codex\u2019s own default'], ...(codexCatalog?.models ?? []).map((m) => [m.slug, m.slug, m.description || m.name])]);
     }
