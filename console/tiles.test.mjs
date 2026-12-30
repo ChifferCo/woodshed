@@ -15,7 +15,7 @@ const D = 'dddd4444';
 const E = 'eeee5555';
 
 test('?tiles= reads a tree of up to four tiles, and writes it back the same', () => {
-  for (const text of [A, `h(${A},${B})`, `v(${A}:tui,${B}:review)`, `h(${A},v(${B}:tui,${C}:review))`, `h(v(${A},${B}),v(${C},${D}:applog))`]) {
+  for (const text of [A, `h(${A},${B})`, `v(${A}:tui,${B}:review)`, `h(${A},v(${B}:tui,${C}:review))`, `h(v(${A},${B}),v(${C},${D}:diff))`]) {
     assert.equal(Tiles.serialize(Tiles.parse(text)), text, text);
   }
   assert.deepEqual(Tiles.ids(Tiles.parse(`h(${A},v(${B},${C}))`)), [A, B, C]);
@@ -33,10 +33,6 @@ test('anything malformed is no tiling at all', () => {
 test('an unknown tab is dropped, and a session given twice keeps its first tile', () => {
   assert.equal(Tiles.serialize(Tiles.parse(`h(${A}:nope,${B}:tui)`)), `h(${A},${B}:tui)`);
   assert.equal(Tiles.serialize(Tiles.parse(`h(${A},v(${B},${A}))`)), `h(${A},${B})`);
-});
-
-test('a tile kept on Diff, a view Review had beside it, opens Review', () => {
-  assert.equal(Tiles.serialize(Tiles.parse(`h(${A}:diff,${B}:tui)`)), `h(${A}:review,${B}:tui)`);
 });
 
 test('split, replace, remove and prune keep the tree well formed', () => {

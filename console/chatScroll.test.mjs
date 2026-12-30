@@ -171,7 +171,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
     };
   }
   vm.runInNewContext(source, context);
-  const chat = W.createChat({ openTerminal() {}, openReview() {}, ...chatOpts });
+  const chat = W.createChat({ openTerminal() {}, openDiff() {}, ...chatOpts });
   const scroller = find(chat.el, 'chat-scroll');
   const threadEl = find(chat.el, 'chat-thread');
 

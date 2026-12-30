@@ -480,7 +480,7 @@ Verdict: APPROVE
     startedBy: 'slack:U0DEV', trigger: 'slack', lastActiveAt: new Date(Date.now() - 2 * 60_000).toISOString(),
     slack: { channel: 'C0DEV', threadTs: '1.0', user: 'U0DEV', name: 'Joel' }, openTo: 'local',
   }),
-  // Running, with its Review tab answered by the stand-in statusd above. Its terminal and app go nowhere.
+  // Running, with its Review tab answered by the stand-in statusd above. Its terminal, Diff and app go nowhere.
   session(REVIEW_ID, 26701, 'Retry webhook deliveries with backoff', {
     status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat',
     endpoint: { host: '127.0.0.1', statusPort: review.port, termPort: review.port },
@@ -496,13 +496,13 @@ Verdict: APPROVE
     ref: twoApps.ref, endpoint: { host: '127.0.0.1', statusPort: twoApps.port, termPort: twoApps.port },
   }),
   // Running, with a live TUI and Terminal tab (devTerminalSession.mjs), where ttyd and tmux are on the PATH: for find,
-  // copy, links and scrolling back on a real xterm, and the shell's websocket. Its app goes nowhere.
+  // copy, links and scrolling back on a real xterm, and the shell's websocket. Its Diff and app go nowhere.
   ...(liveTerminal ? [session(TERMINAL_ID, 26703, 'A session with a live terminal', {
     status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat',
     endpoint: { host: '127.0.0.1', statusPort: liveTerminal.port, termPort: liveTerminal.port, shellPort: liveTerminal.shellPort },
   })] : []),
   // Running on a stand-in codex and claude (devChatSession.mjs), for the Chat tab. The codex one's state is read from
-  // its pane; the claude one keeps this one. Their TUI tab has no ttyd, and their Terminal and app go nowhere.
+  // its pane; the claude one keeps this one. Their TUI tab has no ttyd, and their Terminal, Diff and app go nowhere.
   ...(codexChat ? [session(CODEX_CHAT_ID, 26704, 'Back off webhook retries for longer', {
     status: 'running', state: 'done', stoppedAt: null, stopReason: null, prUrl: null, assignee: 'octocat', options: { agent: 'codex' },
     ref: codexChat.ref, endpoint: { host: '127.0.0.1', statusPort: codexChat.port, termPort: codexChat.termPort ?? codexChat.port },

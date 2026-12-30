@@ -56,12 +56,12 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   folds, unless the person opened or closed it.
 - **What a turn changed**: under the turn's last work log that edited a file, one box on `ground` with a `line` border
   (`radius 8`). Its line is a ▸, `Changed N files` in `ink` 600 (`Changing N files` with the `slate` ring while the
-  turn runs), and the turn's `+N −M` at the right, mono, `add` and `del` 600. Open, a row a file in a stopped session's Review's own
+  turn runs), and the turn's `+N −M` at the right, mono, `add` and `del` 600. Open, a row a file in the Diff view's own
   file row (`rv-file`: a `line` border, `radius 6`, mono 12px, the folder in `meta`, the name in `ink` bold, a `new`,
-  `deleted` or `rewritten` tag, its counts), each folding open to its edits' hunks in that Review's lines: `add-tint`
+  `deleted` or `rewritten` tag, its counts), each folding open to its edits' hunks in the Diff view's lines: `add-tint`
   and `del-tint` rows, `hunk-tint` heads in `slate`. Long lines scroll inside the hunk box, never the page; a cut edit
-  or a rewrite says so in a `sub` line. Under the files a `sub` line with a `slate` link to the **Review tab**: `Commands
-  may have changed files too: see the Review tab.` when the turn ran a command, since the record holds only what the
+  or a rewrite says so in a `sub` line. Under the files a `sub` line with a `slate` link to **Diff**: `Commands
+  may have changed files too: see the diff.` when the turn ran a command, since the record holds only what the
   edit tools changed. Open while the turn runs, folded once it is over, unless the person opened or closed it; each
   file starts folded. A file the turn edited several times is one row, its edits' hunks in order and their counts
   summed.

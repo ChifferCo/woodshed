@@ -34,7 +34,7 @@ const GIT_KEYS = {
   column: ['ui'],
   commit: ['verbose'],
   core: ['autocrlf', 'whitespace', 'quotepath', 'abbrev', 'safecrlf', 'eol'],
-  // Never mnemonicPrefix or noPrefix: the Review tab reads `git diff`'s a/ and b/.
+  // Never mnemonicPrefix or noPrefix: the Diff and Review tabs read `git diff`'s a/ and b/.
   diff: ['algorithm', 'colormoved', 'colormovedws', 'renames', 'context', 'indentheuristic', 'submodule'],
   fetch: ['prune', 'prunetags', 'parallel'],
   grep: ['linenumber', 'patterntype'],
@@ -46,7 +46,7 @@ const GIT_KEYS = {
   push: ['default', 'autosetupremote', 'followtags'],
   rebase: ['autosquash', 'autostash', 'updaterefs', 'stat'],
   rerere: ['enabled', 'autoupdate'],
-  // Never showUntrackedFiles: the stop's checkpoint reads `git status --porcelain` for new files.
+  // Never showUntrackedFiles: the Diff view and the stop's checkpoint read `git status --porcelain` for new files.
   status: ['short', 'branch', 'submodulesummary', 'showstash'],
   tag: ['sort'],
 };

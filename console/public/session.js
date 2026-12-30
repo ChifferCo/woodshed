@@ -73,13 +73,13 @@
     const focusedTab = tiles && narrow.matches ? Tiles.leaves(tiles).find((l) => l.id === id)?.tab : null;
     if (focusedTab && !params.get('tab')) params.set('tab', focusedTab);
     // Chat is the conversation, drawn from the agent's own record of it, and the default; ?tab=tui is the agent's
-    // TUI, its live terminal, ?tab=terminal the plain shell, ?tab=review the review and ?tab=applog the app's
-    // logs. A session that is not running has no chat: its page shows the start, or how it ended, as before.
-    // ?tab=agent, TUI's old name, still opens it, as ?tab=diff, a view Review had, opens Review, and the address is put
-    // right. ?tab=chat asks for Chat itself. With no tab in the address (the rail's links), a session opens on the tab it
-    // was last left on (sessionTabs.cjs). Back and Forward reach an entry that says which tab it showed (its history state, as the
+    // TUI, its live terminal, ?tab=terminal the plain shell, ?tab=review the review, ?tab=diff the plain diff and
+    // ?tab=applog the app's logs. A session that is not running has no chat: its page shows the start, or how it
+    // ended, as before. ?tab=agent, TUI's old name, still opens it, and the address is put right. ?tab=chat asks for
+    // Chat itself. With no tab in the address (the rail's links), a session opens on the tab it was last left on
+    // (sessionTabs.cjs). Back and Forward reach an entry that says which tab it showed (its history state, as the
     // default has no ?tab), so it comes back as it was rather than as the memory now says.
-    if (['agent', 'diff'].includes(params.get('tab'))) params.set('tab', SessionTabs.known(params.get('tab')));
+    if (params.get('tab') === 'agent') params.set('tab', SessionTabs.known('agent'));
     // Another login's entry asks for the ?tab it arrived with, whatever its address says now: one the page wrote there
     // since was that login's choice. The address is put back to it.
     const state = window.history.state;
@@ -166,9 +166,9 @@
   const defaultView = () => SessionTabs.defaultView(data?.viewPrefs?.sessionView, narrow.matches);
   // The tabs that show a page of their own rather than a terminal: no key bar and no message box. Chat has a composer
   // of its own.
-  const PAGE_TABS = new Set(['chat', 'review', 'applog']);
+  const PAGE_TABS = new Set(['chat', 'review', 'diff', 'applog']);
   // The bar's Terminal holds two views, picked under a switch beside the tabs: the shell or the app's logs. ?tab= still
-  // names each view.
+  // names each view. Diff has no tab: Open ▾ opens it (openActions).
   const TAB_GROUPS = { terminal: ['terminal', 'applog'] };
   const SUB_TAB_LABELS = { terminal: 'Shell', applog: 'App log' };
   const groupOf = (key) => Object.keys(TAB_GROUPS).find((g) => TAB_GROUPS[g].includes(key)) ?? key;
@@ -188,7 +188,7 @@
   let routeVersion = 0;
   const launcher = W.createLauncher({ refresh: () => refresh() });
   const messageBox = W.createMessageBox();
-  const chat = W.createChat({ openTerminal: () => setTab('tui'), openReview: () => setTab('review'), ended: chatEndedFoot });
+  const chat = W.createChat({ openTerminal: () => setTab('tui'), openDiff: () => setTab('diff'), ended: chatEndedFoot });
 
   // A session that ended with its conversation kept (shared/savedConversation.mjs): its Chat shows it, read-only, and
   // nothing is sent until it runs again. Not while it waits, starts or stops: those show their own progress on TUI's
@@ -434,7 +434,7 @@
   // pages is open (noteChanges). A tile has none.
   // Its rows' Resume is the rail's, for a stopped private session or a resumable shared one, outlined as Open is. Its
   // rows act on their sessions and its orchestrator's Resume reads the list again; its conversation's links to the
-  // orchestrator's TUI or Review move within the page.
+  // orchestrator's TUI or Diff move within the page.
   const home = EMBED ? null : W.createHome({
     resume: (s, { small }) => resumeAction(s, { quiet: true, small }),
     navigate: (href) => navigate(href), refresh: () => refresh(), orchestratorChanged: () => { if (data && !EMBED) renderRail(); },
@@ -510,7 +510,7 @@
       return;
     }
     // The address keeps a link's ?tab after another tab was picked, so an action asking for that tab (Open the agent,
-    // Open the review, Remote Control's sign-in) can name the very address showing: it still opens that tab, as a new
+    // Open the diff, Remote Control's sign-in) can name the very address showing: it still opens that tab, as a new
     // entry, and Back returns to the one picked (sessionTabs.cjs, opensAgain).
     const again = SessionTabs.opensAgain({ sameAddress: url.href === window.location.href, sameSession: url.pathname === window.location.pathname && Boolean(id), asked: url.searchParams.get('tab'), showing: heldTab || tab });
     if (url.href !== window.location.href || again) {
@@ -2293,6 +2293,7 @@
       s.status === 'running' && s.hasShell && W.isPrivate(s) && !s.taintedAt && W.agentOf(s) === 'claude' && { group: 'Session', label: 'Sign in for Remote Control', run: () => claudeLogin(s) },
       canShareApp(s) && { group: 'App', label: 'Share the app…', run: () => W.shareApp(s, { onChange: render }) },
       s.branch && { group: 'Session', label: 'Open the review', run: open('review') },
+      s.status === 'running' && s.kind !== 'ask' && { group: 'Session', label: 'Open the diff', run: open('diff') },
       { group: 'Session', label: 'Copy its session ID', run: () => copyId(s) },
       { group: 'Session', label: 'Rename it', run: () => rename(s) },
       groupChoices(s)?.parent && { group: 'Session', label: 'Move it out of its group', run: () => regroup(s, null) },
@@ -2401,11 +2402,11 @@
       if (tab === 'chat') chat.focus();
       else if (tab === 'tui' || tab === 'terminal') shownTerminal()?.contentWindow?.term?.focus();
       else {
-        // Review is a framed page: the frame takes the keys. App log is this page's panel: the panel does, so the
-        // arrows and Page Down scroll it.
+        // Review is a framed page: the frame takes the keys. Diff and App log are this page's panels: the panel does,
+        // so the arrows and Page Down scroll it.
         const frame = tab === 'review' ? slots.review.querySelector('iframe') : null;
         // A stopped session's Review is drawn into the pane itself, with no frame: the pane takes the keys then.
-        const panel = frame ? null : ({ applog: slots.applog, review: slots.review })[tab];
+        const panel = frame ? null : ({ diff: slots.diff, applog: slots.applog, review: slots.review })[tab];
         if (frame) frame.focus();
         else if (panel) {
           panel.tabIndex = -1;
@@ -2778,9 +2779,10 @@
     return el;
   }
 
-  // Its editor and its databases' viewers, each in a new tab, under one button.
+  // Its plain diff, in the pane, and its editor and its databases' viewers, each in a new tab, under one button.
   function openActions(s) {
     return [
+      s.status === 'running' && s.kind !== 'ask' && { group: 'Code', label: 'Diff', note: 'Its checkout against the default branch as it is now, as plain git diff', run: () => setTab('diff') },
       data.appDomain && s.editor && !s.taintedAt && { group: 'Code', label: 'Editor ↗', note: 'Its checkout in VS Code, in a new tab', href: editorUrl(s) },
       ...dataActions(s),
     ].filter(Boolean);
@@ -2887,7 +2889,7 @@
         inviteButton(s),
         s.status === 'running' && meterButton(s, plan),
         tools && openActions(s).length > 0 && barMenuButton(s, {
-          key: 'open', label: 'Open ▾', className: 'popen', title: 'Its checkout in VS Code, or its databases and Redis in a viewer, each in a new tab', open: () => ({ items: openActions(s) }),
+          key: 'open', label: 'Open ▾', className: 'popen', title: 'Its plain diff here, or its checkout in VS Code and its databases and Redis in a viewer, each in a new tab', open: () => ({ items: openActions(s) }),
         }),
         s.status === 'running' && W.canExtend(s, data) && extendButton(s, { bar: true }),
         shareButton(s),
@@ -3277,7 +3279,7 @@
 
   // The Review tab: what the branch changes against the default branch, as GitHub has it. Read when the tab is
   // opened, and again when the session's head moves.
-  const review = { key: null, data: null, error: null, loading: false, open: new Set() };
+  const review = { key: null, data: null, error: null, loading: false, open: new Set(), anchor: 'file' };
 
   async function loadReview(s, force) {
     const key = `${s.branch}@${s.head || ''}`;
@@ -3315,32 +3317,34 @@
     });
   }
 
-  // A file of a branch's changes, collapsed until opened. `review.open` keeps which ones are open across redraws.
-  function fileCard(f, i) {
+  // A file of a branch's changes, collapsed until opened. `state.open` keeps which ones are open across redraws.
+  function fileCard(f, i, state, words) {
     const slash = f.path.lastIndexOf('/');
-    const details = h('details', { class: 'rv-file', id: `file-${i}`, open: review.open.has(f.path) },
+    const details = h('details', { class: 'rv-file', id: `${state.anchor}-${i}`, open: state.open.has(f.path) },
       h('summary', null,
         h('span', { class: 'rv-path', title: f.path }, slash >= 0 && h('span', { class: 'rv-dir' }, f.path.slice(0, slash + 1)), h('b', null, f.path.slice(slash + 1))),
         f.status !== 'modified' && h('span', { class: `rv-status is-${f.status}` }, f.status),
         h('span', { class: 'rv-counts' }, counts(f))),
       f.previousPath && h('p', { class: 'rv-note-line' }, `Renamed from ${f.previousPath}`),
-      f.patch ? h('pre', { class: 'rv-diff' }, patchLines(f.patch)) : !f.truncated && h('p', { class: 'rv-note-line' }, 'GitHub shows no diff for this file: it is binary, too large, or only renamed.'),
-      f.truncated && h('p', { class: 'rv-note-line' }, 'The diff is cut at 400 lines. The rest is on GitHub.'));
+      f.patch ? h('pre', { class: 'rv-diff' }, patchLines(f.patch)) : !f.truncated && h('p', { class: 'rv-note-line' }, words.noPatch),
+      f.truncated && h('p', { class: 'rv-note-line' }, words.cut));
     details.addEventListener('toggle', () => {
-      if (details.open) review.open.add(f.path);
-      else review.open.delete(f.path);
+      if (details.open) state.open.add(f.path);
+      else state.open.delete(f.path);
     });
     return details;
   }
 
-  // The Review tab of a stopped session: what its branch changes, file by file, from GitHub (console/review.mjs).
-  function reviewBody(s) {
-    const r = review.data;
-    const title = h('h2', { class: 'rv-title' }, h('span', { class: 'rv-kicker' }, 'Review: '), s.title);
-    const readAgain = h('button', { type: 'button', class: 'btn btn-plain btn-sm', disabled: review.loading, onclick: () => loadReview(s, true) }, review.loading ? 'Reading…' : 'Read again');
+  // What a branch changes, file by file, in the shape of console/review.mjs's shapeReview: the Review tab of a stopped
+  // session, from GitHub, and the Diff view of a running one, from its checkout (session/sessionDiff.mjs). `words` is
+  // what differs between the two.
+  function changesBody(s, state, words) {
+    const r = state.data;
+    const title = h('h2', { class: 'rv-title' }, h('span', { class: 'rv-kicker' }, words.kicker), s.title);
+    const readAgain = h('button', { type: 'button', class: 'btn btn-plain btn-sm', disabled: state.loading, onclick: words.reload }, state.loading ? 'Reading…' : 'Read again');
     if (!r) {
-      const note = h('p', { class: 'sub', role: 'status' }, review.error || 'Reading the branch from GitHub…');
-      return h('div', { class: 'review' }, title, note, review.error && h('div', null, readAgain));
+      const note = h('p', { class: 'sub', role: 'status' }, state.error || words.reading);
+      return h('div', { class: 'review' }, title, note, state.error && h('div', null, readAgain));
     }
     const commits = `${r.aheadBy} commit${r.aheadBy === 1 ? '' : 's'} ahead of ${r.base}${r.behindBy ? `, ${r.behindBy} behind` : ''}`;
     return h('div', { class: 'review' },
@@ -3351,19 +3355,34 @@
           r.head && h('code', { class: 'rv-sha' }, r.head),
           h('span', { class: 'rv-counts' }, counts(r)), statBlocks(r.additions, r.deletions))),
       h('div', { class: 'rv-banner' },
-        h('span', null, 'What the session has pushed: ', h('b', null, commits), '. Work still uncommitted in its terminal shows here once it pushes.'),
-        h('span', { class: 'rv-banner-actions' }, readAgain, r.url && h('a', { class: 'btn btn-pr btn-sm', href: r.url, target: '_blank', rel: 'noopener' }, 'On GitHub ↗'))),
-      review.error && h('p', { class: 'rv-error', role: 'alert' }, review.error),
+        h('span', null, words.banner(commits)),
+        h('span', { class: 'rv-banner-actions' }, readAgain, words.actions)),
+      state.error && h('p', { class: 'rv-error', role: 'alert' }, state.error),
+      words.notes,
       h('div', { class: 'rv-section' }, h('span', null, 'Files changed'), h('span', { class: 'count' }, r.files.length)),
       r.files.length
         ? h('div', { class: 'rv-grid' },
           h('nav', { class: 'rv-tree', 'aria-label': 'Files changed' }, r.files.map((f, i) => h('a', {
-            href: `#file-${i}`,
+            href: `#${state.anchor}-${i}`,
             title: f.path,
-            onclick: () => { review.open.add(f.path); document.getElementById(`file-${i}`).open = true; },
+            onclick: () => { state.open.add(f.path); document.getElementById(`${state.anchor}-${i}`).open = true; },
           }, h('span', { class: 'rv-tree-name' }, f.path.split('/').pop()), h('span', { class: 'rv-counts' }, counts(f))))),
-          h('div', { class: 'rv-files' }, r.files.map((f, i) => fileCard(f, i))))
-        : h('p', { class: 'empty' }, `The branch has no changes against ${r.base} yet.`));
+          h('div', { class: 'rv-files' }, r.files.map((f, i) => fileCard(f, i, state, words))))
+        : h('p', { class: 'empty' }, words.empty(r.base)));
+  }
+
+  function reviewBody(s) {
+    const r = review.data;
+    return changesBody(s, review, {
+      kicker: 'Review: ',
+      reading: 'Reading the branch from GitHub…',
+      reload: () => loadReview(s, true),
+      banner: (commits) => ['What the session has pushed: ', h('b', null, commits), '. Work still uncommitted in its terminal shows here once it pushes.'],
+      actions: r?.url && h('a', { class: 'btn btn-pr btn-sm', href: r.url, target: '_blank', rel: 'noopener' }, 'On GitHub ↗'),
+      noPatch: 'GitHub shows no diff for this file: it is binary, too large, or only renamed.',
+      cut: 'The diff is cut at 400 lines. The rest is on GitHub.',
+      empty: (base) => `The branch has no changes against ${base} yet.`,
+    });
   }
 
   function renderReview(s) {
@@ -3431,6 +3450,56 @@
     appLog.bar.replaceChildren(pick('frontend', 'Frontend'), pick('backend', 'Backend'), pick('start', 'Start app'),
       h('span', { class: 'sub' }, appLog.error || (log ? `the last ${Math.min(48, Math.ceil(log.bytes / 1024))} KB, every 3 s` : '')));
     if (atBottom || switched) pre.scrollTop = pre.scrollHeight;
+  }
+
+  // The Diff view: the running session's checkout against the default branch, uncommitted work included, drawn as the stopped
+  // Review tab draws what was pushed (changesBody). Read each time the tab opens and on Read again, never on a timer:
+  // each read fetches the default branch and walks the tree. The Review tab is the one with the analysis and GitHub.
+  const plainDiff = { data: null, error: null, loading: false, at: null, session: null, openFor: null, open: new Set(), anchor: 'diff-file', reads: 0 };
+  async function readDiff(s) {
+    if (plainDiff.session !== s.id) Object.assign(plainDiff, { data: null, at: null, open: new Set() });
+    Object.assign(plainDiff, { session: s.id, loading: true, error: null });
+    const read = ++plainDiff.reads;
+    renderDiff(s);
+    let answer = null;
+    let error = null;
+    try {
+      answer = await W.getJson(`/api/sessions/${s.id}/diff`);
+    } catch (err) {
+      error = err.message;
+    }
+    // Only the latest read lands: one still out when the pane moved away and back is older than the checkout shown.
+    if (read !== plainDiff.reads) return;
+    Object.assign(plainDiff, { loading: false, error });
+    if (answer) Object.assign(plainDiff, { data: answer, at: new Date() });
+    renderDiff(s);
+  }
+
+  function watchDiff(s) {
+    const open = Boolean(s) && tab === 'diff' && s.status === 'running';
+    if (!open) {
+      plainDiff.openFor = null;
+      return;
+    }
+    if (plainDiff.openFor === s.id) return;
+    plainDiff.openFor = s.id;
+    readDiff(s);
+  }
+
+  function renderDiff(s) {
+    if (!slots.diff) return;
+    const d = plainDiff.data;
+    slots.diff.replaceChildren(changesBody(s, plainDiff, {
+      kicker: 'Diff: ',
+      reading: 'Reading the checkout…',
+      reload: () => readDiff(s),
+      banner: (commits) => ['The checkout as it is now: ', h('b', null, commits), d?.uncommitted ? ', and work not committed yet' : '',
+        plainDiff.at ? `. Read at ${plainDiff.at.toLocaleTimeString()}.` : '.'],
+      notes: d && !d.baseFetched && h('p', { class: 'rv-note-line' }, `${d.base} could not be fetched, so this is against the ${d.base} the checkout already had.`),
+      noPatch: 'No diff shown for this file: it is binary, or only renamed or a mode change.',
+      cut: `This file's diff is too large to show here: git diff origin/${d?.base} -- <file> in the Terminal tab shows it.`,
+      empty: (base) => `No changes against ${base} yet.`,
+    }));
   }
 
   function setTab(next) {
@@ -3731,7 +3800,9 @@
     slots.review.replaceChildren();
     slots.reviewMode = null;
     slots.applog.hidden = true;
+    slots.diff.hidden = true;
     watchAppLog(null);
+    watchDiff(null);
     agentPool.retain([]);
     shellPool.retain([]);
     renderTileChips();
@@ -3807,12 +3878,13 @@
     slots.plain = h('div', { class: 'pane-view is-terminal', role: 'tabpanel', hidden: true });
     slots.review = h('div', { class: 'pane-view is-review', role: 'tabpanel' });
     slots.applog = h('div', { class: 'pane-view is-applog', role: 'tabpanel', hidden: true });
+    slots.diff = h('div', { class: 'pane-view is-diff', role: 'tabpanel', hidden: true });
     slots.launch = launcher.el;
     slots.home = h('div', { style: 'display: contents' }, home?.el);
     slots.railStrip = h('div', { class: 'rail-strip' }, railToggle('rail-show', 'Show the rail'));
     slots.tileChips = h('nav', { class: 'tile-chips', 'aria-label': 'Tiled sessions', hidden: true });
     slots.tiles = tileHost.el;
-    slots.main = h('main', { class: 'pane' }, slots.head, slots.memory, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.applog, slots.launch, slots.home, slots.tiles);
+    slots.main = h('main', { class: 'pane' }, slots.head, slots.memory, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home, slots.tiles);
     slots.shell = h('div', { class: 'shell' }, slots.rail, slots.railStrip, slots.main);
     document.getElementById('app').replaceChildren(slots.shell);
     applyTermScale();
@@ -3995,7 +4067,9 @@
       chat.show(null);
       setReviewHidden(true);
       slots.applog.hidden = true;
+      slots.diff.hidden = true;
       watchAppLog(null);
+      watchDiff(null);
       return;
     }
     openReviewWhenRunning(s);
@@ -4030,7 +4104,9 @@
     slots.plain.hidden = tab !== 'terminal';
     setReviewHidden(tab !== 'review');
     slots.applog.hidden = tab !== 'applog';
+    slots.diff.hidden = tab !== 'diff';
     watchAppLog(s);
+    watchDiff(s);
     // A running session's review is the shed's own page, served by its statusd and framed here; a stopped session's is
     // what it pushed.
     if (tab === 'review') {

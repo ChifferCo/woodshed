@@ -2,7 +2,7 @@
 // session's tmux.conf, as the entrypoint starts them (session/entrypoint.sh), with a few screens of a made-up
 // conversation printed in it and a shell after. For what the page does on a real terminal: find, copy, links, scroll.
 // Only where ttyd and tmux are on the PATH (a Woodshed session has both); elsewhere it returns null and the session is
-// left out. No statusd: its App log and app go nowhere.
+// left out. No statusd: its Diff, App log and app go nowhere.
 
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';

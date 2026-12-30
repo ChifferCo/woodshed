@@ -7,7 +7,7 @@
 // Each is read from its end and shaped the same way: what the person asked, what the agent said, and a line for each
 // tool it ran, marked `error` when the run failed.
 // An edit carries what it changed, a small bounded diff (transcriptDiff.mjs), for the Chat to show each turn's changes.
-// Thinking and tool output are left out: the terminal shows those, and the Review tab the whole branch. The console's Chat tab draws the
+// Thinking and tool output are left out: the terminal shows those, and the Diff view the whole branch. The console's Chat tab draws the
 // conversation from this, and asks again with `since` (the last answer's writtenAt): an agent that wrote nothing since
 // costs a stat, not a read.
 
