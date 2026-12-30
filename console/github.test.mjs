@@ -171,3 +171,17 @@ test('the repo\'s open pull requests are read in one call, each with its branch 
   assert.ok(asked.includes('owner=acme') && asked.includes('name=api'));
   assert.match(asked.find((a) => a.startsWith('query=')), /pullRequests\(states: OPEN, first: 100, orderBy: \{field: UPDATED_AT, direction: DESC\}\)/);
 });
+
+test('a default branch asked with an age is read again once the answer is older', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  let branch = 'main';
+  const github = createGitHub({ repo: 'o/r', run: async () => ({ stdout: JSON.stringify({ default_branch: branch }) }) });
+  const read = () => github.defaultBranch({ maxAgeMs: 600_000 });
+  assert.equal(await read(), 'main');
+  branch = 'trunk';
+  t.mock.timers.tick(599_000);
+  assert.equal(await read(), 'main');
+  t.mock.timers.tick(2_000);
+  assert.equal(await read(), 'trunk');
+  assert.equal(await github.defaultBranch(), 'trunk', 'the newer answer is what everyone gets');
+});

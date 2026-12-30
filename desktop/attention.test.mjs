@@ -54,11 +54,12 @@ test('a session that starts waiting is notified once', () => {
   assert.equal(attention(body('done'), seen).notify.length, 1);
 });
 
-test('questions from Slack, reviews and QA runs are nobody\'s to answer', () => {
+test('questions from Slack, reviews, QA runs and workflow runs are nobody\'s to answer', () => {
   const body = { login: null, sessions: [
     running('q', 'needs-you', { kind: 'ask' }),
     running('r', 'needs-you', { trigger: 'review' }),
     running('t', 'done', { trigger: 'qa' }),
+    running('w', 'done', { trigger: 'workflow' }),
   ] };
   const seen = attention(body, null, { first: true }).now;
   const later = attention({ login: null, sessions: body.sessions.map((s) => ({ ...s, state: s.state === 'done' ? 'needs-you' : 'done' })) }, seen);

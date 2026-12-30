@@ -550,7 +550,8 @@ export async function createInstallation({ config: loaded, store, provider, trus
   const workflowRuns = config.sessionApi.host ? createWorkflowRuns({
     config, store, fleet, projects: () => allProjects(config), verify: createActionsVerifier(),
     workflowsOf: (project) => readerOf(project.name).workflowSessions(),
-    defaultBranchOf: (project) => (project.default ? github : githubFor(project)).defaultBranch(),
+    // Read again as often as the project file (projectFile.mjs): a renamed default branch is followed without a restart.
+    defaultBranchOf: (project) => (project.default ? github : githubFor(project)).defaultBranch({ maxAgeMs: 10 * 60_000 }),
     consoleLinksOf: (project) => readerOf(project.name).consoleLinks(),
   }) : null;
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.

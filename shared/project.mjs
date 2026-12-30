@@ -652,8 +652,8 @@ const SLACK_CHANNEL = /^(?:[CG][A-Z0-9]{8,}|#?[\p{Ll}\p{Lo}\p{N}_-]{1,80})$/u;
 
 function workflowSession(value, field) {
   const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { perDay: 5, whenRunning: 'refuse', slack: null });
-  // Written but empty is refused rather than read as left out: unquoted `slack: #name` is a YAML comment, and the
-  // results would go to the pull requests' channel.
+  // Written but empty is refused rather than read as left out: unquoted `slack: #name` is a YAML comment, and no result
+  // would be posted, without a word why.
   if (Object.hasOwn(value, 'slack') && (typeof w.slack !== 'string' || !SLACK_CHANNEL.test(w.slack))) {
     fail(`${field}.slack must be a Slack channel's name, such as engineering, or its ID (quote a name written with its #)`);
   }
