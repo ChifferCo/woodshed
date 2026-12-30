@@ -355,7 +355,8 @@
     const asking = () => S.isAsking(ownRecord());
     const ownPrompt = () => (prompt?.id === session?.id ? prompt?.prompt : undefined);
     const working = () => S.isWorking({ session, record: ownRecord(), settledAt, asked, prompt: ownPrompt() });
-    const followAsked = () => { asked = S.askedAfter({ session, record: current ? ownRecord() : null, asked }); };
+    // `read`: the record as just read, or null when only the session was.
+    const followAsked = (read) => { asked = S.askedAfter({ session, record: read, asked }); };
 
     function pinToFoot() {
       updating = true;
@@ -1706,10 +1707,16 @@
       const after = S.promptAfterRead(read?.prompt ?? null, answered?.id === id ? answered : null);
       const next = after.prompt;
       answered = after.answered;
+      const wasAtWork = working();
       prompt = { id, prompt: next };
       if (JSON.stringify(next) !== was) {
         if (!approval?.busy) approval = null;
         drawStatus();
+        // An approval right after an answered question: the agent waits, so Stop and the live work log go.
+        if (working() !== wasAtWork) {
+          drawThread(false);
+          drawComposer();
+        }
       }
     }
 
@@ -1731,7 +1738,7 @@
         readAt = Date.now();
         current = true;
         if (answer.unchanged && record?.id === id) {
-          followAsked();
+          followAsked(record);
           // A copy kept from an earlier look, found current: what waited on it (a plan approval's buttons) shows now.
           if (!wasCurrent) drawStatus();
           // A stopped session's copy is the record the page already has: only when it was kept is new.
@@ -1747,7 +1754,7 @@
         const newest = { id, ...answer };
         kept.keep(keyOf(session), newest);
         record = T.withNewest(record?.id === id ? record : null, newest);
-        followAsked();
+        followAsked(record);
         // A reply written since the last read of this conversation, said once: never the ones already there when it
         // was first read, or kept from an earlier look.
         const reply = lastReplyOf(record);
@@ -1834,7 +1841,7 @@
       const wasBox = session?.boxText === true;
       const wasEnded = ended();
       session = s;
-      followAsked();
+      followAsked(null);
       composer.hidden = ended();
       // A message of the page's left in the agent's box unsent, as the console says: its bubble says so, and goes once
       // the box is empty again.

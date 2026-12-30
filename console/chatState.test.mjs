@@ -112,11 +112,27 @@ test('an answer hides no other prompt: an approval, the next question, or anothe
   assert.equal(S.askedAfter({ session: needs(2), record: both, asked: second }, NOW + 2000).answeredAt, NOW + 2000);
 });
 
+test('a console that moved on from the question is believed at once, and its next Needs you is a prompt of its own', () => {
+  const working = (n) => running('working', { checkedAt: C(n) });
+  assert.equal(after(justAnswered(), working(2)), null, 'read as working after the answer was seen');
+  const open = S.askedAfter({ session: needs(1), record: record([ask()]) }, NOW - 2000);
+  assert.equal(after(S.askedAfter({ session: working(2), asked: open }, NOW), working(2)), null, 'and before it was');
+  // Answered before the console ever said Needs you: a read asked for before the answer can still bring it.
+  const early = S.askedAfter({ session: working(1), record: record([ask()]) }, NOW - 2000);
+  const asked = after(early, working(1));
+  assert.equal(S.isWorking({ session: needs(2), record: answeredRecord, settledAt: NOW, asked: after(asked, needs(2)) }, NOW), true);
+});
+
+test('a question last seen open long ago, on another tab or a hidden page, starts no wait', () => {
+  const open = S.askedAfter({ session: needs(1), record: record([ask()]) }, NOW - S.STATE_LAG_MS);
+  assert.equal(after(S.askedAfter({ session: needs(3), asked: open }, NOW - 1), needs(3)), null);
+});
+
 test('only an answer seen to arrive is waited on: not one already there, a question turned down, or a session that ended', () => {
   assert.equal(S.askedAfter({ session: needs(1), record: answeredRecord }, NOW), null);
   const open = S.askedAfter({ session: needs(1), record: record([ask()]) }, NOW);
   assert.equal(S.askedAfter({ session: needs(1), record: record([ask({ error: true })]), asked: open }, NOW), null);
-  assert.equal(S.askedAfter({ session: needs(1), record: null, asked: open }, NOW), open, 'kept while the record is not read');
+  assert.equal(S.askedAfter({ session: needs(1), asked: open }, NOW), open, 'kept while only the session is read');
   assert.equal(S.askedAfter({ session: { id: 'c1a0de00', status: 'stopped' }, record: answeredRecord, asked: open }, NOW), null);
 });
 

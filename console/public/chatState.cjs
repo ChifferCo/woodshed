@@ -42,30 +42,38 @@
    * says so before the console reads the agent anew, and its state still says Needs you for the question. Called with
    * each read of the record and of the session, and kept by the client for isWorking, statusLine and threadRows.
    *
-   * The state is believed at the second `checkedAt` newer than the one the session had when its answer was seen: the
-   * first may be of a read asked for before the answer. Never by comparing a `checkedAt` with this clock or the
-   * record's, which are other machines'.
-   * @param {{session: object, record: object|null, asked?: object|null}} o  `record`: as read since the conversation was
-   *   shown, or null (a kept copy may hold a question answered long ago); `asked`: what this answered last
-   * @returns {{id: string, key: string, answeredAt: number|null, checkedAt?: string|null, reads?: number}|null}  null
-   *   when no question matters to the state; `answeredAt` null while it is open
+   * The state is believed once it moved on from the question's Needs you, or at the second `checkedAt` newer than the
+   * one the session had when its answer was seen: the first may be of a read asked for before the answer. Never by
+   * comparing a `checkedAt` with this clock or the record's, which are other machines'.
+   * @param {{session: object, record?: object|null, asked?: object|null}} o  `record`: as just read, or null when only
+   *   the session was (one kept from an earlier look may hold a question answered long ago); `asked`: what this
+   *   answered last
+   * @returns {{id: string, key: string, openAt: number, needs: boolean, answeredAt: number|null, checkedAt?: string|null,
+   *   reads?: number}|null}  null when no question matters to the state; `openAt` when a read last held it open, `needs`
+   *   whether the console said Needs you then, `answeredAt` null while it is open
    */
-  function askedAfter({ session, record, asked = null }, now = Date.now()) {
+  function askedAfter({ session, record = null, asked = null }, now = Date.now()) {
     if (isEnded(session)) return null;
+    const needs = session.state === 'needs-you';
     const list = T.items(record?.entries ?? []);
-    if (isAsking(record)) return { id: session.id, key: list.pop().key, answeredAt: null };
+    if (isAsking(record)) return { id: session.id, key: list.pop().key, openAt: now, needs, answeredAt: null };
     if (asked?.id !== session.id) return null;
     const checkedAt = session.checkedAt ?? null;
     if (asked.answeredAt === null) {
-      if (!record) return asked;
+      // Needs you seen while the question was open is the question's. Kept as it moves on: the answer may be read later.
+      if (!record) return needs && !asked.needs ? { ...asked, needs } : asked;
       const item = list.find((i) => i.kind === 'ask' && i.key === asked.key);
       if (!item || item.declined) return null;
-      return item.answered ? { ...asked, answeredAt: now, checkedAt, reads: 0 } : asked;
+      if (!item.answered) return asked;
+      // Moved on already, or not looked at for so long that the answer may be old (another tab, a hidden page): the
+      // state is the agent's own.
+      if ((asked.needs && !needs) || now - asked.openAt >= STATE_LAG_MS) return null;
+      return { ...asked, needs, answeredAt: now, checkedAt, reads: 0 };
     }
-    if (now - asked.answeredAt >= STATE_LAG_MS) return null;
+    if ((asked.needs && !needs) || now - asked.answeredAt >= STATE_LAG_MS) return null;
     // Two of the console's own times, both ISO: a list that arrives late, older than one seen, counts for nothing.
     if (checkedAt === null || (asked.checkedAt !== null && checkedAt <= asked.checkedAt)) return asked;
-    return asked.reads === 0 ? { ...asked, checkedAt, reads: 1 } : null;
+    return asked.reads === 0 ? { ...asked, needs, checkedAt, reads: 1 } : null;
   }
 
   /** @returns {boolean}  Needs you is still the question just answered, as far as anyone knows: no approval was read */

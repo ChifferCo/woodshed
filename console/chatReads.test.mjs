@@ -318,7 +318,9 @@ test('a question answered reads as Working while the console still says Needs yo
   chat.redraw();
   assert.match(line(), /Needs you · claude is asking something it shows in its terminal/, 'still there on a fresh read');
   // An approval right after the answer has its buttons at once.
-  assert.match((await answered(BASH_PROMPT)).line(), /Needs you · claude asks: Bash command.*Approve/);
+  const asks = await answered(BASH_PROMPT);
+  assert.match(asks.line(), /Needs you · claude asks: Bash command.*Approve/);
+  assert.equal(find(asks.chat.el, 'chat-stop').hidden, true, 'no Stop beside Approve');
 });
 
 test('switching to a session that waits on an approval reads its prompt once, and never gives up its own read', async () => {
