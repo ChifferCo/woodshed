@@ -169,7 +169,8 @@
       return { kind: 'approval', prompt, ...T.approvalText(prompt), whole };
     }
     if (isWorking({ session, record, settledAt })) return { kind: 'working', since: T.turnSince(record?.entries ?? [], pending), doing: T.doingNow(list()) };
-    if (state !== 'done' && state !== 'starting' && state) return { kind: 'exited' };
+    // Still `working` to the console and not here: the record has the person's Stop a moment before the console does.
+    if (state && !['done', 'starting', 'working'].includes(state)) return { kind: 'exited' };
     // Text waits in the agent's box, unsent: a draft in its terminal, or a message a prompt cut off. Messages from
     // here wait behind it.
     if (session.boxText) return { kind: 'box' };
