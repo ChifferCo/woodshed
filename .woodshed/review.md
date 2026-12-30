@@ -15,6 +15,8 @@ Woodshed is open-source, dependency-free Node ESM with no build step, and this r
 - The pull request title: one line in Conventional Commits form, no trailers. Not the branch's own commits: pull
   requests are squash-merged under their title, so a `WIP:` checkpoint, a merge commit, a body or a trailer on the
   branch never reaches main. Do not block on them, comment on them, or ask for a history rewrite.
+- The rule in `.woodshed/rules.md` to review a change before opening its pull request, and to say so under `## Proof`, is
+  for coding sessions: never hold a pull request without that line, or comment on it, for that.
 - Judge test coverage by the behavior a test exercises. When asking for a test as a merge condition, name the new
   behavior that lacks coverage and a wrong result the existing tests would accept. A second test through another
   layer, another permutation of a covered case, or a regression test for an optional concern is optional. A

@@ -1950,10 +1950,12 @@ dialog.machine .machine-foot { margin: 0; padding-top: 10px; }
 .setup-card.is-compact .setup-label small { display: none; }
 /* One button per agent (shared/agents.cjs): they go under the label, and onto more lines, where the row has no room. */
 .setup-choices { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 6px; }
-.setup-card.is-nudged { animation: setup-nudge 0.9s ease-out; }
+.setup-card.is-nudged, .blocker-card.is-nudged { animation: setup-nudge 0.9s ease-out; }
 @keyframes setup-nudge { 0%, 60% { box-shadow: 0 0 0 3px var(--amber); } 100% { box-shadow: 0 0 0 0 transparent; } }
-@media (prefers-reduced-motion: reduce) { .setup-card.is-nudged { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .setup-card.is-nudged, .blocker-card.is-nudged { animation: none; } }
 .launch .setup-card { margin: 0; max-width: 520px; }
+/* Room for the pulse's ring where the page scrolls to the card. */
+.launch .setup-card, .launch .blocker-card { scroll-margin: 12px; }
 .launch-setup { display: grid; gap: 12px; max-width: 520px; }
 .launch-setup .sub { margin: 0; }
 

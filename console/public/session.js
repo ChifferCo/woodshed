@@ -340,7 +340,7 @@
     const model = select(C.MODELS);
     const customModel = h('input', { class: 'field', type: 'text', 'aria-label': 'Model', placeholder: 'Default', hidden: true, disabled: true });
     const effort = select(C.EFFORTS);
-    const mode = select(C.MODES);
+    const mode = select([]);
     const prompt = h('textarea', { class: 'field', rows: '3', placeholder: 'Optional: what it should do first. Leave it empty to write to it on the Chat tab.' });
     const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
     const go = h('button', { type: 'submit', class: 'btn btn-open' }, 'Start agent');
@@ -359,7 +359,7 @@
       customModel.hidden = customModel.disabled = !ownSignIn;
       if (!ownSignIn) fill(model, codex ? codexModels() : C.MODELS);
       fill(effort, codex ? codexEfforts() : ownSignIn ? window.WoodshedAgents.agent(agent.value).efforts.map((value) => [value, value || 'default']) : C.EFFORTS);
-      fill(mode, codex ? C.CODEX_MODES : C.MODES);
+      fill(mode, C.modes(agent.value));
       if (codex && !catalog) {
         W.getJson('/api/my/codex-models').then((answer) => {
           catalog = answer;
