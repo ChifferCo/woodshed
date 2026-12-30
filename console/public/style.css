@@ -433,6 +433,8 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 /* Under 900px the page scrolls and the pane has no height of its own: the diff stays in view and scrolls inside. */
 @media (max-width: 899px) { html:not(.is-tile) .pane-row.has-diff > .is-beside { position: sticky; top: 0; align-self: flex-start; height: 100vh; } }
 .is-beside .review { padding: 0 14px 24px; }
+/* No box of its own, so the head with Hide sticks for the whole diff and not just as far as the chips. */
+.is-beside .rv-head { display: contents; }
 .rv-beside-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--ground); }
 .rv-beside-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .is-beside .rv-grid { grid-template-columns: minmax(0, 1fr); }

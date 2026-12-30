@@ -42,6 +42,19 @@ test('Diff opens beside Chat and TUI where both fit, and in the whole pane other
   for (const view of ['terminal', 'applog', 'review', 'diff']) assert.equal(tabs.diffBeside(view, 1600), false, view);
 });
 
+test('an open diff is read again as the agent\'s turn ends, and at no other refresh', () => {
+  const el = () => ({ classList: { toggle() {} }, setAttribute() {}, hidden: true });
+  const reads = [];
+  const code = between('  function watchDiff(s) {', '\n  }\n');
+  const watch = new Function('slots', 'tab', 'plainDiff', 'showsBeside', 'renderDiff', 'readDiff', `${code}\n  }\nreturn watchDiff;`)(
+    { row: el(), diff: el() }, 'chat', { openFor: null, working: false, beside: false }, Boolean, () => {}, (s) => reads.push(s.state));
+  const at = (state) => watch({ id: 'aaaa1111', status: 'running', state });
+  for (const state of ['idle', 'idle', 'working', 'working']) at(state);
+  assert.deepEqual(reads, ['idle'], 'read as it opened alone');
+  for (const state of ['idle', 'idle']) at(state);
+  assert.deepEqual(reads, ['idle', 'idle'], 'once more as the turn ended');
+});
+
 test('a phone\'s ⋯ and the palette offer it too', () => {
   assert.match(between('  function paneActions(s) {', '\n  }\n'), /\.\.\.openActions\(s\)/);
   assert.match(between('  function paletteActions(item) {', '\n  }\n'), /label: 'Open the diff', run: .*openDiff : open\('diff'\)/);
