@@ -163,7 +163,7 @@ sign-in in front, hands both to the console with two settings, each off unless s
   runs at a time, and Open app opens whichever runs. The session is told the domain after its id in `SESSION_APP_DOMAIN`
   (`session/README.md`, "Environment"), for an app that checks the name it is reached by.
 - **Read the plain diff:** **Diff**, under **Open ▾** in a running session's pane bar, is its checkout against the default
-  branch as git has it now, uncommitted work included, with no analysis.
+  branch as git has it now, uncommitted work included, with no analysis. On Chat and TUI it opens beside the conversation, and **Hide** closes it.
 - **Edit its code:** **Editor ↗**, under **Open ▾** in the session's pane bar, opens VS Code on its checkout in a new tab, on the
   session's app name, started the first time someone opens it. The project file's `editor` turns it on and off. See "The editor" in `console/README.md`.
 - **Ask a question:** mention the bot in any Slack channel it is in, e.g.

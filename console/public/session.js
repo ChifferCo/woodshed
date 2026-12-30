@@ -188,7 +188,7 @@
   let routeVersion = 0;
   const launcher = W.createLauncher({ refresh: () => refresh() });
   const messageBox = W.createMessageBox();
-  const chat = W.createChat({ openTerminal: () => setTab('tui'), openDiff: () => setTab('diff'), ended: chatEndedFoot });
+  const chat = W.createChat({ openTerminal: () => setTab('tui'), openDiff: () => openDiff(), ended: chatEndedFoot });
 
   // A session that ended with its conversation kept (shared/savedConversation.mjs): its Chat shows it, read-only, and
   // nothing is sent until it runs again. Not while it waits, starts or stops: those show their own progress on TUI's
@@ -2293,7 +2293,7 @@
       s.status === 'running' && s.hasShell && W.isPrivate(s) && !s.taintedAt && W.agentOf(s) === 'claude' && { group: 'Session', label: 'Sign in for Remote Control', run: () => claudeLogin(s) },
       canShareApp(s) && { group: 'App', label: 'Share the app…', run: () => W.shareApp(s, { onChange: render }) },
       (s.branch || (s.status === 'running' && s.kind !== 'ask')) && { group: 'Session', label: 'Open the review', run: open('review') },
-      s.status === 'running' && s.kind !== 'ask' && { group: 'Session', label: 'Open the diff', run: open('diff') },
+      s.status === 'running' && s.kind !== 'ask' && { group: 'Session', label: 'Open the diff', run: s.id === currentSession?.id && !tiled() ? openDiff : open('diff') },
       { group: 'Session', label: 'Copy its session ID', run: () => copyId(s) },
       { group: 'Session', label: 'Rename it', run: () => rename(s) },
       groupChoices(s)?.parent && { group: 'Session', label: 'Move it out of its group', run: () => regroup(s, null) },
@@ -2782,7 +2782,9 @@
   // Its plain diff, in the pane, and its editor and its databases' viewers, each in a new tab, under one button.
   function openActions(s) {
     return [
-      s.status === 'running' && s.kind !== 'ask' && { group: 'Code', label: 'Diff', note: 'Its checkout against the default branch as it is now, as plain git diff', run: () => setTab('diff') },
+      canDiff(s) && (showsBeside(s)
+        ? { group: 'Code', label: 'Hide diff', note: 'Close the panel beside the conversation', run: hideDiff }
+        : { group: 'Code', label: 'Diff', note: 'Its checkout against the default branch as it is now, as plain git diff', run: openDiff }),
       data.appDomain && s.editor && !s.taintedAt && { group: 'Code', label: 'Editor ↗', note: 'Its checkout in VS Code, in a new tab', href: editorUrl(s) },
       ...dataActions(s),
     ].filter(Boolean);
@@ -3340,7 +3342,10 @@
   // what differs between the two.
   function changesBody(s, state, words) {
     const r = state.data;
-    const title = h('h2', { class: 'rv-title' }, h('span', { class: 'rv-kicker' }, words.kicker), s.title);
+    // Beside the conversation (`words.hide`) the session's name is on the bar already: the panel says what it is and hides.
+    const title = words.hide
+      ? h('div', { class: 'rv-beside-head' }, h('h2', null, 'Diff'), h('button', { type: 'button', class: 'btn btn-plain btn-sm', title: 'Hide the diff: Open ▾ shows it again', onclick: words.hide }, 'Hide'))
+      : h('h2', { class: 'rv-title' }, h('span', { class: 'rv-kicker' }, words.kicker), s.title);
     const readAgain = h('button', { type: 'button', class: 'btn btn-plain btn-sm', disabled: state.loading, onclick: words.reload }, state.loading ? 'Reading…' : 'Read again');
     if (!r) {
       const note = h('p', { class: 'sub', role: 'status' }, state.error || words.reading);
@@ -3462,9 +3467,9 @@
   }
 
   // The Diff view: the running session's checkout against the default branch, uncommitted work included, drawn as the stopped
-  // Review tab draws what was pushed (changesBody). Read each time the tab opens and on Read again, never on a timer:
-  // each read fetches the default branch and walks the tree. The Review tab is the one with the analysis and GitHub.
-  const plainDiff = { data: null, error: null, loading: false, at: null, session: null, openFor: null, open: new Set(), anchor: 'diff-file', reads: 0 };
+  // Review tab draws what was pushed (changesBody). Read as it opens, on Read again and as the agent's turn ends, never
+  // on a timer: each read fetches the default branch and walks the tree. Beside Chat or TUI it is a panel (openDiff). The Review tab is the one with the analysis and GitHub.
+  const plainDiff = { data: null, error: null, loading: false, at: null, session: null, openFor: null, open: new Set(), anchor: 'diff-file', reads: 0, working: false, beside: false };
   async function readDiff(s) {
     if (plainDiff.session !== s.id) Object.assign(plainDiff, { data: null, at: null, open: new Set() });
     Object.assign(plainDiff, { session: s.id, loading: true, error: null });
@@ -3485,12 +3490,24 @@
   }
 
   function watchDiff(s) {
-    const open = Boolean(s) && tab === 'diff' && s.status === 'running';
+    const beside = showsBeside(s);
+    const open = beside || (Boolean(s) && tab === 'diff' && s.status === 'running');
+    slots.row.classList.toggle('has-diff', beside);
+    slots.diff.classList.toggle('is-beside', beside);
+    slots.diff.setAttribute('role', beside ? 'complementary' : 'tabpanel');
+    slots.diff.setAttribute('aria-label', 'Diff');
+    slots.diff.hidden = !open;
     if (!open) {
       plainDiff.openFor = null;
       return;
     }
-    if (plainDiff.openFor === s.id) return;
+    const moved = plainDiff.beside !== beside;
+    const turnEnded = plainDiff.working && s.state !== 'working';
+    Object.assign(plainDiff, { beside, working: s.state === 'working' });
+    if (plainDiff.openFor === s.id && !turnEnded) {
+      if (moved) renderDiff(s);
+      return;
+    }
     plainDiff.openFor = s.id;
     readDiff(s);
   }
@@ -3501,6 +3518,7 @@
     slots.diff.replaceChildren(changesBody(s, plainDiff, {
       kicker: 'Diff: ',
       reading: 'Reading the checkout…',
+      hide: plainDiff.beside && hideDiff,
       reload: () => readDiff(s),
       banner: (commits) => ['The checkout as it is now: ', h('b', null, commits), d?.uncommitted ? ', and work not committed yet' : '',
         plainDiff.at ? `. Read at ${plainDiff.at.toLocaleTimeString()}.` : '.'],
@@ -3509,6 +3527,23 @@
       cut: `This file's diff is too large to show here: git diff origin/${d?.base} -- <file> in the Terminal tab shows it.`,
       empty: (base) => `No changes against ${base} yet.`,
     }));
+  }
+
+  // Diff beside Chat or TUI: the sessions it is open for, until it is hidden or the page loads again. A pane too narrow
+  // for both (sessionTabs.cjs, diffBeside) keeps the conversation and shows the panel again once it has the room.
+  const besideFor = new Set();
+  const canDiff = (s) => s.status === 'running' && s.kind !== 'ask';
+  const fitsBeside = (s) => canDiff(s) && SessionTabs.diffBeside(viewOf(s), slots.main?.clientWidth ?? 0);
+  const showsBeside = (s) => Boolean(s) && besideFor.has(s.id) && fitsBeside(s);
+  function openDiff() {
+    if (!currentSession || !fitsBeside(currentSession)) return setTab('diff');
+    besideFor.add(currentSession.id);
+    render();
+  }
+  function hideDiff() {
+    besideFor.delete(currentSession?.id);
+    render();
+    focusTab();
   }
 
   function setTab(next) {
@@ -3809,7 +3844,6 @@
     slots.review.replaceChildren();
     slots.reviewMode = null;
     slots.applog.hidden = true;
-    slots.diff.hidden = true;
     watchAppLog(null);
     watchDiff(null);
     agentPool.retain([]);
@@ -3888,14 +3922,24 @@
     slots.review = h('div', { class: 'pane-view is-review', role: 'tabpanel' });
     slots.applog = h('div', { class: 'pane-view is-applog', role: 'tabpanel', hidden: true });
     slots.diff = h('div', { class: 'pane-view is-diff', role: 'tabpanel', hidden: true });
+    // The conversation and, while it is open beside it, the diff. With no diff beside it the row is not there to the
+    // layout (display: contents), so each view fills the pane as before, and no frame is moved or loaded again.
+    slots.row = h('div', { class: 'pane-row' }, chat.el, slots.body, slots.diff);
     slots.launch = launcher.el;
     slots.home = h('div', { style: 'display: contents' }, home?.el);
     slots.railStrip = h('div', { class: 'rail-strip' }, railToggle('rail-show', 'Show the rail'));
     slots.tileChips = h('nav', { class: 'tile-chips', 'aria-label': 'Tiled sessions', hidden: true });
     slots.tiles = tileHost.el;
-    slots.main = h('main', { class: 'pane' }, slots.head, slots.memory, slots.tileChips, slots.keys, chat.el, slots.body, messageBox.el, slots.plain, slots.review, slots.diff, slots.applog, slots.launch, slots.home, slots.tiles);
+    slots.main = h('main', { class: 'pane' }, slots.head, slots.memory, slots.tileChips, slots.keys, slots.row, messageBox.el, slots.plain, slots.review, slots.applog, slots.launch, slots.home, slots.tiles);
     slots.shell = h('div', { class: 'shell' }, slots.rail, slots.railStrip, slots.main);
     document.getElementById('app').replaceChildren(slots.shell);
+    // The rail, a window or a tile resized past where the diff fits beside the conversation.
+    let fitted = null;
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
+      const fits = SessionTabs.diffBeside('chat', slots.main.clientWidth);
+      if (fits !== fitted && besideFor.size) render();
+      fitted = fits;
+    }).observe(slots.main);
     applyTermScale();
     fitToKeyboard();
   }
@@ -4076,7 +4120,6 @@
       chat.show(null);
       setReviewHidden(true);
       slots.applog.hidden = true;
-      slots.diff.hidden = true;
       watchAppLog(null);
       watchDiff(null);
       return;
@@ -4113,7 +4156,6 @@
     slots.plain.hidden = tab !== 'terminal';
     setReviewHidden(tab !== 'review');
     slots.applog.hidden = tab !== 'applog';
-    slots.diff.hidden = tab !== 'diff';
     watchAppLog(s);
     watchDiff(s);
     // A running session's review is the shed's own page, served by its statusd and framed here; a stopped session's is

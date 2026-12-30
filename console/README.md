@@ -89,8 +89,10 @@ whose it is: **My repo settings** and **My session timeouts** are yours; Setting
   on 7684 at `/shell/<id>/`, behind the same sign-in and owner checks as the
   TUI's.
 - **Diff**, under **Open ▾** (**⋯** on a phone) while the session runs, is what its checkout changes against its merge base with the default branch, uncommitted
-  and untracked work included, as plain git diff: no analysis and no GitHub. It is read when the tab opens and on
-  **Read again**, never on a timer. A file past the review parser's line caps, or past 2 MB of hunks in all, shows
+  and untracked work included, as plain git diff: no analysis and no GitHub. On Chat and TUI it opens as a
+  panel beside the conversation, in a pane at least 800px wide (`sessionTabs.cjs`, `diffBeside`), until **Hide** (or **Open ▾**'s
+  **Hide diff**) or a reload of the page; from the other tabs, by a `?tab=diff` link or with less room it takes the whole pane. It is read as it
+  opens, on **Read again** and as the agent's turn ends, never on a timer. A file past the review parser's line caps, or past 2 MB of hunks in all, shows
   its counts only. statusd's `GET /diff`
   (`session/sessionDiff.mjs`) builds it with the review's own `worktreeDiff` and `parseUnifiedDiff`, and answers in
   the shape of `console/review.mjs`'s `shapeReview`, so the page draws it with the stopped Review tab's code. Once the

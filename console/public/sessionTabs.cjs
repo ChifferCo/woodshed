@@ -51,6 +51,16 @@
     return tab;
   }
 
+  // The narrowest pane that holds the diff beside the conversation, each still wide enough to read.
+  const DIFF_BESIDE_MIN = 800;
+  /**
+   * Whether Diff opens as a panel beside what the pane shows, rather than in its place: beside Chat and TUI alone, in a
+   * pane with room for both.
+   * @param {string} view  the tab showing
+   * @param {number} width  the pane's, in px
+   */
+  const diffBeside = (view, width) => (view === 'chat' || view === 'tui') && width >= DIFF_BESIDE_MIN;
+
   /**
    * Which tab a render shows, given the tab asked for and the session as the page has it. Until a lookup for this route
    * has answered (`pending`, which a failed lookup leaves as it was), the session may be a kept snapshot's or the
@@ -345,6 +355,6 @@
     return true;
   }
 
-  return { KEY, LEAVING_KEY, RELOADED_FOR_KEY, reloadFor, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
+  return { KEY, LEAVING_KEY, RELOADED_FOR_KEY, reloadFor, stashLeaving, takeLeaving, ask, opensAgain, TABS, LANDS_ON_REVIEW, known, shown, diffBeside, settle, defaultView, picks, leftOn, entryTab, withEntryTab, addressTab, linkedTab,
     leaving, correctsMemory, otherLogin, lookups, memory, withPatch };
 });
