@@ -81,7 +81,7 @@
       // A question you asked in Slack is on your Mine, as on the rail (W.inMine): never shared work here. An earlier
       // review or QA run on a pull request is left out of the cards and every tab's count, as the rail leaves it out, and
       // the rail's project dropdown picks the project here too.
-      const everyProject = W.latestPullChecks(data.sessions.filter((s) => !W.isPrivate(s) && !(W.isQuestion(s) && W.inMine(s, data.login))
+      const everyProject = W.latestPullChecks(data.sessions.filter((s) => W.inEveryone(s, data.login)
         && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee)))));
       const shared = project ? everyProject.filter((s) => s.project === project) : everyProject;
       const tabCounts = Object.fromEntries(STATUS_TABS.map((t) => [t.id, shared.filter((s) => matchesStatus(s, t.id)).length]));
