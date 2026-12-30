@@ -114,7 +114,8 @@ card's click going to its session's page, and Home's own entry is the rail's ope
   page in a new tab or window. Its controls sit on its last line, `home-actions`, Open chat first, all quiet
   (`btn-plain btn-sm`): nothing on Home is orange but the orchestrator's Send.
   - **Needs you**: its state in `wait` Red Hat Display 600 12.5px, `Paused · asked you a question`, `Needs you ·
-    asked you a question`, or the state it is in (`Out of memory`, `Asked the session that started it a question`);
+    asked you a question`, or the state it is in (`Out of memory`), or whom it asked when that is
+    a session (`Asked the session that started it a question`, `Asked another session a question`);
     then the question itself quoted (`home-quote`): a block with a 2px `wait` rule on its left, `ink` 13px, what it
     last said cut to four lines (and to 360 characters, the rest in its chat). With nothing it said to quote, a `sub`
     line says where to answer (`Open its chat to resume it and answer.`). One that runs has an **Answer** box under

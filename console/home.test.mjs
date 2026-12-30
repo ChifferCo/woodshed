@@ -86,6 +86,16 @@ test('a session paused on its question is in Needs you, after the live ones, and
   assert.deepEqual([said.state, said.question], ['Paused · asked you a question', 'Fail it, or keep it queued?'], 'a paused one quotes its question too');
 });
 
+test('a card says whom its session asked: its person, the session that started it, or another', () => {
+  const stateOf = (fields) => Home.summarize([mine('a', { state: 'done', lastMessage: { role: 'claude', text: 'Shall I merge?' }, ...fields })], opts).sections[0].rows[0].state;
+  const askedAt = '2026-12-09T10:00:00Z';
+  assert.equal(stateOf({ asks: true }), 'Needs you · asked you a question', 'no session started it');
+  assert.equal(stateOf({ asks: true, startedFrom: 'p' }), 'Needs you · asked you a question', 'one did, but its last message asks its person');
+  assert.equal(stateOf({ askedAt, askedOf: 'p', startedFrom: 'p' }), 'Asked the session that started it a question');
+  assert.equal(stateOf({ askedAt, askedOf: 'orchestrator' }), 'Asked another session a question', 'the orchestrator, with no session that started it');
+  assert.equal(stateOf({ askedAt, askedOf: 'b', startedFrom: 'p' }), 'Asked another session a question');
+});
+
 test('a card quotes a few lines of a long question, the rest in its chat', () => {
   const long = 'Should it retry? '.repeat(60).trim();
   const row = Home.summarize([mine('a', { state: 'needs-you', lastMessage: { role: 'claude', text: long } })], opts).sections[0].rows[0];

@@ -285,16 +285,64 @@ const ASKS_FACT_RE = /(?:^|[:,;(\u2013\u2014-]\s+|\b(?:and|or|but|so)\s+)(?:why|
 // What follows a question the message settles itself: an answer, word that the agent went ahead, or that no answer is
 // needed.
 const SETTLED_RE = /^(?:(?:yes|no|nope|yep)(?=\s*(?:[,.:;!\u2013\u2014-]|$))|because\b|not (?:yet|really|needed|urgent)\b|no (?:need|rush|hurry|answer|reply)\b|(?:only if|if not|optional|otherwise|whenever|done)\b|I(?:['\u2019]ve| have)? (?:already (?:did|done)|went|gone|did(?!n| not)|done|decided|chose|chosen|picked)\b)/i;
+// An open question ("How should we handle nulls?") the agent answers by a rule it names ("We skip them, as the spec
+// says."). The rule must close its sentence, and nothing after the question may read as today's behaviour or as a choice
+// still open. "We skip them." alone may be either, so it still asks.
+const OPEN_QUESTION_RE = /^(?:how|what|which|where|when)\b.*\b(?:should|shall) (?:I|we)\b/i;
+const BY_RULE_RE = /^(?:we|I) (?!(?:need|have|want|do not|don['\u2019]t|cannot|must|may|might|should)\b)[^.!?\n]*?\b(?:as (?:the|our|its) [^.,;!?\n]{1,60} (?:says?|asks?|requires?|specif(?:y|ies)|describes?)|(?:per|according to) (?:the|our|its) [^.,;!?\n]{1,60})(?:[.!]|$)/i;
+const STILL_OPEN_RE = /\b(?:today|now|currently|still|can|could|would|unless|but|or)\b|['\u2019]d\b/i;
+
+/** Whether what follows a question settles it. */
+function settles(question, remark) {
+  return SETTLED_RE.test(remark) || (OPEN_QUESTION_RE.test(question) && BY_RULE_RE.test(remark) && !STILL_OPEN_RE.test(remark));
+}
+
+/**
+ * Which lines are sample output by their layout, as Markdown reads it: an indented code block's, and those of a table
+ * without outer pipes (psql's too). Under a list item an indented line is the item's own prose until it is four
+ * columns past the item's text, and a table's row needs a pipe, so a question right under either still asks.
+ * @param {string[]} lines
+ * @returns {boolean[]}
+ */
+function sampleLines(lines) {
+  const sample = lines.map(() => false);
+  let itemText = 0; // The column the last list item's text starts at; 0 outside a list.
+  let blank = true;
+  let code = false;
+  lines.forEach((line, i) => {
+    if (!line.trim()) {
+      blank = true;
+      return;
+    }
+    const indent = /^\s*/.exec(line)[0].replace(/\t/g, '    ').length;
+    code = indent >= itemText + 4 && (blank || code);
+    if (code) sample[i] = true;
+    else {
+      const marker = /^\s*((?:[-*+]|\d+[.)])\s+)/.exec(line)?.[1];
+      if (marker) itemText = indent + marker.length;
+      else if (blank && indent === 0) itemText = 0;
+    }
+    blank = false;
+    // The rule under a table's header makes it one.
+    if (/^\s*:?-+:?\s*(?:[|+]\s*:?-+:?\s*)+$/.test(line) && lines[i - 1]?.includes('|')) {
+      sample[i - 1] = sample[i] = true;
+      for (let row = i + 1; lines[row]?.includes('|'); row++) sample[row] = true;
+    }
+  });
+  return sample;
+}
 
 /** Text with what is not the agent's own prose dotted out, at the same length: code, quotes, headings and tables. */
 function proseOnly(text) {
   let fence = null;
-  return text.split('\n').map((line) => {
+  const lines = text.split('\n');
+  const sample = sampleLines(lines);
+  return lines.map((line, i) => {
     const mark = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
     const inFence = fence !== null;
     if (mark && !inFence) fence = mark;
     else if (inFence && mark?.startsWith(fence) && line.trim() === mark) fence = null;
-    if (inFence || mark || /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:>|#{1,6}\s|\|)/.test(line)) return line.replace(/\S/g, '\u00b7');
+    if (inFence || mark || sample[i] || /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:>|#{1,6}\s|\|)/.test(line)) return line.replace(/\S/g, '\u00b7');
     return line.replace(/`[^`]*`|"[^"]*"|\u201c[^\u201d]*\u201d/g, (quoted) => quoted.replace(/[?.!]/g, '\u00b7'));
   }).join('\n');
 }
@@ -311,7 +359,8 @@ function clipQuestion(question) {
 
 /**
  * The question a message leaves with its person, or null. Either its last line (bullets, emphasis and closing quotes
- * taken off) ends in a question mark ("Shall I start sessions to fix the flaky tests?"), whatever it asks; or a short
+ * taken off) ends in a question mark ("Shall I start sessions to fix the flaky tests?"), whatever it asks, unless it is
+ * sample output (sampleLines); or a short
  * remark follows the question (REMARK_MAX) and it is plainly the person's to answer: it asks for a decision or gives
  * the agent's own pick, in the agent's own prose, and the message does not settle it. "Shall I merge? CI is green." is
  * one; "Why did it fail? The token expired." and "Is this right? I went ahead and did it." are not. A false alarm
@@ -324,7 +373,9 @@ export function questionOf(text) {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   // Code fences close a block, never ask.
   const last = (lines.at(-1) ?? '').replace(/^(?:[-*+>]|\d+[.)])\s+/, '').replace(/[*_`"')\]\u201d\u2019]+$/, '').replace(/^[*_`]+/, '').trim();
-  if (last.endsWith('?')) return clipQuestion(last);
+  const all = text.split('\n');
+  const isSample = sampleLines(all)[all.findLastIndex((l) => l.trim())];
+  if (last.endsWith('?') && !isSample) return clipQuestion(last);
   return questionBeforeRemark(text);
 }
 
@@ -343,7 +394,7 @@ function questionBeforeRemark(text) {
     const start = line + (before ? before.index + before[0].length : 0);
     const question = prose.slice(start, end).replace(/^[*_\s]+/, '');
     const asks = ASKS_PERSON_RE.test(question) || (PICKS_RE.test(remark) && !ASKS_FACT_RE.test(question));
-    if (asks && !SETTLED_RE.test(remark)) return clipQuestion(plain.slice(start, end + 1).replace(/^[*_`\s]+/, ''));
+    if (asks && !settles(question, remark)) return clipQuestion(plain.slice(start, end + 1).replace(/^[*_`\s]+/, ''));
   }
   return null;
 }

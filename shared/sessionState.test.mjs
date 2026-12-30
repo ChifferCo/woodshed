@@ -384,6 +384,8 @@ test('questionOf: the question a message ends on, whatever it asks', () => {
   assert.equal(questionOf('```\nwhat?\n```'), null);
   assert.equal(questionOf(''), null);
   assert.equal(questionOf(null), null);
+  // Under a list item it is the item's own, however far in.
+  assert.equal(questionOf('1. The fix is pushed.\n\n    Ready to merge?'), 'Ready to merge?');
   // A long last line keeps its last sentence.
   assert.equal(questionOf(`${'All of it ran. '.repeat(20)}Shall I go on?`), 'Shall I go on?');
   assert.ok(questionOf(`${'why '.repeat(80)}?`).length <= 200);
@@ -411,6 +413,23 @@ test('questionOf: a question to the person with a short remark after it, without
     ['Should I fix the flaky test? Should I also bump the timeout? I\'d do both.', 'Should I also bump the timeout?'],
     // A fact the message settles in passing does not hide the ask before it.
     ['Shall I merge? Is it safe? Yes.', 'Shall I merge?'],
+    // How it is today, a bare statement, or a choice still open is no answer.
+    ['How should we handle nulls? We skip them today, as the spec says.', 'How should we handle nulls?'],
+    ['How should we handle nulls? We skip them, as the spec says. I can fail the import instead.', 'How should we handle nulls?'],
+    ['How should we handle nulls? We skip them, as the spec says nothing.', 'How should we handle nulls?'],
+    ['How should we handle nulls? We skip them.', 'How should we handle nulls?'],
+    ['When should I deploy? We need a window, as the runbook says.', 'When should I deploy?'],
+    ['How often should we retry? We retry once per request.', 'How often should we retry?'],
+    ['Shall I merge? We squash, as the guide says.', 'Shall I merge?'],
+    ['Shall I merge? How should we handle nulls? We skip them, as the spec says.', 'Shall I merge?'],
+    // Prose indented under a list item, or wrapped, is no code block.
+    ['1. The fix is pushed.\n\n    Shall I merge? CI is green.', 'Shall I merge?'],
+    ['- Pushed:\n    - reviewed\n\n      Shall I merge? CI is green.', 'Shall I merge?'],
+    ['Waiting on you:\n    Shall I merge? CI is green.', 'Shall I merge?'],
+    // After a code block, right under a table, or with a pipe and no table.
+    ['It prints:\n\n    ok\n\nShall I merge? CI is green.', 'Shall I merge?'],
+    ['Suite | Result\n--- | ---\nunit | pass\nShall I merge? CI is green.', 'Shall I merge?'],
+    ['Shall I merge? The filter is `a | b`.', 'Shall I merge?'],
   ]) assert.equal(questionOf(text), question, text);
   const long = questionOf(`Shall I ${'really '.repeat(60)}merge? CI is green.`);
   assert.ok(long.length <= 200 && long.endsWith('merge?'));
@@ -428,6 +447,8 @@ test('questionOf: no question to the person, in a message that goes on after one
     'Should we worry? No, it only runs in tests.',
     'Should I have kept the flag? I decided to drop it.',
     'Should I update the docs too? I already did.',
+    'How should we handle nulls? We skip them, as the spec says.',
+    'Where should I put the helper? I put it in `shared/`, per the README.',
     // Code, a quote, a heading, a table, somebody's words.
     '```\nShall I merge?\n```\nThat is what it prints.',
     '````\n```\nShall I merge?\n```\n````\nThat is the example.',
@@ -436,6 +457,12 @@ test('questionOf: no question to the person, in a message that goes on after one
     '## Shall I merge?\n\nCI is green.',
     '| Ask | Answer |\n| --- | --- |\n| Shall I merge? | later |\n\nThat is the list.',
     'The dialog now says "Shall I merge? " before it goes on.',
+    'Ask | Answer\n--- | ---\nShall I merge? | later\n\nThat is the list.',
+    'Answer | Ask\n:--- | ---:\nlater | Shall I merge?',
+    ' ask            | answer\n----------------+--------\n Shall I merge? | later\n(1 row)',
+    'It prints:\n\n    Shall I merge?\n\nand waits.',
+    'It prints:\n\n\tready\n\n\tShall I merge?',
+    '- It prints:\n\n      Shall I merge?\n\n  and waits.',
     // An offer that needs no answer.
     'Want me to tidy the tests as well? No need to answer: this is finished.',
     'Want me to tidy the tests as well? Otherwise this is finished.',
