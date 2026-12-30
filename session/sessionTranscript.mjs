@@ -7,7 +7,7 @@
 // Each is read from its end and shaped the same way: what the person asked, what the agent said, and a line for each
 // tool it ran, marked `error` when the run failed.
 // An edit carries what it changed, a small bounded diff (transcriptDiff.mjs), for the Chat to show each turn's changes.
-// Thinking and tool output are left out: the terminal shows those, and the Diff tab the whole branch. The console's Chat tab draws the
+// Thinking and tool output are left out: the terminal shows those, and the Diff view the whole branch. The console's Chat tab draws the
 // conversation from this, and asks again with `since` (the last answer's writtenAt): an agent that wrote nothing since
 // costs a stat, not a read.
 
@@ -17,6 +17,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 import { capDiffs, claudeInputDiffs, claudeResultDiffs, parsePatch, scriptPatches, shellPatch, textDiff } from './transcriptDiff.mjs';
+import { readLive, unfiledEntries } from './liveChat/liveText.mjs';
 
 // How much of the end of a transcript is read: claude's hold every tool's output, so they run to many megabytes.
 export const TAIL_BYTES = 4 * 1024 * 1024;
@@ -39,7 +40,8 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, at: string|null, id?: string}} Entry
+ *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, unfiled?: true, at: string|null, id?: string}} Entry
+ *   unfiled: claude is writing it and its transcript does not hold it yet (liveChat/liveText.mjs); it has no id.
  *   id: what the entry is in the agent's record, the same on every read (numbered, openCodeEntries): where its line
  *   starts, in bytes, and its order in the line past the first (`1048576`, `1048576.2`); OpenCode's, its message
  *   row's id (`msg_0123…`, `msg_0123….1`). A reader before ids, or a parser called without `base`, gives none.
@@ -1032,20 +1034,22 @@ async function newestRollout(codexHome, skip = null) {
  * The newest conversation of the session's agent, newest entries last; or, with `before`, the entries before one.
  * @param {{agent: string, claudeDir: string, codexHome: string, home?: string, root?: string,
  *          limit?: number, since?: number, before?: string|null, writtenFrom?: number, resume?: string|null,
- *          skip?: Set<string>|null, file?: string|null}} opts
+ *          skip?: Set<string>|null, file?: string|null, live?: string|null}} opts
  *   agent: claude, codex, grok, opencode or antigravity (shared/agents.cjs). claudeDir: claude's transcript folder for the repo. home:
  *   the home the other agents keep theirs in. root: the repo, which edits' paths are given relative to, and whose conversations are read.
  *   since: the writtenAt of the caller's last answer. before: an entry's id (Entry's `id`), for the entries of the same
  *   record before it, read back from it (entriesBefore, OpenCode's openCodeBefore); `since` does not apply to it.
  *   writtenFrom, resume: which of claude's are this session's
  *   (ownClaudeTranscript). skip: the session's other agents' records (agents.mjs): claude's by name, codex's by path.
- *   file: the record itself, for an agent that knows its own (agents.mjs); undefined reads the newest, null none yet
+ *   file: the record itself, for an agent that knows its own (agents.mjs); undefined reads the newest, null none yet.
+ *   live: the folder where a claude's relay keeps the message being written (liveChat/README.md): it comes after the
+ *   entries until the transcript holds it, and `writtenAt` moves with either
  * @returns {Promise<{agent: string, entries: Entry[], partial: boolean, writtenAt: number|null, earlier?: true}|{agent: string, unchanged: true, writtenAt: number}>}
  *   partial: older entries were left out, by the read or by the limit. unchanged: the newest record is still the
  *   one written at `since`, so the caller's entries stand. earlier: the answer to a `before`, which says this reader
  *   read back from it: a statusd from before `before` ignores it and answers the newest entries, without it
  */
-export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, before = null, writtenFrom = 0, resume = null, skip = null, file, planPrefix = false }) {
+export async function readSessionTranscript({ agent, claudeDir, codexHome, home = os.homedir(), grokHome = path.join(home, '.grok'), opencodeDb = openCodeDb(home), conversation, root, limit = MAX_ENTRIES, since = null, before = null, writtenFrom = 0, resume = null, skip = null, file, live = null, planPrefix = false }) {
   const max = Math.max(1, Math.min(MAX_ENTRIES, Math.trunc(Number(limit)) || MAX_ENTRIES));
   const back = before !== null && before !== undefined;
   const earlier = back ? { earlier: true } : {};
@@ -1063,10 +1067,14 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })
         : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
   if (!newest) return none;
-  if (!back && since !== null && newest.stat.mtimeMs === since) return { agent, unchanged: true, writtenAt: since };
+  const writing = live && agent === 'claude' && !back ? readLive(live, newest.file) : null;
+  // Its size bounds what is read of it, so taken after the live text: a message filed in between is found, and shown once.
+  if (writing) newest.stat = await fs.stat(newest.file);
+  const writtenAt = Math.max(newest.stat.mtimeMs, writing?.mtimeMs ?? 0);
+  if (!back && since !== null && writtenAt === since) return { agent, unchanged: true, writtenAt: since };
   const parser = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
   const parse = (buf, { base, partial = false }) => parser(buf, { partial, base, root, planPrefix });
-  const answer = (read) => ({ agent, entries: capDiffs(read.entries), partial: read.partial, writtenAt: newest.stat.mtimeMs, ...earlier });
+  const answer = (read) => ({ agent, entries: capDiffs(read.entries), partial: read.partial, writtenAt, ...earlier });
   let source;
   if (newest.file.endsWith('.zst')) {
     if (newest.stat.size > MAX_COMPRESSED_BYTES || typeof zlib.zstdDecompressSync !== 'function') {
@@ -1093,5 +1101,6 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   const { buf, base, partial } = await tail(newest.file, newest.stat.size);
   const all = parse(buf, { base });
   // The newest edits keep their hunks within the answer's bound; older ones their files and counts.
-  return answer({ entries: all.slice(-max), partial: partial || all.length > max });
+  const shown = writing ? [...all, ...unfiledEntries(writing, { buf, entries: all }).map((e) => ({ ...e, text: cut(e.text, e.role) }))] : all;
+  return answer({ entries: shown.slice(-max), partial: partial || shown.length > max });
 }

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import chatState from './public/chatState.cjs';
 import mentions from './public/mentions.cjs';
 
 const require = createRequire(import.meta.url);
@@ -78,7 +79,7 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater
   });
   const W = { h, getJson, agentOf: () => 'claude', agentTitle: () => 'Claude', shell: { toast() {} }, fitField() {} };
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: false }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedChatState: chatState, WoodshedMentions: mentions, matchMedia: () => ({ matches: false }), sessionStorage: storage };
   // Timers fire when the test says: the read's own timeout among them.
   const timers = new Map();
   let next = 0;
@@ -187,7 +188,7 @@ test('an agent at work with no record of its conversation says the conversation 
 // the abort, never an empty answer that would replace the thread with a record holding no entries.
 test('getJson passes on an abort that cut the body off, and still reads a body that is not JSON as {}', async () => {
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
     location: { pathname: '/s/c1a0de00', search: '' }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
   };
   const node = () => ({ style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, appendChild() {}, append() {}, addEventListener() {} });

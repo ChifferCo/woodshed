@@ -57,9 +57,9 @@ to everyone with Sessions from GitHub, and a private one cannot be assigned. On 
 the issue, a hand over or Unassign takes off the person the console put there, and someone GitHub already had assigned
 stays (`console/issueTracking.mjs`). The console's colors, type and rail rules are written down in `console/designSystem/` (tokens, usage rules and component cards); `console/designSystem.test.mjs` fails when its colors differ from `style.css`. `/s/<id>` opens on the tab the session belongs to, with the shed's session pane: a bar
 with **Chat**, **TUI**, **Terminal** and **Review** tabs, the title, status, issue,
-branch and PR, and the session's buttons. Terminal and Review each hold two views, picked under a small switch beside
-the tabs while one shows: **Shell** or **App log**, and **Review** or **Diff**; each tab opens the one last open. On the
-right: **Invite** (below), one meter for the plan and the machine, **Open ▾** (the editor and the databases' viewers),
+branch and PR, and the session's buttons. Terminal holds two views, picked under a small switch beside
+the tabs while it shows: **Shell** or **App log**; the tab opens the one last open. On the
+right: **Invite** (below), one meter for the plan and the machine, **Open ▾** (the plain diff, the editor and the databases' viewers),
 the app's button and **Stop**. As the bar narrows the session's name keeps its room: the meter goes first unless
 something runs high, then Invite, then Details, Open and the PR chip fold into **⋯**, and on a bar narrower still the
 name and status take a row of their own. What the bar leaves out is in Details (the
@@ -88,15 +88,17 @@ whose it is: **My repo settings** and **My session timeouts** are yours; Setting
   environment. It runs in its own tmux session, `shell`, through a second ttyd
   on 7684 at `/shell/<id>/`, behind the same sign-in and owner checks as the
   TUI's.
-- **Diff**, while the session runs, is what its checkout changes against its merge base with the default branch, uncommitted
-  and untracked work included, as plain git diff: no analysis and no GitHub. It is read when the tab opens and on
-  **Read again**, never on a timer. A file past the review parser's line caps, or past 2 MB of hunks in all, shows
+- **Diff**, under **Open ▾** (**⋯** on a phone) while the session runs, is what its checkout changes against its merge base with the default branch, uncommitted
+  and untracked work included, as plain git diff: no analysis and no GitHub. On Chat and TUI it opens as a
+  panel beside the conversation, in a pane at least 800px wide (`sessionTabs.cjs`, `diffBeside`), until **Hide** (or **Open ▾**'s
+  **Hide diff**) or a reload of the page; from the other tabs, by a `?tab=diff` link or with less room it takes the whole pane. It is read as it
+  opens, on **Read again** and as the agent's turn ends, never on a timer. A file past the review parser's line caps, or past 2 MB of hunks in all, shows
   its counts only. statusd's `GET /diff`
   (`session/sessionDiff.mjs`) builds it with the review's own `worktreeDiff` and `parseUnifiedDiff`, and answers in
   the shape of `console/review.mjs`'s `shapeReview`, so the page draws it with the stopped Review tab's code. Once the
   session stops, Review shows what it pushed.
 - `?tab=terminal` opens on Terminal's Shell, `?tab=applog` on its App log, `?tab=review` on Review and `?tab=diff` on
-  Review's Diff.
+  Diff, which has no tab of its own on the bar.
   With no `?tab`, as from the rail, a session opens on the tab it was last left on in that browser tab
   (`public/sessionTabs.cjs`: sessionStorage, read only by the login that picked it and dropped at sign-out), and on
   one it was never left on, the person's default view: Chat or TUI, one for a desktop and one for a phone (under
@@ -107,8 +109,8 @@ whose it is: **My repo settings** and **My session timeouts** are yours; Setting
   (the entry's tab wins over its address), and an address only ever carries a link's tab, kept as it came after a pick
   or a fallback (it goes through sign-in as it came, and a ?tab nobody linked to never reaches someone else).
   `?tab=chat` asks for Chat itself, as Open the chat does; a tab remembered as `agent` before TUI's rename
-  opens TUI. A tab the session cannot show now opens the other view of its pair where that one can show, as the bar's
-  tab does (Diff once it stopped opens Review, Terminal with no shell App log), and TUI otherwise; a remembered one is
+  opens TUI. A tab the session cannot show now opens the view nearest it (Diff once it stopped opens Review,
+  Terminal with no shell App log), and TUI otherwise; a remembered one is
   then remembered as the tab it opened. Until the route's lookup answers, the list may be the kept snapshot's, so the tab is held and tried again first.
 
 Both terminals stay connected while another tab shows. A session started from an
@@ -176,10 +178,10 @@ right; the agent's replies are Markdown, read into a tree and built as DOM nodes
 and mailto links (`public/chatThread.cjs`); each run of tool calls between them is one work log, summed up in a line
 (`Ran 3 commands, edited 2 files`, `1 failed`) that folds open to the calls, open while it is the turn still running.
 Under a turn's last work log that edited a file, **Changed N files** lists what the turn's edits changed, a row a file
-with its `+N −M`, each folding open to its hunks in the Diff tab's colours, built from the edits the record carries
+with its `+N −M`, each folding open to its hunks in the Diff view's colours, built from the edits the record carries
 (statusd's `GET /transcript` gives each edit a small diff: session/README.md). It is open while the turn runs and folded
 once it is over. Files a command changed (`sed -i`, a generator) are in no record: a turn that ran one says so, with a
-link to the **Diff** tab, which has the whole branch.
+link to **Diff**, which has the whole branch.
 The composer under it sends with Enter (Shift+Enter is a new line; on a phone Return is a new line and the arrow
 sends), takes files from **📎**, a paste or a drop (to `/tmp/uploads`, their paths added to the message), dictation
 where the browser has it, and keeps its draft with the phone's message box. A message shows as sent until the record
@@ -202,6 +204,14 @@ session whose agent runs in Herdr, which types no text without an Enter, refuses
 and anything else the agent asks only in its terminal stays **Answer in the TUI tab**. The agent still runs in its terminal, on
 the **TUI** tab (`?tab=tui`; `?tab=agent`, its old name, still opens it): hooks, Remote Control and Resume work as before. A session that is not running has
 no Chat tab and shows its start or its end there, unless it kept its conversation: then its Chat shows it read-only.
+
+**The rules, apart from the page.** What a client of the console other than its pages has to get right the same way is in
+files with no page in them, scripts for the pages and modules for anything that imports them:
+`public/sessionStatus.cjs` (the status word, whether a session waits on its person, what Mine lists and in which zone),
+`public/chatState.cjs` (what the line over the composer says, the thread's rows and how each stands, what became of a
+message sent, how often to read) and `public/chatThread.cjs` (reading the conversation itself). `common.js` and
+`chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those files, never in a
+copy of it in a page's script.
 
 **Load earlier messages.** A read of the conversation is its newest 300 entries, from the last 4 MB of the agent's
 record (session/sessionTranscript.mjs). While a running session's read left older ones out, the thread's top says so
@@ -629,7 +639,9 @@ The **Agent terminal** row beside it picks what your private sessions run claude
 changed` in the log): **tmux**, the default, or **Herdr**, the session image's pinned herdr-core, whose terminal the
 TUI tab attaches to and your own Herdr can too (session/README.md, "What a container does"). It reaches your next
 private session in the session API's `/settings` answer (`terminal`); shared sessions, reviews, QA runs and questions
-are in tmux whatever it says. `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
+are in tmux whatever it says. The **Live Chat** row under it, off until you turn it on, has Chat show claude's words as it
+writes them in your private Claude Code sessions (`POST /api/my/live-chat {"on": bool}`, `userSettings: live Chat
+changed`, the `/settings` answer's `liveChat`; `session/liveChat/README.md`). `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
 `session herdr <id> --parent` with the resume), for that run alone: the session runs in Herdr and waits for its agent's
 terminal from the person's own (`WOODSHED_HERDR_PARENT`; session/README.md). Resume asks again, so a session on a project whose repo you can no longer write
 to does not start (403). The form
@@ -705,6 +717,10 @@ The rest of the shed's rail and shell is here too, on every session's page
   follows you to any browser.
 - **Rename** (a click on the name in the pane bar, or the palette) changes the name
   every page shows, for everyone who can see the session.
+- **Copy session ID** (a session's ⋯ menu, **Details ▾**, which also shows it, or the palette) copies the id that
+  `woodshed session` and, inside a session, `woodshed-session` take, to point another session or an outside agent
+  (such as one on an MCP server that runs the command line) at this one. The id gives no access by itself: whoever
+  uses it still needs a sign-in that can see the session.
 
 The terminals are the shed's too (`console/public/terminal.js`, on both the
 TUI and Terminal tabs):
@@ -1601,6 +1617,38 @@ one session's machine to another's. `list --all` lists them; `list` alone the on
   reads **asked a question** on the rail, as asking its person (`key: needs-you`), so its group counts it and Needs you
   shows its copy, until it is sent a message or works again after the turn it asked in (`fleet.noteQuestion`,
   `askedAt`). The person answers through the session it asked, which passes it on, or in the asking session's own Chat.
+
+**An inbox for an agent outside Woodshed.** An agent on the person's computer, or in an app its person connected over
+MCP, calls the console with a command line sign-in, and a session has no way to call it. So its answers wait on the
+console until that agent asks (`console/sessionInbox.mjs`):
+
+- `woodshed session new --inbox` and `session send --inbox` make the sign-in that called the session's return address,
+  and tell its agent how to answer: `woodshed-session reply --inbox "<message>"` (`POST /inbox` on the session API),
+  with `--question` when it waits for the answer. A plain `reply` goes there too when no session started this one and
+  the person has no orchestrator on.
+- `woodshed session inbox <id> [--wait]` reads the messages (`GET /api/sessions/<id>/inbox`), and `--after <n>` says
+  which it has, which drops them (`POST …/inbox/confirm`). A read drops nothing, so an answer lost on its way is read
+  again.
+- **Who reads.** Each message is kept for the id of one sign-in, and a read gives those of the sign-in the call's own
+  token proved to be: no call names an inbox. Another sign-in of the same person's finds none, another person's gets a
+  404, and no page or session list carries them. An MCP connector that keeps a sign-in for each client it lets in so
+  keeps those clients apart; two chats of one client share its sign-in, and are told apart only by the session they ask
+  about.
+- **Who writes.** The session itself, on its start token, to the address the console recorded. Only a private coding
+  session has an inbox, and one that has seen production data, or is being locked down, neither writes to it nor has it
+  read.
+- **One at a time.** The last sign-in to ask has the address. Another one's `--inbox` is refused while the session may
+  still be answering it (mid-turn, at a prompt, a message held or left in its box, or one typed in within 30 s), so an
+  answer under way never goes to the wrong agent. That holds when the first sign-in was revoked or expired meanwhile:
+  its answer is refused, and goes to nobody.
+- **How long.** Until read, or its sign-in is revoked, which deletes its messages and the address; one that expired is
+  no address, and what it left goes with the next message. At most 20 wait for one sign-in in one session, and all go
+  with the session's record. A session handed off or made shared does not take its inbox along.
+- What a message says is the session's agent's: the reader takes it as information, not as its person's instructions.
+
+The console logs `sessionInbox: opened`, `message left` (with its number and `chars`, never its text) and `closed, its
+sign-in ended`, and `sessionStarts: refused` with `action: 'inbox'` and the `status`: 404 is no address, or a sign-in
+that ended. A session whose image is from before `reply --inbox` says `unknown option --inbox`: start a new one.
 
 **Helpers beside a session's own agent.** For a side task of the same work, in the same checkout and branch, a session
 starts an agent beside its own, as **+ Another agent** does, instead of a session: `woodshed-session agent new

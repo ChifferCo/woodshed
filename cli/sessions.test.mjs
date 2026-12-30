@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { createAppShares } from '../console/appShares.mjs';
 import { createCliSignIn } from '../console/cliSignIn.mjs';
+import { createSessionInbox } from '../console/sessionInbox.mjs';
 import { createHandler } from '../console/server.mjs';
 import { createViewPrefs } from '../console/viewPrefs.mjs';
 import { createCredentials } from './credentials.mjs';
@@ -206,6 +207,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
     },
     // The agents beside a session's own (server.mjs, agentAction): allowed once statusd started one. A lockdown as the
     // fleet's starts one: locking until the test taints it, its listeners told at once.
+    setInbox: (s, inbox) => { s.inbox = inbox; },
     isLocked: (s) => Boolean(s.taintedAt) || locking.has(s.id),
     onLocking: (fn) => lockingListeners.push(fn),
     allowAgent: (s, agent) => { calls.push(['allowAgent', { id: s.id, agent }]); return true; },
@@ -273,7 +275,8 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const members = githubSessions ? { hasGithubSessions: (login) => githubSessions.has(login), isMember: () => true, isAssignable: () => false, assignables: () => [], view: () => ({ members: [{ login: 'mia-dev' }, { login: 'octocat' }] }) } : undefined;
   // Real app shares, as the page's Share the app keeps them, on a console that serves session apps.
   const appShares = appDomain ? createAppShares({ store, now }) : null;
-  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, ...(members ? { members } : {}), ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }) });
+  const inbox = createSessionInbox({ fleet, cli, now });
+  const handle = createHandler({ config, fleet, auth, cli, userSettings, projectAccess, sessionInbox: inbox, ...(members ? { members } : {}), ...(appShares && { appShares }), ...(viewPrefs && { viewPrefs }) });
   const server = http.createServer((req, res) => { handle(req, res); });
   const port = await listen(server);
   t.after(() => server.close());
@@ -317,7 +320,7 @@ async function consoleFor(t, { script = [], refuse = null, claudeToken = true, s
   const signed = await run(['login', '--console', origin]);
   assert.equal(signed.code, EXIT.done, signed.err);
   const lockDown = (id) => { locking.add(id); for (const fn of lockingListeners) fn(id); };
-  return { origin, run, calls, sessions, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, listUrls, now, appShares, lockDown, token: () => credentials.find(origin)?.token };
+  return { origin, run, calls, sessions, inbox, cli, hc, app, dir, answer: (a) => { answer = a; }, listFailures, listUrls, now, appShares, lockDown, token: () => credentials.find(origin)?.token };
 }
 
 // A start as the fleet moves it: in line, starting, each step, then running.
@@ -2260,6 +2263,56 @@ test('session send --wait types a message in, waits for the turn on it, and prin
 
   // Only a running session takes a message.
   assert.equal((await c.run(['session', 'send', 'bbbb0002', 'hi'])).code, EXIT.refused);
+});
+
+test('session inbox --wait asks until the session leaves a message, and --after says which were read', async (t) => {
+  const steps = [];
+  const c = await consoleFor(t, {
+    extra: [{ id: 'c0c0aa01', owner: 'mia-dev', kind: 'task', title: 'Billing page', status: 'running', state: 'done', safeSend: true, endpoint: { host: '127.0.0.1', statusPort: 1 } }],
+    onSleep: () => steps.shift()?.(),
+  });
+  const session = at(c.sessions, 'c0c0aa01');
+  const none = await c.run(['session', 'inbox', 'c0c0aa01']);
+  assert.equal(none.code, EXIT.done, none.err);
+  assert.match(none.out, /does not answer to this sign-in: write to it with woodshed session send c0c0aa01 --inbox/);
+  let slept = 0;
+  steps.push(() => { slept += 1; });
+  assert.equal((await c.run(['session', 'inbox', 'c0c0aa01', '--wait'])).code, EXIT.refused, 'nothing can come to it');
+  assert.equal(slept, 0, 'so it does not wait');
+  steps.length = 0;
+  assert.equal((await c.run(['session', 'send', 'c0c0aa01', 'Which', 'port?', '--inbox'])).code, EXIT.done);
+  assert.match(c.calls.find(([k]) => k === 'send')[1].text, /reply --inbox "<answer>"\]\n\nWhich port\?$/);
+
+  steps.push(() => {}, () => c.inbox.post('c0c0aa01', { text: 'On 7690.\n\u001b[2JIs that right?', question: true }));
+  const got = await c.run(['session', 'inbox', 'c0c0aa01', '--wait']);
+  assert.equal(got.code, EXIT.done, got.err);
+  assert.match(got.out, /^1 {2}\[said \d\d:\d\d\] On 7690\.\n \[2JIs that right\?\n {3}It waits for your answer/);
+  assert.match(got.out, /inbox c0c0aa01 --after 1\n$/);
+  assert.equal(session.inbox.messages.length, 1, 'kept until it is said to be read');
+
+  // Read, and nothing newer comes: it stops at its time, at a prompt only the person answers, or with the session.
+  const late = await c.run(['session', 'inbox', 'c0c0aa01', '--after', '1', '--wait', '--minutes', '1']);
+  assert.equal(late.code, EXIT.done, late.err);
+  assert.match(late.out, /^No message from session c0c0aa01 yet: run this again/);
+  assert.equal(session.inbox.messages.length, 0);
+  steps.length = 0;
+  steps.push(() => { session.state = 'needs-you'; });
+  assert.equal((await c.run(['session', 'inbox', 'c0c0aa01', '--wait'])).code, EXIT.waiting);
+  session.state = 'done';
+  steps.push(() => { session.status = 'stopped'; });
+  assert.equal((await c.run(['session', 'inbox', 'c0c0aa01', '--wait'])).code, EXIT.failed);
+  c.inbox.post('c0c0aa01', { text: 'Left before it stopped.' });
+  const json = await c.run(['session', 'inbox', 'c0c0aa01', '--json']);
+  assert.deepEqual(JSON.parse(json.out).messages.map(({ n, text }) => [n, text]), [[2, 'Left before it stopped.']]);
+  assert.equal((await c.run(['session', 'inbox', 'eeee0005'])).code, EXIT.failed, 'someone else\'s is not there');
+});
+
+test('session inbox checks its options', () => {
+  const fail = (message) => Object.assign(new Error(message), { usage: true });
+  assert.deepEqual(parseSessionArgs('inbox', ['0a1b2c3d', '--wait', '--after', '3'], fail), { wait: true, after: '3', id: '0a1b2c3d' });
+  assert.throws(() => parseSessionArgs('inbox', ['0a1b2c3d', '--minutes', '5'], fail), /goes with --wait/);
+  for (const n of ['0', '61', 'x']) assert.throws(() => parseSessionArgs('inbox', ['0a1b2c3d', '--wait', `--minutes=${n}`], fail), /from 1 to 60/, n);
+  for (const n of ['0', '-1', 'x']) assert.throws(() => parseSessionArgs('inbox', ['0a1b2c3d', `--after=${n}`], fail), /--after needs/, n);
 });
 
 test('session send needs a message, and read --last a number', () => {

@@ -9,6 +9,7 @@
 //   woodshed-session get <id> [--json]
 //   woodshed-session send <id> ("message" | --prompt-file F | -) [--wait]
 //   woodshed-session reply ("message" | --prompt-file F | -) [--wait]
+//   woodshed-session reply --inbox ("message" | --prompt-file F | -) [--question]
 //   woodshed-session wait <id> [--reply]
 //   woodshed-session read <id> [--last N] [--since <time>]
 //   woodshed-session stop <id> | resume <id>
@@ -83,6 +84,8 @@ Commands:
                          the same, to the session that started this one; for a session your person started
                          themselves, to their orchestrator while they have it on (held for one that has not run yet,
                          which a --question starts)
+      --inbox            (reply) to the agent outside Woodshed that started this session or wrote to it: kept until
+                         that agent reads it. What it answers comes typed in here
       --question         (send or reply) it asks something and waits for the answer: the console shows this session
                          as asking its person until it is sent a message or works again
   wait <id> [--reply]    until it is done, needs its person, or stopped (--reply: until it has worked on what was sent)
@@ -152,6 +155,7 @@ export function parseArgs(argv) {
     else if (word === '--all') flags.all = true;
     else if (word === '--separate') flags.separate = true;
     else if (word === '--question') flags.question = true;
+    else if (word === '--inbox') flags.inbox = true;
     else if (word === '--when-merged') flags.whenMerged = true;
     else if (word === '--link') {
       if (i + 1 >= words.length) throw new Refused('--link needs a value');
@@ -535,6 +539,15 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
     return 0;
   }
 
+  async function leaveInInbox(words) {
+    if (flags.wait) throw new Refused('--inbox leaves a message and ends the turn: leave out --wait, and the answer comes typed in here');
+    const said = await words2text(words, 'give the message: in quotes, --prompt-file <file>, or - to read it from stdin');
+    const sent = await call('POST', '/inbox', { text: said, ...(flags.question ? { question: true } : {}) });
+    if (flags.json) return say(JSON.stringify(sent)), 0;
+    say(`Left in the inbox of the agent outside: it reads it when it next asks.${flags.question ? ' End your turn: its answer comes typed in here.' : ''}`);
+    return 0;
+  }
+
   try {
     if (command === 'list') {
       const { sessions = [] } = await call('GET', flags.all ? '/sessions?all=1' : '/sessions');
@@ -550,7 +563,9 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       say(flags.json ? JSON.stringify({ session }) : describe(session).join('\n'));
       return 0;
     }
+    if (flags.inbox && command !== 'reply') throw new Refused('--inbox goes with reply');
     if (command === 'send' || command === 'reply') {
+      if (flags.inbox) return await leaveInInbox(args);
       let to;
       let toOrchestrator = false;
       let unstarted = false;
@@ -561,7 +576,9 @@ export async function run({ argv, env, fetch: fetchFn = fetch, readFile = (p) =>
       } else {
         // The starter, or with none (the person started this session), their orchestrator while it is on (a console from
         // before it names none).
-        const { startedFrom, orchestrator = null } = await call('GET', '/sessions');
+        const { startedFrom, orchestrator = null, inbox = false } = await call('GET', '/sessions');
+        // Nobody else to answer: the agent outside that started it, or wrote to it.
+        if (!startedFrom && !orchestrator && inbox) return await leaveInInbox(words);
         if (!startedFrom && !orchestrator) throw new Refused('no session started this one, and your person has no orchestrator on: ask your person here, and end your turn');
         to = (startedFrom ?? orchestrator).id;
         toOrchestrator = !startedFrom;

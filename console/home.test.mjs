@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const Home = require('./public/home.cjs');
 
 function common() {
-  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
+  const window = { WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs') };
   const context = vm.createContext({
     window, console, fetch: () => new Promise(() => {}),
     document: { addEventListener() {}, querySelector() {}, createElement: () => ({}), createTextNode: () => ({}) },
@@ -304,8 +304,8 @@ function pane({ answer = () => null, ...homeOpts } = {}) {
     return node;
   }
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
-    WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), matchMedia: () => ({ matches: false }),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'), WoodshedAgents: require('../shared/agents.cjs'), WoodshedSetup: require('./public/setupSteps.cjs'),
+    WoodshedHome: Home, WoodshedChatThread: require('./public/chatThread.cjs'), WoodshedChatState: require('./public/chatState.cjs'), matchMedia: () => ({ matches: false }),
     // The page's address: Home's ?session says which session its panel shows. `navigate` (below) moves it.
     location: new URL('http://console.test/home'),
     // The tab's drafts, which Home's Answer boxes share with each session's Chat (and its page's box).

@@ -306,14 +306,15 @@ export function createGitHub({ repo: repoOrGetter, token, run = execFileAsync })
   const branches = new Map();
   return {
     get repo() { return currentRepo(); },
-    async defaultBranch() {
+    /** @param {{maxAgeMs?: number}} [opts]  how old an answer may be: asked once and kept, without one */
+    async defaultBranch({ maxAgeMs = Infinity } = {}) {
       const repo = currentRepo();
-      if (!branches.has(repo)) {
-        const branch = (await ghApi([`repos/${repo}`]))?.default_branch;
-        if (!branch) throw new Error(`GitHub did not name ${repo}'s default branch`);
-        branches.set(repo, branch);
-      }
-      return branches.get(repo);
+      const kept = branches.get(repo);
+      if (kept && Date.now() - kept.at < maxAgeMs) return kept.branch;
+      const branch = (await ghApi([`repos/${repo}`]))?.default_branch;
+      if (!branch) throw new Error(`GitHub did not name ${repo}'s default branch`);
+      branches.set(repo, { branch, at: Date.now() });
+      return branch;
     },
     /** @returns {Promise<string|null>}  a file on the repo's default branch, null when it has none */
     async defaultBranchFile(filePath) {

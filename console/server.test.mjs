@@ -283,7 +283,7 @@ test('a public repo\'s QA video plays with no sign-in at its run\'s secret name,
   assert.equal(asked.length, 3);
 });
 
-test('the Diff tab\'s read goes to the running session\'s statusd, with its token, and a stopped session is refused', async (t) => {
+test('the Diff view\'s read goes to the running session\'s statusd, with its token, and a stopped session is refused', async (t) => {
   const asked = [];
   const statusd = http.createServer((req, res) => {
     asked.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
@@ -1429,7 +1429,7 @@ test('pins are the signed-in person\'s, a rename is the session\'s, and the app\
     // Whose page it is, so the rail draws from what it kept only for the same person.
     assert.match(await getBody(port, page, as('octocat')), /<meta name="woodshed-login" content="octocat">/, `${page} names who it is for`);
     // The same scripts on each, since session.js moves between them in place.
-    assert.deepEqual(scripts.slice(-14), ['launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'], `${page} is the shell`);
+    assert.deepEqual(scripts.slice(-15), ['launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chatState.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'], `${page} is the shell`);
     // The notifications on every page, ahead of the shell that opens them on ⌘J: the browser's own list, then the bell.
     assert.deepEqual(scripts.slice(scripts.indexOf('keys.cjs'), scripts.indexOf('keys.cjs') + 4), ['keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js'], `${page} has the notifications`);
   }
@@ -2701,6 +2701,14 @@ test('My settings\' Agent terminal: each person picks tmux or Herdr for their ow
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, { ...as, origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, as)).body.terminal, 'tmux', 'back to tmux');
   assert.equal(userSettings.terminal('mia-dev'), 'tmux');
+
+  // Live Chat, the row under it: off until each person turns it on for themselves.
+  assert.equal(userSettings.view('mia-dev').liveChat, false);
+  assert.deepEqual((await post(port, '/api/my/live-chat', { on: true, login: 'joel' }, as)).body, { liveChat: true });
+  assert.deepEqual([userSettings.view('mia-dev').liveChat, userSettings.liveChat('joel')], [true, false]);
+  assert.equal((await post(port, '/api/my/live-chat', { on: 'yes' }, as)).status, 400);
+  assert.equal((await post(port, '/api/my/live-chat', { on: false }, { ...as, origin: 'https://evil.example' })).status, 403);
+  assert.deepEqual((await post(port, '/api/my/live-chat', { on: false }, as)).body, { liveChat: false });
 });
 
 test('a console that borrows its GitHub access shows no webhook switches, unless its host delivers webhooks', async (t) => {
