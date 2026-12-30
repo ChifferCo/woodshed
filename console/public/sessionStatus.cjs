@@ -1,6 +1,7 @@
 // What a session's status says, and which group it sits in: the word and its dot, whether it waits on its person, what
-// Mine and Everyone list, in which zone, and which session sits under which. Plain functions over a session as GET
-// /api/sessions gives it, with no page around them, so every client that lists sessions says the same of one.
+// Mine and Everyone list, in which zone, which session sits under which, and what a start or a wait for room is at.
+// Plain functions over a session as GET /api/sessions gives it, with no page around them, so every client that lists
+// sessions says the same of one.
 //
 // One file for the pages (a script that sets `WoodshedSessionStatus`, which common.js takes as its own) and for anything
 // that imports it (required), as logins.cjs is.
@@ -262,5 +263,122 @@
     return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
   }
 
-  return { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, asksPerson, isPullCheck, isUnassigned, latestPullChecks, railGroups, groupCounts, span, PAUSE_REASON_RE };
+  // A session with a Fargate task: what each person's limit counts. The server's copy is SLOT_STATUSES in
+  // sessions.mjs: change both.
+  function holdsTask(s) {
+    return s.status === 'starting' || s.status === 'running' || s.status === 'stopping';
+  }
+
+  /** @returns {number|null}  where a private session waits in its owner's line, from 1, or null when it is not in it */
+  function linePlace(s, sessions) {
+    if (!s.owner || s.status !== 'queued' || waitsForProvider(s)) return null;
+    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForProvider(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
+    return line.indexOf(s) + 1 || null;
+  }
+
+  // The provider had no room for it, and its next try is not due yet; once it is, it waits in its owner's line again.
+  // The server's copy is waitsForRetry in sessions.mjs: change both.
+  function waitsForRetry(s) {
+    return s.status === 'queued' && Boolean(s.retryAt) && Date.parse(s.retryAt) > Date.now();
+  }
+
+  // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
+  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
+  function waitsForProvider(s) {
+    return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
+  }
+
+  // What a wait for room says, for someone who is no engineer: the provider's why and how long, then the console's own
+  // line, the same on every provider, that it starts by itself and that room is everyone's, not theirs to fix. The
+  // launcher's reason is for an engineer: the page folds it under Technical detail, without the convention's prefix.
+  const NO_ROOM_PROMISE = ['It starts by itself:', ' nothing to do on your side. Room is shared by everyone, so it isn\'t about how many sessions you have.'];
+  /** @param {{noRoom?: object}|null} [providerWords]  the provider's words (providerWords.mjs) */
+  function noRoomWords(s, providerWords) {
+    const words = providerWords?.noRoom ?? {};
+    const technical = typeof s.error === 'string' ? s.error.replace(/^Capacity is unavailable:\s*/, '').trim() : '';
+    return { title: words.title ?? 'Waiting for room to start', detail: words.detail ?? '', promise: NO_ROOM_PROMISE, technical: technical || null };
+  }
+
+  function ordinal(n) {
+    const teen = n % 100 >= 11 && n % 100 <= 13;
+    const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10];
+    return `${n}${!teen && suffix ? suffix : 'th'}`;
+  }
+
+  function lineText(place) {
+    return place === 1 ? 'next in line' : `${ordinal(place)} in line`;
+  }
+
+  // A session's start, step by step: the machine and the wait for the pull are the console's own steps, from the
+  // launcher, and named by the provider, which leaves out one it never reaches. The rest are what its entrypoint
+  // reports (START_STEPS in sessions.mjs), and last the console reaching the session once its agent is open: until its
+  // launcher answers with the address and statusd answers there, it is still starting. That one is never done here: once
+  // it is, the page shows the terminal. A step reported after a later one is done too, as is any step a session started
+  // from an older image never reports.
+  const startStepsOf = (own = {}) => [
+    ['machine', ...(own.machine ?? [])],
+    ['pullStarted', ...(own.pullStarted ?? [])],
+    ['container', ...(own.container ?? [])],
+    ['settings', 'Fetching its settings', 'settings'],
+    ['home', 'Restoring the Claude home', 'Claude home'],
+    ['branch', 'Checking out the branch', 'checkout'],
+    ['databases', 'Getting its databases', 'databases'],
+    ['env', 'Writing the env files and the prompt', 'env files'],
+    ['claude', 'Opening the agent', 'opening the agent'],
+    ['connect', 'Connecting to the session', 'connecting'],
+  ].filter(([, label]) => label);
+
+  /**
+   * @param {object} s
+   * @param {{startSteps?: object}|null} [providerWords]  the provider's words (providerWords.mjs); without them the
+   *   steps only a provider can name are left out
+   * @returns {{steps: {key: string, label: string, short: string, state: 'done'|'now'|'next', seconds: number|null}[], current: object|null}}
+   */
+  function startProgress(s, providerWords, nowMs = Date.now()) {
+    const all = startStepsOf(providerWords?.startSteps);
+    const at = s.startSteps || {};
+    const last = all.reduce((found, [key], i) => (at[key] ? i : found), -1);
+    let from = Date.parse(s.startedAt);
+    // The last step opens the session's own agent, as its id names it: claude, codex, grok or opencode.
+    const agent = agents.agentOfSession(s);
+    const steps = all.map(([key, l, sh], i) => {
+      const [label, short] = key === 'claude' ? [`Opening ${agent}`, `opening ${agent}`] : [l, sh];
+      const doneAt = at[key] ? Date.parse(at[key]) : null;
+      const state = i <= last ? 'done' : i === last + 1 ? 'now' : 'next';
+      const end = state === 'now' ? nowMs : doneAt;
+      const seconds = end && from ? Math.max(0, Math.round((end - from) / 1000)) : null;
+      if (doneAt) from = Math.max(from, doneAt);
+      return { key, label, short, state, seconds: state === 'next' ? null : seconds };
+    });
+    return { steps, current: steps.find((step) => step.state === 'now') ?? null };
+  }
+
+  // A wait for room whose launcher says how it is going (the session's `waitProgress`, from the fleet's checkWaiting),
+  // in the start checklist's states. A step's seconds run from when it began to when the next one did, the current
+  // one's to now; the wait's clock runs from the first step's start, and stops showing once a step failed.
+  const WAIT_STATES = { done: 'done', current: 'now', pending: 'next', failed: 'failed' };
+
+  /** @returns {{steps: {label: string, note: string|null, state: 'done'|'now'|'next'|'failed', seconds: number|null}[], since: string|null}} */
+  function waitProgress(s, nowMs = Date.now()) {
+    const given = s.waitProgress?.steps ?? [];
+    const steps = given.map((step, i) => {
+      const state = WAIT_STATES[step.state] ?? 'next';
+      const from = step.at ? Date.parse(step.at) : null;
+      const next = given.slice(i + 1).find((later) => later.at)?.at;
+      const end = state === 'now' ? nowMs : state === 'done' && next ? Date.parse(next) : null;
+      const seconds = from && end ? Math.max(0, Math.round((end - from) / 1000)) : null;
+      return { label: step.label, note: step.note ?? null, state, seconds };
+    });
+    const failed = steps.some((step) => step.state === 'failed');
+    const since = failed ? null : given.map((step) => step.at).filter(Boolean).sort()[0] ?? null;
+    return { steps, since };
+  }
+
+  /** @returns {string}  m:ss since the ISO time */
+  function clock(fromIso, nowMs = Date.now()) {
+    const total = Math.max(0, Math.floor((nowMs - Date.parse(fromIso)) / 1000));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  return { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, asksPerson, isPullCheck, isUnassigned, latestPullChecks, railGroups, groupCounts, span, PAUSE_REASON_RE, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, startProgress, waitProgress, clock };
 });

@@ -6,12 +6,15 @@
   const { sameLogin, findLogin, uniqueLogins } = window.WoodshedLogins;
   const { setupSteps, setupDone, stepsAfterSetup } = window.WoodshedSetup;
   // The status words and the rail's groups, which other clients of the console share (sessionStatus.cjs).
-  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, asksPerson, isPullCheck, isUnassigned, latestPullChecks, railGroups, groupCounts, span, PAUSE_REASON_RE } = window.WoodshedSessionStatus;
+  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, asksPerson, isPullCheck, isUnassigned, latestPullChecks, railGroups, groupCounts, span, PAUSE_REASON_RE, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, waitProgress, clock } = window.WoodshedSessionStatus;
   const invite = window.WoodshedInvite;
 
   // What the pages say about where sessions run, in the provider's own words: pageShell's meta tag, from
   // providerWords.mjs. A page without it leaves out the steps only a provider can name.
   const PROVIDER_WORDS = readProviderWords();
+  // A start's steps and a wait for room, in this page's provider's words.
+  const startProgress = (s, nowMs = Date.now()) => window.WoodshedSessionStatus.startProgress(s, PROVIDER_WORDS, nowMs);
+  const noRoomWords = (s) => window.WoodshedSessionStatus.noRoomWords(s, PROVIDER_WORDS);
   // What this installation calls its console (config.consoleName): pageShell's meta tag, read as text.
   const CONSOLE_NAME = document.querySelector?.('meta[name="woodshed-console-name"]')?.content || 'Woodshed';
   /** @returns {string}  the text with its first letter capitalised, for a provider's words at the start of a sentence */
@@ -155,57 +158,12 @@
     return [ago(s.stoppedAt), why].filter(Boolean).join(' · ');
   }
 
-  /** @returns {number|null}  where a private session waits in its owner's line, from 1, or null when it is not in it */
-  function linePlace(s, sessions) {
-    if (!s.owner || s.status !== 'queued' || waitsForProvider(s)) return null;
-    const line = sessions.filter((o) => o.owner === s.owner && o.status === 'queued' && !waitsForProvider(o)).sort((a, b) => (a.queuedAt ?? a.createdAt).localeCompare(b.queuedAt ?? b.createdAt));
-    return line.indexOf(s) + 1 || null;
-  }
-
-  // The provider had no room for it, and its next try is not due yet; once it is, it waits in its owner's line again.
-  // The server's copy is waitsForRetry in sessions.mjs: change both.
-  function waitsForRetry(s) {
-    return s.status === 'queued' && Boolean(s.retryAt) && Date.parse(s.retryAt) > Date.now();
-  }
-
-  // A queued session whose start the provider had no room for: until its retry is due, and after, while the console
-  // has not tried it again (a start clears `error` when it begins, and nothing else queues a session with one). It shows the provider's words and its reason, not the line's.
-  function waitsForProvider(s) {
-    return s.status === 'queued' && (waitsForRetry(s) || Boolean(s.error));
-  }
-
-  // What a wait for room says, for someone who is no engineer: the provider's why and how long, then the console's own
-  // line, the same on every provider, that it starts by itself and that room is everyone's, not theirs to fix. The
-  // launcher's reason is for an engineer: the page folds it under Technical detail, without the convention's prefix.
-  const NO_ROOM_PROMISE = ['It starts by itself:', ' nothing to do on your side. Room is shared by everyone, so it isn\'t about how many sessions you have.'];
-  function noRoomWords(s) {
-    const words = PROVIDER_WORDS.noRoom ?? {};
-    const technical = typeof s.error === 'string' ? s.error.replace(/^Capacity is unavailable:\s*/, '').trim() : '';
-    return { title: words.title ?? 'Waiting for room to start', detail: words.detail ?? '', promise: NO_ROOM_PROMISE, technical: technical || null };
-  }
-
   // The reason folded under Technical detail. A wait with steps is drawn again every second for its clock, so whether
   // each session's fold is open is kept here, not in the element, or it would close within a second of opening.
   const techOpen = new Set();
   function techDetail(id, text) {
     return h('details', { class: 'tech-detail', open: techOpen.has(id), ontoggle: (e) => { if (e.target.open) techOpen.add(id); else techOpen.delete(id); } },
       h('summary', null, 'Technical detail'), h('p', { class: 'hint' }, text));
-  }
-
-  function ordinal(n) {
-    const teen = n % 100 >= 11 && n % 100 <= 13;
-    const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10];
-    return `${n}${!teen && suffix ? suffix : 'th'}`;
-  }
-
-  function lineText(place) {
-    return place === 1 ? 'next in line' : `${ordinal(place)} in line`;
-  }
-
-  // A session with a Fargate task: what each person's limit counts. The server's copy is SLOT_STATUSES in
-  // sessions.mjs: change both.
-  function holdsTask(s) {
-    return s.status === 'starting' || s.status === 'running' || s.status === 'stopping';
   }
 
   /** @returns {boolean}  a shared session someone has, and that someone is `login` */
@@ -570,72 +528,6 @@
     const min = Math.max(0, Math.round(ms / 60000));
     if (min < 60) return `${min}m`;
     return `${Math.floor(min / 60)}h ${min % 60}m`;
-  }
-
-  // A session's start, step by step: the machine and the wait for the pull are the console's own steps, from the
-  // launcher, and named by the provider, which leaves out one it never reaches. The rest are what its entrypoint
-  // reports (START_STEPS in sessions.mjs), and last the console reaching the session once its agent is open: until its
-  // launcher answers with the address and statusd answers there, it is still starting. That one is never done here: once
-  // it is, the page shows the terminal. A step reported after a later one is done too, as is any step a session started
-  // from an older image never reports.
-  const PROVIDER_STEPS = PROVIDER_WORDS.startSteps ?? {};
-  const START_STEPS = [
-    ['machine', ...(PROVIDER_STEPS.machine ?? [])],
-    ['pullStarted', ...(PROVIDER_STEPS.pullStarted ?? [])],
-    ['container', ...(PROVIDER_STEPS.container ?? [])],
-    ['settings', 'Fetching its settings', 'settings'],
-    ['home', 'Restoring the Claude home', 'Claude home'],
-    ['branch', 'Checking out the branch', 'checkout'],
-    ['databases', 'Getting its databases', 'databases'],
-    ['env', 'Writing the env files and the prompt', 'env files'],
-    ['claude', 'Opening the agent', 'opening the agent'],
-    ['connect', 'Connecting to the session', 'connecting'],
-  ].filter(([, label]) => label);
-
-  /** @returns {{steps: {key: string, label: string, short: string, state: 'done'|'now'|'next', seconds: number|null}[], current: object|null}} */
-  function startProgress(s, nowMs = Date.now()) {
-    const at = s.startSteps || {};
-    const last = START_STEPS.reduce((found, [key], i) => (at[key] ? i : found), -1);
-    let from = Date.parse(s.startedAt);
-    // The last step opens the session's own agent, as its id names it: claude, codex, grok or opencode.
-    const agent = agentOf(s);
-    const steps = START_STEPS.map(([key, l, sh], i) => {
-      const [label, short] = key === 'claude' ? [`Opening ${agent}`, `opening ${agent}`] : [l, sh];
-      const doneAt = at[key] ? Date.parse(at[key]) : null;
-      const state = i <= last ? 'done' : i === last + 1 ? 'now' : 'next';
-      const end = state === 'now' ? nowMs : doneAt;
-      const seconds = end && from ? Math.max(0, Math.round((end - from) / 1000)) : null;
-      if (doneAt) from = Math.max(from, doneAt);
-      return { key, label, short, state, seconds: state === 'next' ? null : seconds };
-    });
-    return { steps, current: steps.find((step) => step.state === 'now') ?? null };
-  }
-
-  // A wait for room whose launcher says how it is going (the session's `waitProgress`, from the fleet's checkWaiting),
-  // in the start checklist's states. A step's seconds run from when it began to when the next one did, the current
-  // one's to now; the wait's clock runs from the first step's start, and stops showing once a step failed.
-  const WAIT_STATES = { done: 'done', current: 'now', pending: 'next', failed: 'failed' };
-
-  /** @returns {{steps: {label: string, note: string|null, state: 'done'|'now'|'next'|'failed', seconds: number|null}[], since: string|null}} */
-  function waitProgress(s, nowMs = Date.now()) {
-    const given = s.waitProgress?.steps ?? [];
-    const steps = given.map((step, i) => {
-      const state = WAIT_STATES[step.state] ?? 'next';
-      const from = step.at ? Date.parse(step.at) : null;
-      const next = given.slice(i + 1).find((later) => later.at)?.at;
-      const end = state === 'now' ? nowMs : state === 'done' && next ? Date.parse(next) : null;
-      const seconds = from && end ? Math.max(0, Math.round((end - from) / 1000)) : null;
-      return { label: step.label, note: step.note ?? null, state, seconds };
-    });
-    const failed = steps.some((step) => step.state === 'failed');
-    const since = failed ? null : given.map((step) => step.at).filter(Boolean).sort()[0] ?? null;
-    return { steps, since };
-  }
-
-  /** @returns {string}  m:ss since the ISO time */
-  function clock(fromIso, nowMs = Date.now()) {
-    const total = Math.max(0, Math.floor((nowMs - Date.parse(fromIso)) / 1000));
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
   }
 
   // A private session given no issue or PR works on its branch alone, so it has no reference.

@@ -311,7 +311,7 @@ import { handleTerminalRequest, handleTerminalUpgrade } from './terminalProxy.mj
 import { appIdFor, handleAppRequest, handleAppUpgrade } from './appProxy.mjs';
 import { handleEditorRequest, handleEditorUpgrade, isEditorPath } from './editorProxy.mjs';
 import { startTlsAsk } from './tlsAsk.mjs';
-import { providerMetaContent } from './providerWords.mjs';
+import { providerMetaContent, providerWords } from './providerWords.mjs';
 import { createTrustedIdentity } from './trustedIdentity.mjs';
 import projectColorsShared from './public/projectColors.cjs';
 import { allProjects, defaultProject, hasRepo, projectFor, projectNamed } from './projects.mjs';
@@ -1754,6 +1754,7 @@ export function createHandler({
 
   function sessionsBody(login) {
     const all = fleet.sessions();
+    const { words } = providerWords(provider);
     const sessions = all.filter((s) => canOpen(s, login, access));
     const runsOn = woodshedRunsOn(all);
     const slackWaiting = fleet.slackWaiting?.() ?? new Set();
@@ -1809,6 +1810,9 @@ export function createHandler({
       shared: seesShared(login),
       // One list of every session, with no Mine and Everyone (onePersonConsole).
       onePerson: onePersonConsole(),
+      // The provider's words for a start's steps and a wait for room (startProgress and noRoomWords in
+      // public/sessionStatus.cjs), for a client that is no page and so has no meta tag to read them from.
+      providerWords: { startSteps: words.startSteps, noRoom: words.noRoom },
       names: namesFor([login, ...(members?.assignables() ?? []), ...sessions.flatMap((s) => [s.startedBy, s.plan, s.assignee])]),
       viewPrefs: viewPrefs?.view(login, new Set(sessions.map((s) => s.id))) ?? null,
     };

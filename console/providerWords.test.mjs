@@ -181,6 +181,26 @@ test('a page whose meta tag is missing still draws, leaving out the steps only a
   assert.equal(window.Woodshed.startProgress(starting({}), Date.parse(at(1))).steps[0].key, 'settings');
 });
 
+test('a client that is no page draws the same start and wait, from the words GET /api/sessions gives it', async (t) => {
+  const provider = { name: 'local', words: LOCAL };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const server = http.createServer(createHandler({ config, fleet: { sessions: () => [], find: () => null }, provider }));
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => server.close());
+  const { port } = server.address();
+  const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: { host: `localhost:${port}` } });
+  const { providerWords: given } = await res.json();
+  assert.deepEqual(Object.keys(given), ['startSteps', 'noRoom'], 'nothing else of the installation');
+  const status = require('./public/sessionStatus.cjs');
+  const W = pageFor(provider);
+  const now = Date.parse(at(9));
+  const s = starting({ machine: at(8) });
+  assert.deepEqual(plain(status.startProgress(s, given, now)), plain(W.startProgress(s, now)));
+  assert.equal(status.startProgress(s, given, now).current.label, 'Booting the container');
+  assert.deepEqual(plain(status.noRoomWords(noRoom, given)), plain(W.noRoomWords(noRoom)));
+  assert.equal(status.startProgress(s, undefined, now).steps[0].key, 'settings', 'from a console that gives no words: only the steps every provider has');
+});
+
 function get(port, path) {
   return new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port, path, headers: { host: `localhost:${port}` } }, (res) => {
