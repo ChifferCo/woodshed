@@ -348,7 +348,7 @@ export const MAX_MESSAGE_CHARS = 8000;
 const SETTINGS_SCRIPTS = ['settingsRows.js', 'hostRows.js', 'dbRestoreStates.js', 'dbRestore.js', 'repoLayers.js', 'myRepoSettings.js', 'mySettings.js', 'slackSetup.js', 'consoleSettings.js', 'repoSettings.js', 'webhookSetup.js', 'secrets.js', 'people.js', 'events.js', 'analyticsDays.js', 'analytics.js', 'todos.js'];
 // What every page of the console loads, in order, before its own scripts.
 const PAGE_SCRIPTS = ['logins.cjs', 'agents.cjs', 'setupSteps.cjs', 'sessionStatus.cjs', 'inviteLink.cjs', 'openPulls.cjs', 'projectColors.cjs', 'settingsIndex.cjs', 'common.js', 'settingsSearch.js', 'keys.cjs', 'browserNotifications.js', 'notificationBell.js', 'shell.js', 'configConfirm.js'];
-const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chatState.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'];
+const SHELL_SCRIPTS = ['terminalCache.js', 'terminalScroll.cjs', 'terminalFind.cjs', 'terminalPaste.cjs', 'sessionTabs.cjs', 'terminal.js', 'dictation.js', 'newSession.cjs', 'launcher.js', 'sharedHome.js', 'home.cjs', 'home.js', 'messageBox.js', 'chatThread.cjs', 'chatState.cjs', 'mentions.cjs', 'chat.js', 'appShare.js', 'keptMachine.cjs', 'tiles.cjs', 'tileHost.js', 'todos.js', 'session.js'];
 const STATIC_FILES = {
   'style.css': 'text/css; charset=utf-8',
   'logins.cjs': 'text/javascript; charset=utf-8',
@@ -356,6 +356,7 @@ const STATIC_FILES = {
   'setupSteps.cjs': 'text/javascript; charset=utf-8',
   'inviteLink.cjs': 'text/javascript; charset=utf-8',
   'openPulls.cjs': 'text/javascript; charset=utf-8',
+  'newSession.cjs': 'text/javascript; charset=utf-8',
   'settingsIndex.cjs': 'text/javascript; charset=utf-8',
   'settingsSearch.js': 'text/javascript; charset=utf-8',
   'keys.cjs': 'text/javascript; charset=utf-8',

@@ -209,10 +209,11 @@ no Chat tab and shows its start or its end there, unless it kept its conversatio
 files with no page in them, scripts for the pages and modules for anything that imports them:
 `public/sessionStatus.cjs` (the status word, whether a session waits on its person, what Mine and Everyone list, in
 which zone on Mine, which are Unassigned, and which sit under the session that started them),
+`public/newSession.cjs` (what New session offers and picks first: agents, permission modes, Claude's models, the project),
 `public/chatState.cjs` (what the line over the composer says, the thread's rows and how each stands, what became of a
-message sent, how often to read) and `public/chatThread.cjs` (reading the conversation itself). `common.js` and
-`chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those files, never in a
-copy of it in a page's script.
+message sent, how often to read) and `public/chatThread.cjs` (reading the conversation itself). `common.js`,
+`launcher.js` and `chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those
+files, never in a copy of it in a page's script.
 
 **Load earlier messages.** A read of the conversation is its newest 300 entries, from the last 4 MB of the agent's
 record (session/sessionTranscript.mjs). While a running session's read left older ones out, the thread's top says so

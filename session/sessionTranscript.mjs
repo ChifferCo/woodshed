@@ -1073,7 +1073,10 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   const writing = live && agent === 'claude' && !back ? readLive(live, newest.file) : null;
   // Its size bounds what is read of it, so taken after the live text: a message filed in between is found, and shown once.
   if (writing) newest.stat = await fs.stat(newest.file);
-  const writtenAt = Math.max(newest.stat.mtimeMs, writing?.mtimeMs ?? 0);
+  // Both can be written in one tick of the clock: a microsecond more then, so that a caller who read only the first of
+  // them is not told nothing changed.
+  const tied = writing?.mtimeMs === newest.stat.mtimeMs;
+  const writtenAt = Math.max(newest.stat.mtimeMs, writing?.mtimeMs ?? 0) + (tied ? 0.001 : 0);
   if (!back && since !== null && writtenAt === since) return { agent, unchanged: true, writtenAt: since };
   const parser = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
   const parse = (buf, { base, partial = false }) => parser(buf, { partial, base, root, planPrefix });
