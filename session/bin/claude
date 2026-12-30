@@ -50,12 +50,9 @@ case "${WOODSHED_CLAUDE_AUTH:-}" in
     fi
     CLAUDE_CODE_OAUTH_TOKEN=$(<"$WOODSHED_CLAUDE_TOKEN_FILE")
     export CLAUDE_CODE_OAUTH_TOKEN
-    # Through the session's own relay, which has Chat show a message as it is written (session/claudeRelay.mjs: a trial
-    # the dev console alone sets). Only while it answers: without it claude calls Anthropic itself, and Chat is late.
-    # Never on a login (above): Remote Control needs Anthropic's own address.
-    if [ -n "${WOODSHED_CLAUDE_RELAY_PORT:-}" ] && (exec 3<>"/dev/tcp/127.0.0.1/$WOODSHED_CLAUDE_RELAY_PORT") 2>/dev/null; then
-      export ANTHROPIC_BASE_URL=http://127.0.0.1:$WOODSHED_CLAUDE_RELAY_PORT
-    fi
+    # Through the session's relay when its owner has Chat show claude's words as it writes them (session/liveChat).
+    # shellcheck disable=SC1091
+    [ -z "${WOODSHED_LIVE_CHAT_PORT:-}" ] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../liveChat/address.sh"
     ;;
   *) exec "$real" "$@" ;;
 esac

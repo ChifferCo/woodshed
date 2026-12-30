@@ -2,9 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { execFile } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -73,23 +71,4 @@ test('claude runs inline, never full screen, on every credential and with none',
     const got = await claude(t, { ...SESSION, ...(auth && { WOODSHED_CLAUDE_AUTH: auth }) });
     assert.equal(got.inline, '1', `${auth ?? 'no proxy'}: the conversation stays in tmux's history`);
   }
-});
-
-test('the relay of the trial is used only while it answers, and never by a claude on a login', async (t) => {
-  const relay = net.createServer((socket) => socket.end()).listen(0, '127.0.0.1');
-  await once(relay, 'listening');
-  const port = String(relay.address().port);
-  const { dir } = fakeClaude(t);
-  const token = path.join(dir, 'token');
-  fs.writeFileSync(token, 'made-up');
-  const own = { ...SESSION, WOODSHED_CLAUDE_AUTH: 'own', WOODSHED_CLAUDE_TOKEN_FILE: token };
-  const through = await claude(t, { ...own, WOODSHED_CLAUDE_RELAY_PORT: port });
-  assert.deepEqual([through.own.ANTHROPIC_BASE_URL, through.own.CLAUDE_CODE_OAUTH_TOKEN], [`http://127.0.0.1:${port}`, 'made-up']);
-  assert.deepEqual(through.children, [], 'nothing claude runs goes through it');
-  // On a login: Remote Control needs Anthropic's own address.
-  fs.mkdirSync(path.join(dir, '.claude'));
-  fs.writeFileSync(path.join(dir, '.claude', '.credentials.json'), '{"claudeAiOauth":{}}');
-  assert.equal((await claude(t, { ...own, HOME: dir, WOODSHED_CLAUDE_RELAY_PORT: port })).own.ANTHROPIC_BASE_URL, null);
-  await new Promise((resolve) => { relay.close(resolve); });
-  assert.equal((await claude(t, { ...own, WOODSHED_CLAUDE_RELAY_PORT: port })).own.ANTHROPIC_BASE_URL, null, 'one that is gone is left out');
 });

@@ -17,7 +17,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 import { capDiffs, claudeInputDiffs, claudeResultDiffs, parsePatch, scriptPatches, shellPatch, textDiff } from './transcriptDiff.mjs';
-import { readLive, unfiledEntries } from './liveText.mjs';
+import { readLive, unfiledEntries } from './liveChat/liveText.mjs';
 
 // How much of the end of a transcript is read: claude's hold every tool's output, so they run to many megabytes.
 export const TAIL_BYTES = 4 * 1024 * 1024;
@@ -41,7 +41,7 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
  *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, unfiled?: true, at: string|null, id?: string}} Entry
- *   unfiled: claude is writing it and its transcript does not hold it yet (liveText.mjs); it has no id.
+ *   unfiled: claude is writing it and its transcript does not hold it yet (liveChat/liveText.mjs); it has no id.
  *   id: what the entry is in the agent's record, the same on every read (numbered, openCodeEntries): where its line
  *   starts, in bytes, and its order in the line past the first (`1048576`, `1048576.2`); OpenCode's, its message
  *   row's id (`msg_0123…`, `msg_0123….1`). A reader before ids, or a parser called without `base`, gives none.
@@ -1042,8 +1042,8 @@ async function newestRollout(codexHome, skip = null) {
  *   writtenFrom, resume: which of claude's are this session's
  *   (ownClaudeTranscript). skip: the session's other agents' records (agents.mjs): claude's by name, codex's by path.
  *   file: the record itself, for an agent that knows its own (agents.mjs); undefined reads the newest, null none yet.
- *   live: where claudeRelay.mjs keeps the message a claude is writing (liveText.mjs): it comes after the entries until
- *   the transcript holds it, and `writtenAt` moves with either
+ *   live: the folder where a claude's relay keeps the message being written (liveChat/README.md): it comes after the
+ *   entries until the transcript holds it, and `writtenAt` moves with either
  * @returns {Promise<{agent: string, entries: Entry[], partial: boolean, writtenAt: number|null, earlier?: true}|{agent: string, unchanged: true, writtenAt: number}>}
  *   partial: older entries were left out, by the read or by the limit. unchanged: the newest record is still the
  *   one written at `since`, so the caller's entries stand. earlier: the answer to a `before`, which says this reader
@@ -1062,14 +1062,14 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   }
   // agy's record is the one its own hooks named (statusd, agents.mjs): none until its first message.
   if (agent === 'antigravity' && file === undefined) return none;
-  // Read before the transcript is looked up, whose size then bounds what is read of it: a message filed in between is
-  // found there, and shown once.
-  const writing = live && agent === 'claude' && !back ? readLive(live) : null;
   const newest = file !== undefined ? await fileStat(file)
     : agent === 'codex' ? await newestRollout(codexHome, skip)
       : agent === 'grok' ? await newestGrokUpdates(grokHome, root, { skip, conversation })
         : await ownClaudeTranscript(claudeDir, { writtenFrom, resume, skip });
   if (!newest) return none;
+  const writing = live && agent === 'claude' && !back ? readLive(live, newest.file) : null;
+  // Its size bounds what is read of it, so taken after the live text: a message filed in between is found, and shown once.
+  if (writing) newest.stat = await fs.stat(newest.file);
   const writtenAt = Math.max(newest.stat.mtimeMs, writing?.mtimeMs ?? 0);
   if (!back && since !== null && writtenAt === since) return { agent, unchanged: true, writtenAt: since };
   const parser = { codex: parseCodexRollout, grok: parseGrokUpdates, antigravity: parseAntigravityTranscript }[agent] ?? parseClaudeTranscript;
@@ -1101,6 +1101,6 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   const { buf, base, partial } = await tail(newest.file, newest.stat.size);
   const all = parse(buf, { base });
   // The newest edits keep their hunks within the answer's bound; older ones their files and counts.
-  const shown = writing ? [...all, ...unfiledEntries(writing, { file: newest.file, buf, entries: all })] : all;
+  const shown = writing ? [...all, ...unfiledEntries(writing, { buf, entries: all })] : all;
   return answer({ entries: shown.slice(-max), partial: partial || shown.length > max });
 }

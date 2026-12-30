@@ -435,7 +435,7 @@
     }
 
     // The agent's last reply in a record, to tell a new one from one already said. One still being written
-    // (session/liveText.mjs) is said once, when the record holds it.
+    // (session/liveChat) is said once, when the record holds it.
     function lastReplyOf(rec) {
       const reply = T.items((rec?.entries ?? []).filter((e) => !e.unfiled)).findLast((item) => item.kind === 'assistant');
       return reply ? `${reply.at ?? ''}|${reply.text}` : '';

@@ -926,6 +926,21 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     ], seg('Agent terminal', [['tmux', 'tmux', 'Run the agent in tmux'], ['herdr', 'Herdr', 'Run the agent in Herdr’s terminal runtime']], current, pick, busy.has('terminal') || !me.available), { id: 'my-terminal' });
   }
 
+  // Whether Chat shows claude's words as it writes them (session/liveChat). Your next private session reads it.
+  const liveChatStatus = h('p', { class: 'form-note', role: 'status' });
+  function liveChatCard() {
+    const pick = (value) => act({
+      card: 'liveChat', note: liveChatStatus, done: 'Saved. Your next private session starts with it; running ones stay as they are.',
+      call: async () => { me = { ...me, ...(await W.postJson('/api/my/live-chat', { on: value === 'on' })) }; },
+    });
+    return line('Live Chat', [
+      me.liveChat
+        ? 'Chat shows Claude\u2019s words as it writes them. Claude has no /ultrareview in these sessions, and Remote Control works once you sign in with /woodshed:remote-control, which turns this off for that session.'
+        : 'Chat shows each of Claude\u2019s messages once it is finished.',
+      ' Private Claude Code sessions only.', liveChatStatus,
+    ], seg('Live Chat', [['off', 'Off', 'Show each message once it is finished'], ['on', 'On', 'Show Claude\u2019s words as it writes them']], me.liveChat ? 'on' : 'off', pick, busy.has('liveChat') || !me.available), { id: 'my-live-chat' });
+  }
+
   // Whether the console posts your sessions' pull requests to Slack as you, with your own token, once one passed its review and
   // suites (prAnnouncer.mjs). Off by default. Turning it On signs you in to Slack from here (slackMcpLogin.mjs): Slack's
   // own Allow page opens, and since it sends the browser to an address only a computer running claude answers, you paste
@@ -1531,7 +1546,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
       blockersCard(),
       // What a new person does first, then how their sessions run, what is kept between them, each repo's own, and the look.
       group({ id: 'set-signins', label: 'Sign-ins', note: 'Pick the AI you already pay for: one is enough. Each row walks you through it on your computer, a step at a time.' }, tokenCard(), codexCard(), A.OWN_SIGN_IN_AGENTS.map(agentCard), githubCard(), slackCard(), cliCard()),
-      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), slackPostCard(), reviewsCard(), limitsCard()),
+      group({ id: 'set-sessions', label: 'Sessions' }, projectCard(), terminalCard(), liveChatCard(), slackPostCard(), reviewsCard(), limitsCard()),
       orchestratorGroup(),
       group({ id: 'set-kept', label: 'Kept for you' }, databasesCard(), homeCard()),
       group({

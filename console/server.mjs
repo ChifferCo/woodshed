@@ -37,6 +37,7 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
+//   POST /api/my/live-chat            {"on": bool}  whether Chat shows claude's words as it writes them in my private sessions
 //   POST /api/my/slack-post           {"on": bool}  whether my sessions post their PR to Slack as me (needs Slack connected)
 //   POST /api/my/slack-post/connect   {}  Slack's Allow page for me, {url}; /complete {"url"} finishes it with the address Slack
 //                                     sent me to; /disconnect removes the sign-in (slackMcpLogin.mjs)
@@ -3208,6 +3209,24 @@ export function createHandler({
     return reply(res, 200, { terminal: userSettings.terminal(login) });
   }
 
+  async function myLiveChatWrite(req, res, login) {
+    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setLiveChat(login, body?.on);
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { liveChat: userSettings.liveChat(login) });
+  }
+
   /**
    * My settings' Slack row (userSettings.setSlackPost, slackMcpLogin.mjs): `{on}` turns posting on or off; `connect`
    * answers Slack's Allow page for this person, `complete` takes the address Slack sent them to, `disconnect` removes
@@ -3532,6 +3551,7 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
+    if (pathname === '/api/my/live-chat') return myLiveChatWrite(req, res, login);
     const slackPostRoute = /^\/api\/my\/slack-post(?:\/(connect|complete|disconnect))?$/.exec(pathname);
     if (slackPostRoute) return mySlackPostWrite(req, res, login, slackPostRoute[1] ?? '');
     if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);

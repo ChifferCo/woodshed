@@ -15,8 +15,8 @@
 // state is claude's own and the console reads it as for a real session; and ttyd serves its pane, for the TUI tab.
 // It answers claude's folder-trust question itself, once.
 //
-// With DEV_CONSOLE_CLAUDE_RELAY=1 as well, the real claude calls Anthropic through session/claudeRelay.mjs, started here
-// and started again if it ends, and Chat shows each message as it is written.
+// With DEV_CONSOLE_CLAUDE_RELAY=1 as well, the real claude calls Anthropic through the relay of session/liveChat, and
+// Chat shows each message as it is written.
 //
 // With `real` and the codex agent, the pane runs the real `codex` with the flags a session gives it in auto mode
 // (codexFlags in session/entrypoint.sh), on this machine's Codex sign-in (~/.codex/auth.json, from `codex login`):
@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 
 import { startDevCgroup } from './devCgroup.mjs';
 import { statusdReady } from './devStatusd.mjs';
+import { startDevRelay } from '../../session/liveChat/devRelay.mjs';
 
 const agents = createRequire(import.meta.url)('../../shared/agents.cjs');
 
@@ -46,7 +47,6 @@ const HERDR_VARIABLES = ['WOODSHED_TERMINAL', 'WOODSHED_HC_BIN', 'HC_TERMINAL_ID
 const WOODSHED = path.join(HERE, '..', '..');
 const HOOKS = path.join(WOODSHED, 'session', 'claudeHooks.json');
 const HOOK_STATE = path.join(WOODSHED, 'session', 'hookState.mjs');
-const CLAUDE_RELAY = path.join(WOODSHED, 'session', 'claudeRelay.mjs');
 const CLAUDE_BIN = path.join(WOODSHED, 'session', 'bin', 'claude');
 const THEME = 'theme={"background":"#14171d","foreground":"#d6d3cd","cursor":"#E87D09","cursorAccent":"#14171d","selectionBackground":"#2c2013"}';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,44 +78,6 @@ function realHooks(file) {
     .map((entry) => ({ ...entry, hooks: entry.hooks.filter((x) => x.command.endsWith('/hookState.mjs')).map((x) => ({ ...x, command: `node ${HOOK_STATE}` })) }))
     .filter((entry) => entry.hooks.length)]));
   fs.writeFileSync(file, JSON.stringify({ hooks: own }));
-}
-
-// claude's relay on a free port, and the environment its claude and statusd find it by, or null when it does not start.
-// A relay that ends is started again on the same port: claude tries a refused call again by itself.
-async function startClaudeRelay({ id, file }) {
-  const port = await freePort();
-  let child = null;
-  let closed = false;
-  const start = () => {
-    // Closed while it waited to start again.
-    if (closed) return;
-    child = spawn(process.execPath, [CLAUDE_RELAY], { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, CLAUDE_RELAY_PORT: String(port), CLAUDE_RELAY_FILE: file } });
-    for (const out of [child.stdout, child.stderr]) out.on('data', (chunk) => process.stdout.write(`dev chat session ${id}: ${chunk}`));
-    child.on('exit', () => setTimeout(start, 300));
-  };
-  start();
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    up = await new Promise((resolve) => {
-      const probe = net.connect(port, '127.0.0.1', () => { probe.destroy(); resolve(true); }).on('error', () => resolve(false));
-    });
-    if (!up) await sleep(100);
-  }
-  const close = () => {
-    closed = true;
-    child.kill();
-  };
-  if (!up) {
-    close();
-    console.warn('dev console: no relay, it did not start: claude calls Anthropic itself');
-    return null;
-  }
-  return {
-    // The wrapper's variable in a Woodshed session. Elsewhere the claude on the PATH runs with this address, on a login
-    // too: whoever sets the flag asked for the relay, and that pane goes without Remote Control.
-    env: { WOODSHED_CLAUDE_LIVE_FILE: file, WOODSHED_CLAUDE_RELAY_PORT: String(port), ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` },
-    close,
-  };
 }
 
 // claude asks whether to trust a folder it has not opened before. Its first option is `No, exit` (Claude Code 2.x), so
@@ -261,9 +223,9 @@ export async function startDevChatSession({ id, token, agent, nextPath, real = f
   const standIn = `exec -a ${agents.agent(agent).command} ${process.execPath} ${AGENT} ${agent} ${recordDir} ${repo}`;
   let relay = null;
   if (real && !realCodex && process.env.DEV_CONSOLE_CLAUDE_RELAY === '1') {
-    const auth = process.env.WOODSHED_CLAUDE_AUTH;
-    if (auth && auth !== 'own') console.warn('dev console: no relay, this session\'s claude calls Anthropic through the console', { auth });
-    else relay = await startClaudeRelay({ id, file: path.join(root, 'claude-live.json') });
+    const dir = path.join(root, 'live-chat');
+    fs.mkdirSync(dir);
+    relay = await startDevRelay({ port: await freePort(), dir, say: (line) => console.log(`dev chat session ${id}: ${line}`) });
     if (relay) Object.assign(tmuxEnv, relay.env);
   }
   let paneCommand = `bash -c '${standIn}'`;

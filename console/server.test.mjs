@@ -2701,6 +2701,14 @@ test('My settings\' Agent terminal: each person picks tmux or Herdr for their ow
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, { ...as, origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, as)).body.terminal, 'tmux', 'back to tmux');
   assert.equal(userSettings.terminal('mia-dev'), 'tmux');
+
+  // Live Chat, the row under it: off until each person turns it on for themselves.
+  assert.equal(userSettings.view('mia-dev').liveChat, false);
+  assert.deepEqual((await post(port, '/api/my/live-chat', { on: true, login: 'joel' }, as)).body, { liveChat: true });
+  assert.deepEqual([userSettings.view('mia-dev').liveChat, userSettings.liveChat('joel')], [true, false]);
+  assert.equal((await post(port, '/api/my/live-chat', { on: 'yes' }, as)).status, 400);
+  assert.equal((await post(port, '/api/my/live-chat', { on: false }, { ...as, origin: 'https://evil.example' })).status, 403);
+  assert.deepEqual((await post(port, '/api/my/live-chat', { on: false }, as)).body, { liveChat: false });
 });
 
 test('a console that borrows its GitHub access shows no webhook switches, unless its host delivers webhooks', async (t) => {

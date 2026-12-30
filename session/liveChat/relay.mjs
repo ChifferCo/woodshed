@@ -1,21 +1,19 @@
-// claudeRelay: claude's calls to Anthropic, passed on as they are, with a copy of what it is writing kept for Chat.
-// claude files a message in its transcript only once it is over, tool calls and all, so Chat, which reads that file,
-// shows a line said before a long edit only when the edit is written. The API's stream has the text as it comes.
+// The relay between claude and Anthropic (README.md): claude's calls, passed on as they are, with a copy of the message
+// being written kept for Chat.
 //
-// claude is pointed here by ANTHROPIC_BASE_URL (a trial: the dev console's DEV_CONSOLE_CLAUDE_RELAY=1; no session runs
-// it). It listens on loopback alone. Every request goes to api.anthropic.com and nowhere else, its headers and body
+// It listens on loopback alone. Every request goes to api.anthropic.com and nowhere else, its headers and body
 // untouched, but for asking for a stream that is not compressed. The credential passes through and is never logged or
-// kept, nor is any of the request, read only to tell a turn from a side call; what is kept, in one file, is the text of
-// the message being written (liveText.mjs).
+// kept, nor is any of the request, read only to tell a turn from a side call; what is kept is the text of the message
+// being written, a file for each conversation (liveText.mjs).
 //
 // claude's own call never waits on the copy: a copy that fails is dropped, and the bytes go on.
 //
-//   node claudeRelay.mjs   CLAUDE_RELAY_PORT, CLAUDE_RELAY_FILE
+//   node relay.mjs <port> <dir>
 
 import http from 'node:http';
 import https from 'node:https';
 
-import { isMain } from '../shared/isMain.mjs';
+import { isMain } from '../../shared/isMain.mjs';
 import { createLiveWriter, createStreamReader } from './liveText.mjs';
 
 // The connection's own, each way: never passed on.
@@ -51,7 +49,7 @@ export function isTurn(body) {
  *   onMessage: each change to the message being written (createStreamReader)
  * @returns {import('node:http').Server}
  */
-export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMessage, log = console }) {
+export function createRelay({ upstream = 'https://api.anthropic.com', onMessage, log = console }) {
   const to = new URL(upstream);
   const client = to.protocol === 'http:' ? http : https;
   const agent = new client.Agent({ keepAlive: true });
@@ -74,7 +72,7 @@ export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMe
           } catch (err) {
             broken = true;
             // Its class alone: a JSON error's message quotes the answer.
-            log.warn('claudeRelay: copy dropped, the call goes on', { error: err.name });
+            log.warn('liveChat: copy dropped, the call goes on', { error: err.name });
           }
         });
       }
@@ -84,7 +82,7 @@ export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMe
     });
     out.on('error', (err) => {
       if (res.headersSent || res.destroyed) return res.destroy();
-      log.warn('claudeRelay: Anthropic not reached', { message: err.message });
+      log.warn('liveChat: Anthropic not reached', { message: err.message });
       res.writeHead(502, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'the session\'s relay could not reach Anthropic' } }));
     });
@@ -94,11 +92,12 @@ export function createClaudeRelay({ upstream = 'https://api.anthropic.com', onMe
 }
 
 if (isMain(import.meta.url)) {
-  const port = Number(process.env.CLAUDE_RELAY_PORT);
-  const file = process.env.CLAUDE_RELAY_FILE;
-  if (!port || !file) throw new Error('set CLAUDE_RELAY_PORT and CLAUDE_RELAY_FILE');
-  const server = createClaudeRelay({ onMessage: createLiveWriter(file) });
-  // A long turn is one request: no limit of Node's cuts it.
+  const [port, dir] = process.argv.slice(2);
+  if (!Number(port) || !dir) throw new Error('usage: relay.mjs <port> <dir>');
+  const server = createRelay({ onMessage: createLiveWriter(dir) });
+  // A long turn is one request: no limit of Node's cuts it. claude keeps its connections open between turns, and one
+  // closed as it sends the next would cost it a retry.
   server.requestTimeout = 0;
-  server.listen(port, '127.0.0.1', () => console.log('claudeRelay: listening', { port }));
+  server.keepAliveTimeout = 10 * 60_000;
+  server.listen(Number(port), '127.0.0.1', () => console.log('liveChat: relay listening', { port: Number(port) }));
 }

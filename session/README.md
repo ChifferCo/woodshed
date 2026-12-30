@@ -283,22 +283,10 @@ suggestion; a file dropped on the TUI tab is saved and not typed in; and `POST /
 attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `POST /interrupt` work as in tmux, with
 `hc keys` and `hc read`.
 
-## A trial: Chat as claude writes
+## Live Chat
 
-Claude files a message in its transcript only once the message is over, tool calls and all, so Chat shows a line said
-before a long edit only when the edit is written. `session/claudeRelay.mjs` is a relay on loopback between claude and
-`api.anthropic.com` that passes each call on as it is and keeps a copy of the message being written, which `GET
-/transcript` puts after the transcript's entries (`unfiled: true`, no `id`; `session/liveText.mjs`) until the transcript
-holds a line with the same message id. **No session runs it**: the entrypoint sets neither of its variables, and the dev
-console does with `DEV_CONSOLE_REAL_CLAUDE=1 DEV_CONSOLE_CLAUDE_RELAY=1`. Measured on Claude Code 2.1.358:
-
-- Behind an address that is not Anthropic's, claude has no `/remote-control` and no `/ultrareview`; its tools are the
-  same. `session/bin/claude` therefore leaves the relay out for a claude on a login, which Remote Control needs.
-  The dev console outside a Woodshed session has no wrapper, and uses the relay on a login too.
-- A subagent's calls name it in a header, and the title's and a web search's offer none of claude's own tools: none is
-  copied. A compaction's summary is told by its tag.
-- A relay killed mid-message and started again costs a retry, which claude makes by itself. One that is not there when
-  claude opens is left out; one that never comes back would stop claude's calls, so something must start it again.
+With **Live Chat** on (My settings, off by default), Chat shows claude's words as it writes them, through a relay in the
+session between claude and Anthropic: `session/liveChat/`, whose README says how it works, who gets it and what it costs.
 
 ## A tainted session
 

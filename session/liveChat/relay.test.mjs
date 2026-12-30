@@ -6,9 +6,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createClaudeRelay } from './claudeRelay.mjs';
-import { createStreamReader, readLive, unfiledEntries } from './liveText.mjs';
-import { readSessionTranscript } from './sessionTranscript.mjs';
+import { createRelay } from './relay.mjs';
+import { createLiveWriter, createStreamReader, readLive, unfiledEntries } from './liveText.mjs';
+import { readSessionTranscript } from '../sessionTranscript.mjs';
 
 const quiet = { log() {}, warn() {} };
 const event = (o) => `event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`;
@@ -33,7 +33,7 @@ async function relayTo(t, answer, log = quiet) {
     answer(req, res);
   }));
   const messages = [];
-  const url = await listen(t, createClaudeRelay({ upstream, onMessage: (m) => messages.push(m), log }));
+  const url = await listen(t, createRelay({ upstream, onMessage: (m) => messages.push(m), log }));
   const post = (body, headers = {}) => fetch(`${url}/v1/messages?beta=true`, {
     method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer made-up', 'content-type': 'application/json', 'x-claude-code-session-id': 's1', ...headers },
   });
@@ -77,10 +77,10 @@ test('an error of Anthropic\'s, a broken stream, and Anthropic not reached all r
   const logged = [];
   const odd = await relayTo(t, stream('data: not json\n\n', STOP), { warn: (...args) => logged.push(args) });
   assert.equal(await (await odd.post(TURN)).text(), `data: not json\n\n${STOP}`, 'a copy that fails is dropped, never the call');
-  assert.deepEqual(logged, [['claudeRelay: copy dropped, the call goes on', { error: 'SyntaxError' }]], 'and nothing of the answer is logged');
+  assert.deepEqual(logged, [['liveChat: copy dropped, the call goes on', { error: 'SyntaxError' }]], 'and nothing of the answer is logged');
   const cut = await relayTo(t, (req, r) => { r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write(START); setTimeout(() => r.destroy(), 20); });
   await assert.rejects(async () => (await cut.post(TURN)).text());
-  const url = await listen(t, createClaudeRelay({ upstream: 'http://127.0.0.1:1', onMessage() {}, log: quiet }));
+  const url = await listen(t, createRelay({ upstream: 'http://127.0.0.1:1', onMessage() {}, log: quiet }));
   assert.equal((await fetch(`${url}/v1/messages`, { method: 'POST', body: '{}' })).status, 502);
 });
 
@@ -106,10 +106,11 @@ test('Chat has the message being written until the transcript holds it, and none
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const transcript = path.join(dir, 's1.jsonl');
-  const live = path.join(dir, 'live.json');
+  const live = path.join(dir, 'live');
+  fs.mkdirSync(live);
   const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
   const read = (since) => readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live, ...(since && { since }) });
-  const write = (o) => fs.writeFileSync(live, JSON.stringify({ id: 'msg_1', session: 's1', at: Date.now(), blocks: ['One', 'Two'], done: false, ...o }));
+  const write = (o, session = 's1') => fs.writeFileSync(path.join(live, `${session}.json`), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: ['One', 'Two'], done: false, ...o }));
   file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
   const before = await read();
   assert.equal((await read(before.writtenAt)).unchanged, true);
@@ -120,30 +121,44 @@ test('Chat has the message being written until the transcript holds it, and none
   file({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One' }] } });
   const filed = await read(during.writtenAt);
   assert.deepEqual(filed.entries.map((e) => [e.text, e.unfiled]), [['Go', undefined], ['One', undefined]]);
-  write({ id: 'msg_2', session: 'another' });
+  write({ id: 'msg_2' }, 'another');
   assert.equal((await read()).entries.length, 2);
   // Cut short: the transcript has something newer, and never this.
   write({ id: 'msg_3', at: Date.now() - 500 });
   file({ type: 'user', message: { role: 'user', content: '[Request interrupted by user]' } });
   assert.equal((await read()).entries.at(-1).text, '[Request interrupted by user]');
-  assert.deepEqual(unfiledEntries(readLive(path.join(dir, 'none')), { file: transcript, buf: Buffer.alloc(0), entries: [] }), []);
+  assert.deepEqual(unfiledEntries(readLive(path.join(dir, 'none'), transcript), { buf: Buffer.alloc(0), entries: [] }), []);
 });
 
 test('a message filed as Chat reads is shown from the transcript, not left as the copy', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const transcript = path.join(dir, 's1.jsonl');
-  const live = path.join(dir, 'live.json');
+  const live = path.join(dir, 'live');
+  fs.mkdirSync(live);
   const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
   file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
-  fs.writeFileSync(live, JSON.stringify({ id: 'msg_1', session: 's1', at: Date.now(), blocks: ['One'], done: true }));
+  fs.writeFileSync(path.join(live, 's1.json'), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: ['One'], done: true }));
   const readFileSync = fs.readFileSync.bind(fs);
   // claude files the message just as the live file is read.
   t.mock.method(fs, 'readFileSync', (name, ...rest) => {
     const text = readFileSync(name, ...rest);
-    if (name === live) file({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One' }] } });
+    if (name === path.join(live, 's1.json')) file({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One' }] } });
     return text;
   });
   const { entries } = await readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live });
   assert.deepEqual(entries.map((e) => [e.text, e.unfiled]), [['Go', undefined], ['One', undefined]]);
+});
+
+test('each conversation has a file of its own, and a name that is no conversation\'s none', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keep = createLiveWriter(dir, { everyMs: 5 });
+  keep({ id: 'm1', session: 'one', blocks: ['a'] });
+  keep({ id: 'm2', session: 'two', blocks: ['b'] });
+  keep({ id: 'm1', session: 'one', blocks: ['a b'] });
+  keep({ id: 'm3', session: '../out', blocks: ['c'] });
+  await new Promise((resolve) => { setTimeout(resolve, 60); });
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['one.json', 'two.json']);
+  assert.deepEqual([readLive(dir, '/x/one.jsonl').message.blocks, readLive(dir, '/x/two.jsonl').message.blocks], [['a b'], ['b']]);
 });
