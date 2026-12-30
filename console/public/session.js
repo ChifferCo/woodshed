@@ -2028,7 +2028,7 @@
     railFrame.mine.setAttribute('aria-current', onMy ? 'page' : railMine() ? 'true' : 'false');
     // The people filter belongs to Everyone: each person's shared sessions, as the old Shared page's dropdown showed them.
     if (!railMine()) {
-      const shared = data.sessions.filter((s) => !W.isPrivate(s) && !myQuestion(s));
+      const shared = data.sessions.filter((s) => W.inEveryone(s, data.login));
       const counts = { '': shared.length };
       for (const s of shared) if (s.assignee) counts[s.assignee] = (counts[s.assignee] || 0) + 1;
       railFrame.people.update({ logins, picked, counts });
@@ -2196,7 +2196,7 @@
     const listed = data.sessions.filter(window.WoodshedHome.onRail);
     if (data.onePerson === true) return listed;
     if (railMine()) return listed.filter((s) => W.inMine(s, data.login));
-    return listed.filter((s) => !W.isPrivate(s) && !myQuestion(s) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
+    return listed.filter((s) => W.inEveryone(s, data.login) && (picked.length === 0 || picked.some((l) => W.sameLogin(l, s.assignee))));
   }
 
   function railBody() {
