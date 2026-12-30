@@ -40,7 +40,7 @@
   const ANTIGRAVITY_MODELS = [['', 'default', 'Antigravity\u2019s own default'], ['gemini-3.1-pro-low', 'gemini-3.1-pro-low', 'Gemini 3.1 Pro, low reasoning'],
     ['gemini-3.1-pro-high', 'gemini-3.1-pro-high', 'Gemini 3.1 Pro, high reasoning'], ['gemini-3-flash', 'gemini-3-flash', 'Gemini 3 Flash, fastest']];
   // For + Another agent on a session's pane bar (session.js), which offers the same choices.
-  W.agentChoices = { AGENTS, MODELS, EFFORTS, MODES: modes('claude'), CODEX_MODES: modes('codex') };
+  W.agentChoices = { AGENTS, MODELS, EFFORTS, modes };
 
   // New session's agent, as choice cards (designSystem/components/ChoiceCards): every agent stays shown, each saying what
   // it runs on and, in mono under it, the model, effort and permissions it would start with; one with no sign-in saved is
@@ -1042,9 +1042,14 @@
         pausedSlot.replaceChildren(...(atCap ? [pausedCapCard(paused, { refresh, status: pausedNote })] : []));
       }
       body.hidden = Boolean(blocked) || atCap;
-      blockedSlot.replaceChildren(...(blocked ? [W.blockerCard(blocked, { others: projects.hasOthers() && !others.length })] : []),
-        ...(blocked && others.length ? [h('div', null, h('p', { class: 'sub' }, 'Every repo on this console needs setup:'),
-          h('ul', { class: 'blocker-others' }, others.map((b) => h('li', null, h('b', { class: 'mono' }, b.repo), ` \u2014 ${b.reason}`))))] : []));
+      // The same for the fix card, so a refresh leaves its pulse (nudge) and its Copied word alone.
+      const blockedKey = blocked ? JSON.stringify([blocked, others, projects.hasOthers(), W.isAdmin()]) : '';
+      if (blockedSlot.dataset.key !== blockedKey) {
+        blockedSlot.dataset.key = blockedKey;
+        blockedSlot.replaceChildren(...(blocked ? [W.blockerCard(blocked, { others: projects.hasOthers() && !others.length })] : []),
+          ...(blocked && others.length ? [h('div', null, h('p', { class: 'sub' }, 'Every repo on this console needs setup:'),
+            h('ul', { class: 'blocker-others' }, others.map((b) => h('li', null, h('b', { class: 'mono' }, b.repo), ` \u2014 ${b.reason}`))))] : []));
+      }
       start.disabled = attachments.sending();
       startWords.textContent = full() ? 'Start when one frees up' : 'Start';
       note.replaceChildren(...(full()
@@ -1052,17 +1057,26 @@
           ...(W.isAdmin() ? [' Need more at once? ', h('a', { href: '/console-settings' }, 'Raise the limit in Settings'), '.'] : [])]
         : [`Runs on your ${runsOn(agent.value)}, from ${projects.repo() ? `${projects.repo()}\u2019s` : 'the'} default branch unless you name a branch.`]));
     }
-    // New session pressed on its own screen: show what is missing, or focus the prompt, so the button always answers.
+    // New session pressed on its own screen: focus the prompt, or say what is in the way and draw the eye to its card, so
+    // the button always answers, one the person sees with reduced motion too.
     function nudge() {
-      if (!form.hidden && body.hidden) return projects.focus();
-      if (!form.hidden) return prompt.focus();
-      const card = noToken.querySelector('.setup-card');
-      W.shell?.toast('Finish setup first: New session needs these steps.');
+      if (!form.hidden && !body.hidden) return prompt.focus();
+      if (form.hidden) return pulse(noToken.querySelector('.setup-card'), 'Finish setup first: New session needs these steps.');
+      if (blockedSlot.hidden) return pulse(pausedSlot.querySelector('.blocker-card'), 'At the limit on paused sessions: remove some to start a new one.');
+      // Another repo may start, so the picker is the way on; no other repo lifts the limit on paused sessions.
+      if (projects.hasOthers()) projects.focus();
+      pulse(blockedSlot.querySelector('.blocker-card'), 'This repo needs setup before a session can start on it.');
+    }
+    function pulse(card, why) {
+      W.shell?.toast(why);
       if (!card) return;
-      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      // A card taller than the page shows its head, which says what it is.
+      card.scrollIntoView({ block: card.offsetHeight > window.innerHeight ? 'start' : 'nearest', behavior: 'smooth' });
       card.classList.remove('is-nudged');
       void card.offsetWidth;
       card.classList.add('is-nudged');
+      // Off once it played, or a card hidden and shown again would pulse by itself.
+      card.addEventListener('animationend', () => card.classList.remove('is-nudged'), { once: true });
     }
     return { el, update, applyQuery, nudge, stopDictating: dictation.stop };
   }

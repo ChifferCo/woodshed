@@ -13,6 +13,9 @@ Why sessions cannot start on one repo, and how to fix it (`blockerCard` in `publ
   the place of the prompt and Start only: the repo picker above stays, the blocked repo listed with `— needs setup`.
   New session never opens on a blocked repo while another can start.
 - `ground` fill, `line` border, `radius-lg`, no shadow. The same card is on My settings' Your databases.
+- **Nudged**: when New session is pressed while the card is in the form's place, the page scrolls to it, it pulses once as
+  the setup card does (`components/SetupCard`), and a toast says what is in the way. The repo picker takes the focus when
+  another repo can be picked.
 
 ## Paused sessions at the limit
 
@@ -26,3 +29,4 @@ The same card on New session when its person has as many paused private sessions
   ago, and why, as `set-help`; **Remove** at the end of each as a `btn-quiet`.
 - **Remove all N** under the list, a `btn-quiet` too, which asks first. Neither is orange: removing is not the view's
   primary action. A `form-note` under them says `Removing 3 of 20…`, or which one was refused.
+- **Nudged** as the card above, without the focus on the picker: the limit is the person's, whichever repo is picked.
