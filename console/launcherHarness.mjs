@@ -21,7 +21,7 @@ function element(tag) {
       contains: (c) => el.className.split(' ').includes(c),
     },
     setAttribute(k, v) { this.attrs[k] = v; },
-    getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; }, scrollIntoView() { this.scrolledTo += 1; }, contains: () => false, insertBefore() {}, after() {}, before() {},
+    getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; }, scrollIntoView() { this.scrolledTo += 1; }, getBoundingClientRect: () => ({ top: 0, bottom: 0 }), clientHeight: 700, contains: () => false, insertBefore() {}, after() {}, before() {},
     addEventListener(k, fn) { (this.listeners[k] ??= []).push(fn); },
     append(...c) { this.children.push(...c); if (tag === 'select') this.options = this.children.filter((o) => o && o.tag === 'option'); },
     replaceChildren(...c) { this.children = []; this.append(...c); },

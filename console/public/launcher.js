@@ -1063,20 +1063,25 @@
       if (!form.hidden && !body.hidden) return prompt.focus();
       if (form.hidden) return pulse(noToken.querySelector('.setup-card'), 'Finish setup first: New session needs these steps.');
       if (blockedSlot.hidden) return pulse(pausedSlot.querySelector('.blocker-card'), 'At the limit on paused sessions: remove some to start a new one.');
-      // Another repo may start, so the picker is the way on; no other repo lifts the limit on paused sessions.
-      if (projects.hasOthers()) projects.focus();
-      pulse(blockedSlot.querySelector('.blocker-card'), 'This repo needs setup before a session can start on it.');
+      // Where another repo can start, the picker is the way on, and stays in view above the card.
+      const canPick = projects.hasOthers() && !projects.othersBlocked().length;
+      if (canPick) projects.focus();
+      pulse(blockedSlot.querySelector('.blocker-card'), 'This repo needs setup before a session can start on it.', canPick ? projects.el : undefined);
     }
-    function pulse(card, why) {
+    let pulsing = null;
+    /** `from` is what the page shows with the card, from its top: the card alone, or the picker above it. */
+    function pulse(card, why, from = card) {
       W.shell?.toast(why);
       if (!card) return;
-      // A card taller than the page shows its head, which says what it is.
-      card.scrollIntoView({ block: card.offsetHeight > window.innerHeight ? 'start' : 'nearest', behavior: 'smooth' });
+      // What does not fit on the screen shows its top, where the card says what it is. 24 is its scroll margins.
+      const fits = card.getBoundingClientRect().bottom - from.getBoundingClientRect().top <= el.clientHeight - 24;
+      (fits ? card : from).scrollIntoView({ block: fits ? 'nearest' : 'start', behavior: 'smooth' });
       card.classList.remove('is-nudged');
       void card.offsetWidth;
       card.classList.add('is-nudged');
-      // Off once it played, or a card hidden and shown again would pulse by itself.
-      card.addEventListener('animationend', () => card.classList.remove('is-nudged'), { once: true });
+      // Off once it played (0.9 s), or a card hidden meanwhile and shown again would pulse by itself.
+      clearTimeout(pulsing);
+      pulsing = setTimeout(() => card.classList.remove('is-nudged'), 1000);
     }
     return { el, update, applyQuery, nudge, stopDictating: dictation.stop };
   }

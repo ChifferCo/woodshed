@@ -17,7 +17,7 @@ async function open({ projects = ONE, paused = null, blocked = [] } = {}) {
   W.blockerCard = (b) => W.h('section', { class: 'blocker-card' }, b.reason);
   const launcher = W.createLauncher();
   // The list of projects is read once the form is made.
-  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setImmediate(r));
   const refresh = () => launcher.update({ agents: { claude: true }, claudeToken: { set: true }, running: 0, limit: 5, paused,
     projectBlockers: Object.fromEntries(blocked.map((p) => [p.name, blocker(p)])) });
   refresh();
@@ -36,9 +36,12 @@ for (const [name, projects] of [['one project', ONE], ['several projects', TWO]]
   });
 }
 
-test('on a blocked repo, it shows the fix card and pulses it, and focuses the picker only when there is another to pick', async () => {
-  for (const [projects, focused] of [[ONE, 0], [TWO, 1]]) {
-    const page = await open({ projects, blocked: projects });
+test('on a blocked repo, it shows the fix card and pulses it, and focuses the picker only when another repo can start', async () => {
+  for (const [projects, blocked, focused] of [[ONE, ONE, 0], [TWO, TWO, 0], [TWO, ONE, 1]]) {
+    const page = await open({ projects, blocked });
+    // New session opens on the repo that can start: the person picks the blocked one.
+    page.picker.value = 'main';
+    for (const fn of page.picker.listeners.change) fn();
     page.launcher.nudge();
     assert.equal(page.card().scrolledTo, 1);
     assert.ok(page.card().classList.contains('is-nudged'));
@@ -47,14 +50,16 @@ test('on a blocked repo, it shows the fix card and pulses it, and focuses the pi
   }
 });
 
-test('a refresh leaves the pulsing fix card in place, and the pulse is off once it played', async () => {
+test('a refresh leaves the pulsing fix card in place, and the pulse is off once it played', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => t.mock.timers.reset());
   const page = await open({ blocked: ONE });
   page.launcher.nudge();
   const card = page.card();
   page.refresh();
   assert.equal(page.card(), card);
   assert.ok(card.classList.contains('is-nudged'));
-  for (const fn of card.listeners.animationend) fn();
+  t.mock.timers.tick(1000);
   assert.ok(!card.classList.contains('is-nudged'));
 });
 

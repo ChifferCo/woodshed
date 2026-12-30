@@ -15,7 +15,7 @@ Why sessions cannot start on one repo, and how to fix it (`blockerCard` in `publ
 - `ground` fill, `line` border, `radius-lg`, no shadow. The same card is on My settings' Your databases.
 - **Nudged**: when New session is pressed while the card is in the form's place, the page scrolls to it, it pulses once as
   the setup card does (`components/SetupCard`), and a toast says what is in the way. The repo picker takes the focus when
-  another repo can be picked.
+  another repo can start.
 
 ## Paused sessions at the limit
 
