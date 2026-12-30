@@ -79,7 +79,7 @@ export const PROJECT_FIELDS = Object.freeze({
   'pullRequests.qa': ['check', 'label', 'heading', 'author', 'runner', 'autoLabel', 'recordings'],
   'pullRequests.mergeRisk': ['check'],
   workflowLinks: ['label', 'workflow'],
-  workflowSessions: ['workflow', 'events', 'prompt', 'maxUsd', 'perDay', 'whenRunning', 'slack'],
+  workflowSessions: ['workflow', 'events', 'issues', 'prompt', 'maxUsd', 'perDay', 'whenRunning', 'slack'],
   'pullRequests.autoMerge': ['enabled', 'tiers', 'paths', 'holdPaths', 'qaSkipPaths'],
 });
 
@@ -651,7 +651,7 @@ export const WHEN_RUNNING = Object.freeze(['refuse', 'replace']);
 const SLACK_CHANNEL = /^(?:[CG][A-Z0-9]{8,}|#?[\p{Ll}\p{Lo}\p{N}_-]{1,80})$/u;
 
 function workflowSession(value, field) {
-  const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { perDay: 5, whenRunning: 'refuse', slack: null });
+  const w = fields(value, field, PROJECT_FIELDS.workflowSessions, { issues: false, prompt: null, maxUsd: null, perDay: 5, whenRunning: 'refuse', slack: null });
   // Written but empty is refused rather than read as left out: unquoted `slack: #name` is a YAML comment, and no result
   // would be posted, without a word why.
   if (Object.hasOwn(value, 'slack') && (typeof w.slack !== 'string' || !SLACK_CHANNEL.test(w.slack))) {
@@ -663,10 +663,21 @@ function workflowSession(value, field) {
   }
   // Its workflow file is then the pull request's own, never the default branch's, which the console requires.
   if (w.events.includes('pull_request')) fail(`${field}.events cannot list pull_request: such a run uses the pull request's workflow file, not the default branch's`);
-  if (typeof w.maxUsd !== 'number' || !(w.maxUsd > 0 && w.maxUsd <= 1000)) fail(`${field}.maxUsd must be a number of dollars above 0, at most 1000`);
   if (!Number.isInteger(w.perDay) || w.perDay < 1 || w.perDay > 100) fail(`${field}.perDay must be a whole number from 1 to 100`);
   if (!WHEN_RUNNING.includes(w.whenRunning)) fail(`${field}.whenRunning must be one of ${WHEN_RUNNING.join(', ')} (it is ${JSON.stringify(w.whenRunning)})`);
-  return { workflow: w.workflow, events: [...w.events], prompt: repoPath(w.prompt, `${field}.prompt`), maxUsd: w.maxUsd, perDay: w.perDay, whenRunning: w.whenRunning, ...(w.slack ? { slack: w.slack } : {}) };
+  const issues = boolean(w.issues, `${field}.issues`);
+  // An entry that only starts issue sessions names no prompt and no budget: those, and Slack, are a prompt run's.
+  const runs = !issues || ['prompt', 'maxUsd'].some((key) => Object.hasOwn(value, key));
+  if (runs) {
+    for (const key of ['prompt', 'maxUsd']) if (!Object.hasOwn(value, key)) fail(`${field} is missing ${key}`);
+    if (typeof w.maxUsd !== 'number' || !(w.maxUsd > 0 && w.maxUsd <= 1000)) fail(`${field}.maxUsd must be a number of dollars above 0, at most 1000`);
+  } else if (w.slack) {
+    fail(`${field}.slack is where a prompt run's result goes: an entry with no prompt has none`);
+  }
+  return {
+    workflow: w.workflow, events: [...w.events], ...(runs ? { prompt: repoPath(w.prompt, `${field}.prompt`), maxUsd: w.maxUsd } : {}),
+    perDay: w.perDay, whenRunning: w.whenRunning, ...(issues ? { issues } : {}), ...(w.slack ? { slack: w.slack } : {}),
+  };
 }
 
 // The GitHub Actions workflows that may start a session (console/workflowRuns.mjs): nothing else may.

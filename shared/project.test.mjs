@@ -716,4 +716,14 @@ test('workflowSessions names each workflow once, with its events, prompt and cap
   assert.throws(() => read([{ ...entry, maxUsd: undefined }]), /maxUsd|missing/);
   assert.throws(() => read([{ ...entry, perDay: 1.5 }]), /perDay/);
   assert.throws(() => read([{ ...entry, whenRunning: 'queue' }]), /whenRunning/);
+  // Issue sessions need no prompt or budget; an entry that has one of them has both.
+  const tickets = { workflow: entry.workflow, events: entry.events, issues: true };
+  assert.deepEqual(read([tickets]), [{ ...tickets, perDay: 5, whenRunning: 'refuse' }]);
+  assert.deepEqual(read([{ ...entry, issues: true }])[0].prompt, entry.prompt);
+  assert.equal(read([{ ...entry, issues: false }])[0].issues, undefined);
+  assert.throws(() => read([{ ...tickets, issues: 'yes' }]), /true or false/);
+  assert.throws(() => read([{ ...tickets, prompt: 'q.md' }]), /missing maxUsd/);
+  assert.throws(() => read([{ ...tickets, maxUsd: 5 }]), /missing prompt/);
+  assert.throws(() => read([{ ...tickets, slack: 'engineering' }]), /an entry with no prompt/);
+  assert.throws(() => read([{ ...tickets, issues: false }]), /missing prompt/);
 });

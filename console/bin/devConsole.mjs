@@ -313,6 +313,11 @@ Verdict: APPROVE
     kind: 'task', trigger: 'workflow', startedBy: 'workflow:post-deploy-qa', prUrl: null, assignee: null, stopReason: 'Workflow run finished: failure',
     workflow: { file: '.github/workflows/post-deploy-qa.yml', prompt: '.woodshed/post-deploy-qa.md', maxUsd: 10, input: '{"commit":"f00d999"}', runUrl: 'https://github.com/example-org/example-repo/actions/runs/1001', reported: true, conclusion: 'failure', report: 'The cart total is wrong.', costUsd: 1.2 },
   }),
+  // The issue session a workflow asked for (workflowSessions `issues: true`): the label's, started by no person.
+  session('3f15f1a0', 26329, 'Flaky test: cart total rounds twice', {
+    kind: 'issue', trigger: 'workflow-issue', startedBy: 'workflow:flaky-tickets', prUrl: null, status: 'running', state: 'working', stoppedAt: null, stopReason: null, assignee: null,
+    workflowIssue: { file: '.github/workflows/flaky-tickets.yml', event: 'schedule', runUrl: 'https://github.com/example-org/example-repo/actions/runs/1002' },
+  }),
   session('cccc3333', 26327, 'A failed start', { status: 'failed', error: 'The container did not start.' }),
   // Running, for the top bar's buttons. With no container behind it the app's links and the terminal go nowhere.
   session('dddd4444', 26328, 'Keep background shell alive for cap', { status: 'running', stoppedAt: null, stopReason: null, app: 'stopped', appServers: { frontend: false, backend: false, frontendPort: 5173, backendPort: 8080 }, hasShell: true, editor: true,

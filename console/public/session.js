@@ -1373,7 +1373,7 @@
     const needsSep = (a, i) => (i === 0 ? Boolean(a.end || body) : (a.end && !list[i - 1].end) || a.group !== list[i - 1].group);
     // Which session it is, for the phone's sheet, which covers the row it came from. A desktop's menu sits by its card.
     const head = h('div', { class: 'card-menu-head' }, h('b', null, s.title),
-      h('span', null, `${W.displayStatus(s).word} · ${W.isPrivate(s) ? 'only you' : s.trigger === 'workflow' ? W.personText(s.startedBy) : `@${s.startedBy}`}`));
+      h('span', null, `${W.displayStatus(s).word} · ${W.isPrivate(s) ? 'only you' : String(s.startedBy).startsWith('workflow:') ? W.personText(s.startedBy) : `@${s.startedBy}`}`));
     cardMenu.el.replaceChildren(head, ...[body].flat().filter(Boolean), ...list.map((a, i) => [
       needsSep(a, i) && h('div', { class: 'card-menu-sep', role: 'separator' }),
       grouped && a.group && a.group !== list[i - 1]?.group && h('div', { class: 'card-menu-group' }, a.group),
@@ -2534,7 +2534,7 @@
     const trigger = s.trigger === 'label' ? `with the ${label} label` : s.trigger === 'comment' ? 'with a /woodshed comment'
       : s.trigger === 'my-woodshed' ? 'from My Woodshed' : s.trigger === 'slack' ? 'with a question in Slack'
         : s.trigger === 'qa' ? 'with the QA label, to test the pull request'
-          : s.trigger === 'workflow' ? 'by a GitHub Actions run' : 'from the console';
+          : s.trigger === 'workflow' || s.trigger === 'workflow-issue' ? 'by a GitHub Actions run' : 'from the console';
     const own = window.WoodshedAgents.agent(W.agentOf(s));
     const claude = own.signIn?.optional ? `Your own ${own.product} sign-in, or the team\'s Gemini key without one` : own.signIn ? `Your own ${own.product} sign-in` : W.agentOf(s) === 'codex' ? 'Your Codex sign-in, or the team\'s OpenAI key without one' : W.isPrivate(s) ? 'Your own Claude plan' : s.plan ? `${W.personText(s.plan)}'s own Claude plan` : 'The team\'s Anthropic key';
     const row = (term, value) => value && [h('dt', null, term), h('dd', null, value)];

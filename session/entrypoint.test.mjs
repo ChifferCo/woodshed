@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(REPO, '.woodshed/rules.md'), `- ${PROJECT_RULE}\n`);
 // The notes' title and the blank line after it, which a shared session's inline copy drops.
 fs.writeFileSync(path.join(REPO, '.woodshed/setup.md'), `Environment notes:\n\n- ${PROJECT_NOTE}\n`);
 
-function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null, orchestrator = false }) {
+function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDir = REPO, defaultBranch = 'main', sessionUrl = null, hostDocker = null, appDomain = null, reviewTag = null, mcp = null, tainted = false, agent = null, orchestrator = false, startedBy = 'octocat' }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'woodshed-prompt-'));
   const script = [
     'set -euo pipefail',
@@ -60,7 +60,7 @@ function writePrompt({ attachments, kind = 'private', reviewOnly = false, repoDi
   try {
     const out = execFileSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: 'octocat', BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {}), ...(orchestrator ? { WOODSHED_ORCHESTRATOR: '1' } : {})  }),
+      env: isolatedEnv({ PATH: process.env.PATH, PROMPT: reviewOnly ? '' : 'Fix the export button', STARTED_BY: startedBy, BRANCH: 'woodshed/x', DEFAULT_BRANCH: defaultBranch, SESSION_DIR, SHARED_DIR, REPO_DIR: repoDir, SESSION_KIND: kind, ...(reviewOnly ? { REVIEW_ONLY: '1' } : {}), ...(sessionUrl ? { SESSION_URL: sessionUrl } : {}), ...(hostDocker !== null ? { WOODSHED_SESSION_DOCKER: hostDocker, SESSION_ID: '0a1b2c3d' } : {}), ...(appDomain !== null ? { SESSION_APP_DOMAIN: appDomain, SESSION_ID: '0a1b2c3d' } : {}), ...(reviewTag !== null ? { WOODSHED_REVIEW_TAG: reviewTag } : {}), ...(mcp ? { WOODSHED_MCP_SERVERS: JSON.stringify(mcp), WOODSHED_CONSOLE_URL: 'http://c:7691' } : {}), ...(tainted ? { WOODSHED_TAINTED: '1' } : {}), ...(agent ? { AGENT: agent } : {}), ...(orchestrator ? { WOODSHED_ORCHESTRATOR: '1' } : {})  }),
     });
     return {
       out,
@@ -2002,4 +2002,12 @@ test('a shared session made from a private one restores the seeded transcript wh
   assert.equal(fs.readFileSync(path.join(home, '.claude/projects', folder, `${id}.jsonl`), 'utf8'), `{"type":"user","sessionId":"${id}","message":"Where do refunds wait?"}\n`);
   assert.ok(!fs.existsSync(path.join(home, '.claude/.credentials.json')));
   assert.ok(!fs.existsSync(path.join(home, '.claude.json')));
+});
+
+test('the rules of a workflow\'s issue session name the workflow and mention nobody', () => {
+  const { rules } = writePrompt({ kind: 'shared', startedBy: 'workflow:flaky-tickets' });
+  assert.match(rules, /a container started for the `flaky-tickets` workflow from GitHub/);
+  assert.match(rules, /`Started by the `flaky-tickets` workflow via Woodshed\.`/);
+  assert.doesNotMatch(rules, /@the|@workflow|workflow:flaky/);
+  assert.match(writePrompt({ kind: 'shared' }).rules, /`Started by @octocat via Woodshed\.`/);
 });

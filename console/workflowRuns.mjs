@@ -1,14 +1,17 @@
-// Sessions a GitHub Actions workflow starts, with no issue and no person (docs/reference.md, "A session from a GitHub
-// Actions workflow"). The workflow calls the console with its job's OIDC token (actionsOidc.mjs), so no secret is stored:
+// Sessions a GitHub Actions workflow starts, with no person (docs/reference.md, "A session from a GitHub Actions
+// workflow"). The workflow calls the console with its job's OIDC token (actionsOidc.mjs), so no secret is stored:
 //
 //   POST /api/workflow-runs        {"input": {...}}  ->  202 {id, status, url}
+//   POST /api/workflow-runs        {"issue": N}      ->  202 {id, status, url, issue}
 //   GET  /api/workflow-runs/<id>   ->  200 {id, status, conclusion, report, costUsd, url}
 //
 // Only a workflow the repo's project file names under `workflowSessions` may call, from that file on the default branch,
-// for an event the entry lists. The session is the workflow's, never the run's actor's: it runs on the team key, with a
-// read-only GitHub token, within the entry's cost budget (session/workflow.sh), one at a time and so many a day.
+// for an event the entry lists. The session is the workflow's, never the run's actor's: it runs on the team key, one at a
+// time and so many a day. A prompt run has a read-only GitHub token and the entry's cost budget (session/workflow.sh).
+// With `issues: true` the workflow may name an issue of its repo instead: that starts the issue session the label starts,
+// which pushes and opens a pull request.
 
-import { ACTIVE_STATUSES, isWorkflow, sessionLink } from './sessions.mjs';
+import { ACTIVE_STATUSES, sessionLink } from './sessions.mjs';
 
 export const WORKFLOW_RUNS_PATH = '/api/workflow-runs';
 const RUN_PATH = /^\/api\/workflow-runs\/([0-9a-f]{8})$/;
@@ -89,10 +92,16 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     return (store.state.workflowRuns ?? []).filter((r) => Date.parse(r.at) > since);
   }
 
-  const sameRun = (session, project, entry) => isWorkflow(session) && session.workflow.file === entry.workflow
+  // A prompt run keeps its workflow's file in `workflow`, an issue session in `workflowIssue`.
+  const sameRun = (session, project, entry) => (session.workflow ?? session.workflowIssue)?.file === entry.workflow
     && String(session.repo).toLowerCase() === project.repo.toLowerCase();
 
-  async function start({ project, entry, claims }, input) {
+  // A prompt run is over once it reported; an issue session once it stopped, even when a person resumes it later, or once
+  // a person has it (took it, was given it, or commented on it while nobody had).
+  const isGoing = (session) => ACTIVE_STATUSES.has(session.status) && session.status !== 'stopping'
+    && !session.workflow?.reported && !session.workflowIssue?.over && !(session.workflowIssue && session.assignee);
+
+  async function start({ project, entry, claims }, { issue, input }) {
     const key = `${project.name}\n${entry.workflow}`;
     if (starting.has(key)) return no(409, 'a run of this workflow is being started already');
     starting.add(key);
@@ -103,24 +112,39 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
       if (runs.filter((r) => r.project === project.name && r.workflow === entry.workflow).length >= entry.perDay) {
         return no(429, `${entry.workflow} has started its ${entry.perDay} runs of the last 24 hours (workflowSessions perDay)`);
       }
-      const busy = fleet.sessions().filter((s) => sameRun(s, project, entry) && ACTIVE_STATUSES.has(s.status) && s.status !== 'stopping' && !s.workflow.reported);
+      if (issue !== null && !entry.issues) return no(403, `workflowSessions does not let ${entry.workflow} start issue sessions (issues: true)`);
+      if (issue === null && !entry.prompt) return no(403, `workflowSessions names no prompt for ${entry.workflow}: it starts issue sessions only, with {"issue": N}`);
+      // Every refusal of the issue comes before the running session is stopped for a new one.
+      const target = issue === null ? null : await fleet.issueForWorkflow({ project, number: issue });
+      const busy = fleet.sessions().filter((s) => sameRun(s, project, entry) && isGoing(s));
       if (busy.length && entry.whenRunning !== 'replace') {
         return no(409, 'a run of this workflow is still going (workflowSessions whenRunning: refuse)', { id: busy[0].id });
       }
-      for (const session of busy) await fleet.stop(session, 'Replaced by a newer run of its workflow');
+      for (const session of busy) {
+        // A running issue session holds work of its own: it is stopped only once that is pushed.
+        const requireCheckpoint = Boolean(session.workflowIssue) && session.status === 'running';
+        try {
+          await fleet.stop(session, 'Replaced by a newer run of its workflow', { requireCheckpoint });
+        } catch (err) {
+          if (!requireCheckpoint || !err.shown) throw err;
+          // The push's own error stays in the console's log: a job's output may be public.
+          return no(409, 'the running session\'s work could not be pushed, so it keeps running and nothing new started', { id: session.id });
+        }
+      }
       const name = workflowName(entry.workflow);
       const repoUrl = `https://github.com/${project.repo}`;
-      const session = await fleet.createSession({
-        kind: 'task', number: null, title: `Workflow: ${name}`, startedBy: `workflow:${name}`, trigger: 'workflow', project, background: true,
-        workflow: {
-          file: entry.workflow, prompt: entry.prompt, maxUsd: entry.maxUsd, input, event: claims.event_name, ...(entry.slack ? { slack: entry.slack } : {}),
-          runUrl: /^\d+$/.test(String(claims.run_id)) ? `${repoUrl}/actions/runs/${claims.run_id}` : repoUrl,
-        },
-      });
+      const runUrl = /^\d+$/.test(String(claims.run_id)) ? `${repoUrl}/actions/runs/${claims.run_id}` : repoUrl;
+      const startedBy = `workflow:${name}`;
+      const session = target
+        ? await fleet.startIssueForWorkflow({ project, number: issue, ...target, startedBy, workflowIssue: { file: entry.workflow, event: claims.event_name, runUrl } })
+        : await fleet.createSession({
+          kind: 'task', number: null, title: `Workflow: ${name}`, startedBy, trigger: 'workflow', project, background: true,
+          workflow: { file: entry.workflow, prompt: entry.prompt, maxUsd: entry.maxUsd, input, event: claims.event_name, ...(entry.slack ? { slack: entry.slack } : {}), runUrl },
+        });
       store.state.workflowRuns = [...recentRuns(), { project: project.name, workflow: entry.workflow, at: new Date(now()).toISOString(), jti: claims.jti ?? null, id: session.id }];
       store.save();
-      console.log('workflowRuns: run started', { id: session.id, repo: project.repo, workflow: entry.workflow, event: claims.event_name, actor: claims.actor ?? null, run: claims.run_id ?? null });
-      return { status: 202, body: { id: session.id, status: session.status, url: await urlOf(project, session.id) } };
+      console.log('workflowRuns: run started', { id: session.id, repo: project.repo, workflow: entry.workflow, ...(issue === null ? {} : { issue }), event: claims.event_name, actor: claims.actor ?? null, run: claims.run_id ?? null });
+      return { status: 202, body: { id: session.id, status: session.status, url: await urlOf(project, session.id), ...(issue === null ? {} : { issue }) } };
     } finally {
       starting.delete(key);
     }
@@ -131,6 +155,8 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     // Another workflow's run reads as none at all.
     if (!session || !sameRun(session, project, entry)) return no(404, 'no such run of this workflow');
     const url = await urlOf(project, id);
+    // An issue session has no report: its pull request is its result.
+    if (session.workflowIssue) return { status: 200, body: { id, status: session.status, conclusion: null, report: null, costUsd: null, url, issue: session.number } };
     const { reported, conclusion, report, costUsd } = session.workflow;
     if (reported) return { status: 200, body: { id, status: 'done', conclusion, report, costUsd, url } };
     if (ACTIVE_STATUSES.has(session.status)) return { status: 200, body: { id, status: session.status, conclusion: null, report: null, costUsd: null, url } };
@@ -141,7 +167,7 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     return { status: 200, body: { id, status: 'done', conclusion: 'error', report: why, costUsd: null, url } };
   }
 
-  async function readInput(req) {
+  async function readRequest(req) {
     let text = '';
     req.setEncoding('utf8');
     for await (const chunk of req) {
@@ -154,11 +180,16 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
     } catch {
       throw Object.assign(new Error('the body is not JSON'), { shown: true, status: 400 });
     }
+    const issue = body?.issue ?? null;
+    if (issue !== null) {
+      if (!Number.isSafeInteger(issue) || issue < 1) throw Object.assign(new Error('issue must be the number of an issue of this repo'), { shown: true, status: 400 });
+      if (body.input !== undefined) throw Object.assign(new Error('send issue or input, not both: an issue session reads its issue'), { shown: true, status: 400 });
+    }
     const input = body?.input ?? {};
     if (typeof input !== 'object' || Array.isArray(input)) throw Object.assign(new Error('input must be a JSON object'), { shown: true, status: 400 });
     const json = JSON.stringify(input);
     if (json.length > MAX_INPUT_CHARS) throw Object.assign(new Error(`input is at most ${MAX_INPUT_CHARS} characters of JSON`), { shown: true, status: 400 });
-    return json;
+    return { issue, input: json };
   }
 
   async function answer(req, pathname) {
@@ -171,7 +202,7 @@ export function createWorkflowRuns({ config, store, fleet, projects, workflowsOf
       return who.refusal;
     }
     if (!starts) return result(who, run[1]);
-    const out = await start(who, await readInput(req));
+    const out = await start(who, await readRequest(req));
     if (out.status !== 202) console.warn('workflowRuns: refused', { why: out.body.error, repository: who.project.repo, workflow: who.entry.workflow });
     return out;
   }
