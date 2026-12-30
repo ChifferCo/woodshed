@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import chatState from './public/chatState.cjs';
 import mentions from './public/mentions.cjs';
 
 const source = fs.readFileSync(new URL('./public/chat.js', import.meta.url), 'utf8');
@@ -52,7 +53,7 @@ function load() {
   };
   const W = { h, agentOf: () => 'claude', agentTitle: () => 'Claude', shell: { toast() {} }, fitField() {} };
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => ({ matches: false }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedChatState: chatState, WoodshedMentions: mentions, matchMedia: () => ({ matches: false }), sessionStorage: storage };
   // Nothing is read from the session: the line is drawn from what the console said alone, as before the first read.
   const context = {
     window, document: { hidden: false, addEventListener() {} }, navigator: {}, console, AbortController, AbortSignal, DOMException,

@@ -76,7 +76,7 @@ async function boot(path) {
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   const pushed = [];
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'),
     WoodshedAgents: require('../shared/agents.cjs'),
     WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedTiles: require('./public/tiles.cjs'),
