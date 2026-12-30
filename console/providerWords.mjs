@@ -1,6 +1,7 @@
 // What the pages say about where sessions run, in the provider's own words: a provider's `words`
 // (providers/README.md) over these, which name no provider. The page gets them from pageShell's
-// `woodshed-provider` meta tag, so the first draw already has them.
+// `woodshed-provider` meta tag, so the first draw already has them; a client that is no page gets the ones for a start
+// and a wait from GET /api/sessions (`providerWords`).
 
 /**
  * @typedef {[string, string]|null} StepWords  the checklist's label and the short one under a card; null leaves the
@@ -20,7 +21,7 @@
  *   `noRoom` is a queued session the provider had no room for, waiting for its retry (waitsForRetry in sessions.mjs):
  *   its `detail` is one plain sentence or two, why there is no room and roughly how long it takes, with nothing a
  *   person need not know (images, hosts, quotas); the page adds that it starts by itself and why it is not theirs to fix
- *   (noRoomWords in public/common.js), and folds the launcher's reason under Technical detail;
+ *   (noRoomWords in public/sessionStatus.cjs), and folds the launcher's reason under Technical detail;
  *   `capacityNote` sits under the session limits on Console settings; `homesPlace` and `databasesPlace` are where
  *   saved conversations and database copies are kept, on the same page (null for an installation that runs no database); `webhookReceiver` is what GitHub and Slack
  *   post to, `webhookUrlFix` what gives it a URL when it has none, and `webhookLog` where to read why it refused a

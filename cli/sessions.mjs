@@ -209,7 +209,7 @@ Commands:
 
 Exit codes: 0 done, 2 waiting on a person (sign in, a session that needs you, a confirmation), 3 refused, 1 anything else.`;
 
-// A session's start, in the order the console's page lists its steps (console/public/common.js, START_STEPS). The
+// A session's start, in the order the console's page lists its steps (console/public/sessionStatus.cjs, startStepsOf). The
 // first three are the launcher's, named here for any provider.
 const START_STEPS = [
   ['machine', 'Getting a machine'],

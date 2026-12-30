@@ -1,5 +1,5 @@
 // A start waiting for room, with the steps its launcher reports: what the fleet keeps of a launcher's answer
-// (sessions.mjs, waitProgressFrom) and how the session page reads them (public/common.js, waitProgress).
+// (sessions.mjs, waitProgressFrom) and how the session page reads them (public/sessionStatus.cjs, waitProgress).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
