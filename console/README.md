@@ -215,6 +215,13 @@ message sent, how often to read) and `public/chatThread.cjs` (reading the conver
 `launcher.js` and `chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those
 files, never in a copy of it in a page's script.
 
+**A question just answered.** The record holds the answer before the console reads the agent anew, so the session still
+says Needs you for a question that is over. `askedAfter({ session, record, asked })` in `chatState.cjs` follows it: a client
+calls it with each read of the record, and of the session (`record` null then), keeps what it answers, and passes that as
+`asked` to `statusLine`, `isWorking` and `threadRows` (each works without it, as before). They then say Working until the
+state moves on, the second `checkedAt` newer than the one seen with the answer, or 15 s at most. An approval read from the
+pane (`prompt`), the next question and another session's prompt show at once.
+
 **Load earlier messages.** A read of the conversation is its newest 300 entries, from the last 4 MB of the agent's
 record (session/sessionTranscript.mjs). While a running session's read left older ones out, the thread's top says so
 with **Load earlier messages**, which reads `GET /api/sessions/<id>/transcript?before=<its first entry's id>&limit=300`

@@ -26,6 +26,7 @@ function element(tag) {
     replaceChildren(...c) { this.children = c.map(asChild); },
     hasChildNodes() { return this.children.length > 0; },
     focus() {},
+    contains(node) { return node === this || this.children.some((c) => typeof c === 'object' && c.contains(node)); },
     get textContent() { return textOf(this); },
     set textContent(v) { this.children = [String(v)]; },
   };
@@ -289,6 +290,38 @@ test('a plan approval over a kept copy whose read failed is answered in the TUI 
 
 // An approval needs no plan: claude's permission dialog, as GET /prompt gives it.
 const BASH_PROMPT = { prompt: { kind: 'approval', agent: 'claude', key: 'b'.repeat(64), complete: true, what: 'Bash command', title: 'Do you want to proceed?', detail: ['npm run migrate'], approve: 'Yes', deny: 'No' } };
+
+// claude's question, open or answered, as the record holds it (GET /transcript).
+const askEntry = (extra) => ({ id: 'q1', role: 'tool', tool: 'AskUserQuestion', text: '', questions: [{ question: 'Which backoff?', options: ['5 s', '10 s'] }], at: '2026-12-10T12:00:00.000Z', ...extra });
+
+test('a question answered reads as Working while the console still says Needs you, and what still asks then shows', async () => {
+  const needs = (second, more) => ({ ...session, state: 'needs-you', checkedAt: `2026-12-10T12:00:0${second}.000Z`, ...more });
+  const answered = async (promptAnswer) => {
+    const { chat, reads, fire } = load({ promptAnswer });
+    chat.show(needs(1));
+    await fire(0);
+    reads[0].answer({ agent: 'claude', entries: [entry('user', 'Go'), askEntry()], partial: false, writtenAt: 1 });
+    await settle();
+    const line = () => textOf(find(chat.el, 'chat-status'));
+    assert.match(line(), /claude asks above/);
+    await fire(5000);
+    reads[1].answer({ agent: 'claude', entries: [entry('user', 'Go'), askEntry({ answered: true })], partial: false, writtenAt: 2 });
+    await settle();
+    return { chat, line };
+  };
+  const { chat, line } = await answered({ prompt: null });
+  assert.match(line(), /^Working/);
+  chat.show(needs(2));
+  assert.match(line(), /^Working/, 'a read that may have been asked for before the answer');
+  chat.show(needs(3));
+  // The page draws it at its next tick, a second at most, which the test's timers leave out.
+  chat.redraw();
+  assert.match(line(), /Needs you · claude is asking something it shows in its terminal/, 'still there on a fresh read');
+  // An approval right after the answer has its buttons at once.
+  const asks = await answered(BASH_PROMPT);
+  assert.match(asks.line(), /Needs you · claude asks: Bash command.*Approve/);
+  assert.equal(find(asks.chat.el, 'chat-stop').hidden, true, 'no Stop beside Approve');
+});
 
 test('switching to a session that waits on an approval reads its prompt once, and never gives up its own read', async () => {
   const { chat, reads, promptReads, fire } = load({ promptLater: true });

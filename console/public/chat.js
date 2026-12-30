@@ -222,6 +222,9 @@
     let prompt = null;
     let approval = null;
     let answered = null;
+    // claude's question, while it is open and until the console's state is read anew after its answer (chatState.cjs,
+    // askedAfter).
+    let asked = null;
     // On a phone, the approval whose details were folded away (its session and prompt key), until it is answered from
     // here or another prompt is shown: the next prompt opens unfolded.
     let foldedApproval = null;
@@ -350,7 +353,10 @@
     // Not running: the conversation the console kept at its last save, read once, with nothing to send to.
     const ended = () => S.isEnded(session);
     const asking = () => S.isAsking(ownRecord());
-    const working = () => S.isWorking({ session, record: ownRecord(), settledAt });
+    const ownPrompt = () => (prompt?.id === session?.id ? prompt?.prompt : undefined);
+    const working = () => S.isWorking({ session, record: ownRecord(), settledAt, asked, prompt: ownPrompt() });
+    // `read`: the record as just read, or null when only the session was.
+    const followAsked = (read) => { asked = S.askedAfter({ session, record: read, asked }); };
 
     function pinToFoot() {
       updating = true;
@@ -1287,7 +1293,7 @@
       // A row's sig says when to draw it again: a day line's is its time and its words, which change only at midnight.
       const now = Date.now();
       drawnDay = new Date(now).toDateString();
-      for (const row of S.threadRows({ session, record, pending: waiting, settledAt }, now)) {
+      for (const row of S.threadRows({ session, record, pending: waiting, settledAt, asked, prompt: ownPrompt() }, now)) {
         if (row.kind === 'pending') marksUntil(Infinity);
         else if (row.at !== null) marksUntil(row.at);
         specs.push(rowSpec(row, who));
@@ -1539,8 +1545,8 @@
       if (!session) return;
       renderNotice();
       const line = S.statusLine({
-        session, record: ownRecord(), current, unread: Boolean(readError), settledAt, pending: pendingOf(session.id),
-        prompt: prompt?.id === session.id ? prompt.prompt : undefined, answered: answered?.id === session.id ? answered.decision : null,
+        session, record: ownRecord(), current, unread: Boolean(readError), settledAt, asked, pending: pendingOf(session.id),
+        prompt: ownPrompt(), answered: answered?.id === session.id ? answered.decision : null,
       });
       if (line.kind === 'ended') {
         status.className = 'chat-status is-ended';
@@ -1701,10 +1707,16 @@
       const after = S.promptAfterRead(read?.prompt ?? null, answered?.id === id ? answered : null);
       const next = after.prompt;
       answered = after.answered;
+      const wasAtWork = working();
       prompt = { id, prompt: next };
       if (JSON.stringify(next) !== was) {
         if (!approval?.busy) approval = null;
         drawStatus();
+        // An approval right after an answered question: the agent waits, so Stop and the live work log go.
+        if (working() !== wasAtWork) {
+          drawThread(false);
+          drawComposer();
+        }
       }
     }
 
@@ -1726,6 +1738,7 @@
         readAt = Date.now();
         current = true;
         if (answer.unchanged && record?.id === id) {
+          followAsked(record);
           // A copy kept from an earlier look, found current: what waited on it (a plan approval's buttons) shows now.
           if (!wasCurrent) drawStatus();
           // A stopped session's copy is the record the page already has: only when it was kept is new.
@@ -1741,6 +1754,7 @@
         const newest = { id, ...answer };
         kept.keep(keyOf(session), newest);
         record = T.withNewest(record?.id === id ? record : null, newest);
+        followAsked(record);
         // A reply written since the last read of this conversation, said once: never the ones already there when it
         // was first read, or kept from an earlier look.
         const reply = lastReplyOf(record);
@@ -1827,6 +1841,7 @@
       const wasBox = session?.boxText === true;
       const wasEnded = ended();
       session = s;
+      followAsked(null);
       composer.hidden = ended();
       // A message of the page's left in the agent's box unsent, as the console says: its bubble says so, and goes once
       // the box is empty again.
