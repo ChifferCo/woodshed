@@ -37,7 +37,6 @@
 //                                     reviewer that can run, and accepts that default for someone still on the
 //                                     previous one; any reviewers joined with + (shared/agents.cjs, reviewersOf)
 //   POST /api/my/terminal             {"terminal": "tmux"|"herdr"}   what my private sessions run their agent in
-//   POST /api/my/live-chat            {"on": bool}  whether Chat shows claude's words as it writes them in my private sessions
 //   POST /api/my/slack-post           {"on": bool}  whether my sessions post their PR to Slack as me (needs Slack connected)
 //   POST /api/my/slack-post/connect   {}  Slack's Allow page for me, {url}; /complete {"url"} finishes it with the address Slack
 //                                     sent me to; /disconnect removes the sign-in (slackMcpLogin.mjs)
@@ -185,6 +184,7 @@
 //   POST /api/access/ask|withdraw  a visitor, signed in but not on the list, asks to join or takes it back
 //   POST /api/console-settings   {"values": {"maxRunning": 6, ...}, "slackChannel": "C..."}   one card's changes, all or none
 //   POST /api/console-settings/webhooks  {"source": "github"|"slack", "off": true|false}   drop that source's webhooks (webhookSwitch.mjs)
+//   POST /api/console-settings/live-chat  {"on": bool}   Live Chat, for everyone's private sessions (userSettings.mjs)
 //   GET  /api/console-settings/slack   the Slack card: who the bot is (never a key), the channel, the events Request URL,
 //                                the app manifest and the embedding program's install option (slackSetup.mjs)
 //   POST /api/console-settings/slack   {"botToken"?, "signingSecret"?, "channel"?}   the Set up Slack dialog's save: an empty
@@ -3011,6 +3011,8 @@ export function createHandler({
       settings: consoleSettings.view(),
       slack: slack?.view() ?? null,
       webhooks: webhookState(),
+      // null where the console keeps no one's settings: no session would read it.
+      liveChat: userSettings?.liveChat?.() ?? null,
       projects: addedProjects?.view().map((p) => ({ ...p, color: colors.get(p.name) ?? null, slackChannel: slack?.projectChannel(p.name) ?? '', blocker: blockers[p.name] ?? null })) ?? null,
       // False where the program the console is embedded in names each repo itself: Add a repo asks for no name.
       repoNames: addedProjects ? addedProjects.names !== false : null,
@@ -3117,6 +3119,23 @@ export function createHandler({
     return reply(res, 200, { webhooks: webhookState() });
   }
 
+  async function liveChatWrite(req, res, login) {
+    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so it keeps no one\'s settings' });
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      return reply(res, 400, { error: err.message });
+    }
+    try {
+      userSettings.setLiveChat({ on: body?.on, by: login ?? 'console' });
+    } catch (err) {
+      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
+      throw err;
+    }
+    return reply(res, 200, { liveChat: userSettings.liveChat() });
+  }
+
   /** My settings' Reviews card: who reviews my pull requests, and what this console can run for me (reviewAgents.mjs). */
   async function myReviewsView(login) {
     if (!reviewAgents) return { available: Object.fromEntries(agentsRegistry.REVIEW_AGENT_IDS.map((id) => [id, false])), best: 'none', choice: null, models: {}, modelDefaults: agentsRegistry.REVIEW_DEFAULT_MODELS, claudeModels: agentsRegistry.REVIEW_CLAUDE_MODELS };
@@ -3216,24 +3235,6 @@ export function createHandler({
       throw err;
     }
     return reply(res, 200, { terminal: userSettings.terminal(login) });
-  }
-
-  async function myLiveChatWrite(req, res, login) {
-    if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
-    if (!userSettings) return reply(res, 409, { error: 'this console has no secret store, so My settings cannot be saved' });
-    let body;
-    try {
-      body = await readJson(req);
-    } catch (err) {
-      return reply(res, 400, { error: err.message });
-    }
-    try {
-      userSettings.setLiveChat(login, body?.on);
-    } catch (err) {
-      if (err.shown) return reply(res, err.status ?? 400, { error: err.message });
-      throw err;
-    }
-    return reply(res, 200, { liveChat: userSettings.liveChat(login) });
   }
 
   /**
@@ -3553,6 +3554,7 @@ export function createHandler({
     if (agentWrite) return agentAction(req, res, agentWrite, login);
     if (pathname === UPDATES_CHECK_PATH || pathname === UPDATES_UPDATE_PATH) return woodshedUpdateWrite(res, pathname, login);
     if (pathname === '/api/console-settings/webhooks') return webhookSwitchWrite(req, res, login);
+    if (pathname === '/api/console-settings/live-chat') return liveChatWrite(req, res, login);
     if (MCP_SERVERS_WRITES.has(pathname)) return mcpServersWrite(req, res, pathname, login);
     const slackWrite = SLACK_SETUP_WRITE_RE.exec(pathname);
     if (slackWrite) return slackSetupWrite(req, res, slackWrite[1] ?? null, login);
@@ -3560,7 +3562,6 @@ export function createHandler({
     const pullReview = MY_PULL_REVIEW_RE.exec(pathname);
     if (pullReview) return myPullReviewWrite(req, res, Number(pullReview[1]), login);
     if (pathname === '/api/my/terminal') return myTerminalWrite(req, res, login);
-    if (pathname === '/api/my/live-chat') return myLiveChatWrite(req, res, login);
     const slackPostRoute = /^\/api\/my\/slack-post(?:\/(connect|complete|disconnect))?$/.exec(pathname);
     if (slackPostRoute) return mySlackPostWrite(req, res, login, slackPostRoute[1] ?? '');
     if (pathname === '/api/my/orchestrator') return myOrchestratorWrite(req, res, login);

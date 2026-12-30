@@ -111,7 +111,7 @@ import { EXEC_PATH, handleExecUpgrade } from './execPipe.mjs';
 const run = promisify(execFile);
 
 const PORT = Number(process.env.STATUSD_PORT || 7682);
-// Where the relay keeps the message a claude is writing, when its owner has it on (liveChat/start.sh).
+// Where the relay keeps the message a claude is writing, when Live Chat is on (liveChat/start.sh).
 const LIVE_CHAT_DIR = process.env.WOODSHED_LIVE_CHAT_DIR || null;
 // Every interface in a session, where the console reaches it from another host. STATUSD_HOST is the dev console's
 // alone (console/bin/devChatSession.mjs), to keep a made-up session's statusd on loopback: the fleet never sets it, so

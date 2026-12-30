@@ -2701,14 +2701,37 @@ test('My settings\' Agent terminal: each person picks tmux or Herdr for their ow
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, { ...as, origin: 'https://evil.example' })).status, 403);
   assert.equal((await post(port, '/api/my/terminal', { terminal: 'tmux' }, as)).body.terminal, 'tmux', 'back to tmux');
   assert.equal(userSettings.terminal('mia-dev'), 'tmux');
+});
 
-  // Live Chat, the row under it: off until each person turns it on for themselves.
-  assert.equal(userSettings.view('mia-dev').liveChat, false);
-  assert.deepEqual((await post(port, '/api/my/live-chat', { on: true, login: 'joel' }, as)).body, { liveChat: true });
-  assert.deepEqual([userSettings.view('mia-dev').liveChat, userSettings.liveChat('joel')], [true, false]);
-  assert.equal((await post(port, '/api/my/live-chat', { on: 'yes' }, as)).status, 400);
-  assert.equal((await post(port, '/api/my/live-chat', { on: false }, { ...as, origin: 'https://evil.example' })).status, 403);
-  assert.deepEqual((await post(port, '/api/my/live-chat', { on: false }, as)).body, { liveChat: false });
+test('Console settings turns Live Chat on and off for everyone, for admins alone', async (t) => {
+  const { createUserSettings } = await import('./userSettings.mjs');
+  // Mia turned it on for herself when it was each person's own: that is not read any more.
+  const store = { state: { people: { 'mia-dev': { liveChat: true } } }, save() {} };
+  const userSettings = createUserSettings({ store, secrets: { async read() { return null; }, async list() { return []; } } });
+  const auth = { enabled: () => true, available: () => true, sessionFor: async (cookie) => ({ login: /woodshed_session=([\w-]+)/.exec(cookie)[1] }) };
+  const members = { hasAdmin: () => true, isAdmin: (login) => login === 'ada', view: () => ({ requests: [] }) };
+  const config = { host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed', maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 } };
+  const handle = createHandler({ config, fleet: { sessions: () => [], find: () => null }, auth, members, userSettings, consoleSettings: createConsoleSettings({ store, config }) });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  const port = await listen(server);
+  t.after(() => server.close());
+  const ada = { cookie: 'woodshed_session=ada' };
+  const mia = { cookie: 'woodshed_session=mia-dev' };
+  const path = '/api/console-settings/live-chat';
+  const shown = async () => (await (await fetch(`http://127.0.0.1:${port}/api/console-settings`, { headers: ada })).json()).liveChat;
+
+  assert.deepEqual(await shown(), { on: false, by: null, at: null }, 'off until an admin turns it on');
+  assert.equal((await post(port, '/api/my/live-chat', { on: true }, mia)).status, 404, 'no one has a setting of their own');
+  assert.equal((await post(port, path, { on: true }, mia)).status, 403);
+  assert.equal((await post(port, path, { on: true }, { ...ada, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(port, path, { on: 'yes' }, ada)).status, 400);
+  assert.equal(userSettings.liveChat().on, false, 'nothing refused was kept');
+
+  const on = await post(port, path, { on: true }, ada);
+  assert.deepEqual([on.status, on.body.liveChat.on, on.body.liveChat.by], [200, true, 'ada']);
+  assert.deepEqual(await shown(), on.body.liveChat);
+  assert.equal((await post(port, path, { on: false }, ada)).body.liveChat.on, false);
+  assert.equal((await shown()).on, false);
 });
 
 test('a console that borrows its GitHub access shows no webhook switches, unless its host delivers webhooks', async (t) => {

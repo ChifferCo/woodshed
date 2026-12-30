@@ -317,7 +317,6 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
       // False while a Grok Build or OpenCode sign-in saved before the wider default is still kept out of it.
       expandedReviewDefault: usesExpandedReviewDefault(login),
       terminal: terminal(login),
-      liveChat: liveChat(login),
       slackPost: slackPost(login),
       limits: { ...record?.limits },
       github: { connected: Boolean(github?.connectedAt), connectedAt: github?.connectedAt ?? null, name: github?.name ?? null, email: github?.email ?? null },
@@ -722,13 +721,23 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
   }
 
   /**
-   * Whether Chat shows claude's words as it writes them in the person's private sessions (session/liveChat). Off until
-   * they turn it on; their next session reads it from the /settings answer, as it does the terminal.
+   * Whether Chat shows claude's words as it writes them in everyone's private sessions (session/liveChat): an admin's
+   * switch on Console settings, off until one turns it on. Kept in state.json under `liveChat`; each session reads it at
+   * its start from the /settings answer. A `liveChat` in a person's record is from when it was their own, and is not read.
+   * @param {{on: boolean, by: string}} args
    */
-  function setLiveChat(login, on) {
+  function setLiveChat({ on, by }) {
     if (typeof on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { shown: true, status: 400 });
-    touch(login, { liveChat: on || null });
-    console.log('userSettings: live Chat changed', { login, on });
+    if (liveChat().on === on) return;
+    store.state.liveChat = { on, by, at: new Date(now()).toISOString() };
+    store.save();
+    console.log('userSettings: live Chat changed', { on, by });
+  }
+
+  /** @returns {{on: boolean, by: string|null, at: string|null}}  who turned it last, and when: null while nobody has */
+  function liveChat() {
+    const saved = store.state.liveChat;
+    return { on: saved?.on === true, by: saved?.by ?? null, at: saved?.at ?? null };
   }
 
   /**
@@ -792,11 +801,6 @@ export function createUserSettings({ store, secrets, now = Date.now }) {
     const saved = recordFor(login)?.slackPost;
     if (!saved?.connected) return { on: false, connected: null, expired: false, ...(places ? { places: {} } : {}) };
     return { on: Boolean(saved.on), connected: { name: saved.connected.name ?? null, team: saved.connected.team ?? null }, expired: Boolean(saved.expired), ...(places ? { places: { ...saved.places } } : {}) };
-  }
-
-  /** @returns {boolean}  whether the person turned live Chat on */
-  function liveChat(login) {
-    return recordFor(login)?.liveChat === true;
   }
 
   /** @returns {'tmux'|'herdr'}  the person's choice, tmux when they made none */

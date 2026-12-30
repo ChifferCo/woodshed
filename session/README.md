@@ -287,7 +287,7 @@ attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `
 
 ## Live Chat
 
-With **Live Chat** on (My settings, off by default), Chat shows claude's words as it writes them, through a relay in the
+With **Live Chat** on (an admin's switch on Console settings, off by default), Chat shows claude's words as it writes them, through a relay in the
 session between claude and Anthropic: `session/liveChat/`, whose README says how it works, who gets it and what it costs.
 
 ## A tainted session
