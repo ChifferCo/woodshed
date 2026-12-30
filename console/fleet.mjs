@@ -2153,7 +2153,10 @@ export function createFleet({
     const removeMs = retention().removeAfterDeleteMs ?? DEFAULT_RETENTION.removeAfterDeleteMs;
     const listed = isReview(session) ? removeMs + (retention().withoutPrMs ?? DEFAULT_RETENTION.withoutPrMs) : removeMs;
     // A QA run's recordings are watched as its session (qaRecordings.mjs): it stays listed as long as they are kept.
-    const ms = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    const watched = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    // A workflow's run keeps its report on its record alone, where the workflow polls for it (workflowRuns.mjs): a day
+    // at least, so a delete timer of 0 days does not remove it before the next poll.
+    const ms = isWorkflow(session) ? Math.max(watched, 86_400_000) : watched;
     if (!Number.isFinite(from) || now() < from + ms) return;
     dropRecord(session, `deleted ${spanText(ms)} ago`);
   }
@@ -2754,7 +2757,7 @@ export function createFleet({
 
   /**
    * Puts one of a person's private sessions under another of theirs on the rail, as a piece of its work, or with `under`
-   * null takes it out of its group (railGroups in public/common.js, which nests by `startedFrom`). The session that
+   * null takes it out of its group (railGroups in public/sessionStatus.cjs, which nests by `startedFrom`). The session that
    * now has it lists it with woodshed-session list (sessionStarts.mjs), and its questions go there. Never under itself,
    * one in its own group, a session not running, or someone else's.
    * @param {object} session

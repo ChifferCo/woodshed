@@ -12,26 +12,36 @@ const isSummary = (text) => SUMMARY_TAGS.some((tag) => text.startsWith(tag) || t
 
 /**
  * Reads one answer's server-sent events.
- * @param {{session: string|null, onMessage: (message: {id: string, session: string|null, at: number, blocks: string[], done: boolean}) => void}} opts
- *   blocks: the message's text blocks so far, in order; its thinking and tool calls are left out
+ * @param {{session: string|null, onMessage: (message: {id: string, session: string|null, at: number, blocks: {type: 'text'|'thinking', text: string}[], done: boolean}) => void}} opts
+ *   blocks: the message's words so far, in order: its text, and the summaries claude may give of its thinking, which
+ *   can be all it says before a tool call. Thinking sent with no words, and tool calls, are left out
  * @returns {(chunk: Buffer) => void}
  */
 export function createStreamReader({ session, onMessage }) {
   // Bytes, not text: a chunk may end inside a character.
   let rest = Buffer.alloc(0);
   let message = null;
-  const texts = new Map();
+  const parts = new Map();
   const said = (done = false) => {
-    message.blocks = [...texts.values()].filter((t) => t.trim());
+    const blocks = [...parts.values()].filter((b) => b.text.trim()).map((b) => ({ ...b }));
+    const first = blocks.find((b) => b.type === 'text');
+    // A compaction's thinking may have been told before its tag was seen: taken back.
+    const compaction = Boolean(first) && isSummary(first.text.trimStart());
+    if (compaction && !message.blocks.length) return;
+    message.blocks = compaction ? [] : blocks;
     message.done = done;
-    if (message.blocks.length && !isSummary(message.blocks[0].trimStart())) onMessage({ ...message });
+    if (blocks.length) onMessage({ ...message });
   };
   const event = (e) => {
     if (e.type === 'message_start') message = { id: e.message.id, session, at: Date.now(), blocks: [], done: false };
     if (!message) return;
-    if (e.type === 'content_block_start' && e.content_block?.type === 'text') texts.set(e.index, e.content_block.text ?? '');
-    if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') {
-      texts.set(e.index, (texts.get(e.index) ?? '') + e.delta.text);
+    const { type } = e.content_block ?? {};
+    if (e.type === 'content_block_start' && (type === 'text' || type === 'thinking')) parts.set(e.index, { type, text: e.content_block[type] ?? '' });
+    if (e.type === 'content_block_delta' && (e.delta?.type === 'text_delta' || e.delta?.type === 'thinking_delta')) {
+      const kind = e.delta.type === 'text_delta' ? 'text' : 'thinking';
+      const part = parts.get(e.index) ?? { type: kind, text: '' };
+      part.text += e.delta[kind] ?? '';
+      parts.set(e.index, part);
       said();
     }
     if (e.type === 'message_stop') said(true);
@@ -95,5 +105,6 @@ export function unfiledEntries(live, { buf, entries }) {
   if (!m?.id || !Array.isArray(m.blocks)) return [];
   if (buf.includes(m.id)) return [];
   if (entries.some((e) => Date.parse(e.at ?? '') > m.at)) return [];
-  return m.blocks.map((text) => ({ role: 'assistant', text: text.trim(), at: new Date(m.at).toISOString(), unfiled: true }));
+  const at = new Date(m.at).toISOString();
+  return m.blocks.map(({ type, text }) => ({ ...(type === 'thinking' ? { role: 'event', event: 'thinking' } : { role: 'assistant' }), text: text.trim(), at, unfiled: true }));
 }

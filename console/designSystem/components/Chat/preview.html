@@ -1,4 +1,4 @@
-<!-- @dsCard group="Panes" height=720 subtitle="A turn: a day line, a message with its time and Copy, a held message's short tag opened to its Why, a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer (its wait rule, its number keys' hint), an approval, Working with its newest call, Jump to latest over the composer, the composer with an upload under way and one failed, Esc's second press asked for, a file dragged over it, a stopped session's foot in its place, and on a phone: the line that a message waits for the turn, and an approval as a sheet, open and folded" -->
+<!-- @dsCard group="Panes" height=720 subtitle="A turn: a day line, a message with its time and Copy, a held message's short tag opened to its Why, claude's thinking over a folded work log, the turn's changes, a reply with code, the live log with a call opened whole, a question to answer (its wait rule, its number keys' hint), an approval, Working with its newest call, Jump to latest over the composer, the composer with an upload under way and one failed, Esc's second press asked for, a file dragged over it, a stopped session's foot in its place, and on a phone: the line that a message waits for the turn, and an approval as a sheet, open and folded" -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300..900&family=Red+Hat+Mono:wght@300..700&display=swap">
 <style>
  body{margin:0;padding:24px;background:var(--ground);color:var(--ink);font:15px/1.5 "Red Hat Display",system-ui,sans-serif}
@@ -12,6 +12,7 @@
  .from p{margin:0;font-size:14.5px} .from .note{font-size:12.5px;color:var(--sub)} .from .more{color:var(--slate);font-size:13px;font-weight:600}
  .sent{font:11px "Red Hat Mono",monospace;color:var(--meta)}
  .said{font-size:15px;line-height:1.7;color:var(--prose,var(--ink))}
+ .said.thinking{font-size:13.5px;line-height:1.6;color:var(--sub)} .said.thinking p{margin:0}
  .said p{margin:0 0 .9em} .said b,.said strong{font-weight:700;color:var(--ink)}
  .said ul{margin:0 0 .9em;padding-left:1.4em} .said li{margin:.3em 0} .said li::marker{color:var(--meta)} .said li>ul{margin:.3em 0 .4em} .said li>ul>li::marker{content:"◦  "}
  .said code{font:.86em "Red Hat Mono",monospace;padding:.1em .35em;border-radius:4px;background:var(--slate-tint);color:var(--ink)}
@@ -110,6 +111,7 @@
  <div class="earlier"><p class="note">Older messages are left out: this shows the newest of a long conversation.</p><span class="plain">Load earlier messages</span></div>
  <p class="note day">Yesterday · 18:40</p>
  <div class="user"><div class="bubble">Why do webhook deliveries fail after a deploy?</div><div class="foot">18:40 <b>Copy</b></div></div>
+ <div class="said thinking"><p>I'll read the dispatcher first, then run its tests to see which retry fails.</p></div>
  <div class="work"><div class="sum"><span class="caret">▸</span><span class="what">Read 1 file, ran 3 commands</span><span class="failed">1 failed</span></div></div>
  <div class="diff open"><div class="sum"><span class="caret">▸</span><span class="what">Changed 2 files</span><span class="cnt"><span class="a">+4</span> <span class="d">−1</span></span></div>
   <div class="files">

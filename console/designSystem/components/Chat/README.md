@@ -109,6 +109,8 @@ among its messages; and, in Home's panel, any session's own, unchanged, opened f
   above, with the reader's place kept, and said once in the status region (`Loaded 300 earlier messages`), never made
   live. A read that failed says `Not loaded: <why>.` in `bad`, under the button. A stopped session's note ends `Earlier
   messages were not kept.`, with no button; nor has a session from an image before it.
+- **What claude's record keeps of its thinking**, often all it says before a tool call: drawn as a reply is, smaller
+  and quieter, 13.5px at 1.6 in `sub`, with no time or Copy. Thinking the record keeps no words of is not shown.
 - **A note**, such as `Interrupted` or older messages being left out: centred `meta` mono, 11.5px. A turn Esc or ■ Stop
   cut short says `Interrupted` (claude's and codex's alike); codex's turn ended by No at its approval says `Denied: <the
   command>`. A compaction says `Conversation compacted: the agent carries on from a summary of what came before`, in

@@ -58,6 +58,12 @@ test('the line over the composer, by what is known', () => {
   assert.equal(line({}).kind, 'idle');
 });
 
+test('after Stop, the agent is not said to have exited while the console still says it works', () => {
+  const stopped = record([says('user', 'go', -1), says('user', '[Request interrupted by user]', 0)]);
+  assert.equal(line({ session: running('working'), record: stopped }).kind, 'idle');
+  assert.equal(line({ session: running('working', { boxText: true }), record: stopped }).kind, 'box');
+});
+
 test('a plan is never approved unseen: not from an old copy, nor one the thread does not show whole', () => {
   const plan = { kind: 'approval', plan: true, lines: [], key: 'k2' };
   const shown = record([{ id: 'p', role: 'tool', tool: 'ExitPlanMode', plan: 'Do it', at: at(-1) }]);

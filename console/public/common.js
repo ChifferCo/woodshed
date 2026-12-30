@@ -6,7 +6,7 @@
   const { sameLogin, findLogin, uniqueLogins } = window.WoodshedLogins;
   const { setupSteps, setupDone, stepsAfterSetup } = window.WoodshedSetup;
   // The status words and the rail's groups, which other clients of the console share (sessionStatus.cjs).
-  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, needsYou, mineZone, isPullCheck, latestPullChecks, span, PAUSE_REASON_RE } = window.WoodshedSessionStatus;
+  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, asksPerson, isPullCheck, isUnassigned, latestPullChecks, railGroups, groupCounts, span, PAUSE_REASON_RE } = window.WoodshedSessionStatus;
   const invite = window.WoodshedInvite;
 
   // What the pages say about where sessions run, in the provider's own words: pageShell's meta tag, from
@@ -231,11 +231,6 @@
       && pr?.state === 'open' && pr.checks?.total > 0 && !pr.checks.fail && !pr.checks.pending && pr.review !== 'changes')
       .map(({ url }) => Number(String(url).slice(own.length)))
       .filter((n) => Number.isInteger(n) && n > 0);
-  }
-
-  /** @returns {boolean}  a shared session nobody has, that still has something to do: Unassigned on Everyone */
-  function isUnassigned(s) {
-    return !s.owner && s.kind !== 'ask' && !isPullCheck(s) && !s.assignee && !['ended', 'merged', 'finished'].includes(group(s));
   }
 
   /** @returns {Array}  who started a session, then → who has it when that is someone else; the Shared page */
@@ -1224,17 +1219,6 @@
   }
 
   /**
-   * Whether a session in a group asks its person for something: a question or an approval on its screen, live or
-   * paused on it, as Mine's Needs you counts it (mineZone). Narrower than needsYou, which counts a session that is done
-   * (waiting for the next message, or paused at a limit) too: a finished piece of a group's work is not a call for the
-   * person.
-   * @returns {boolean}
-   */
-  function asksPerson(s) {
-    return mineZone(s) === 'needs';
-  }
-
-  /**
    * The messages between this session and others of its person's (fleet.mjs noteMessage), newest first, for Details.
    * @returns {{at: string, dir: 'in'|'out', other: {id: string|null, title: string}, question: boolean, unconfirmed: boolean, text: string}[]}
    */
@@ -1244,62 +1228,6 @@
       return { at: m.at, dir: m.dir, question: Boolean(m.question), unconfirmed: Boolean(m.unconfirmed), text: m.text ?? '',
         other: other ? { id: other.id, title: other.title } : { id: null, title: 'a session no longer on the list' } };
     });
-  }
-
-  /**
-   * The rail's groups (session.js): a session started as a piece of another's work (`startedFrom`, not `startedApart`)
-   * nests under it while both are live and on the same list, the same person's. Once either stops, they are each on
-   * their own again: a live session never hides in a folded Stopped zone, and a stopped piece goes to the zone its
-   * status puts it in (Stopped, Finished, Idle or Needs you) rather than sitting under a running one.
-   * @param {object[]} listed  the sessions the rail shows
-   * @returns {{top: object[], kids: Map<string, object[]>, parentOf: Map<string, object>}}  `top` the sessions in no
-   *   group, `kids` each group's sessions by its session's id (those asking their person first, asksPerson, then the
-   *   newest), `parentOf` the group each nested one is in
-   */
-  function railGroups(listed) {
-    const byId = new Map(listed.map((s) => [s.id, s]));
-    const parentOf = new Map();
-    for (const s of listed) {
-      const parent = s.startedFrom && !s.startedApart ? byId.get(s.startedFrom) : null;
-      if (parent && parent.id !== s.id && parent.owner && parent.owner === s.owner && isLive(parent) && isLive(s)) parentOf.set(s.id, parent);
-    }
-    // A loop (two sessions each started from the other, which the console never makes) nests none of its sessions:
-    // all of them are found before any is taken out, so the last one is not left nested under the first.
-    const inLoop = [];
-    for (const id of parentOf.keys()) {
-      const seen = new Set([id]);
-      for (let p = parentOf.get(id); p; p = parentOf.get(p.id)) {
-        if (p.id === id) {
-          inLoop.push(id);
-          break;
-        }
-        if (seen.has(p.id)) break;
-        seen.add(p.id);
-      }
-    }
-    for (const id of inLoop) parentOf.delete(id);
-    const kids = new Map();
-    for (const s of listed) {
-      const parent = parentOf.get(s.id);
-      if (parent) kids.set(parent.id, [...(kids.get(parent.id) ?? []), s]);
-    }
-    const order = (s) => (asksPerson(s) ? 0 : 1);
-    for (const list of kids.values()) {
-      list.sort((a, b) => order(a) - order(b) || String(b.createdAt).localeCompare(String(a.createdAt)));
-    }
-    return { top: listed.filter((s) => !parentOf.has(s.id)), kids, parentOf };
-  }
-
-  /** @returns {{count: number, needs: number}}  how many sessions are in a group, all the way down, and how many need their person */
-  function groupCounts(id, kids) {
-    let count = 0;
-    let needs = 0;
-    for (const s of kids.get(id) ?? []) {
-      const below = groupCounts(s.id, kids);
-      count += 1 + below.count;
-      needs += (asksPerson(s) ? 1 : 0) + below.needs;
-    }
-    return { count, needs };
   }
 
   function peekView(s, data, { project = null, nowMs = Date.now() } = {}) {
@@ -2288,7 +2216,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, greenPulls, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, inEveryone, isQuestion, askerOf, needsYou, mineZone, greenPulls, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

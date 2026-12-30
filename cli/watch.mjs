@@ -48,8 +48,9 @@ export function phaseOf(s) {
  * @returns {{event: 'paused'|'stopped'|'finished', why: string}}
  */
 export function endOf(s, kind) {
-  const run = kind === 'review' ? s.review : kind === 'qa' ? s.qa : null;
-  // A review or QA run stopped before it reported (its Stop pressed) ends as any session does.
+  // A GitHub Actions workflow's run is of kind shared, and known by what started it.
+  const run = kind === 'review' ? s.review : kind === 'qa' ? s.qa : s.trigger === 'workflow' ? s.workflow : null;
+  // A review, QA or workflow run stopped before it reported (its Stop pressed) ends as any session does.
   if (run && typeof run === 'object' && (run.reported || run.conclusion)) return { event: 'finished', why: 'reported' };
   if (s.prClosedAt) return { event: 'finished', why: s.prMerged ? 'merged' : 'closed' };
   if (s.stopReason === 'posted to Slack') return { event: 'finished', why: 'posted' };
@@ -97,7 +98,7 @@ export function changes(before, sessions, { kindOf }) {
       if (now === 'ended' && mark && mark !== had) tell(mark === 'deleted' ? 'stopped' : 'finished', mark);
       continue;
     }
-    const byItself = ['review', 'qa'].includes(kindOf(s));
+    const byItself = ['review', 'qa'].includes(kindOf(s)) || s.trigger === 'workflow';
     // One that appeared since the last read was in line a moment ago, as far as this watch knows.
     const was = seen ?? 'pending';
     if (now === 'pending') {

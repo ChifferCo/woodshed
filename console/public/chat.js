@@ -1306,6 +1306,7 @@
         case 'from': return { sig: `f:${item.text}`, build: () => fromSession(row.from) };
         case 'user': return { sig: `u:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-user' }, h('div', { class: 'chat-bubble' }, bubbleText(item.text)), itemFoot(item, 'your message')) };
         case 'assistant': return { sig: `a:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-reply' }, h('div', { class: 'chat-said' }, markdownNodes(item.text)), itemFoot(item, `${who}'s reply`)) };
+        case 'thinking': return { sig: `th:${item.at ?? ''}:${item.text}`, build: () => h('div', { class: 'chat-said chat-thinking' }, h('span', { class: 'sr-only' }, `${who} thinking: `), markdownNodes(item.text)) };
         case 'note': return { sig: `n:${item.text}`, build: () => h('p', { class: 'chat-note' }, item.text) };
         case 'plan': return { sig: `plan:${item.key}:${row.said}:${who}:${item.text}`, build: () => planCard(item, row.said) };
         case 'ask': {

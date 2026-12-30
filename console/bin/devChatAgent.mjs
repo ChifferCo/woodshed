@@ -124,6 +124,10 @@ function said(role, text) {
     write({ type: role, timestamp: now(), uuid: crypto.randomUUID(), message: { role, content: role === 'user' ? text : [{ type: 'text', text }] } });
   }
 }
+// What claude says before a tool call as thinking in words, with no text block (session/liveChat): claude's record alone.
+function thought(thinking) {
+  if (format === 'claude') write({ type: 'assistant', timestamp: now(), message: { role: 'assistant', content: [{ type: 'thinking', thinking, signature: 'dev' }] } });
+}
 // An edit: a file, the line it starts at, and the line it replaces with another, with a line of context each side.
 const FILE = 'console/webhookDispatch.mjs';
 const edit = (from, to) => ({ file: FILE, at: 12, before: '// How long each retry waits.', old: `const BACKOFF_MS = ${from};`, new: `const BACKOFF_MS = ${to};`, after: '' });
@@ -257,6 +261,7 @@ function pastConversation() {
   ].join('\n'));
   backdate = 3 * 3_600_000;
   said('user', 'Make it back off for longer');
+  thought('The delays are one constant, so I\'ll change `BACKOFF_MS` and run the tests again.');
   ran('Edit', edit('[2_000, 4_000, 8_000]', '[5_000, 15_000, 45_000]'));
   ran('Bash', 'node --test console/webhookDispatch.test.mjs');
   said('assistant', 'Changed the backoff to 5 s, 15 s and 45 s (`console/webhookDispatch.mjs:42`). The tests pass.');
@@ -478,6 +483,7 @@ function work(text) {
   }
   const fail = /fail/i.test(text);
   after(3000, () => ran('Read', 'console/webhookDispatch.mjs'));
+  after(6000, () => thought('The backoff is one constant. I\'ll run its tests before changing it.'));
   after(7000, () => ran('Bash', 'node --test console/webhookDispatch.test.mjs', fail));
   // Each turn changes the backoff again and adds a note of its own, so a turn's diff is its own.
   turns++;

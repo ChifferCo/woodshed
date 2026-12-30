@@ -284,7 +284,7 @@
   /**
    * The entries as the thread shows them.
    * @param {{role: string, text: string, tool?: string, error?: boolean, at: string|null}[]} entries
-   * @returns {object[]}  {kind: 'user'|'assistant'|'note', key, text, at}, {kind: 'ask', key, questions, …},
+   * @returns {object[]}  {kind: 'user'|'assistant'|'thinking'|'note', key, text, at}, {kind: 'ask', key, questions, …},
    *   {kind: 'plan', key, text, answered, declined, at} and {kind: 'work', key, tools, failed, at}. Each key is
    *   itemKeys()'s, a string: a work log's is its first tool entry's, which stays put as entries come after it
    */
@@ -298,7 +298,8 @@
         // claude's plan, for the person to approve: shown whole, apart from the work around it.
         out.push({ kind: 'plan', key: keyOf(entry, 'plan', index), text: entry.plan, cut: entry.planCut === true, answered: !!entry.answered, declined: !!entry.error, at: entry.at });
       } else if (entry.role === 'event') {
-        if (entry.event === 'compacted') out.push({ kind: 'note', key: keyOf(entry, 'note', index), text: COMPACTED, at: entry.at });
+        if (entry.event === 'thinking') out.push({ kind: 'thinking', key: keyOf(entry, 'thinking', index), text: entry.text, at: entry.at });
+        else if (entry.event === 'compacted') out.push({ kind: 'note', key: keyOf(entry, 'note', index), text: COMPACTED, at: entry.at });
       } else if (entry.role === 'tool') {
         const last = out[out.length - 1];
         if (last?.kind === 'work') {
@@ -482,7 +483,7 @@
     return recorded ?? (pending[0]?.sentAt ?? null);
   }
 
-  // A turn whose record moved this recently, and ends on what the person said or a tool's call, is still running: the
+  // A turn whose record moved this recently, and ends on what the person said, a tool's call or thinking, is still running: the
   // console reads the agent's state every few seconds, the record says it sooner. One left like that for longer is an
   // agent that stopped mid-turn, which the console's state says.
   const MID_TURN_MS = 90_000;
@@ -500,7 +501,8 @@
     // A slash command the person typed (`/compact`, `/model`), as the record marks it: claude runs it itself, and one
     // that does start a turn (a skill) says so through the console's state. A compaction is no turn of its own either.
     if (last.role === 'user' && last.command === true) return false;
-    return last.role === 'user' || last.role === 'tool';
+    // Its thinking comes before a tool call or a reply, never at a turn's end.
+    return last.role === 'user' || last.role === 'tool' || last.event === 'thinking';
   }
 
   /**

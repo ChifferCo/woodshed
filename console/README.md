@@ -207,7 +207,8 @@ no Chat tab and shows its start or its end there, unless it kept its conversatio
 
 **The rules, apart from the page.** What a client of the console other than its pages has to get right the same way is in
 files with no page in them, scripts for the pages and modules for anything that imports them:
-`public/sessionStatus.cjs` (the status word, whether a session waits on its person, what Mine lists and in which zone),
+`public/sessionStatus.cjs` (the status word, whether a session waits on its person, what Mine and Everyone list, in
+which zone on Mine, which are Unassigned, and which sit under the session that started them),
 `public/chatState.cjs` (what the line over the composer says, the thread's rows and how each stands, what became of a
 message sent, how often to read) and `public/chatThread.cjs` (reading the conversation itself). `common.js` and
 `chat.js` draw what they answer and keep the timers, the reads and the focus. Change a rule in those files, never in a
